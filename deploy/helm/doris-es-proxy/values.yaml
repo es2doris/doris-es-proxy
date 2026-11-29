@@ -34,6 +34,13 @@ doris:
   bucketsAuto: false
   storeRowColumn: true
   vectorANN: "off"
+  tableKeyModel: ""
+  autoPartitionInterval: ""
+  autoPartitionColumn: ""
+  esVersion: "8.15.5"
+  esDistribution: "elasticsearch"
+  reindexRemoteWhitelist: ""
+  pathRepo: ""
   maxOpenConns: 50
   maxIdleConns: 10
   connMaxLifetime: "5m"
@@ -95,6 +102,13 @@ serviceMonitor:
   interval: 15s
   scrapeTimeout: 10s
   labels: {}
+  tlsConfig:
+    insecureSkipVerify: false
+
+serviceAccount:
+  create: false
+  name: ""
+  automountServiceAccountToken: false
 
 podAnnotations: {}
 podLabels: {}
@@ -114,3 +128,4 @@ startupProbe:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+topologySpreadConstraints: []

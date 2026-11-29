@@ -50,7 +50,7 @@ import (
 )
 
 var (
-	version  = "v0.23.0"
+	version  = "v0.24.0"
 	osExitFn = os.Exit
 )
 
@@ -179,6 +179,87 @@ func normalizeBM25ModeCLI(mode string) (string, error) {
 	default:
 		return "", fmt.Errorf("invalid --bm25-mode %q: must be one of auto, doris-score, exact-corpus-scan, approx", mode)
 	}
+}
+
+func normalizeDorisTableKeyModelCLI(mode string) (string, error) {
+	switch norm := strings.ToLower(strings.TrimSpace(mode)); norm {
+	case "":
+		return "", nil
+	case "unique", "duplicate":
+		return norm, nil
+	default:
+		return "", fmt.Errorf("invalid --doris-table-key-model %q: must be one of unique, duplicate", mode)
+	}
+}
+
+func normalizeAutoPartitionIntervalCLI(interval string) (string, error) {
+	switch norm := strings.ToLower(strings.TrimSpace(interval)); norm {
+	case "":
+		return "", nil
+	case "hour", "day", "month", "year":
+		return norm, nil
+	default:
+		return "", fmt.Errorf("invalid --doris-auto-partition-interval %q: must be one of hour, day, month, year", interval)
+	}
+}
+
+func normalizeESDistributionCLI(dist string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(dist)) {
+	case "", "elasticsearch":
+		return "elasticsearch", nil
+	case "opensearch":
+		return "opensearch", nil
+	default:
+		return "", fmt.Errorf("invalid --es-distribution %q: must be one of elasticsearch, opensearch", dist)
+	}
+}
+
+type cliDDLFlags struct {
+	replicationNum        *int
+	cloud                 *bool
+	vectorANN             *string
+	tableKeyModel         *string
+	autoPartitionInterval *string
+	autoPartitionColumn   *string
+}
+
+func registerCommonDDLFlags(fs *flag.FlagSet) *cliDDLFlags {
+	return &cliDDLFlags{
+		replicationNum:        fs.Int("doris-replication-num", envIntOrDefault("DORIS_REPLICATION_NUM", 1), "Default Apache Doris table replication_num property (env: DORIS_REPLICATION_NUM)"),
+		cloud:                 fs.Bool("doris-cloud", envBoolOrDefault("DORIS_CLOUD", false), "Omit replication properties for Apache Doris Cloud / storage-compute separation (env: DORIS_CLOUD)"),
+		vectorANN:             fs.String("doris-vector-ann", envOrDefault("DORIS_VECTOR_ANN", "off"), "Vector ANN index/pushdown mode: off|auto|hnsw|ivf (env: DORIS_VECTOR_ANN)"),
+		tableKeyModel:         fs.String("doris-table-key-model", envOrDefault("DORIS_TABLE_KEY_MODEL", ""), "Apache Doris table key model: unique|duplicate (env: DORIS_TABLE_KEY_MODEL)"),
+		autoPartitionInterval: fs.String("doris-auto-partition-interval", envOrDefault("DORIS_AUTO_PARTITION_INTERVAL", ""), "Apache Doris AUTO PARTITION interval: hour|day|month|year (env: DORIS_AUTO_PARTITION_INTERVAL)"),
+		autoPartitionColumn:   fs.String("doris-auto-partition-column", envOrDefault("DORIS_AUTO_PARTITION_COLUMN", ""), "Apache Doris AUTO PARTITION target field/column (env: DORIS_AUTO_PARTITION_COLUMN)"),
+	}
+}
+
+func (f *cliDDLFlags) buildDDLOptions(allowUniqueKeyANN bool) (schema.DorisDDLOptions, string, bool, error) {
+	if *f.replicationNum <= 0 {
+		return schema.DorisDDLOptions{}, "", false, fmt.Errorf("--doris-replication-num must be > 0, got %d", *f.replicationNum)
+	}
+	normKeyModel, err := normalizeDorisTableKeyModelCLI(*f.tableKeyModel)
+	if err != nil {
+		return schema.DorisDDLOptions{}, "", false, err
+	}
+	normInterval, err := normalizeAutoPartitionIntervalCLI(*f.autoPartitionInterval)
+	if err != nil {
+		return schema.DorisDDLOptions{}, "", false, err
+	}
+	ddlANNMode, transpileANNMode, allowANNPushdown, ddlAllowUniqueANN, err := resolveVectorANNConfig(*f.vectorANN, allowUniqueKeyANN, normKeyModel)
+	if err != nil {
+		return schema.DorisDDLOptions{}, "", false, err
+	}
+	opts := schema.DorisDDLOptions{
+		ReplicationNum:        *f.replicationNum,
+		CloudMode:             *f.cloud,
+		VectorANNMode:         ddlANNMode,
+		TableKeyModel:         normKeyModel,
+		AllowUniqueKeyANN:     ddlAllowUniqueANN,
+		AutoPartitionInterval: normInterval,
+		AutoPartitionColumn:   strings.TrimSpace(*f.autoPartitionColumn),
+	}
+	return opts, transpileANNMode, allowANNPushdown, nil
 }
 
 func parseDorisSemver(raw string) (major, minor, patch int, ok bool) {
@@ -378,11 +459,61 @@ func probeDorisStartupVersion(ctx context.Context, sqlDB *sql.DB, sqlBackend *pr
 	return ver, nil
 }
 
+func startLazyDorisVersionProbe(
+	ctx context.Context,
+	interval time.Duration,
+	sqlDB *sql.DB,
+	sqlBackend *proxy.DorisSQLBackend,
+	srv *proxy.Server,
+	requestedVectorANN string,
+	baseDDLOpts schema.DorisDDLOptions,
+	logger *slog.Logger,
+) (context.CancelFunc, <-chan struct{}) {
+	probeCtx, probeCancel := context.WithCancel(ctx)
+	doneCh := make(chan struct{})
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	go func() {
+		defer close(doneCh)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-probeCtx.Done():
+				return
+			case <-ticker.C:
+				attemptCtx, attemptCancel := context.WithTimeout(probeCtx, 2*time.Second)
+				probedVer, err := probeDorisStartupVersion(attemptCtx, sqlDB, sqlBackend)
+				attemptCancel()
+				if err != nil {
+					continue
+				}
+				allowUniqueKeyANN := dorisSupportsUniqueKeyANN(probedVer)
+				ddlANNMode, _, _, ddlAllowUniqueANN, _ := resolveVectorANNConfig(requestedVectorANN, allowUniqueKeyANN, baseDDLOpts.TableKeyModel)
+				updated := baseDDLOpts
+				updated.VectorANNMode = ddlANNMode
+				updated.AllowUniqueKeyANN = ddlAllowUniqueANN
+				srv.SetDorisDDLOptions(updated)
+				if logger != nil {
+					logger.Info("lazy Apache Doris version probe succeeded",
+						slog.String("version", probedVer),
+						slog.Bool("allow_unique_key_ann", allowUniqueKeyANN),
+					)
+				}
+				return
+			}
+		}
+	}()
+	return probeCancel, doneCh
+}
+
 func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenFn serverListenFunc) error {
 	fs := flag.NewFlagSet("doris-es-proxy", flag.ContinueOnError)
 	if flagOut != nil {
 		fs.SetOutput(flagOut)
 	}
+	ddlFlags := registerCommonDDLFlags(fs)
 	var (
 		listenAddr                 = fs.String("listen", envOrDefault("LISTEN_ADDR", ":9200"), "Elasticsearch HTTP REST listen address (env: LISTEN_ADDR)")
 		dorisDSN                   = fs.String("doris-dsn", envOrDefault("DORIS_DSN", "root:@tcp(127.0.0.1:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s"), "Apache Doris FE MySQL wire protocol DSN (env: DORIS_DSN)")
@@ -406,18 +537,21 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		pathRepo                   = fs.String("path-repo", envOrDefault("DORIS_ES_PATH_REPO", ""), "Static comma-separated root directories for snapshot path.repo (env: DORIS_ES_PATH_REPO)")
 		repositoriesURLAllowedURLs = fs.String("repositories-url-allowed-urls", envOrDefault("DORIS_ES_REPOSITORIES_URL_ALLOWED_URLS", ""), "Static comma-separated URL patterns for snapshot repositories.url.allowed_urls (env: DORIS_ES_REPOSITORIES_URL_ALLOWED_URLS)")
 		esTargetVersion            = fs.String("es-version", envOrDefault("ES_TARGET_VERSION", ""), "Optional explicit Elasticsearch compatibility version (e.g. 8.15.5 or 7.10.2, env: ES_TARGET_VERSION)")
+		esDistribution             = fs.String("es-distribution", envOrDefault("ES_DISTRIBUTION", "elasticsearch"), "Root wire distribution identity: elasticsearch|opensearch (env: ES_DISTRIBUTION)")
 		bm25Mode                   = fs.String("bm25-mode", envOrDefault("BM25_MODE", "auto"), "BM25 corpus stats mode: auto|doris-score|exact-corpus-scan|approx (env: BM25_MODE)")
 		bm25MaxRows                = fs.Int("bm25-max-rows", envIntOrDefault("BM25_MAX_ROWS", 50000), "Row-count threshold above which --bm25-mode=auto skips full-table BM25 scans (env: BM25_MAX_ROWS)")
-		dorisReplicationNum        = fs.Int("doris-replication-num", envIntOrDefault("DORIS_REPLICATION_NUM", 1), "Default Apache Doris table replication_num property (env: DORIS_REPLICATION_NUM)")
 		dorisReplicationAlloc      = fs.String("doris-replication-allocation", envOrDefault("DORIS_REPLICATION_ALLOCATION", ""), "Optional Apache Doris table replication_allocation property (env: DORIS_REPLICATION_ALLOCATION)")
-		dorisCloud                 = fs.Bool("doris-cloud", envBoolOrDefault("DORIS_CLOUD", false), "Omit replication properties for Apache Doris Cloud / storage-compute separation (env: DORIS_CLOUD)")
 		dorisBucketsAuto           = fs.Bool("doris-buckets-auto", envBoolOrDefault("DORIS_BUCKETS_AUTO", false), "Emit DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO when explicit shards/buckets are unset (env: DORIS_BUCKETS_AUTO)")
 		dorisStoreRowColumn        = fs.Bool("doris-store-row-column", envBoolOrDefault("DORIS_STORE_ROW_COLUMN", true), "Set Apache Doris store_row_column table property for point lookups (env: DORIS_STORE_ROW_COLUMN)")
-		dorisVectorANN             = fs.String("doris-vector-ann", envOrDefault("DORIS_VECTOR_ANN", "off"), "Vector ANN index/pushdown mode: off|auto|hnsw|ivf (env: DORIS_VECTOR_ANN)")
 		catalogSyncInterval        = fs.Duration("catalog-sync-interval", envDurationOrDefault("CATALOG_SYNC_INTERVAL", 5*time.Second), "Periodic _es_catalog sync interval across proxy replicas (0s disables, env: CATALOG_SYNC_INTERVAL)")
 		dorisMaxOpenConns          = fs.Int("doris-max-open-conns", envIntOrDefault("DORIS_MAX_OPEN_CONNS", 50), "Maximum open Doris MySQL connections in pool (must be > 0, env: DORIS_MAX_OPEN_CONNS)")
 		dorisMaxIdleConns          = fs.Int("doris-max-idle-conns", envIntOrDefault("DORIS_MAX_IDLE_CONNS", 10), "Maximum idle Doris MySQL connections in pool (env: DORIS_MAX_IDLE_CONNS)")
 		dorisConnMaxLifetime       = fs.Duration("doris-conn-max-lifetime", envDurationOrDefault("DORIS_CONN_MAX_LIFETIME", 5*time.Minute), "Maximum lifetime of a pooled Doris MySQL connection (env: DORIS_CONN_MAX_LIFETIME)")
+		httpReadTimeout            = fs.Duration("http-read-timeout", envDurationOrDefault("HTTP_READ_TIMEOUT", 60*time.Second), "HTTP server read timeout (must be > 0, env: HTTP_READ_TIMEOUT)")
+		httpWriteTimeout           = fs.Duration("http-write-timeout", envDurationOrDefault("HTTP_WRITE_TIMEOUT", 120*time.Second), "HTTP server write timeout (must be > 0, env: HTTP_WRITE_TIMEOUT)")
+		httpIdleTimeout            = fs.Duration("http-idle-timeout", envDurationOrDefault("HTTP_IDLE_TIMEOUT", 120*time.Second), "HTTP server idle timeout (must be > 0, env: HTTP_IDLE_TIMEOUT)")
+		shutdownTimeout            = fs.Duration("shutdown-timeout", envDurationOrDefault("SHUTDOWN_TIMEOUT", 15*time.Second), "Graceful shutdown timeout (must be > 0, env: SHUTDOWN_TIMEOUT)")
+		shutdownDrainGrace         = fs.Duration("shutdown-drain-grace", envDurationOrDefault("SHUTDOWN_DRAIN_GRACE", 2*time.Second), "Pre-shutdown /readyz draining grace period (must be >= 0, env: SHUTDOWN_DRAIN_GRACE)")
 		logFormat                  = fs.String("log-format", envOrDefault("LOG_FORMAT", "json"), "Structured log format: json|text (env: LOG_FORMAT)")
 		logLevel                   = fs.String("log-level", envOrDefault("LOG_LEVEL", "info"), "Structured log level: debug|info|warn|error (env: LOG_LEVEL)")
 		inMemoryMode               = fs.Bool("in-memory", envBoolOrDefault("IN_MEMORY", false), "Run with in-memory shredded Doris emulator (env: IN_MEMORY)")
@@ -437,6 +571,10 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	if (*tlsCertFile != "") != (*tlsKeyFile != "") {
 		return fmt.Errorf("both --tls-cert and --tls-key must be provided together when TLS is enabled")
 	}
+	normESDist, err := normalizeESDistributionCLI(*esDistribution)
+	if err != nil {
+		return err
+	}
 	normBM25Mode, err := normalizeBM25ModeCLI(*bm25Mode)
 	if err != nil {
 		return err
@@ -444,10 +582,8 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	if *bm25MaxRows <= 0 {
 		return fmt.Errorf("--bm25-max-rows must be > 0, got %d", *bm25MaxRows)
 	}
-	if *dorisReplicationNum <= 0 {
-		return fmt.Errorf("--doris-replication-num must be > 0, got %d", *dorisReplicationNum)
-	}
-	if _, _, _, _, err := resolveVectorANNConfig(*dorisVectorANN, false, ""); err != nil {
+	ddlOpts, transpileANNMode, allowANNPushdown, err := ddlFlags.buildDDLOptions(false)
+	if err != nil {
 		return err
 	}
 	if *catalogSyncInterval < 0 {
@@ -462,24 +598,38 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	if *dorisConnMaxLifetime < 0 {
 		return fmt.Errorf("--doris-conn-max-lifetime must be >= 0, got %s", *dorisConnMaxLifetime)
 	}
+	if *httpReadTimeout <= 0 {
+		return fmt.Errorf("--http-read-timeout must be > 0, got %s", *httpReadTimeout)
+	}
+	if *httpWriteTimeout <= 0 {
+		return fmt.Errorf("--http-write-timeout must be > 0, got %s", *httpWriteTimeout)
+	}
+	if *httpIdleTimeout <= 0 {
+		return fmt.Errorf("--http-idle-timeout must be > 0, got %s", *httpIdleTimeout)
+	}
+	if *shutdownTimeout <= 0 {
+		return fmt.Errorf("--shutdown-timeout must be > 0, got %s", *shutdownTimeout)
+	}
+	if *shutdownDrainGrace < 0 {
+		return fmt.Errorf("--shutdown-drain-grace must be >= 0, got %s", *shutdownDrainGrace)
+	}
 	logger, err := buildSlogLogger(*logFormat, *logLevel, flagOut)
 	if err != nil {
 		return err
 	}
 
 	storeRowCol := *dorisStoreRowColumn
-	ddlOpts := schema.DorisDDLOptions{
-		ReplicationNum:        *dorisReplicationNum,
-		ReplicationAllocation: strings.TrimSpace(*dorisReplicationAlloc),
-		CloudMode:             *dorisCloud,
-		BucketsAuto:           *dorisBucketsAuto,
-		StoreRowColumn:        &storeRowCol,
-	}
+	ddlOpts.ReplicationAllocation = strings.TrimSpace(*dorisReplicationAlloc)
+	ddlOpts.BucketsAuto = *dorisBucketsAuto
+	ddlOpts.StoreRowColumn = &storeRowCol
 
 	var (
-		backend           proxy.DorisBackend
-		allowUniqueKeyANN bool
-		dorisVer          string
+		backend              proxy.DorisBackend
+		sqlDB                *sql.DB
+		sqlBackend           *proxy.DorisSQLBackend
+		needLazyVersionProbe bool
+		allowUniqueKeyANN    bool
+		dorisVer             string
 	)
 	if *inMemoryMode {
 		backend = proxy.NewMemoryBackend(*logSQL)
@@ -490,7 +640,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		)
 	} else {
 		effectiveDSN := proxy.ApplyDSNAuth(*dorisDSN, *dorisUser, *dorisPassword)
-		var sqlDB *sql.DB
 		if effectiveDSN != "" {
 			db, err := sql.Open("mysql", effectiveDSN)
 			if err != nil {
@@ -508,7 +657,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 			Timeout:        30 * time.Second,
 		})
 
-		sqlBackend := proxy.NewDorisSQLBackend(sqlDB, slClient)
+		sqlBackend = proxy.NewDorisSQLBackend(sqlDB, slClient)
 		if sqlDB != nil {
 			sqlDB.SetMaxOpenConns(*dorisMaxOpenConns)
 			sqlDB.SetMaxIdleConns(*dorisMaxIdleConns)
@@ -530,6 +679,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 			probedVer, verErr := probeDorisStartupVersion(verCtx, sqlDB, sqlBackend)
 			verCancel()
 			if verErr != nil {
+				needLazyVersionProbe = true
 				logger.Warn("startup Doris version probe failed; assuming Unique Key ANN unsupported until reachable",
 					slog.String("error", verErr.Error()),
 				)
@@ -543,9 +693,10 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 			}
 		}
 
-		ddlANNMode, _, _, ddlAllowUniqueANN, _ := resolveVectorANNConfig(*dorisVectorANN, allowUniqueKeyANN, ddlOpts.TableKeyModel)
-		ddlOpts.VectorANNMode = ddlANNMode
-		ddlOpts.AllowUniqueKeyANN = ddlAllowUniqueANN
+		ddlOpts, transpileANNMode, allowANNPushdown, _ = ddlFlags.buildDDLOptions(allowUniqueKeyANN)
+		ddlOpts.ReplicationAllocation = strings.TrimSpace(*dorisReplicationAlloc)
+		ddlOpts.BucketsAuto = *dorisBucketsAuto
+		ddlOpts.StoreRowColumn = &storeRowCol
 		sqlBackend.SetDDLOptions(ddlOpts)
 		sqlBackend.SetLogSQL(*logSQL)
 		backend = sqlBackend
@@ -562,10 +713,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		)
 	}
 
-	ddlANNMode, transpileANNMode, allowANNPushdown, ddlAllowUniqueANN, _ := resolveVectorANNConfig(*dorisVectorANN, allowUniqueKeyANN, ddlOpts.TableKeyModel)
-	ddlOpts.VectorANNMode = ddlANNMode
-	ddlOpts.AllowUniqueKeyANN = ddlAllowUniqueANN
-
 	srv := proxy.NewServer(*dorisDB, backend, transpiler.TranspilerOptions{
 		UseDoris4SearchFunc: *useDoris4SearchFunc,
 		VectorANNMode:       transpileANNMode,
@@ -573,6 +720,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	})
 	srv.SetLogger(logger)
 	srv.SetDorisDDLOptions(ddlOpts)
+	srv.SetESDistribution(normESDist)
 	srv.SetBM25Mode(normBM25Mode)
 	srv.SetBM25MaxRows(int64(*bm25MaxRows))
 	if strings.TrimSpace(*esTargetVersion) != "" {
@@ -625,6 +773,14 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 	bootCancel()
 
+	if needLazyVersionProbe && sqlDB != nil && sqlBackend != nil {
+		probeCancel, probeDone := startLazyDorisVersionProbe(ctx, 2*time.Second, sqlDB, sqlBackend, srv, *ddlFlags.vectorANN, ddlOpts, logger)
+		defer func() {
+			probeCancel()
+			<-probeDone
+		}()
+	}
+
 	if *catalogSyncInterval > 0 {
 		srv.SetCatalogSyncInterval(*catalogSyncInterval)
 		logger.Info("background catalog sync loop enabled", slog.Duration("interval", *catalogSyncInterval))
@@ -634,9 +790,9 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		Addr:              *listenAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      120 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		ReadTimeout:       *httpReadTimeout,
+		WriteTimeout:      *httpWriteTimeout,
+		IdleTimeout:       *httpIdleTimeout,
 		MaxHeaderBytes:    1 << 20,
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
@@ -646,12 +802,32 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	serveDone := make(chan struct{})
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
 		<-sigCtx.Done()
+		stop()
+		srv.MarkReadyzDraining()
+		if *shutdownDrainGrace > 0 {
+			select {
+			case <-serveDone:
+			default:
+				logger.Info("draining /readyz before HTTP shutdown", slog.Duration("drain_grace", *shutdownDrainGrace))
+				forceCtx, forceStop := signal.NotifyContext(context.WithoutCancel(ctx), syscall.SIGINT, syscall.SIGTERM)
+				drainTimer := time.NewTimer(*shutdownDrainGrace)
+				select {
+				case <-drainTimer.C:
+				case <-forceCtx.Done():
+					logger.Warn("force shutdown signal received during drain grace")
+				case <-serveDone:
+				}
+				drainTimer.Stop()
+				forceStop()
+			}
+		}
 		logger.Info("shutting down doris-es-proxy gracefully...")
-		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), *shutdownTimeout)
 		defer cancel()
 		_ = httpServer.Shutdown(shutCtx)
 		_ = srv.Close(shutCtx)
@@ -669,6 +845,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		logger.Info("HTTPS TLS listener enabled", slog.String("cert", *tlsCertFile))
 	}
 	serveErr := listenFn(httpServer, *tlsCertFile, *tlsKeyFile)
+	close(serveDone)
 	stop()
 	<-shutdownDone
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
@@ -784,12 +961,16 @@ func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Write
 	indexName := fs.String("index", "table_search_index", "Target Elasticsearch index name")
 	dorisDB := fs.String("db", "es_compat", "Target Apache Doris database name")
 	mappingPath := fs.String("mapping", "", "Optional path to Elasticsearch mapping JSON file (defaults to stdin)")
+	ddlFlags := registerCommonDDLFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ddlOpts, _, _, err := ddlFlags.buildDDLOptions(false)
+	if err != nil {
 		return err
 	}
 
 	var raw []byte
-	var err error
 	if *mappingPath != "" {
 		// #nosec G304 -- CLI subcommand explicitly reads user-specified local file path
 		raw, err = os.ReadFile(filepath.Clean(*mappingPath))
@@ -808,7 +989,7 @@ func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 	}
 	idxSchema := schema.CompileIndexSchema(*dorisDB, *indexName, spec)
-	_, _ = fmt.Fprintln(stdout, schema.GenerateCreateTableDDL(idxSchema))
+	_, _ = fmt.Fprintln(stdout, schema.GenerateCreateTableDDLWithOptions(idxSchema, ddlOpts))
 	return nil
 }
 
@@ -879,69 +1060,98 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 					summary = cStr
 				}
 				_, _ = fmt.Fprintf(stdout, "OK (%s)\n", summary)
-			}
-		}
 
-		// 2. FE HTTP /api/bootstrap
-		_, _ = fmt.Fprintf(stdout, "  2. Checking Doris FE HTTP (%s)... ", redactURLCredentials(*dorisHTTP))
-		httpStatus, httpErr := checkDoctorFEHTTP(ctx, *dorisHTTP, *dorisUser, *dorisPassword)
-		if httpErr != nil {
-			if httpStatus >= 400 {
-				_, _ = fmt.Fprintf(stdout, "FAIL (HTTP %d)\n", httpStatus)
-			} else {
-				_, _ = fmt.Fprintf(stdout, "UNREACHABLE (%v)\n", httpErr)
-			}
-			failures = append(failures, fmt.Sprintf("FE HTTP check failed: %v", httpErr))
-		} else {
-			_, _ = fmt.Fprintf(stdout, "OK (HTTP %d)\n", httpStatus)
-		}
+				// 2. FE HTTP /api/bootstrap
+				_, _ = fmt.Fprintf(stdout, "  2. Checking Doris FE HTTP (%s)... ", redactURLCredentials(*dorisHTTP))
+				httpStatus, httpErr := checkDoctorFEHTTP(ctx, *dorisHTTP, *dorisUser, *dorisPassword)
+				if httpErr != nil {
+					if httpStatus >= 400 {
+						_, _ = fmt.Fprintf(stdout, "FAIL (HTTP %d)\n", httpStatus)
+					} else {
+						_, _ = fmt.Fprintf(stdout, "UNREACHABLE (%v)\n", httpErr)
+					}
+					failures = append(failures, fmt.Sprintf("FE HTTP check failed: %v", httpErr))
+				} else {
+					_, _ = fmt.Fprintf(stdout, "OK (HTTP %d)\n", httpStatus)
+				}
 
-		// 3. SHOW BACKENDS (require >= 1 alive BE)
-		_, _ = fmt.Fprintf(stdout, "  3. Checking Doris Backends (SHOW BACKENDS)... ")
-		if !mysqlOK {
-			_, _ = fmt.Fprintf(stdout, "SKIPPED (MySQL unreachable)\n")
-		} else {
-			nodes, beErr := proxy.NewDorisSQLBackend(db, nil).ShowBackendsTelemetry(ctx)
-			if beErr != nil {
-				_, _ = fmt.Fprintf(stdout, "FAIL (%v)\n", beErr)
-				failures = append(failures, fmt.Sprintf("SHOW BACKENDS failed: %v", beErr))
-			} else {
-				aliveBEs := 0
-				for _, node := range nodes {
-					if node.Alive {
-						aliveBEs++
+				// 3. SHOW BACKENDS (require >= 1 alive BE)
+				_, _ = fmt.Fprintf(stdout, "  3. Checking Doris Backends (SHOW BACKENDS)... ")
+				nodes, beErr := proxy.NewDorisSQLBackend(db, nil).ShowBackendsTelemetry(ctx)
+				if beErr != nil {
+					_, _ = fmt.Fprintf(stdout, "FAIL (%v)\n", beErr)
+					failures = append(failures, fmt.Sprintf("SHOW BACKENDS failed: %v", beErr))
+				} else {
+					aliveBEs := 0
+					for _, node := range nodes {
+						if node.Alive {
+							aliveBEs++
+						}
+					}
+					if aliveBEs < 1 {
+						_, _ = fmt.Fprintf(stdout, "FAIL (0/%d alive)\n", len(nodes))
+						failures = append(failures, fmt.Sprintf("no alive Doris backends (0/%d alive)", len(nodes)))
+					} else {
+						_, _ = fmt.Fprintf(stdout, "OK (%d/%d alive)\n", aliveBEs, len(nodes))
 					}
 				}
-				if aliveBEs < 1 {
-					_, _ = fmt.Fprintf(stdout, "FAIL (0/%d alive)\n", len(nodes))
-					failures = append(failures, fmt.Sprintf("no alive Doris backends (0/%d alive)", len(nodes)))
+
+				// 4. _es_catalog presence & readability (non-fatal if fresh uninitialized cluster)
+				safeDB := escapeDorisBacktickIdent(*dorisDB)
+				_, _ = fmt.Fprintf(stdout, "  4. Checking Doris catalog (`%s`.`_es_catalog`)... ", safeDB)
+				if strings.TrimSpace(*dorisDB) == "" {
+					_, _ = fmt.Fprintf(stdout, "SKIPPED (--doris-db empty)\n")
 				} else {
-					_, _ = fmt.Fprintf(stdout, "OK (%d/%d alive)\n", aliveBEs, len(nodes))
+					// #nosec G201 -- identifier is strictly sanitized via schema.SanitizeDorisIdentifier and backtick-escaped
+					catalogSQL := fmt.Sprintf("SELECT COUNT(*) FROM `%s`.`_es_catalog`", safeDB)
+					var catalogCount int64
+					if catErr := db.QueryRowContext(ctx, catalogSQL).Scan(&catalogCount); catErr != nil {
+						if isDoctorMissingCatalogError(catErr) {
+							_, _ = fmt.Fprintf(stdout, "NOT_INITIALIZED (ok) [_es_catalog absent]\n")
+						} else {
+							_, _ = fmt.Fprintf(stdout, "FAIL (%v)\n", catErr)
+							failures = append(failures, fmt.Sprintf("_es_catalog check failed: %v", catErr))
+						}
+					} else {
+						_, _ = fmt.Fprintf(stdout, "OK (%d entries) [_es_catalog present]\n", catalogCount)
+					}
+				}
+
+				// 5. Doris version & Unique Key ANN capability
+				_, _ = fmt.Fprintf(stdout, "  5. Checking Doris Vector ANN capability... ")
+				annSupported := dorisSupportsUniqueKeyANN(vStr) || dorisSupportsUniqueKeyANN(cStr)
+				if annSupported {
+					_, _ = fmt.Fprintf(stdout, "OK (Unique Key ANN supported, doris_version=%s)\n", summary)
+				} else {
+					_, _ = fmt.Fprintf(stdout, "INFO (Unique Key ANN unsupported, doris_version=%s; duplicate key model required for ANN)\n", summary)
 				}
 			}
 		}
 
-		// 4. _es_catalog readability (non-fatal if fresh uninitialized cluster)
-		safeDB := escapeDorisBacktickIdent(*dorisDB)
-		_, _ = fmt.Fprintf(stdout, "  4. Checking Doris catalog (`%s`.`_es_catalog`)... ", safeDB)
 		if !mysqlOK {
-			_, _ = fmt.Fprintf(stdout, "SKIPPED (MySQL unreachable)\n")
-		} else if strings.TrimSpace(*dorisDB) == "" {
-			_, _ = fmt.Fprintf(stdout, "SKIPPED (--doris-db empty)\n")
-		} else {
-			// #nosec G201 -- identifier is strictly sanitized via schema.SanitizeDorisIdentifier and backtick-escaped
-			catalogSQL := fmt.Sprintf("SELECT COUNT(*) FROM `%s`.`_es_catalog`", safeDB)
-			var catalogCount int64
-			if catErr := db.QueryRowContext(ctx, catalogSQL).Scan(&catalogCount); catErr != nil {
-				if isDoctorMissingCatalogError(catErr) {
-					_, _ = fmt.Fprintf(stdout, "NOT_INITIALIZED (ok)\n")
+			// 2. FE HTTP /api/bootstrap
+			_, _ = fmt.Fprintf(stdout, "  2. Checking Doris FE HTTP (%s)... ", redactURLCredentials(*dorisHTTP))
+			httpStatus, httpErr := checkDoctorFEHTTP(ctx, *dorisHTTP, *dorisUser, *dorisPassword)
+			if httpErr != nil {
+				if httpStatus >= 400 {
+					_, _ = fmt.Fprintf(stdout, "FAIL (HTTP %d)\n", httpStatus)
 				} else {
-					_, _ = fmt.Fprintf(stdout, "FAIL (%v)\n", catErr)
-					failures = append(failures, fmt.Sprintf("_es_catalog check failed: %v", catErr))
+					_, _ = fmt.Fprintf(stdout, "UNREACHABLE (%v)\n", httpErr)
 				}
+				failures = append(failures, fmt.Sprintf("FE HTTP check failed: %v", httpErr))
 			} else {
-				_, _ = fmt.Fprintf(stdout, "OK (%d entries)\n", catalogCount)
+				_, _ = fmt.Fprintf(stdout, "OK (HTTP %d)\n", httpStatus)
 			}
+
+			// 3. SHOW BACKENDS
+			_, _ = fmt.Fprintf(stdout, "  3. Checking Doris Backends (SHOW BACKENDS)... SKIPPED (MySQL unreachable)\n")
+
+			// 4. _es_catalog
+			safeDB := escapeDorisBacktickIdent(*dorisDB)
+			_, _ = fmt.Fprintf(stdout, "  4. Checking Doris catalog (`%s`.`_es_catalog`)... SKIPPED (MySQL unreachable)\n", safeDB)
+
+			// 5. Vector ANN capability
+			_, _ = fmt.Fprintf(stdout, "  5. Checking Doris Vector ANN capability... SKIPPED (MySQL unreachable)\n")
 		}
 
 		if len(failures) > 0 {
@@ -1039,7 +1249,12 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 	esPassword := fs.String("es-password", envOrDefault("ES_PASSWORD", ""), "Optional source Elasticsearch Basic Auth password (env: ES_PASSWORD)")
 	esAPIKey := fs.String("es-api-key", envOrDefault("ES_API_KEY", ""), "Optional source Elasticsearch ApiKey / Bearer token (env: ES_API_KEY)")
 	esInsecure := fs.Bool("es-insecure-skip-verify", false, "Skip TLS certificate verification when connecting to source Elasticsearch")
+	ddlFlags := registerCommonDDLFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ddlOpts, _, _, err := ddlFlags.buildDDLOptions(false)
+	if err != nil {
 		return err
 	}
 
@@ -1111,7 +1326,7 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 			entry := byIndex[idxName]
 			compiled := schema.CompileIndexSchema(*dorisDB, idxName, entry.Mappings)
 			safeCommentName := strings.NewReplacer("\n", " ", "\r", " ").Replace(idxName)
-			ddlContent := fmt.Sprintf("-- Index: %s (Doris table: `%s`.`%s`)\n%s\n", safeCommentName, strings.ReplaceAll(compiled.DorisDB, "`", "``"), strings.ReplaceAll(compiled.DorisTable, "`", "``"), schema.GenerateCreateTableDDL(compiled))
+			ddlContent := fmt.Sprintf("-- Index: %s (Doris table: `%s`.`%s`)\n%s\n", safeCommentName, strings.ReplaceAll(compiled.DorisDB, "`", "``"), strings.ReplaceAll(compiled.DorisTable, "`", "``"), schema.GenerateCreateTableDDLWithOptions(compiled, ddlOpts))
 			fileName := schema.SanitizeDorisIdentifier(idxName) + ".sql"
 			if err := os.WriteFile(filepath.Join(cleanDir, fileName), []byte(ddlContent), 0o600); err != nil {
 				return fmt.Errorf("failed to write %s: %w", fileName, err)
@@ -1126,7 +1341,7 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 		entry := byIndex[idxName]
 		compiled := schema.CompileIndexSchema(*dorisDB, idxName, entry.Mappings)
 		safeCommentName := strings.NewReplacer("\n", " ", "\r", " ").Replace(idxName)
-		_, _ = fmt.Fprintf(stdout, "-- Index: %s (Doris table: `%s`.`%s`)\n%s\n\n", safeCommentName, strings.ReplaceAll(compiled.DorisDB, "`", "``"), strings.ReplaceAll(compiled.DorisTable, "`", "``"), schema.GenerateCreateTableDDL(compiled))
+		_, _ = fmt.Fprintf(stdout, "-- Index: %s (Doris table: `%s`.`%s`)\n%s\n\n", safeCommentName, strings.ReplaceAll(compiled.DorisDB, "`", "``"), strings.ReplaceAll(compiled.DorisTable, "`", "``"), schema.GenerateCreateTableDDLWithOptions(compiled, ddlOpts))
 	}
 	return nil
 }

@@ -32,6 +32,7 @@ spec:
       labels:
         app.kubernetes.io/name: doris-es-proxy
     spec:
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -39,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: doris-es-proxy
-          image: ghcr.io/es2doris/doris-es-proxy:v0.23.0
+          image: ghcr.io/es2doris/doris-es-proxy:v0.24.0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -69,6 +70,14 @@ spec:
               value: "8388608"
             - name: QUERY_CACHE_TTL
               value: "0s"
+            - name: BM25_MODE
+              value: "auto"
+            - name: CATALOG_SYNC_INTERVAL
+              value: "5s"
+            - name: DORIS_REPLICATION_NUM
+              value: "1"
+            - name: DORIS_MAX_OPEN_CONNS
+              value: "50"
             # Optional inbound authentication and TLS (set via Kubernetes Secret in production):
             # - name: BASIC_AUTH_USER
             #   valueFrom: { secretKeyRef: { name: doris-es-proxy-auth, key: BASIC_AUTH_USER } }
@@ -80,18 +89,32 @@ spec:
             #   value: "/etc/doris-es-proxy/tls/tls.crt"
             # - name: TLS_KEY_FILE
             #   value: "/etc/doris-es-proxy/tls/tls.key"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http-es
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 20
           readinessProbe:
             httpGet:
               path: /readyz
               port: http-es
             initialDelaySeconds: 2
             periodSeconds: 5
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /healthz
               port: http-es
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/doris-es-proxy", "sleep", "5s"]
           resources:
             requests:
               cpu: 100m

@@ -346,8 +346,10 @@ func TestRound66CovFeatures_SecurityDataStreamAutoscalingMLESQLSQLAndEQL(t *test
 	alicePW1Hdr := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("alice:pw1"))}
 	alicePW2Hdr := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("alice:pw2"))}
 	mustSec(http.MethodGet, "/_security/user", "", nil, http.StatusOK)
-	mustSec(http.MethodPut, "/_security/user/alice", `{"password":"pw1","roles":["superuser"],"full_name":"Alice"}`, nil, http.StatusOK)
-	mustSec(http.MethodPost, "/_security/user/alice/_disable", "", alicePW1Hdr, http.StatusOK)
+	mustSec(http.MethodPut, "/_security/user/secadmin_r66", `{"password":"adminpw","roles":["superuser"]}`, nil, http.StatusOK)
+	secAdminR66Hdr := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("secadmin_r66:adminpw"))}
+	mustSec(http.MethodPut, "/_security/user/alice", `{"password":"pw1","roles":["superuser"],"full_name":"Alice"}`, secAdminR66Hdr, http.StatusOK)
+	mustSec(http.MethodPost, "/_security/user/alice/_disable", "", secAdminR66Hdr, http.StatusOK)
 	// While alice is disabled, alice cannot authenticate with Basic auth; re-enable using admin-free sub-request on another admin or verify 401 first.
 	stDisabled, _, _, _ := doR66CovHTTP(t, secH, http.MethodGet, "/_security/user/alice", "", alicePW1Hdr)
 	if stDisabled != http.StatusUnauthorized {
@@ -387,8 +389,9 @@ func TestRound66CovFeatures_SecurityDataStreamAutoscalingMLESQLSQLAndEQL(t *test
 	mustSec2(http.MethodPost, "/_security/service/elastic/kibana/credential/token/t1", "", adminHdr, http.StatusOK)
 	mustSec2(http.MethodGet, "/_security/service/elastic/kibana/credential", "", adminHdr, http.StatusOK)
 	mustSec2(http.MethodDelete, "/_security/service/elastic/kibana/credential/token/t1", "", adminHdr, http.StatusOK)
-	mustSec2(http.MethodPost, "/_security/oauth2/token", `{"grant_type":"client_credentials"}`, adminHdr, http.StatusOK)
-	mustSec2(http.MethodDelete, "/_security/oauth2/token", `{"token":"dummy"}`, adminHdr, http.StatusOK)
+	tokResp := mustSec2(http.MethodPost, "/_security/oauth2/token", `{"grant_type":"client_credentials"}`, adminHdr, http.StatusOK)
+	mustSec2(http.MethodDelete, "/_security/oauth2/token", `{"token":"dummy"}`, adminHdr, http.StatusNotFound)
+	mustSec2(http.MethodDelete, "/_security/oauth2/token", fmt.Sprintf(`{"token":%q}`, tokResp["access_token"]), adminHdr, http.StatusOK)
 	mustSec2(http.MethodDelete, "/_security/role/cov_role", "", adminHdr, http.StatusOK)
 
 	// Autoscaling policy + capacity.
@@ -1213,7 +1216,8 @@ func TestRound66CovFeatures_SimulateIndexTemplateConnectorClaimAndHeadMappingTyp
 
 	// 2. handleConnectorSyncJobClaimRound57 (`POST /_connector/_sync_job/_claim` & `/{id}/_claim`)
 	mustR66CovHTTP(t, h, http.MethodGet, "/_connector/_sync_job/_claim", "", http.StatusMethodNotAllowed)
-	mustR66CovHTTP(t, h, http.MethodPost, "/_connector/_sync_job/missing_job/_claim", `{}`, http.StatusNotFound)
+	mustR66CovHTTP(t, h, http.MethodPost, "/_connector/_sync_job/missing_job/_claim", `{}`, http.StatusBadRequest)
+	mustR66CovHTTP(t, h, http.MethodPost, "/_connector/_sync_job/missing_job/_claim", `{"worker_hostname":"w1"}`, http.StatusNotFound)
 	connResp := mustR66CovHTTP(t, h, http.MethodPost, "/_connector", `{"name":"conn_b7","index_name":"conn_idx_b7","service_type":"postgresql"}`, http.StatusCreated)
 	connID, _ := connResp["id"].(string)
 	if connID != "" {

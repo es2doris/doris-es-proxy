@@ -135,6 +135,11 @@ func TestRound62_Coverage_RRF_Profile_SAYT_And_SignificantText(t *testing.T) {
 		t.Fatalf("expected 400 when specifying both [retriever] and [rank], got (%d): %v", st, res)
 	}
 
+	stRS, resRS := doStatusR62Cov(t, srv, http.MethodPut, "/_query_rules/rs1", `{"rules":[{"rule_id":"r1","type":"pinned","criteria":[{"type":"exact","metadata":"q","values":["never_match"]}],"actions":{"ids":["nonexistent"]}}]}`)
+	if stRS != http.StatusOK && stRS != http.StatusCreated {
+		t.Fatalf("expected 200/201 creating query ruleset rs1, got (%d): %v", stRS, resRS)
+	}
+
 	// 2. RRF via `retriever.rrf` (with standard, knn, nested rule/text_similarity_reranker, filter, explain, profile, aggs)
 	st, res = doStatusR62Cov(t, srv, http.MethodPost, "/r62_hybrid/_search", `{
 		"from": 0,

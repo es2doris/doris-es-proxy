@@ -108,12 +108,11 @@ func newPromHistogramR67(buckets []float64) *promHistogramR67 {
 }
 
 func (h *promHistogramR67) observe(seconds float64) {
-	if h == nil || math.IsNaN(seconds) || seconds < 0 {
-		if seconds < 0 {
-			seconds = 0
-		} else {
-			return
-		}
+	if h == nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return
+	}
+	if seconds < 0 {
+		seconds = 0
 	}
 	h.count.Add(1)
 	for {
@@ -123,13 +122,20 @@ func (h *promHistogramR67) observe(seconds float64) {
 			break
 		}
 	}
+	if len(h.counts) == 0 {
+		return
+	}
 	for i, bound := range h.buckets {
 		if seconds <= bound {
-			h.counts[i].Add(1)
+			if i < len(h.counts) {
+				h.counts[i].Add(1)
+			}
 			return
 		}
 	}
-	h.counts[len(h.buckets)].Add(1)
+	if len(h.buckets) < len(h.counts) {
+		h.counts[len(h.buckets)].Add(1)
+	}
 }
 
 func (h *promHistogramR67) writePrometheus(sb *strings.Builder, name, help string) {
@@ -140,10 +146,14 @@ func (h *promHistogramR67) writePrometheus(sb *strings.Builder, name, help strin
 	_, _ = fmt.Fprintf(sb, "# TYPE %s histogram\n", name)
 	var cumulative uint64
 	for i, bound := range h.buckets {
-		cumulative += h.counts[i].Load()
+		if i < len(h.counts) {
+			cumulative += h.counts[i].Load()
+		}
 		_, _ = fmt.Fprintf(sb, "%s_bucket{le=\"%s\"} %d\n", name, strconv.FormatFloat(bound, 'g', -1, 64), cumulative)
 	}
-	cumulative += h.counts[len(h.buckets)].Load()
+	if len(h.buckets) < len(h.counts) {
+		cumulative += h.counts[len(h.buckets)].Load()
+	}
 	_, _ = fmt.Fprintf(sb, "%s_bucket{le=\"+Inf\"} %d\n", name, cumulative)
 	_, _ = fmt.Fprintf(sb, "%s_sum %.6f\n", name, math.Float64frombits(h.sumBits.Load()))
 	_, _ = fmt.Fprintf(sb, "%s_count %d\n", name, h.count.Load())
@@ -198,6 +208,292 @@ func statusClassLabelR67(status int) string {
 	}
 }
 
+var allowedTopLevelUnderscoreRoutesR68 = map[string]struct{}{
+	"_search":             {},
+	"_msearch":            {},
+	"_count":              {},
+	"_bulk":               {},
+	"_mget":               {},
+	"_mapping":            {},
+	"_mappings":           {},
+	"_settings":           {},
+	"_alias":              {},
+	"_aliases":            {},
+	"_stats":              {},
+	"_refresh":            {},
+	"_flush":              {},
+	"_forcemerge":         {},
+	"_field_caps":         {},
+	"_terms_enum":         {},
+	"_analyze":            {},
+	"_pit":                {},
+	"_scroll":             {},
+	"_search_shards":      {},
+	"_validate":           {},
+	"_explain":            {},
+	"_update_by_query":    {},
+	"_delete_by_query":    {},
+	"_rank_eval":          {},
+	"_tasks":              {},
+	"_recovery":           {},
+	"_segments":           {},
+	"_shard_stores":       {},
+	"_xpack":              {},
+	"_transform":          {},
+	"_dangling":           {},
+	"_capabilities":       {},
+	"_script_context":     {},
+	"_script_language":    {},
+	"_script_languages":   {},
+	"_index_template":     {},
+	"_template":           {},
+	"_component_template": {},
+	"_data_stream":        {},
+	"_nodes":              {},
+	"_cluster":            {},
+	"_cat":                {},
+	"_security":           {},
+	"_ilm":                {},
+	"_slm":                {},
+	"_ingest":             {},
+	"_enrich":             {},
+	"_snapshot":           {},
+	"_scripts":            {},
+	"_doris":              {},
+	"_internal":           {},
+	"_info":               {},
+	"_remote":             {},
+	"_watcher":            {},
+	"_autoscaling":        {},
+	"_cache":              {},
+	"_render":             {},
+	"_mpercolate":         {},
+	"_all":                {},
+	"_resolve":            {},
+}
+
+var allowedSubRoutesByTopPrefixR68 = map[string]map[string]struct{}{
+	"_cluster": {
+		"health":        {},
+		"settings":      {},
+		"state":         {},
+		"stats":         {},
+		"allocation":    {},
+		"pending_tasks": {},
+		"reroute":       {},
+	},
+	"_security": {
+		"_authenticate": {},
+		"user":          {},
+		"role":          {},
+		"role_mapping":  {},
+		"api_key":       {},
+		"service":       {},
+		"privilege":     {},
+	},
+	"_cat": {
+		"allocation":              {},
+		"shards":                  {},
+		"master":                  {},
+		"nodes":                   {},
+		"tasks":                   {},
+		"indices":                 {},
+		"segments":                {},
+		"count":                   {},
+		"recovery":                {},
+		"health":                  {},
+		"pending_tasks":           {},
+		"aliases":                 {},
+		"thread_pool":             {},
+		"plugins":                 {},
+		"fielddata":               {},
+		"nodeattrs":               {},
+		"repositories":            {},
+		"snapshots":               {},
+		"templates":               {},
+		"index_templates":         {},
+		"component_templates":     {},
+		"transforms":              {},
+		"data_streams":            {},
+		"ml_anomaly_detectors":    {},
+		"ml_jobs":                 {},
+		"ml_datafeeds":            {},
+		"ml_trained_models":       {},
+		"ml_data_frame_analytics": {},
+	},
+	"_doris": {
+		"explain":      {},
+		"ui":           {},
+		"slowlog":      {},
+		"shadow_stats": {},
+		"metrics":      {},
+	},
+	"_internal": {
+		"desired_balance":          {},
+		"desired_nodes":            {},
+		"prevalidate_node_removal": {},
+	},
+	"_ilm": {
+		"policy":                {},
+		"explain":               {},
+		"status":                {},
+		"start":                 {},
+		"stop":                  {},
+		"migrate_to_data_tiers": {},
+	},
+	"_slm": {
+		"policy": {},
+		"status": {},
+		"start":  {},
+		"stop":   {},
+		"stats":  {},
+	},
+	"_ingest": {
+		"pipeline":  {},
+		"_simulate": {},
+	},
+	"_enrich": {
+		"policy": {},
+		"_stats": {},
+		"stats":  {},
+	},
+	"_nodes": {
+		"stats":                  {},
+		"info":                   {},
+		"hot_threads":            {},
+		"usage":                  {},
+		"reload_secure_settings": {},
+	},
+	"_resolve": {
+		"index":   {},
+		"cluster": {},
+	},
+	"_search": {
+		"template": {},
+		"scroll":   {},
+	},
+	"_msearch": {
+		"template": {},
+	},
+	"_render": {
+		"template": {},
+	},
+	"_tasks": {
+		"_cancel": {},
+	},
+	"_cache": {
+		"clear": {},
+	},
+	"_flush": {
+		"synced": {},
+	},
+	"_validate": {
+		"query": {},
+	},
+	"_pit": {
+		"_all": {},
+	},
+	"_data_stream": {
+		"_stats":  {},
+		"_modify": {},
+	},
+	"_index_template": {
+		"_simulate": {},
+	},
+	"_remote": {
+		"info": {},
+	},
+}
+
+var allowedIndexUnderscoreRoutesR68 = map[string]struct{}{
+	"_doc":             {},
+	"_create":          {},
+	"_update":          {},
+	"_source":          {},
+	"_search":          {},
+	"_knn_search":      {},
+	"_msearch":         {},
+	"_mpercolate":      {},
+	"_mget":            {},
+	"_count":           {},
+	"_stats":           {},
+	"_search_shards":   {},
+	"_bulk":            {},
+	"_refresh":         {},
+	"_flush":           {},
+	"_forcemerge":      {},
+	"_update_by_query": {},
+	"_delete_by_query": {},
+	"_field_caps":      {},
+	"_terms_enum":      {},
+	"_analyze":         {},
+	"_pit":             {},
+	"_rollover":        {},
+	"_termvectors":     {},
+	"_termvector":      {},
+	"_mtermvectors":    {},
+	"_mtermvector":     {},
+	"_rank_eval":       {},
+	"_recovery":        {},
+	"_segments":        {},
+	"_shard_stores":    {},
+	"_open":            {},
+	"_close":           {},
+	"_clone":           {},
+	"_split":           {},
+	"_shrink":          {},
+	"_freeze":          {},
+	"_unfreeze":        {},
+	"_mapping":         {},
+	"_mappings":        {},
+	"_settings":        {},
+	"_alias":           {},
+	"_aliases":         {},
+	"_validate":        {},
+	"_explain":         {},
+	"_cache":           {},
+	"_doris":           {},
+	"_resolve":         {},
+	"_tasks":           {},
+}
+
+var allowedTypeUnderscoreRoutesR68 = map[string]struct{}{
+	"_doc":         {},
+	"_create":      {},
+	"_update":      {},
+	"_source":      {},
+	"_search":      {},
+	"_msearch":     {},
+	"_count":       {},
+	"_bulk":        {},
+	"_mget":        {},
+	"_mapping":     {},
+	"_mappings":    {},
+	"_explain":     {},
+	"_termvectors": {},
+}
+
+func normalizePromMethodLabelR68(method string) string {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "", http.MethodGet:
+		return http.MethodGet
+	case http.MethodPost:
+		return http.MethodPost
+	case http.MethodPut:
+		return http.MethodPut
+	case http.MethodDelete:
+		return http.MethodDelete
+	case http.MethodHead:
+		return http.MethodHead
+	case http.MethodOptions:
+		return http.MethodOptions
+	case http.MethodPatch:
+		return http.MethodPatch
+	default:
+		return "OTHER"
+	}
+}
+
 func normalizePromRouteLabelR67(path string) string {
 	trimmed := strings.Trim(path, "/")
 	if trimmed == "" {
@@ -212,31 +508,53 @@ func normalizePromRouteLabelR67(path string) string {
 	case segs[0] == "metrics" || segs[0] == "_prometheus" || (len(segs) >= 2 && segs[0] == "_doris" && segs[1] == "metrics"):
 		return "/metrics"
 	case strings.HasPrefix(segs[0], "_"):
-		if len(segs) >= 2 && strings.HasPrefix(segs[1], "_") || len(segs) == 2 && segs[0] == "_internal" {
-			return "/" + segs[0] + "/" + segs[1]
+		if _, ok := allowedTopLevelUnderscoreRoutesR68[segs[0]]; !ok {
+			return "/_other"
 		}
-		if len(segs) >= 2 && (segs[0] == "_cluster" || segs[0] == "_security" || segs[0] == "_cat" || segs[0] == "_doris" || segs[0] == "_internal") {
-			return "/" + segs[0] + "/" + segs[1]
+		if len(segs) >= 2 {
+			if subAllowed, hasSubMap := allowedSubRoutesByTopPrefixR68[segs[0]]; hasSubMap {
+				if _, ok := subAllowed[segs[1]]; ok {
+					return "/" + segs[0] + "/" + segs[1]
+				}
+				return "/" + segs[0] + "/_other"
+			}
+			return "/" + segs[0] + "/{id}"
 		}
 		return "/" + segs[0]
 	case len(segs) == 1:
 		return "/{index}"
-	case segs[1] == "_doc" || segs[1] == "_create" || segs[1] == "_update" || segs[1] == "_source":
-		return "/{index}/" + segs[1]
-	case strings.HasPrefix(segs[1], "_"):
-		return "/{index}/" + segs[1]
 	case len(segs) >= 3 && strings.HasPrefix(segs[2], "_"):
-		return "/{index}/_type/" + segs[2]
+		if _, ok := allowedTypeUnderscoreRoutesR68[segs[2]]; ok {
+			return "/{index}/_type/" + segs[2]
+		}
+		return "/{index}/_type/_other"
+	case strings.HasPrefix(segs[1], "_"):
+		if _, ok := allowedIndexUnderscoreRoutesR68[segs[1]]; ok {
+			return "/{index}/" + segs[1]
+		}
+		return "/{index}/_other"
 	default:
 		return "/{index}/{resource}"
 	}
 }
 
 func escapePromLabelValueR67(v string) string {
-	v = strings.ReplaceAll(v, `\`, `\\`)
-	v = strings.ReplaceAll(v, `"`, `\"`)
-	v = strings.ReplaceAll(v, "\n", `\n`)
-	return v
+	var b strings.Builder
+	b.Grow(len(v))
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			continue
+		}
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // RecordHTTPRequest records request latency and bounded route/status counters.
@@ -245,11 +563,8 @@ func (m *ProxyMetricsR67) RecordHTTPRequest(method, rawPath string, status int, 
 		return
 	}
 	m.httpDuration.observe(dur.Seconds())
-	if method == "" {
-		method = http.MethodGet
-	}
 	key := httpRouteMetricKeyR67{
-		method:      strings.ToUpper(method),
+		method:      normalizePromMethodLabelR68(method),
 		route:       normalizePromRouteLabelR67(rawPath),
 		statusClass: statusClassLabelR67(status),
 	}
@@ -261,7 +576,7 @@ func (m *ProxyMetricsR67) RecordHTTPRequest(method, rawPath string, status int, 
 		ctr, ok = m.httpByRoute[key]
 		if !ok {
 			if len(m.httpByRoute) >= maxHTTPMetricRouteKeysR67 {
-				key.route = "/{other}"
+				key.route = "/_other"
 				ctr = m.httpByRoute[key]
 			}
 			if ctr == nil {
@@ -466,6 +781,18 @@ func (m *ProxyMetricsR67) WritePrometheusMetrics(sb *strings.Builder, dbStats *s
 		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"idle\"} %d\n", dbStats.Idle)
 		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"wait_count\"} %d\n", dbStats.WaitCount)
 		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"wait_duration_seconds\"} %.6f\n", dbStats.WaitDuration.Seconds())
+
+		sb.WriteString("# HELP doris_es_proxy_db_pool_max_open_connections Maximum number of open connections to the database.\n")
+		sb.WriteString("# TYPE doris_es_proxy_db_pool_max_open_connections gauge\n")
+		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_max_open_connections %d\n", dbStats.MaxOpenConnections)
+
+		sb.WriteString("# HELP doris_es_proxy_db_pool_wait_count_total Total number of connections waited for.\n")
+		sb.WriteString("# TYPE doris_es_proxy_db_pool_wait_count_total counter\n")
+		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_wait_count_total %d\n", dbStats.WaitCount)
+
+		sb.WriteString("# HELP doris_es_proxy_db_pool_wait_duration_seconds_total Total time blocked waiting for a new connection in seconds.\n")
+		sb.WriteString("# TYPE doris_es_proxy_db_pool_wait_duration_seconds_total counter\n")
+		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_wait_duration_seconds_total %.6f\n", dbStats.WaitDuration.Seconds())
 	}
 
 	var ms runtime.MemStats
@@ -494,12 +821,40 @@ type readyzCacheR67 struct {
 	ttl      time.Duration
 	snapshot *readyzSnapshotR67
 	sf       sfGroupR67
+	draining atomic.Bool
 }
 
 func newReadyzCacheR67() *readyzCacheR67 {
 	return &readyzCacheR67{
 		ttl: defaultReadyzCacheTTL,
 	}
+}
+
+func (rc *readyzCacheR67) markDraining() {
+	if rc == nil {
+		return
+	}
+	rc.draining.Store(true)
+	rc.mu.Lock()
+	rc.snapshot = nil
+	rc.mu.Unlock()
+}
+
+func (rc *readyzCacheR67) isDraining() bool {
+	return rc != nil && rc.draining.Load()
+}
+
+// MarkReadyzDraining puts `/readyz` into immediate draining mode (returning 503 {"status":"draining"}).
+func (s *Server) MarkReadyzDraining() {
+	if s == nil || s.readyzCache == nil {
+		return
+	}
+	s.readyzCache.markDraining()
+}
+
+// IsReadyzDraining reports whether the server has been marked draining for `/readyz`.
+func (s *Server) IsReadyzDraining() bool {
+	return s != nil && s.readyzCache != nil && s.readyzCache.isDraining()
 }
 
 func cloneReadyzPayloadR67(in map[string]any) map[string]any {
@@ -514,6 +869,11 @@ func cloneReadyzPayloadR67(in map[string]any) map[string]any {
 }
 
 func (rc *readyzCacheR67) check(ctx context.Context, s *Server) (int, map[string]any) {
+	if rc.isDraining() || s.IsReadyzDraining() {
+		return http.StatusServiceUnavailable, map[string]any{
+			"status": "draining",
+		}
+	}
 	if s == nil || s.backend == nil {
 		return http.StatusServiceUnavailable, map[string]any{
 			"status": "not_ready",
@@ -523,41 +883,63 @@ func (rc *readyzCacheR67) check(ctx context.Context, s *Server) (int, map[string
 	if rc == nil {
 		return probeReadyzOnceR67(ctx, s)
 	}
+	rc.mu.RLock()
 	ttl := rc.ttl
+	snap := rc.snapshot
+	rc.mu.RUnlock()
 	if ttl <= 0 {
 		ttl = defaultReadyzCacheTTL
 	}
 
 	now := time.Now()
-	rc.mu.RLock()
-	snap := rc.snapshot
-	rc.mu.RUnlock()
 	if snap != nil && now.Sub(snap.checkedAt) < ttl {
 		return snap.status, cloneReadyzPayloadR67(snap.payload)
 	}
 
 	res, _, _ := rc.sf.Do("readyz", func() (any, error) {
+		if rc.isDraining() || s.IsReadyzDraining() {
+			return &readyzSnapshotR67{
+				checkedAt: time.Now(),
+				status:    http.StatusServiceUnavailable,
+				payload:   map[string]any{"status": "draining"},
+			}, nil
+		}
 		rc.mu.RLock()
 		cur := rc.snapshot
+		curTTL := rc.ttl
 		rc.mu.RUnlock()
-		if cur != nil && time.Since(cur.checkedAt) < ttl {
+		if curTTL <= 0 {
+			curTTL = defaultReadyzCacheTTL
+		}
+		if cur != nil && time.Since(cur.checkedAt) < curTTL {
 			return cur, nil
 		}
-		st, payload := probeReadyzOnceR67(ctx, s)
+		probeCtx, cancel := context.WithTimeout(context.Background(), defaultReadyzProbeTimeout)
+		defer cancel()
+		st, payload := probeReadyzOnceR67(probeCtx, s)
 		nextSnap := &readyzSnapshotR67{
 			checkedAt: time.Now(),
 			status:    st,
 			payload:   payload,
 		}
-		rc.mu.Lock()
-		rc.snapshot = nextSnap
-		rc.mu.Unlock()
+		if !rc.isDraining() && !s.IsReadyzDraining() {
+			rc.mu.Lock()
+			rc.snapshot = nextSnap
+			rc.mu.Unlock()
+		}
 		return nextSnap, nil
 	})
+	if rc.isDraining() || s.IsReadyzDraining() {
+		return http.StatusServiceUnavailable, map[string]any{
+			"status": "draining",
+		}
+	}
 	if outSnap, ok := res.(*readyzSnapshotR67); ok && outSnap != nil {
 		return outSnap.status, cloneReadyzPayloadR67(outSnap.payload)
 	}
-	return probeReadyzOnceR67(ctx, s)
+	probeCtx, cancel := context.WithTimeout(context.Background(), defaultReadyzProbeTimeout)
+	defer cancel()
+	return probeReadyzOnceR67(probeCtx, s)
 }
 
 func probeReadyzOnceR67(ctx context.Context, s *Server) (int, map[string]any) {
@@ -741,6 +1123,15 @@ func (s *Server) logWarn(msg string, args ...any) {
 	}
 }
 
+func isQuietProbeAccessPathR68(path string) bool {
+	switch strings.TrimRight(path, "/") {
+	case "/healthz", "/_healthz", "/livez", "/readyz", "/_readyz", "/metrics", "/_prometheus", "/_doris/metrics":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) logAccess(r *http.Request, status int, dur time.Duration, reqID string) {
 	l := s.getLogger()
 	if l == nil || r == nil {
@@ -750,13 +1141,18 @@ func (s *Server) logAccess(r *http.Request, status int, dur time.Duration, reqID
 	if r.URL != nil {
 		path = r.URL.Path
 	}
-	l.Info("http_request",
+	attrs := []any{
 		slog.String("request_id", reqID),
 		slog.String("method", r.Method),
 		slog.String("path", path),
 		slog.Int("status", status),
 		slog.Int64("duration_ms", dur.Milliseconds()),
-	)
+	}
+	if isQuietProbeAccessPathR68(path) {
+		l.Debug("http_request", attrs...)
+		return
+	}
+	l.Info("http_request", attrs...)
 }
 
 type statusCaptureWriterR67 struct {

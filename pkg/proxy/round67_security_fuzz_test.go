@@ -223,8 +223,8 @@ func FuzzRound66SecurityConnectorInferenceHandlers(f *testing.F) {
 		if method == http.MethodGet && strings.HasPrefix(target, "/_connector/_secret/") && rec.Code == http.StatusOK {
 			var out map[string]any
 			if json.Unmarshal(rec.Body.Bytes(), &out) == nil {
-				if _, hasVal := out["value"]; hasVal {
-					t.Fatalf("GET %s returned raw secret value: %s", target, rec.Body.String())
+				if _, hasRaw := out["__value"]; hasRaw {
+					t.Fatalf("GET %s leaked internal __value field: %s", target, rec.Body.String())
 				}
 			}
 		}

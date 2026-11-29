@@ -132,16 +132,16 @@ spec:
 
         - alert: DorisESProxyDBPoolSaturation
           expr: >
-            (sum(doris_es_proxy_db_pool_connections{state="open"}) > 0)
+            (sum(doris_es_proxy_db_pool_max_open_connections) > 0)
             and
             (
-              (sum(doris_es_proxy_db_pool_connections{state="in_use"}) / clamp_min(sum(doris_es_proxy_db_pool_connections{state="open"}), 1)) > 0.9
+              (sum(doris_es_proxy_db_pool_connections{state="in_use"}) / clamp_min(sum(doris_es_proxy_db_pool_max_open_connections), 1)) > 0.9
               or
-              sum(rate(doris_es_proxy_db_pool_connections{state="wait_count"}[5m])) > 1
+              sum(rate(doris_es_proxy_db_pool_wait_count_total[5m])) > 1
             )
           for: 5m
           labels:
             severity: warning
           annotations:
             summary: "Doris MySQL connection pool saturation"
-            description: "More than 90% of open MySQL connections are in use or queries are waiting for pool slots; consider increasing --doris-max-open-conns."
+            description: "More than 90% of max open MySQL connections are in use or queries are waiting for pool slots; consider increasing --doris-max-open-conns."

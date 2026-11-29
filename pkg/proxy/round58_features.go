@@ -92,7 +92,7 @@ func ensureESCompatHeaders(w http.ResponseWriter, r *http.Request) {
 					}
 					return
 				case "application/vnd.elasticsearch+json":
-					if cw == "8" || cw == "7" {
+					if cw == "9" || cw == "8" || cw == "7" {
 						w.Header().Set("Content-Type", "application/vnd.elasticsearch+json; compatible-with="+cw)
 						return
 					}
@@ -108,6 +108,8 @@ func ensureESCompatHeaders(w http.ResponseWriter, r *http.Request) {
 				} else {
 					w.Header().Set("Content-Type", "application/vnd.opensearch+json; charset=UTF-8")
 				}
+			case strings.Contains(reqCT, "compatible-with=9"):
+				w.Header().Set("Content-Type", "application/vnd.elasticsearch+json; compatible-with=9")
 			case strings.Contains(reqCT, "compatible-with=8"):
 				w.Header().Set("Content-Type", "application/vnd.elasticsearch+json; compatible-with=8")
 			case strings.Contains(reqCT, "compatible-with=7"):
@@ -1218,6 +1220,11 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 				}
 				hasAny = true
 				if _, exists := store[part]; !exists {
+					if !isLegacyEndpoint {
+						if _, _, okBT := builtinStackIndexTemplateR68(part); okBT {
+							continue
+						}
+					}
 					found = false
 					break
 				}
@@ -1435,6 +1442,8 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 			store = s.legacyTemplates
 		}
 		var names []string
+		extraBuiltins := make(map[string]esast.IndexTemplateRequest)
+		extraBuiltinLifecycles := make(map[string]map[string]any)
 		if name == "" || name == "*" || name == "_all" {
 			for k := range store {
 				names = append(names, k)
@@ -1446,6 +1455,16 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 					continue
 				}
 				if _, ok := store[part]; !ok {
+					if !isLegacyEndpoint {
+						if bt, btLC, okBT := builtinStackIndexTemplateR68(part); okBT {
+							extraBuiltins[part] = bt
+							if btLC != nil {
+								extraBuiltinLifecycles[part] = btLC
+							}
+							names = append(names, part)
+							continue
+						}
+					}
 					s.mu.RUnlock()
 					missingMsg := fmt.Sprintf("index template matching [%s] not found", part)
 					if isLegacyEndpoint {
@@ -1462,6 +1481,16 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 			}
 		} else {
 			if _, ok := store[name]; !ok {
+				if !isLegacyEndpoint {
+					if bt, btLC, okBT := builtinStackIndexTemplateR68(name); okBT {
+						extraBuiltins[name] = bt
+						if btLC != nil {
+							extraBuiltinLifecycles[name] = btLC
+						}
+						names = []string{name}
+						goto renderTemplatesR68
+					}
+				}
 				s.mu.RUnlock()
 				missingMsg := fmt.Sprintf("index template matching [%s] not found", name)
 				if isLegacyEndpoint {
@@ -1472,6 +1501,7 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 			}
 			names = []string{name}
 		}
+	renderTemplatesR68:
 		sort.Strings(names)
 		flatSettings := isTruthyBoolQueryParam(r, "flat_settings")
 		if isLegacyEndpoint {
@@ -1485,7 +1515,13 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 		}
 		list := make([]any, 0, len(names))
 		for _, k := range names {
-			list = append(list, formatComposableTemplateOutput(k, store[k], s.templateLifecycles[k], flatSettings))
+			tplObj, okS := store[k]
+			lcObj := s.templateLifecycles[k]
+			if !okS {
+				tplObj = extraBuiltins[k]
+				lcObj = extraBuiltinLifecycles[k]
+			}
+			list = append(list, formatComposableTemplateOutput(k, tplObj, lcObj, flatSettings))
 		}
 		s.mu.RUnlock()
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"index_templates": list})

@@ -61,6 +61,12 @@ type StreamLoadConfig struct {
 	BaseBackoff          time.Duration // Initial backoff delay (default 100ms)
 	MaxBackoff           time.Duration // Maximum backoff delay (default 2s)
 	MaxConcurrentUploads int           // Maximum concurrent HTTP Stream Load requests in flight (default 16)
+	OnLoadComplete       func(dur time.Duration, bytes int64, retries int, err error)
+}
+
+// StreamLoadOptions configures per-load Doris Stream Load behavior.
+type StreamLoadOptions struct {
+	TableKeyModel string // "unique" (default) or "duplicate"
 }
 
 // StreamLoadClient streams NDJSON document batches into Apache Doris Unique Key Merge-on-Write
@@ -81,6 +87,31 @@ type StreamLoadClient struct {
 	uploadSemOnce    sync.Once
 	uploadSem        chan struct{}
 	lookupNetIP      func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	onLoadMu         sync.RWMutex
+	onLoadComplete   func(dur time.Duration, bytes int64, retries int, err error)
+}
+
+// SetOnLoadComplete updates the callback invoked when each Stream Load batch finishes.
+func (c *StreamLoadClient) SetOnLoadComplete(fn func(dur time.Duration, bytes int64, retries int, err error)) {
+	if c == nil {
+		return
+	}
+	c.onLoadMu.Lock()
+	c.onLoadComplete = fn
+	c.onLoadMu.Unlock()
+}
+
+func (c *StreamLoadClient) getOnLoadComplete() func(dur time.Duration, bytes int64, retries int, err error) {
+	if c == nil {
+		return nil
+	}
+	c.onLoadMu.RLock()
+	fn := c.onLoadComplete
+	c.onLoadMu.RUnlock()
+	if fn != nil {
+		return fn
+	}
+	return c.cfg.OnLoadComplete
 }
 
 func NewStreamLoadClient(cfg StreamLoadConfig) *StreamLoadClient {
@@ -779,6 +810,18 @@ func (c *StreamLoadClient) LoadNDJSON(
 	ndjsonPayload []byte,
 	syncRefresh bool,
 ) error {
+	return c.LoadNDJSONWithOptions(ctx, table, ndjsonPayload, syncRefresh, StreamLoadOptions{})
+}
+
+// LoadNDJSONWithOptions sends a batch of NDJSON rows to Doris via transactional HTTP Stream Load
+// with explicit StreamLoadOptions (such as TableKeyModel: "duplicate").
+func (c *StreamLoadClient) LoadNDJSONWithOptions(
+	ctx context.Context,
+	table string,
+	ndjsonPayload []byte,
+	syncRefresh bool,
+	opts StreamLoadOptions,
+) error {
 	if len(bytes.TrimSpace(ndjsonPayload)) == 0 {
 		return nil
 	}
@@ -797,7 +840,7 @@ func (c *StreamLoadClient) LoadNDJSON(
 					continue
 				}
 				if chunk.Len() > 0 && chunk.Len()+len(line)+1 > maxBytes {
-					if err := c.loadSingleNDJSONBatch(ctx, table, chunk.Bytes(), syncRefresh); err != nil {
+					if err := c.loadSingleNDJSONBatchWithOptions(ctx, table, chunk.Bytes(), syncRefresh, opts); err != nil {
 						return fmt.Errorf("stream load table %q chunk %d (%d bytes, %d rows) failed: %w", table, chunkIdx, chunk.Len(), chunkRows, err)
 					}
 					chunkIdx++
@@ -809,7 +852,7 @@ func (c *StreamLoadClient) LoadNDJSON(
 				chunkRows++
 			}
 			if chunk.Len() > 0 {
-				if err := c.loadSingleNDJSONBatch(ctx, table, chunk.Bytes(), syncRefresh); err != nil {
+				if err := c.loadSingleNDJSONBatchWithOptions(ctx, table, chunk.Bytes(), syncRefresh, opts); err != nil {
 					if chunkIdx > 0 {
 						return fmt.Errorf("stream load table %q chunk %d (%d bytes, %d rows) failed: %w", table, chunkIdx, chunk.Len(), chunkRows, err)
 					}
@@ -819,7 +862,7 @@ func (c *StreamLoadClient) LoadNDJSON(
 			return nil
 		}
 	}
-	return c.loadSingleNDJSONBatch(ctx, table, ndjsonPayload, syncRefresh)
+	return c.loadSingleNDJSONBatchWithOptions(ctx, table, ndjsonPayload, syncRefresh, opts)
 }
 
 func (c *StreamLoadClient) retrySettings() (maxAttempts int, baseBackoff, maxBackoff time.Duration) {
@@ -1011,15 +1054,67 @@ func isNonRetryableStreamLoadErr(err error) bool {
 		strings.Contains(msg, "FEHTTPEndpoint")
 }
 
+func sanitizeStreamLoadLabelR68(raw string) string {
+	var b strings.Builder
+	b.Grow(min(len(raw), 128))
+	for i := 0; i < len(raw) && b.Len() < 128; i++ {
+		ch := raw[i]
+		if (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+			b.WriteByte(ch)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
+func buildStreamLoadBatchLabelR68(table string) string {
+	suffix := fmt.Sprintf("_%d_%d", time.Now().UnixNano(), atomic.AddUint64(&streamLoadLabelSeq, 1))
+	const prefix = "es_proxy_"
+	maxTbl := 128 - len(prefix) - len(suffix)
+	cleanTbl := sanitizeStreamLoadLabelR68(schema.SanitizeDorisIdentifier(table))
+	if cleanTbl == "" {
+		cleanTbl = "tbl"
+	}
+	if maxTbl > 0 && len(cleanTbl) > maxTbl {
+		cleanTbl = cleanTbl[:maxTbl]
+	} else if maxTbl <= 0 {
+		cleanTbl = ""
+	}
+	lbl := sanitizeStreamLoadLabelR68(prefix + cleanTbl + suffix)
+	if len(lbl) > 128 {
+		lbl = lbl[:128]
+	}
+	return lbl
+}
+
 func (c *StreamLoadClient) loadSingleNDJSONBatch(
 	ctx context.Context,
 	table string,
 	ndjsonPayload []byte,
 	syncRefresh bool,
 ) error {
+	return c.loadSingleNDJSONBatchWithOptions(ctx, table, ndjsonPayload, syncRefresh, StreamLoadOptions{})
+}
+
+func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
+	ctx context.Context,
+	table string,
+	ndjsonPayload []byte,
+	syncRefresh bool,
+	opts StreamLoadOptions,
+) (retErr error) {
 	if len(bytes.TrimSpace(ndjsonPayload)) == 0 {
 		return nil
 	}
+	batchStart := time.Now()
+	retries := 0
+	if onLoadComplete := c.getOnLoadComplete(); onLoadComplete != nil {
+		defer func() {
+			onLoadComplete(time.Since(batchStart), int64(len(ndjsonPayload)), retries, retErr)
+		}()
+	}
+
 	feURLs, err := c.parseConfiguredFEURLs()
 	if err != nil {
 		return err
@@ -1037,15 +1132,16 @@ func (c *StreamLoadClient) loadSingleNDJSONBatch(
 
 	safeDB := url.PathEscape(schema.SanitizeDorisIdentifier(c.cfg.Database))
 	safeTable := url.PathEscape(schema.SanitizeDorisIdentifier(table))
+	isDuplicateModel := strings.EqualFold(strings.TrimSpace(opts.TableKeyModel), "duplicate")
 
 	maxAttempts, baseBackoff, maxBackoff := c.retrySettings()
 	var lastErr error
-	labelConflictCount := 0
-	batchLabel := fmt.Sprintf("es_proxy_%s_%d_%d", safeTable, time.Now().UnixNano(), atomic.AddUint64(&streamLoadLabelSeq, 1))
+	batchLabel := buildStreamLoadBatchLabelR68(table)
 	startFEIdx := c.feCursor.Add(1) - 1
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 {
+			retries++
 			delay := jitteredStreamLoadDelay(attempt-2, baseBackoff, maxBackoff)
 			timer := time.NewTimer(delay)
 			select {
@@ -1070,8 +1166,10 @@ func (c *StreamLoadClient) loadSingleNDJSONBatch(
 		req.Header.Set("format", "json")
 		req.Header.Set("read_json_by_line", "true")
 		req.Header.Set("strip_outer_array", "false")
-		req.Header.Set("hidden_columns", "__DORIS_DELETE_SIGN__")
-		req.Header.Set("function_column.sequence_col", "_version")
+		if !isDuplicateModel {
+			req.Header.Set("hidden_columns", "__DORIS_DELETE_SIGN__")
+			req.Header.Set("function_column.sequence_col", "_version")
+		}
 		if meta, ok := TraceMetaFromContext(ctx); ok {
 			if tp := sanitizeStreamLoadHeaderVal(meta.Traceparent); tp != "" {
 				req.Header.Set("traceparent", tp)
@@ -1131,18 +1229,32 @@ func (c *StreamLoadClient) loadSingleNDJSONBatch(
 		if err := json.Unmarshal(bodyBytes, &slResp); err != nil || (slResp.Status == "" && resp.StatusCode >= 400) {
 			return fmt.Errorf("unexpected stream load response (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
 		}
-		if strings.EqualFold(slResp.Status, "Label Already Exists") && attempt > 1 {
-			labelConflictCount++
-			if strings.EqualFold(slResp.ExistingJobStatus, "VISIBLE") || strings.EqualFold(slResp.ExistingJobStatus, "COMMITTED") {
-				return nil
-			}
-			shouldRetryLabel := attempt < maxAttempts && !strings.EqualFold(slResp.ExistingJobStatus, "ABORTED")
-			if !strings.EqualFold(slResp.ExistingJobStatus, "PREPARE") && labelConflictCount >= 2 {
-				shouldRetryLabel = false
-			}
-			if shouldRetryLabel {
-				lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
-				continue
+		if strings.EqualFold(slResp.Status, "Label Already Exists") {
+			existingStatus := strings.ToUpper(strings.TrimSpace(slResp.ExistingJobStatus))
+			switch existingStatus {
+			case "VISIBLE":
+				if attempt > 1 {
+					return nil
+				}
+			case "COMMITTED":
+				if !syncRefresh && attempt > 1 {
+					return nil
+				}
+				if attempt < maxAttempts {
+					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					continue
+				}
+			case "PREPARE":
+				if attempt < maxAttempts {
+					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					continue
+				}
+			case "ABORTED":
+				if attempt < maxAttempts {
+					batchLabel = buildStreamLoadBatchLabelR68(table)
+					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					continue
+				}
 			}
 			detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
 			msg := slResp.Message

@@ -164,6 +164,20 @@ skip:
 	assertRuntimeSkip("7.10.2", namedFeatureSkip, false, "")
 	assertRuntimeSkip("8.15.5", namedFeatureSkip, true, "known_issues")
 	assertRuntimeSkip("8.16.0", namedFeatureSkip, false, "")
+
+	// Standard rest-api-spec awaits_fix directive always skips the muted test.
+	awaitsFixYAML := `---
+"Muted section":
+  - skip:
+      awaits_fix: "https://github.com/elastic/elasticsearch/issues/102144"
+  - do:
+      ping: {}
+`
+	awaitsDoc, err := ParseSpecFile(awaitsFixYAML)
+	if err != nil {
+		t.Fatalf("ParseSpecFile(awaitsFixYAML) unexpected error: %v", err)
+	}
+	assertRuntimeSkip("8.15.5", awaitsDoc.Sections[0].Steps[0].Value, true, "awaits_fix: https://github.com/elastic/elasticsearch/issues/102144")
 }
 
 func TestRound64_KnownIssuesZeroFalseSkipsOnLiveV8Corpus(t *testing.T) {

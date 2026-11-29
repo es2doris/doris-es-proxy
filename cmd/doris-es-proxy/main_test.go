@@ -22,19 +22,26 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/es2doris/doris-es-proxy/pkg/proxy"
+	"github.com/es2doris/doris-es-proxy/pkg/schema"
+	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
 func captureStdout(t *testing.T, fn func()) string {
@@ -638,6 +645,7 @@ type mockDoctorSQLSpec struct {
 	pingErr      error
 	version      string
 	versionErr   error
+	versionFn    func() (string, error)
 	comment      string
 	commentErr   error
 	backendsCols []string
@@ -702,6 +710,16 @@ func (c *mockDoctorConn) ExecContext(context.Context, string, []driver.NamedValu
 func (c *mockDoctorConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	switch {
 	case strings.Contains(query, "SELECT VERSION()"):
+		if c.spec.versionFn != nil {
+			v, err := c.spec.versionFn()
+			if err != nil {
+				return nil, err
+			}
+			return &mockDoctorRows{
+				cols: []string{"VERSION()"},
+				rows: [][]driver.Value{{v}},
+			}, nil
+		}
 		if c.spec.versionErr != nil {
 			return nil, c.spec.versionErr
 		}
@@ -918,7 +936,6 @@ func TestRound67_NewServerFlagsAndValidation(t *testing.T) {
 		"--log-level", "debug",
 	}, &logOut, func(s *http.Server, _, _ string) error {
 		defer cancel()
-		time.Sleep(30 * time.Millisecond)
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
 		s.Handler.ServeHTTP(rec, req)
@@ -1148,5 +1165,444 @@ func TestRound67_SleepSubcommand(t *testing.T) {
 	}
 	if err := runCLI(context.Background(), []string{"sleep", "not-a-duration"}, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, nil); err == nil {
 		t.Fatalf("expected error for invalid sleep duration")
+	}
+}
+
+func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
+	if version != "v0.24.0" {
+		t.Fatalf("expected version v0.24.0, got %q", version)
+	}
+	var verBuf bytes.Buffer
+	if err := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &verBuf, &bytes.Buffer{}, nil); err != nil {
+		t.Fatalf("version subcommand failed: %v", err)
+	}
+	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.24.0" {
+		t.Fatalf("unexpected version output: %q", verBuf.String())
+	}
+
+	invalidCases := [][]string{
+		{"--doris-table-key-model", "aggregate"},
+		{"--doris-auto-partition-interval", "week"},
+		{"--es-distribution", "solr"},
+		{"--http-read-timeout", "0s"},
+		{"--http-read-timeout", "-1s"},
+		{"--http-write-timeout", "0s"},
+		{"--http-write-timeout", "-5s"},
+		{"--http-idle-timeout", "0s"},
+		{"--http-idle-timeout", "-10s"},
+		{"--shutdown-timeout", "0s"},
+		{"--shutdown-timeout", "-2s"},
+		{"--shutdown-drain-grace", "-1s"},
+	}
+	for _, badArgs := range invalidCases {
+		var errBuf bytes.Buffer
+		if err := runServerErr(context.Background(), badArgs, &errBuf, nil); err == nil {
+			t.Fatalf("expected validation error for args %v", badArgs)
+		}
+	}
+
+	// CLI flag wiring in --in-memory mode.
+	ctx, cancel := context.WithCancel(context.Background())
+	var gotRead, gotWrite, gotIdle time.Duration
+	var rootResp map[string]any
+	var ddlTxt string
+	err := runServerErr(ctx, []string{
+		"--listen", "127.0.0.1:0",
+		"--doris-db", "r68_flags_db",
+		"--in-memory",
+		"--doris-table-key-model", "duplicate",
+		"--doris-auto-partition-interval", "day",
+		"--doris-auto-partition-column", "@timestamp",
+		"--doris-vector-ann", "auto",
+		"--es-distribution", "opensearch",
+		"--es-version", "2.15.0",
+		"--http-read-timeout", "45s",
+		"--http-write-timeout", "95s",
+		"--http-idle-timeout", "75s",
+		"--shutdown-timeout", "7s",
+		"--shutdown-drain-grace", "0s",
+	}, &bytes.Buffer{}, func(s *http.Server, _, _ string) error {
+		defer cancel()
+		gotRead = s.ReadTimeout
+		gotWrite = s.WriteTimeout
+		gotIdle = s.IdleTimeout
+
+		rec := httptest.NewRecorder()
+		s.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusOK {
+			return fmt.Errorf("GET / returned %d: %s", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &rootResp); err != nil {
+			return err
+		}
+
+		putReq := httptest.NewRequest(http.MethodPut, "/r68_events", strings.NewReader(`{
+			"mappings": {
+				"properties": {
+					"@timestamp": {"type": "date"},
+					"embedding": {"type": "dense_vector", "dims": 3}
+				}
+			}
+		}`))
+		putReq.Header.Set("Content-Type", "application/json")
+		putRec := httptest.NewRecorder()
+		s.Handler.ServeHTTP(putRec, putReq)
+		if putRec.Code != http.StatusOK {
+			return fmt.Errorf("PUT /r68_events returned %d: %s", putRec.Code, putRec.Body.String())
+		}
+
+		ddlRec := httptest.NewRecorder()
+		s.Handler.ServeHTTP(ddlRec, httptest.NewRequest(http.MethodGet, "/r68_events/_doris/ddl?format=txt", nil))
+		if ddlRec.Code != http.StatusOK {
+			return fmt.Errorf("GET DDL returned %d: %s", ddlRec.Code, ddlRec.Body.String())
+		}
+		ddlTxt = ddlRec.Body.String()
+		return http.ErrServerClosed
+	})
+	if err != nil {
+		t.Fatalf("runServerErr failed: %v", err)
+	}
+	if gotRead != 45*time.Second || gotWrite != 95*time.Second || gotIdle != 75*time.Second {
+		t.Fatalf("unexpected HTTP timeouts: read=%v write=%v idle=%v", gotRead, gotWrite, gotIdle)
+	}
+	verMap, _ := rootResp["version"].(map[string]any)
+	if verMap["distribution"] != "opensearch" || verMap["number"] != "2.15.0" {
+		t.Fatalf("expected opensearch 2.15.0 handshake, got %+v", verMap)
+	}
+	if !strings.Contains(fmt.Sprintf("%v", rootResp["tagline"]), "OpenSearch") {
+		t.Fatalf("expected OpenSearch tagline, got %v", rootResp["tagline"])
+	}
+	if !strings.Contains(ddlTxt, "DUPLICATE KEY") ||
+		!strings.Contains(ddlTxt, "AUTO PARTITION BY RANGE") ||
+		!strings.Contains(ddlTxt, "'day'") ||
+		!strings.Contains(ddlTxt, "USING ANN") ||
+		!strings.Contains(ddlTxt, `"index_type" = "hnsw"`) {
+		t.Fatalf("expected duplicate key + auto partition + HNSW ANN in DDL, got:\n%s", ddlTxt)
+	}
+
+	// Env var wiring fallback.
+	t.Setenv("DORIS_TABLE_KEY_MODEL", "unique")
+	t.Setenv("DORIS_AUTO_PARTITION_INTERVAL", "month")
+	t.Setenv("DORIS_AUTO_PARTITION_COLUMN", "_indexed_at")
+	t.Setenv("ES_DISTRIBUTION", "opensearch")
+	t.Setenv("HTTP_READ_TIMEOUT", "33s")
+	t.Setenv("HTTP_WRITE_TIMEOUT", "66s")
+	t.Setenv("HTTP_IDLE_TIMEOUT", "88s")
+	t.Setenv("SHUTDOWN_TIMEOUT", "9s")
+	t.Setenv("SHUTDOWN_DRAIN_GRACE", "0s")
+
+	envCtx, envCancel := context.WithCancel(context.Background())
+	var envDDL string
+	err = runServerErr(envCtx, []string{
+		"--listen", "127.0.0.1:0",
+		"--doris-db", "r68_env_db",
+		"--in-memory",
+	}, &bytes.Buffer{}, func(s *http.Server, _, _ string) error {
+		defer envCancel()
+		if s.ReadTimeout != 33*time.Second || s.WriteTimeout != 66*time.Second || s.IdleTimeout != 88*time.Second {
+			return fmt.Errorf("unexpected env timeouts: %v %v %v", s.ReadTimeout, s.WriteTimeout, s.IdleTimeout)
+		}
+		putReq := httptest.NewRequest(http.MethodPut, "/r68_env_idx", strings.NewReader(`{"mappings":{"properties":{"msg":{"type":"keyword"}}}}`))
+		putReq.Header.Set("Content-Type", "application/json")
+		putRec := httptest.NewRecorder()
+		s.Handler.ServeHTTP(putRec, putReq)
+		if putRec.Code != http.StatusOK {
+			return fmt.Errorf("PUT /r68_env_idx failed: %d", putRec.Code)
+		}
+		ddlRec := httptest.NewRecorder()
+		s.Handler.ServeHTTP(ddlRec, httptest.NewRequest(http.MethodGet, "/r68_env_idx/_doris/ddl?format=txt", nil))
+		envDDL = ddlRec.Body.String()
+		return http.ErrServerClosed
+	})
+	if err != nil {
+		t.Fatalf("env runServerErr failed: %v", err)
+	}
+	if !strings.Contains(envDDL, "UNIQUE KEY") || !strings.Contains(envDDL, "AUTO PARTITION BY RANGE") || !strings.Contains(envDDL, "'month'") {
+		t.Fatalf("expected UNIQUE KEY + month auto-partition from env vars, got:\n%s", envDDL)
+	}
+}
+
+func TestRound68_TwoPhaseGracefulShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	addrCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServerErr(ctx, []string{
+			"--listen", "127.0.0.1:0",
+			"--doris-db", "r68_shutdown_db",
+			"--in-memory",
+			"--shutdown-drain-grace", "150ms",
+			"--shutdown-timeout", "3s",
+		}, &bytes.Buffer{}, func(s *http.Server, _, _ string) error {
+			ln, err := net.Listen("tcp", s.Addr)
+			if err != nil {
+				return err
+			}
+			addrCh <- ln.Addr().String()
+			return s.Serve(ln)
+		})
+	}()
+
+	var addr string
+	select {
+	case addr = <-addrCh:
+	case err := <-errCh:
+		t.Fatalf("server exited before listening: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for server listener")
+	}
+
+	httpClient := &http.Client{Timeout: time.Second}
+	readyURL := "http://" + addr + "/readyz"
+	resp, err := httpClient.Get(readyURL)
+	if err != nil {
+		t.Fatalf("GET /readyz before shutdown failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /readyz 200 OK before shutdown, got %d", resp.StatusCode)
+	}
+
+	// Trigger phase 1: MarkReadyzDraining() while listener stays open during drain grace.
+	cancel()
+
+	ticker := time.NewTicker(2 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+
+	sawDraining := false
+	for !sawDraining {
+		select {
+		case <-deadline.C:
+			t.Fatal("timed out waiting for /readyz draining 503 during two-phase shutdown")
+		case <-ticker.C:
+			r, gErr := httpClient.Get(readyURL)
+			if gErr != nil {
+				continue
+			}
+			bodyBytes, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if r.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(bodyBytes), "draining") {
+				sawDraining = true
+			}
+		}
+	}
+
+	// Phase 2 completes: httpServer.Shutdown + srv.Close exit cleanly.
+	select {
+	case srvErr := <-errCh:
+		if srvErr != nil {
+			t.Fatalf("expected clean graceful shutdown, got %v", srvErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for server shutdown completion")
+	}
+}
+
+func TestRound68_LazyDorisVersionReprobe(t *testing.T) {
+	var attempts atomic.Int32
+	registerMockDoctorSQLDriver(t, "lazy_probe_ok", mockDoctorSQLSpec{
+		versionFn: func() (string, error) {
+			if attempts.Add(1) == 1 {
+				return "", errors.New("cluster booting")
+			}
+			return "8.0.29-Doris-4.1.4", nil
+		},
+	})
+
+	sqlDB, err := sql.Open("round67_doctor_mock", "root:@tcp(127.0.0.1:9030)/lazy_probe_ok")
+	if err != nil {
+		t.Fatalf("sql.Open failed: %v", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	sqlBackend := proxy.NewDorisSQLBackend(sqlDB, nil)
+	srv := proxy.NewServer("es_compat", sqlBackend, transpiler.TranspilerOptions{})
+	baseOpts := schema.DorisDDLOptions{
+		ReplicationNum: 1,
+		VectorANNMode:  "off",
+	}
+	srv.SetDorisDDLOptions(baseOpts)
+
+	probeCancel, probeDone := startLazyDorisVersionProbe(
+		context.Background(),
+		2*time.Millisecond,
+		sqlDB,
+		sqlBackend,
+		srv,
+		"auto",
+		baseOpts,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+	defer probeCancel()
+
+	select {
+	case <-probeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for lazy Doris version re-probe")
+	}
+
+	gotOpts := srv.DorisDDLOptions()
+	if !gotOpts.AllowUniqueKeyANN || gotOpts.VectorANNMode != "hnsw" {
+		t.Fatalf("expected AllowUniqueKeyANN=true and VectorANNMode=hnsw after lazy probe, got %+v", gotOpts)
+	}
+	if attempts.Load() < 2 {
+		t.Fatalf("expected at least 2 probe attempts, got %d", attempts.Load())
+	}
+}
+
+func TestRound68_DDLAndMigrateSchemaWithNewFlags(t *testing.T) {
+	tmpDir := t.TempDir()
+	mappingFile := filepath.Join(tmpDir, "vec_mapping.json")
+	if err := os.WriteFile(mappingFile, []byte(`{
+		"mappings": {
+			"properties": {
+				"@timestamp": {"type": "date"},
+				"title": {"type": "text"},
+				"embedding": {"type": "dense_vector", "dims": 4}
+			}
+		}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var ddlOut, ddlErr bytes.Buffer
+	if err := runDDLSubcommandErr([]string{
+		"--index", "logs_vec",
+		"--db", "es_prod",
+		"--mapping", mappingFile,
+		"--doris-table-key-model", "duplicate",
+		"--doris-vector-ann", "hnsw",
+		"--doris-auto-partition-interval", "day",
+		"--doris-auto-partition-column", "@timestamp",
+		"--doris-cloud",
+		"--doris-replication-num", "3",
+	}, strings.NewReader(""), &ddlOut, &ddlErr); err != nil {
+		t.Fatalf("ddl with new flags failed: %v", err)
+	}
+	ddlStr := ddlOut.String()
+	if !strings.Contains(ddlStr, "DUPLICATE KEY") ||
+		!strings.Contains(ddlStr, "AUTO PARTITION BY RANGE") ||
+		!strings.Contains(ddlStr, "'day'") ||
+		!strings.Contains(ddlStr, "USING ANN") ||
+		!strings.Contains(ddlStr, `"index_type" = "hnsw"`) ||
+		strings.Contains(ddlStr, `"replication_num"`) {
+		t.Fatalf("unexpected DDL output with new flags:\n%s", ddlStr)
+	}
+
+	for _, bad := range [][]string{
+		{"--doris-table-key-model", "invalid"},
+		{"--doris-auto-partition-interval", "week"},
+		{"--doris-vector-ann", "bogus"},
+		{"--doris-replication-num", "0"},
+	} {
+		if err := runDDLSubcommandErr(bad, strings.NewReader(`{}`), &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+			t.Fatalf("expected ddl validation error for %v", bad)
+		}
+	}
+
+	esServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"logs_vec": {
+				"mappings": {
+					"properties": {
+						"@timestamp": {"type": "date"},
+						"embedding": {"type": "dense_vector", "dims": 4}
+					}
+				}
+			}
+		}`))
+	}))
+	defer esServer.Close()
+
+	var migOut, migErr bytes.Buffer
+	if err := runMigrateSchemaSubcommandErr([]string{
+		"--es-url", esServer.URL,
+		"--index", "_all",
+		"--db", "es_prod",
+		"--doris-table-key-model", "duplicate",
+		"--doris-vector-ann", "hnsw",
+		"--doris-auto-partition-interval", "day",
+		"--doris-cloud",
+	}, &migOut, &migErr); err != nil {
+		t.Fatalf("migrate-schema with new flags failed: %v", err)
+	}
+	migStr := migOut.String()
+	if !strings.Contains(migStr, "DUPLICATE KEY") ||
+		!strings.Contains(migStr, "AUTO PARTITION BY RANGE") ||
+		!strings.Contains(migStr, "USING ANN") ||
+		strings.Contains(migStr, `"replication_num"`) {
+		t.Fatalf("unexpected migrate-schema output:\n%s", migStr)
+	}
+
+	if err := runMigrateSchemaSubcommandErr([]string{
+		"--es-url", esServer.URL,
+		"--doris-table-key-model", "invalid",
+	}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+		t.Fatal("expected migrate-schema validation error for invalid --doris-table-key-model")
+	}
+}
+
+func TestRound68_DoctorEnhancedChecks(t *testing.T) {
+	feOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"msg":"OK"}`))
+	}))
+	defer feOK.Close()
+
+	registerMockDoctorSQLDriver(t, "r68_doc_ann_ok", mockDoctorSQLSpec{
+		version:      "8.0.29-Doris-4.1.4",
+		comment:      "Doris",
+		backendsRows: [][]driver.Value{{"1", "10.0.0.1", "8040", "true"}, {"2", "10.0.0.2", "8040", "true"}},
+		catalogCount: 12,
+	})
+	var outBuf, errBuf bytes.Buffer
+	if err := runDoctorSubcommandWithDriver("round67_doctor_mock", []string{
+		"--doris-dsn", "root:@tcp(127.0.0.1:9030)/r68_doc_ann_ok",
+		"--doris-http", feOK.URL,
+		"--doris-db", "es_prod",
+	}, &outBuf, &errBuf); err != nil {
+		t.Fatalf("doctor failed: %v\n%s", err, outBuf.String())
+	}
+	outStr := outBuf.String()
+	for _, want := range []string{
+		"8.0.29-Doris-4.1.4",
+		"OK (2/2 alive)",
+		"OK (12 entries) [_es_catalog present]",
+		"Unique Key ANN supported",
+	} {
+		if !strings.Contains(outStr, want) {
+			t.Fatalf("expected %q in doctor output:\n%s", want, outStr)
+		}
+	}
+
+	registerMockDoctorSQLDriver(t, "r68_doc_ann_old", mockDoctorSQLSpec{
+		version:      "8.0.29-Doris-4.1.3",
+		comment:      "Doris",
+		backendsRows: [][]driver.Value{{"1", "10.0.0.1", "8040", "true"}},
+		catalogErr:   errors.New("Error 1146 (42S02): Table 'es_fresh._es_catalog' doesn't exist"),
+	})
+	outBuf.Reset()
+	if err := runDoctorSubcommandWithDriver("round67_doctor_mock", []string{
+		"--doris-dsn", "root:@tcp(127.0.0.1:9030)/r68_doc_ann_old",
+		"--doris-http", feOK.URL,
+		"--doris-db", "es_fresh",
+	}, &outBuf, &errBuf); err != nil {
+		t.Fatalf("doctor failed on missing catalog: %v\n%s", err, outBuf.String())
+	}
+	outOld := outBuf.String()
+	for _, want := range []string{
+		"8.0.29-Doris-4.1.3",
+		"OK (1/1 alive)",
+		"NOT_INITIALIZED (ok) [_es_catalog absent]",
+		"Unique Key ANN unsupported",
+	} {
+		if !strings.Contains(outOld, want) {
+			t.Fatalf("expected %q in doctor output:\n%s", want, outOld)
+		}
 	}
 }

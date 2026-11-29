@@ -293,18 +293,25 @@ func TestRound64_Infra_StreamLoadNonStreamLoadPathAndLabelAlreadyExists(t *testi
 		t.Fatalf("attempt1_visible: expected immediate failure on attempt 1, calls=%d err=%v", calls, err)
 	}
 
-	// Attempt 2 returning VISIBLE or COMMITTED succeeds.
-	for _, st := range []string{"VISIBLE", "COMMITTED"} {
-		calls, err := runLabelCase("attempt2_"+st, []struct {
-			httpStatus int
-			body       string
-		}{
-			{http.StatusServiceUnavailable, "busy"},
-			{http.StatusOK, fmt.Sprintf(`{"Status":"Label Already Exists","ExistingJobStatus":%q}`, st)},
-		})
-		if err != nil || calls != 2 {
-			t.Fatalf("attempt2_%s: expected nil err and 2 calls, got calls=%d err=%v", st, calls, err)
-		}
+	// Attempt 2 returning VISIBLE succeeds on syncRefresh=true; COMMITTED polls until VISIBLE.
+	if calls, err := runLabelCase("attempt2_VISIBLE", []struct {
+		httpStatus int
+		body       string
+	}{
+		{http.StatusServiceUnavailable, "busy"},
+		{http.StatusOK, `{"Status":"Label Already Exists","ExistingJobStatus":"VISIBLE"}`},
+	}); err != nil || calls != 2 {
+		t.Fatalf("attempt2_VISIBLE: expected nil err and 2 calls, got calls=%d err=%v", calls, err)
+	}
+	if calls, err := runLabelCase("committed_then_visible", []struct {
+		httpStatus int
+		body       string
+	}{
+		{http.StatusServiceUnavailable, "busy"},
+		{http.StatusOK, `{"Status":"Label Already Exists","ExistingJobStatus":"COMMITTED"}`},
+		{http.StatusOK, `{"Status":"Label Already Exists","ExistingJobStatus":"VISIBLE"}`},
+	}); err != nil || calls != 3 {
+		t.Fatalf("committed_then_visible: expected retry until VISIBLE at attempt 3, got calls=%d err=%v", calls, err)
 	}
 
 	// Attempt 2 PREPARE retries and succeeds when attempt 3 returns VISIBLE.
@@ -319,18 +326,18 @@ func TestRound64_Infra_StreamLoadNonStreamLoadPathAndLabelAlreadyExists(t *testi
 		t.Fatalf("prepare_then_visible: expected retry success at attempt 3, got calls=%d err=%v", calls, err)
 	}
 
-	// Attempt 2 ABORTED fails immediately without silent success or extra retry.
+	// Attempt 2+ ABORTED rotates batch label and retries up to maxAttempts, then fails mentioning ABORTED.
 	if calls, err := runLabelCase("aborted", []struct {
 		httpStatus int
 		body       string
 	}{
 		{http.StatusServiceUnavailable, "busy"},
 		{http.StatusOK, `{"Status":"Label Already Exists","ExistingJobStatus":"ABORTED","Message":"txn aborted"}`},
-	}); err == nil || calls != 2 || !strings.Contains(err.Error(), "ABORTED") {
-		t.Fatalf("aborted: expected immediate failure mentioning ABORTED, calls=%d err=%v", calls, err)
+	}); err == nil || calls != 5 || !strings.Contains(err.Error(), "ABORTED") {
+		t.Fatalf("aborted: expected retry exhaustion failure mentioning ABORTED, calls=%d err=%v", calls, err)
 	}
 
-	// Attempt 2/3 stuck in RUNNING or empty ExistingJobStatus must fail rather than silent data loss.
+	// Attempt 2 stuck in RUNNING or empty ExistingJobStatus must fail immediately rather than silent data loss.
 	for _, st := range []string{"RUNNING", ""} {
 		calls, err := runLabelCase("stuck_"+st, []struct {
 			httpStatus int
@@ -338,10 +345,9 @@ func TestRound64_Infra_StreamLoadNonStreamLoadPathAndLabelAlreadyExists(t *testi
 		}{
 			{http.StatusServiceUnavailable, "busy"},
 			{http.StatusOK, fmt.Sprintf(`{"Status":"Label Already Exists","ExistingJobStatus":%q,"Message":"pending"}`, st)},
-			{http.StatusOK, fmt.Sprintf(`{"Status":"Label Already Exists","ExistingJobStatus":%q,"Message":"pending"}`, st)},
 		})
-		if err == nil || calls != 3 {
-			t.Fatalf("stuck_%q: expected failure after maxAttempts=3, calls=%d err=%v", st, calls, err)
+		if err == nil || calls != 2 {
+			t.Fatalf("stuck_%q: expected immediate failure at attempt 2, calls=%d err=%v", st, calls, err)
 		}
 	}
 }

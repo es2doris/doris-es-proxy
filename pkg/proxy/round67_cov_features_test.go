@@ -682,10 +682,14 @@ func TestRound67Cov_Features_SecurityAuthRBACAndYAMLWire(t *testing.T) {
 	if accessTok != "" {
 		mustR67CovFeatHTTP(t, srv, http.MethodGet, "/_security/_authenticate", "", http.StatusOK,
 			[2]string{"Authorization", "Bearer static-key-123"})
-		mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_security/oauth2/token",
+		refRes := mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_security/oauth2/token",
 			fmt.Sprintf(`{"grant_type":"refresh_token","refresh_token":%q}`, refreshTok), http.StatusOK)
+		delTok, _ := refRes["access_token"].(string)
+		if delTok == "" {
+			delTok = accessTok
+		}
 		mustR67CovFeatHTTP(t, srv, http.MethodDelete, "/_security/oauth2/token",
-			fmt.Sprintf(`{"token":%q}`, accessTok), http.StatusOK, [2]string{"Authorization", adminBasic})
+			fmt.Sprintf(`{"token":%q}`, delTok), http.StatusOK, [2]string{"Authorization", adminBasic})
 	}
 	apiRes := mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_security/api_key",
 		`{"name":"k1","role_descriptors":{"d1":{"indices":[{"names":["sec_*"],"privileges":["read"]}]}}}`, http.StatusOK,
@@ -757,6 +761,8 @@ func TestRound67Cov_Features_SnapshotTransformRollupQueryRulesSynonymsSLMWatcher
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_slm/stop", "", http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_slm/start", "", http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodDelete, "/_slm/policy/slm1", "", http.StatusOK)
+	mustR67CovFeatHTTP(t, srv, http.MethodDelete, "/_snapshot/repo_fs", "", http.StatusConflict)
+	mustR67CovFeatHTTP(t, srv, http.MethodDelete, "/feat_mounted", "", http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodDelete, "/_snapshot/repo_fs", "", http.StatusOK)
 
 	// 3. Watcher
@@ -972,7 +978,7 @@ func TestRound67Cov_Features_MLConnectorsAppsTextProfilingLicenseAutoscaling(t *
 	mustR67CovFeatHTTP(t, srv, http.MethodHead, "/_connector/c1", "", http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_connector/c1/_name", `{"name":"conn1_renamed","description":"d"}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_connector/c1/_scheduling", `{"scheduling":{"enabled":true}}`, http.StatusOK)
-	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_connector/c1/_configuration", `{"configuration":{"org":"azra"}}`, http.StatusOK)
+	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_connector/c1/_configuration", `{"configuration":{"org":{"default_value":null,"depends_on":[],"display":"text","label":"Org","options":[],"order":1,"required":true,"sensitive":false,"tooltip":"Org","type":"str","ui_restrictions":[],"validations":[],"value":"azra"}}}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_connector/c1/_error", `{"error":"warn"}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_connector/c1/_last_sync", `{"indexed_document_count":3}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_connector/c1/_check_in", `{}`, http.StatusOK)

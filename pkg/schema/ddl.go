@@ -27,7 +27,7 @@ import (
 )
 
 // DorisDDLOptions configures Apache Doris CREATE TABLE DDL properties, distribution,
-// key model, and capability-gated vector ANN index pushdown.
+// key model, auto-partitioning, and capability-gated vector ANN index pushdown.
 type DorisDDLOptions struct {
 	ReplicationNum        int
 	ReplicationAllocation string
@@ -37,6 +37,15 @@ type DorisDDLOptions struct {
 	VectorANNMode         string // "", "off", "hnsw", "ivf"
 	TableKeyModel         string // "", "unique", "duplicate"
 	AllowUniqueKeyANN     bool   // true only on Doris >= 4.1.4
+	AutoPartitionInterval string // "", "hour", "day", "month", "year"
+	AutoPartitionColumn   string // optional target field (default "@timestamp" if mapped, else "_indexed_at")
+}
+
+// ANNEnabled reports whether vector ANN index DDL and pushdown are active under these options.
+func (o DorisDDLOptions) ANNEnabled() bool {
+	annMode := strings.ToLower(strings.TrimSpace(o.VectorANNMode))
+	keyModel := strings.ToLower(strings.TrimSpace(o.TableKeyModel))
+	return (annMode == "hnsw" || annMode == "ivf") && (keyModel == "duplicate" || o.AllowUniqueKeyANN)
 }
 
 func escapeDorisDDLString(s string) string {
@@ -91,12 +100,37 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	var cols []string
 	var idxs []string
 
+	keyModel := strings.ToLower(strings.TrimSpace(opts.TableKeyModel))
+	if keyModel == "" {
+		keyModel = strings.ToLower(strings.TrimSpace(s.TableKeyModel))
+	}
+
+	partInterval, partESField, partDorisCol, partFromIndexedAt := resolveAutoPartitionSpec(s, opts)
+
 	// 1. System & Document Fidelity Columns
+	// In Apache Doris, KEY columns must form a contiguous prefix of the table columns.
+	cols = append(cols, "    `_id` VARCHAR(512) NOT NULL COMMENT 'ES _id primary key'")
+	seenCols := make(map[string]bool)
+	if partInterval != "" && partFromIndexedAt {
+		seenCols["_indexed_at"] = true
+		cols = append(cols, "    `_indexed_at` DATETIMEV2(3) NOT NULL DEFAULT CURRENT_TIMESTAMP")
+	} else if partInterval != "" && partESField != "" {
+		if b, ok := s.Fields[partESField]; ok {
+			seenCols[partDorisCol] = true
+			cols = append(cols, fmt.Sprintf("    `%s` %s NOT NULL DEFAULT \"1970-01-01 00:00:00.000\"", escapeDorisBacktickIdent(partDorisCol), partColumnDorisType(b.DorisType)))
+			if !b.NotIndexed {
+				idxs = append(idxs, "    "+fmt.Sprintf("INDEX `%s` (`%s`) USING INVERTED", invertedIndexNameForColumn(partDorisCol), escapeDorisBacktickIdent(partDorisCol)))
+			}
+		}
+	}
 	cols = append(cols,
-		"    `_id` VARCHAR(512) NOT NULL COMMENT 'ES _id primary key'",
 		"    `_version` BIGINT NOT NULL DEFAULT \"1\" COMMENT 'ES _version sequence column'",
 		"    `_routing` VARCHAR(256) NULL COMMENT 'ES _routing'",
-		"    `_indexed_at` DATETIMEV2(3) NOT NULL DEFAULT CURRENT_TIMESTAMP",
+	)
+	if !seenCols["_indexed_at"] {
+		cols = append(cols, "    `_indexed_at` DATETIMEV2(3) NOT NULL DEFAULT CURRENT_TIMESTAMP")
+	}
+	cols = append(cols,
 		"    `_source` STRING NOT NULL COMMENT 'Verbatim raw JSON document for exact _source retrieval'",
 		"    `_doc` VARIANT NOT NULL COMMENT 'Auto-shredded dynamic sub-columns for unmapped fields'",
 		"    `_all_text` STRING NULL COMMENT 'Catch-all text column for wildcard query_string'",
@@ -115,8 +149,6 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 		fieldPaths = append(fieldPaths, k)
 	}
 	sort.Strings(fieldPaths)
-
-	seenCols := make(map[string]bool)
 	if strings.EqualFold(strings.TrimSpace(s.IndexMode), "time_series") {
 		seenCols["__tsid"] = true
 		seenCols["__tsid_key"] = true
@@ -168,10 +200,17 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 
 	allDefs := append(cols, idxs...)
 
-	keyModel := strings.ToLower(strings.TrimSpace(opts.TableKeyModel))
-	keyClause := "UNIQUE KEY(`_id`)"
+	keyCols := "`_id`"
+	if partInterval != "" && partDorisCol != "" {
+		keyCols = fmt.Sprintf("`_id`, `%s`", escapeDorisBacktickIdent(partDorisCol))
+	}
+	keyClause := fmt.Sprintf("UNIQUE KEY(%s)", keyCols)
 	if keyModel == "duplicate" {
-		keyClause = "DUPLICATE KEY(`_id`)"
+		keyClause = fmt.Sprintf("DUPLICATE KEY(%s)", keyCols)
+	}
+	partitionClause := ""
+	if partInterval != "" && partDorisCol != "" {
+		partitionClause = fmt.Sprintf("\nAUTO PARTITION BY RANGE (date_trunc(`%s`, '%s')) ()", escapeDorisBacktickIdent(partDorisCol), partInterval)
 	}
 
 	var bucketClause string
@@ -205,7 +244,7 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	return fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS `%s`.`%s` (\n%s\n)\n"+
 			"ENGINE = OLAP\n"+
-			"%s\n"+
+			"%s%s\n"+
 			"%s\n"+
 			"PROPERTIES (\n"+
 			"%s\n"+
@@ -214,9 +253,60 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 		escapeDorisBacktickIdent(s.DorisTable),
 		strings.Join(allDefs, ",\n"),
 		keyClause,
+		partitionClause,
 		bucketClause,
 		strings.Join(props, ",\n"),
 	)
+}
+
+func resolveAutoPartitionSpec(s *IndexSchema, opts DorisDDLOptions) (interval, esField, dorisCol string, fromIndexedAt bool) {
+	rawInterval := strings.ToLower(strings.TrimSpace(opts.AutoPartitionInterval))
+	if rawInterval == "" && s != nil {
+		rawInterval = strings.ToLower(strings.TrimSpace(s.AutoPartitionInterval))
+	}
+	switch rawInterval {
+	case "hour", "day", "month", "year":
+		interval = rawInterval
+	default:
+		return "", "", "", false
+	}
+
+	colOpt := strings.TrimSpace(opts.AutoPartitionColumn)
+	if colOpt == "" && s != nil {
+		colOpt = strings.TrimSpace(s.AutoPartitionColumn)
+	}
+	if strings.EqualFold(colOpt, "_indexed_at") {
+		return interval, "", "_indexed_at", true
+	}
+
+	candidateField := colOpt
+	if candidateField == "" {
+		candidateField = "@timestamp"
+	}
+	if s != nil {
+		if b, ok := s.Fields[candidateField]; ok && b.Kind == StoragePromotedScalar && b.ColumnName != "" &&
+			(b.DorisType == DorisDateTimeV2 || strings.EqualFold(b.ESType, "date") || strings.EqualFold(b.ESType, "date_nanos")) {
+			return interval, candidateField, b.ColumnName, false
+		}
+		// Fallback to _indexed_at for TSDB, logsdb, data streams, or when AutoPartitionColumn was defaulted.
+		isStreamLike := strings.EqualFold(strings.TrimSpace(s.IndexMode), "time_series") ||
+			strings.EqualFold(strings.TrimSpace(s.IndexMode), "logsdb") ||
+			strings.HasPrefix(s.IndexName, ".ds-")
+		if colOpt == "" || isStreamLike {
+			return interval, "", "_indexed_at", true
+		}
+	}
+	if colOpt == "" {
+		return interval, "", "_indexed_at", true
+	}
+	return "", "", "", false
+}
+
+func partColumnDorisType(dt DorisScalarType) DorisScalarType {
+	if dt != "" {
+		return DorisDateTimeV2
+	}
+	return DorisDateTimeV2
 }
 
 // GenerateAlterTableDDL computes non-blocking Light Schema Change `ALTER TABLE` statements

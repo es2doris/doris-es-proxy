@@ -120,6 +120,7 @@ type KnownIssue struct {
 type SkipSpec struct {
 	Version            string
 	Reason             string
+	AwaitsFix          string
 	Features           []string
 	TestRunnerFeatures []string
 	ClusterFeatures    []string
@@ -253,6 +254,10 @@ func parseSkipSpec(raw any) (*SkipSpec, error) {
 			out.Capabilities = append(out.Capabilities, parseCapabilityRequirements(f.Value)...)
 		case "known_issues":
 			out.KnownIssues = append(out.KnownIssues, parseKnownIssues(f.Value)...)
+		case "awaits_fix":
+			if f.Value != nil {
+				out.AwaitsFix = strings.TrimSpace(fmt.Sprintf("%v", f.Value))
+			}
 		}
 	}
 	return out, nil

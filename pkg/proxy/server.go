@@ -401,6 +401,7 @@ type Server struct {
 	slmPolicyStats                map[string]map[string]int64
 	fleetSecrets                  map[string]map[string]any
 	securitySessions              map[string]map[string]any
+	securityTokensInitialized     bool
 	migrationSystemFeatures       map[string]bool
 	legacyTemplates               map[string]esast.IndexTemplateRequest
 	pits                          map[string]*pitContextEntry
@@ -439,6 +440,9 @@ type Server struct {
 	logger                        *slog.Logger
 	asyncTaskSem                  chan struct{}
 	internalClusterState          *internalClusterStateR67
+	esDistributionMu              sync.RWMutex
+	esDistribution                string
+	streamLoadMetricsWired        bool
 }
 
 func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerOptions) *Server {
@@ -553,10 +557,26 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 		internalClusterState:          newInternalClusterStateR67(),
 	}
 	s.catalogSyncer = newCatalogSyncer(s)
+	if db, ok := backend.(*DorisSQLBackend); ok && db != nil {
+		db.SetSQLMetricsRecorder(func(_ string, dur time.Duration, err error) {
+			s.RecordSQLMetrics(dur, err)
+		})
+		s.streamLoadMetricsWired = db.SetStreamLoadMetricsRecorder(s.RecordStreamLoadMetrics)
+	}
 	s.coalescer = newStreamLoadCoalescer(func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
 		slStart := time.Now()
-		err := s.backend.StreamLoad(ctx, table, ndjson, syncRefresh)
-		s.RecordStreamLoadMetrics(time.Since(slStart), int64(len(ndjson)), 0, err)
+		tableKeyModel := s.tableKeyModelForTableR68(table)
+		var err error
+		if slOpt, ok := s.backend.(interface {
+			StreamLoadWithOptions(ctx context.Context, table string, ndjson []byte, syncRefresh bool, opts StreamLoadOptions) error
+		}); ok {
+			err = slOpt.StreamLoadWithOptions(ctx, table, ndjson, syncRefresh, StreamLoadOptions{TableKeyModel: tableKeyModel})
+		} else {
+			err = s.backend.StreamLoad(ctx, table, ndjson, syncRefresh)
+		}
+		if !s.streamLoadMetricsWired {
+			s.RecordStreamLoadMetrics(time.Since(slStart), int64(len(ndjson)), 0, err)
+		}
 		s.queryCache.InvalidateAll()
 		s.invalidateBM25ForTableR67(s.dorisDB, table)
 		return err
@@ -610,6 +630,9 @@ func (s *Server) SetDorisDDLOptions(opts schema.DorisDDLOptions) {
 	s.ddlOptsMu.Lock()
 	s.ddlOpts = opts
 	s.ddlOptsMu.Unlock()
+	if db, ok := s.backend.(*DorisSQLBackend); ok && db != nil {
+		db.SetDDLOptions(opts)
+	}
 }
 
 // DorisDDLOptions returns the configured Doris DDL generation options.
@@ -621,6 +644,92 @@ func (s *Server) DorisDDLOptions() schema.DorisDDLOptions {
 	opts := s.ddlOpts
 	s.ddlOptsMu.RUnlock()
 	return opts
+}
+
+// SetESDistribution configures the root wire distribution identity ("elasticsearch" or "opensearch").
+func (s *Server) SetESDistribution(dist string) {
+	if s == nil {
+		return
+	}
+	norm := strings.ToLower(strings.TrimSpace(dist))
+	if norm != "opensearch" {
+		norm = "elasticsearch"
+	}
+	s.esDistributionMu.Lock()
+	s.esDistribution = norm
+	s.esDistributionMu.Unlock()
+}
+
+// ESDistribution returns the configured root wire distribution identity ("elasticsearch" or "opensearch").
+func (s *Server) ESDistribution() string {
+	if s == nil {
+		return "elasticsearch"
+	}
+	s.esDistributionMu.RLock()
+	dist := s.esDistribution
+	s.esDistributionMu.RUnlock()
+	if dist == "" {
+		return "elasticsearch"
+	}
+	return dist
+}
+
+func (s *Server) applyDorisDDLOptionsToSchema(sch *schema.IndexSchema) {
+	if s == nil || sch == nil {
+		return
+	}
+	opts := s.DorisDDLOptions()
+	if strings.TrimSpace(sch.TableKeyModel) == "" && strings.TrimSpace(opts.TableKeyModel) != "" {
+		sch.TableKeyModel = strings.TrimSpace(opts.TableKeyModel)
+	}
+	if opts.ANNEnabled() {
+		sch.VectorANNActive = true
+		sch.VectorNormalizeCosine = true
+	}
+	if strings.TrimSpace(sch.AutoPartitionInterval) == "" && strings.TrimSpace(opts.AutoPartitionInterval) != "" {
+		sch.AutoPartitionInterval = strings.TrimSpace(opts.AutoPartitionInterval)
+	}
+	if strings.TrimSpace(sch.AutoPartitionColumn) == "" && strings.TrimSpace(opts.AutoPartitionColumn) != "" {
+		sch.AutoPartitionColumn = strings.TrimSpace(opts.AutoPartitionColumn)
+	}
+}
+
+func (s *Server) tableKeyModelForTableR68(table string) string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	for _, sc := range s.indices {
+		if sc != nil && sc.DorisTable == table && strings.TrimSpace(sc.TableKeyModel) != "" {
+			km := strings.TrimSpace(sc.TableKeyModel)
+			s.mu.RUnlock()
+			return km
+		}
+	}
+	s.mu.RUnlock()
+	return strings.TrimSpace(s.DorisDDLOptions().TableKeyModel)
+}
+
+func (s *Server) waitAsyncTasksDrainR68(ctx context.Context) {
+	if s == nil || s.asyncTaskSem == nil {
+		return
+	}
+	total := cap(s.asyncTaskSem)
+	acquired := 0
+	for acquired < total {
+		select {
+		case s.asyncTaskSem <- struct{}{}:
+			acquired++
+		case <-ctx.Done():
+			for i := 0; i < acquired; i++ {
+				<-s.asyncTaskSem
+			}
+			return
+		}
+	}
+	for i := 0; i < acquired; i++ {
+		<-s.asyncTaskSem
+	}
 }
 
 // SetAuth configures optional inbound HTTP Basic Auth (`basicUser` / `basicPass`) and/or
@@ -737,12 +846,34 @@ func (s *Server) getStaticRepoDefaultsR66() (pathRepos []string, allowedURLs []s
 	return pathRepos, allowedURLs
 }
 
-// Close flushes any buffered group-commit Stream Load batches and waits for in-flight flushes prior to server shutdown.
+// Close marks `/readyz` draining, stops background sync, flushes buffered state, and waits for in-flight tasks prior to shutdown.
 func (s *Server) Close(ctx context.Context) error {
+	s.MarkReadyzDraining()
 	if s.catalogSyncer != nil {
 		s.catalogSyncer.Stop()
 	}
-	err := s.coalescer.Close(ctx)
+	drainCtx := ctx
+	if drainCtx == nil {
+		drainCtx = context.Background()
+	}
+	if _, hasDeadline := drainCtx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		drainCtx, cancel = context.WithTimeout(drainCtx, 2*time.Second)
+		defer cancel()
+	}
+	s.mu.RLock()
+	seqSnap := make(map[string]int64, len(s.indexNextSeqNo))
+	for idxName, seq := range s.indexNextSeqNo {
+		if seq > 0 {
+			seqSnap[idxName] = seq
+		}
+	}
+	s.mu.RUnlock()
+	for idxName, seq := range seqSnap {
+		s.persistIndexSeqState(drainCtx, idxName, seq)
+	}
+	err := s.coalescer.Close(drainCtx)
+	s.waitAsyncTasksDrainR68(drainCtx)
 	s.staticRepoMu.Lock()
 	s.staticPathRepos = nil
 	s.staticAllowedRepoURLs = nil
@@ -2495,10 +2626,29 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 	verNum := s.effectiveClusterESVersionNumber(r)
+	if s.ESDistribution() == "opensearch" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name":         "doris-es-proxy",
+			"cluster_name": "apache-doris-search-cluster",
+			"cluster_uuid": "doris-es-0000-0000-0000-000000000001",
+			"version": map[string]any{
+				"distribution":                        "opensearch",
+				"number":                              verNum,
+				"build_type":                          "tar",
+				"build_hash":                          "doris4x",
+				"build_date":                          "2021-01-13T00:42:12.435326Z",
+				"build_snapshot":                      false,
+				"lucene_version":                      "9.10.0",
+				"minimum_wire_compatibility_version":  "7.10.0",
+				"minimum_index_compatibility_version": "7.0.0",
+			},
+			"tagline": "The OpenSearch Project: https://opensearch.org/",
+		})
+		return
+	}
 	minWire := "6.8.0"
 	minIdx := "6.0.0-beta1"
 	if s.isES8Mode(r) {
-		verNum = "8.15.5"
 		minWire = "7.17.0"
 		minIdx = "7.0.0"
 	}
@@ -3261,7 +3411,7 @@ func (s *Server) handleILMPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		storedPol := map[string]any{
 			"version":       ver,
-			"modified_date": "2026-01-01T00:00:00.000Z",
+			"modified_date": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 			"policy":        polInner,
 		}
 		s.ilmPolicies[policy] = storedPol
@@ -3322,6 +3472,9 @@ func (s *Server) handleILMPolicy(w http.ResponseWriter, r *http.Request) {
 				}
 			} else {
 				_, exists = s.ilmPolicies[policy]
+				if !exists {
+					_, exists = builtinStackILMPolicyR68(policy)
+				}
 			}
 			s.mu.RUnlock()
 			if !exists {
@@ -3363,6 +3516,11 @@ func (s *Server) handleILMPolicy(w http.ResponseWriter, r *http.Request) {
 				cp := deepCloneDocMap(stored)
 				s.mu.RUnlock()
 				writeJSON(w, http.StatusOK, map[string]any{policy: cp})
+				return
+			}
+			if builtinPol, okBuiltin := builtinStackILMPolicyR68(policy); okBuiltin {
+				s.mu.RUnlock()
+				writeJSON(w, http.StatusOK, map[string]any{policy: builtinPol})
 				return
 			}
 			s.mu.RUnlock()
@@ -4288,8 +4446,10 @@ func (s *Server) handleIndexTemplate(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					if _, exists := s.componentTemplates[p]; !exists {
-						ok = false
-						break
+						if _, okBuiltin := builtinStackComponentTemplateR68(p); !okBuiltin {
+							ok = false
+							break
+						}
 					}
 				}
 			} else {
@@ -4696,6 +4856,7 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 
 	compiled := schema.CompileIndexSchema(s.dorisDB, indexName, effectiveMappings)
 	compiled.ES8Mode = s.isES8Mode(r)
+	s.applyDorisDDLOptionsToSchema(compiled)
 	if !compiled.ES8Mode {
 		if (incType || hasExplicitMappings) && explicitTypeName != "" {
 			if hasExplicitMappings && tplHasMap && tplLegacyType != "" && tplLegacyType != "_doc" && explicitTypeName != "_doc" && tplLegacyType != explicitTypeName {
@@ -5402,7 +5563,7 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_ = s.syncCatalogFromBackend(r.Context())
+	_ = s.syncCatalogIfStale(r.Context())
 
 	writeFailureStoreRedirectPutResp := func(fsBacking, fsID string, fsSeq int64) {
 		_, numRep, _ := s.getIndexShardAndReplicaCounts(fsBacking)
@@ -5531,6 +5692,10 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, rSt, rET, rER)
 			return
 		}
+	}
+	if st, et, er := validateBuiltinStackDataStreamTypeR68(effRawIndex, docPayload); st != 0 {
+		writeESError(w, st, et, er)
+		return
 	}
 	if st, et, er := s.prepareAutoCreateTargetR62Search(r.Context(), r, effRawIndex, isCreateForTarget); st != 0 {
 		writeESError(w, st, et, er)
@@ -5846,6 +6011,14 @@ func (s *Server) handleHeadDoc(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureConcreteIndexExists(w, r, rawReqIndex, indexName) {
 		return
 	}
+	if !s.checkItemRBACR68(r, indexName, []string{"read", "manage", "all"}) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/get] is unauthorized for index [%s]", indexName))
+		return
+	}
 	if s.isIndexClosed(indexName) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -5917,6 +6090,14 @@ func (s *Server) handleGetSource(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureConcreteIndexExists(w, r, rawReqIndex, indexName) {
 		return
 	}
+	if !s.checkItemRBACR68(r, indexName, []string{"read", "manage", "all"}) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/get] is unauthorized for index [%s]", indexName))
+		return
+	}
 	if s.isIndexClosed(indexName) {
 		if r.Method == http.MethodHead {
 			w.WriteHeader(http.StatusBadRequest)
@@ -5978,6 +6159,11 @@ func (s *Server) handleGetSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hit, found = s.applyUnrefreshedSnapshotToReadDocR61CRUD(indexName, docID, hit, found, realtime)
+	if found && hit != nil {
+		if dlsMap := s.applyDynamicDLSFiltersR67(r, []string{indexName}, nil); dlsMap[indexName] != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, hit.EffectiveSource(), dlsMap[indexName]) {
+			found = false
+		}
+	}
 	if found && (!docMatchesLegacyReadTypeR61CRUD(s, r, idxSchema, "") || !s.docMatchesRequestRouting(indexName, docID, effRouting) || (hit != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, hit.EffectiveSource(), aliasFilter))) {
 		found = false
 	}
@@ -6015,6 +6201,7 @@ func (s *Server) handleGetSource(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodHead {
 		filteredSrc, _ := filterDocumentSourceRound59(hit.Source, idxSchema, extractURLSourceFilter(r))
+		filteredSrc = s.applyFLSToRawDocBytesR68(r, indexName, filteredSrc)
 		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Length", strconv.Itoa(len(filteredSrc)))
@@ -6027,6 +6214,7 @@ func (s *Server) handleGetSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filteredSrc, _ := filterDocumentSourceRound59(hit.Source, idxSchema, urlSF)
+	filteredSrc = s.applyFLSToRawDocBytesR68(r, indexName, filteredSrc)
 	if opts, ok := extractESResponseFormatOptionsR64(w); ok && (opts.pretty || len(opts.filterPaths) > 0) {
 		dec := json.NewDecoder(bytes.NewReader(filteredSrc))
 		dec.UseNumber()
@@ -6047,12 +6235,75 @@ func (s *Server) handleGetSource(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 	rawReqIndex := r.PathValue("index")
+	if rawReqIndex == ".security" || rawReqIndex == ".security-7" {
+		const secSysWarning = "this request accesses system indices: [.security-7], but in a future major version, direct access to system indices will be prevented by default"
+		emitESDeprecationWarningRound61(w, s, r, secSysWarning)
+		callerP := securityPrincipalFromRequestR67(r)
+		if callerP == nil {
+			if s.hasAuthConfiguredR68() {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				writeESError(w, http.StatusForbidden, "security_exception", "action [indices:data/read/get] is unauthorized for index [.security-7]")
+				return
+			}
+		} else {
+			s.mu.RLock()
+			allowedSec := s.principalHasClusterPrivLockedR67(callerP, "manage_security", "read_security", "all")
+			s.mu.RUnlock()
+			if !allowedSec || !s.checkItemRBACR68(r, ".security-7", []string{"read", "manage", "all"}) {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				writeESError(w, http.StatusForbidden, "security_exception", "action [indices:data/read/get] is unauthorized for index [.security-7]")
+				return
+			}
+		}
+		docID := r.PathValue("id")
+		if strings.HasPrefix(docID, "user-") {
+			uName := strings.TrimPrefix(docID, "user-")
+			s.mu.RLock()
+			uObj := s.securityUsers[uName]
+			if uObj != nil {
+				pwHash, _ := uObj["__password_pbkdf2"].(string)
+				if pwHash == "" {
+					pwHash, _ = uObj["__password_sha256"].(string)
+				}
+				src := cloneSanitizedSecurityUserR66(uObj)
+				if pwHash != "" {
+					src["password"] = pwHash
+				}
+				s.mu.RUnlock()
+				writeJSON(w, http.StatusOK, map[string]any{
+					"_index":        ".security-7",
+					"_id":           docID,
+					"_version":      int64(1),
+					"_seq_no":       int64(0),
+					"_primary_term": int64(1),
+					"found":         true,
+					"_source":       src,
+				})
+				return
+			}
+			s.mu.RUnlock()
+		}
+	}
 	indexName, aliasFilter, readErr := s.resolveReadDocIndexWithFilter(rawReqIndex)
 	if readErr != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", readErr.Error())
 		return
 	}
 	if !s.ensureConcreteIndexExists(w, r, rawReqIndex, indexName) {
+		return
+	}
+	if !s.checkItemRBACR68(r, indexName, []string{"read", "manage", "all"}) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/get] is unauthorized for index [%s]", indexName))
 		return
 	}
 	if s.isIndexClosed(indexName) {
@@ -6092,6 +6343,11 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hit, found = s.applyUnrefreshedSnapshotToReadDocR61CRUD(indexName, docID, hit, found, realtime)
+	if found && hit != nil {
+		if dlsMap := s.applyDynamicDLSFiltersR67(r, []string{indexName}, nil); dlsMap[indexName] != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, hit.EffectiveSource(), dlsMap[indexName]) {
+			found = false
+		}
+	}
 	if found && (!docMatchesLegacyReadTypeR61CRUD(s, r, idxSchema, "") || !s.docMatchesRequestRouting(indexName, docID, effRouting) || (hit != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, hit.EffectiveSource(), aliasFilter))) {
 		found = false
 	}
@@ -6145,6 +6401,7 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	populateGetStoredFieldsAndSourceR61CRUD(s, indexName, *hit, idxSchema, urlSF, hasExplicitSrc, hasExplicitStored, urlStoredFields, resp)
+	s.applyDynamicFLSOnHitMapR68(r, []string{indexName}, resp)
 	writeJSONWithRequest(w, r, http.StatusOK, resp)
 }
 
@@ -6272,6 +6529,9 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 		if readErr != nil {
 			continue
 		}
+		if !s.checkItemRBACR68(r, idxName, []string{"read", "view_index_metadata", "manage", "all"}) {
+			continue
+		}
 		idsByIndex[idxName] = append(idsByIndex[idxName], spec.ID)
 	}
 
@@ -6377,6 +6637,24 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 			docsOut = append(docsOut, errItem)
 			continue
 		}
+		if !s.checkItemRBACR68(r, idxName, []string{"read", "view_index_metadata", "manage", "all"}) {
+			secReason := fmt.Sprintf("action [indices:data/read/mget] is unauthorized for index [%s]", idxName)
+			errItem := map[string]any{
+				"_index": idxName,
+				"_id":    spec.ID,
+				"error": map[string]any{
+					"root_cause": []map[string]any{
+						{"type": "security_exception", "reason": secReason, "index": idxName},
+					},
+					"type":   "security_exception",
+					"reason": secReason,
+					"index":  idxName,
+				},
+			}
+			s.applyDocTypeFieldRound60(errItem, r, spec.Type)
+			docsOut = append(docsOut, errItem)
+			continue
+		}
 		specRouting := strings.TrimSpace(spec.Routing)
 		if specRouting == "" {
 			specRouting = strings.TrimSpace(spec.MetaRouting)
@@ -6417,6 +6695,11 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 		var hit HitRow
 		if hitPtr != nil {
 			hit = *hitPtr
+		}
+		if found {
+			if dlsMap := s.applyDynamicDLSFiltersR67(r, []string{idxName}, nil); dlsMap[idxName] != nil && !s.docMatchesAliasFilter(r.Context(), idxName, spec.ID, hit.EffectiveSource(), dlsMap[idxName]) {
+				found = false
+			}
 		}
 		if found && (!docMatchesLegacyReadTypeR61CRUD(s, r, idxSchema, spec.Type) || !s.docMatchesRequestRouting(idxName, spec.ID, effRouting) || !s.docMatchesAliasFilter(r.Context(), idxName, spec.ID, hit.EffectiveSource(), aliasFilter)) {
 			found = false
@@ -6554,6 +6837,7 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 		}
 		hasExplicitStored := r.URL.Query().Has("stored_fields") || hasTopBodyStored || docExpStored[docIdx]
 		populateGetStoredFieldsAndSourceR61CRUD(s, idxName, hit, idxSchema, effSF, hasExplicitSrc, hasExplicitStored, effStored, docItem)
+		s.applyDynamicFLSOnHitMapR68(r, []string{idxName}, docItem)
 		docsOut = append(docsOut, docItem)
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"docs": docsOut})
@@ -8542,6 +8826,30 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 	writeJSONWithRequest(w, r, http.StatusOK, resp)
 }
 
+func bulkItemPrivsR68(action string) []string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "delete":
+		return []string{"delete", "write", "manage", "all"}
+	case "create":
+		return []string{"create", "create_doc", "write", "index", "manage", "all"}
+	default:
+		return []string{"write", "index", "create_doc", "manage", "all"}
+	}
+}
+
+func extractSearchSortFieldNamesR68(req *esast.SearchRequest) []string {
+	if req == nil || len(req.Sort) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(req.Sort))
+	for _, sp := range req.Sort {
+		if f := strings.TrimSpace(sp.Entry.Field); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	if pSt, pET, pER := ValidateExplicitPipelineParamRound62(r); pSt != 0 {
@@ -8629,7 +8937,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	fsRedirectID := make([]string, len(ops))
 	fsRedirectSeq := make([]int64, len(ops))
 	idsToFetchByIndex := make(map[string][]string)
-	_ = s.syncCatalogFromBackend(r.Context())
+	_ = s.syncCatalogIfStale(r.Context())
 	for idx := range ops {
 		op := &ops[idx]
 		op.Index = resolveESIndexDateMathR62Search(op.Index)
@@ -8655,6 +8963,18 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			if extBulkMetas[idx].hasRequireDataStream {
 				effOpReqDS = extBulkMetas[idx].requireDataStream
+			}
+		}
+		if origOpIndex != "" {
+			idxCheck := origOpIndex
+			if rIdx, _, rErr := s.resolveWriteIndexWithFilter(origOpIndex); rErr == nil && rIdx != "" {
+				idxCheck = rIdx
+			}
+			if !s.checkItemRBACR68(r, idxCheck, bulkItemPrivsR68(op.Action)) {
+				opErrStatus[idx] = http.StatusForbidden
+				opErrType[idx] = "security_exception"
+				opErrReason[idx] = fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", idxCheck)
+				continue
 			}
 		}
 		isBulkCreateForTarget := op.Action == "create" || (op.Action == "index" && op.AutoGeneratedID && (idx >= len(extBulkMetas) || extBulkMetas[idx].explicitOpType != "index"))
@@ -8788,6 +9108,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 			}
+			if st, et, er := validateBuiltinStackDataStreamTypeR68(op.Index, op.Source); st != 0 {
+				opErrStatus[idx] = st
+				opErrType[idx] = et
+				opErrReason[idx] = er
+				continue
+			}
 			isEffCreateForTarget := op.Action == "create" || (op.Action == "index" && !hadExplicitID[idx] && (idx >= len(extBulkMetas) || extBulkMetas[idx].explicitOpType != "index"))
 			if st, et, er := s.prepareAutoCreateTargetR62Search(r.Context(), r, op.Index, isEffCreateForTarget); st != 0 {
 				opErrStatus[idx] = st
@@ -8802,7 +9128,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opErrReason[idx] = writeErr.Error()
 				continue
 			}
-			if !s.isIndexClosed(idxName) && op.ID != "" {
+			isFastAutoIDInsert := op.AutoGeneratedID && (op.Action == "index" || op.Action == "create") && op.Version == nil && op.IfSeqNo == nil && op.IfPrimaryTerm == nil
+			if opErrStatus[idx] == 0 && !isFastAutoIDInsert && !s.isIndexClosed(idxName) && op.ID != "" {
 				idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
 			}
 			continue
@@ -8828,7 +9155,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if blocked, _ := s.isIndexWriteBlocked(idxName); blocked {
 			continue
 		}
-		if (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" {
+		isFastAutoIDInsert := op.AutoGeneratedID && (op.Action == "index" || op.Action == "create") && op.Version == nil && op.IfSeqNo == nil && op.IfPrimaryTerm == nil
+		if opErrStatus[idx] == 0 && !isFastAutoIDInsert && (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" {
 			idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
 		}
 	}
@@ -8862,10 +9190,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type pendingBulkRow struct {
-		id      string
-		ver     int64
-		deleted bool
-		source  json.RawMessage
+		id             string
+		ver            int64
+		deleted        bool
+		source         json.RawMessage
+		preShredded    []byte
+		schemaCompiled *schema.IndexSchema
 	}
 	type pendingDocMetaOp struct {
 		indexName      string
@@ -9004,6 +9334,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	var items []map[string]any
 	hasErrors := false
+	pendingSeqPersist := make(map[string]int64)
 
 	for opIdx, op := range ops {
 		docType := ""
@@ -9127,6 +9458,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "cluster_block_exception", reason)
 				continue
 			}
+		}
+		if !s.checkItemRBACR68(r, targetIndex, bulkItemPrivsR68(op.Action)) {
+			appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", targetIndex))
+			continue
 		}
 		_, numReplicas, _ := s.getIndexShardAndReplicaCounts(targetIndex)
 		shardsMeta := map[string]any{"total": 1 + numReplicas, "successful": 1, "failed": 0}
@@ -9873,7 +10208,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			idxSchema = s.persistLegacyTypeCopyOnWriteR62Search(r.Context(), targetIndex, idxSchema, effBulkDocType)
 		}
 		// Validate ShredDocument early & persist any AutoDims lock (`F26` Copy-on-Write).
-		_, updatedBulkSchema, shredErr := s.shredDocumentCopyOnWriteAutoDimsR62Search(r.Context(), targetIndex, idxSchema, op.ID, nextVer, deleted, sourceToShred)
+		shreddedFirst, updatedBulkSchema, shredErr := s.shredDocumentCopyOnWriteAutoDimsR62Search(r.Context(), targetIndex, idxSchema, op.ID, nextVer, deleted, sourceToShred)
 		idxSchema = updatedBulkSchema
 		if shredErr != nil {
 			if targetIsDS && !deleted {
@@ -9909,7 +10244,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			recordIndexDocTypeStatsRound61(s, targetIndex, effBulkDocType, deleted)
 		}
 
-		opSeqNo := s.allocIndexSeqNo(r.Context(), targetIndex)
+		opSeqNo, nextSeqPersist := s.allocIndexSeqNoInMemory(targetIndex)
+		pendingSeqPersist[targetIndex] = nextSeqPersist
 		initHit, wasInitialLive := initialExistingByIndex[targetIndex][op.ID]
 		rtForShard := effRouting
 		if deleted && rtForShard == "" {
@@ -9922,11 +10258,17 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 
 		needsPhysDel := deleted || deletedInBatch[targetIndex+"\x00"+op.ID] || s.wasDocDeletedRound60(targetIndex, op.ID) || (isTSDBBulkOp && wasExistingBeforeOp)
+		var cachedShred []byte
+		if !deleted && len(shreddedFirst) > 0 {
+			cachedShred = shreddedFirst
+		}
 		recordTableRow(idxSchema, pendingBulkRow{
-			id:      op.ID,
-			ver:     nextVer,
-			deleted: deleted,
-			source:  sourceToShred,
+			id:             op.ID,
+			ver:            nextVer,
+			deleted:        deleted,
+			source:         sourceToShred,
+			preShredded:    cachedShred,
+			schemaCompiled: idxSchema,
 		}, needsPhysDel)
 
 		var ovSrc []byte
@@ -10056,7 +10398,16 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if row.deleted && physHandled {
 				continue
 			}
-			if shredded, sErr := shredDocumentWithActiveSchemaR62Search(tblSchema, row.id, row.ver, row.deleted, row.source); sErr == nil {
+			var (
+				shredded []byte
+				sErr     error
+			)
+			if !row.deleted && len(row.preShredded) > 0 && row.schemaCompiled == tblSchema {
+				shredded = row.preShredded
+			} else {
+				shredded, sErr = shredDocumentWithActiveSchemaR62Search(tblSchema, row.id, row.ver, row.deleted, row.source)
+			}
+			if sErr == nil {
 				if !row.deleted && tblSchema != nil {
 					var bulkRt string
 					if pendingRouting[tblSchema.IndexName] != nil {
@@ -10092,6 +10443,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if mo.overwrittenSrc != nil {
 			s.recordUnmergedOverwrittenSourceR66(mo.indexName, mo.overwrittenSrc)
 		}
+	}
+	for idxName, nextSeq := range pendingSeqPersist {
+		s.persistIndexSeqState(r.Context(), idxName, nextSeq)
 	}
 	for idxName := range refreshedIndicesInBatch {
 		if st := s.getOrCreateIndexLiveStats(idxName); st != nil {
@@ -10143,6 +10497,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if bytes.Contains(bodyBytes, []byte(`"rule"`)) || bytes.Contains(bodyBytes, []byte(`"rule_query"`)) || bytes.Contains(bodyBytes, []byte(`"retriever"`)) {
+		if rSt, rET, rER := s.validateRuleQueryTargetsExistR68(bodyBytes); rSt != 0 {
+			writeESError(w, rSt, rET, rER)
+			return
+		}
 		bodyBytes = s.rewriteSearchBodyQueryRules(bodyBytes)
 	}
 	if bytes.Contains(bodyBytes, []byte(`"aggs"`)) || bytes.Contains(bodyBytes, []byte(`"aggregations"`)) ||
@@ -11167,6 +11525,11 @@ func (s *Server) executeSearchRequest(
 	if len(targets) == 0 {
 		// If wildcard/all/empty pattern or ignore_unavailable matched nothing, still enforce search request parameter/ES8 construct validation before returning 200.
 		if ignoreUnavailSearch || hasExclusionOrWildcard(rawIndexPattern) || rawIndexPattern == "" || rawIndexPattern == "_all" || s.hasAuthoritativeIndexCatalog() {
+			if execMetaEarly != nil && execMetaEarly.httpReq != nil {
+				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, nil, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+					return nil, rbacSt, rbacET, rbacER
+				}
+			}
 			if req != nil {
 				var httpReqEarly *http.Request
 				if execMetaEarly != nil {
@@ -11182,6 +11545,14 @@ func (s *Server) executeSearchRequest(
 			return emptyResp, http.StatusOK, "", ""
 		}
 		targets = []string{s.resolveIndexName(rawIndexPattern)}
+	}
+	if execMetaEarly != nil && execMetaEarly.httpReq != nil {
+		var rbacSt int
+		var rbacET, rbacER string
+		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "view_index_metadata", "manage", "all"})
+		if rbacSt != 0 {
+			return nil, rbacSt, rbacET, rbacER
+		}
 	}
 
 	execMeta := searchExecMetaFromCtxR61Search(ctx)
@@ -11528,50 +11899,79 @@ func (s *Server) executeSearchRequest(
 		return nil, http.StatusBadRequest, "search_phase_execution_exception", msErrMsg
 	}
 
-	for _, indexName := range targets {
+	type targetSearchResR68 struct {
+		indexName           string
+		rawIdxSchema        *schema.IndexSchema
+		idxSchema           *schema.IndexSchema
+		skippedByFailure    bool
+		hits                []HitRow
+		fetchedHits         []HitRow
+		postFilterHits      []HitRow
+		aggRows             []AggRow
+		unindexedFields     []string
+		idxTotal            int64
+		idxQueryTotal       int64
+		idxHasDocs          bool
+		terminatedEarly     bool
+		collapseMaxScore    float64
+		hasCollapseMaxScore bool
+		hasSlowEntry        bool
+		slowEntry           SlowQueryEntry
+		errStatus           int
+		errType             string
+		errReason           string
+		errPayload          map[string]any
+	}
+	runTarget := func(indexName string) (out targetSearchResR68) {
+		out.indexName = indexName
+		errRes := func(st int, et, er string, payload map[string]any) targetSearchResR68 {
+			out.errStatus = st
+			out.errType = et
+			out.errReason = er
+			out.errPayload = payload
+			return out
+		}
 		rawIdxSchema := s.getOrCompileReadOnlySchema(ctx, indexName)
+		out.rawIdxSchema = rawIdxSchema
 		if req != nil && req.Source != nil && !req.Source.Disabled && isIndexSourceDisabledRound59(rawIdxSchema) {
-			return nil, http.StatusBadRequest, "illegal_argument_exception",
-				fmt.Sprintf("unable to fetch fields from _source field: _source is disabled in the mappings for index [%s]", indexName)
+			return errRes(http.StatusBadRequest, "illegal_argument_exception",
+				fmt.Sprintf("unable to fetch fields from _source field: _source is disabled in the mappings for index [%s]", indexName), nil)
 		}
 		if len(req.RuntimeMappings) > 0 && rawIdxSchema != nil {
 			if rawIdxSchema.IndexMode == "time_series" {
 				if tsRPErr := schema.ValidateTSDBRuntimeFieldsRoutingPath(rawIdxSchema.RoutingPath, req.RuntimeMappings); tsRPErr != nil {
 					eType, eReason := splitESExceptionErrorR61Search(tsRPErr, "illegal_argument_exception")
-					return nil, http.StatusBadRequest, eType, eReason
+					return errRes(http.StatusBadRequest, eType, eReason, nil)
 				}
 			}
 			if tsShErr := schema.ValidateTSDBRuntimeShadowing(rawIdxSchema, req.RuntimeMappings); tsShErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(tsShErr, "illegal_argument_exception")
-				return nil, http.StatusBadRequest, eType, eReason
+				return errRes(http.StatusBadRequest, eType, eReason, nil)
 			}
 		}
 		if rtValErr := ValidateRuntimeMappingsPainlessRound61(rawIdxSchema, req.RuntimeMappings); rtValErr != nil {
 			var compErr *painless.ScriptCompileError
 			if errors.As(rtValErr, &compErr) && compErr != nil {
 				st, payload := FormatScriptFieldsPhaseErrorRound61(indexName, "", "", rtValErr)
-				if execMeta != nil {
-					execMeta.errPayload = payload
-				}
-				return nil, st, "search_phase_execution_exception", "all shards failed"
+				return errRes(st, "search_phase_execution_exception", "all shards failed", payload)
 			}
 			eType, eReason := splitESExceptionErrorR61Search(rtValErr, "script_exception")
-			return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+			return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 		}
 		idxSchema := s.augmentSchemaWithRuntimeMappings(rawIdxSchema, req.RuntimeMappings)
 		hasRuntimeMappings := len(effectiveRuntimeMappings(rawIdxSchema, req.RuntimeMappings)) > 0
-		schemasByIndex[indexName] = idxSchema
+		out.idxSchema = idxSchema
 		if vtFailedMapR65[indexName] != "" {
-			continue
+			out.skippedByFailure = true
+			return out
 		}
 		if _, dsFailed := dsFailedIdxMapR66[indexName]; dsFailed {
-			continue
+			out.skippedByFailure = true
+			return out
 		}
 		if _, thFailed := topHitsSortFailedIdxMapR66[indexName]; thFailed {
-			continue
-		}
-		if primarySchema == nil {
-			primarySchema = idxSchema
+			out.skippedByFailure = true
+			return out
 		}
 		effWinSize := size
 		if effWinSize < 0 {
@@ -11585,12 +11985,12 @@ func (s *Server) executeSearchRequest(
 			maxWin = idxSchema.MaxResultWindow
 		}
 		if len(req.SearchAfter) == 0 && from+effWinSize > maxWin {
-			return nil, http.StatusBadRequest, "search_phase_execution_exception",
-				fmt.Sprintf("illegal_argument_exception: Result window is too large, from + size must be less than or equal to: [%d] but was [%d]. See the scroll api for a more efficient way to request large data sets. This limit can be set by changing the [index.max_result_window] index level setting.", maxWin, from+effWinSize)
+			return errRes(http.StatusBadRequest, "search_phase_execution_exception",
+				fmt.Sprintf("illegal_argument_exception: Result window is too large, from + size must be less than or equal to: [%d] but was [%d]. See the scroll api for a more efficient way to request large data sets. This limit can be set by changing the [index.max_result_window] index level setting.", maxWin, from+effWinSize), nil)
 		}
 		if rescoreWin > maxWin {
-			return nil, http.StatusBadRequest, "search_phase_execution_exception",
-				fmt.Sprintf("illegal_argument_exception: Rescore window [%d] is too large. It must be less than [%d].", rescoreWin, maxWin)
+			return errRes(http.StatusBadRequest, "search_phase_execution_exception",
+				fmt.Sprintf("illegal_argument_exception: Rescore window [%d] is too large. It must be less than [%d].", rescoreWin, maxWin), nil)
 		}
 		idxNeedsSpatial := queryNeedsRuntimeSpatialEvalR64(req.Query, idxSchema) || queryNeedsRuntimeSpatialEvalR64(aliasFilters[indexName], idxSchema) || queryNeedsRuntimeSpatialEvalR64(req.PostFilter, idxSchema)
 		subReq := *req
@@ -11612,7 +12012,7 @@ func (s *Server) executeSearchRequest(
 					valTr := transpiler.NewTranspiler(rawIdxSchema, s.effectiveTranspileOptsForIndexR62Search(httpReq, indexName, rawIdxSchema, req.RuntimeMappings))
 					if _, valErr := valTr.BuildSearchPlan(&valAggReq); valErr != nil {
 						eType, eReason := splitESExceptionErrorR61Search(valErr, "illegal_argument_exception")
-						return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+						return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 					}
 				}
 				subReq.Query = nil
@@ -11625,10 +12025,10 @@ func (s *Server) executeSearchRequest(
 				if _, valErr := valTr.BuildSearchPlan(valReq); valErr != nil {
 					msg := rewriteTranspilerMaxRegexLengthErrorR63(valErr.Error())
 					if msg != valErr.Error() || strings.HasPrefix(msg, "all_shards_failed|") {
-						return nil, http.StatusBadRequest, "search_phase_execution_exception", msg
+						return errRes(http.StatusBadRequest, "search_phase_execution_exception", msg, nil)
 					}
 					eType, eReason := splitESExceptionErrorR61Search(valErr, "illegal_argument_exception")
-					return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+					return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 				}
 				subReq.Query = nil
 				subReq.PostFilter = nil
@@ -11685,6 +12085,15 @@ func (s *Server) executeSearchRequest(
 			subReq.From = &zero
 			subReq.Size = &fetchSize
 		}
+		if len(subReq.Sort) == 0 && s.isSnapshotIndexWithDateTimestampR68(indexName, rawIdxSchema) {
+			subReq.Sort = []esast.SortSpec{{
+				Entry: esast.SortFieldSpec{
+					Field:   "@timestamp",
+					Order:   "desc",
+					Missing: "_last",
+				},
+			}}
+		}
 		var subReqPtr *esast.SearchRequest
 		if hasRuntimeMappings || idxNeedsSpatial {
 			subReqPtr = &subReq
@@ -11718,10 +12127,10 @@ func (s *Server) executeSearchRequest(
 		if err != nil {
 			msg := rewriteTranspilerMaxRegexLengthErrorR63(err.Error())
 			if msg != err.Error() || strings.HasPrefix(msg, "all_shards_failed|") {
-				return nil, http.StatusBadRequest, "search_phase_execution_exception", msg
+				return errRes(http.StatusBadRequest, "search_phase_execution_exception", msg, nil)
 			}
 			eType, eReason := splitESExceptionErrorR61Search(err, "illegal_argument_exception")
-			return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+			return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 		}
 		unindexedFieldsForPlan := plan.UnindexedVariantFields
 		if hasRuntimeMappings && req != nil {
@@ -11756,13 +12165,15 @@ func (s *Server) executeSearchRequest(
 				}
 			}
 		}
-		for _, uf := range unindexedFieldsForPlan {
-			if _, ok := seenUnindexed[uf]; !ok {
-				seenUnindexed[uf] = struct{}{}
-				allUnindexedFields = append(allUnindexedFields, uf)
+		out.unindexedFields = unindexedFieldsForPlan
+
+		hitsCtx := ctx
+		if rawIdxSchema != nil && !rawIdxSchema.SyntheticSource && !rawIdxSchema.SourceDisabled() && !schemaHasDerivedDocFieldsR68(rawIdxSchema) {
+			inc, exc := rawIdxSchema.SourceIncludesExcludes()
+			if len(inc) == 0 && len(exc) == 0 {
+				hitsCtx = WithSkipRawDocProjection(ctx, true)
 			}
 		}
-
 		var (
 			hits            []HitRow
 			aggRows         []AggRow
@@ -11786,7 +12197,7 @@ func (s *Server) executeSearchRequest(
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					hits, hitsErr = s.backend.QueryHits(ctx, plan.HitsSQL)
+					hits, hitsErr = s.backend.QueryHits(hitsCtx, plan.HitsSQL)
 				}()
 			}
 			if plan.AggsSQL != "" {
@@ -11805,25 +12216,25 @@ func (s *Server) executeSearchRequest(
 			}
 			wg.Wait()
 		} else if plan.HitsSQL != "" {
-			hits, hitsErr = s.backend.QueryHits(ctx, plan.HitsSQL)
+			hits, hitsErr = s.backend.QueryHits(hitsCtx, plan.HitsSQL)
 		} else if plan.AggsSQL != "" {
 			aggRows, aggsErr = s.backend.QueryAggs(ctx, plan.AggsSQL)
 		}
 
 		if hitsErr != nil && !isTableNotFoundError(hitsErr) {
-			return nil, http.StatusInternalServerError, "doris_query_exception", hitsErr.Error()
+			return errRes(http.StatusInternalServerError, "doris_query_exception", hitsErr.Error(), nil)
 		}
 		if aggsErr != nil && !isTableNotFoundError(aggsErr) {
-			return nil, http.StatusInternalServerError, "doris_aggs_exception", aggsErr.Error()
+			return errRes(http.StatusInternalServerError, "doris_aggs_exception", aggsErr.Error(), nil)
 		}
 		if collapseMaxErr == nil && len(collapseMaxRows) > 0 {
 			if cmScore, okCM := sqlRowValToFloat64R66(collapseMaxRows[0]["_overall_max_score"]); okCM {
 				if idxBoost, hasIdxBoost := s.resolveIndexBoostFirstMatchR62Search(searchScope.rawBody, indexName, req.IndicesBoost); hasIdxBoost {
 					cmScore *= idxBoost
 				}
-				if !hasCollapseMaxScore || cmScore > collapseMaxScore {
-					collapseMaxScore = cmScore
-					hasCollapseMaxScore = true
+				if !out.hasCollapseMaxScore || cmScore > out.collapseMaxScore {
+					out.collapseMaxScore = cmScore
+					out.hasCollapseMaxScore = true
 				}
 			}
 		}
@@ -11845,13 +12256,10 @@ func (s *Server) executeSearchRequest(
 			if failedScriptSrc, rtErr := s.EvalRuntimeMappingsOnHitRowsLazyR62Search(httpReq, idxSchema, req.RuntimeMappings, req, aliasFilters[indexName], hits); rtErr != nil {
 				if failedScriptSrc != "" {
 					st, payload := FormatScriptFieldsPhaseErrorRound61(indexName, "", failedScriptSrc, rtErr)
-					if execMeta != nil {
-						execMeta.errPayload = payload
-					}
-					return nil, st, "search_phase_execution_exception", "all shards failed"
+					return errRes(st, "search_phase_execution_exception", "all shards failed", payload)
 				}
 				eType, eReason := splitESExceptionErrorR61Search(rtErr, "script_exception")
-				return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+				return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 			}
 		}
 		if ((len(hits) == 0 && from > 0) || len(req.SearchAfter) > 0) && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings {
@@ -11909,7 +12317,7 @@ func (s *Server) executeSearchRequest(
 					Query: aliasFilters[indexName],
 				}
 				if gPlan, gErr := tr.BuildSearchPlan(&gReq); gErr == nil && gPlan.HitsSQL != "" {
-					if gRows, qErr := s.backend.QueryHits(ctx, gPlan.HitsSQL); qErr == nil {
+					if gRows, qErr := s.backend.QueryHits(hitsCtx, gPlan.HitsSQL); qErr == nil {
 						for i := range gRows {
 							gRows[i].Index = indexName
 							if rt := s.getDocRouting(indexName, gRows[i].ID); rt != "" {
@@ -11969,22 +12377,19 @@ func (s *Server) executeSearchRequest(
 						baseSc = 1.0
 					}
 					if _, _, scSt, scPayload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, evalReq.Query, baseSc, isES8); scSt != 0 {
-						if execMeta != nil {
-							execMeta.errPayload = scPayload
-						}
-						return nil, scSt, "search_phase_execution_exception", "all shards failed"
+						return errRes(scSt, "search_phase_execution_exception", "all shards failed", scPayload)
 					}
 				}
 			}
 			if err := validateCustomSearchScoresOnRuntimeHitsRound59(idxSchema, evalReq.Query, hits); err != nil {
-				return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
+				return errRes(http.StatusBadRequest, "search_phase_execution_exception", err.Error(), nil)
 			}
 			if err := validateRuntimeSearchScriptsOnHitsRound60(idxSchema, evalReq, hits); err != nil {
-				return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
+				return errRes(http.StatusBadRequest, "search_phase_execution_exception", err.Error(), nil)
 			}
 			hits, aggRows, idxTotal, matchedQueryHits, postFilteredHits = applyRuntimeSearchScriptsWithMatchedAndGlobal(hits, globalHits, aggRows, idxTotal, evalReq, idxSchema, len(targets) > 1)
-			allFetchedHits = append(allFetchedHits, matchedQueryHits...)
-			allPostFilterHits = append(allPostFilterHits, postFilteredHits...)
+			out.fetchedHits = matchedQueryHits
+			out.postFilterHits = postFilteredHits
 			hasQueryLevelFilter := req.Slice != nil || idxNeedsSpatial || queryHasRuntimeScript(req.Query) || queryHasRuntimeScript(aliasFilters[indexName]) || req.MinScore != nil || queryHasMinScore(req.Query) || queryHasMinScore(aliasFilters[indexName])
 			if hasQueryLevelFilter && !hasRuntimeMappings && plan.AggsSQL != "" && len(req.EffectiveAggs()) > 0 {
 				matchedIDs := make([]string, 0, len(matchedQueryHits))
@@ -12016,7 +12421,7 @@ func (s *Server) executeSearchRequest(
 		} else {
 			if req != nil && len(req.ScriptFields) > 0 {
 				if err := validateRuntimeSearchScriptsOnHitsRound60(idxSchema, req, hits); err != nil {
-					return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
+					return errRes(http.StatusBadRequest, "search_phase_execution_exception", err.Error(), nil)
 				}
 			}
 			if queryProducesCustomScoreRound59(subReqPtr.Query) {
@@ -12029,14 +12434,14 @@ func (s *Server) executeSearchRequest(
 					chkReq.Aggs = nil
 					chkReq.Aggregations = nil
 					if chkPlan, cErr := tr.BuildSearchPlan(&chkReq); cErr == nil && chkPlan.HitsSQL != "" {
-						if chkHits, qErr := s.backend.QueryHits(ctx, chkPlan.HitsSQL); qErr == nil {
+						if chkHits, qErr := s.backend.QueryHits(hitsCtx, chkPlan.HitsSQL); qErr == nil {
 							if err := validateCustomSearchScoresOnSQLHitsRound59(subReqPtr.Query, chkHits); err != nil {
-								return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
+								return errRes(http.StatusBadRequest, "search_phase_execution_exception", err.Error(), nil)
 							}
 						}
 					}
 				} else if err := validateCustomSearchScoresOnSQLHitsRound59(subReqPtr.Query, hits); err != nil {
-					return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
+					return errRes(http.StatusBadRequest, "search_phase_execution_exception", err.Error(), nil)
 				}
 			}
 			if req != nil && queryHasNestedScoring(req.Query) {
@@ -12054,7 +12459,7 @@ func (s *Server) executeSearchRequest(
 					hits[i].Score = evalQueryScriptScoreOnDocWithSchema(idxSchema, docMap, req.Query, hits[i].Score)
 				}
 				if err := validateCustomSearchScoresOnSQLHitsRound59(req.Query, hits); err != nil {
-					return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
+					return errRes(http.StatusBadRequest, "search_phase_execution_exception", err.Error(), nil)
 				}
 				if len(targets) == 1 && len(req.SearchAfter) == 0 && (len(req.Sort) == 0 || sortSpecsUseScore(req.Sort)) && len(hits) > 1 {
 					sort.SliceStable(hits, func(i, j int) bool {
@@ -12075,8 +12480,8 @@ func (s *Server) executeSearchRequest(
 					hits[i].Score *= idxBoost
 				}
 			}
-			allFetchedHits = append(allFetchedHits, hits...)
-			allPostFilterHits = append(allPostFilterHits, hits...)
+			out.fetchedHits = hits
+			out.postFilterHits = hits
 		}
 		var hasNonZeroAggRow bool
 		var idxQueryTotal int64
@@ -12107,7 +12512,7 @@ func (s *Server) executeSearchRequest(
 			ta := int64(*req.TerminateAfter)
 			if idxTotal > ta {
 				idxTotal = ta
-				terminatedEarly = true
+				out.terminatedEarly = true
 			}
 			if idxQueryTotal > ta {
 				idxQueryTotal = ta
@@ -12115,14 +12520,14 @@ func (s *Server) executeSearchRequest(
 			if !needsRuntimeScriptEval && len(targets) == 1 && from > 0 && len(req.SearchAfter) == 0 && rescoreWin == 0 {
 				if from >= *req.TerminateAfter {
 					hits = nil
-					terminatedEarly = true
+					out.terminatedEarly = true
 				} else if from+len(hits) > *req.TerminateAfter {
 					hits = hits[:*req.TerminateAfter-from]
-					terminatedEarly = true
+					out.terminatedEarly = true
 				}
 			} else if int64(len(hits)) > ta {
 				hits = hits[:*req.TerminateAfter]
-				terminatedEarly = true
+				out.terminatedEarly = true
 			}
 			for i := range hits {
 				if hits[i].TotalHits > ta {
@@ -12133,11 +12538,11 @@ func (s *Server) executeSearchRequest(
 				if aggRows[i].AggName == "__meta_total" && aggRows[i].effectiveCount() > ta {
 					aggRows[i].DocCount = ta
 					aggRows[i].Value = float64(ta)
-					terminatedEarly = true
+					out.terminatedEarly = true
 				}
 			}
 		}
-		allHits = append(allHits, hits...)
+		out.hits = hits
 		effAggs := req.EffectiveAggs()
 		var hasGlobalAggRow bool
 		if idxQueryTotal == 0 && len(effAggs) > 0 {
@@ -12151,7 +12556,7 @@ func (s *Server) executeSearchRequest(
 		if len(targets) > 1 && idxQueryTotal == 0 && !hasGlobalAggRow && (req.PostFilter == nil || !hasNonZeroAggRow) {
 			for _, r := range aggRows {
 				if r.AggName == "__meta_total" || r.AggName == "__meta_query_total" {
-					allAggRows = append(allAggRows, r)
+					out.aggRows = append(out.aggRows, r)
 				}
 			}
 		} else if len(targets) > 1 {
@@ -12268,14 +12673,14 @@ func (s *Server) executeSearchRequest(
 						}
 					}
 				}
-				allAggRows = append(allAggRows, r)
+				out.aggRows = append(out.aggRows, r)
 			}
 		} else {
 			for _, r := range aggRows {
 				if r.BucketKey == "_avg_weight" || strings.HasSuffix(r.AggName, "._avg_weight") {
 					continue
 				}
-				allAggRows = append(allAggRows, r)
+				out.aggRows = append(out.aggRows, r)
 			}
 		}
 
@@ -12283,8 +12688,7 @@ func (s *Server) executeSearchRequest(
 		if idxTookMs <= 0 {
 			idxTookMs = 1
 		}
-		threshold := s.getAutoPromoteThreshold()
-		toPromote := s.slowTracker.recordWithThreshold(SlowQueryEntry{
+		out.slowEntry = SlowQueryEntry{
 			Timestamp:              time.Now().UTC().Format(time.RFC3339),
 			Index:                  indexName,
 			TookMs:                 idxTookMs,
@@ -12292,15 +12696,12 @@ func (s *Server) executeSearchRequest(
 			HitsSQL:                plan.HitsSQL,
 			AggsSQL:                plan.AggsSQL,
 			UnindexedVariantFields: unindexedFieldsForPlan,
-		}, threshold)
-		for _, fieldToPromote := range toPromote {
-			_, _ = s.promoteFieldInternal(ctx, indexName, fieldToPromote, "keyword")
 		}
-		totalHitsSum += idxTotal
-		totalQueryHitsSum += idxQueryTotal
-		perIdxQueryTotal[indexName] = idxQueryTotal
+		out.hasSlowEntry = true
+		out.idxTotal = idxTotal
+		out.idxQueryTotal = idxQueryTotal
 		if idxQueryTotal > 0 {
-			perIdxHasDocs[indexName] = true
+			out.idxHasDocs = true
 		} else if hasIdxTermsZero && rawIdxSchema != nil {
 			zero := 0
 			cntReq := esast.SearchRequest{From: &zero, Size: &zero, AliasFilter: aliasFilters[indexName]}
@@ -12317,8 +12718,86 @@ func (s *Server) executeSearchRequest(
 			}
 			_, _, idxAllDocs = s.overlayUnrefreshedDocsOnHitsRound60(ctx, indexName, rawIdxSchema, cntReq.Query, 0, nil, nil, idxAllDocs)
 			if idxAllDocs > 0 {
-				perIdxHasDocs[indexName] = true
+				out.idxHasDocs = true
 			}
+		}
+		return out
+	}
+
+	targetResults := make([]targetSearchResR68, len(targets))
+	useParallelFanout := len(targets) > 1 && (req == nil || req.TerminateAfter == nil || *req.TerminateAfter <= 0)
+	if !useParallelFanout {
+		for i, indexName := range targets {
+			targetResults[i] = runTarget(indexName)
+		}
+	} else {
+		maxWorkers := 8
+		if len(targets) < maxWorkers {
+			maxWorkers = len(targets)
+		}
+		var nextTargetIdx atomic.Int64
+		var fanoutWG sync.WaitGroup
+		fanoutWG.Add(maxWorkers)
+		for w := 0; w < maxWorkers; w++ {
+			go func() {
+				defer fanoutWG.Done()
+				for {
+					i := int(nextTargetIdx.Add(1) - 1)
+					if i >= len(targets) {
+						return
+					}
+					targetResults[i] = runTarget(targets[i])
+				}
+			}()
+		}
+		fanoutWG.Wait()
+	}
+
+	threshold := s.getAutoPromoteThreshold()
+	for _, res := range targetResults {
+		if res.errStatus != 0 {
+			if res.errPayload != nil && execMeta != nil {
+				execMeta.errPayload = res.errPayload
+			}
+			return nil, res.errStatus, res.errType, res.errReason
+		}
+	}
+	for _, res := range targetResults {
+		schemasByIndex[res.indexName] = res.idxSchema
+		if res.skippedByFailure {
+			continue
+		}
+		if primarySchema == nil {
+			primarySchema = res.idxSchema
+		}
+		for _, uf := range res.unindexedFields {
+			if _, ok := seenUnindexed[uf]; !ok {
+				seenUnindexed[uf] = struct{}{}
+				allUnindexedFields = append(allUnindexedFields, uf)
+			}
+		}
+		if res.hasCollapseMaxScore && (!hasCollapseMaxScore || res.collapseMaxScore > collapseMaxScore) {
+			collapseMaxScore = res.collapseMaxScore
+			hasCollapseMaxScore = true
+		}
+		if res.terminatedEarly {
+			terminatedEarly = true
+		}
+		allHits = append(allHits, res.hits...)
+		allFetchedHits = append(allFetchedHits, res.fetchedHits...)
+		allPostFilterHits = append(allPostFilterHits, res.postFilterHits...)
+		allAggRows = append(allAggRows, res.aggRows...)
+		if res.hasSlowEntry {
+			toPromote := s.slowTracker.recordWithThreshold(res.slowEntry, threshold)
+			for _, fieldToPromote := range toPromote {
+				_, _ = s.promoteFieldInternal(ctx, res.indexName, fieldToPromote, "keyword")
+			}
+		}
+		totalHitsSum += res.idxTotal
+		totalQueryHitsSum += res.idxQueryTotal
+		perIdxQueryTotal[res.indexName] = res.idxQueryTotal
+		if res.idxHasDocs {
+			perIdxHasDocs[res.indexName] = true
 		}
 	}
 
@@ -12759,7 +13238,6 @@ func (s *Server) executeSearchRequest(
 	if bucketBudgetErr != nil {
 		return nil, http.StatusBadRequest, "search_phase_execution_exception", bucketBudgetErr.Error()
 	}
-	s.applyDynamicFLSOnResponseR67(httpReq, targets, resp)
 	if req != nil && len(req.EffectiveAggs()) > 0 {
 		if aggsOut, okAgg := resp["aggregations"].(map[string]any); okAgg {
 			if _, qErr := stripAndApplyExactQuantilesR61Search(allAggRows, req.EffectiveAggs(), aggsOut, isES8); qErr != nil {
@@ -12887,7 +13365,8 @@ func (s *Server) executeSearchRequest(
 			}
 		}
 		skippedShards := 0
-		if totalTargetShards > preFilterShardSize && zeroHitShards > 0 && req != nil && req.Query != nil && !isPureMatchAllQueryR64(req.Query) && !aggsHaveMinDocCountZeroR64(req.EffectiveAggs()) && !queryUsesUnindexedFieldR64(req.Query, schemasByIndex, primarySchema) {
+		snapshotDatePruned := s.anySnapshotTargetR68(targets) && queryHasDateRangeOnMappedDateR68(req.Query, schemasByIndex, primarySchema)
+		if (totalTargetShards > preFilterShardSize || snapshotDatePruned) && zeroHitShards > 0 && req != nil && req.Query != nil && !isPureMatchAllQueryR64(req.Query) && !aggsHaveMinDocCountZeroR64(req.EffectiveAggs()) && !queryUsesUnindexedFieldR64(req.Query, schemasByIndex, primarySchema) {
 			skippedShards = zeroHitShards
 			if skippedShards >= totalTargetShards {
 				skippedShards = totalTargetShards - 1
@@ -12944,6 +13423,7 @@ func (s *Server) executeSearchRequest(
 		aggsOutMap, _ := resp["aggregations"].(map[string]any)
 		resp["profile"] = enrichSearchProfilePayloadWithReqR62Search(s, httpReq, targets, prof, primarySchema, req, aggsOutMap, totalQueryHitsSum, allFetchedHits)
 	}
+	s.applyDynamicFLSOnResponseWithSortR68(httpReq, targets, resp, extractSearchSortFieldNamesR68(req))
 	if shardReqCacheEnabled && partialFailedShards == 0 {
 		s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
@@ -14191,7 +14671,11 @@ func (s *Server) handleCount(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusForbidden, "cluster_block_exception", blockReason)
 		return
 	}
-	resp, status, errType, errReason := s.executeSearchRequest(r.Context(), countIdx, &req)
+	countCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+		httpReq: r,
+		isES8:   s.isES8Mode(r),
+	})
+	resp, status, errType, errReason := s.executeSearchRequest(countCtx, countIdx, &req)
 	if errType != "" {
 		writeESError(w, status, errType, errReason)
 		return
@@ -26754,9 +27238,19 @@ func (s *Server) ensureWritableIndexSchemaWithDocs(ctx context.Context, indexNam
 func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string, oldSchema *schema.IndexSchema, delta *esast.MappingSpec) *schema.IndexSchema {
 	unlockDDL := s.LockIndexDDL(indexName)
 	defer unlockDDL()
-	merged := schema.MergeMappingSpecs(oldSchema.RawMapping, delta)
+	s.mu.RLock()
+	if cur := s.indices[indexName]; cur != nil {
+		oldSchema = cur
+	}
+	s.mu.RUnlock()
+	var baseRaw *esast.MappingSpec
+	if oldSchema != nil {
+		baseRaw = oldSchema.RawMapping
+	}
+	merged := schema.MergeMappingSpecs(baseRaw, delta)
 	newSchema := schema.CompileIndexSchema(s.dorisDB, indexName, merged)
 	newSchema.CopyIndexMappingSettingsFrom(oldSchema)
+	s.applyDorisDDLOptionsToSchema(newSchema)
 	for _, stmt := range schema.GenerateAlterTableDDL(oldSchema, newSchema) {
 		if err := s.backend.ExecDDL(ctx, stmt); err != nil {
 			s.logWarn("array promotion ALTER TABLE failed", "index", indexName, "error", err.Error())
@@ -35475,4 +35969,26 @@ func (s *Server) injectZeroFieldTermsAggRowsR65(
 		}
 	}
 	return allAggRows
+}
+
+func schemaHasDerivedDocFieldsR68(s *schema.IndexSchema) bool {
+	if s == nil || s.RawMapping == nil {
+		return false
+	}
+	return propsHaveDerivedDocFieldsR68(s.RawMapping.Properties)
+}
+
+func propsHaveDerivedDocFieldsR68(props map[string]esast.FieldProperty) bool {
+	for _, p := range props {
+		if p.Script != nil || p.CopyTo != nil || p.NullValue != nil || p.IgnoreAbove > 0 || (p.IgnoreMalformed != nil && *p.IgnoreMalformed) {
+			return true
+		}
+		if len(p.Properties) > 0 && propsHaveDerivedDocFieldsR68(p.Properties) {
+			return true
+		}
+		if len(p.Fields) > 0 && propsHaveDerivedDocFieldsR68(p.Fields) {
+			return true
+		}
+	}
+	return false
 }

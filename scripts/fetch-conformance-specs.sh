@@ -142,6 +142,23 @@ ES8_EXTRA_MODULE_TEST_PATHS=(
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/profiling"
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/inference"
   "x-pack/qa/xpack-prefix-rest-compat/src/yamlRestTestV7Compat/resources/rest-api-spec/test"
+  "x-pack/plugin/fleet/qa/rest/src/yamlRestTest"
+  "x-pack/plugin/snapshot-repo-test-kit/qa/rest/src/yamlRestTest"
+  "x-pack/plugin/stack/qa/rest/src/yamlRestTest"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/ssl"
+  "x-pack/plugin/src/yamlRestTestV7Compat/resources/rest-api-spec/test/freeze.gone"
+  "x-pack/plugin/searchable-snapshots/qa/rest/src/yamlRestTest"
+  "x-pack/plugin/ent-search/qa/rest/src/yamlRestTest"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/api_key"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/authenticate"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/change_password"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/privileges"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/role_mapping"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/roles"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/service_accounts"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/token"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/user_profile"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/users"
 )
 
 sparse_clone_or_reuse() {

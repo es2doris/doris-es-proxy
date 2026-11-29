@@ -34,6 +34,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/analysis"
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 type StorageKind int
@@ -245,6 +246,11 @@ type IndexSchema struct {
 	RoutingPath              []string
 	TimeSeriesStartTime      string
 	TimeSeriesEndTime        string
+	TableKeyModel            string // "", "unique", "duplicate"
+	VectorANNActive          bool   // true when Doris ANN vector indexes are active for this table
+	VectorNormalizeCosine    bool   // true to L2-normalize cosine dense_vector columns for inner_product ANN
+	AutoPartitionInterval    string // "", "hour", "day", "month", "year"
+	AutoPartitionColumn      string // partition column name (ES field path or "_indexed_at")
 	IgnoreDynamicBeyondLimit bool
 	IsRuntimeEvalSchema      bool
 	NestedEvalRoot           string
@@ -353,6 +359,21 @@ func (s *IndexSchema) CopyIndexMappingSettingsFrom(src *IndexSchema) {
 	}
 	if src.TimeSeriesEndTime != "" && s.TimeSeriesEndTime == "" {
 		s.TimeSeriesEndTime = src.TimeSeriesEndTime
+	}
+	if src.TableKeyModel != "" && s.TableKeyModel == "" {
+		s.TableKeyModel = src.TableKeyModel
+	}
+	if src.VectorANNActive {
+		s.VectorANNActive = true
+	}
+	if src.VectorNormalizeCosine {
+		s.VectorNormalizeCosine = true
+	}
+	if src.AutoPartitionInterval != "" && s.AutoPartitionInterval == "" {
+		s.AutoPartitionInterval = src.AutoPartitionInterval
+	}
+	if src.AutoPartitionColumn != "" && s.AutoPartitionColumn == "" {
+		s.AutoPartitionColumn = src.AutoPartitionColumn
 	}
 	if src.IgnoreDynamicBeyondLimit {
 		s.IgnoreDynamicBeyondLimit = true
@@ -4598,14 +4619,14 @@ func matchDynamicTemplatePattern(pattern, candidate, matchPatternType string) bo
 		return true
 	}
 	if strings.EqualFold(strings.TrimSpace(matchPatternType), "regex") {
-		re, err := regexp.Compile(pattern)
+		re, err := saferegex.Compile(pattern)
 		if err != nil {
 			return false
 		}
 		return re.MatchString(candidate)
 	}
 	reStr := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$"
-	re, err := regexp.Compile(reStr)
+	re, err := saferegex.Compile(reStr)
 	if err != nil {
 		return false
 	}

@@ -136,10 +136,10 @@ func negotiateAcceptESCompatRound65(acceptVals []string) (string, bool) {
 				continue
 			}
 			partCompat, hasPartCompat := extractCompatibleWithParam(mediaPart)
-			if !hasPartCompat || (partCompat != "7" && partCompat != "8") {
+			if !hasPartCompat || (partCompat != "7" && partCompat != "8" && partCompat != "9") {
 				continue
 			}
-			if !hasCompat || q > bestQ || (q == bestQ && partCompat == "8") {
+			if !hasCompat || q > bestQ || (q == bestQ && (partCompat == "9" || (partCompat == "8" && bestCompat != "9"))) {
 				bestCompat = partCompat
 				hasCompat = true
 				bestQ = q
@@ -149,15 +149,15 @@ func negotiateAcceptESCompatRound65(acceptVals []string) (string, bool) {
 	return bestCompat, hasCompat
 }
 
-// isES8Mode reports whether the server or the inbound request negotiated ES 8 compatibility.
+// isES8Mode reports whether the server or the inbound request negotiated ES 8+ compatibility.
 func (s *Server) isES8Mode(r *http.Request) bool {
 	if r != nil {
 		if accCompat, hasAccCompat := negotiateAcceptESCompatRound65(r.Header.Values("Accept")); hasAccCompat {
-			return accCompat == "8"
+			return accCompat == "8" || accCompat == "9"
 		}
 		for _, rawCT := range r.Header.Values("Content-Type") {
 			if ctCompat, hasCTCompat := extractCompatibleWithParam(rawCT); hasCTCompat {
-				if ctCompat == "8" {
+				if ctCompat == "8" || ctCompat == "9" {
 					return true
 				}
 				if ctCompat == "7" {
@@ -186,13 +186,22 @@ func (s *Server) isES8Mode(r *http.Request) bool {
 
 func (s *Server) effectiveClusterESVersionNumber(r *http.Request) string {
 	ver := s.getTargetESVersion()
+	if s.ESDistribution() == "opensearch" {
+		if s.hasExplicitTargetESVersion() {
+			return ver
+		}
+		if strings.HasPrefix(ver, "2.") || strings.HasPrefix(ver, "1.") || strings.HasPrefix(ver, "3.") {
+			return ver
+		}
+		return "2.15.0"
+	}
 	if s.isES8Mode(r) {
-		if strings.HasPrefix(ver, "8.") {
+		if strings.HasPrefix(ver, "8.") || (s.hasExplicitTargetESVersion() && strings.HasPrefix(ver, "9.")) {
 			return ver
 		}
 		return "8.15.5"
 	}
-	if strings.HasPrefix(ver, "7.") {
+	if strings.HasPrefix(ver, "7.") || s.hasExplicitTargetESVersion() {
 		return ver
 	}
 	return "7.10.2"
@@ -245,10 +254,10 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 					"Content-Type [application/vnd.elasticsearch+...] requires compatible-with parameter")
 				return false
 			}
-			if ctCompat != "7" && ctCompat != "8" {
+			if ctCompat != "7" && ctCompat != "8" && ctCompat != "9" {
 				w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 				writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-					fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 7 or 8", ctCompat))
+					fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 7, 8, or 9", ctCompat))
 				return false
 			}
 			if hasCTESCompat && ctESCompat != ctCompat {
@@ -266,10 +275,10 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 					fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 2", ctCompat))
 				return false
 			}
-		case hasCTCompat && ctCompat != "7" && ctCompat != "8":
+		case hasCTCompat && ctCompat != "7" && ctCompat != "8" && ctCompat != "9":
 			w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 			writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-				fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 7 or 8", ctCompat))
+				fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 7, 8, or 9", ctCompat))
 			return false
 		}
 	}
@@ -287,14 +296,14 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 			q := parseMediaQualityWeightR63(semi[1:])
 			partCompat, hasPartCompat := extractCompatibleWithParam(mediaPart)
 			if strings.HasPrefix(mt, "application/vnd.elasticsearch+") {
-				if hasPartCompat && partCompat != "7" && partCompat != "8" && q > 0 {
+				if hasPartCompat && partCompat != "7" && partCompat != "8" && partCompat != "9" && q > 0 {
 					w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 					writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-						fmt.Sprintf("Compatible-with version [%s] is not supported; must be 7 or 8", partCompat))
+						fmt.Sprintf("Compatible-with version [%s] is not supported; must be 7, 8, or 9", partCompat))
 					return false
 				}
-				if hasPartCompat && q > 0 && (partCompat == "7" || partCompat == "8") {
-					if !hasAccESCompat || q > accBestQ || (q == accBestQ && partCompat == "8") {
+				if hasPartCompat && q > 0 && (partCompat == "7" || partCompat == "8" || partCompat == "9") {
+					if !hasAccESCompat || q > accBestQ || (q == accBestQ && (partCompat == "9" || (partCompat == "8" && accESCompat != "9"))) {
 						accESCompat = partCompat
 						hasAccESCompat = true
 						accBestQ = q
@@ -307,10 +316,10 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 						fmt.Sprintf("Compatible-with version [%s] is not supported; must be 2", partCompat))
 					return false
 				}
-			} else if hasPartCompat && partCompat != "7" && partCompat != "8" && q > 0 {
+			} else if hasPartCompat && partCompat != "7" && partCompat != "8" && partCompat != "9" && q > 0 {
 				w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 				writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-					fmt.Sprintf("Compatible-with version [%s] is not supported; must be 7 or 8", partCompat))
+					fmt.Sprintf("Compatible-with version [%s] is not supported; must be 7, 8, or 9", partCompat))
 				return false
 			}
 		}
@@ -347,7 +356,7 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 					"application/vnd.elasticsearch+cbor",
 					"application/vnd.elasticsearch+smile":
 					partCompat, hasPartCompat := extractCompatibleWithParam(rawMedia)
-					if hasPartCompat && (partCompat == "7" || partCompat == "8") {
+					if hasPartCompat && (partCompat == "7" || partCompat == "8" || partCompat == "9") {
 						acceptable = true
 					}
 				case "application/vnd.opensearch+json",
@@ -444,15 +453,20 @@ type persistedIndexSeqState struct {
 	NextSeqNo int64 `json:"next_seq_no"`
 }
 
-func (s *Server) allocIndexSeqNo(ctx context.Context, indexName string) int64 {
+func (s *Server) allocIndexSeqNoInMemory(indexName string) (seq int64, nextToPersist int64) {
 	s.mu.Lock()
 	if s.indexNextSeqNo == nil {
 		s.indexNextSeqNo = make(map[string]int64)
 	}
-	seq := s.indexNextSeqNo[indexName]
+	seq = s.indexNextSeqNo[indexName]
 	s.indexNextSeqNo[indexName] = seq + 1
-	nextToPersist := seq + 1
+	nextToPersist = seq + 1
 	s.mu.Unlock()
+	return seq, nextToPersist
+}
+
+func (s *Server) allocIndexSeqNo(ctx context.Context, indexName string) int64 {
+	seq, nextToPersist := s.allocIndexSeqNoInMemory(indexName)
 	s.persistIndexSeqState(ctx, indexName, nextToPersist)
 	return seq
 }
@@ -1474,6 +1488,7 @@ func parseRequestedIndexStatMetricsWithPathRound61(raw, reqPath string) (map[str
 type indexStatsRenderOptionsRound61 struct {
 	isES8                   bool
 	isClosed                bool
+	isSharedCacheSnapshot   bool
 	includeSegFileSizes     bool
 	includeUnloadedSegments bool
 	groupPatterns           []string
@@ -1787,15 +1802,7 @@ func buildStatSectionsMapRound61(metrics map[string]bool, docCount, deletedCount
 			if segCntForFiles <= 0 {
 				segCntForFiles = 1
 			}
-			segMap["file_sizes"] = map[string]any{
-				"si": map[string]any{
-					"size_in_bytes":         int64(256),
-					"count":                 segCntForFiles,
-					"description":           "Segment Info",
-					"min_size_in_bytes":     int64(256) / int64(segCntForFiles),
-					"max_size_in_bytes":     int64(256),
-					"average_size_in_bytes": int64(256) / int64(segCntForFiles),
-				},
+			fileSizesMap := map[string]any{
 				"cfs": map[string]any{
 					"size_in_bytes":         cfsBytes,
 					"count":                 segCntForFiles,
@@ -1805,6 +1812,17 @@ func buildStatSectionsMapRound61(metrics map[string]bool, docCount, deletedCount
 					"average_size_in_bytes": cfsBytes / int64(segCntForFiles),
 				},
 			}
+			if !opts.isSharedCacheSnapshot || opts.includeUnloadedSegments {
+				fileSizesMap["si"] = map[string]any{
+					"size_in_bytes":         int64(256),
+					"count":                 segCntForFiles,
+					"description":           "Segment Info",
+					"min_size_in_bytes":     int64(256) / int64(segCntForFiles),
+					"max_size_in_bytes":     int64(256),
+					"average_size_in_bytes": int64(256) / int64(segCntForFiles),
+				}
+			}
+			segMap["file_sizes"] = fileSizesMap
 		}
 		out["segments"] = segMap
 	}
@@ -2213,9 +2231,15 @@ func (s *Server) handleIndexStatsRound60(w http.ResponseWriter, r *http.Request)
 			aggStats.flushTotal.Add(st.flushTotal.Load())
 		}
 
+		s.mu.RLock()
+		idxCS := s.indexCustomSettings[name]
+		isSharedCacheSnap := idxCS != nil && idxCS["store.type"] == "snapshot" && idxCS["store.snapshot.storage"] != "full_copy"
+		s.mu.RUnlock()
+
 		idxOpts := indexStatsRenderOptionsRound61{
 			isES8:                   isES8,
 			isClosed:                closed,
+			isSharedCacheSnapshot:   isSharedCacheSnap,
 			includeSegFileSizes:     includeSegFileSizes,
 			includeUnloadedSegments: includeUnloadedSegments,
 			groupPatterns:           groups,
@@ -2746,7 +2770,7 @@ func (s *Server) serveNodesInfoRound60(w http.ResponseWriter, r *http.Request, n
 				"mapper-extras", "parent-join", "percolator", "rank-eval", "reindex",
 				"repository-url", "transport-netty4",
 				"x-pack-ccr", "x-pack-core", "x-pack-deprecation", "x-pack-downsample",
-				"x-pack-enrich", "x-pack-esql", "x-pack-graph", "x-pack-ilm",
+				"x-pack-enrich", "x-pack-ent-search", "x-pack-esql", "x-pack-graph", "x-pack-ilm",
 				"x-pack-logstash", "x-pack-ml", "x-pack-monitoring", "x-pack-rollup",
 				"x-pack-security", "x-pack-spatial", "x-pack-sql", "x-pack-stack",
 				"x-pack-transform", "x-pack-watcher",

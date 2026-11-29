@@ -73,6 +73,12 @@ type catalogParsedDeltaR67 struct {
 	seqState   persistedIndexSeqState
 }
 
+// CatalogTombstonePurger is an optional extension of CatalogBackend for bulk purging
+// expired catalog tombstones older than a watermark epoch.
+type CatalogTombstonePurger interface {
+	PurgeCatalogTombstones(ctx context.Context, db string, olderThanEpoch int64) (int64, error)
+}
+
 // CatalogSyncer manages watermark-based incremental catalog synchronization,
 // outside-lock schema compilation, targeted cache invalidation, periodic sync ticks,
 // tombstone purging, and per-index DDL serialization.
@@ -88,11 +94,14 @@ type CatalogSyncer struct {
 	ddlMu      sync.Mutex
 	indexDDLMu map[string]*sync.Mutex
 
+	lifecycleMu     sync.Mutex
 	tickerMu        sync.Mutex
-	stopCh          chan struct{}
+	stopCancel      context.CancelFunc
 	doneCh          chan struct{}
 	lastPurgeAt     time.Time
 	tombstoneRetent time.Duration
+	lastSyncUnixNs  atomic.Int64
+	intervalNs      atomic.Int64
 }
 
 func newCatalogSyncer(s *Server) *CatalogSyncer {
@@ -140,6 +149,48 @@ func (s *Server) LockIndexDDL(indexName string) func() {
 	}
 	return s.catalogSyncer.LockIndexDDL(indexName)
 }
+
+// DeleteIndexDDLLock removes the per-index DDL mutex entry when an index is deleted.
+func (cs *CatalogSyncer) DeleteIndexDDLLock(indexName string) {
+	if cs == nil {
+		return
+	}
+	key := strings.TrimSpace(indexName)
+	if key == "" {
+		return
+	}
+	cs.ddlMu.Lock()
+	delete(cs.indexDDLMu, key)
+	cs.ddlMu.Unlock()
+}
+
+// DeleteIndexDDLLock removes the Server's per-index DDL mutex entry when an index is deleted.
+func (s *Server) DeleteIndexDDLLock(indexName string) {
+	if s == nil || s.catalogSyncer == nil {
+		return
+	}
+	s.catalogSyncer.DeleteIndexDDLLock(indexName)
+}
+
+func catalogEpochAgeMsR68(now time.Time, epoch int64) int64 {
+	if epoch <= 0 {
+		return 0
+	}
+	// Auto-detect microsecond epochs (allocVersion(0) uses UnixMicro > 1e14) vs millisecond epochs.
+	if epoch > 1e14 {
+		return (now.UnixMicro() - epoch) / 1000
+	}
+	return now.UnixMilli() - epoch
+}
+
+func catalogTombstoneCutoffEpochR68(now time.Time, retent time.Duration, refEpoch int64) int64 {
+	if refEpoch > 1e14 {
+		return now.Add(-retent).UnixMicro()
+	}
+	return now.Add(-retent).UnixMilli()
+}
+
+var deletedCatalogPayloadHashR68 = hashCatalogPayloadR67("__DELETED__")
 
 func hashCatalogPayloadR67(payload string) string {
 	sum := sha256.Sum256([]byte(payload))
@@ -224,17 +275,34 @@ func (cs *CatalogSyncer) Sync(ctx context.Context) error {
 	_, err, _ := cs.sf.Do("catalog-sync", func() (any, error) {
 		return nil, cs.syncOnce(ctx, cb)
 	})
+	if err == nil {
+		cs.lastSyncUnixNs.Store(time.Now().UnixNano())
+	}
 	return err
+}
+
+// IsFreshWithinInterval reports whether background catalog sync is enabled and a sync succeeded within the interval.
+func (cs *CatalogSyncer) IsFreshWithinInterval() bool {
+	if cs == nil {
+		return false
+	}
+	iv := cs.intervalNs.Load()
+	last := cs.lastSyncUnixNs.Load()
+	if iv <= 0 || last <= 0 {
+		return false
+	}
+	return time.Since(time.Unix(0, last)) < time.Duration(iv)
 }
 
 func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error {
 	s := cs.server
 	since := cs.lastEpochMs.Load()
+	wasSyncedOnce := cs.syncedOnce.Load()
 	var (
 		entries []CatalogEntry
 		err     error
 	)
-	if inc, okInc := s.backend.(IncrementalCatalogBackend); okInc && cs.syncedOnce.Load() && since > 0 {
+	if inc, okInc := s.backend.(IncrementalCatalogBackend); okInc && wasSyncedOnce && since > 0 {
 		entries, err = inc.LoadCatalogEntriesSince(ctx, s.dorisDB, since)
 	} else {
 		entries, err = cb.LoadCatalogEntries(ctx, s.dorisDB)
@@ -245,55 +313,110 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	}
 	cs.syncedOnce.Store(true)
 
+	now := time.Now()
+	cs.stateMu.Lock()
+	retent := cs.tombstoneRetent
+	if retent <= 0 {
+		retent = defaultCatalogTombstoneRetentionR67
+	}
+	retentMs := retent.Milliseconds()
+	shouldPurge := time.Since(cs.lastPurgeAt) >= minCatalogTombstonePurgeIntervalR67
+
 	if len(entries) == 0 {
+		var expiredTombstoneKeys []string
+		if shouldPurge {
+			for dk, dg := range cs.seenDigests {
+				if dg.payloadHash == deletedCatalogPayloadHashR68 && catalogEpochAgeMsR68(now, dg.epochMs) >= retentMs {
+					expiredTombstoneKeys = append(expiredTombstoneKeys, dk)
+				}
+			}
+		}
+		cs.stateMu.Unlock()
+		if shouldPurge && (wasSyncedOnce && since > 0) {
+			if purger, okPurge := s.backend.(CatalogTombstonePurger); okPurge {
+				cutoff := catalogTombstoneCutoffEpochR68(now, retent, since)
+				if _, purgeErr := purger.PurgeCatalogTombstones(ctx, s.dorisDB, cutoff); purgeErr != nil {
+					s.logWarn("failed to purge expired catalog tombstones", "error", purgeErr.Error())
+				} else {
+					cs.stateMu.Lock()
+					for _, dk := range expiredTombstoneKeys {
+						delete(cs.seenDigests, dk)
+					}
+					cs.lastPurgeAt = time.Now()
+					cs.stateMu.Unlock()
+				}
+			}
+		}
 		s.RecordCatalogSyncMetric("noop")
 		return nil
 	}
 
-	cs.stateMu.Lock()
 	var changed []CatalogEntry
 	var purgeCandidates []CatalogEntry
 	maxEpoch := since
-	nowMs := time.Now().UnixMilli()
-	retentMs := cs.tombstoneRetent.Milliseconds()
-	if retentMs <= 0 {
-		retentMs = defaultCatalogTombstoneRetentionR67.Milliseconds()
-	}
-	shouldPurge := time.Since(cs.lastPurgeAt) >= minCatalogTombstonePurgeIntervalR67
+	refEpoch := since
 
 	for _, e := range entries {
 		if e.UpdatedEpochMs > maxEpoch {
 			maxEpoch = e.UpdatedEpochMs
 		}
-		if e.PayloadJSON == "__DELETED__" && shouldPurge && e.UpdatedEpochMs > 0 && nowMs-e.UpdatedEpochMs >= retentMs {
+		if e.UpdatedEpochMs > refEpoch {
+			refEpoch = e.UpdatedEpochMs
+		}
+		if e.PayloadJSON == "__DELETED__" && shouldPurge && e.UpdatedEpochMs > 0 && catalogEpochAgeMsR68(now, e.UpdatedEpochMs) >= retentMs {
 			purgeCandidates = append(purgeCandidates, e)
 		}
 		digestKey := e.EntityType + "\x00" + e.EntityKey
-		payloadHash := hashCatalogPayloadR67(e.PayloadJSON)
 		prev, seen := cs.seenDigests[digestKey]
-		if seen && prev.epochMs == e.UpdatedEpochMs && prev.payloadHash == payloadHash {
+		if seen && ((prev.epochMs == e.UpdatedEpochMs && e.UpdatedEpochMs <= since) || e.UpdatedEpochMs < prev.epochMs) {
 			continue
 		}
-		if seen && e.UpdatedEpochMs < prev.epochMs {
+		payloadHash := hashCatalogPayloadR67(e.PayloadJSON)
+		if seen && prev.epochMs == e.UpdatedEpochMs && prev.payloadHash == payloadHash {
 			continue
 		}
 		changed = append(changed, e)
 	}
-	cs.stateMu.Unlock()
-
-	if len(purgeCandidates) > 0 {
-		for _, pe := range purgeCandidates {
-			if delErr := cb.DeleteCatalogEntry(ctx, s.dorisDB, pe.EntityType, pe.EntityKey); delErr != nil {
-				s.logWarn("failed to purge expired catalog tombstone", "entity_type", pe.EntityType, "entity_key", pe.EntityKey, "error", delErr.Error())
-			} else {
-				cs.stateMu.Lock()
-				delete(cs.seenDigests, pe.EntityType+"\x00"+pe.EntityKey)
-				cs.stateMu.Unlock()
+	var staleTombstoneKeys []string
+	if shouldPurge {
+		for dk, dg := range cs.seenDigests {
+			if dg.payloadHash == deletedCatalogPayloadHashR68 && catalogEpochAgeMsR68(now, dg.epochMs) >= retentMs {
+				staleTombstoneKeys = append(staleTombstoneKeys, dk)
 			}
 		}
-		cs.stateMu.Lock()
-		cs.lastPurgeAt = time.Now()
-		cs.stateMu.Unlock()
+	}
+	cs.stateMu.Unlock()
+
+	if shouldPurge {
+		if purger, okPurge := s.backend.(CatalogTombstonePurger); okPurge && (len(purgeCandidates) > 0 || (wasSyncedOnce && refEpoch > 0) || len(staleTombstoneKeys) > 0) {
+			cutoff := catalogTombstoneCutoffEpochR68(now, retent, refEpoch)
+			if _, purgeErr := purger.PurgeCatalogTombstones(ctx, s.dorisDB, cutoff); purgeErr != nil {
+				s.logWarn("failed to purge expired catalog tombstones", "error", purgeErr.Error())
+			} else {
+				cs.stateMu.Lock()
+				for _, pe := range purgeCandidates {
+					delete(cs.seenDigests, pe.EntityType+"\x00"+pe.EntityKey)
+				}
+				for _, dk := range staleTombstoneKeys {
+					delete(cs.seenDigests, dk)
+				}
+				cs.lastPurgeAt = time.Now()
+				cs.stateMu.Unlock()
+			}
+		} else if len(purgeCandidates) > 0 {
+			for _, pe := range purgeCandidates {
+				if delErr := cb.DeleteCatalogEntry(ctx, s.dorisDB, pe.EntityType, pe.EntityKey); delErr != nil {
+					s.logWarn("failed to purge expired catalog tombstone", "entity_type", pe.EntityType, "entity_key", pe.EntityKey, "error", delErr.Error())
+				} else {
+					cs.stateMu.Lock()
+					delete(cs.seenDigests, pe.EntityType+"\x00"+pe.EntityKey)
+					cs.stateMu.Unlock()
+				}
+			}
+			cs.stateMu.Lock()
+			cs.lastPurgeAt = time.Now()
+			cs.stateMu.Unlock()
+		}
 	}
 
 	if len(changed) == 0 {
@@ -397,6 +520,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 
 	// Apply delta updates under s.mu.Lock() and invalidate caches only when live in-memory state actually changes.
 	affectedIndices := make([]string, 0, len(parsed))
+	var deletedIndices []string
 	stateChangedForCache := false
 	s.mu.Lock()
 	for _, pd := range parsed {
@@ -429,8 +553,9 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			if pd.deleted {
 				if _, existed := s.indices[pd.entityKey]; existed {
 					stateChangedForCache = true
-					affectedIndices = append(affectedIndices, pd.entityKey)
+					deletedIndices = append(deletedIndices, pd.entityKey)
 				}
+				cs.DeleteIndexDDLLock(pd.entityKey)
 				delete(s.indices, pd.entityKey)
 				delete(s.indexDefaultPipelines, pd.entityKey)
 				delete(s.indexFinalPipelines, pd.entityKey)
@@ -449,6 +574,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				continue
 			}
 			compiled := d.compiled
+			s.applyDorisDDLOptionsToSchema(compiled)
 			prevSchema := s.indices[pd.entityKey]
 			prevClosed := s.closedIndices[pd.entityKey]
 			prevCustom := s.indexCustomSettings[pd.entityKey]
@@ -650,6 +776,9 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		s.queryCache.InvalidateAll()
 		s.invalidateShardRequestCacheR63()
 	}
+	for _, idxName := range deletedIndices {
+		s.invalidateBM25ForIndexFullR68(idxName)
+	}
 	for _, idxName := range affectedIndices {
 		s.invalidateBM25ForIndexR67(idxName)
 	}
@@ -689,16 +818,25 @@ func (cs *CatalogSyncer) Start(interval time.Duration) {
 	if cs == nil {
 		return
 	}
-	cs.Stop()
+	cs.lifecycleMu.Lock()
+	defer cs.lifecycleMu.Unlock()
+	cs.stopLocked()
 	if interval <= 0 {
+		cs.intervalNs.Store(0)
 		return
 	}
-	cs.tickerMu.Lock()
-	stopCh := make(chan struct{})
+	cs.intervalNs.Store(int64(interval))
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	doneCh := make(chan struct{})
-	cs.stopCh = stopCh
+	cs.tickerMu.Lock()
+	cs.stopCancel = stopCancel
 	cs.doneCh = doneCh
 	cs.tickerMu.Unlock()
+
+	tickTimeout := interval
+	if tickTimeout > 10*time.Second {
+		tickTimeout = 10 * time.Second
+	}
 
 	go func() {
 		defer close(doneCh)
@@ -706,11 +844,11 @@ func (cs *CatalogSyncer) Start(interval time.Duration) {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-stopCh:
+			case <-stopCtx.Done():
 				return
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(context.Background(), interval)
-				if err := cs.Sync(ctx); err != nil && cs.server != nil {
+				ctx, cancel := context.WithTimeout(stopCtx, tickTimeout)
+				if err := cs.Sync(ctx); err != nil && cs.server != nil && stopCtx.Err() == nil {
 					cs.server.logWarn("background catalog sync failed", "error", err.Error())
 				}
 				cancel()
@@ -724,15 +862,21 @@ func (cs *CatalogSyncer) Stop() {
 	if cs == nil {
 		return
 	}
+	cs.lifecycleMu.Lock()
+	defer cs.lifecycleMu.Unlock()
+	cs.stopLocked()
+}
+
+func (cs *CatalogSyncer) stopLocked() {
 	cs.tickerMu.Lock()
-	stopCh := cs.stopCh
+	stopCancel := cs.stopCancel
 	doneCh := cs.doneCh
-	cs.stopCh = nil
+	cs.stopCancel = nil
 	cs.doneCh = nil
 	cs.tickerMu.Unlock()
 
-	if stopCh != nil {
-		close(stopCh)
+	if stopCancel != nil {
+		stopCancel()
 	}
 	if doneCh != nil {
 		<-doneCh
@@ -745,6 +889,16 @@ func (s *Server) SetCatalogSyncInterval(d time.Duration) {
 		return
 	}
 	s.catalogSyncer.Start(d)
+}
+
+func (s *Server) syncCatalogIfStale(ctx context.Context) error {
+	if s == nil || s.catalogSyncer == nil {
+		return nil
+	}
+	if s.catalogSyncer.IsFreshWithinInterval() {
+		return nil
+	}
+	return s.syncCatalogFromBackend(ctx)
 }
 
 func appendBoundedStringMapEntry(outer map[string]map[string]string, key1, key2, val string, capPerKey int) {

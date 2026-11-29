@@ -323,18 +323,36 @@ func TestRound56SecurityProfilesSettingsAndCCSAPIKey(t *testing.T) {
 	if code != http.StatusOK || getSecSet["main"] == nil {
 		t.Fatalf("expected 200 with main settings on GET /_security/settings, got %d: %+v", code, getSecSet)
 	}
-	code, _, ccsKey := doRound56Raw(t, srv, http.MethodPost, "/_security/cross_cluster/api_key", `{
+	code, _, adminRestKey := doRound56Raw(t, srv, http.MethodPost, "/_security/api_key", `{"name":"r56_admin_rest_key"}`)
+	if code != http.StatusOK || adminRestKey["encoded"] == nil {
+		t.Fatalf("expected 200 creating admin rest api_key, got %d: %+v", code, adminRestKey)
+	}
+	adminRestHdr := "ApiKey " + adminRestKey["encoded"].(string)
+	ccsCreateReq := httptest.NewRequest(http.MethodPost, "/_security/cross_cluster/api_key", strings.NewReader(`{
 		"name": "r56_ccs_key",
 		"access": {"search": [{"names": ["logs-*"]}]}
-	}`)
-	if code != http.StatusOK || ccsKey["encoded"] == nil {
-		t.Fatalf("expected 200 creating cross_cluster api_key, got %d: %+v", code, ccsKey)
+	}`))
+	ccsCreateReq.Header.Set("Content-Type", "application/json")
+	ccsCreateReq.Header.Set("Authorization", adminRestHdr)
+	ccsCreateRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(ccsCreateRec, ccsCreateReq)
+	var ccsKey map[string]any
+	_ = json.Unmarshal(ccsCreateRec.Body.Bytes(), &ccsKey)
+	if ccsCreateRec.Code != http.StatusOK || ccsKey["encoded"] == nil {
+		t.Fatalf("expected 200 creating cross_cluster api_key, got %d: %s", ccsCreateRec.Code, ccsCreateRec.Body.String())
 	}
 	keyID, _ := ccsKey["id"].(string)
 	ccsEncoded, _ := ccsKey["encoded"].(string)
+	ccsAuthReq := httptest.NewRequest(http.MethodGet, "/_security/_authenticate", nil)
+	ccsAuthReq.Header.Set("Authorization", "ApiKey "+ccsEncoded)
+	ccsAuthRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(ccsAuthRec, ccsAuthReq)
+	if ccsAuthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 using cross_cluster api_key on REST, got %d: %s", ccsAuthRec.Code, ccsAuthRec.Body.String())
+	}
 	updReq := httptest.NewRequest(http.MethodPut, "/_security/cross_cluster/api_key/"+keyID, strings.NewReader(`{"access":{"replication":[{"names":["logs-*"]}]}}`))
 	updReq.Header.Set("Content-Type", "application/json")
-	updReq.Header.Set("Authorization", "ApiKey "+ccsEncoded)
+	updReq.Header.Set("Authorization", adminRestHdr)
 	updRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(updRec, updReq)
 	var updKey map[string]any
@@ -715,15 +733,25 @@ func TestRound56ExtendedESQLFunctionsMLAndSecuritySubRoutes(t *testing.T) {
 		t.Fatalf("expected 200 on GET _security/settings, got %d", c)
 	}
 	ccSrv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
-	code, _, ccKey := doRound56Raw(t, ccSrv, http.MethodPost, "/_security/cross_cluster/api_key", `{"name":"cc-east","expiration":"7d","access":{"search":[{"names":["logs-*"]}]},"metadata":{"env":"prod"}}`)
-	if code != http.StatusOK || ccKey["id"] == nil {
-		t.Fatalf("expected 200 on POST cross_cluster/api_key, got %d: %+v", code, ccKey)
+	code, _, ccRestKey := doRound56Raw(t, ccSrv, http.MethodPost, "/_security/api_key", `{"name":"cc-admin-rest"}`)
+	if code != http.StatusOK || ccRestKey["encoded"] == nil {
+		t.Fatalf("expected 200 creating rest key on ccSrv, got %d: %+v", code, ccRestKey)
+	}
+	ccAdminHdr := "ApiKey " + ccRestKey["encoded"].(string)
+	ccCreateReq := httptest.NewRequest(http.MethodPost, "/_security/cross_cluster/api_key", strings.NewReader(`{"name":"cc-east","expiration":"7d","access":{"search":[{"names":["logs-*"]}]},"metadata":{"env":"prod"}}`))
+	ccCreateReq.Header.Set("Content-Type", "application/json")
+	ccCreateReq.Header.Set("Authorization", ccAdminHdr)
+	ccCreateRec := httptest.NewRecorder()
+	ccSrv.Handler().ServeHTTP(ccCreateRec, ccCreateReq)
+	var ccKey map[string]any
+	_ = json.Unmarshal(ccCreateRec.Body.Bytes(), &ccKey)
+	if ccCreateRec.Code != http.StatusOK || ccKey["id"] == nil {
+		t.Fatalf("expected 200 on POST cross_cluster/api_key, got %d: %s", ccCreateRec.Code, ccCreateRec.Body.String())
 	}
 	ccID := ccKey["id"].(string)
-	ccEncoded, _ := ccKey["encoded"].(string)
 	ccUpdReq := httptest.NewRequest(http.MethodPut, "/_security/cross_cluster/api_key/"+ccID, strings.NewReader(`{"access":{"search":[{"names":["metrics-*"]}]},"expiration":"14d","metadata":{"env":"prod2"}}`))
 	ccUpdReq.Header.Set("Content-Type", "application/json")
-	ccUpdReq.Header.Set("Authorization", "ApiKey "+ccEncoded)
+	ccUpdReq.Header.Set("Authorization", ccAdminHdr)
 	ccUpdRec := httptest.NewRecorder()
 	ccSrv.Handler().ServeHTTP(ccUpdRec, ccUpdReq)
 	if ccUpdRec.Code != http.StatusOK {

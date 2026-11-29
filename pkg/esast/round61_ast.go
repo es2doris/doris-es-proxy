@@ -23,9 +23,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // MaxQueryStringDepth caps parenthesized group nesting depth in Lucene `query_string` expressions.
@@ -448,7 +449,7 @@ func validateFiltersAggRawClauses(trimmed []byte) error {
 }
 
 func validateTermsIncludeRegex(pat string) error {
-	if _, err := regexp.Compile(pat); err != nil {
+	if _, err := saferegex.Compile(pat); err != nil {
 		return fmt.Errorf("illegal_argument_exception: invalid regex pattern [%s]: %w", pat, err)
 	}
 	return nil

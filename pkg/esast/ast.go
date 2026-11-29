@@ -2988,27 +2988,39 @@ func (rq *RuleQuerySpec) UnmarshalJSON(data []byte) error {
 	_, hasSingle := rawMap["ruleset_id"]
 	_, hasMulti := rawMap["ruleset_ids"]
 	if hasSingle && hasMulti {
-		return fmt.Errorf("parsing_exception: [rule] cannot specify both [ruleset_id] and [ruleset_ids]")
+		return fmt.Errorf("parsing_exception: ruleset information not provided correctly: cannot specify both [ruleset_id] and [ruleset_ids]")
 	}
 	type plain RuleQuerySpec
 	var raw struct {
 		plain
-		Boost json.RawMessage `json:"boost"`
+		RulesetIDs json.RawMessage `json:"ruleset_ids"`
+		Boost      json.RawMessage `json:"boost"`
 	}
 	if err := json.Unmarshal(trimmed, &raw); err != nil {
 		return err
 	}
 	if hasMulti {
-		if len(raw.RulesetIDs) == 0 {
-			return fmt.Errorf("parsing_exception: [rule] [ruleset_ids] must not be empty")
+		var singleID string
+		var listIDs []string
+		if json.Unmarshal(raw.RulesetIDs, &singleID) == nil {
+			listIDs = []string{singleID}
+		} else if err := json.Unmarshal(raw.RulesetIDs, &listIDs); err != nil {
+			return fmt.Errorf("parsing_exception: [rule] [ruleset_ids] must be a string or array of strings: %w", err)
 		}
-		for _, id := range raw.RulesetIDs {
+		if len(listIDs) == 0 {
+			return fmt.Errorf("parsing_exception: ruleset information not provided correctly: [ruleset_ids] must not be empty")
+		}
+		if len(listIDs) > 10 {
+			return fmt.Errorf("parsing_exception: rulesetIds must not contain more than 10 rulesets")
+		}
+		for _, id := range listIDs {
 			if strings.TrimSpace(id) == "" {
 				return fmt.Errorf("parsing_exception: [rule] [ruleset_ids] cannot contain empty or blank strings")
 			}
 		}
+		raw.plain.RulesetIDs = listIDs
 	} else if strings.TrimSpace(raw.RulesetID) == "" {
-		return fmt.Errorf("parsing_exception: [rule] requires [ruleset_ids] or [ruleset_id]")
+		return fmt.Errorf("parsing_exception: ruleset information not provided correctly: [rule] requires [ruleset_ids] or [ruleset_id]")
 	}
 	if len(raw.MatchCriteria) == 0 {
 		return fmt.Errorf("parsing_exception: [rule] requires non-empty [match_criteria]")

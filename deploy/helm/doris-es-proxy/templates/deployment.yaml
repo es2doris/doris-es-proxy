@@ -24,6 +24,10 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      {{- if .Values.serviceAccount.name }}
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- end }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken | default false }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
@@ -37,11 +41,10 @@ spec:
           {{- $dorisHTTP := .Values.doris.httpEndpoint | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") .Values.doris.feHost (int .Values.doris.httpPort)) }}
           args:
             - "--listen=:{{ .Values.service.port }}"
-            - "--doris-dsn={{ .Values.doris.user }}:$(DORIS_PASSWORD)@tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"
+            - "--doris-dsn={{ .Values.doris.user }}@tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"
             - "--doris-http={{ $dorisHTTP }}"
             - "--doris-db={{ .Values.doris.database }}"
             - "--doris-user={{ .Values.doris.user }}"
-            - "--doris-password=$(DORIS_PASSWORD)"
             - "--bm25-mode={{ .Values.bm25.mode }}"
             - "--bm25-max-rows={{ int .Values.bm25.maxRows }}"
             - "--doris-replication-num={{ int .Values.doris.replicationNum }}"
@@ -56,6 +59,27 @@ spec:
             {{- end }}
             - "--doris-store-row-column={{ .Values.doris.storeRowColumn }}"
             - "--doris-vector-ann={{ .Values.doris.vectorANN }}"
+            {{- if .Values.doris.tableKeyModel }}
+            - "--doris-table-key-model={{ .Values.doris.tableKeyModel }}"
+            {{- end }}
+            {{- if .Values.doris.autoPartitionInterval }}
+            - "--doris-auto-partition-interval={{ .Values.doris.autoPartitionInterval }}"
+            {{- end }}
+            {{- if .Values.doris.autoPartitionColumn }}
+            - "--doris-auto-partition-column={{ .Values.doris.autoPartitionColumn }}"
+            {{- end }}
+            {{- if .Values.doris.esVersion }}
+            - "--es-version={{ .Values.doris.esVersion }}"
+            {{- end }}
+            {{- if .Values.doris.esDistribution }}
+            - "--es-distribution={{ .Values.doris.esDistribution }}"
+            {{- end }}
+            {{- if .Values.doris.reindexRemoteWhitelist }}
+            - "--reindex-remote-whitelist={{ .Values.doris.reindexRemoteWhitelist }}"
+            {{- end }}
+            {{- if .Values.doris.pathRepo }}
+            - "--path-repo={{ .Values.doris.pathRepo }}"
+            {{- end }}
             - "--catalog-sync-interval={{ .Values.catalogSync.interval }}"
             - "--doris-max-open-conns={{ int .Values.doris.maxOpenConns }}"
             - "--doris-max-idle-conns={{ int .Values.doris.maxIdleConns }}"
@@ -137,6 +161,7 @@ spec:
               {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /readyz
@@ -146,6 +171,7 @@ spec:
               {{- end }}
             initialDelaySeconds: 3
             periodSeconds: 5
+            timeoutSeconds: 5
           {{- if and .Values.lifecycle (gt (int .Values.lifecycle.preStopSleepSeconds) 0) }}
           lifecycle:
             preStop:
@@ -182,5 +208,9 @@ spec:
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}

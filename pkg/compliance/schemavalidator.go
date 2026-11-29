@@ -222,6 +222,7 @@ func ParseSpecSchemaValidator(raw []byte) (*SpecSchemaValidator, error) {
 		}
 		types[td.Name.key()] = td
 	}
+	applyUpstreamSchemaCompatOverrides(types)
 
 	return &SpecSchemaValidator{
 		endpoints:     endpoints,
@@ -230,6 +231,56 @@ func ParseSpecSchemaValidator(raw []byte) (*SpecSchemaValidator, error) {
 		endpointCount: len(parsed.Endpoints),
 		typeCount:     len(parsed.Types),
 	}, nil
+}
+
+// applyUpstreamSchemaCompatOverrides fills in a tiny set of omissions/typos in
+// upstream elastic/elasticsearch-specification schema.json so strict validation
+// matches actual Elasticsearch REST & typed-SDK wire contracts.
+func applyUpstreamSchemaCompatOverrides(types map[specTypeKey]specTypeDef) {
+	notFoundKey := specTypeKey{Namespace: "indices.get_alias", Name: "NotFoundAliases"}
+	if _, exists := types[notFoundKey]; !exists {
+		types[notFoundKey] = specTypeDef{
+			Kind: "interface",
+			Name: specTypeName{Namespace: "indices.get_alias", Name: "NotFoundAliases"},
+			Properties: []specPropertyDef{
+				{Name: "error", Required: true, Type: specTypeExpr{Kind: "instance_of", Type: &specTypeName{Namespace: "_builtins", Name: "string"}}},
+				{Name: "status", Required: true, Type: specTypeExpr{Kind: "instance_of", Type: &specTypeName{Namespace: "_types", Name: "integer"}}},
+			},
+		}
+	}
+
+	slmStatsRespKey := specTypeKey{Namespace: "slm.get_stats", Name: "Response"}
+	if respDef, exists := types[slmStatsRespKey]; exists && respDef.Body != nil {
+		policyStatsKey := specTypeKey{Namespace: "slm.get_stats", Name: "PolicyStats"}
+		if _, pExists := types[policyStatsKey]; !pExists {
+			types[policyStatsKey] = specTypeDef{
+				Kind: "interface",
+				Name: specTypeName{Namespace: "slm.get_stats", Name: "PolicyStats"},
+				Properties: []specPropertyDef{
+					{Name: "policy", Required: true, Type: specTypeExpr{Kind: "instance_of", Type: &specTypeName{Namespace: "_builtins", Name: "string"}}},
+					{Name: "snapshots_taken", Required: true, Type: specTypeExpr{Kind: "instance_of", Type: &specTypeName{Namespace: "_types", Name: "long"}}},
+					{Name: "snapshots_failed", Required: true, Type: specTypeExpr{Kind: "instance_of", Type: &specTypeName{Namespace: "_types", Name: "long"}}},
+					{Name: "snapshots_deleted", Required: true, Type: specTypeExpr{Kind: "instance_of", Type: &specTypeName{Namespace: "_types", Name: "long"}}},
+					{Name: "snapshot_deletion_failures", Required: true, Type: specTypeExpr{Kind: "instance_of", Type: &specTypeName{Namespace: "_types", Name: "long"}}},
+				},
+			}
+		}
+		for i, prop := range respDef.Body.Properties {
+			if prop.Name == "policy_stats" && prop.Type.Kind == "array_of" && prop.Type.elemExpr != nil &&
+				prop.Type.elemExpr.Kind == "instance_of" && prop.Type.elemExpr.Type != nil &&
+				prop.Type.elemExpr.Type.Namespace == "_builtins" && prop.Type.elemExpr.Type.Name == "string" {
+				origElem := *prop.Type.elemExpr
+				respDef.Body.Properties[i].Type.elemExpr = &specTypeExpr{
+					Kind: "union_of",
+					Items: []specTypeExpr{
+						origElem,
+						{Kind: "instance_of", Type: &specTypeName{Namespace: "slm.get_stats", Name: "PolicyStats"}},
+					},
+				}
+			}
+		}
+		types[slmStatsRespKey] = respDef
+	}
 }
 
 // EndpointCount returns the total number of REST endpoints loaded from schema.json.

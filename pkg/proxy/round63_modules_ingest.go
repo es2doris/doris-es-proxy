@@ -7324,8 +7324,11 @@ func EvaluateTermsEnumSecurityAccessR64(authHeader string, users, roles, apiKeys
 			return true
 		}
 		rdMap, okRD := rawRD.(map[string]any)
-		if !okRD || len(rdMap) == 0 {
+		if !okRD {
 			return false
+		}
+		if len(rdMap) == 0 {
+			return true
 		}
 		rdRoles := make([]map[string]any, 0, len(rdMap))
 		for _, v := range rdMap {

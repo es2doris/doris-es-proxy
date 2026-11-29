@@ -151,18 +151,39 @@ func TestRound67TopUpFeat_CoalescerAndQueryCache(t *testing.T) {
 	}
 
 	// Cancel one of two submissions sharing the same _id so cnt > 1 branch executes
+	waitDupPending := func(want int) {
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			sh := c.getShard("tbl_dup")
+			if sh != nil {
+				sh.mu.Lock()
+				cnt := 0
+				if sh.batch != nil {
+					cnt = sh.batch.pendingDocIDs["dup1"]
+				}
+				sh.mu.Unlock()
+				if cnt == want {
+					return
+				}
+			}
+			<-ticker.C
+		}
+		t.Fatalf("timed out waiting for pendingDocIDs[dup1]==%d", want)
+	}
 	ctxA, cancelA := context.WithCancel(context.Background())
 	errChA := make(chan error, 1)
 	go func() {
 		errChA <- c.Submit(ctxA, "tbl_dup", []byte(`{"_id":"dup1"}`+"\n"), false)
 	}()
-	time.Sleep(10 * time.Millisecond)
+	waitDupPending(1)
 	ctxB, cancelB := context.WithCancel(context.Background())
 	errChB := make(chan error, 1)
 	go func() {
 		errChB <- c.Submit(ctxB, "tbl_dup", []byte(`{"_id":"dup1"}`+"\n"), false)
 	}()
-	time.Sleep(10 * time.Millisecond)
+	waitDupPending(2)
 	cancelA()
 	if err := <-errChA; !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected errChA context.Canceled, got %v", err)
@@ -218,8 +239,12 @@ func TestRound67TopUpFeat_CoalescerAndQueryCache(t *testing.T) {
 	expCancel()
 
 	// FlushAll with > maxConcurrentCoalescerFlushes tables and tight deadline to exercise sem select <-ctx.Done()
+	slowRelease := make(chan struct{})
 	cSlow := newStreamLoadCoalescer(func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
-		time.Sleep(80 * time.Millisecond)
+		select {
+		case <-slowRelease:
+		case <-ctx.Done():
+		}
 		return nil
 	})
 	cSlow.Configure(time.Hour, 1024*1024)
@@ -247,6 +272,8 @@ func TestRound67TopUpFeat_CoalescerAndQueryCache(t *testing.T) {
 	_ = cSlow.FlushAll(dlCtx)
 	dlCancel()
 	close(infWait.done)
+	close(slowRelease)
+	_ = cSlow.Close(context.Background())
 
 	// Closed coalescer Submit path
 	_ = c.Close(context.Background())

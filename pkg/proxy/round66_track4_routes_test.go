@@ -286,8 +286,8 @@ func TestRound66Track4_FleetEndpoints(t *testing.T) {
 	}
 	secID := mPost["id"].(string)
 	cGet, _, mGet, rawGet := doR66Track4Req(t, h, http.MethodGet, "/_fleet/secret/"+secID, "", nil)
-	if cGet != http.StatusOK || mGet["id"] != secID || strings.Contains(rawGet, "top-secret-fleet-val") {
-		t.Fatalf("GET /_fleet/secret/%s invalid or leaked secret: %d %s", secID, cGet, rawGet)
+	if cGet != http.StatusOK || mGet["id"] != secID || mGet["value"] != "top-secret-fleet-val" {
+		t.Fatalf("GET /_fleet/secret/%s invalid secret response: %d %s", secID, cGet, rawGet)
 	}
 	cDel, _, _, rawDel := doR66Track4Req(t, h, http.MethodDelete, "/_fleet/secret/"+secID, "", nil)
 	if cDel != http.StatusOK {
@@ -437,7 +437,8 @@ func TestRound66Track4_Security9Endpoints(t *testing.T) {
 	// 7. get_service_credentials
 	doR66Track4Req(t, h, http.MethodPost, "/_security/service/elastic/fleet-server/credential/token/r66_tok", "", adminHdr)
 	cSC, _, mSC, rawSC := doR66Track4Req(t, h, http.MethodGet, "/_security/service/elastic/fleet-server/credential", "", adminHdr)
-	if cSC != http.StatusOK || mSC["service_account"] != "elastic/fleet-server" || mSC["count"].(float64) != 1 || mSC["nodes_credentials"] == nil {
+	// ES counts both stored API tokens and nodes_credentials.file_tokens entries in `count`.
+	if cSC != http.StatusOK || mSC["service_account"] != "elastic/fleet-server" || mSC["count"].(float64) != 2 || mSC["nodes_credentials"] == nil {
 		t.Fatalf("get_service_credentials failed: %d %s", cSC, rawSC)
 	}
 	if _, ok := mSC["tokens"].(map[string]any)["r66_tok"]; !ok {
@@ -544,8 +545,8 @@ func TestRound66Track4_ConnectorHandlersAndReset(t *testing.T) {
 		t.Fatalf("PUT /_connector/_secret/sec_named update failed: %d %s", cSecPutUpd, rawSecPutUpd)
 	}
 	cSecGet, _, mSecGet, rawSecGet := doR66Track4Req(t, h, http.MethodGet, "/_connector/_secret/sec_named", "", nil)
-	if cSecGet != http.StatusOK || mSecGet["value"] != nil || mSecGet["has_value"] != true || mSecGet["id"] != "sec_named" {
-		t.Fatalf("GET /_connector/_secret/sec_named failed redaction check: %d %s", cSecGet, rawSecGet)
+	if cSecGet != http.StatusOK || mSecGet["value"] != "api-token-2" || mSecGet["__value"] != nil || mSecGet["id"] != "sec_named" {
+		t.Fatalf("GET /_connector/_secret/sec_named invalid response: %d %s", cSecGet, rawSecGet)
 	}
 	if cHead, _, _, _ := doR66Track4Req(t, h, http.MethodHead, "/_connector/_secret/"+secID, "", nil); cHead != http.StatusOK {
 		t.Fatalf("HEAD /_connector/_secret/%s expected 200, got %d", secID, cHead)

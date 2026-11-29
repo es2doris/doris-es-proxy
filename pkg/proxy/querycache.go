@@ -19,6 +19,7 @@ package proxy
 
 import (
 	"bytes"
+	"container/list"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -48,7 +49,8 @@ type shardRequestCacheEntryR63 struct {
 type shardRequestCacheStoreR63 struct {
 	mu             sync.RWMutex
 	entries        map[string]shardRequestCacheEntryR63
-	order          []string
+	lruList        *list.List
+	lruIndex       map[string]*list.Element
 	maxSize        int
 	maxBytes       int64
 	maxEntryBytes  int64
@@ -74,6 +76,8 @@ func (s *Server) getOrCreateShardRequestCacheR63() *shardRequestCacheStoreR63 {
 	if st == nil {
 		st = &shardRequestCacheStoreR63{
 			entries:        make(map[string]shardRequestCacheEntryR63),
+			lruList:        list.New(),
+			lruIndex:       make(map[string]*list.Element),
 			maxSize:        defaultShardRequestCacheMaxEntriesR63,
 			maxBytes:       defaultShardRequestCacheMaxBytesR63,
 			maxEntryBytes:  defaultShardRequestCacheMaxEntryBytesR63,
@@ -99,7 +103,10 @@ func (s *Server) invalidateShardRequestCacheR63() {
 	}
 	st.mu.Lock()
 	clear(st.entries)
-	st.order = st.order[:0]
+	if st.lruList != nil {
+		st.lruList.Init()
+	}
+	clear(st.lruIndex)
 	st.totalBytes = 0
 	clear(st.bytesByIdx)
 	st.mu.Unlock()
@@ -419,22 +426,31 @@ func (s *Server) buildQueryCacheAuthScopeR66(httpReq *http.Request) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+func (st *shardRequestCacheStoreR63) ensureLRULocked() {
+	if st.lruList == nil {
+		st.lruList = list.New()
+	}
+	if st.lruIndex == nil {
+		st.lruIndex = make(map[string]*list.Element)
+	}
+}
+
 func (st *shardRequestCacheStoreR63) removeFromOrderLocked(key string) {
-	for i, k := range st.order {
-		if k == key {
-			st.order = append(st.order[:i], st.order[i+1:]...)
-			return
+	if elem, ok := st.lruIndex[key]; ok {
+		if st.lruList != nil {
+			st.lruList.Remove(elem)
 		}
+		delete(st.lruIndex, key)
 	}
 }
 
 func (st *shardRequestCacheStoreR63) touchOrderLocked(key string) {
-	n := len(st.order)
-	if n == 0 || st.order[n-1] == key {
+	st.ensureLRULocked()
+	if elem, ok := st.lruIndex[key]; ok {
+		st.lruList.MoveToBack(elem)
 		return
 	}
-	st.removeFromOrderLocked(key)
-	st.order = append(st.order, key)
+	st.lruIndex[key] = st.lruList.PushBack(key)
 }
 
 func (s *Server) lookupShardRequestCacheR63(key string) (map[string]any, []string, bool) {
@@ -512,11 +528,17 @@ func (s *Server) storeAndRecordShardRequestCacheMissR63(key string, targets []st
 		return
 	}
 
-	for len(st.order) > 0 &&
-		((st.maxSize > 0 && len(st.order) >= st.maxSize) ||
+	st.ensureLRULocked()
+	for st.lruList.Len() > 0 &&
+		((st.maxSize > 0 && st.lruList.Len() >= st.maxSize) ||
 			(st.maxBytes > 0 && st.totalBytes+entryBytes > st.maxBytes)) {
-		evictKey := st.order[0]
-		st.order = st.order[1:]
+		front := st.lruList.Front()
+		if front == nil {
+			break
+		}
+		evictKey, _ := front.Value.(string)
+		st.lruList.Remove(front)
+		delete(st.lruIndex, evictKey)
 		if evicted, hadEv := st.entries[evictKey]; hadEv {
 			evBytes := int64(len(evicted.payload))
 			st.totalBytes -= evBytes
@@ -534,7 +556,7 @@ func (s *Server) storeAndRecordShardRequestCacheMissR63(key string, targets []st
 		}
 	}
 
-	st.order = append(st.order, key)
+	st.touchOrderLocked(key)
 	st.totalBytes += entryBytes
 	cpTargets := append([]string(nil), targets...)
 	for _, t := range cpTargets {
@@ -563,7 +585,10 @@ func (s *Server) clearShardRequestCacheEntriesR63(targets []string) {
 			}
 		}
 		clear(st.entries)
-		st.order = st.order[:0]
+		if st.lruList != nil {
+			st.lruList.Init()
+		}
+		clear(st.lruIndex)
 		st.totalBytes = 0
 		clear(st.bytesByIdx)
 		return
@@ -574,38 +599,44 @@ func (s *Server) clearShardRequestCacheEntriesR63(targets []string) {
 			targetSet[t] = true
 		}
 	}
-	keptOrder := st.order[:0]
-	for _, k := range st.order {
-		entry, ok := st.entries[k]
-		if !ok {
-			continue
-		}
-		matched := false
-		for _, et := range entry.targets {
-			if targetSet[et] {
-				matched = true
-				break
+	if st.lruList != nil {
+		for elem := st.lruList.Front(); elem != nil; {
+			next := elem.Next()
+			k, _ := elem.Value.(string)
+			entry, ok := st.entries[k]
+			if !ok {
+				st.lruList.Remove(elem)
+				delete(st.lruIndex, k)
+				elem = next
+				continue
 			}
-		}
-		if matched {
-			entryBytes := int64(len(entry.payload))
-			st.totalBytes -= entryBytes
-			if st.totalBytes < 0 {
-				st.totalBytes = 0
-			}
+			matched := false
 			for _, et := range entry.targets {
-				st.evictionsByIdx[et]++
-				st.bytesByIdx[et] -= entryBytes
-				if st.bytesByIdx[et] < 0 {
-					st.bytesByIdx[et] = 0
+				if targetSet[et] {
+					matched = true
+					break
 				}
 			}
-			delete(st.entries, k)
-		} else {
-			keptOrder = append(keptOrder, k)
+			if matched {
+				entryBytes := int64(len(entry.payload))
+				st.totalBytes -= entryBytes
+				if st.totalBytes < 0 {
+					st.totalBytes = 0
+				}
+				for _, et := range entry.targets {
+					st.evictionsByIdx[et]++
+					st.bytesByIdx[et] -= entryBytes
+					if st.bytesByIdx[et] < 0 {
+						st.bytesByIdx[et] = 0
+					}
+				}
+				delete(st.entries, k)
+				st.lruList.Remove(elem)
+				delete(st.lruIndex, k)
+			}
+			elem = next
 		}
 	}
-	st.order = keptOrder
 	for t := range targetSet {
 		st.bytesByIdx[t] = 0
 	}

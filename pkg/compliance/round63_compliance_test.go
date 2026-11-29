@@ -440,6 +440,7 @@ func TestRound63UpstreamStepOpsAndActions(t *testing.T) {
 		"gte":               true,
 		"lt":                true,
 		"lte":               true,
+		"is_after":          true,
 		"wait_for_events":   true,
 	}
 
