@@ -43,6 +43,7 @@ fuzz:
 	go test -fuzz='^FuzzAnalyze$$' -fuzztime=$(FUZZTIME) ./pkg/analysis
 	go test -fuzz='^FuzzSpatialH3PolyfillAndGridDisk$$' -fuzztime=$(FUZZTIME) ./pkg/spatial
 	go test -fuzz='^FuzzSafeRegexCompileAndMatch$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
+	go test -fuzz='^FuzzSafeRegexUnicodeNFABounds$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
 	go test -fuzz='^FuzzEvalPainless$$' -fuzztime=$(FUZZTIME) ./pkg/painless
 	go test -fuzz='^FuzzPainlessEval$$' -fuzztime=$(FUZZTIME) ./pkg/painless
 	go test -fuzz='^FuzzPainlessBuiltinsAndRegexBombs$$' -fuzztime=$(FUZZTIME) ./pkg/painless
@@ -61,6 +62,7 @@ fuzz:
 	go test -fuzz='^FuzzBuildSearchPlan$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzNormalizeDorisSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzJSONPathAndNestedSQLSafety$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -fuzz='^FuzzDeepESASTTranspileDepthAndSQLCap$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzCompileGrokAndDissect$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzRenderMustacheTemplate$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzDecompressRequestBody$$' -fuzztime=$(FUZZTIME) ./pkg/proxy

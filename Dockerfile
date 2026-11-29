@@ -19,6 +19,7 @@ FROM golang:1.25-alpine AS builder
 ARG VERSION=v0.24.0
 WORKDIR /src
 COPY go.mod go.sum ./
+RUN go mod download
 COPY cmd ./cmd
 COPY pkg ./pkg
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/doris-es-proxy ./cmd/doris-es-proxy

@@ -65,6 +65,9 @@ func (c CompiledQuery) EffectiveSafeWhere() string {
 const (
 	DefaultMaxResultWindow = 10_000
 	DefaultMaxAggBuckets   = 10_000
+	maxQueryCompileDepth   = 64
+	maxCompiledSQLBytes    = 2 << 20
+	maxTotalCompiledBytes  = 8 << 20
 )
 
 // ExecutionPlan represents the Doris SQL queries generated for an Elasticsearch `/_search` request.
@@ -154,6 +157,9 @@ type Transpiler struct {
 	activeHasKNN               bool
 	activeHasRescoreOrMinScore bool
 	luceneDepth                int
+	queryDepth                 int
+	compiledSQLBytes           int
+	budgetExceeded             bool
 	inQueryString              bool
 	inGeoGridQuery             bool
 	autoGenSynPhraseQuery      *bool
@@ -1099,6 +1105,9 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	if t.searchErr != nil {
 		return nil, t.searchErr
 	}
+	if len(plan.HitsSQL)+len(plan.AggsSQL)+len(plan.CollapseMaxScoreSQL) > maxTotalCompiledBytes {
+		return nil, esTranspilerError(fmt.Sprintf("too_many_clauses: generated SQL plan size exceeds maximum (%d bytes)", maxTotalCompiledBytes))
+	}
 
 	return plan, nil
 }
@@ -1110,6 +1119,36 @@ func (t *Transpiler) CompileQuery(q *esast.Query, scoring bool, nctx *nestedCtx)
 	if q == nil {
 		return CompiledQuery{WhereSQL: "TRUE", ScoreSQL: "1.0"}
 	}
+	if t.queryDepth == 0 {
+		t.compiledSQLBytes = 0
+		t.budgetExceeded = false
+	}
+	if t.budgetExceeded {
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
+	t.queryDepth++
+	defer func() { t.queryDepth-- }()
+	if t.queryDepth > maxQueryCompileDepth {
+		t.budgetExceeded = true
+		if t.searchErr == nil {
+			t.searchErr = esTranspilerError(fmt.Sprintf("query_shard_exception: max query nesting depth [%d] exceeded", maxQueryCompileDepth))
+		}
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
+	res := t.compileQueryInner(q, scoring, nctx)
+	clauseBytes := len(res.WhereSQL) + len(res.SafeWhereSQL) + len(res.ScoreSQL)
+	if clauseBytes > maxCompiledSQLBytes || t.compiledSQLBytes > maxTotalCompiledBytes-clauseBytes {
+		t.budgetExceeded = true
+		if t.searchErr == nil {
+			t.searchErr = esTranspilerError(fmt.Sprintf("too_many_clauses: compiled SQL size exceeds maximum (%d bytes)", maxCompiledSQLBytes))
+		}
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
+	t.compiledSQLBytes += clauseBytes
+	return res
+}
+
+func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *nestedCtx) CompiledQuery {
 	switch {
 	case q.MatchAll != nil:
 		boost := 1.0

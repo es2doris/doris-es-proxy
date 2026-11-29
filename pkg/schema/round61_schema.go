@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // SupportsDocValuesQueriesInES8 reports whether field binding `b` supports doc_values-backed
@@ -1655,7 +1656,7 @@ func matchTSDBRoutingGlob(pattern, fieldPath string) bool {
 		}
 	}
 	sb.WriteByte('$')
-	re, err := regexp.Compile(sb.String())
+	re, err := saferegex.Compile(sb.String())
 	if err != nil {
 		return false
 	}

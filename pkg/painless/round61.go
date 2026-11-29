@@ -19,10 +19,10 @@ package painless
 
 import (
 	"bytes"
-	"container/list"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -33,9 +33,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
+
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // ============================================================================
@@ -48,214 +49,43 @@ const (
 	// MaxPinnedElements caps total tracked container/array elements per script execution.
 	MaxPinnedElements = 262_144
 	// MaxRegexPatternLen caps regex pattern length on /pattern/ literals and Pattern.compile(...).
-	MaxRegexPatternLen = 4096
-	// RegexCacheCapacity is the maximum number of compiled *regexp.Regexp entries cached globally.
-	RegexCacheCapacity = 1024
-	// maxRegexRepeatExpansion caps worst-case OpRepeat expansion cost / repetition product
-	// so compact RE2 bombs like `((a{1000}){1000}){100}` are rejected before regexp.Compile.
-	maxRegexRepeatExpansion = 10_000
-	// maxRegexProgramWeight caps total expanded AST program weight across an entire pattern.
-	maxRegexProgramWeight = 65_536
-	// maxRegexASTNodes caps parsed *syntax.Regexp AST nodes walked during validation.
-	maxRegexASTNodes = 32_768
-	// maxRegexASTDepth caps parsed *syntax.Regexp AST nesting depth.
-	maxRegexASTDepth = 256
+	MaxRegexPatternLen = saferegex.DefaultMaxPatternLen
 )
 
-type boundedRegexCacheItem struct {
-	key string
-	re  *regexp.Regexp
-}
-
-type boundedRegexLRUCache struct {
-	mu    sync.Mutex
-	cap   int
-	ll    *list.List
-	items map[string]*list.Element
-}
-
-var (
-	globalBoundedRegexCache = &boundedRegexLRUCache{
-		cap:   RegexCacheCapacity,
-		ll:    list.New(),
-		items: make(map[string]*list.Element, 128),
+func toPainlessRegexErrR69(err error) error {
+	if err == nil {
+		return nil
 	}
-	globalBoundedRawRegexCache = &boundedRegexLRUCache{
-		cap:   RegexCacheCapacity,
-		ll:    list.New(),
-		items: make(map[string]*list.Element, 128),
-	}
-)
-
-func (c *boundedRegexLRUCache) get(key string) (*regexp.Regexp, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if elem, ok := c.items[key]; ok {
-		c.ll.MoveToFront(elem)
-		return elem.Value.(*boundedRegexCacheItem).re, true
-	}
-	return nil, false
-}
-
-func (c *boundedRegexLRUCache) put(key string, re *regexp.Regexp) {
-	if re == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if elem, ok := c.items[key]; ok {
-		c.ll.MoveToFront(elem)
-		elem.Value.(*boundedRegexCacheItem).re = re
-		return
-	}
-	if c.ll.Len() >= c.cap {
-		if back := c.ll.Back(); back != nil {
-			c.ll.Remove(back)
-			delete(c.items, back.Value.(*boundedRegexCacheItem).key)
-		}
-	}
-	elem := c.ll.PushFront(&boundedRegexCacheItem{key: key, re: re})
-	c.items[key] = elem
-}
-
-// validateBoundedRegexSyntaxR67 parses norm with syntax.Perl and walks the AST to bound
-// worst-case repeat expansion, AST node count, nesting depth, and total program weight
-// before regexp.Compile can allocate large NFA/DFA tables.
-func validateBoundedRegexSyntaxR67(norm string) error {
-	ast, err := syntax.Parse(norm, syntax.Perl)
-	if err != nil {
-		if se, ok := err.(*syntax.Error); ok && se.Code == syntax.ErrInvalidRepeatSize {
-			return &painlessExceptionError{
-				exType:  "IllegalArgumentException",
-				message: err.Error(),
-			}
-		}
+	var se *syntax.Error
+	if errors.As(err, &se) && se.Code != syntax.ErrInvalidRepeatSize {
 		return err
 	}
-	var astNodes int64
-	_, _, err = walkBoundedRegexSyntaxR67(ast, 0, &astNodes)
-	return err
+	return &painlessExceptionError{
+		exType:  "IllegalArgumentException",
+		message: err.Error(),
+	}
 }
 
-func walkBoundedRegexSyntaxR67(re *syntax.Regexp, depth int, astNodes *int64) (int64, int64, error) {
-	if re == nil {
-		return 1, 1, nil
-	}
-	if depth > maxRegexASTDepth {
-		return 0, 0, &painlessExceptionError{
-			exType:  "IllegalArgumentException",
-			message: fmt.Sprintf("regex syntax tree depth exceeds maximum (%d)", maxRegexASTDepth),
-		}
-	}
-	*astNodes++
-	if *astNodes > maxRegexASTNodes {
-		return 0, 0, &painlessExceptionError{
-			exType:  "IllegalArgumentException",
-			message: fmt.Sprintf("regex AST node count exceeds maximum (%d)", maxRegexASTNodes),
-		}
-	}
-	switch re.Op {
-	case syntax.OpRepeat:
-		factor := int64(re.Max)
-		if re.Max < 0 {
-			factor = int64(re.Min)
-		}
-		if factor < 1 {
-			factor = 1
-		}
-		var subWeight, subRepeat int64 = 1, 1
-		if len(re.Sub) > 0 {
-			var err error
-			subWeight, subRepeat, err = walkBoundedRegexSyntaxR67(re.Sub[0], depth+1, astNodes)
-			if err != nil {
-				return 0, 0, err
-			}
-		}
-		if subRepeat > maxRegexRepeatExpansion/factor {
-			return 0, 0, &painlessExceptionError{
-				exType:  "IllegalArgumentException",
-				message: fmt.Sprintf("regex repetition expansion exceeds maximum (%d)", maxRegexRepeatExpansion),
-			}
-		}
-		repeatProd := subRepeat * factor
-		if subWeight > maxRegexRepeatExpansion/factor {
-			return 0, 0, &painlessExceptionError{
-				exType:  "IllegalArgumentException",
-				message: fmt.Sprintf("regex expanded repeat cost exceeds maximum (%d)", maxRegexRepeatExpansion),
-			}
-		}
-		return subWeight * factor, repeatProd, nil
-
-	case syntax.OpConcat, syntax.OpAlternate:
-		var totalWeight int64
-		var maxRepeat int64 = 1
-		for _, sub := range re.Sub {
-			sw, sr, err := walkBoundedRegexSyntaxR67(sub, depth+1, astNodes)
-			if err != nil {
-				return 0, 0, err
-			}
-			if sr > maxRepeat {
-				maxRepeat = sr
-			}
-			if totalWeight > maxRegexProgramWeight-sw {
-				return 0, 0, &painlessExceptionError{
-					exType:  "IllegalArgumentException",
-					message: fmt.Sprintf("regex program weight exceeds maximum (%d)", maxRegexProgramWeight),
-				}
-			}
-			totalWeight += sw
-		}
-		if totalWeight < 1 {
-			totalWeight = 1
-		}
-		return totalWeight, maxRepeat, nil
-
-	case syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest:
-		var subWeight, subRepeat int64 = 1, 1
-		if len(re.Sub) > 0 {
-			var err error
-			subWeight, subRepeat, err = walkBoundedRegexSyntaxR67(re.Sub[0], depth+1, astNodes)
-			if err != nil {
-				return 0, 0, err
-			}
-		}
-		if subWeight >= maxRegexProgramWeight {
-			return 0, 0, &painlessExceptionError{
-				exType:  "IllegalArgumentException",
-				message: fmt.Sprintf("regex program weight exceeds maximum (%d)", maxRegexProgramWeight),
-			}
-		}
-		return subWeight + 1, subRepeat, nil
-
-	case syntax.OpLiteral:
-		w := int64(len(re.Rune))
-		if w < 1 {
-			w = 1
-		}
-		return w, 1, nil
-
-	case syntax.OpCharClass:
-		w := int64(len(re.Rune)) / 32
-		if w < 1 {
-			w = 1
-		}
-		return w, 1, nil
-
-	default:
-		return 1, 1, nil
-	}
+// validateBoundedRegexSyntaxR67 delegates regex AST, repetition, and NFA instruction bounds
+// validation to pkg/saferegex and converts bound/invalid-repeat errors into Painless exceptions.
+func validateBoundedRegexSyntaxR67(norm string) error {
+	return toPainlessRegexErrR69(saferegex.ValidateSyntax(norm, MaxRegexPatternLen))
 }
 
 func compileSyntaxGuardedRegexR67(expr string) (*regexp.Regexp, error) {
-	if err := validateBoundedRegexSyntaxR67(expr); err != nil {
-		return nil, err
+	maxLen := len(expr)
+	if maxLen < MaxRegexPatternLen {
+		maxLen = MaxRegexPatternLen
 	}
-	return regexp.Compile(expr)
+	re, err := saferegex.CompileWithLimit(expr, maxLen)
+	if err != nil {
+		return nil, toPainlessRegexErrR69(err)
+	}
+	return re, nil
 }
 
-// CompileBoundedRegex enforces MaxRegexPatternLen (4096), validates AST expansion bounds,
-// and compiles (with Java named-group normalization) using a thread-safe bounded 1,024-entry
-// LRU cache. Exported so pkg/proxy Grok and ingest processors can reuse the bounded cache.
+// CompileBoundedRegex enforces MaxRegexPatternLen (4096), validates AST and NFA expansion bounds,
+// and compiles (with Java named-group normalization) via pkg/saferegex's bounded LRU cache.
 func CompileBoundedRegex(pattern string) (*regexp.Regexp, error) {
 	if len(pattern) > MaxRegexPatternLen {
 		return nil, &painlessExceptionError{
@@ -263,36 +93,25 @@ func CompileBoundedRegex(pattern string) (*regexp.Regexp, error) {
 			message: fmt.Sprintf("Regex pattern length %d exceeds maximum allowed length (%d)", len(pattern), MaxRegexPatternLen),
 		}
 	}
-	if cached, ok := globalBoundedRegexCache.get(pattern); ok {
-		return cached, nil
-	}
 	norm := normalizeJavaNamedGroupsPainless(pattern)
-	re, err := compileSyntaxGuardedRegexR67(norm)
-	if err != nil {
-		return nil, err
+	maxNormLen := MaxRegexPatternLen
+	if extra := len(norm) - len(pattern); extra > 0 {
+		maxNormLen += extra
 	}
-	globalBoundedRegexCache.put(pattern, re)
+	re, err := saferegex.CompileWithLimit(norm, maxNormLen)
+	if err != nil {
+		return nil, toPainlessRegexErrR69(err)
+	}
 	return re, nil
 }
 
-// CompileBoundedRawRegex enforces MaxRegexPatternLen (4096), validates AST expansion bounds,
-// and compiles raw Go RE2 patterns (without Java named-group normalization) using a thread-safe
-// bounded 1,024-entry LRU cache. Exported for pkg/proxy ES|QL RLIKE, EQL, terms filters, and shredder.
+// CompileBoundedRawRegex enforces MaxRegexPatternLen (4096), validates AST and NFA expansion bounds,
+// and compiles raw Go RE2 patterns via pkg/saferegex's bounded LRU cache.
 func CompileBoundedRawRegex(pattern string) (*regexp.Regexp, error) {
-	if len(pattern) > MaxRegexPatternLen {
-		return nil, &painlessExceptionError{
-			exType:  "IllegalArgumentException",
-			message: fmt.Sprintf("Regex pattern length %d exceeds maximum allowed length (%d)", len(pattern), MaxRegexPatternLen),
-		}
-	}
-	if cached, ok := globalBoundedRawRegexCache.get(pattern); ok {
-		return cached, nil
-	}
-	re, err := compileSyntaxGuardedRegexR67(pattern)
+	re, err := saferegex.CompileWithLimit(pattern, MaxRegexPatternLen)
 	if err != nil {
-		return nil, err
+		return nil, toPainlessRegexErrR69(err)
 	}
-	globalBoundedRawRegexCache.put(pattern, re)
 	return re, nil
 }
 
@@ -304,15 +123,15 @@ func compileBoundedWrappedRegexRound61(prefix, innerPattern, suffix string) (*re
 		}
 	}
 	full := prefix + innerPattern + suffix
-	if cached, ok := globalBoundedRegexCache.get(full); ok {
-		return cached, nil
-	}
 	norm := normalizeJavaNamedGroupsPainless(full)
-	re, err := compileSyntaxGuardedRegexR67(norm)
-	if err != nil {
-		return nil, err
+	maxLen := len(norm)
+	if maxLen < MaxRegexPatternLen {
+		maxLen = MaxRegexPatternLen
 	}
-	globalBoundedRegexCache.put(full, re)
+	re, err := saferegex.CompileWithLimit(norm, maxLen)
+	if err != nil {
+		return nil, toPainlessRegexErrR69(err)
+	}
 	return re, nil
 }
 

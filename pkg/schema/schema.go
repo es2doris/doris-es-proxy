@@ -249,6 +249,9 @@ type IndexSchema struct {
 	TableKeyModel            string // "", "unique", "duplicate"
 	VectorANNActive          bool   // true when Doris ANN vector indexes are active for this table
 	VectorNormalizeCosine    bool   // true to L2-normalize cosine dense_vector columns for inner_product ANN
+	VectorANNMode            string // "", "off", "hnsw", "ivf"
+	VectorANNNList           int    // IVF nlist parameter (defaults to 128 when VectorANNMode == "ivf")
+	AllowUniqueKeyANN        bool   // true on Doris >= 4.1.4
 	AutoPartitionInterval    string // "", "hour", "day", "month", "year"
 	AutoPartitionColumn      string // partition column name (ES field path or "_indexed_at")
 	IgnoreDynamicBeyondLimit bool
@@ -368,6 +371,15 @@ func (s *IndexSchema) CopyIndexMappingSettingsFrom(src *IndexSchema) {
 	}
 	if src.VectorNormalizeCosine {
 		s.VectorNormalizeCosine = true
+	}
+	if src.VectorANNMode != "" && s.VectorANNMode == "" {
+		s.VectorANNMode = src.VectorANNMode
+	}
+	if src.VectorANNNList > 0 && s.VectorANNNList <= 0 {
+		s.VectorANNNList = src.VectorANNNList
+	}
+	if src.AllowUniqueKeyANN {
+		s.AllowUniqueKeyANN = true
 	}
 	if src.AutoPartitionInterval != "" && s.AutoPartitionInterval == "" {
 		s.AutoPartitionInterval = src.AutoPartitionInterval
@@ -3958,7 +3970,7 @@ func (s *IndexSchema) ExpandFieldPattern(patternWithBoost string) []BoostedField
 		return []BoostedField{{Field: pattern, Boost: boost}}
 	}
 	reStr := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$"
-	re, err := regexp.Compile(reStr)
+	re, err := saferegex.Compile(reStr)
 	if err != nil {
 		return nil
 	}

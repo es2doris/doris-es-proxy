@@ -34,6 +34,7 @@ jobs:
   build-and-test:
     name: Build & Test
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,7 +62,7 @@ jobs:
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
-          go test -cover -coverpkg=./... ./... -args -test.gocoverdir=/tmp/covdata
+          CONFORMANCE_CACHE_DIR=/nonexistent go test -cover -coverpkg=./... ./... -args -test.gocoverdir=/tmp/covdata
           go tool covdata textfmt -i=/tmp/covdata -o=coverage.out
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
@@ -71,6 +72,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,14 +99,15 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.12.2
 
       - name: actionlint
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@latest
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   security:
     name: Security (govulncheck, gosec, gitleaks)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,17 +120,18 @@ jobs:
           go-version: stable
 
       - name: Run govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
       - name: Run gosec SAST
-        run: go run github.com/securego/gosec/v2/cmd/gosec@latest -quiet ./...
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.27.0 -quiet ./...
 
       - name: Run gitleaks secret scan
-        run: go run github.com/zricethezav/gitleaks/v8@latest detect --source . --no-git -v
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 detect --source . --no-git -v
 
   smoke-and-docker:
     name: Quickstart, CLI & Docker Smoke Test
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,7 +155,7 @@ jobs:
             | ./bin/doris-es-proxy ddl --index table_search_index
 
       - name: Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
 
       - name: Lint & template Helm chart
         run: |
@@ -167,6 +171,7 @@ jobs:
   elastic-conformance:
     name: Upstream Elastic Conformance & Go SDK v8
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

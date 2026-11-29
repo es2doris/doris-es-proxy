@@ -33,8 +33,9 @@ type DorisDDLOptions struct {
 	ReplicationAllocation string
 	CloudMode             bool
 	BucketsAuto           bool
-	StoreRowColumn        *bool  // nil -> true (existing default)
+	StoreRowColumn        *bool  // nil -> true for unique, false for duplicate
 	VectorANNMode         string // "", "off", "hnsw", "ivf"
+	VectorANNNList        int    // IVF nlist count (defaults to 128 when VectorANNMode == "ivf")
 	TableKeyModel         string // "", "unique", "duplicate"
 	AllowUniqueKeyANN     bool   // true only on Doris >= 4.1.4
 	AutoPartitionInterval string // "", "hour", "day", "month", "year"
@@ -232,7 +233,11 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 		props = append(props, `    "enable_unique_key_merge_on_write" = "true"`)
 	}
 	storeRowCol := "true"
-	if opts.StoreRowColumn != nil && !*opts.StoreRowColumn {
+	if opts.StoreRowColumn != nil {
+		if !*opts.StoreRowColumn {
+			storeRowCol = "false"
+		}
+	} else if keyModel == "duplicate" {
 		storeRowCol = "false"
 	}
 	props = append(props, fmt.Sprintf(`    "store_row_column" = "%s"`, storeRowCol))
@@ -283,20 +288,25 @@ func resolveAutoPartitionSpec(s *IndexSchema, opts DorisDDLOptions) (interval, e
 	if candidateField == "" {
 		candidateField = "@timestamp"
 	}
+	keyModel := strings.ToLower(strings.TrimSpace(opts.TableKeyModel))
+	if keyModel == "" && s != nil {
+		keyModel = strings.ToLower(strings.TrimSpace(s.TableKeyModel))
+	}
 	if s != nil {
 		if b, ok := s.Fields[candidateField]; ok && b.Kind == StoragePromotedScalar && b.ColumnName != "" &&
 			(b.DorisType == DorisDateTimeV2 || strings.EqualFold(b.ESType, "date") || strings.EqualFold(b.ESType, "date_nanos")) {
 			return interval, candidateField, b.ColumnName, false
 		}
-		// Fallback to _indexed_at for TSDB, logsdb, data streams, or when AutoPartitionColumn was defaulted.
+		// Fallback to _indexed_at ONLY on append-only tables (DUPLICATE KEY, time_series,
+		// logsdb, or `.ds-` data streams). Mutable UNIQUE KEY tables must not partition on
+		// `_indexed_at DEFAULT CURRENT_TIMESTAMP` because updates would mint duplicate key rows.
 		isStreamLike := strings.EqualFold(strings.TrimSpace(s.IndexMode), "time_series") ||
 			strings.EqualFold(strings.TrimSpace(s.IndexMode), "logsdb") ||
 			strings.HasPrefix(s.IndexName, ".ds-")
-		if colOpt == "" || isStreamLike {
+		if keyModel == "duplicate" || isStreamLike {
 			return interval, "", "_indexed_at", true
 		}
-	}
-	if colOpt == "" {
+	} else if keyModel == "duplicate" && colOpt == "" {
 		return interval, "", "_indexed_at", true
 	}
 	return "", "", "", false
@@ -312,8 +322,35 @@ func partColumnDorisType(dt DorisScalarType) DorisScalarType {
 // GenerateAlterTableDDL computes non-blocking Light Schema Change `ALTER TABLE` statements
 // when new fields or nested roots are added via `PUT /<index>/_mapping`.
 func GenerateAlterTableDDL(oldSchema, newSchema *IndexSchema) []string {
+	var opts DorisDDLOptions
+	if newSchema != nil {
+		opts = DorisDDLOptions{
+			VectorANNMode:     newSchema.VectorANNMode,
+			VectorANNNList:    newSchema.VectorANNNList,
+			TableKeyModel:     newSchema.TableKeyModel,
+			AllowUniqueKeyANN: newSchema.AllowUniqueKeyANN,
+		}
+	}
+	return GenerateAlterTableDDLWithOptions(oldSchema, newSchema, opts)
+}
+
+// GenerateAlterTableDDLWithOptions computes non-blocking Light Schema Change `ALTER TABLE` statements
+// with explicit Doris DDL options (including capability-gated USING ANN vector indexes).
+func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts DorisDDLOptions) []string {
 	if newSchema == nil {
 		return nil
+	}
+	if opts.VectorANNMode == "" {
+		opts.VectorANNMode = newSchema.VectorANNMode
+	}
+	if opts.VectorANNNList <= 0 {
+		opts.VectorANNNList = newSchema.VectorANNNList
+	}
+	if opts.TableKeyModel == "" {
+		opts.TableKeyModel = newSchema.TableKeyModel
+	}
+	if !opts.AllowUniqueKeyANN {
+		opts.AllowUniqueKeyANN = newSchema.AllowUniqueKeyANN
 	}
 	var stmts []string
 	newKeys := make([]string, 0, len(newSchema.Fields))
@@ -409,7 +446,7 @@ func GenerateAlterTableDDL(oldSchema, newSchema *IndexSchema) []string {
 							newDBIdent, newTblIdent, b.ColumnName, b.DorisType,
 						))
 						if !b.NotIndexed {
-							_, idxDef := buildColumnAndIndexDDL(b)
+							_, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
 							if idxDef != "" {
 								stmts = append(stmts, fmt.Sprintf(
 									"ALTER TABLE `%s`.`%s` ADD %s;",
@@ -418,7 +455,7 @@ func GenerateAlterTableDDL(oldSchema, newSchema *IndexSchema) []string {
 							}
 						}
 					} else if oldB.NotIndexed && !b.NotIndexed {
-						_, idxDef := buildColumnAndIndexDDL(b)
+						_, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
 						if idxDef != "" {
 							stmts = append(stmts, fmt.Sprintf(
 								"ALTER TABLE `%s`.`%s` ADD %s;",
@@ -431,7 +468,7 @@ func GenerateAlterTableDDL(oldSchema, newSchema *IndexSchema) []string {
 			continue
 		}
 		existingCols[b.ColumnName] = true
-		colDef, idxDef := buildColumnAndIndexDDL(b)
+		colDef, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
 		stmts = append(stmts, fmt.Sprintf(
 			"ALTER TABLE `%s`.`%s` ADD COLUMN %s;",
 			newDBIdent, newTblIdent, colDef,
@@ -447,7 +484,7 @@ func GenerateAlterTableDDL(oldSchema, newSchema *IndexSchema) []string {
 				continue
 			}
 			existingCols[subB.ColumnName] = true
-			sCol, sIdx := buildColumnAndIndexDDL(subB)
+			sCol, sIdx := buildColumnAndIndexDDLWithOptions(subB, opts)
 			stmts = append(stmts, fmt.Sprintf("ALTER TABLE `%s`.`%s` ADD COLUMN %s;", newDBIdent, newTblIdent, sCol))
 			if sIdx != "" {
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE `%s`.`%s` ADD %s;", newDBIdent, newTblIdent, sIdx))
@@ -688,10 +725,22 @@ func buildColumnAndIndexDDLWithOptions(b FieldBinding, opts DorisDDLOptions) (st
 				metricType = "inner_product"
 			}
 			annIdxName := annIndexNameForColumn(b.ColumnName)
-			idxDef := fmt.Sprintf(
-				"INDEX `%s` (`%s`) USING ANN PROPERTIES(\"index_type\" = \"%s\", \"metric_type\" = \"%s\", \"dim\" = \"%d\")",
-				annIdxName, b.ColumnName, annMode, metricType, b.VectorDims,
-			)
+			var idxDef string
+			if annMode == "ivf" {
+				nlist := opts.VectorANNNList
+				if nlist <= 0 {
+					nlist = 128
+				}
+				idxDef = fmt.Sprintf(
+					"INDEX `%s` (`%s`) USING ANN PROPERTIES(\"index_type\" = \"%s\", \"metric_type\" = \"%s\", \"dim\" = \"%d\", \"nlist\" = \"%d\")",
+					annIdxName, b.ColumnName, annMode, metricType, b.VectorDims, nlist,
+				)
+			} else {
+				idxDef = fmt.Sprintf(
+					"INDEX `%s` (`%s`) USING ANN PROPERTIES(\"index_type\" = \"%s\", \"metric_type\" = \"%s\", \"dim\" = \"%d\")",
+					annIdxName, b.ColumnName, annMode, metricType, b.VectorDims,
+				)
+			}
 			return colDef, idxDef
 		}
 		colDef := fmt.Sprintf("`%s` ARRAY<FLOAT> NULL", b.ColumnName)

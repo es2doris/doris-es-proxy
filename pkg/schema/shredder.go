@@ -37,6 +37,38 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
+func ensureNotNullFloatVectorFallback(s *IndexSchema, b FieldBinding, row map[string]any) {
+	if s == nil || !s.VectorANNActive || b.NotIndexed || b.AutoDims || b.VectorDims <= 0 || b.ColumnName == "" || row == nil {
+		return
+	}
+	if _, already := row[b.ColumnName]; already {
+		return
+	}
+	elemType := strings.ToLower(strings.TrimSpace(b.VectorElementType))
+	if elemType == "" || elemType == "float" {
+		// Apache Doris ANN columns are NOT NULL and require exact `dim` array length;
+		// supply a zero vector fallback on tombstones, null/empty values, or malformed skips.
+		row[b.ColumnName] = make([]float32, b.VectorDims)
+	}
+}
+
+func applyNotNullVectorFallbacks(s *IndexSchema, row map[string]any) {
+	if s == nil || !s.VectorANNActive || row == nil {
+		return
+	}
+	fieldsToVisit := s.OrderedFields
+	if len(fieldsToVisit) == 0 && len(s.Fields) > 0 {
+		for _, b := range s.Fields {
+			fieldsToVisit = append(fieldsToVisit, b)
+		}
+	}
+	for _, b := range fieldsToVisit {
+		if b.Kind == StoragePromotedVector {
+			ensureNotNullFloatVectorFallback(s, b, row)
+		}
+	}
+}
+
 // ShredDocument transforms an Elasticsearch document (`rawSource`) into a flat Doris Stream Load
 // JSON row containing `_id`, `_version`, `__DORIS_DELETE_SIGN__`, verbatim `_source`, `_doc` (VARIANT),
 // `_all_text`, promoted `f__*` columns, and `n__*` correlated + pre-filter nested array columns.
@@ -65,12 +97,15 @@ func ShredDocumentWithNow(
 	}
 	if deleted {
 		tombstone := map[string]any{
-			"_id":                   id,
-			"_version":              version,
-			"__DORIS_DELETE_SIGN__": 1,
-			"_source":               "{}",
-			"_doc":                  map[string]any{},
+			"_id":      id,
+			"_version": version,
+			"_source":  "{}",
+			"_doc":     map[string]any{},
 		}
+		if s == nil || !strings.EqualFold(strings.TrimSpace(s.TableKeyModel), "duplicate") {
+			tombstone["__DORIS_DELETE_SIGN__"] = 1
+		}
+		applyNotNullVectorFallbacks(s, tombstone)
 		return json.Marshal(tombstone)
 	}
 
@@ -865,6 +900,7 @@ func ShredDocumentWithNow(
 						if isPrimaryFieldBinding(curVecB) {
 							deferDeletePath(curVecB.SourceJSONPath)
 						}
+						ensureNotNullFloatVectorFallback(s, curVecB, row)
 						continue
 					}
 					return nil, vecErr
@@ -886,14 +922,8 @@ func ShredDocumentWithNow(
 					}
 					row[curVecB.ColumnName] = vec
 				}
-			} else if s.VectorANNActive && !curVecB.NotIndexed && !curVecB.AutoDims && curVecB.VectorDims > 0 {
-				elemType := strings.ToLower(strings.TrimSpace(curVecB.VectorElementType))
-				if elemType == "" || elemType == "float" {
-					// Apache Doris ANN columns are NOT NULL and require exact `dim` array length;
-					// supply a zero vector fallback when a partial document omits the field.
-					row[curVecB.ColumnName] = make([]float32, curVecB.VectorDims)
-				}
 			}
+			ensureNotNullFloatVectorFallback(s, curVecB, row)
 		}
 	}
 
@@ -3536,7 +3566,7 @@ func parseESWeekDatePatternR63(input, pat string) (time.Time, bool, bool) {
 		i = j
 	}
 	regexBuf.WriteByte('$')
-	re, err := regexp.Compile(regexBuf.String())
+	re, err := saferegex.Compile(regexBuf.String())
 	if err != nil {
 		return time.Time{}, false, false
 	}

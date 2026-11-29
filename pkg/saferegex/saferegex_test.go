@@ -148,3 +148,128 @@ func FuzzSafeRegexCompileAndMatch(f *testing.F) {
 		}
 	})
 }
+
+func TestSafeRegexUnicodeNFABoundsAndCoverage(t *testing.T) {
+	// Unicode character class repetition NFA blowup must be rejected before allocating large NFA tables.
+	unicodeBombs := []string{
+		`(\p{L}){200}`,
+		`(\p{L}{50}){50}`,
+		`([a-z\p{L}\p{N}]{20}){20}`,
+	}
+	for _, pat := range unicodeBombs {
+		if _, err := Compile(pat); err == nil {
+			t.Fatalf("expected Unicode NFA bound error for %q", pat)
+		}
+	}
+
+	// Normal Unicode patterns compile cleanly and match Unicode inputs.
+	re, err := Compile(`^\p{L}+-[0-9]+$`)
+	if err != nil {
+		t.Fatalf("expected valid Unicode pattern to compile, got: %v", err)
+	}
+	if !re.MatchString("café-42") || re.MatchString("42-café") {
+		t.Fatalf("unexpected match result for valid Unicode pattern")
+	}
+
+	// Empty-limit newLRUCache defaults to DefaultCacheCapacity; put(_, nil) is a no-op.
+	defCache := newLRUCache(0)
+	if defCache.cap != DefaultCacheCapacity {
+		t.Fatalf("expected default LRU capacity %d, got %d", DefaultCacheCapacity, defCache.cap)
+	}
+	defCache.put("ignored", nil)
+	if len(defCache.items) != 0 {
+		t.Fatalf("expected nil put to be ignored")
+	}
+
+	// Custom limit cache keys stay isolated from default limit keys.
+	if _, err := CompileWithLimit("^iso$", 16); err != nil {
+		t.Fatalf("CompileWithLimit custom maxLen failed: %v", err)
+	}
+	if _, err := CompileWithLimit("^iso$", 16); err != nil {
+		t.Fatalf("CompileWithLimit cache hit failed: %v", err)
+	}
+
+	// Direct ValidateSyntax limit branches: maxLen, NFA inst count, infinity repeat, repeat cost, empty alt/concat, nested propagation.
+	if err := ValidateSyntax("abcd", 2); err == nil {
+		t.Fatalf("expected length error on direct ValidateSyntax")
+	}
+	if err := ValidateSyntax(`(\p{L}){40}(\p{L}){40}(\p{L}){40}`, DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected compiled NFA program size error for repeated Unicode character classes")
+	}
+	if err := ValidateSyntax("a{0}", DefaultMaxPatternLen); err != nil {
+		t.Fatalf("expected valid zero-max repeat a{0} to validate, got: %v", err)
+	}
+	if err := ValidateSyntax("(a{150}){100}", DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected OpRepeat subRepeat overflow error")
+	}
+	if err := ValidateSyntax("(("+strings.Repeat("a", 32767)+")("+strings.Repeat("b", 32767)+"))", 100000); err == nil {
+		t.Fatalf("expected OpCapture subWeight >= maxRegexProgramWeight error")
+	}
+	if err := ValidateSyntax("("+strings.Repeat("a", 65540)+")", 100000); err == nil {
+		t.Fatalf("expected OpConcat/OpCapture program weight overflow error")
+	}
+	if err := ValidateSyntax("a{2,}", DefaultMaxPatternLen); err != nil {
+		t.Fatalf("expected valid unbounded repeat a{2,} to pass, got: %v", err)
+	}
+	if err := ValidateSyntax("("+strings.Repeat("a", 120)+"){100}", DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected expanded repeat cost error")
+	}
+	if err := ValidateSyntax(`((\p{L}){200}){2}`, DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected nested OpRepeat error propagation")
+	}
+	if err := ValidateSyntax(`(((\p{L}){200}))`, DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected nested OpCapture error propagation")
+	}
+	if err := ValidateSyntax(`(a|)*`, DefaultMaxPatternLen); err != nil {
+		t.Fatalf("expected empty alternation to validate, got: %v", err)
+	}
+	if err := ValidateSyntax("(", DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected syntax error on unclosed group")
+	}
+	if err := ValidateSyntax(strings.Repeat("(", 260)+"a"+strings.Repeat(")", 260), DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected depth error on deeply nested pattern")
+	}
+	if err := ValidateSyntax(strings.Repeat("(ab|cd)", 11000), 1<<20); err == nil {
+		t.Fatalf("expected AST node count error on massive alternation")
+	}
+	if err := ValidateSyntax(strings.Repeat("a{900}", 80), DefaultMaxPatternLen); err == nil {
+		t.Fatalf("expected program weight error on massive concat")
+	}
+	if _, _, err := walkSyntax(nil, 0, new(int64)); err != nil {
+		t.Fatalf("expected walkSyntax(nil) to succeed: %v", err)
+	}
+	// Empty concat AST node returns weight 1 cleanly.
+	if err := ValidateSyntax("", DefaultMaxPatternLen); err != nil {
+		t.Fatalf("expected empty pattern to validate cleanly, got: %v", err)
+	}
+}
+
+func FuzzSafeRegexUnicodeNFABounds(f *testing.F) {
+	for _, pat := range []string{
+		`\p{L}+`,
+		`(\p{L}){200}`,
+		`(\p{N}{40}){40}`,
+		`[a-z\p{L}_-]{1,64}`,
+		`((a{100}){100})`,
+		`^\p{Sc}?[0-9]+(\.[0-9]{2})?$`,
+		`[unclosed`,
+	} {
+		f.Add(pat, "café-123_€99")
+	}
+	f.Fuzz(func(t *testing.T, pattern, input string) {
+		if len(pattern) > 2048 {
+			pattern = pattern[:2048]
+		}
+		if len(input) > 1024 {
+			input = input[:1024]
+		}
+		err := ValidateSyntax(pattern, DefaultMaxPatternLen)
+		re, cErr := Compile(pattern)
+		if (err == nil) != (cErr == nil) {
+			t.Fatalf("ValidateSyntax err (%v) mismatch with Compile err (%v) for %q", err, cErr, pattern)
+		}
+		if cErr == nil && re != nil {
+			_ = re.MatchString(input)
+		}
+	})
+}

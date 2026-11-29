@@ -39,6 +39,7 @@ const (
 	maxRegexProgramWeight   = 65_536
 	maxRegexASTNodes        = 32_768
 	maxRegexASTDepth        = 256
+	maxRegexProgramInsts    = 32_768
 )
 
 type cacheItem struct {
@@ -109,7 +110,21 @@ func ValidateSyntax(pattern string, maxLen int) error {
 	}
 	var astNodes int64
 	_, _, err = walkSyntax(ast, 0, &astNodes)
-	return err
+	if err != nil {
+		return err
+	}
+	prog, err := syntax.Compile(ast.Simplify())
+	if err != nil {
+		return err
+	}
+	progSize := len(prog.Inst)
+	for _, inst := range prog.Inst {
+		progSize += len(inst.Rune) / 4
+	}
+	if progSize > maxRegexProgramInsts {
+		return fmt.Errorf("regex compiled program size %d exceeds maximum (%d)", progSize, maxRegexProgramInsts)
+	}
+	return nil
 }
 
 func walkSyntax(re *syntax.Regexp, depth int, astNodes *int64) (int64, int64, error) {
@@ -192,7 +207,7 @@ func walkSyntax(re *syntax.Regexp, depth int, astNodes *int64) (int64, int64, er
 		return w, 1, nil
 
 	case syntax.OpCharClass:
-		w := int64(len(re.Rune)) / 32
+		w := int64(len(re.Rune)) / 8
 		if w < 1 {
 			w = 1
 		}

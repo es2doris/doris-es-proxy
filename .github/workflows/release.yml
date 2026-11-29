@@ -31,11 +31,13 @@ jobs:
   release-binaries-and-image:
     name: Build Release Binaries & GHCR Image
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -79,6 +81,14 @@ jobs:
               ${PRERELEASE_FLAG}
           fi
 
+      - name: Set up QEMU
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Build & Push GHCR Container Image (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -86,17 +96,18 @@ jobs:
         run: |
           echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           IMAGE="ghcr.io/${GITHUB_REPOSITORY}"
-          docker build \
-            --build-arg VERSION="${GITHUB_REF_NAME}" \
-            -t "${IMAGE}:${GITHUB_REF_NAME}" \
-            .
-          docker push "${IMAGE}:${GITHUB_REF_NAME}"
+          TAGS=(--tag "${IMAGE}:${GITHUB_REF_NAME}")
           case "${GITHUB_REF_NAME}" in
             *-*)
               echo "Skipping :latest tag for pre-release ${GITHUB_REF_NAME}"
               ;;
             *)
-              docker tag "${IMAGE}:${GITHUB_REF_NAME}" "${IMAGE}:latest"
-              docker push "${IMAGE}:latest"
+              TAGS+=(--tag "${IMAGE}:latest")
               ;;
           esac
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="${GITHUB_REF_NAME}" \
+            "${TAGS[@]}" \
+            --push \
+            .
