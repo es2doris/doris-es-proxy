@@ -491,6 +491,11 @@
   - match: { acknowledged: true }
 
   - do:
+      indices.create:
+        index: idx_advanced
+  - match: { acknowledged: true }
+
+  - do:
       headers:
         Authorization: "Basic ZW50c2VhcmNoLXN1cGVydXNlcjplbnRzZWFyY2gtc3VwZXJ1c2VyLXBhc3N3b3Jk"
       search_application.put:
@@ -515,6 +520,11 @@
   - do:
       search_application.delete:
         name: r54_app
+  - match: { acknowledged: true }
+
+  - do:
+      indices.delete:
+        index: idx_advanced
   - match: { acknowledged: true }
 
   - do:

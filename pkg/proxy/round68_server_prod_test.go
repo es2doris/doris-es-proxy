@@ -252,6 +252,40 @@ func TestRound68_BoundedParallelMultiIndexSearchAndSkipRawDoc(t *testing.T) {
 	}
 }
 
+func TestRound68_IndexTimeScriptPreservesRawDocProjection(t *testing.T) {
+	b := newR68SpyBackend()
+	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
+	h := s.Handler()
+	defer func() { _ = s.Close(context.Background()) }()
+
+	st, _, raw := doR68ServerReq(t, h, http.MethodPut, "/locations_r68", `{
+		"mappings": {
+			"properties": {
+				"location": {"type": "geo_point"},
+				"location_from_source": {
+					"type": "geo_point",
+					"script": {"source": "emit(params._source.location.lat, params._source.location.lon);"}
+				}
+			}
+		}
+	}`, nil)
+	if st != http.StatusOK {
+		t.Fatalf("create locations_r68 failed: %d %s", st, raw)
+	}
+	st, _, raw = doR68ServerReq(t, h, http.MethodPut, "/locations_r68/_doc/1?refresh=true", `{"location":{"lat":13.5,"lon":34.89}}`, nil)
+	if st != http.StatusCreated {
+		t.Fatalf("index locations_r68 failed: %d %s", st, raw)
+	}
+	b.sawSkipRawDoc.Store(false)
+	st, _, raw = doR68ServerReq(t, h, http.MethodPost, "/locations_r68/_search", `{"fields":["location","location_from_source"]}`, nil)
+	if st != http.StatusOK {
+		t.Fatalf("search locations_r68 failed: %d %s", st, raw)
+	}
+	if b.sawSkipRawDoc.Load() {
+		t.Fatalf("expected index-time script property to preserve _raw_doc projection")
+	}
+}
+
 func TestRound68_RootHandshakeCustomESVersionAndOpenSearchDist(t *testing.T) {
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})

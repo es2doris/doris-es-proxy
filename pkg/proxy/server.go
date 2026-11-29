@@ -12168,7 +12168,7 @@ func (s *Server) executeSearchRequest(
 		out.unindexedFields = unindexedFieldsForPlan
 
 		hitsCtx := ctx
-		if rawIdxSchema != nil && !rawIdxSchema.SyntheticSource && !rawIdxSchema.SourceDisabled() {
+		if rawIdxSchema != nil && !rawIdxSchema.SyntheticSource && !rawIdxSchema.SourceDisabled() && !schemaHasDerivedDocFieldsR68(rawIdxSchema) {
 			inc, exc := rawIdxSchema.SourceIncludesExcludes()
 			if len(inc) == 0 && len(exc) == 0 {
 				hitsCtx = WithSkipRawDocProjection(ctx, true)
@@ -35969,4 +35969,26 @@ func (s *Server) injectZeroFieldTermsAggRowsR65(
 		}
 	}
 	return allAggRows
+}
+
+func schemaHasDerivedDocFieldsR68(s *schema.IndexSchema) bool {
+	if s == nil || s.RawMapping == nil {
+		return false
+	}
+	return propsHaveDerivedDocFieldsR68(s.RawMapping.Properties)
+}
+
+func propsHaveDerivedDocFieldsR68(props map[string]esast.FieldProperty) bool {
+	for _, p := range props {
+		if p.Script != nil || p.CopyTo != nil || p.NullValue != nil || p.IgnoreAbove > 0 || (p.IgnoreMalformed != nil && *p.IgnoreMalformed) {
+			return true
+		}
+		if len(p.Properties) > 0 && propsHaveDerivedDocFieldsR68(p.Properties) {
+			return true
+		}
+		if len(p.Fields) > 0 && propsHaveDerivedDocFieldsR68(p.Fields) {
+			return true
+		}
+	}
+	return false
 }
