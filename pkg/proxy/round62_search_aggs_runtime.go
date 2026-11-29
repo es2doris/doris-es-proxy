@@ -2417,8 +2417,14 @@ func (s *Server) createPhysicalBackingIndexR62Search(
 	isES8 bool,
 ) (*schema.IndexSchema, error) {
 	s.mu.RLock()
-	tplMappings, tplDefPipe, hasTplDefPipe, tplFinPipe, hasFinP, _, tplCustomSettings, _ := s.matchingTemplateFullConfigLocked(streamName)
+	tplMappings, tplDefPipe, hasTplDefPipe, tplFinPipe, hasFinP, _, tplCustomSettings, winComp := s.matchingTemplateFullConfigLocked(streamName)
 	s.mu.RUnlock()
+	if winComp == nil && !isFailureStore {
+		if _, stackTpl, _, okStack := builtinStackDataStreamTemplateForTargetR68(streamName); okStack {
+			tplMappings = stackTpl.EffectiveMappings()
+			tplCustomSettings = stackTpl.EffectiveSettings()
+		}
+	}
 
 	var effMappings *esast.MappingSpec
 	if isFailureStore {
@@ -2592,8 +2598,21 @@ func (s *Server) createOrAutoCreateDataStreamR62Search(
 	aliasExists := len(s.aliases[streamName]) > 0
 	tplName, winTpl, hasDS := s.findWinningDataStreamTemplateLockedR62Search(streamName)
 	tplLC := s.extractMatchingTemplateLifecycleLocked(streamName)
-	_, _, _, _, _, _, tplCustomSettings, _ := s.matchingTemplateFullConfigLocked(streamName)
+	_, _, _, _, _, _, tplCustomSettings, winComp := s.matchingTemplateFullConfigLocked(streamName)
 	s.mu.RUnlock()
+	if !hasDS && winComp == nil {
+		if stName, stTpl, stLC, okStack := builtinStackDataStreamTemplateForTargetR68(streamName); okStack {
+			tplName = stName
+			winTpl = stTpl
+			hasDS = true
+			if tplLC == nil {
+				tplLC = stLC
+			}
+			if len(tplCustomSettings) == 0 {
+				tplCustomSettings = stTpl.EffectiveSettings()
+			}
+		}
+	}
 
 	if idxExists || aliasExists {
 		return nil, http.StatusBadRequest, "resource_already_exists_exception", "index or alias [" + streamName + "] already exists"
@@ -4651,6 +4670,11 @@ func (s *Server) prepareAutoCreateTargetR62Search(
 	_, isDS := s.dataStreams[target]
 	_, _, _, _, _, _, _, winComp := s.matchingTemplateFullConfigLocked(target)
 	s.mu.RUnlock()
+	if winComp == nil {
+		if _, stTpl, _, okStack := builtinStackDataStreamTemplateForTargetR68(target); okStack {
+			winComp = &stTpl
+		}
+	}
 
 	if isDS {
 		if !isCreateOp && s.isDataStream(target) {

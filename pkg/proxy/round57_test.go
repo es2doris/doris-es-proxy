@@ -594,8 +594,8 @@ func TestRound57F5_SnapshotRestoreMountRepoAnalyzeAndSLM(t *testing.T) {
 		t.Fatalf("expected 200 creating repo, got %d", cRepo)
 	}
 
-	// Repo _analyze (valid + missing 404 + invalid blob_count 400)
-	cAn, _, resAn, _ := doRound57Req(t, srv, http.MethodPost, "/_snapshot/r57_repo/_analyze?blob_count=3", "")
+	// Repo _analyze (valid with detailed=true + default detailed=false + missing 404 + invalid blob_count 400)
+	cAn, _, resAn, _ := doRound57Req(t, srv, http.MethodPost, "/_snapshot/r57_repo/_analyze?blob_count=3&detailed=true", "")
 	if cAn != http.StatusOK || fmt.Sprintf("%v", resAn["blob_count"]) != "3" || len(resAn["details"].([]any)) != 3 {
 		t.Fatalf("expected 200 with 3 blob details on _snapshot/_analyze, got %d %+v", cAn, resAn)
 	}
@@ -1214,7 +1214,7 @@ func TestRound57F8_SecurityAPIKeyQueryDSLPrivilegesCacheAndAuth(t *testing.T) {
 		t.Fatalf("delegate_pki failed: %d %+v", cPKI, resPKI)
 	}
 	cSSL, rawSSL, _, _ := doSecReq(http.MethodGet, "/_security/ssl/certificates", "")
-	if cSSL != http.StatusOK || !strings.Contains(rawSSL, "http.p12") {
+	if cSSL != http.StatusOK || !strings.Contains(rawSSL, "testnode.crt") {
 		t.Fatalf("expected 200 JSON array on GET /_security/ssl/certificates, got %d %s", cSSL, rawSSL)
 	}
 }
@@ -1235,8 +1235,8 @@ func TestRound57F9_FleetCapabilitiesIngestSimulateScriptsMLAndOps(t *testing.T) 
 	}
 	secID, _ := resFSecPost["id"].(string)
 	cFSecGet, rawFSecGet, resFSecGet, _ := doRound57Req(t, srv, http.MethodGet, "/_fleet/secrets/"+secID, "")
-	if cFSecGet != http.StatusOK || resFSecGet["id"] != secID || strings.Contains(rawFSecGet, "super-secret-token") {
-		t.Fatalf("expected GET /_fleet/secrets/%s to redact secret value, got %d %s", secID, cFSecGet, rawFSecGet)
+	if cFSecGet != http.StatusOK || resFSecGet["id"] != secID || resFSecGet["value"] != "super-secret-token" {
+		t.Fatalf("expected GET /_fleet/secrets/%s to return secret value for authorized admin, got %d %s", secID, cFSecGet, rawFSecGet)
 	}
 	cFSecDel, _, _, _ := doRound57Req(t, srv, http.MethodDelete, "/_fleet/secrets/"+secID, "")
 	cFSecGone, _, _, _ := doRound57Req(t, srv, http.MethodGet, "/_fleet/secrets/"+secID, "")

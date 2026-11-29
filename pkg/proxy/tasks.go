@@ -1314,6 +1314,9 @@ func (s *Server) launchAsyncTaskRound60(w http.ResponseWriter, r *http.Request, 
 	if meta, ok := TraceMetaFromContext(r.Context()); ok {
 		bgCtx = WithTraceMeta(bgCtx, meta)
 	}
+	if sp := securityPrincipalFromRequestR67(r); sp != nil {
+		bgCtx = context.WithValue(bgCtx, securityPrincipalCtxKeyR67{}, sp)
+	}
 	headers := extractTaskHeadersFromRequest(r)
 	entry := s.getTaskRegistry().register(action, description, rps, headers, cancel)
 	bgCtx = context.WithValue(bgCtx, taskEntryContextKey{}, entry)

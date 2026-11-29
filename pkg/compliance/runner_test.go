@@ -2912,7 +2912,7 @@ func TestRound56_ActionBuildersAndCleanup(t *testing.T) {
 		"security.update_profile_data",
 		"security.enable_profile",
 		"security.disable_profile",
-		"security.has_privileges_profile",
+		"security.get_profile",
 		"security.update_cross_cluster_api_key",
 		"transform.reset_transform",
 		"transform.schedule_now_transform",
@@ -4385,7 +4385,6 @@ func TestRound58_F0_ActionBuildersAndFixes(t *testing.T) {
 		"security.update_user_profile_data",
 		"security.enable_user_profile",
 		"security.disable_user_profile",
-		"security.has_privileges_user_profile",
 		"inference.chunking",
 	} {
 		if _, bErr := ctx.buildActionRequest(reqUIDAction, map[string]any{}); bErr == nil {

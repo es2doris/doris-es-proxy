@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
@@ -59,12 +60,13 @@ type bm25CacheEntryR67 struct {
 }
 
 type bm25CorpusCacheR67 struct {
-	mu         sync.RWMutex
-	ttl        time.Duration
-	overCapTTL time.Duration
-	entries    map[string]bm25CacheEntryR67
-	overCap    map[string]bm25OverRowCapEntryR67
-	sf         sfGroupR67
+	mu            sync.RWMutex
+	ttl           time.Duration
+	overCapTTL    time.Duration
+	entries       map[string]bm25CacheEntryR67
+	overCap       map[string]bm25OverRowCapEntryR67
+	sf            sfGroupR67
+	forcePrecount atomic.Bool
 }
 
 func newBM25CorpusCacheR67() *bm25CorpusCacheR67 {
@@ -183,7 +185,7 @@ func (c *bm25CorpusCacheR67) invalidateAll() {
 	c.mu.Unlock()
 }
 
-func (c *bm25CorpusCacheR67) invalidateTable(db, table string) {
+func (c *bm25CorpusCacheR67) invalidateTableWithOptions(db, table string, resetOverCap bool) {
 	if c == nil || table == "" {
 		return
 	}
@@ -198,12 +200,18 @@ func (c *bm25CorpusCacheR67) invalidateTable(db, table string) {
 			delete(c.entries, k)
 		}
 	}
-	for k := range c.overCap {
-		if (prefix != "" && strings.HasPrefix(k, prefix)) || strings.Contains(k, mid) {
-			delete(c.overCap, k)
+	if resetOverCap {
+		for k := range c.overCap {
+			if (prefix != "" && strings.HasPrefix(k, prefix)) || strings.Contains(k, mid) {
+				delete(c.overCap, k)
+			}
 		}
 	}
 	c.mu.Unlock()
+}
+
+func (c *bm25CorpusCacheR67) invalidateTable(db, table string) {
+	c.invalidateTableWithOptions(db, table, false)
 }
 
 func (s *Server) invalidateBM25ForTableR67(db, table string) {
@@ -228,6 +236,24 @@ func (s *Server) invalidateBM25ForIndexR67(indexName string) {
 		return
 	}
 	s.bm25Cache.invalidateTable(s.dorisDB, indexName)
+}
+
+func (s *Server) invalidateBM25ForIndexFullR68(indexName string) {
+	if s == nil || s.bm25Cache == nil || indexName == "" {
+		return
+	}
+	s.mu.RLock()
+	sc := s.indices[indexName]
+	s.mu.RUnlock()
+	if sc != nil && sc.DorisTable != "" {
+		db := sc.DorisDB
+		if db == "" {
+			db = s.dorisDB
+		}
+		s.bm25Cache.invalidateTableWithOptions(db, sc.DorisTable, true)
+		return
+	}
+	s.bm25Cache.invalidateTableWithOptions(s.dorisDB, indexName, true)
 }
 
 func (c *bm25CorpusCacheR67) getOverRowCap(tableFilterKey string, now time.Time) (int64, bool) {
@@ -618,6 +644,16 @@ func buildApproxBM25StatsR67(reqs []transpiler.BM25QueryRequirement, totalRows i
 	return out
 }
 
+// SetBM25PrecountRowCap enables or disables running a cheap SELECT COUNT(*) pre-check
+// before the full BM25 REGEXP_REPLACE/LOCATE scan when mode is BM25ModeAuto.
+// By default this pre-check is automatically active for *DorisSQLBackend.
+func (s *Server) SetBM25PrecountRowCap(enabled bool) {
+	if s == nil || s.bm25Cache == nil {
+		return
+	}
+	s.bm25Cache.forcePrecount.Store(enabled)
+}
+
 func (s *Server) populateCorpusBM25StatsWithCacheR67(
 	ctx context.Context,
 	idxSchema *schema.IndexSchema,
@@ -679,9 +715,44 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		}
 	}
 
-	fetchStats := func() (map[string]*transpiler.BM25FieldTermStats, error) {
+	fetchStats := func(fetchCtx context.Context) (map[string]*transpiler.BM25FieldTermStats, error) {
 		safeDB := escapeDorisDBIdent(dbName)
 		safeTable := sanitizeAndEscapeDorisIdent(idxSchema.DorisTable)
+		whereExpr := "`__DORIS_DELETE_SIGN__` = 0"
+		if aliasWhere != "" {
+			whereExpr = "(" + whereExpr + ") AND (" + aliasWhere + ")"
+		}
+		maxRows := s.BM25MaxRows()
+		_, isDorisSQL := rowsBackend.(*DorisSQLBackend)
+		runPrecount := mode == BM25ModeAuto && maxRows > 0 && (isDorisSQL || (s.bm25Cache != nil && s.bm25Cache.forcePrecount.Load()))
+		if runPrecount {
+			// #nosec G201 -- identifiers are sanitized via escapeDorisDBIdent and sanitizeAndEscapeDorisIdent
+			countSQL := fmt.Sprintf(
+				"SELECT COUNT(*) AS `__bm25_total_rows` FROM `%s`.`%s` WHERE %s",
+				safeDB,
+				safeTable,
+				whereExpr,
+			)
+			cntStart := time.Now()
+			cntRows, cntErr := rowsBackend.QueryRows(fetchCtx, countSQL)
+			s.RecordSQLMetrics(time.Since(cntStart), cntErr)
+			if cntErr != nil {
+				s.RecordBM25ScanMetric("error")
+				return nil, cntErr
+			}
+			if len(cntRows) == 0 {
+				s.RecordBM25ScanMetric("empty")
+				return nil, nil
+			}
+			totalRows, _ := sqlRowValToInt64R66(cntRows[0]["__bm25_total_rows"])
+			if totalRows > maxRows {
+				if s.bm25Cache != nil {
+					s.bm25Cache.markOverRowCap(tableFilterKey, totalRows, time.Now())
+				}
+				s.RecordBM25ScanMetric("over_row_cap")
+				return buildApproxBM25StatsR67(reqs, totalRows), nil
+			}
+		}
 
 		selectExprs := make([]string, 0, len(reqs)*4+1)
 		selectExprs = append(selectExprs, "COUNT(*) AS `__bm25_total_rows`")
@@ -716,10 +787,6 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			}
 		}
 
-		whereExpr := "`__DORIS_DELETE_SIGN__` = 0"
-		if aliasWhere != "" {
-			whereExpr = "(" + whereExpr + ") AND (" + aliasWhere + ")"
-		}
 		// #nosec G201 -- identifiers are sanitized via escapeDorisDBIdent and sanitizeAndEscapeDorisIdent; patterns are SQL-escaped
 		statsSQL := fmt.Sprintf(
 			"SELECT %s FROM `%s`.`%s` WHERE %s",
@@ -729,7 +796,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			whereExpr,
 		)
 		sqlStart := time.Now()
-		rows, err := rowsBackend.QueryRows(ctx, statsSQL)
+		rows, err := rowsBackend.QueryRows(fetchCtx, statsSQL)
 		s.RecordSQLMetrics(time.Since(sqlStart), err)
 		if err != nil {
 			s.RecordBM25ScanMetric("error")
@@ -741,7 +808,6 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		}
 		row := rows[0]
 		totalRows, _ := sqlRowValToInt64R66(row["__bm25_total_rows"])
-		maxRows := s.BM25MaxRows()
 		if mode == BM25ModeAuto && maxRows > 0 && totalRows > maxRows {
 			if s.bm25Cache != nil {
 				s.bm25Cache.markOverRowCap(tableFilterKey, totalRows, time.Now())
@@ -792,14 +858,20 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			if cStats, hit := s.bm25Cache.get(cacheKey, time.Now()); hit {
 				return cStats, nil
 			}
-			return fetchStats()
+			sfBase := context.Background()
+			if ctx != nil {
+				sfBase = context.WithoutCancel(ctx)
+			}
+			sfCtx, sfCancel := context.WithTimeout(sfBase, 15*time.Second)
+			defer sfCancel()
+			return fetchStats(sfCtx)
 		})
 		err = callErr
 		if err == nil {
 			resStats, _ = rawVal.(map[string]*transpiler.BM25FieldTermStats)
 		}
 	} else {
-		resStats, err = fetchStats()
+		resStats, err = fetchStats(ctx)
 	}
 	if err != nil || len(resStats) == 0 {
 		return

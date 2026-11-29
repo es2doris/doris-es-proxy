@@ -41,7 +41,11 @@ const (
 	DefaultQueryCacheMaxEntryBytes = 1 * 1024 * 1024
 )
 
-const maxConcurrentCoalescerFlushes = 16
+const (
+	maxConcurrentCoalescerFlushes = 16
+	maxCoalescerShardsR68         = 1024
+	defaultCoalescerShardIdleR68  = 5 * time.Minute
+)
 
 type coalesceSubmission struct {
 	data     []byte
@@ -62,9 +66,11 @@ type coalesceBatch struct {
 }
 
 type tableCoalesceShard struct {
-	mu       sync.Mutex
-	batch    *coalesceBatch
-	inflight map[*coalesceBatch]struct{}
+	flushMu        sync.Mutex
+	mu             sync.Mutex
+	batch          *coalesceBatch
+	inflight       map[*coalesceBatch]struct{}
+	lastActiveUnix atomic.Int64
 }
 
 // StreamLoadCoalescer implements per-table sharded group-commit micro-batching across concurrent
@@ -133,20 +139,73 @@ func (c *StreamLoadCoalescer) getOrCreateShard(table string) *tableCoalesceShard
 	sh := c.shards[table]
 	c.shardsMu.RUnlock()
 	if sh != nil {
+		sh.lastActiveUnix.Store(time.Now().UnixNano())
 		return sh
 	}
+	now := time.Now()
 	c.shardsMu.Lock()
 	defer c.shardsMu.Unlock()
 	if c.shards == nil {
 		c.shards = make(map[string]*tableCoalesceShard)
 	}
 	if sh = c.shards[table]; sh == nil {
+		if len(c.shards) >= maxCoalescerShardsR68 {
+			c.pruneIdleShardsLocked(now, time.Minute)
+			if len(c.shards) >= maxCoalescerShardsR68 {
+				c.pruneIdleShardsLocked(now, 0)
+			}
+		}
 		sh = &tableCoalesceShard{
 			inflight: make(map[*coalesceBatch]struct{}),
 		}
+		sh.lastActiveUnix.Store(now.UnixNano())
 		c.shards[table] = sh
+	} else {
+		sh.lastActiveUnix.Store(now.UnixNano())
 	}
 	return sh
+}
+
+func (c *StreamLoadCoalescer) pruneIdleShardsLocked(now time.Time, maxIdle time.Duration) int {
+	if len(c.shards) == 0 {
+		return 0
+	}
+	pruned := 0
+	nowUnix := now.UnixNano()
+	for tbl, sh := range c.shards {
+		if sh == nil {
+			delete(c.shards, tbl)
+			pruned++
+			continue
+		}
+		if maxIdle > 0 {
+			last := sh.lastActiveUnix.Load()
+			if last > 0 && time.Duration(nowUnix-last) < maxIdle {
+				continue
+			}
+		}
+		if !sh.mu.TryLock() {
+			continue
+		}
+		idle := sh.batch == nil && len(sh.inflight) == 0
+		sh.mu.Unlock()
+		if idle {
+			delete(c.shards, tbl)
+			pruned++
+		}
+	}
+	return pruned
+}
+
+// PruneIdleShards removes table coalesce shards with no pending or in-flight batches that have
+// been idle for at least maxIdle (or any idle shard when maxIdle <= 0).
+func (c *StreamLoadCoalescer) PruneIdleShards(maxIdle time.Duration) int {
+	if c == nil {
+		return 0
+	}
+	c.shardsMu.Lock()
+	defer c.shardsMu.Unlock()
+	return c.pruneIdleShardsLocked(time.Now(), maxIdle)
 }
 
 type coalesceShardSnapshot struct {
@@ -380,6 +439,7 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 	var waitBatches []*coalesceBatch
 
 	if sh := c.getShard(table); sh != nil {
+		sh.lastActiveUnix.Store(time.Now().UnixNano())
 		sh.mu.Lock()
 		for ib := range sh.inflight {
 			waitBatches = append(waitBatches, ib)
@@ -395,6 +455,29 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 		}
 		sh.mu.Unlock()
 
+		// Wait for prior in-flight flushes on this table first so batches never commit out-of-order.
+		for i, ib := range waitBatches {
+			select {
+			case <-ib.done:
+				if ib.err != nil && firstErr == nil {
+					firstErr = ib.err
+				}
+			case <-ctx.Done():
+				if b != nil {
+					go func(parentCtx context.Context, pendingBatch *coalesceBatch) {
+						bgCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), 30*time.Second)
+						c.executeBatch(bgCtx, sh, table, pendingBatch, true)
+						cancel()
+						sh.mu.Lock()
+						delete(sh.inflight, pendingBatch)
+						sh.mu.Unlock()
+					}(ctx, b)
+				}
+				return ctx.Err()
+			}
+			waitBatches[i] = nil
+		}
+
 		if b != nil {
 			flushCtx, cancel := deriveCoalescerFlushContext(ctx)
 			c.executeBatch(flushCtx, sh, table, b, true)
@@ -402,7 +485,7 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 			sh.mu.Lock()
 			delete(sh.inflight, b)
 			sh.mu.Unlock()
-			if b.err != nil {
+			if b.err != nil && firstErr == nil {
 				firstErr = b.err
 			}
 		}
@@ -439,6 +522,9 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 	}
 
 	for _, ib := range waitBatches {
+		if ib == nil {
+			continue
+		}
 		select {
 		case <-ib.done:
 			if ib.err != nil && firstErr == nil {
@@ -578,6 +664,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 			recordErr(ctx.Err())
 		}
 	}
+	c.shardsMu.Lock()
+	c.pruneIdleShardsLocked(time.Now(), defaultCoalescerShardIdleR68)
+	c.shardsMu.Unlock()
 	return firstErr
 }
 
@@ -619,6 +708,11 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 }
 
 func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesceShard, table string, b *coalesceBatch, syncRefresh bool) {
+	if sh != nil {
+		sh.flushMu.Lock()
+		defer sh.flushMu.Unlock()
+		sh.lastActiveUnix.Store(time.Now().UnixNano())
+	}
 	if b.done != nil {
 		defer close(b.done)
 	}

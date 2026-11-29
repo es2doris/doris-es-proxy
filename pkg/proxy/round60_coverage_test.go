@@ -358,7 +358,8 @@ func TestRound60CoverageFeaturesClusterNodesRefreshBulkMGet(t *testing.T) {
 		want    int
 	}{
 		{map[string]string{"Accept": "application/vnd.elasticsearch+json; compatible-with=6"}, http.StatusNotAcceptable},
-		{map[string]string{"Content-Type": "application/vnd.elasticsearch+json; compatible-with=9"}, http.StatusNotAcceptable},
+		{map[string]string{"Content-Type": "application/vnd.elasticsearch+json; compatible-with=9"}, http.StatusOK},
+		{map[string]string{"Content-Type": "application/vnd.elasticsearch+json; compatible-with=10"}, http.StatusNotAcceptable},
 		{map[string]string{
 			"Accept":       "application/vnd.elasticsearch+json; compatible-with=8",
 			"Content-Type": "application/vnd.elasticsearch+json; compatible-with=7",

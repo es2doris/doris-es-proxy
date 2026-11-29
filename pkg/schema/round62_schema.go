@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +33,7 @@ import (
 	"unicode"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // escapeDorisBacktickIdent escapes literal backticks inside a Doris identifier for “ `...` “ quoting.
@@ -2177,7 +2177,7 @@ func parseDynamicTemplatePatternList(raw any, tmplName, keyName string, isRegex 
 	}
 	checkOne := func(s string) error {
 		if isRegex {
-			if _, err := regexp.Compile(s); err != nil {
+			if _, err := saferegex.Compile(s); err != nil {
 				return fmt.Errorf("mapper_parsing_exception: dynamic template [%s] has invalid regex in [%s]: %w", tmplName, keyName, err)
 			}
 		}

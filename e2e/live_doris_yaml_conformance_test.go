@@ -42,9 +42,11 @@ import (
 
 const liveDorisRemoteReindexWhitelistForTest = "127.0.0.1:*,[::1]:*,localhost:*,conformance.local:*"
 
-// liveDorisTier1UpstreamYAMLSpecs defines the curated 964-file Tier-1 upstream Elasticsearch v8.15.5
+// liveDorisTier1UpstreamYAMLSpecs defines the curated 1064-file Tier-1 upstream Elasticsearch v8.15.5
 // YAML REST conformance corpus executed end-to-end against a live Apache Doris 4.1.3 FE+BE cluster.
-// Excluded from the 971-file upstream v8.15.5 corpus (7 files):
+// Excluded from the upstream v8.15.5 corpus (including awaits_fix-skipped whole specs such as
+// data_stream/160_unsupported_setting.yml and esql/110_insensitive_equals.yml, setup-skipped specs,
+// and all-section-skipped specs):
 //   - 5 setup/file-skipped specs: cluster.desired_nodes/11_old_format.yml, data_stream/lifecycle/{20_basic,30_not_found}.yml, indices.get_index_template/10_basic.yml, license/100_license.yml
 //   - 2 all-section-skipped specs: delete_by_query/40_versioning.yml, parent-join/50_order_by.yml
 var liveDorisTier1UpstreamYAMLSpecs = []string{
@@ -184,12 +186,26 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"analytics/t_test.yml",
 	"analytics/top_metrics.yml",
 	"analytics/usage.yml",
+	// api_key (9)
+	"api_key/10_basic.yml",
+	"api_key/11_invalidation.yml",
+	"api_key/12_grant.yml",
+	"api_key/20_query.yml",
+	"api_key/21_query_with_aggs.yml",
+	"api_key/30_update.yml",
+	"api_key/40_view_role_descriptors.yml",
+	"api_key/50_cross_cluster.yml",
+	"api_key/60_admin_user.yml",
 	// async-search (2)
 	"async-search/10_deprecation.yml",
 	"async-search/20_keep_alive.yml",
 	// async_search (2)
 	"async_search/10_basic.yml",
 	"async_search/20-with-poin-in-time.yml",
+	// authenticate (3)
+	"authenticate/10_basic.yml",
+	"authenticate/10_field_level_security.yml",
+	"authenticate/11_admin_user.yml",
 	// autoscaling (4)
 	"autoscaling/delete_autoscaling_policy.yml",
 	"autoscaling/get_autoscaling_capacity.yml",
@@ -247,6 +263,10 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"cat.templates/20_matching.yml",
 	// cat.thread_pool (1)
 	"cat.thread_pool/10_basic.yml",
+	// change_password (3)
+	"change_password/10_basic.yml",
+	"change_password/11_token.yml",
+	"change_password/12_custom_hash.yml",
 	// cluster.allocation_explain (1)
 	"cluster.allocation_explain/10_basic.yml",
 	// cluster.component_template (1)
@@ -314,7 +334,6 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"data_stream/130_migrate_to_data_stream.yml",
 	"data_stream/140_data_stream_aliases.yml",
 	"data_stream/150_tsdb.yml",
-	"data_stream/160_unsupported_setting.yml",
 	"data_stream/170_modify_data_stream.yml",
 	"data_stream/180_simulate_existing_data_stream.yml",
 	"data_stream/190_failure_store_redirection.yml",
@@ -366,6 +385,59 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"enrich/30_tsdb_index.yml",
 	"enrich/40_synthetic_source.yml",
 	"enrich/50_data_stream.yml",
+	// entsearch (52)
+	"entsearch/10_basic.yml",
+	"entsearch/20_usage.yml",
+	"entsearch/analytics/10_behavioral_analytics_list.yml",
+	"entsearch/analytics/20_behavioral_analytics_put.yml",
+	"entsearch/analytics/30_behavioral_analytics_delete.yml",
+	"entsearch/analytics/40_behavioral_analytics_event_post.yml",
+	"entsearch/connector/100_connector_update_error.yml",
+	"entsearch/connector/10_connector_put.yml",
+	"entsearch/connector/110_connector_update_name.yml",
+	"entsearch/connector/120_connector_update_service_type.yml",
+	"entsearch/connector/130_connector_update_index_name.yml",
+	"entsearch/connector/140_connector_update_native.yml",
+	"entsearch/connector/150_connector_update_status.yml",
+	"entsearch/connector/15_connector_post.yml",
+	"entsearch/connector/160_connector_update_api_key_id.yml",
+	"entsearch/connector/170_connector_update_features.yml",
+	"entsearch/connector/20_connector_list.yml",
+	"entsearch/connector/30_connector_delete.yml",
+	"entsearch/connector/40_connector_update_pipeline.yml",
+	"entsearch/connector/50_connector_update_scheduling.yml",
+	"entsearch/connector/60_connector_update_filtering.yml",
+	"entsearch/connector/70_connector_check_in.yml",
+	"entsearch/connector/80_connector_update_last_sync_stats.yml",
+	"entsearch/connector/90_connector_update_configuration.yml",
+	"entsearch/connector/secret/10_connector_secret_post.yml",
+	"entsearch/connector/secret/20_connector_secret_put.yml",
+	"entsearch/connector/secret/30_connector_secret_get.yml",
+	"entsearch/connector/secret/40_connector_secret_delete.yml",
+	"entsearch/connector/sync_job/10_connector_sync_job_post.yml",
+	"entsearch/connector/sync_job/20_connector_sync_job_delete.yml",
+	"entsearch/connector/sync_job/30_connector_sync_job_check_in.yml",
+	"entsearch/connector/sync_job/40_connector_sync_job_cancel.yml",
+	"entsearch/connector/sync_job/50_connector_sync_job_get.yml",
+	"entsearch/connector/sync_job/60_connector_sync_job_error.yml",
+	"entsearch/connector/sync_job/70_connector_sync_job_update_stats.yml",
+	"entsearch/connector/sync_job/80_connector_sync_job_list.yml",
+	"entsearch/connector/sync_job/90_connector_sync_job_claim.yml",
+	"entsearch/rules/10_query_ruleset_put.yml",
+	"entsearch/rules/20_query_ruleset_list.yml",
+	"entsearch/rules/30_query_ruleset_delete.yml",
+	"entsearch/rules/40_rule_query_search.yml",
+	"entsearch/rules/50_query_rule_put.yml",
+	"entsearch/rules/5_query_rulesets_before_setup.yml",
+	"entsearch/rules/60_query_rule_delete.yml",
+	"entsearch/search/15_search_application_before_setup.yml",
+	"entsearch/search/20_search_application_put.yml",
+	"entsearch/search/30_search_application_get.yml",
+	"entsearch/search/40_search_application_delete.yml",
+	"entsearch/search/50_search_application_list.yml",
+	"entsearch/search/52_search_application_render_query.yml",
+	"entsearch/search/55_search_application_search.yml",
+	"entsearch/search/56_search_application_search_with_apikey.yml",
 	// eql (5)
 	"eql/10_basic.yml",
 	"eql/20_runtime_mappings.yml",
@@ -376,7 +448,6 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"esql/100_bug_fix.yml",
 	"esql/10_basic.yml",
 	"esql/110_all_null.yml",
-	"esql/110_insensitive_equals.yml",
 	"esql/120_profile.yml",
 	"esql/130_spatial.yml",
 	"esql/140_metadata.yml",
@@ -420,6 +491,14 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"field_caps/40_time_series.yml",
 	"field_caps/50_fieldtype_filter.yml",
 	"field_caps/60_non_empty_fields.yml",
+	// fleet (5)
+	"fleet/10_global_checkpoints.yml",
+	"fleet/20_wait_for_checkpoints.yml",
+	"fleet/30_secrets_post.yml",
+	"fleet/40_secrets_get.yml",
+	"fleet/50_secrets_delete.yml",
+	// freeze.gone (1)
+	"freeze.gone/10_basic_compat.yml",
 	// get (12)
 	"get/100_synthetic_source.yml",
 	"get/10_basic.yml",
@@ -827,6 +906,12 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"percolator/30_matched_complex_queries.yml",
 	// ping (1)
 	"ping/10_ping.yml",
+	// privileges (5)
+	"privileges/10_basic.yml",
+	"privileges/11_builtin.yml",
+	"privileges/20_has_application_privs.yml",
+	"privileges/30_superuser.yml",
+	"privileges/40_get_user_privs.yml",
 	// profiling (1)
 	"profiling/10_basic.yml",
 	// range (2)
@@ -865,6 +950,18 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// repository_url (2)
 	"repository_url/10_basic.yml",
 	"repository_url/20_repository.yml",
+	// role_mapping (3)
+	"role_mapping/10_basic.yml",
+	"role_mapping/20_get_missing.yml",
+	"role_mapping/30_delete.yml",
+	// roles (7)
+	"roles/10_basic.yml",
+	"roles/11_idx_arrays.yml",
+	"roles/20_get_missing.yml",
+	"roles/30_prohibited_role_query.yml",
+	"roles/40_global_privileges.yml",
+	"roles/50_remote_only.yml",
+	"roles/60_bulk_roles.yml",
 	// rollup (8)
 	"rollup/delete_job.yml",
 	"rollup/get_jobs.yml",
@@ -1060,6 +1157,8 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// searchable_snapshots (2)
 	"searchable_snapshots/10_usage.yml",
 	"searchable_snapshots/20_synthetic_source.yml",
+	// service_accounts (1)
+	"service_accounts/10_basic.yml",
 	// simulate.ingest (1)
 	"simulate.ingest/10_basic.yml",
 	// slm (2)
@@ -1104,6 +1203,10 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// sql (2)
 	"sql/sql.yml",
 	"sql/translate.yml",
+	// ssl (1)
+	"ssl/10_basic.yml",
+	// stack (1)
+	"stack/10_basic.yml",
 	// suggest (5)
 	"suggest/10_basic.yml",
 	"suggest/20_completion.yml",
@@ -1140,6 +1243,9 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"text_structure/find_message_structure.yml",
 	"text_structure/find_structure.yml",
 	"text_structure/test_grok_pattern.yml",
+	// token (2)
+	"token/10_basic.yml",
+	"token/11_invalidation.yml",
 	// token_count (1)
 	"token_count/10_basic.yml",
 	// transform (11)
@@ -1202,6 +1308,17 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"update_by_query/70_slices.yml",
 	"update_by_query/80_scripting.yml",
 	"update_by_query/90_tsdb.yml",
+	// user_profile (2)
+	"user_profile/10_basic.yml",
+	"user_profile/40_has_privileges.yml",
+	// users (7)
+	"users/10_basic.yml",
+	"users/15_overwrite_user.yml",
+	"users/16_update_user.yml",
+	"users/20_get_missing.yml",
+	"users/30_enable_disable.yml",
+	"users/31_create_disabled.yml",
+	"users/40_query.yml",
 	// vector-tile (2)
 	"vector-tile/10_basic.yml",
 	"vector-tile/20_aggregations.yml",
@@ -1702,8 +1819,8 @@ func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
 		t.Fatalf("resolved unique Tier-1 spec paths = %d, want %d", len(paths), len(tier1Filter))
 	}
 
-	// Verify 3-way weighted sharding produces a complete disjoint union and balanced section weights.
-	const totalShards = 3
+	// Verify 4-way weighted sharding produces a complete disjoint union and balanced section weights.
+	const totalShards = 4
 	seenAcrossShards := make(map[string]int, len(tier1Filter))
 	shardWeights := make([]int, totalShards)
 	shardFileCounts := make([]int, totalShards)
@@ -1717,11 +1834,11 @@ func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
 		t.Logf("[Tier-1 Shard %d/%d] files=%d section_weight=%d", shardIdx, totalShards, len(shardSpecs), shardWeights[shardIdx-1])
 	}
 	if len(seenAcrossShards) != len(tier1Filter) {
-		t.Fatalf("3-shard union covered %d specs, want %d", len(seenAcrossShards), len(tier1Filter))
+		t.Fatalf("4-shard union covered %d specs, want %d", len(seenAcrossShards), len(tier1Filter))
 	}
 	for spec := range tier1Filter {
 		if seenAcrossShards[spec] != 1 {
-			t.Fatalf("spec %q appeared %d times across 3 shards, want 1", spec, seenAcrossShards[spec])
+			t.Fatalf("spec %q appeared %d times across 4 shards, want 1", spec, seenAcrossShards[spec])
 		}
 	}
 	minWeight, maxWeight := shardWeights[0], shardWeights[0]
@@ -1740,10 +1857,10 @@ func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
 	t.Logf("[Tier-1 Shard Balance] file_counts=%v section_weights=%v min=%d max=%d ratio=%.4f",
 		shardFileCounts, shardWeights, minWeight, maxWeight, weightRatio)
 	if weightRatio > 1.15 {
-		t.Fatalf("3-shard section weight imbalance ratio = %.4f, want <= 1.15 (weights=%v)", weightRatio, shardWeights)
+		t.Fatalf("4-shard section weight imbalance ratio = %.4f, want <= 1.15 (weights=%v)", weightRatio, shardWeights)
 	}
 
-	// Verify ScoreMatchingFiles agrees 1:1 on all Tier-1 displayPath entries, passes >= 4400 sections, and records 0 failures.
+	// Verify ScoreMatchingFiles agrees 1:1 on all Tier-1 displayPath entries, passes >= 5000 sections, and records 0 failures.
 	memCard, scoreErr := compliance.ScoreMatchingFiles(
 		compliance.SuiteOptions{
 			CorpusName:                 "mem-tier1-validation",
@@ -1784,7 +1901,7 @@ func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
 		}
 		t.Fatalf("ScoreMatchingFiles SectionsFailed = %d, want 0", memCard.SectionsFailed)
 	}
-	if memCard.SectionsPassed < 4650 {
+	if memCard.SectionsPassed < 5000 {
 		t.Fatalf("Tier-1 %d-file suite SectionsPassed = %d, want >= 4650", len(tier1Filter), memCard.SectionsPassed)
 	}
 	t.Logf("[Tier-1 %d-File Precheck] files=%d sections=%d passed=%d failed=%d skipped=%d pass_rate=%.2f%%",
@@ -1960,7 +2077,7 @@ func TestLiveDorisUpstreamYAMLConformance_E2E(t *testing.T) {
 		}
 	}
 
-	minPassed := 4650
+	minPassed := 5000
 	if shardEnabled {
 		minPassed = (activeSectionWeight * 85) / 100
 		if minPassed < 1 {
@@ -1973,6 +2090,10 @@ func TestLiveDorisUpstreamYAMLConformance_E2E(t *testing.T) {
 			t.Fatalf("invalid DORIS_LIVE_YAML_MIN_PASSED=%q: %v", rawMin, convErr)
 		}
 		minPassed = parsedMin
+	}
+	if card.SectionsFailed != 0 {
+		t.Fatalf("live Doris upstream YAML conformance recorded %d failed sections (want 0); passed=%d skipped=%d pass_rate=%.2f%%",
+			card.SectionsFailed, card.SectionsPassed, card.SectionsSkipped, card.PassRatePct)
 	}
 	if card.SectionsPassed < minPassed {
 		t.Fatalf(

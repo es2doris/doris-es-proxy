@@ -2165,6 +2165,7 @@ func (s *Server) applyPutMappingTargetR67(
 	if oldSchema != nil {
 		newSchema.CopyIndexMappingSettingsFrom(oldSchema)
 	}
+	s.applyDorisDDLOptionsToSchema(newSchema)
 	if len(customCopy) > 0 {
 		if oldSchema == nil {
 			_ = parseAndApplyIndexMappingSettingsRound59(customCopy, newSchema)
@@ -2438,6 +2439,8 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 	}
 	s.mu.Unlock()
 	for _, indexName := range targets {
+		s.DeleteIndexDDLLock(indexName)
+		s.invalidateBM25ForIndexFullR68(indexName)
 		s.clearTSDBIndexTombstonesR63(indexName)
 		s.deleteCatalogEntity(r.Context(), "index", indexName)
 		s.deleteCatalogEntity(r.Context(), "index_seq_state", indexName)
@@ -3807,7 +3810,12 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		req.Aggregations = nil
 		req.Suggest = nil
 
-		resp, status, errType, errReason := s.executeSearchRequest(r.Context(), sess.Index, &req)
+		scrollMeta := &searchExecMetaR61Search{
+			httpReq: r,
+			isES8:   s.isES8Mode(r),
+		}
+		scrollCtx := withSearchExecMetaR61Search(r.Context(), scrollMeta)
+		resp, status, errType, errReason := s.executeSearchRequest(scrollCtx, sess.Index, &req)
 		if errType != "" {
 			writeESError(w, status, errType, errReason)
 			return
@@ -3898,6 +3906,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	}
 
 	finalResp["_scroll_id"] = nextScrollID
+	s.applyDynamicFLSOnResponseWithSortR68(r, s.resolveTargetIndices(sess.Index), finalResp, extractSearchSortFieldNamesR68(&sess.Req))
 	s.applyDocTypeToSearchResponseRound60(finalResp, r)
 	if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
 		applyRestTotalHitsAsInt(finalResp, &sess.Req)
@@ -4145,6 +4154,7 @@ func (s *Server) ensureWritableIndexSchemaWithDocsErrR61CRUD(
 	if existingEmptySchema != nil {
 		compiled.CopyIndexMappingSettingsFrom(existingEmptySchema)
 	}
+	s.applyDorisDDLOptionsToSchema(compiled)
 	if compiled.LegacyTypeName == "" {
 		if explicitLegacyType != "" {
 			compiled.LegacyTypeName = explicitLegacyType
@@ -4205,6 +4215,7 @@ func (s *Server) ensureWritableIndexSchemaWithDocsErrR61CRUD(
 			effectiveMappings = schema.MergeMappingSpecs(effectiveMappings, delta)
 			compiled = schema.CompileIndexSchema(s.dorisDB, indexName, effectiveMappings)
 			compiled.CopyIndexMappingSettingsFrom(prev)
+			s.applyDorisDDLOptionsToSchema(compiled)
 			if len(mergedDynSettings) > 0 {
 				_ = compiled.SetAnalysisSettings(normalizeJSONNumbersForAnalysisR65(mergedDynSettings))
 			}

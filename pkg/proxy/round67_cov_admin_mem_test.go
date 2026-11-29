@@ -464,8 +464,14 @@ func TestRound67Cov_AdminMem_CatalogSyncerAndBoundedMaps(t *testing.T) {
 	}
 
 	// Exercise background Start / restart / Stop error logging
-	srv2.SetCatalogSyncInterval(10 * time.Millisecond)
-	time.Sleep(35 * time.Millisecond)
+	beforeSince := mb.sinceCalls.Load()
+	srv2.SetCatalogSyncInterval(5 * time.Millisecond)
+	sinceTicker := time.NewTicker(time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for mb.sinceCalls.Load() == beforeSince && time.Now().Before(deadline) {
+		<-sinceTicker.C
+	}
+	sinceTicker.Stop()
 	srv2.SetCatalogSyncInterval(15 * time.Millisecond) // restarts previous ticker
 	srv2.SetCatalogSyncInterval(0)                     // stops ticker
 }

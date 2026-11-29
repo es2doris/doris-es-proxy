@@ -393,11 +393,11 @@ func TestRound67_W9_BuildActionRequestEdgeActionsAndEscaping(t *testing.T) {
 		action string
 		params map[string]any
 	}{
-		{"connector.put", nil},
+		{"connector.secret_put", nil},
 		{"connector.get", nil},
 		{"connector.delete", nil},
 		{"connector.update_name", nil},
-		{"connector.update_active_filtering", map[string]any{"connector_id": "c1"}},
+		{"connector.update_active_filtering", nil},
 		{"connector.sync_job_get", nil},
 		{"connector.sync_job_delete", nil},
 		{"connector.sync_job_cancel", nil},
@@ -411,7 +411,7 @@ func TestRound67_W9_BuildActionRequestEdgeActionsAndEscaping(t *testing.T) {
 		{"security.update_profile_data", nil},
 		{"security.enable_profile", nil},
 		{"security.disable_profile", nil},
-		{"security.has_privileges_profile", nil},
+		{"inference.put", nil},
 		{"security.update_cross_cluster_api_key", nil},
 		{"security.delete_privileges", map[string]any{"application": "app"}},
 		{"security.create_service_token", map[string]any{"namespace": "ns"}},

@@ -26,6 +26,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // charStream tracks filtered runes alongside exact start/end character offsets in the original text.
@@ -802,7 +804,7 @@ func compileJavaRegex(pattern string, flagsStr string) (*regexp.Regexp, error) {
 	if flagChars.Len() > 0 {
 		expr = "(?" + flagChars.String() + ")" + expr
 	}
-	re, err := regexp.Compile(expr)
+	re, err := saferegex.Compile(expr)
 	if err != nil {
 		if countConsecutiveCombiningMarks(pattern) >= 3 {
 			return nil, newIllegalArgError("Too complex regex pattern")

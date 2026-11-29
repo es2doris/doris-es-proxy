@@ -2018,16 +2018,13 @@ func TestRound53_ProxyAndIngestFeatures(t *testing.T) {
 	if c, m, _ := doAuthReq(http.MethodPost, "/_security/user/_has_privileges", `{"cluster":["monitor"],"index":[{"names":["r53_idx"],"privileges":["read"]}]}`, "alice", "newsecret"); c != http.StatusOK || m["has_all_requested"] != true {
 		t.Fatalf("expected 200 on _has_privileges, got %d (%v)", c, m)
 	}
-	if c, _, _ := doAuthReq(http.MethodPut, "/_security/user/alice/_disable", ``, "alice", "newsecret"); c != http.StatusOK {
-		t.Fatalf("expected 200 on PUT /_security/user/alice/_disable, got %d", c)
+	if c, _, _ := doAuthReq(http.MethodPut, "/_security/user/alice/_disable", ``, "alice", "newsecret"); c != http.StatusBadRequest {
+		t.Fatalf("expected 400 when alice attempts self-disable, got %d", c)
 	}
-	// Disabled user cannot re-enable itself via Basic auth; re-enable cleanly via another admin user created while using static auth isn't needed if checked before delete, or put secadmin temporarily.
-	if c, _, _ := doAuthReq(http.MethodGet, "/_security/user/alice", ``, "alice", "newsecret"); c != http.StatusUnauthorized {
-		t.Fatalf("expected 401 when disabled alice attempts GET /_security/user/alice, got %d", c)
+	// Cleanly remove alice via admin credentials after confirming self-disable is rejected.
+	if c, _, _ := doAuthReq(http.MethodDelete, "/_security/user/alice", ``, "alice", "newsecret"); c != http.StatusOK {
+		t.Fatalf("expected 200 on DELETE /_security/user/alice, got %d", c)
 	}
-	// Remove dynamic users cleanly so remaining open-cluster checks below run unauthenticated.
-	// Reset via Delete on direct handler after enabling or deleting alice with a static admin credential:
-	_, _, _ = doAuthReq(http.MethodDelete, "/_security/user/alice", ``, "alice", "newsecret")
 	// Since disabled alice receives 401 over HTTP middleware, use a temporary secadmin or test _disable/_enable on secSrv.
 	_, secAdminH := newTestServerWithMock(t)
 	doR49Sec := func(method, path, body, user, pass string) (int, map[string]any, string) {
@@ -2113,10 +2110,12 @@ func TestRound53_ProxyAndIngestFeatures(t *testing.T) {
 	if c, _, _ := doAKReq(http.MethodDelete, "/_security/api_key", `{"name":"my-key"}`); c != http.StatusOK {
 		t.Fatalf("expected 200 on DELETE /_security/api_key, got %d", c)
 	}
-	if c, _, _ := doAKReq(http.MethodPost, "/_security/oauth2/token", `{"grant_type":"client_credentials"}`); c != http.StatusOK {
-		t.Fatalf("expected 200 on POST /_security/oauth2/token, got %d", c)
+	cTok, tokM, _ := doAKReq(http.MethodPost, "/_security/oauth2/token", `{"grant_type":"client_credentials"}`)
+	if cTok != http.StatusOK {
+		t.Fatalf("expected 200 on POST /_security/oauth2/token, got %d", cTok)
 	}
-	if c, _, _ := doAKReq(http.MethodDelete, "/_security/oauth2/token", `{"token":"doris-oauth2-access-token"}`); c != http.StatusOK {
+	accTok, _ := tokM["access_token"].(string)
+	if c, _, _ := doAKReq(http.MethodDelete, "/_security/oauth2/token", fmt.Sprintf(`{"token":%q}`, accTok)); c != http.StatusOK {
 		t.Fatalf("expected 200 on DELETE /_security/oauth2/token, got %d", c)
 	}
 	if c, _, _ := doAKReq(http.MethodGet, "/_security/service", ``); c != http.StatusOK {
@@ -2408,7 +2407,7 @@ func TestRound54AllNewEndpointsAndProcessors(t *testing.T) {
 		{"/_connector/conn_1/_error", `{"error":null}`},
 		{"/_connector/conn_1/_filtering", `{"filtering":[]}`},
 		{"/_connector/conn_1/_configuration", `{"configuration":{}}`},
-		{"/_connector/conn_1/_pipeline", `{"pipeline":{"name":"p1"}}`},
+		{"/_connector/conn_1/_pipeline", `{"pipeline":{"name":"p1","extract_binary_content":true,"reduce_whitespace":true,"run_ml_inference":false}}`},
 		{"/_connector/conn_1/_last_sync", `{"last_sync_status":"completed"}`},
 	} {
 		if c, _, raw := doRound48Req(t, handler, http.MethodPut, sub.path, sub.body); c != http.StatusOK {
@@ -2474,7 +2473,7 @@ func TestRound54AllNewEndpointsAndProcessors(t *testing.T) {
 	if c, _, _ := doRound48Req(t, handler, http.MethodGet, "/_application/analytics/coll_1", ``); c != http.StatusOK {
 		t.Fatalf("expected 200 on GET analytics/coll_1, got %d", c)
 	}
-	if c, _, _ := doRound48Req(t, handler, http.MethodPost, "/_application/analytics/coll_1/event/page_view", `{"session_id":"s1"}`); c != http.StatusOK {
+	if c, _, _ := doRound48Req(t, handler, http.MethodPost, "/_application/analytics/coll_1/event/page_view", `{"session":{"id":"s1"},"user":{"id":"u1"},"page":{"url":"https://example.com"}}`); c != http.StatusOK {
 		t.Fatalf("expected 200 on POST analytics event, got %d", c)
 	}
 	if c, _, _ := doRound48Req(t, handler, http.MethodDelete, "/_application/analytics/coll_1", ``); c != http.StatusOK {

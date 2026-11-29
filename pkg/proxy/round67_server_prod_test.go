@@ -31,6 +31,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -272,8 +273,14 @@ func TestRound67_ServerExtensionsAndDDLOptions(t *testing.T) {
 	}
 
 	// Background sync ticker stops cleanly on Close().
-	srv.SetCatalogSyncInterval(10 * time.Millisecond)
-	time.Sleep(35 * time.Millisecond)
+	beforeSync := mb.loadSinceCalls.Load()
+	srv.SetCatalogSyncInterval(5 * time.Millisecond)
+	syncTicker := time.NewTicker(time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for mb.loadSinceCalls.Load() == beforeSync && time.Now().Before(deadline) {
+		<-syncTicker.C
+	}
+	syncTicker.Stop()
 	if err := srv.Close(context.Background()); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
@@ -330,9 +337,14 @@ func TestRound67_BM25ModesCacheSingleflightAndRowCap(t *testing.T) {
 		},
 	}
 
+	bm25Entered := make(chan struct{}, 1)
 	mb.sqlMu.Lock()
 	mb.sqlRowsHook = func(sqlStr string) ([]map[string]any, error) {
-		time.Sleep(25 * time.Millisecond)
+		select {
+		case bm25Entered <- struct{}{}:
+		default:
+		}
+		runtime.Gosched()
 		return []map[string]any{{
 			"__bm25_total_rows": int64(10),
 			"__bm25_n_0":        int64(10),
@@ -355,6 +367,11 @@ func TestRound67_BM25ModesCacheSingleflightAndRowCap(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	select {
+	case <-bm25Entered:
+	default:
+		t.Fatalf("expected sqlRowsHook to be invoked at least once")
+	}
 
 	mb.sqlMu.Lock()
 	qCount := len(mb.sqlQueries)
@@ -478,7 +495,7 @@ func TestRound67_CatalogSyncerIncrementalLockAndBounds(t *testing.T) {
 			if atomic.AddInt32(&active, 1) != 1 {
 				t.Errorf("concurrent entry inside LockIndexDDL")
 			}
-			time.Sleep(2 * time.Millisecond)
+			runtime.Gosched()
 			atomic.AddInt32(&active, -1)
 			unlock()
 		}()
@@ -545,9 +562,8 @@ func TestRound67_ObservabilityReadyzMetricsAndHeadFix(t *testing.T) {
 		t.Fatalf("expected cached readyz probe to call CheckClusterHealth once, got %d", mb.healthCalls.Load())
 	}
 
-	// Unhealthy FE HTTP -> 503
-	srv.SetReadyzCacheTTL(time.Millisecond)
-	time.Sleep(2 * time.Millisecond)
+	// Unhealthy FE HTTP -> 503 (SetReadyzCacheTTL resets snapshot deterministically)
+	srv.SetReadyzCacheTTL(5 * time.Second)
 	mb.mu.Lock()
 	mb.feHTTPOK = false
 	mb.mu.Unlock()
@@ -560,8 +576,7 @@ func TestRound67_ObservabilityReadyzMetricsAndHeadFix(t *testing.T) {
 	mb.feHTTPOK = true
 	mb.aliveBEs = 0
 	mb.mu.Unlock()
-	srv.SetReadyzCacheTTL(time.Millisecond)
-	time.Sleep(2 * time.Millisecond)
+	srv.SetReadyzCacheTTL(5 * time.Second)
 	if rec := doR67HTTPReq(t, h, http.MethodGet, "/readyz", "", nil); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 when aliveBEs=0, got %d %s", rec.Code, rec.Body.String())
 	}

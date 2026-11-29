@@ -1903,6 +1903,14 @@ func (c *runnerContext) trackCreatedResources(action string, params map[string]a
 		if r := firstNonEmptyParam(params, "name", "id"); r != "" {
 			c.createdSecurityRoles[r] = true
 		}
+	case "security.bulk_put_role":
+		if bodyMap, ok := ToNative(params["body"]).(map[string]any); ok {
+			if rolesMap, ok := ToNative(bodyMap["roles"]).(map[string]any); ok {
+				for rName := range rolesMap {
+					c.createdSecurityRoles[rName] = true
+				}
+			}
+		}
 	case "security.put_privileges":
 		if bodyMap, ok := ToNative(params["body"]).(map[string]any); ok {
 			for app, privsRaw := range bodyMap {
@@ -1943,6 +1951,10 @@ func (c *runnerContext) trackCreatedResources(action string, params map[string]a
 	case "connector.put":
 		if connID := firstNonEmptyParam(params, "connector_id", "id"); connID != "" {
 			c.createdConnectors[connID] = true
+		} else if rm, ok := ToNative(resp).(map[string]any); ok {
+			if connID := firstNonEmptyParam(rm, "id", "connector_id"); connID != "" {
+				c.createdConnectors[connID] = true
+			}
 		}
 	case "connector.post":
 		if rm, ok := ToNative(resp).(map[string]any); ok {
@@ -2168,6 +2180,9 @@ func (c *runnerContext) buildActionRequest(action string, params map[string]any)
 		for _, k := range keys {
 			if v, exists := remaining[k]; exists {
 				delete(remaining, k)
+				if v == nil {
+					return ""
+				}
 				return joinParamValue(v)
 			}
 		}
@@ -4542,6 +4557,22 @@ func (c *runnerContext) buildActionRequest(action string, params map[string]any)
 		}
 		reqPath = "/_security/api_key/" + escapeIDSeg(id)
 
+	case "security.update_api_key":
+		method = http.MethodPut
+		id := popString("id")
+		if id == "" {
+			return nil, fmt.Errorf("security.update_api_key requires id parameter")
+		}
+		reqPath = "/_security/api_key/" + escapeIDSeg(id)
+
+	case "security.bulk_put_role":
+		method = http.MethodPost
+		reqPath = "/_security/role"
+
+	case "security.bulk_delete_role":
+		method = http.MethodDelete
+		reqPath = "/_security/role"
+
 	case "security.bulk_update_api_keys":
 		method = http.MethodPost
 		reqPath = "/_security/api_key/_bulk_update"
@@ -4839,12 +4870,58 @@ func (c *runnerContext) buildActionRequest(action string, params map[string]any)
 		reqPath = "/_inference/" + taskType + "/" + escapeIDSeg(infID)
 
 	case "connector.put":
+		connID := popString("connector_id", "id")
+		if connID == "" {
+			method = http.MethodPost
+			reqPath = "/_connector"
+		} else {
+			method = http.MethodPut
+			reqPath = "/_connector/" + escapeIDSeg(connID)
+		}
+
+	case "connector.secret_post":
+		method = http.MethodPost
+		reqPath = "/_connector/_secret"
+
+	case "connector.secret_put":
+		method = http.MethodPut
+		secID := popString("secret_id", "id")
+		if secID == "" {
+			return nil, fmt.Errorf("connector.secret_put requires id parameter")
+		}
+		reqPath = "/_connector/_secret/" + escapeIDSeg(secID)
+
+	case "connector.secret_get":
+		method = http.MethodGet
+		secID := popString("secret_id", "id")
+		if secID == "" {
+			return nil, fmt.Errorf("connector.secret_get requires id parameter")
+		}
+		reqPath = "/_connector/_secret/" + escapeIDSeg(secID)
+
+	case "connector.secret_delete":
+		method = http.MethodDelete
+		secID := popString("secret_id", "id")
+		if secID == "" {
+			return nil, fmt.Errorf("connector.secret_delete requires id parameter")
+		}
+		reqPath = "/_connector/_secret/" + escapeIDSeg(secID)
+
+	case "connector.update_features":
 		method = http.MethodPut
 		connID := popString("connector_id", "id")
 		if connID == "" {
-			return nil, fmt.Errorf("connector.put requires connector_id parameter")
+			return nil, fmt.Errorf("connector.update_features requires connector_id parameter")
 		}
-		reqPath = "/_connector/" + escapeIDSeg(connID)
+		reqPath = "/_connector/" + escapeIDSeg(connID) + "/_features"
+
+	case "connector.update_filtering_validation":
+		method = http.MethodPut
+		connID := popString("connector_id", "id")
+		if connID == "" {
+			return nil, fmt.Errorf("connector.update_filtering_validation requires connector_id parameter")
+		}
+		reqPath = "/_connector/" + escapeIDSeg(connID) + "/_filtering/_validation"
 
 	case "connector.post":
 		method = http.MethodPost
@@ -4901,14 +4978,22 @@ func (c *runnerContext) buildActionRequest(action string, params map[string]any)
 		method = http.MethodPost
 		connID := popString("connector_id", "id")
 		state := popString("filtering_validation_state", "state")
-		if connID == "" || state == "" {
-			return nil, fmt.Errorf("connector.update_active_filtering requires connector_id and filtering_validation_state parameters")
+		if connID == "" {
+			return nil, fmt.Errorf("connector.update_active_filtering requires connector_id parameter")
+		}
+		if state == "" {
+			state = "active"
 		}
 		reqPath = "/_connector/" + escapeIDSeg(connID) + "/_filtering/" + escapeIDSeg(state)
 
 	case "connector.sync_job_claim":
 		method = http.MethodPost
-		reqPath = "/_connector/_sync_job/_claim"
+		jobID := popString("connector_sync_job_id", "id")
+		if jobID != "" {
+			reqPath = "/_connector/_sync_job/" + escapeIDSeg(jobID) + "/_claim"
+		} else {
+			reqPath = "/_connector/_sync_job/_claim"
+		}
 
 	case "connector.sync_job_post":
 		method = http.MethodPost
@@ -6255,11 +6340,11 @@ func (c *runnerContext) buildActionRequest(action string, params map[string]any)
 		} else {
 			method = http.MethodGet
 		}
-		uid := popString("uid")
-		if uid == "" {
-			return nil, fmt.Errorf("%s requires uid parameter", action)
+		if uid := popString("uid"); uid != "" {
+			reqPath = "/_security/profile/" + escapeIDSeg(uid) + "/_has_privileges"
+		} else {
+			reqPath = "/_security/profile/_has_privileges"
 		}
-		reqPath = "/_security/profile/" + escapeIDSeg(uid) + "/_has_privileges"
 
 	case "security.get_settings":
 		method = http.MethodGet
@@ -6498,6 +6583,8 @@ func serializeNDJSON(rawBody any) ([]byte, error) {
 
 func joinParamValue(v any) string {
 	switch val := v.(type) {
+	case nil:
+		return ""
 	case string:
 		return val
 	case []string:
@@ -7083,6 +7170,9 @@ func (c *runnerContext) evalSkipSpec(skip *SkipSpec, isRequires bool) (string, b
 		return fallback
 	}
 	if !isRequires {
+		if strings.TrimSpace(skip.AwaitsFix) != "" {
+			return reasonOr("awaits_fix: " + strings.TrimSpace(skip.AwaitsFix)), true
+		}
 		for _, ki := range skip.KnownIssues {
 			if c.hasActiveKnownIssue(ki) {
 				return reasonOr("known_issues"), true
@@ -7191,6 +7281,10 @@ func (c *runnerContext) parseRuntimeSkipSpec(op string, rawVal any) (*SkipSpec, 
 			out.Capabilities = append(out.Capabilities, parseCapabilityRequirements(c.expandStash(p.Value))...)
 		case "known_issues":
 			out.KnownIssues = append(out.KnownIssues, parseKnownIssues(c.expandStash(p.Value))...)
+		case "awaits_fix":
+			if v := c.expandStash(p.Value); v != nil {
+				out.AwaitsFix = strings.TrimSpace(fmt.Sprintf("%v", v))
+			}
 		}
 	}
 	return out, nil
@@ -7342,7 +7436,7 @@ func (c *runnerContext) execSet(rawVal any) error {
 	return nil
 }
 
-var reTransformExpr = regexp.MustCompile(`^([A-Za-z0-9_]+)\((.+)\)$`)
+var reTransformExpr = regexp.MustCompile(`^#?([A-Za-z0-9_]+)\((.+)\)$`)
 
 func splitTransformArgs(raw string) []string {
 	var args []string
@@ -7440,6 +7534,21 @@ func (c *runnerContext) evalTransformExpr(exprStr string) (any, error) {
 	rawPath := strings.TrimSpace(m[2])
 
 	switch fnName {
+	case "base64EncodeCredentials":
+		args := splitTransformArgs(rawPath)
+		if len(args) < 2 {
+			return nil, fmt.Errorf("transform_and_set: base64EncodeCredentials requires 2 arguments (id, key)")
+		}
+		v0, ok0 := c.resolveTransformValue(args[0])
+		if !ok0 {
+			return nil, fmt.Errorf("transform_and_set: response path %q not found in %s", args[0], c.lastBodyRaw)
+		}
+		v1, ok1 := c.resolveTransformValue(args[1])
+		if !ok1 {
+			return nil, fmt.Errorf("transform_and_set: response path %q not found in %s", args[1], c.lastBodyRaw)
+		}
+		return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%v:%v", v0, v1))), nil
+
 	case "concat":
 		args := splitTransformArgs(rawPath)
 		if len(args) == 0 {
@@ -8664,9 +8773,21 @@ func valuesEqual(a, b any) bool {
 }
 
 func (c *runnerContext) execIsTrue(rawVal any) error {
+	rawStr := ""
+	if rawVal != nil {
+		rawStr = strings.TrimSpace(fmt.Sprintf("%v", rawVal))
+	}
+	if strings.HasPrefix(rawStr, "$") && rawStr != "$body" && !strings.HasPrefix(rawStr, "$body.") {
+		if sv, foundStash := c.lookupStashPathValue(rawStr); foundStash {
+			if isTruthy(sv) {
+				return nil
+			}
+			return fmt.Errorf("is_true %q failed: stashed value=%v", rawStr, sv)
+		}
+	}
 	fieldPath := ""
 	if rawVal != nil {
-		fieldPath = c.expandStashPath(fmt.Sprintf("%v", rawVal))
+		fieldPath = c.expandStashPath(rawStr)
 	}
 	if fieldPath == "" || fieldPath == "$body" {
 		if c.lastMethod == http.MethodHead {
@@ -8696,9 +8817,21 @@ func (c *runnerContext) execIsTrue(rawVal any) error {
 }
 
 func (c *runnerContext) execIsFalse(rawVal any) error {
+	rawStr := ""
+	if rawVal != nil {
+		rawStr = strings.TrimSpace(fmt.Sprintf("%v", rawVal))
+	}
+	if strings.HasPrefix(rawStr, "$") && rawStr != "$body" && !strings.HasPrefix(rawStr, "$body.") {
+		if sv, foundStash := c.lookupStashPathValue(rawStr); foundStash {
+			if !isTruthy(sv) {
+				return nil
+			}
+			return fmt.Errorf("is_false %q failed: got truthy stashed value %v", rawStr, sv)
+		}
+	}
 	fieldPath := ""
 	if rawVal != nil {
-		fieldPath = c.expandStashPath(fmt.Sprintf("%v", rawVal))
+		fieldPath = c.expandStashPath(rawStr)
 	}
 	if fieldPath == "" || fieldPath == "$body" {
 		if c.lastMethod == http.MethodHead {

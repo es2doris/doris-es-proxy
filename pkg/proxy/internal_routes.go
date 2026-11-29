@@ -770,6 +770,7 @@ func (s *Server) handleUpdateDesiredNodesR67(w http.ResponseWriter, r *http.Requ
 				return
 			}
 			if !dryRun {
+				const maxDesiredNodesVersionsR68 = 256
 				cur.Version = version
 				cur.Nodes = normNodes
 				cur.Digest = digest
@@ -777,6 +778,21 @@ func (s *Server) handleUpdateDesiredNodesR67(w http.ResponseWriter, r *http.Requ
 					cur.Versions = make(map[int64]desiredNodesVersionRecordR67)
 				}
 				cur.Versions[version] = desiredNodesVersionRecordR67{version: version, digest: digest}
+				for len(cur.Versions) > maxDesiredNodesVersionsR68 {
+					var minVer int64
+					first := true
+					for k := range cur.Versions {
+						if first || k < minVer {
+							minVer = k
+							first = false
+						}
+					}
+					if !first {
+						delete(cur.Versions, minVer)
+					} else {
+						break
+					}
+				}
 			}
 		} else {
 			if cur != nil {

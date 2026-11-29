@@ -106,15 +106,20 @@ func ApplyDSNAuth(dsn, user, password string) string {
 // for DDL, point queries, and search/aggregation SQL, paired with `StreamLoadClient` (:8030/:8040)
 // for high-throughput `/_bulk` and single-document writes.
 type DorisSQLBackend struct {
-	db         *sql.DB
-	streamLoad *StreamLoadClient
-	logSQL     atomic.Bool
-	ddlOptsMu  sync.RWMutex
-	ddlOpts    schema.DorisDDLOptions
+	db                  *sql.DB
+	streamLoad          *StreamLoadClient
+	logSQL              atomic.Bool
+	ddlOptsMu           sync.RWMutex
+	ddlOpts             schema.DorisDDLOptions
+	sqlMetricsMu        sync.RWMutex
+	sqlMetricsRecorder  func(op string, dur time.Duration, err error)
+	alwaysProjectRawDoc atomic.Bool
+	conditionalRawDoc   atomic.Bool
 }
 
 var (
 	_ IncrementalCatalogBackend = (*DorisSQLBackend)(nil)
+	_ CatalogTombstonePurger    = (*DorisSQLBackend)(nil)
 	_ VersionProbeBackend       = (*DorisSQLBackend)(nil)
 	_ ClusterHealthBackend      = (*DorisSQLBackend)(nil)
 	_ DBStatsBackend            = (*DorisSQLBackend)(nil)
@@ -142,6 +147,84 @@ func (b *DorisSQLBackend) SetDDLOptions(opts schema.DorisDDLOptions) {
 	b.ddlOptsMu.Lock()
 	b.ddlOpts = opts
 	b.ddlOptsMu.Unlock()
+}
+
+// SetSQLMetricsRecorder configures a callback invoked with operation name, duration,
+// and error for Doris SQL executions.
+func (b *DorisSQLBackend) SetSQLMetricsRecorder(fn func(op string, dur time.Duration, err error)) {
+	if b == nil {
+		return
+	}
+	b.sqlMetricsMu.Lock()
+	b.sqlMetricsRecorder = fn
+	b.sqlMetricsMu.Unlock()
+}
+
+func (b *DorisSQLBackend) recordSQLOp(op string, start time.Time, err error) {
+	if b == nil {
+		return
+	}
+	b.sqlMetricsMu.RLock()
+	fn := b.sqlMetricsRecorder
+	b.sqlMetricsMu.RUnlock()
+	if fn != nil {
+		fn(op, time.Since(start), err)
+	}
+}
+
+// SetStreamLoadMetricsRecorder wires a completion callback onto the underlying StreamLoadClient.
+func (b *DorisSQLBackend) SetStreamLoadMetricsRecorder(fn func(dur time.Duration, bytes int64, retries int, err error)) bool {
+	if b == nil || b.streamLoad == nil {
+		return false
+	}
+	b.streamLoad.SetOnLoadComplete(fn)
+	return true
+}
+
+// SetAlwaysProjectRawDoc forces QueryHits to always project CAST(`_doc` AS STRING) AS `_raw_doc`
+// when no per-request context override is set.
+func (b *DorisSQLBackend) SetAlwaysProjectRawDoc(always bool) {
+	if b == nil {
+		return
+	}
+	b.alwaysProjectRawDoc.Store(always)
+}
+
+// SetConditionalRawDocProjection enables skipping CAST(`_doc` AS STRING) AS `_raw_doc`
+// in QueryHits unless needed by the SQL query or requested via WithRawDocProjection(ctx, true).
+func (b *DorisSQLBackend) SetConditionalRawDocProjection(enabled bool) {
+	if b == nil {
+		return
+	}
+	b.conditionalRawDoc.Store(enabled)
+}
+
+type rawDocProjectionCtxKeyR68 struct{}
+
+// WithRawDocProjection attaches an explicit `_raw_doc` projection preference to ctx for QueryHits.
+func WithRawDocProjection(ctx context.Context, include bool) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, rawDocProjectionCtxKeyR68{}, include)
+}
+
+// WithSkipRawDocProjection attaches a hint on ctx to skip projecting CAST(`_doc` AS STRING) AS `_raw_doc`
+// in QueryHits (e.g. for standard stored-`_source` indices).
+func WithSkipRawDocProjection(ctx context.Context, skip bool) context.Context {
+	return WithRawDocProjection(ctx, !skip)
+}
+
+func rawDocProjectionFromContext(ctx context.Context) (include bool, set bool) {
+	if ctx == nil {
+		return false, false
+	}
+	v, ok := ctx.Value(rawDocProjectionCtxKeyR68{}).(bool)
+	return v, ok
+}
+
+func queryHitsNeedsRawDocProjection(querySQL string) bool {
+	return strings.Contains(querySQL, "`_raw_doc`") || strings.Contains(querySQL, "`_doc`")
 }
 
 // DDLOptions returns a snapshot of configured cluster DDL options.
@@ -224,17 +307,23 @@ func isDorisSchemaChangeRetryableError(err error) bool {
 }
 
 func (b *DorisSQLBackend) ExecDDL(ctx context.Context, ddl string) error {
+	return b.execDDLWithOp(ctx, ddl, "exec_ddl")
+}
+
+func (b *DorisSQLBackend) execDDLWithOp(ctx context.Context, ddl, op string) error {
 	if b.logSQL.Load() {
 		log.Printf("[Doris DDL]\n%s", ddl)
 	}
 	if b.db == nil {
 		return nil
 	}
+	start := time.Now()
 	logDDLErr := func(err error) error {
 		if err != nil && b.logSQL.Load() {
 			// #nosec G706 -- sanitized DDL statement logged only when --log-sql is enabled
 			log.Printf("[Doris DDL Error] %v\n%s", err, ddl)
 		}
+		b.recordSQLOp(op, start, err)
 		return err
 	}
 	var lastErr error
@@ -248,6 +337,7 @@ func (b *DorisSQLBackend) ExecDDL(ctx context.Context, ddl string) error {
 		}
 		_, err := b.db.ExecContext(ctx, ddl)
 		if err == nil {
+			b.recordSQLOp(op, start, nil)
 			return nil
 		}
 		lastErr = err
@@ -1510,15 +1600,27 @@ func resolveHitRawSourceR67(src json.RawMessage, nullRawDoc sql.NullString) json
 	return mergeSourceWithDocVariantJSON(src, json.RawMessage(nullRawDoc.String))
 }
 
+func isMissingDeleteSignSQLErrorR68(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "__doris_delete_sign__")
+}
+
 func (b *DorisSQLBackend) queryWithMissingColumnFallback(ctx context.Context, candidates []string, args ...any) (*sql.Rows, error) {
 	var firstErr error
 	skipRawDocCast := false
+	skipDeleteSign := false
 	for _, q := range candidates {
 		if strings.TrimSpace(q) == "" {
 			continue
 		}
 		hasRawDocCast := strings.Contains(q, "CAST(`_doc` AS STRING)")
 		if skipRawDocCast && hasRawDocCast {
+			continue
+		}
+		hasDeleteSign := strings.Contains(q, "`__DORIS_DELETE_SIGN__`")
+		if skipDeleteSign && hasDeleteSign {
 			continue
 		}
 		// #nosec G701 -- parameterized SQL query on strictly sanitized identifiers
@@ -1536,25 +1638,45 @@ func (b *DorisSQLBackend) queryWithMissingColumnFallback(ctx context.Context, ca
 		if !isMissingColumnSQLError(err) {
 			return nil, err
 		}
+		if hasDeleteSign && isMissingDeleteSignSQLErrorR68(err) {
+			skipDeleteSign = true
+		}
 	}
 	return nil, firstErr
 }
 
-func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) ([]HitRow, error) {
+func (b *DorisSQLBackend) shouldProjectRawDocInQueryHits(ctx context.Context, normSQL string) bool {
+	if inc, set := rawDocProjectionFromContext(ctx); set {
+		return inc
+	}
+	if b != nil && b.conditionalRawDoc.Load() && !b.alwaysProjectRawDoc.Load() {
+		return queryHitsNeedsRawDocProjection(normSQL)
+	}
+	return true
+}
+
+func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHits []HitRow, retErr error) {
 	normSQL := normalizeDorisSQL(querySQL)
-	withDocRoutingSQL, hasDocRoutingCols := injectRawDocAndRoutingSelectIntoHitsSQL(normSQL)
-	execSQL := prependSQLTraceComment(ctx, withDocRoutingSQL)
+	includeRawDoc := b.shouldProjectRawDocInQueryHits(ctx, normSQL)
+	projectedSQL, hasExtraCols := injectHitsSelectColumns(normSQL, includeRawDoc, true)
+	execSQL := prependSQLTraceComment(ctx, projectedSQL)
 	if b.logSQL.Load() {
 		log.Printf("[Doris HitsSQL]\n%s", execSQL)
 	}
 	if b.db == nil {
 		return nil, nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("query_hits", start, retErr)
+	}()
 	candidates := make([]string, 0, 3)
 	candidates = append(candidates, execSQL)
-	if hasDocRoutingCols {
-		if withRawDocSQL, hasRawDoc := injectRawDocSelectIntoHitsSQL(normSQL); hasRawDoc {
-			candidates = append(candidates, prependSQLTraceComment(ctx, withRawDocSQL))
+	if hasExtraCols {
+		if includeRawDoc {
+			if withRawDocSQL, hasRawDoc := injectRawDocSelectIntoHitsSQL(normSQL); hasRawDoc {
+				candidates = append(candidates, prependSQLTraceComment(ctx, withRawDocSQL))
+			}
 		}
 		candidates = append(candidates, prependSQLTraceComment(ctx, normSQL))
 	}
@@ -1619,7 +1741,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) ([]Hit
 	return hits, rows.Err()
 }
 
-func (b *DorisSQLBackend) QueryAggs(ctx context.Context, aggsSQL string) ([]AggRow, error) {
+func (b *DorisSQLBackend) QueryAggs(ctx context.Context, aggsSQL string) (outRows []AggRow, retErr error) {
 	aggsSQL = prependSQLTraceComment(ctx, normalizeDorisSQL(aggsSQL))
 	if b.logSQL.Load() {
 		log.Printf("[Doris AggsSQL (Nereids Multi-Cast CTE)]\n%s", aggsSQL)
@@ -1627,6 +1749,10 @@ func (b *DorisSQLBackend) QueryAggs(ctx context.Context, aggsSQL string) ([]AggR
 	if b.db == nil {
 		return nil, nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("query_aggs", start, retErr)
+	}()
 	rows, err := b.db.QueryContext(ctx, aggsSQL)
 	if err != nil {
 		return nil, err
@@ -1659,7 +1785,7 @@ func (b *DorisSQLBackend) QueryAggs(ctx context.Context, aggsSQL string) ([]AggR
 }
 
 // QueryRows executes a read-only SQL query and returns rows keyed by column name.
-func (b *DorisSQLBackend) QueryRows(ctx context.Context, querySQL string) ([]map[string]any, error) {
+func (b *DorisSQLBackend) QueryRows(ctx context.Context, querySQL string) (outRows []map[string]any, retErr error) {
 	normSQL := prependSQLTraceComment(ctx, normalizeDorisSQL(querySQL))
 	if b.logSQL.Load() {
 		log.Printf("[Doris RowsSQL]\n%s", normSQL)
@@ -1667,6 +1793,10 @@ func (b *DorisSQLBackend) QueryRows(ctx context.Context, querySQL string) ([]map
 	if b.db == nil {
 		return nil, nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("query_rows", start, retErr)
+	}()
 	rows, err := b.db.QueryContext(ctx, normSQL)
 	if err != nil {
 		return nil, err
@@ -1762,10 +1892,14 @@ func scanDocPointRow(
 	}
 }
 
-func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id string) (*HitRow, bool, error) {
+func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id string) (resHit *HitRow, found bool, retErr error) {
 	if b.db == nil {
 		return nil, false, nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("get_doc_by_id", start, retErr)
+	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	safeTable := sanitizeAndEscapeDorisIdent(table)
 	// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
@@ -1774,6 +1908,9 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
 	}
 	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, id)
@@ -1828,20 +1965,24 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 
 const getDocsBatchChunkSize = 4096
 
-func (b *DorisSQLBackend) GetDocsByIDs(ctx context.Context, dbName, table string, ids []string) (map[string]HitRow, error) {
+func (b *DorisSQLBackend) GetDocsByIDs(ctx context.Context, dbName, table string, ids []string) (resMap map[string]HitRow, retErr error) {
 	out := make(map[string]HitRow, len(ids))
 	if b.db == nil || len(ids) == 0 {
 		return out, nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("get_docs_by_ids", start, retErr)
+	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	safeTable := sanitizeAndEscapeDorisIdent(table)
 	maxVer := make(map[string]int64, len(ids))
-	for start := 0; start < len(ids); start += getDocsBatchChunkSize {
-		end := start + getDocsBatchChunkSize
+	for startIdx := 0; startIdx < len(ids); startIdx += getDocsBatchChunkSize {
+		end := startIdx + getDocsBatchChunkSize
 		if end > len(ids) {
 			end = len(ids)
 		}
-		chunk := ids[start:end]
+		chunk := ids[startIdx:end]
 		if err := b.queryDocsBatchChunk(ctx, safeDB, safeTable, chunk, out, maxVer); err != nil {
 			return nil, err
 		}
@@ -1869,6 +2010,9 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
 	}
 	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, args...)
@@ -1915,10 +2059,18 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 }
 
 func (b *DorisSQLBackend) StreamLoad(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
-	if b.streamLoad == nil {
+	return b.StreamLoadWithOptions(ctx, table, ndjson, syncRefresh, StreamLoadOptions{})
+}
+
+// StreamLoadWithOptions streams NDJSON payload rows into Doris with explicit StreamLoadOptions.
+func (b *DorisSQLBackend) StreamLoadWithOptions(ctx context.Context, table string, ndjson []byte, syncRefresh bool, opts StreamLoadOptions) error {
+	if b == nil || b.streamLoad == nil {
 		return nil
 	}
-	return b.streamLoad.LoadNDJSON(ctx, table, ndjson, syncRefresh)
+	if strings.TrimSpace(opts.TableKeyModel) == "" {
+		opts.TableKeyModel = b.DDLOptions().TableKeyModel
+	}
+	return b.streamLoad.LoadNDJSONWithOptions(ctx, table, ndjson, syncRefresh, opts)
 }
 
 func (b *DorisSQLBackend) InitCatalog(ctx context.Context, dbName string) error {
@@ -1952,13 +2104,17 @@ func (b *DorisSQLBackend) InitCatalog(ctx context.Context, dbName string) error 
 		safeDB,
 		strings.Join(props, ",\n"),
 	)
-	return b.ExecDDL(ctx, ddl)
+	return b.execDDLWithOp(ctx, ddl, "init_catalog")
 }
 
-func (b *DorisSQLBackend) UpsertCatalogEntry(ctx context.Context, dbName string, entry CatalogEntry) error {
+func (b *DorisSQLBackend) UpsertCatalogEntry(ctx context.Context, dbName string, entry CatalogEntry) (retErr error) {
 	if b.db == nil {
 		return nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("upsert_catalog_entry", start, retErr)
+	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
 	q := fmt.Sprintf(
@@ -1969,10 +2125,14 @@ func (b *DorisSQLBackend) UpsertCatalogEntry(ctx context.Context, dbName string,
 	return err
 }
 
-func (b *DorisSQLBackend) DeleteCatalogEntry(ctx context.Context, dbName, entityType, entityKey string) error {
+func (b *DorisSQLBackend) DeleteCatalogEntry(ctx context.Context, dbName, entityType, entityKey string) (retErr error) {
 	if b.db == nil {
 		return nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("delete_catalog_entry", start, retErr)
+	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
 	q := fmt.Sprintf(
@@ -1981,6 +2141,36 @@ func (b *DorisSQLBackend) DeleteCatalogEntry(ctx context.Context, dbName, entity
 	)
 	_, err := b.db.ExecContext(ctx, q, entityType, entityKey)
 	return err
+}
+
+// PurgeCatalogTombstones physically removes catalog tombstones (`payload_json = '__DELETED__'`)
+// whose `updated_epoch_ms` is strictly older than `olderThanEpoch`.
+func (b *DorisSQLBackend) PurgeCatalogTombstones(ctx context.Context, dbName string, olderThanEpoch int64) (affected int64, retErr error) {
+	if b == nil || b.db == nil {
+		return 0, nil
+	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("purge_catalog_tombstones", start, retErr)
+	}()
+	safeDB := escapeDorisDBIdent(dbName)
+	// #nosec G201 -- safeDB is strictly sanitized via escapeDorisDBIdent
+	q := fmt.Sprintf(
+		"DELETE FROM `%s`.`_es_catalog` WHERE `payload_json` = '__DELETED__' AND `updated_epoch_ms` < ?",
+		safeDB,
+	)
+	res, err := b.db.ExecContext(ctx, q, olderThanEpoch)
+	if err != nil {
+		return 0, err
+	}
+	if res == nil {
+		return 0, nil
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, nil
+	}
+	return n, nil
 }
 
 func scanCatalogEntryRows(rows *sql.Rows) ([]CatalogEntry, error) {
@@ -1996,10 +2186,14 @@ func scanCatalogEntryRows(rows *sql.Rows) ([]CatalogEntry, error) {
 	return out, rows.Err()
 }
 
-func (b *DorisSQLBackend) LoadCatalogEntries(ctx context.Context, dbName string) ([]CatalogEntry, error) {
+func (b *DorisSQLBackend) LoadCatalogEntries(ctx context.Context, dbName string) (outEntries []CatalogEntry, retErr error) {
 	if b.db == nil {
 		return nil, nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("load_catalog_entries", start, retErr)
+	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
 	q := fmt.Sprintf(
@@ -2015,13 +2209,17 @@ func (b *DorisSQLBackend) LoadCatalogEntries(ctx context.Context, dbName string)
 
 // LoadCatalogEntriesSince fetches `_es_catalog` rows with `updated_epoch_ms >= sinceEpochMs`
 // ordered ascending for incremental catalog sync and lightweight readiness verification.
-func (b *DorisSQLBackend) LoadCatalogEntriesSince(ctx context.Context, dbName string, sinceEpochMs int64) ([]CatalogEntry, error) {
+func (b *DorisSQLBackend) LoadCatalogEntriesSince(ctx context.Context, dbName string, sinceEpochMs int64) (outEntries []CatalogEntry, retErr error) {
 	if b == nil || b.db == nil {
 		return nil, nil
 	}
 	if sinceEpochMs <= 0 {
 		return b.LoadCatalogEntries(ctx, dbName)
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("load_catalog_entries_since", start, retErr)
+	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
 	q := fmt.Sprintf(
@@ -2037,10 +2235,14 @@ func (b *DorisSQLBackend) LoadCatalogEntriesSince(ctx context.Context, dbName st
 
 // DeleteDocsByIDs physically deletes rows by _id from a Doris UNIQUE KEY MoW table
 // so sequence_col (_version) floor is reset when a deleted document is later re-created with _version = 1.
-func (b *DorisSQLBackend) DeleteDocsByIDs(ctx context.Context, dbName, table string, ids []string) error {
+func (b *DorisSQLBackend) DeleteDocsByIDs(ctx context.Context, dbName, table string, ids []string) (retErr error) {
 	if b.db == nil || len(ids) == 0 {
 		return nil
 	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("delete_docs_by_ids", start, retErr)
+	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	safeTable := sanitizeAndEscapeDorisIdent(table)
 	if len(ids) == 1 {
@@ -2054,12 +2256,12 @@ func (b *DorisSQLBackend) DeleteDocsByIDs(ctx context.Context, dbName, table str
 		return err
 	}
 	const chunkSize = 256
-	for start := 0; start < len(ids); start += chunkSize {
-		end := start + chunkSize
+	for startIdx := 0; startIdx < len(ids); startIdx += chunkSize {
+		end := startIdx + chunkSize
 		if end > len(ids) {
 			end = len(ids)
 		}
-		chunk := ids[start:end]
+		chunk := ids[startIdx:end]
 		placeholders := strings.Repeat("?,", len(chunk))
 		placeholders = placeholders[:len(placeholders)-1]
 		// #nosec G201 -- safeDB and safeTable are strictly sanitized via schema.SanitizeDorisIdentifier

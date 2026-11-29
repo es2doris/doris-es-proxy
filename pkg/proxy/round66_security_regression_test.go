@@ -511,6 +511,13 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 	runAsHdr := basic("cat_user", "cat-pw")
 	runAsHdr["es-security-runas-user"] = "acme_user"
 	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/cat_shared/_search", searchBody, runAsHdr)
+	if st != http.StatusForbidden {
+		t.Fatalf("expected 403 without run_as privilege, got %d", st)
+	}
+	srv.mu.Lock()
+	srv.securityRoles["dls_all_role"]["run_as"] = []any{"acme_user"}
+	srv.mu.Unlock()
+	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/cat_shared/_search", searchBody, runAsHdr)
 	if st != http.StatusOK {
 		t.Fatalf("search with runas failed: %d", st)
 	}

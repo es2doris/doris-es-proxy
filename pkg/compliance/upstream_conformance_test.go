@@ -35,7 +35,7 @@ import (
 
 const (
 	expectedUpstreamV7YAMLCount          = 593
-	expectedUpstreamV8YAMLCount          = 971
+	expectedUpstreamV8YAMLCount          = 1083
 	defaultRemoteReindexWhitelistForTest = "127.0.0.1:*,[::1]:*,localhost:*,conformance.local:*"
 )
 
@@ -284,6 +284,9 @@ func TestUpstreamElasticConformanceScorecard(t *testing.T) {
 		if v7Card.ParseErrors != 0 {
 			t.Errorf("v7.10.2 scorecard recorded %d YAML parse errors (want 0)", v7Card.ParseErrors)
 		}
+		if v7Card.SectionsFailed != 0 {
+			t.Errorf("v7.10.2 scorecard recorded %d failed sections (want 0)", v7Card.SectionsFailed)
+		}
 		t.Logf(
 			"[Scorecard %s] files=%d (skipped=%d, parse_errors=%d) sections=%d passed=%d failed=%d skipped=%d pass_rate=%.2f%%",
 			v7Card.Corpus,
@@ -325,6 +328,9 @@ func TestUpstreamElasticConformanceScorecard(t *testing.T) {
 		}
 		if v8Card.ParseErrors != 0 {
 			t.Errorf("v8.15.5 scorecard recorded %d YAML parse errors (want 0)", v8Card.ParseErrors)
+		}
+		if v8Card.SectionsFailed != 0 {
+			t.Errorf("v8.15.5 scorecard recorded %d failed sections (want 0)", v8Card.SectionsFailed)
 		}
 		t.Logf(
 			"[Scorecard %s] files=%d (skipped=%d, parse_errors=%d) sections=%d passed=%d failed=%d skipped=%d pass_rate=%.2f%%",

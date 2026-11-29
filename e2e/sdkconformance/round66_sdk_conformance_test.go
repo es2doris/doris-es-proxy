@@ -828,18 +828,18 @@ func runRound66SDKConformanceSubtests(
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "connector.update_configuration", esapi.ConnectorUpdateConfigurationRequest{
 			ConnectorID: connID,
-			Body:        strings.NewReader(`{"configuration":{"host":{"default_value":"localhost","depends_on":[],"display":"textbox","label":"Host","options":[],"required":false,"sensitive":false,"value":"localhost"}}}`),
+			Body:        strings.NewReader(`{"configuration":{"host":{"default_value":"localhost","depends_on":[],"display":"textbox","label":"Host","options":[],"required":false,"sensitive":false,"type":"str","value":"localhost"}}}`),
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "connector.update_filtering", esapi.ConnectorUpdateFilteringRequest{
 			ConnectorID: connID,
-			Body:        strings.NewReader(`{"filtering":[{"active":{"advanced_snippet":{"value":""},"rules":[],"validation":{"errors":[],"state":"valid"}},"draft":{"advanced_snippet":{"value":""},"rules":[],"validation":{"errors":[],"state":"valid"}}}]}`),
+			Body:        strings.NewReader(`{"filtering":[{"active":{"advanced_snippet":{"value":{}},"rules":[],"validation":{"errors":[],"state":"valid"}},"draft":{"advanced_snippet":{"value":{}},"rules":[],"validation":{"errors":[],"state":"valid"}}}]}`),
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "connector.update_active_filtering", esapi.ConnectorUpdateActiveFilteringRequest{
 			ConnectorID: connID,
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "connector.update_filtering_validation", esapi.ConnectorUpdateFilteringValidationRequest{
 			ConnectorID: connID,
-			Body:        strings.NewReader(`{"state":"valid"}`),
+			Body:        strings.NewReader(`{"validation":{"state":"valid","errors":[]}}`),
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "connector.update_scheduling", esapi.ConnectorUpdateSchedulingRequest{
 			ConnectorID: connID,
@@ -847,7 +847,7 @@ func runRound66SDKConformanceSubtests(
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "connector.update_pipeline", esapi.ConnectorUpdatePipelineRequest{
 			ConnectorID: connID,
-			Body:        strings.NewReader(`{"pipeline":{"name":"r66_pipe"}}`),
+			Body:        strings.NewReader(`{"pipeline":{"name":"r66_pipe","extract_binary_content":true,"reduce_whitespace":true,"run_ml_inference":false}}`),
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "connector.update_api_key_id", esapi.ConnectorUpdateAPIKeyDocumentIDRequest{
 			ConnectorID: connID,
@@ -870,8 +870,8 @@ func runRound66SDKConformanceSubtests(
 		secGetRes := doJSONR64(t, ctx, esClient, "connector.secret_get", esapi.ConnectorSecretGetRequest{
 			DocumentID: secNamedID,
 		}, http.StatusOK)
-		if secGetRes["id"] != secNamedID || secGetRes["value"] != nil || secGetRes["__value"] != nil || secGetRes["has_value"] != true {
-			t.Fatalf("expected redacted connector.secret_get metadata (id=%q, has_value=true, no plaintext value), got %+v", secNamedID, secGetRes)
+		if secGetRes["id"] != secNamedID || secGetRes["value"] != "r66-secret-put-val" || secGetRes["__value"] != nil {
+			t.Fatalf("expected connector.secret_get metadata (id=%q, value=r66-secret-put-val, no __value), got %+v", secNamedID, secGetRes)
 		}
 		doJSONR64(t, ctx, esClient, "connector.secret_delete", esapi.ConnectorSecretDeleteRequest{
 			DocumentID: secNamedID,

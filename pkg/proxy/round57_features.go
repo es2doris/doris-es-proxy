@@ -5894,55 +5894,194 @@ func (s *Server) handleSnapshotRepoAnalyzeRound57(w http.ResponseWriter, r *http
 		}
 		blobCount = n
 	}
+	// Parse optional parameters and validate readonly/timeout BEFORE returning synthetic analysis.
+	concurrency := 5
+	if rawC := strings.TrimSpace(r.URL.Query().Get("concurrency")); rawC != "" {
+		if n, err := strconv.Atoi(rawC); err == nil && n > 0 {
+			concurrency = n
+		}
+	}
+	readNodeCount := blobCount
+	if rawRNC := strings.TrimSpace(r.URL.Query().Get("read_node_count")); rawRNC != "" {
+		if n, err := strconv.Atoi(rawRNC); err == nil && n >= 0 {
+			readNodeCount = n
+		}
+	}
+	earlyReadNodeCount := 1
+	if rawERNC := strings.TrimSpace(r.URL.Query().Get("early_read_node_count")); rawERNC != "" {
+		if n, err := strconv.Atoi(rawERNC); err == nil && n >= 0 {
+			earlyReadNodeCount = n
+		}
+	} else if r.URL.Query().Get("read_node_count") == "" {
+		earlyReadNodeCount = 2
+	}
+	rareProb := 0.02
+	if rawRP := strings.TrimSpace(r.URL.Query().Get("rare_action_probability")); rawRP != "" {
+		if f, err := strconv.ParseFloat(rawRP, 64); err == nil && f >= 0 {
+			rareProb = f
+		}
+	}
+	parseByteSize := func(raw string, def int64) (string, int64) {
+		sVal := strings.TrimSpace(strings.ToLower(raw))
+		if sVal == "" {
+			return fmt.Sprintf("%db", def), def
+		}
+		mult := int64(1)
+		numStr := sVal
+		for _, u := range []struct {
+			sfx string
+			m   int64
+		}{
+			{"gb", 1024 * 1024 * 1024},
+			{"mb", 1024 * 1024},
+			{"kb", 1024},
+			{"b", 1},
+		} {
+			if strings.HasSuffix(sVal, u.sfx) {
+				numStr = strings.TrimSuffix(sVal, u.sfx)
+				mult = u.m
+				break
+			}
+		}
+		if n, err := strconv.ParseInt(strings.TrimSpace(numStr), 10, 64); err == nil && n >= 0 {
+			return sVal, n * mult
+		}
+		return fmt.Sprintf("%db", def), def
+	}
+	maxBlobStr, maxBlobBytes := parseByteSize(r.URL.Query().Get("max_blob_size"), 4096)
+	maxTotalStr, maxTotalBytes := parseByteSize(r.URL.Query().Get("max_total_data_size"), int64(blobCount)*maxBlobBytes)
+	detailed := isTruthyBoolQueryParam(r, "detailed")
+	human := true
+	if r.URL.Query().Has("human") {
+		human = isTruthyBoolQueryParam(r, "human")
+	}
+	timeoutStr := strings.TrimSpace(r.URL.Query().Get("timeout"))
+
 	s.mu.RLock()
-	_, exists := s.snapshotRepos[repo]
+	repoObj, exists := s.snapshotRepos[repo]
 	snapCount := 0
 	if exists && s.snapshots != nil && s.snapshots[repo] != nil {
 		snapCount = len(s.snapshots[repo])
+	}
+	isReadonly := false
+	maxSnapBytesPerSec := int64(0)
+	if repoObj != nil {
+		if stMap, okS := repoObj["settings"].(map[string]any); okS && stMap != nil {
+			switch ro := stMap["readonly"].(type) {
+			case bool:
+				isReadonly = ro
+			case string:
+				isReadonly = strings.EqualFold(strings.TrimSpace(ro), "true")
+			}
+			if rawBPS, okB := stMap["max_snapshot_bytes_per_sec"].(string); okB && strings.TrimSpace(rawBPS) != "" {
+				_, maxSnapBytesPerSec = parseByteSize(rawBPS, 0)
+			}
+		}
 	}
 	s.mu.RUnlock()
 	if !exists {
 		writeESError(w, http.StatusNotFound, "repository_missing_exception", fmt.Sprintf("[%s] missing", repo))
 		return
 	}
+	if isReadonly {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("repository [%s] is read-only", repo))
+		return
+	}
+	if timeoutStr != "" && maxSnapBytesPerSec > 0 && maxBlobBytes > 0 {
+		if toMS, errTO := parseESDurationMillisRound59(timeoutStr); errTO == nil && toMS > 0 {
+			estMS := (maxBlobBytes * 1000) / maxSnapBytesPerSec
+			if estMS > toMS {
+				reason := fmt.Sprintf("[%s] analysis failed: [%s] analysis timed out after [%s]", repo, repo, timeoutStr)
+				writeESError(w, http.StatusInternalServerError, "repository_verification_exception", reason)
+				return
+			}
+		}
+	}
 	if snapCount > blobCount {
 		blobCount = snapCount
 	}
 	totalBytes := int64(blobCount) * 4096
-	details := make([]any, 0, blobCount)
-	for i := 0; i < blobCount; i++ {
-		details = append(details, map[string]any{
-			"blob": map[string]any{
-				"name": fmt.Sprintf("analyze-blob-%d", i),
-				"size": int64(4096),
-			},
-			"writer_node": map[string]any{
-				"id":   "doris-fe-1",
-				"name": "doris-fe-1",
-			},
-			"write_elapsed_nanos":           int64(100000),
-			"overwrite_elapsed_nanos":       int64(50000),
-			"read_elapsed_nanos":            int64(80000),
-			"first_byte_time_to_read_nanos": int64(20000),
-			"list_before_delete_nanos":      int64(30000),
-			"delete_elapsed_nanos":          int64(40000),
-		})
+	writeSummary := map[string]any{
+		"count":                 blobCount,
+		"total_size_bytes":      totalBytes,
+		"total_throttled_nanos": int64(0),
+		"total_elapsed_nanos":   int64(100000),
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	readSummary := map[string]any{
+		"count":                 blobCount,
+		"total_size_bytes":      totalBytes,
+		"total_wait_nanos":      int64(0),
+		"max_wait_nanos":        int64(0),
+		"total_throttled_nanos": int64(0),
+		"total_elapsed_nanos":   int64(80000),
+	}
+	if human {
+		writeSummary["total_size"] = fmt.Sprintf("%db", totalBytes)
+		writeSummary["total_throttled"] = "0s"
+		writeSummary["total_elapsed"] = "100micros"
+		readSummary["total_size"] = fmt.Sprintf("%db", totalBytes)
+		readSummary["total_wait"] = "0s"
+		readSummary["max_wait"] = "0s"
+		readSummary["total_throttled"] = "0s"
+		readSummary["total_elapsed"] = "80micros"
+	}
+	resp := map[string]any{
 		"coordinating_node": map[string]any{
 			"id":   "doris-fe-1",
 			"name": "doris-fe-1",
 		},
-		"repository":               repo,
-		"Repository":               repo,
-		"blob_count":               blobCount,
-		"total_blob_size":          fmt.Sprintf("%db", totalBytes),
-		"total_blob_size_in_bytes": totalBytes,
-		"total_elapsed":            "1ms",
-		"total_elapsed_nanos":      int64(1000000),
-		"issues_detected":          []any{},
-		"details":                  details,
-	})
+		"repository":                repo,
+		"Repository":                repo,
+		"blob_count":                blobCount,
+		"concurrency":               concurrency,
+		"read_node_count":           readNodeCount,
+		"early_read_node_count":     earlyReadNodeCount,
+		"rare_action_probability":   rareProb,
+		"max_blob_size":             maxBlobStr,
+		"max_blob_size_bytes":       maxBlobBytes,
+		"max_total_data_size":       maxTotalStr,
+		"max_total_data_size_bytes": maxTotalBytes,
+		"seed":                      int64(123456789),
+		"blob_path":                 "analyze-repository-0",
+		"total_blob_size":           fmt.Sprintf("%db", totalBytes),
+		"total_blob_size_in_bytes":  totalBytes,
+		"listing_elapsed_nanos":     int64(100000),
+		"delete_elapsed_nanos":      int64(200000),
+		"total_elapsed":             "1ms",
+		"total_elapsed_nanos":       int64(1000000),
+		"issues_detected":           []any{},
+		"summary": map[string]any{
+			"write": writeSummary,
+			"read":  readSummary,
+		},
+	}
+	if human {
+		resp["listing_elapsed"] = "100micros"
+		resp["delete_elapsed"] = "200micros"
+	}
+	if detailed {
+		details := make([]any, 0, blobCount)
+		for i := 0; i < blobCount; i++ {
+			details = append(details, map[string]any{
+				"blob": map[string]any{
+					"name": fmt.Sprintf("analyze-blob-%d", i),
+					"size": int64(4096),
+				},
+				"writer_node": map[string]any{
+					"id":   "doris-fe-1",
+					"name": "doris-fe-1",
+				},
+				"write_elapsed_nanos":           int64(100000),
+				"overwrite_elapsed_nanos":       int64(50000),
+				"read_elapsed_nanos":            int64(80000),
+				"first_byte_time_to_read_nanos": int64(20000),
+				"list_before_delete_nanos":      int64(30000),
+				"delete_elapsed_nanos":          int64(40000),
+			})
+		}
+		resp["details"] = details
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleSLMExecutePolicyRound57 implements real SLM policy execution with repo check, index filtering,
@@ -7098,11 +7237,20 @@ func (s *Server) handleConnectorSyncJobClaimRound57(w http.ResponseWriter, r *ht
 		allowedTypes[jt] = true
 	}
 
-	nowISO := time.Now().UTC().Format(time.RFC3339)
+	nowISO := nextEntsearchTimestampR68()
 	targetJobID := ""
 	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(pathParts) == 4 && pathParts[0] == "_connector" && pathParts[1] == "_sync_job" && pathParts[3] == "_claim" && pathParts[2] != "_claim" {
 		targetJobID = strings.TrimSpace(pathParts[2])
+	}
+	if targetJobID != "" {
+		rawHost, hasHost := body["worker_hostname"]
+		hostStr, okHost := rawHost.(string)
+		if !hasHost || rawHost == nil || !okHost || strings.TrimSpace(hostStr) == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: [worker_hostname] is required;")
+			return
+		}
+		workerHost = strings.TrimSpace(hostStr)
 	}
 	s.mu.Lock()
 	var pendingIDs []string
@@ -7113,22 +7261,37 @@ func (s *Server) handleConnectorSyncJobClaimRound57(w http.ResponseWriter, r *ht
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Sync job [%s] not found", targetJobID))
 			return
 		}
-		if job["status"] == "pending" {
-			pendingIDs = append(pendingIDs, targetJobID)
+		if job["status"] != "pending" {
+			s.mu.Unlock()
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+				fmt.Sprintf("Sync job [%s] cannot be claimed from status [%v]", targetJobID, job["status"]))
+			return
 		}
-	} else {
-		for id, job := range s.connectorSyncJobs {
-			if job == nil || job["status"] != "pending" {
-				continue
+		job["status"] = "in_progress"
+		job["worker_hostname"] = workerHost
+		job["claimed_at"] = nowISO
+		job["started_at"] = nowISO
+		job["last_seen"] = nowISO
+		if sc, hasSC := body["sync_cursor"]; hasSC {
+			if connMap, okCM := job["connector"].(map[string]any); okCM && connMap != nil {
+				connMap["sync_cursor"] = deepCloneIngestValue(sc)
 			}
-			if connFilter != "" && fmt.Sprintf("%v", job["connector_id"]) != connFilter {
-				continue
-			}
-			if len(allowedTypes) > 0 && !allowedTypes[fmt.Sprintf("%v", job["job_type"])] {
-				continue
-			}
-			pendingIDs = append(pendingIDs, id)
 		}
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"result": "updated", "acknowledged": true})
+		return
+	}
+	for id, job := range s.connectorSyncJobs {
+		if job == nil || job["status"] != "pending" {
+			continue
+		}
+		if connFilter != "" && fmt.Sprintf("%v", job["connector_id"]) != connFilter {
+			continue
+		}
+		if len(allowedTypes) > 0 && !allowedTypes[fmt.Sprintf("%v", job["job_type"])] {
+			continue
+		}
+		pendingIDs = append(pendingIDs, id)
 	}
 	sort.Slice(pendingIDs, func(i, j int) bool {
 		ci := fmt.Sprintf("%v", s.connectorSyncJobs[pendingIDs[i]]["created_at"])
@@ -7149,6 +7312,11 @@ func (s *Server) handleConnectorSyncJobClaimRound57(w http.ResponseWriter, r *ht
 	chosen["claimed_at"] = nowISO
 	chosen["started_at"] = nowISO
 	chosen["last_seen"] = nowISO
+	if sc, hasSC := body["sync_cursor"]; hasSC {
+		if connMap, okCM := chosen["connector"].(map[string]any); okCM && connMap != nil {
+			connMap["sync_cursor"] = deepCloneIngestValue(sc)
+		}
+	}
 	claimedCopy := deepCloneDocMap(chosen)
 	s.mu.Unlock()
 
@@ -7296,7 +7464,7 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				return true
 			}
 			s.mu.RLock()
-			if callerP == nil || callerP.isStaticAdmin || sliceContainsStrR67(callerP.roles, "superuser") {
+			if callerP == nil || s.principalIsSuperuserLockedR67(callerP) {
 				s.mu.RUnlock()
 				writeJSON(w, http.StatusOK, map[string]any{
 					"cluster": []string{"all"},
@@ -7308,8 +7476,10 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 							"allow_restricted_indices": false,
 						},
 					},
-					"applications": []any{},
-					"run_as":       []string{"*"},
+					"applications":   []any{},
+					"run_as":         []string{"*"},
+					"remote_indices": []any{},
+					"remote_cluster": []any{},
 				})
 				return true
 			}
@@ -7326,22 +7496,35 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 							"allow_restricted_indices": false,
 						},
 					},
-					"applications": []any{},
-					"run_as":       []string{"*"},
+					"applications":   []any{},
+					"run_as":         []string{"*"},
+					"remote_indices": []any{},
+					"remote_cluster": []any{},
 				})
 				return true
 			}
 			clusterPrivs := []string{}
 			clusterSeen := make(map[string]bool)
+			globalPrivs := []any{}
 			runAsList := []string{}
 			runAsSeen := make(map[string]bool)
 			indicesPrivs := []any{}
+			idxByKey := make(map[string]int)
 			appPrivs := []any{}
+			remoteIndices := []any{}
+			remoteCluster := []any{}
 			for _, rm := range roleMaps {
 				for _, cp := range extractRolesListFromAnyR67(rm["cluster"]) {
 					if !clusterSeen[cp] {
 						clusterSeen[cp] = true
 						clusterPrivs = append(clusterPrivs, cp)
+					}
+				}
+				if gm, okG := rm["global"].(map[string]any); okG && len(gm) > 0 {
+					globalPrivs = append(globalPrivs, deepCloneDocMap(gm))
+				} else if gArr, okGA := rm["global"].([]any); okGA {
+					for _, gItem := range gArr {
+						globalPrivs = append(globalPrivs, deepCloneIngestValue(gItem))
 					}
 				}
 				for _, ra := range extractRolesListFromAnyR67(rm["run_as"]) {
@@ -7350,29 +7533,154 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 						runAsList = append(runAsList, ra)
 					}
 				}
-				if idxArr, okI := rm["indices"].([]any); okI {
-					for _, ent := range idxArr {
-						if em, okM := ent.(map[string]any); okM {
-							indicesPrivs = append(indicesPrivs, deepCloneDocMap(em))
+				for _, em := range extractIndexEntriesSliceR68(rm) {
+					names := extractRolesListFromAnyR67(em["names"])
+					privs := extractRolesListFromAnyR67(em["privileges"])
+					keyNames := append([]string(nil), names...)
+					keyPrivs := append([]string(nil), privs...)
+					sort.Strings(keyNames)
+					sort.Strings(keyPrivs)
+					mergeKey := strings.Join(keyNames, ",") + "|" + strings.Join(keyPrivs, ",")
+
+					var fsSlice []any
+					if fs, hasFS := em["field_security"]; hasFS && fs != nil {
+						switch fv := fs.(type) {
+						case []any:
+							for _, it := range fv {
+								fsSlice = append(fsSlice, deepCloneIngestValue(it))
+							}
+						default:
+							fsSlice = append(fsSlice, deepCloneIngestValue(fv))
 						}
+					}
+					var qSlice []any
+					if qv, hasQ := em["query"]; hasQ && qv != nil {
+						switch qt := qv.(type) {
+						case []any:
+							qSlice = append(qSlice, qt...)
+						case []string:
+							for _, it := range qt {
+								qSlice = append(qSlice, it)
+							}
+						case string:
+							qSlice = append(qSlice, qt)
+						default:
+							if qb, err := json.Marshal(qt); err == nil {
+								qSlice = append(qSlice, string(qb))
+							}
+						}
+					}
+
+					if existingIdx, found := idxByKey[mergeKey]; found {
+						prev := indicesPrivs[existingIdx].(map[string]any)
+						if len(fsSlice) > 0 {
+							prevFS, _ := prev["field_security"].([]any)
+							prev["field_security"] = append(prevFS, fsSlice...)
+						}
+						if len(qSlice) > 0 {
+							prevQ, _ := prev["query"].([]any)
+							prev["query"] = append(prevQ, qSlice...)
+						}
+					} else {
+						ne := map[string]any{
+							"names":      names,
+							"privileges": privs,
+						}
+						if len(fsSlice) > 0 {
+							ne["field_security"] = fsSlice
+						}
+						if len(qSlice) > 0 {
+							ne["query"] = qSlice
+						}
+						idxByKey[mergeKey] = len(indicesPrivs)
+						indicesPrivs = append(indicesPrivs, ne)
 					}
 				}
 				if appArr, okA := rm["applications"].([]any); okA {
 					for _, ent := range appArr {
-						if em, okM := ent.(map[string]any); okM {
-							appPrivs = append(appPrivs, deepCloneDocMap(em))
+						em, okM := ent.(map[string]any)
+						if !okM || em == nil {
+							continue
+						}
+						appName, _ := em["application"].(string)
+						privs := extractRolesListFromAnyR67(em["privileges"])
+						res := extractRolesListFromAnyR67(em["resources"])
+						sort.Strings(privs)
+						sort.Strings(res)
+						mergedApp := false
+						for _, existingAny := range appPrivs {
+							ex := existingAny.(map[string]any)
+							if ex["application"] != appName {
+								continue
+							}
+							exPrivs := extractRolesListFromAnyR67(ex["privileges"])
+							exRes := extractRolesListFromAnyR67(ex["resources"])
+							if strings.Join(exRes, ",") == strings.Join(res, ",") {
+								seenP := make(map[string]bool)
+								var unionP []string
+								for _, p := range append(append([]string(nil), exPrivs...), privs...) {
+									if !seenP[p] {
+										seenP[p] = true
+										unionP = append(unionP, p)
+									}
+								}
+								sort.Strings(unionP)
+								ex["privileges"] = unionP
+								mergedApp = true
+								break
+							}
+							if strings.Join(exPrivs, ",") == strings.Join(privs, ",") {
+								seenR := make(map[string]bool)
+								var unionR []string
+								for _, rName := range append(append([]string(nil), exRes...), res...) {
+									if !seenR[rName] {
+										seenR[rName] = true
+										unionR = append(unionR, rName)
+									}
+								}
+								sort.Strings(unionR)
+								ex["resources"] = unionR
+								mergedApp = true
+								break
+							}
+						}
+						if !mergedApp {
+							appPrivs = append(appPrivs, map[string]any{
+								"application": appName,
+								"privileges":  privs,
+								"resources":   res,
+							})
 						}
 					}
 				}
+				if rIdxArr, okRI := rm["remote_indices"].([]any); okRI {
+					for _, ent := range rIdxArr {
+						remoteIndices = append(remoteIndices, deepCloneIngestValue(ent))
+					}
+				}
+				if rClArr, okRC := rm["remote_cluster"].([]any); okRC {
+					for _, ent := range rClArr {
+						remoteCluster = append(remoteCluster, deepCloneIngestValue(ent))
+					}
+				}
 			}
+			sort.Strings(clusterPrivs)
+			sort.Strings(runAsList)
 			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{
+			resp := map[string]any{
 				"cluster":      clusterPrivs,
-				"global":       []any{},
+				"global":       globalPrivs,
 				"indices":      indicesPrivs,
 				"applications": appPrivs,
 				"run_as":       runAsList,
-			})
+			}
+			if len(remoteIndices) > 0 {
+				resp["remote_indices"] = remoteIndices
+			}
+			if len(remoteCluster) > 0 {
+				resp["remote_cluster"] = remoteCluster
+			}
+			writeJSON(w, http.StatusOK, resp)
 			return true
 		}
 
@@ -7456,16 +7764,21 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 					})
 					continue
 				}
-				if !hasRD && !hasMeta {
+				kOwner, _ := kObj["username"].(string)
+				_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+				prevSnap, _ := kObj["__owner_roles_snapshot"].(string)
+				rolesChanged := prevSnap != "" && nextSnap != prevSnap
+				if !hasRD && !hasMeta && !rolesChanged {
 					noopIDs = append(noopIDs, idStr)
 					continue
 				}
 				if hasRD {
-					kObj["role_descriptors"] = deepCloneIngestValue(newRD)
+					kObj["role_descriptors"] = normalizeAPIKeyRoleDescriptorsR68(newRD)
 				}
 				if hasMeta {
 					kObj["metadata"] = deepCloneIngestValue(newMeta)
 				}
+				kObj["__owner_roles_snapshot"] = nextSnap
 				updatedIDs = append(updatedIDs, idStr)
 			}
 			s.mu.Unlock()
@@ -7475,10 +7788,10 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 
 			writeJSON(w, http.StatusOK, map[string]any{
 				"updated":       updatedIDs,
-				"noop":          noopIDs,
+				"noops":         noopIDs,
 				"error_count":   len(errDetails),
 				"error_details": errDetails,
-				"errors":        errDetails,
+				"errors":        len(errDetails) > 0,
 			})
 			return true
 		}
@@ -7495,9 +7808,16 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				return true
 			}
 			keyID := strings.TrimSpace(segs[2])
-			body, ok := parseJSONBody(w, r)
-			if !ok {
-				return true
+			var body map[string]any
+			if r.ContentLength != 0 {
+				var ok bool
+				body, ok = parseJSONBody(w, r)
+				if !ok {
+					return true
+				}
+			}
+			if body == nil {
+				body = map[string]any{}
 			}
 			s.mu.Lock()
 			kObj, exists := s.securityAPIKeys[keyID]
@@ -7511,15 +7831,27 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Cannot update invalidated API key [%s]", keyID))
 				return true
 			}
+			changed := false
 			if rd, hasRD := body["role_descriptors"]; hasRD {
-				kObj["role_descriptors"] = deepCloneIngestValue(rd)
+				kObj["role_descriptors"] = normalizeAPIKeyRoleDescriptorsR68(rd)
+				changed = true
 			}
 			if md, hasMeta := body["metadata"]; hasMeta {
 				kObj["metadata"] = deepCloneIngestValue(md)
+				changed = true
 			}
+			kOwner, _ := kObj["username"].(string)
+			_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+			prevSnap, _ := kObj["__owner_roles_snapshot"].(string)
+			if prevSnap != "" && nextSnap != prevSnap {
+				changed = true
+			}
+			kObj["__owner_roles_snapshot"] = nextSnap
 			s.mu.Unlock()
-			s.bumpSecurityEpoch()
-			writeJSON(w, http.StatusOK, map[string]any{"updated": true})
+			if changed {
+				s.bumpSecurityEpoch()
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"updated": changed})
 			return true
 		}
 
@@ -7566,6 +7898,18 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
+	var callerP *securityPrincipalR67
+	if entity == "api_key" {
+		var configured bool
+		var authSt int
+		var authReason string
+		callerP, configured, authSt, authReason = s.requestPrincipalAndConfiguredR67(r)
+		if configured && callerP == nil {
+			writeESError(w, authSt, "security_exception", authReason)
+			return
+		}
+	}
+
 	from, size := parseFromSizePagination(r, 100)
 	if body != nil {
 		if fv, okF := toInt64(body["from"]); okF && fv >= 0 {
@@ -7579,6 +7923,10 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 	if bwp, okB := body["with_profile_uid"].(bool); okB {
 		withProfileUID = bwp
 	}
+	withLimitedBy := isTruthyBoolQueryParam(r, "with_limited_by")
+	if blb, okLB := body["with_limited_by"].(bool); okLB {
+		withLimitedBy = blb
+	}
 
 	var candidates []map[string]any
 	var defaultSortKey, outKey string
@@ -7586,25 +7934,38 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 	s.mu.RLock()
 	switch entity {
 	case "api_key":
+		canManageAll := s.callerCanManageAllAPIKeysLockedR68(callerP)
+		if withLimitedBy && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && !canManageAll {
+			s.mu.RUnlock()
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [cluster:admin/xpack/security/api_key/query] is unauthorized for api key [%s]", callerP.apiKeyID))
+			return
+		}
 		defaultSortKey = "id"
 		outKey = "api_keys"
 		for _, kObj := range s.securityAPIKeys {
-			if kObj != nil {
-				candidates = append(candidates, cloneSanitizedSecurityAPIKeyR66(kObj))
+			if kObj == nil {
+				continue
 			}
+			if !canManageAll && callerP != nil && kObj["username"] != callerP.username {
+				continue
+			}
+			san := cloneSanitizedSecurityAPIKeyR66(kObj)
+			if _, hasRD := san["role_descriptors"]; !hasRD || san["role_descriptors"] == nil {
+				san["role_descriptors"] = map[string]any{}
+			}
+			delete(san, "__owner_roles_snapshot")
+			if withLimitedBy && kObj["type"] != "cross_cluster" {
+				kOwner, _ := kObj["username"].(string)
+				limBy, _ := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+				san["limited_by"] = limBy
+			}
+			candidates = append(candidates, san)
 		}
 	case "user":
 		defaultSortKey = "username"
 		outKey = "users"
-		userMap := make(map[string]map[string]any, len(s.securityUsers)+1)
-		userMap["elastic"] = map[string]any{
-			"username":  "elastic",
-			"roles":     []any{"superuser"},
-			"full_name": "Built-in Superuser",
-			"email":     "",
-			"metadata":  map[string]any{},
-			"enabled":   true,
-		}
+		userMap := make(map[string]map[string]any, len(s.securityUsers))
 		for uName, uObj := range s.securityUsers {
 			if uObj != nil {
 				cp := cloneSanitizedSecurityUserR66(uObj)
@@ -7614,23 +7975,14 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 		}
 		for uName, cp := range userMap {
 			if withProfileUID {
-				uid := "u_" + uName
-				cp["profile_uid"] = uid
+				cp["profile_uid"] = securityProfileUIDForUsernameR68(uName)
 			}
 			candidates = append(candidates, cp)
 		}
 	case "role":
 		defaultSortKey = "name"
 		outKey = "roles"
-		roleMap := make(map[string]map[string]any, len(s.securityRoles)+1)
-		roleMap["superuser"] = map[string]any{
-			"name":         "superuser",
-			"cluster":      []any{"all"},
-			"indices":      []any{map[string]any{"names": []any{"*"}, "privileges": []any{"all"}}},
-			"applications": []any{},
-			"run_as":       []any{"*"},
-			"metadata":     map[string]any{"_reserved": true},
-		}
+		roleMap := make(map[string]map[string]any, len(s.securityRoles))
 		for rName, rObj := range s.securityRoles {
 			if rObj != nil {
 				cp := deepCloneDocMap(rObj)
@@ -7666,12 +8018,29 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
+	sort.Slice(matched, func(i, j int) bool {
+		return fmt.Sprintf("%v", matched[i][defaultSortKey]) < fmt.Sprintf("%v", matched[j][defaultSortKey])
+	})
 	sortSpecs := parseSecuritySortSpecs(body["sort"], defaultSortKey)
+	compareSecuritySortVal := func(a, b any) int {
+		if fA, errA := strconv.ParseFloat(fmt.Sprintf("%v", a), 64); errA == nil {
+			if fB, errB := strconv.ParseFloat(fmt.Sprintf("%v", b), 64); errB == nil {
+				if fA < fB {
+					return -1
+				}
+				if fA > fB {
+					return 1
+				}
+				return 0
+			}
+		}
+		return compareESQLValues(a, b)
+	}
 	sort.SliceStable(matched, func(i, j int) bool {
 		for _, sp := range sortSpecs {
 			vi := lookupSecurityDocField(matched[i], sp.field)
 			vj := lookupSecurityDocField(matched[j], sp.field)
-			cmp := compareESQLValues(vi, vj)
+			cmp := compareSecuritySortVal(vi, vj)
 			if cmp == 0 {
 				continue
 			}
@@ -7683,17 +8052,144 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 		return false
 	})
 
+	startIdx := from
+	if sa, okSA := body["search_after"].([]any); okSA && len(sa) > 0 {
+		startIdx = len(matched)
+		for idx, doc := range matched {
+			after := false
+			for si, sp := range sortSpecs {
+				if si >= len(sa) {
+					break
+				}
+				vi := lookupSecurityDocField(doc, sp.field)
+				cmp := compareSecuritySortVal(vi, sa[si])
+				if cmp == 0 {
+					continue
+				}
+				if (!sp.desc && cmp > 0) || (sp.desc && cmp < 0) {
+					after = true
+				}
+				break
+			}
+			if after {
+				startIdx = idx
+				break
+			}
+		}
+	}
+
 	total := len(matched)
 	page := make([]any, 0)
-	for i := from; i < total && len(page) < size; i++ {
+	for i := startIdx; i < total && len(page) < size; i++ {
 		page = append(page, matched[i])
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	respObj := map[string]any{
 		"total": total,
 		"count": len(page),
 		outKey:  page,
-	})
+	}
+	var rawAggs map[string]any
+	if body != nil {
+		if am, ok := body["aggs"].(map[string]any); ok {
+			rawAggs = am
+		} else if am, ok := body["aggregations"].(map[string]any); ok {
+			rawAggs = am
+		}
+	}
+	if len(rawAggs) > 0 {
+		aggsOut := evalSecurityQueryAggsR68(matched, rawAggs)
+		if len(aggsOut) > 0 {
+			respObj["aggregations"] = aggsOut
+		}
+	}
+	writeJSON(w, http.StatusOK, respObj)
+}
+
+func evalSecurityQueryAggsR68(docs []map[string]any, rawAggs map[string]any) map[string]any {
+	out := make(map[string]any)
+	for aggName, specAny := range rawAggs {
+		specMap, ok := specAny.(map[string]any)
+		if !ok || specMap == nil {
+			continue
+		}
+		if comp, okC := specMap["composite"].(map[string]any); okC {
+			sources, _ := comp["sources"].([]any)
+			type srcDef struct {
+				keyName string
+				field   string
+			}
+			var defs []srcDef
+			for _, sItem := range sources {
+				sm, okSM := sItem.(map[string]any)
+				if !okSM {
+					continue
+				}
+				for kn, kv := range sm {
+					km, _ := kv.(map[string]any)
+					if tm, okT := km["terms"].(map[string]any); okT {
+						f, _ := tm["field"].(string)
+						defs = append(defs, srcDef{keyName: kn, field: f})
+					}
+				}
+			}
+			type bucketRec struct {
+				tupleKey string
+				keyObj   map[string]any
+				count    int
+			}
+			bMap := make(map[string]*bucketRec)
+			for _, doc := range docs {
+				keyObj := make(map[string]any, len(defs))
+				keyParts := make([]string, len(defs))
+				allPresent := true
+				for i, d := range defs {
+					v := lookupSecurityDocField(doc, d.field)
+					if v == nil {
+						allPresent = false
+						break
+					}
+					keyObj[d.keyName] = v
+					keyParts[i] = fmt.Sprintf("%v", v)
+				}
+				if !allPresent {
+					continue
+				}
+				tk := strings.Join(keyParts, "\x00")
+				if bMap[tk] == nil {
+					bMap[tk] = &bucketRec{tupleKey: tk, keyObj: keyObj}
+				}
+				bMap[tk].count++
+			}
+			recs := make([]*bucketRec, 0, len(bMap))
+			for _, br := range bMap {
+				recs = append(recs, br)
+			}
+			sort.Slice(recs, func(i, j int) bool {
+				return recs[i].tupleKey < recs[j].tupleKey
+			})
+			compSize := 10
+			if sv, okS := toInt64(comp["size"]); okS && sv > 0 {
+				compSize = int(sv)
+			}
+			if len(recs) > compSize {
+				recs = recs[:compSize]
+			}
+			buckets := make([]any, 0, len(recs))
+			for _, br := range recs {
+				buckets = append(buckets, map[string]any{
+					"key":       br.keyObj,
+					"doc_count": br.count,
+				})
+			}
+			compOut := map[string]any{"buckets": buckets}
+			if len(recs) > 0 {
+				compOut["after_key"] = recs[len(recs)-1].keyObj
+			}
+			out[aggName] = compOut
+		}
+	}
+	return out
 }
 
 type securitySortSpec struct {
@@ -8448,6 +8944,9 @@ func (s *Server) handleFleetSecretsRound57(w http.ResponseWriter, r *http.Reques
 			var cp map[string]any
 			if exists && entry != nil {
 				cp = deepCloneDocMap(entry)
+				if valStr, okV := cp["__value"].(string); okV {
+					cp["value"] = valStr
+				}
 				delete(cp, "__value")
 			}
 			s.mu.RUnlock()
@@ -8474,7 +8973,7 @@ func (s *Server) handleFleetSecretsRound57(w http.ResponseWriter, r *http.Reques
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("fleet secret [%s] not found", secID))
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
+			writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "acknowledged": true})
 
 		default:
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
@@ -9022,6 +9521,25 @@ func (s *Server) handleFreezeIndexRound57(w http.ResponseWriter, r *http.Request
 	targets, ok := s.resolveMaintenanceTargetIndices(w, rawIndex)
 	if !ok {
 		return
+	}
+	if freeze {
+		hasCompat7 := false
+		for _, hdrName := range []string{"Accept", "Content-Type"} {
+			if strings.Contains(strings.ToLower(r.Header.Get(hdrName)), "compatible-with=7") {
+				hasCompat7 = true
+				break
+			}
+		}
+		if hasCompat7 {
+			writeESError(w, http.StatusGone, "gone_exception",
+				"It is no longer possible to freeze indices, but existing frozen indices can still be unfrozen")
+			return
+		}
+		if s.hasExplicitTargetESVersion() && !strings.HasPrefix(strings.TrimSpace(s.targetESVersion), "7.") {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+				fmt.Sprintf("no handler found for uri [%s] and method [POST]", r.URL.Path))
+			return
+		}
 	}
 	s.mu.Lock()
 	if s.indexCustomSettings == nil {

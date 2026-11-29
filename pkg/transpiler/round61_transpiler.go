@@ -1187,7 +1187,22 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 		escapedTable := escapeDorisBacktickIdent(t.Schema.DorisTable)
 		if annFn, annDir, okANN := t.resolveKNNANNFuncR67(kq, resolvedField, b, elemType, metric, filterConds, nctx); okANN {
 			annCol := fmt.Sprintf("`%s`", escapeDorisBacktickIdent(b.ColumnName))
-			annExpr := fmt.Sprintf("%s(%s, %s)", annFn, annCol, vecLit)
+			annVecLit := vecLit
+			if metric == "cosine" && len(qVec) > 0 {
+				var sumSq float64
+				for _, fv := range qVec {
+					sumSq += fv * fv
+				}
+				if sumSq > 0 {
+					norm := math.Sqrt(sumSq)
+					normParts := make([]string, len(qVec))
+					for i, fv := range qVec {
+						normParts[i] = strconv.FormatFloat(fv/norm, 'f', -1, 64)
+					}
+					annVecLit = fmt.Sprintf("CAST([%s] AS ARRAY<FLOAT>)", strings.Join(normParts, ", "))
+				}
+			}
+			annExpr := fmt.Sprintf("%s(%s, %s)", annFn, annCol, annVecLit)
 			annWhereParts := []string{"`__DORIS_DELETE_SIGN__` = 0"}
 			annWhereParts = append(annWhereParts, filterConds...)
 			if t.activeAliasWhere != "" && t.activeAliasWhere != "TRUE" {
@@ -1345,6 +1360,11 @@ func (t *Transpiler) resolveKNNANNFuncR67(
 		return "l2_distance_approximate", "ASC", true
 	case "dot_product", "max_inner_product":
 		return "inner_product_approximate", "DESC", true
+	case "cosine":
+		if t.Opts.AllowCosineANNPushdown && t.Schema != nil && t.Schema.VectorNormalizeCosine {
+			return "inner_product_approximate", "DESC", true
+		}
+		return "", "", false
 	default:
 		return "", "", false
 	}

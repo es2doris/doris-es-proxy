@@ -402,8 +402,12 @@ func TestRound67_RedTeam_CryptographicCredentialsAndEpochInvalidation(t *testing
 	if svcVal == "" || strings.HasPrefix(svcVal, "aae_doris_service_token_") || !strings.HasPrefix(svcVal, "aae_") {
 		t.Fatalf("expected CSPRNG service token value, got %q", svcVal)
 	}
-	// Verify Bearer auth succeeds with the minted token.
-	c, _, svcGetRaw := doR67Req(t, h, http.MethodGet, "/_security/service/elastic/fleet-server/credential", "", map[string]string{"Authorization": "Bearer " + svcVal})
+	// Verify Bearer auth succeeds with the minted token, and admin GET strips secret.
+	c, authSvcResp, authSvcRaw := doR67Req(t, h, http.MethodGet, "/_security/_authenticate", "", map[string]string{"Authorization": "Bearer " + svcVal})
+	if c != http.StatusOK || authSvcResp["username"] != "elastic/fleet-server" {
+		t.Fatalf("service token Bearer _authenticate failed (%d): %s", c, authSvcRaw)
+	}
+	c, _, svcGetRaw := doR67Req(t, h, http.MethodGet, "/_security/service/elastic/fleet-server/credential", "", basicHdrR67("secadmin", "AdminPassword!99"))
 	if c != http.StatusOK || strings.Contains(svcGetRaw, svcVal) || strings.Contains(svcGetRaw, "$pbkdf2-sha256$") {
 		t.Fatalf("service credential GET failed or leaked token (%d): %s", c, svcGetRaw)
 	}
@@ -422,14 +426,14 @@ func TestRound67_RedTeam_CryptographicCredentialsAndEpochInvalidation(t *testing
 func TestRound67_RedTeam_SecretRedactionMassAssignmentAndOpenRoot(t *testing.T) {
 	_, h := newR67RedTeamServer(t)
 
-	// 1. Connector secret GET strips value.
+	// 1. Connector secret GET returns value for authorized caller and never leaks internal __value.
 	c, _, raw := doR67Req(t, h, http.MethodPost, "/_connector/_secret", `{"id":"r67-sec","name":"db-pw","value":"super-secret-db-pass"}`, nil)
 	if c != http.StatusCreated {
 		t.Fatalf("create connector secret failed (%d): %s", c, raw)
 	}
 	c, secGet, secRaw := doR67Req(t, h, http.MethodGet, "/_connector/_secret/r67-sec", "", nil)
-	if c != http.StatusOK || secGet["value"] != nil || secGet["__value"] != nil || secGet["has_value"] != true || strings.Contains(secRaw, "super-secret-db-pass") {
-		t.Fatalf("expected redacted connector secret GET, got %d: %s", c, secRaw)
+	if c != http.StatusOK || secGet["value"] != "super-secret-db-pass" || secGet["__value"] != nil {
+		t.Fatalf("expected authorized connector secret GET to return value without __value, got %d: %s", c, secRaw)
 	}
 
 	// 2. Inference PUT & GET redact service_settings secrets.
@@ -696,11 +700,20 @@ func TestRound67_RedTeam_BoundedRegexAsyncSemAndAdminStoreCaps(t *testing.T) {
 		t.Fatalf("async task did not complete in time")
 	}
 	// Verify all slots are recoverable (no leaked slot).
-	time.Sleep(20 * time.Millisecond)
+	slotTicker := time.NewTicker(time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
 	var reacquired int
-	for reacquired < acquired && s.acquireAsyncTaskSlot() {
-		reacquired++
+	for reacquired < acquired {
+		if s.acquireAsyncTaskSlot() {
+			reacquired++
+			continue
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		<-slotTicker.C
 	}
+	slotTicker.Stop()
 	if reacquired != acquired {
 		t.Fatalf("async task slot leaked: expected %d slots back, got %d", acquired, reacquired)
 	}

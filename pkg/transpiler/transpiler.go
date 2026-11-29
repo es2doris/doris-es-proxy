@@ -135,6 +135,7 @@ type TranspilerOptions struct {
 	RawHistBounds              map[string]RawHistParamStrings
 	VectorANNMode              string // "", "off", "hnsw", "ivf"
 	AllowANNPushdown           bool
+	AllowCosineANNPushdown     bool
 }
 
 type Transpiler struct {

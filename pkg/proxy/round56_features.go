@@ -2446,13 +2446,13 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					fullName = ""
 				}
 			}
-			uid := "u_" + username
+			uid := securityProfileUIDForUsernameR68(username)
 			existing, exists := s.securityProfiles[uid]
 			isNew := !exists
 			userMap := map[string]any{
 				"username":   username,
 				"roles":      roles,
-				"realm_name": "native",
+				"realm_name": "default_native",
 				"email":      email,
 				"full_name":  fullName,
 			}
@@ -2522,6 +2522,16 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 				return true
 			}
 			rawUIDs := strings.Split(segs[2], ",")
+			dataFilterRaw := strings.TrimSpace(r.URL.Query().Get("data"))
+			var dataFilterKeys map[string]bool
+			if dataFilterRaw != "" && dataFilterRaw != "*" {
+				dataFilterKeys = make(map[string]bool)
+				for _, df := range strings.Split(dataFilterRaw, ",") {
+					if trimmedDF := strings.TrimSpace(df); trimmedDF != "" {
+						dataFilterKeys[trimmedDF] = true
+					}
+				}
+			}
 			s.mu.RLock()
 			profiles := []any{}
 			detailsMap := make(map[string]any)
@@ -2531,7 +2541,19 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					continue
 				}
 				if p, exists := s.securityProfiles[u]; exists && p != nil {
-					profiles = append(profiles, normalizeSecurityUserProfileR66(u, p))
+					np := normalizeSecurityUserProfileR66(u, p)
+					if dataFilterKeys != nil {
+						filteredData := make(map[string]any)
+						if dm, okD := np["data"].(map[string]any); okD {
+							for dk, dv := range dm {
+								if dataFilterKeys[dk] {
+									filteredData[dk] = dv
+								}
+							}
+						}
+						np["data"] = filteredData
+					}
+					profiles = append(profiles, np)
 				} else {
 					detailsMap[u] = map[string]any{
 						"type":   "resource_not_found_exception",
@@ -2807,17 +2829,20 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 				if callerP != nil && callerP.username != "" {
 					ownerName = callerP.username
 				}
+				normAccess, ccRoleDescs := normalizeCrossClusterAccessAndDescriptorsR68(access)
 				s.securityAPIKeys[id] = map[string]any{
-					"id":              id,
-					"name":            name,
-					"username":        ownerName,
-					"type":            "cross_cluster",
-					"access":          deepCloneDocMap(access),
-					"metadata":        deepCloneDocMap(meta),
-					"creation":        nowMS,
-					"expiration":      expVal,
-					"invalidated":     false,
-					"__secret_pbkdf2": hashSecuritySecretPBKDF2R67(secret),
+					"id":               id,
+					"name":             name,
+					"username":         ownerName,
+					"realm":            "default_native",
+					"type":             "cross_cluster",
+					"access":           normAccess,
+					"role_descriptors": ccRoleDescs,
+					"metadata":         deepCloneDocMap(meta),
+					"creation":         nowMS,
+					"expiration":       expVal,
+					"invalidated":      false,
+					"__secret_pbkdf2":  hashSecuritySecretPBKDF2R67(secret),
 				}
 				s.mu.Unlock()
 				s.bumpSecurityEpoch()
@@ -2850,11 +2875,25 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "cross_cluster api_key ["+keyID+"] not found")
 					return true
 				}
+				updated := false
 				if acc, okA := body["access"].(map[string]any); okA && acc != nil {
-					keyObj["access"] = deepCloneDocMap(acc)
+					normAcc, ccRoleDescs := normalizeCrossClusterAccessAndDescriptorsR68(acc)
+					prevAccBytes, _ := json.Marshal(keyObj["access"])
+					nextAccBytes, _ := json.Marshal(normAcc)
+					if string(prevAccBytes) != string(nextAccBytes) {
+						keyObj["access"] = normAcc
+						keyObj["role_descriptors"] = ccRoleDescs
+						updated = true
+					}
 				}
 				if meta, okM := body["metadata"].(map[string]any); okM {
-					keyObj["metadata"] = deepCloneDocMap(meta)
+					nextMeta := deepCloneDocMap(meta)
+					prevMetaBytes, _ := json.Marshal(keyObj["metadata"])
+					nextMetaBytes, _ := json.Marshal(nextMeta)
+					if string(prevMetaBytes) != string(nextMetaBytes) {
+						keyObj["metadata"] = nextMeta
+						updated = true
+					}
 				}
 				if expStr, okE := body["expiration"].(string); okE && strings.TrimSpace(expStr) != "" {
 					durMS, valid := parsePositiveESDurationMillis(expStr)
@@ -2864,10 +2903,13 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 						return true
 					}
 					keyObj["expiration"] = time.Now().UTC().UnixMilli() + durMS
+					updated = true
 				}
 				s.mu.Unlock()
-				s.bumpSecurityEpoch()
-				writeJSON(w, http.StatusOK, map[string]any{"updated": true})
+				if updated {
+					s.bumpSecurityEpoch()
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"updated": updated})
 				return true
 			}
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")

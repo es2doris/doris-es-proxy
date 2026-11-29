@@ -42,7 +42,7 @@ func runRound65SDKConformanceSubtests(
 
 	t.Run("Round65_01_SSLCertificatesDanglingShutdownAndReloadSecureSettings", func(t *testing.T) {
 		sslRaw := doRawR64(t, ctx, esClient, "ssl.certificates", esapi.SSLCertificatesRequest{}, http.StatusOK)
-		if !strings.Contains(sslRaw, "doris-es-proxy") {
+		if !strings.Contains(sslRaw, `"alias"`) || !strings.Contains(sslRaw, `"subject_dn"`) {
 			t.Fatalf("unexpected ssl.certificates payload: %s", sslRaw)
 		}
 
@@ -223,8 +223,8 @@ func runRound65SDKConformanceSubtests(
 		}
 		_, _ = io.ReadAll(freezeResp.Body)
 		_ = freezeResp.Body.Close()
-		if freezeResp.StatusCode != http.StatusOK {
-			t.Fatalf("POST /%s/_freeze unexpected status %d", snapIdx, freezeResp.StatusCode)
+		if freezeResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST /%s/_freeze unexpected status %d (want 400 on ES 8.15.5)", snapIdx, freezeResp.StatusCode)
 		}
 
 		doJSONR64(t, ctx, esClient, "indices.unfreeze", esapi.IndicesUnfreezeRequest{
@@ -489,7 +489,7 @@ func runRound65SDKConformanceSubtests(
 		doJSONR64(t, ctx, esClient, "search_application.post_behavioral_analytics_event", esapi.SearchApplicationPostBehavioralAnalyticsEventRequest{
 			CollectionName: baName,
 			EventType:      "page_view",
-			Body:           strings.NewReader(`{"event":{}}`),
+			Body:           strings.NewReader(`{"session":{"id":"s1"},"user":{"id":"u1"},"page":{"url":"https://example.com"}}`),
 		}, http.StatusOK)
 
 		doJSONR64(t, ctx, esClient, "search_application.get_behavioral_analytics", esapi.SearchApplicationGetBehavioralAnalyticsRequest{}, http.StatusOK)

@@ -34,6 +34,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/analysis"
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // ShredDocument transforms an Elasticsearch document (`rawSource`) into a flat Doris Stream Load
@@ -134,7 +135,9 @@ func ShredDocumentWithNow(
 	row := make(map[string]any, len(s.Fields)+len(s.NestedRoots)+8)
 	row["_id"] = id
 	row["_version"] = version
-	row["__DORIS_DELETE_SIGN__"] = 0
+	if !strings.EqualFold(strings.TrimSpace(s.TableKeyModel), "duplicate") {
+		row["__DORIS_DELETE_SIGN__"] = 0
+	}
 	if sizeB, hasSize := s.Fields["_size"]; hasSize && sizeB.ColumnName != "" {
 		rawLen := len(rawSource)
 		if rawLen == 0 {
@@ -872,7 +875,23 @@ func ShredDocumentWithNow(
 					}
 				}
 				if len(vec) > 0 {
+					elemType := strings.ToLower(strings.TrimSpace(curVecB.VectorElementType))
+					isFloatVec := elemType == "" || elemType == "float"
+					metric := strings.ToLower(strings.TrimSpace(curVecB.VectorMetric))
+					if metric == "" {
+						metric = "cosine"
+					}
+					if isFloatVec && s.VectorANNActive && s.VectorNormalizeCosine && metric == "cosine" {
+						vec = normalizeVectorL2F64(vec)
+					}
 					row[curVecB.ColumnName] = vec
+				}
+			} else if s.VectorANNActive && !curVecB.NotIndexed && !curVecB.AutoDims && curVecB.VectorDims > 0 {
+				elemType := strings.ToLower(strings.TrimSpace(curVecB.VectorElementType))
+				if elemType == "" || elemType == "float" {
+					// Apache Doris ANN columns are NOT NULL and require exact `dim` array length;
+					// supply a zero vector fallback when a partial document omits the field.
+					row[curVecB.ColumnName] = make([]float32, curVecB.VectorDims)
 				}
 			}
 		}
@@ -5224,6 +5243,22 @@ func parseExactVectorSignedByte(elem any) (int64, bool) {
 	}
 }
 
+func normalizeVectorL2F64(vec []float64) []float64 {
+	var sumSq float64
+	for _, v := range vec {
+		sumSq += v * v
+	}
+	if sumSq <= 0 || math.IsNaN(sumSq) || math.IsInf(sumSq, 0) {
+		return vec
+	}
+	norm := math.Sqrt(sumSq)
+	out := make([]float64, len(vec))
+	for i, v := range vec {
+		out[i] = v / norm
+	}
+	return out
+}
+
 func extractAndValidateTypedVectorValues(node any, path []string, b FieldBinding) ([]float64, bool, error) {
 	return extractAndValidateTypedVectorValuesWithMode(node, path, b, true)
 }
@@ -5406,7 +5441,7 @@ func matchSourceFilterGlob(pattern, candidate string) bool {
 		return true
 	}
 	reStr := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$"
-	re, err := regexp.Compile(reStr)
+	re, err := saferegex.Compile(reStr)
 	if err != nil {
 		return false
 	}

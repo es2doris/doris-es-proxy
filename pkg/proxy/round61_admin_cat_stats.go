@@ -4486,6 +4486,8 @@ func userRolesAllowMonitoringBulkR66(roleNames []string, securityRoles map[strin
 	return false
 }
 
+type monitoringBulkAuthorizedCtxKeyR68 struct{}
+
 func (s *Server) authorizeMonitoringBulkRequestR66(r *http.Request) (int, string, string) {
 	s.authMu.RLock()
 	basicAuthUser := strings.TrimSpace(s.basicAuthUser)
@@ -4756,7 +4758,8 @@ func (s *Server) handleMonitoringBulkR65(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
-	bulkReq := r.Clone(r.Context())
+	monCtx := context.WithValue(r.Context(), monitoringBulkAuthorizedCtxKeyR68{}, true)
+	bulkReq := r.Clone(monCtx)
 	bulkReq.URL.Path = "/_bulk"
 	bulkReq.Body = io.NopCloser(bytes.NewReader(bulkBuf.Bytes()))
 	bulkReq.ContentLength = int64(bulkBuf.Len())

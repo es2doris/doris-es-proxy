@@ -37,6 +37,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/analysis"
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
@@ -7264,7 +7265,7 @@ func evaluateCompletionSuggestSpecWithAliasesR61Search(
 	var compiledRegex *regexp.Regexp
 	if isRegexMode {
 		var rErr error
-		compiledRegex, rErr = regexp.Compile("^(?:" + rawInputQuery + ")")
+		compiledRegex, rErr = saferegex.Compile("^(?:" + rawInputQuery + ")")
 		if rErr != nil {
 			return nil, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid completion regex [%s]: %v", rawInputQuery, rErr)
 		}

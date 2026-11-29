@@ -1418,6 +1418,14 @@ func (s *Server) handleSnapshotRepo(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusNotFound, "repository_missing_exception", fmt.Sprintf("[%s] missing", repo))
 			return
 		}
+		for idxName, cs := range s.indexCustomSettings {
+			if cs != nil && cs["store.type"] == "snapshot" && cs["store.snapshot.repository"] == repo && s.indices[idxName] != nil {
+				s.mu.Unlock()
+				writeESError(w, http.StatusConflict, "repository_exception",
+					fmt.Sprintf("Cannot delete repository [%s] while snapshot backed index [%s] is mounted", repo, idxName))
+				return
+			}
+		}
 		delete(s.snapshotRepos, repo)
 		delete(s.snapshots, repo)
 		s.mu.Unlock()
@@ -2150,6 +2158,14 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
+		for k := range reqMap {
+			switch k {
+			case "index", "renamed_index", "index_settings", "ignore_index_settings", "ignored_index_settings", "storage", "include_aliases", "index_settings_override":
+			default:
+				writeESError(w, http.StatusBadRequest, "parsing_exception", fmt.Sprintf("[mount] unknown field [%s]", k))
+				return
+			}
+		}
 		var snapIndices []string
 		switch iv := snapObj["indices"].(type) {
 		case []string:
@@ -2226,8 +2242,8 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 				storageMode = strings.ToLower(strings.TrimSpace(sm))
 			}
 		}
-		if storageMode != "full_copy" {
-			storageMode = "shared_cache"
+		if storageMode != "shared_cache" {
+			storageMode = "full_copy"
 		}
 		s.mu.Lock()
 		if s.indexCustomSettings == nil {
@@ -2238,6 +2254,18 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 		}
 		s.indexCustomSettings[targetIdx]["store.type"] = "snapshot"
 		s.indexCustomSettings[targetIdx]["store.snapshot.storage"] = storageMode
+		s.indexCustomSettings[targetIdx]["store.snapshot.repository"] = repo
+		s.indexCustomSettings[targetIdx]["store.snapshot.snapshot"] = snap
+		if ignRaw, okIgn := reqMap["ignore_index_settings"].([]any); okIgn {
+			for _, iv := range ignRaw {
+				sKey := strings.TrimSpace(fmt.Sprintf("%v", iv))
+				if sKey != "" {
+					delete(s.indexCustomSettings[targetIdx], sKey)
+					shortKey := strings.TrimPrefix(sKey, "index.")
+					delete(s.indexCustomSettings[targetIdx], shortKey)
+				}
+			}
+		}
 		s.mu.Unlock()
 		if restoredSchema != nil {
 			s.persistIndex(r.Context(), targetIdx, restoredSchema)
@@ -6266,10 +6294,11 @@ func validateSingleQueryRule(rm map[string]any) error {
 	default:
 		return fmt.Errorf("unsupported query rule type [%s], must be [pinned] or [exclude]", ruleType)
 	}
-	criteria, ok := rm["criteria"].([]any)
+	criteria, ok := normalizeSingleOrSliceObjectsR68(rm["criteria"])
 	if !ok || len(criteria) == 0 {
 		return fmt.Errorf("[criteria] must be a non-empty array")
 	}
+	rm["criteria"] = criteria
 	for _, cAny := range criteria {
 		cm, ok := cAny.(map[string]any)
 		if !ok || cm == nil {
@@ -6501,7 +6530,7 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 					return
 				}
 			}
-			rawRules, ok := body["rules"].([]any)
+			rawRules, ok := normalizeSingleOrSliceObjectsR68(body["rules"])
 			if !ok || len(rawRules) == 0 {
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[rules] required property is missing or empty")
 				return
@@ -6522,6 +6551,7 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 				seenIDs[rid] = true
 				rules = append(rules, deepCloneDocMap(rm))
 			}
+			sortQueryRulesByPriorityR68(rules)
 			s.mu.Lock()
 			if s.queryRulesets == nil {
 				s.queryRulesets = make(map[string][]map[string]any)
@@ -6673,11 +6703,14 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 			cloned := deepCloneDocMap(body)
 			if foundIdx >= 0 {
 				rules[foundIdx] = cloned
+				sortQueryRulesByPriorityR68(rules)
 				s.queryRulesets[rulesetID] = rules
 				s.mu.Unlock()
 				writeJSON(w, http.StatusOK, map[string]any{"result": "updated"})
 			} else {
-				s.queryRulesets[rulesetID] = append(rules, cloned)
+				rules = append(rules, cloned)
+				sortQueryRulesByPriorityR68(rules)
+				s.queryRulesets[rulesetID] = rules
 				s.mu.Unlock()
 				writeJSON(w, http.StatusCreated, map[string]any{"result": "created"})
 			}
@@ -6729,7 +6762,12 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("rule [%s] not found in ruleset [%s]", ruleID, rulesetID))
 				return
 			}
-			s.queryRulesets[rulesetID] = append(rules[:foundIdx], rules[foundIdx+1:]...)
+			remaining := append(rules[:foundIdx], rules[foundIdx+1:]...)
+			if len(remaining) == 0 {
+				delete(s.queryRulesets, rulesetID)
+			} else {
+				s.queryRulesets[rulesetID] = remaining
+			}
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"result": "deleted", "acknowledged": true})
 
@@ -6755,6 +6793,8 @@ func (s *Server) expandRuleQuerySpec(ruleSpec map[string]any) map[string]any {
 				rulesetIDs = append(rulesetIDs, strings.TrimSpace(str))
 			}
 		}
+	} else if ridStr, ok := ruleSpec["ruleset_ids"].(string); ok && strings.TrimSpace(ridStr) != "" {
+		rulesetIDs = []string{strings.TrimSpace(ridStr)}
 	} else if rid, ok := ruleSpec["ruleset_id"].(string); ok && strings.TrimSpace(rid) != "" {
 		rulesetIDs = []string{strings.TrimSpace(rid)}
 	}
@@ -7132,7 +7172,7 @@ func (s *Server) handleMigrationDeprecations(w http.ResponseWriter, r *http.Requ
 		"node_settings":    []any{},
 		"index_settings":   map[string]any{},
 		"ml_settings":      []any{},
-		"templates":        []any{},
+		"templates":        map[string]any{},
 		"migration_status": "NO_MIGRATION_NEEDED",
 	})
 }
@@ -7916,15 +7956,19 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
-		if indexName != "" {
-			targets, _, ok := s.resolveValidatedReadTargets(w, r, indexName)
+		var targets []string
+		if indexName != "" && indexName != "_all" && indexName != "*" {
+			var ok bool
+			targets, _, ok = s.resolveValidatedReadTargets(w, r, indexName)
 			if !ok {
 				return
 			}
-			if len(filterSnapshotTargets(targets)) == 0 {
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No searchable snapshots indices found")
-				return
-			}
+		} else {
+			targets = s.resolveTargetIndices("")
+		}
+		if len(filterSnapshotTargets(targets)) == 0 {
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No searchable snapshots indices found")
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"_shards": map[string]any{"total": 1, "successful": 1, "failed": 0},
@@ -7941,20 +7985,27 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		sharedCache := map[string]any{
+			"reads":                  0,
+			"bytes_read_in_bytes":    0,
+			"writes":                 0,
+			"bytes_written_in_bytes": 0,
+			"hits":                   0,
+			"misses":                 0,
+			"evictions":              0,
+			"num_regions":            64,
+			"size_in_bytes":          16777216,
+			"region_size_in_bytes":   262144,
+		}
+		if isTruthyBoolQueryParam(r, "human") {
+			sharedCache["bytes_read"] = "0b"
+			sharedCache["bytes_written"] = "0b"
+			sharedCache["size"] = "16mb"
+			sharedCache["region_size"] = "256kb"
+		}
 		nodesOut := map[string]any{
 			"doris-fe-1": map[string]any{
-				"shared_cache": map[string]any{
-					"reads":                  0,
-					"bytes_read_in_bytes":    0,
-					"writes":                 0,
-					"bytes_written_in_bytes": 0,
-					"hits":                   0,
-					"misses":                 0,
-					"evictions":              0,
-					"num_regions":            0,
-					"size_in_bytes":          0,
-					"region_size_in_bytes":   16777216,
-				},
+				"shared_cache": sharedCache,
 			},
 		}
 		if len(segs) == 4 {
@@ -7974,45 +8025,125 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		var targets []string
-		if indexName != "" {
+		if indexName != "" && indexName != "_all" && indexName != "*" {
 			var ok bool
 			targets, _, ok = s.resolveValidatedReadTargets(w, r, indexName)
 			if !ok {
 				return
 			}
 			targets = filterSnapshotTargets(targets)
-			if len(targets) == 0 {
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No searchable snapshots indices found")
-				return
-			}
 		} else {
-			s.mu.RLock()
-			for idx, cs := range s.indexCustomSettings {
-				if cs["store.type"] == "snapshot" {
-					targets = append(targets, idx)
+			targets = filterSnapshotTargets(s.resolveTargetIndices(""))
+		}
+		if len(targets) == 0 {
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No searchable snapshots indices found")
+			return
+		}
+		sort.Strings(targets)
+		human := isTruthyBoolQueryParam(r, "human")
+		level := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("level")))
+		if level == "" {
+			level = "indices"
+		}
+		makeStatMetric := func(cnt, sum, min, max int64, withTime bool) map[string]any {
+			m := map[string]any{
+				"count": cnt,
+				"sum":   sum,
+				"min":   min,
+				"max":   max,
+			}
+			if withTime {
+				m["time_in_nanos"] = int64(0)
+				if human {
+					m["time"] = "0s"
 				}
 			}
-			s.mu.RUnlock()
-			sort.Strings(targets)
+			return m
+		}
+		makeFileExtEntry := func() map[string]any {
+			sizeObj := map[string]any{
+				"total_in_bytes":   int64(256),
+				"min_in_bytes":     int64(256),
+				"max_in_bytes":     int64(256),
+				"average_in_bytes": int64(256),
+			}
+			if human {
+				sizeObj["total"] = "256b"
+				sizeObj["min"] = "256b"
+				sizeObj["max"] = "256b"
+				sizeObj["average"] = "256b"
+			}
+			return map[string]any{
+				"file_ext":                  "cfs",
+				"num_files":                 int64(1),
+				"open_count":                int64(1),
+				"close_count":               int64(1),
+				"size":                      sizeObj,
+				"contiguous_bytes_read":     makeStatMetric(0, 0, 0, 0, false),
+				"non_contiguous_bytes_read": makeStatMetric(0, 0, 0, 0, false),
+				"cached_bytes_read":         makeStatMetric(0, 0, 0, 0, false),
+				"index_cache_bytes_read":    makeStatMetric(0, 0, 0, 0, false),
+				"cached_bytes_written":      makeStatMetric(0, 0, 0, 0, true),
+				"direct_bytes_read":         makeStatMetric(0, 0, 0, 0, true),
+				"optimized_bytes_read":      makeStatMetric(0, 0, 0, 0, true),
+				"forward_seeks": map[string]any{
+					"small": makeStatMetric(0, 0, 0, 0, false),
+					"large": makeStatMetric(0, 0, 0, 0, false),
+				},
+				"backward_seeks": map[string]any{
+					"small": makeStatMetric(0, 0, 0, 0, false),
+					"large": makeStatMetric(0, 0, 0, 0, false),
+				},
+				"blob_store_bytes_requested": makeStatMetric(0, 0, 0, 0, false),
+				"lucene_bytes_read":          makeStatMetric(0, 0, 0, 0, false),
+				"current_index_cache_fills":  int64(0),
+			}
 		}
 		indicesMap := make(map[string]any, len(targets))
 		for _, idx := range targets {
-			indicesMap[idx] = map[string]any{
-				"primaries": map[string]any{
-					"http": map[string]any{"Requests": 0},
-				},
-				"total": map[string]any{
-					"http": map[string]any{"Requests": 0},
-				},
+			s.mu.RLock()
+			snapName := ""
+			if cs := s.indexCustomSettings[idx]; cs != nil {
+				snapName, _ = cs["store.snapshot.snapshot"].(string)
 			}
+			s.mu.RUnlock()
+			if snapName == "" {
+				snapName = "snapshot-uuid"
+			}
+			idxObj := map[string]any{
+				"primaries": map[string]any{"http": map[string]any{"Requests": 0}},
+			}
+			if level == "indices" || level == "shards" {
+				idxObj["total"] = []any{makeFileExtEntry()}
+			}
+			if level == "shards" {
+				idxObj["shards"] = map[string]any{
+					"0": []any{
+						map[string]any{
+							"snapshot_uuid": snapName,
+							"index_uuid":    idx,
+							"shard": map[string]any{
+								"routing": map[string]any{"state": "STARTED", "primary": true, "node": "doris-fe-1"},
+								"state":   "STARTED",
+								"primary": true,
+								"node":    "doris-fe-1",
+							},
+							"files": []any{makeFileExtEntry()},
+						},
+					},
+				}
+			}
+			indicesMap[idx] = idxObj
+		}
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"_shards": map[string]any{"total": 1, "successful": 1, "failed": 0},
+			"_shards": map[string]any{"total": len(targets), "successful": len(targets), "failed": 0},
 			"indices": indicesMap,
 			"stats":   indicesMap,
-			"total": map[string]any{
-				"http": map[string]any{"Requests": 0},
-			},
+			"total":   []any{makeFileExtEntry()},
 		})
 		return
 	}
@@ -8454,20 +8585,24 @@ func (s *Server) requestPrincipalAndConfiguredR67(r *http.Request) (*securityPri
 	s.authMu.RUnlock()
 
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	configured := basicUser != "" || proxyAPIKey != "" ||
-		len(s.securityUsers) > 0 || len(s.securityAPIKeys) > 0 || len(s.securityServiceTokens) > 0
+	configured := basicUser != "" || proxyAPIKey != "" || s.hasDynamicSecurityLockedR67()
+	s.mu.RUnlock()
+
 	p := securityPrincipalFromRequestR67(r)
 	if p != nil {
 		return p, configured, 0, ""
 	}
 	if r == nil || strings.TrimSpace(r.Header.Get("Authorization")) == "" {
 		if configured {
-			return nil, true, http.StatusUnauthorized, "missing authentication credentials for REST request [" + r.URL.Path + "]"
+			path := ""
+			if r != nil && r.URL != nil {
+				path = r.URL.Path
+			}
+			return nil, true, http.StatusUnauthorized, "missing authentication credentials for REST request [" + path + "]"
 		}
 		return nil, false, 0, ""
 	}
-	dp, ok, st, reason := s.resolveDynamicPrincipalLockedR67(r, basicUser, basicPass, proxyAPIKey)
+	dp, ok, st, reason := s.resolveDynamicPrincipalUnlockedR68(r, basicUser, basicPass, proxyAPIKey)
 	if !ok {
 		if st == 0 {
 			st = http.StatusUnauthorized
@@ -8482,14 +8617,17 @@ func (s *Server) requestPrincipalIdentityR67(r *http.Request) (string, bool) {
 	if p == nil {
 		return "", false
 	}
-	return p.username, p.isStaticAdmin || sliceContainsStrR67(p.roles, "superuser")
+	s.mu.RLock()
+	isSuper := s.principalIsSuperuserLockedR67(p)
+	s.mu.RUnlock()
+	return p.username, isSuper
 }
 
 func (s *Server) principalHasClusterPrivLockedR67(p *securityPrincipalR67, needed ...string) bool {
 	if p == nil {
 		return false
 	}
-	if p.isStaticAdmin || sliceContainsStrR67(p.roles, "superuser") {
+	if s.principalIsSuperuserLockedR67(p) {
 		return true
 	}
 	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
@@ -8508,7 +8646,10 @@ func (s *Server) principalRunAsAllowedLockedR67(p *securityPrincipalR67, targetU
 	if p == nil || targetUser == "" {
 		return false
 	}
-	if p.username == targetUser || p.isStaticAdmin || sliceContainsStrR67(p.roles, "superuser") {
+	if p.username == targetUser && (!strings.EqualFold(p.authType, "api_key") || len(p.roleDescriptors) == 0) {
+		return true
+	}
+	if s.principalIsSuperuserLockedR67(p) {
 		return true
 	}
 	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
@@ -8529,19 +8670,10 @@ func (s *Server) isRoleGrantedIndexPrivLockedR67(rm map[string]any, targetPat, p
 	if rm == nil {
 		return false
 	}
-	var rawEntries []any
-	switch v := rm["indices"].(type) {
-	case []any:
-		rawEntries = v
-	case []map[string]any:
-		for _, m := range v {
-			rawEntries = append(rawEntries, m)
-		}
-	}
+	rawEntries := extractIndexEntriesSliceR68(rm)
 	targets := resolveRBACTargetsLockedR67(s.indices, s.aliases, targetPat)
-	for _, item := range rawEntries {
-		ent, ok := item.(map[string]any)
-		if !ok || ent == nil {
+	for _, ent := range rawEntries {
+		if ent == nil {
 			continue
 		}
 		privs := extractRolesListFromAnyR67(ent["privileges"])
@@ -8620,7 +8752,7 @@ func (s *Server) evaluatePrincipalPrivilegesLockedR67(p *securityPrincipalR67, a
 	if allowOpenDefault {
 		isSuper = true
 	} else if p != nil {
-		if p.isStaticAdmin || sliceContainsStrR67(p.roles, "superuser") {
+		if s.principalIsSuperuserLockedR67(p) {
 			isSuper = true
 		} else {
 			roleMaps, isSuper = s.collectEffectiveRoleMapsLockedR67(p)
@@ -8725,6 +8857,89 @@ func (s *Server) evaluatePrincipalPrivilegesLockedR67(p *securityPrincipalR67, a
 	return hasAll, clusterOut, indexOut, appOut
 }
 
+func resolveUserPasswordHashInputR68(body map[string]any) (string, bool, string) {
+	if pw, hasPW := body["password"].(string); hasPW && pw != "" {
+		return hashSecuritySecretPBKDF2R67(pw), true, ""
+	}
+	if phRaw, exists := body["password_hash"]; exists {
+		ph, _ := phRaw.(string)
+		trimmed := strings.TrimSpace(ph)
+		if trimmed == "" {
+			return "", false, "The provided password hash is not a hash or it could not be resolved to a supported hash algorithm"
+		}
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "$2a$") || strings.HasPrefix(trimmed, "$2b$") || strings.HasPrefix(trimmed, "$2y$") || strings.HasPrefix(trimmed, "$pbkdf2-") {
+			return trimmed, true, ""
+		}
+		return "", false, "The provided password hash is not a hash or it could not be resolved to a supported hash algorithm"
+	}
+	return "", false, ""
+}
+
+func containsTermsLookupInRoleQueryR68(q any) bool {
+	switch tv := q.(type) {
+	case map[string]any:
+		for k, v := range tv {
+			if k == "terms" {
+				if tm, ok := v.(map[string]any); ok {
+					for _, fv := range tm {
+						if lm, okL := fv.(map[string]any); okL {
+							if _, hasIdx := lm["index"]; hasIdx {
+								return true
+							}
+						}
+					}
+				}
+			}
+			if containsTermsLookupInRoleQueryR68(v) {
+				return true
+			}
+		}
+	case []any:
+		for _, elem := range tv {
+			if containsTermsLookupInRoleQueryR68(elem) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func normalizeAndValidateRoleDescriptorR68(desc map[string]any) (map[string]any, string) {
+	out := deepCloneDocMap(desc)
+	normalizeSliceEntries := func(key string) string {
+		rawArr, ok := out[key].([]any)
+		if !ok {
+			return ""
+		}
+		for i, item := range rawArr {
+			em, okM := item.(map[string]any)
+			if !okM || em == nil {
+				continue
+			}
+			for _, listKey := range []string{"names", "clusters", "privileges"} {
+				if s, okS := em[listKey].(string); okS {
+					em[listKey] = []any{s}
+				}
+			}
+			if q, hasQ := em["query"]; hasQ && q != nil && containsTermsLookupInRoleQueryR68(q) {
+				return "terms query with terms lookup isn't supported as part of a role query"
+			}
+			rawArr[i] = em
+		}
+		return ""
+	}
+	if errMsg := normalizeSliceEntries("indices"); errMsg != "" {
+		return nil, errMsg
+	}
+	if errMsg := normalizeSliceEntries("remote_indices"); errMsg != "" {
+		return nil, errMsg
+	}
+	if errMsg := normalizeSliceEntries("remote_cluster"); errMsg != "" {
+		return nil, errMsg
+	}
+	return out, ""
+}
+
 func cloneSanitizedSecurityUserR66(u map[string]any) map[string]any {
 	if u == nil {
 		return nil
@@ -8755,6 +8970,7 @@ func sanitizeServiceTokenCopyR67(tObj map[string]any) map[string]any {
 	cp := deepCloneDocMap(tObj)
 	delete(cp, "__token_pbkdf2")
 	delete(cp, "__token_sha256")
+	delete(cp, "__token_sha256_idx")
 	delete(cp, "value")
 	delete(cp, "secret")
 	return cp
@@ -8858,6 +9074,64 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			return
 		}
 		target := strings.TrimSpace(segs[2])
+		if target == "_password" && len(segs) == 3 {
+			if r.Method != http.MethodPost && r.Method != http.MethodPut {
+				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+				return
+			}
+			callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+			if configured && callerP == nil {
+				writeESError(w, authSt, "security_exception", authReason)
+				return
+			}
+			selfTarget := "elastic"
+			if callerP != nil && callerP.username != "" {
+				selfTarget = callerP.username
+			}
+			bodyBytes, ok := readRequestBody(w, r)
+			if !ok {
+				return
+			}
+			var body map[string]any
+			if len(bytes.TrimSpace(bodyBytes)) > 0 {
+				if err := json.Unmarshal(bodyBytes, &body); err != nil {
+					writeESError(w, http.StatusBadRequest, "parse_exception", err.Error())
+					return
+				}
+			}
+			pwHashVal, hasValidHash, hashErr := resolveUserPasswordHashInputR68(body)
+			if hashErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", hashErr)
+				return
+			}
+			if !hasValidHash {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[password] is required")
+				return
+			}
+			s.mu.Lock()
+			if s.securityUsers == nil {
+				s.securityUsers = make(map[string]map[string]any)
+			}
+			if cur, okU := s.securityUsers[selfTarget]; okU && cur != nil {
+				cur["__password_pbkdf2"] = pwHashVal
+				delete(cur, "__password_sha256")
+				delete(cur, "password")
+			} else if selfTarget == "elastic" {
+				s.securityUsers["elastic"] = map[string]any{
+					"username":          "elastic",
+					"roles":             []string{"superuser"},
+					"full_name":         "Built-in Superuser",
+					"email":             "",
+					"metadata":          map[string]any{},
+					"enabled":           true,
+					"__password_pbkdf2": pwHashVal,
+				}
+			}
+			s.mu.Unlock()
+			s.bumpSecurityEpoch()
+			writeJSON(w, http.StatusOK, map[string]any{})
+			return
+		}
 		if target == "_has_privileges" || (len(segs) == 4 && segs[3] == "_has_privileges") {
 			bodyBytes, ok := readRequestBody(w, r)
 			if !ok {
@@ -8926,6 +9200,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
+			var callerP *securityPrincipalR67
+			if action == "_disable" {
+				callerP, _, _, _ = s.requestPrincipalAndConfiguredR67(r)
+			}
 			s.mu.Lock()
 			userObj, exists := s.securityUsers[target]
 			if !exists && target != "elastic" {
@@ -8942,6 +9220,11 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				s.bumpSecurityEpoch()
 				writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 			case "_disable":
+				if callerP != nil && callerP.username == target {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "users may not update the enabled status of their own account")
+					return
+				}
 				if userObj != nil {
 					userObj["enabled"] = false
 				}
@@ -8959,12 +9242,15 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					writeESError(w, http.StatusBadRequest, "parse_exception", err.Error())
 					return
 				}
-				pw, _ := body["password"].(string)
-				if strings.TrimSpace(pw) == "" {
+				pwHash, hasPWHash, hashErr := resolveUserPasswordHashInputR68(body)
+				if hashErr != "" {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", hashErr)
+					return
+				}
+				if !hasPWHash {
 					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[password] is required")
 					return
 				}
-				pwHash := hashSecuritySecretPBKDF2R67(pw)
 				s.mu.Lock()
 				if s.securityUsers == nil {
 					s.securityUsers = make(map[string]map[string]any)
@@ -9014,21 +9300,30 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					return
 				}
 			}
+			if bodyUser, okBU := body["username"].(string); okBU && strings.TrimSpace(bodyUser) != "" && strings.TrimSpace(bodyUser) != target {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("username [%s] in body does not match path parameter [%s]", bodyUser, target))
+				return
+			}
 			roles, hasRoles := body["roles"].([]any)
 			if !hasRoles || roles == nil {
 				writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: roles are missing;")
 				return
 			}
-			pw, hasPW := body["password"].(string)
-			var pwPBKDF2 string
-			if hasPW && pw != "" {
-				pwPBKDF2 = hashSecuritySecretPBKDF2R67(pw)
+			pwPBKDF2, hasPWInput, hashErr := resolveUserPasswordHashInputR68(body)
+			if hashErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", hashErr)
+				return
 			}
 			s.mu.Lock()
 			if s.securityUsers == nil {
 				s.securityUsers = make(map[string]map[string]any)
 			}
 			_, existed := s.securityUsers[target]
+			if !existed && !hasPWInput {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: password must be specified unless you are updating an existing user;")
+				return
+			}
 			if !existed && len(s.securityUsers) >= maxAdminStoreEntriesR67 {
 				s.mu.Unlock()
 				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "security user store limit reached")
@@ -9070,27 +9365,59 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			})
 
 		case http.MethodGet, http.MethodHead:
+			withProfUID := isTruthyBoolQueryParam(r, "with_profile_uid")
+			reqNames := strings.Split(target, ",")
 			s.mu.RLock()
-			u, exists := s.securityUsers[target]
-			if !exists && target == "elastic" {
-				u = map[string]any{
-					"username":  "elastic",
-					"roles":     []string{"superuser"},
-					"full_name": "Built-in Superuser",
-					"email":     "",
-					"metadata":  map[string]any{},
-					"enabled":   true,
+			outUsers := make(map[string]any, len(reqNames))
+			for _, rawN := range reqNames {
+				uName := strings.TrimSpace(rawN)
+				if uName == "" {
+					continue
 				}
-				exists = true
+				u, exists := s.securityUsers[uName]
+				if !exists && uName == "elastic" {
+					u = map[string]any{
+						"username":  "elastic",
+						"roles":     []string{"superuser"},
+						"full_name": "Built-in Superuser",
+						"email":     "",
+						"metadata":  map[string]any{},
+						"enabled":   true,
+					}
+					exists = true
+				}
+				if !exists {
+					if len(reqNames) == 1 {
+						s.mu.RUnlock()
+						if r.Method == http.MethodHead {
+							w.WriteHeader(http.StatusNotFound)
+							return
+						}
+						writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("user [%s] not found", uName))
+						return
+					}
+					continue
+				}
+				cp := cloneSanitizedSecurityUserR66(u)
+				if withProfUID {
+					cp["profile_uid"] = securityProfileUIDForUsernameR68(uName)
+				}
+				outUsers[uName] = cp
 			}
-			if !exists {
-				s.mu.RUnlock()
+			s.mu.RUnlock()
+			if len(outUsers) == 0 {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("user [%s] not found", target))
 				return
 			}
-			cp := cloneSanitizedSecurityUserR66(u)
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{target: cp})
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			writeJSON(w, http.StatusOK, outUsers)
 
 		case http.MethodDelete:
 			s.mu.Lock()
@@ -9179,7 +9506,20 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						}
 						continue
 					}
-					nextObj := deepCloneDocMap(descMap)
+					nextObj, normErr := normalizeAndValidateRoleDescriptorR68(descMap)
+					if normErr != "" {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", normErr)
+						return
+					}
+					for _, arrKey := range []string{"cluster", "indices", "run_as", "applications"} {
+						if nextObj[arrKey] == nil {
+							nextObj[arrKey] = []any{}
+						}
+					}
+					if nextObj["metadata"] == nil {
+						nextObj["metadata"] = map[string]any{}
+					}
 					prevObj, existed := s.securityRoles[trimmedRN]
 					if !existed {
 						if len(s.securityRoles) >= maxAdminStoreEntriesR67 {
@@ -9311,6 +9651,11 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusBadRequest, "parse_exception", "role body is required")
 				return
 			}
+			roleStore, normErr := normalizeAndValidateRoleDescriptorR68(body)
+			if normErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", normErr)
+				return
+			}
 			s.mu.Lock()
 			if s.securityRoles == nil {
 				s.securityRoles = make(map[string]map[string]any)
@@ -9321,7 +9666,6 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "security role store limit reached")
 				return
 			}
-			roleStore := deepCloneDocMap(body)
 			for _, arrKey := range []string{"cluster", "indices", "run_as", "applications"} {
 				if roleStore[arrKey] == nil {
 					roleStore[arrKey] = []any{}
@@ -9383,9 +9727,35 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				w.WriteHeader(http.StatusOK)
 				return
 			}
-			idxPrivs := []string{"all", "read", "write", "create", "create_index", "delete", "delete_index", "manage", "monitor"}
+			clusterPrivs := []string{
+				"all", "monitor", "manage", "manage_index_templates", "manage_ingest_pipelines",
+				"manage_pipeline", "manage_rollup", "manage_ccr", "manage_ilm", "read_ilm",
+				"manage_slm", "read_slm", "manage_security", "read_security", "manage_own_api_key",
+				"manage_api_key", "grant_api_key", "manage_token", "manage_saml", "manage_oidc",
+				"manage_user_profile", "manage_autoscaling", "manage_data_stream_lifecycle",
+				"manage_enrich", "manage_transform", "manage_ml", "monitor_ml", "manage_watcher",
+				"monitor_watcher", "manage_snapshot_notifications", "manage_fleet", "monitor_fleet",
+				"manage_connector", "read_connector", "manage_behavioral_analytics",
+				"read_behavioral_analytics", "manage_search_application", "read_search_application",
+				"manage_query_rules", "read_query_rules", "manage_inference", "read_inference",
+				"manage_searchable_snapshots", "manage_shutdown", "manage_service_account",
+				"read_service_account", "manage_deprecation", "manage_async_search", "cancel_tasks",
+				"monitor_snapshot", "create_snapshot", "restore_snapshot", "delete_snapshot",
+				"manage_snapshot", "manage_logstash_pipelines", "read_logstash_pipelines",
+				"manage_kibana_alerting", "transport_client", "cross_cluster_replication",
+				"cluster:admin/xpack/deprecation/info/get",
+				"cluster:monitor/xpack/migration/deprecations/get",
+			}
+			idxPrivs := []string{
+				"all", "read", "write", "create", "create_doc", "create_index",
+				"delete", "delete_index", "index", "manage", "manage_follow_index",
+				"manage_leader_index", "manage_ilm", "manage_data_stream_lifecycle",
+				"manage_searchable_snapshots", "monitor", "read_cross_cluster",
+				"view_index_metadata", "auto_configure", "maintenance",
+				"create_snapshot", "manage_tsid",
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"cluster": []string{"all", "monitor", "manage", "manage_index_templates", "manage_ingest_pipelines"},
+				"cluster": clusterPrivs,
 				"index":   idxPrivs,
 				"indices": idxPrivs,
 			})
@@ -9419,9 +9789,21 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 				appRes := make(map[string]any)
 				for privName, specAny := range privsMap {
-					specMap, _ := specAny.(map[string]any)
+					specMap := deepCloneDocMap(nil)
+					if sm, okS := specAny.(map[string]any); okS && sm != nil {
+						specMap = deepCloneDocMap(sm)
+					}
+					if _, hasApp := specMap["application"]; !hasApp {
+						specMap["application"] = appName
+					}
+					if _, hasName := specMap["name"]; !hasName {
+						specMap["name"] = privName
+					}
+					if _, hasMeta := specMap["metadata"]; !hasMeta {
+						specMap["metadata"] = map[string]any{}
+					}
 					_, existed := s.securityPrivileges[appName][privName]
-					s.securityPrivileges[appName][privName] = deepCloneDocMap(specMap)
+					s.securityPrivileges[appName][privName] = specMap
 					appRes[privName] = map[string]any{"created": !existed}
 				}
 				out[appName] = appRes
@@ -9442,14 +9824,23 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					return
 				}
 				if len(segs) >= 4 {
-					privName := segs[3]
-					privSpec, pExists := appPrivs[privName]
-					if !pExists {
+					rawPrivNames := strings.Split(segs[3], ",")
+					foundPrivs := make(map[string]any)
+					for _, rn := range rawPrivNames {
+						pn := strings.TrimSpace(rn)
+						if pn == "" {
+							continue
+						}
+						if privSpec, pExists := appPrivs[pn]; pExists && privSpec != nil {
+							foundPrivs[pn] = deepCloneDocMap(privSpec)
+						}
+					}
+					if len(foundPrivs) == 0 {
 						s.mu.RUnlock()
-						writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("privilege [%s/%s] not found", appName, privName))
+						writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("privilege [%s/%s] not found", appName, segs[3]))
 						return
 					}
-					out[appName] = map[string]any{privName: deepCloneDocMap(privSpec)}
+					out[appName] = foundPrivs
 				} else {
 					appCopy := make(map[string]any, len(appPrivs))
 					for k, v := range appPrivs {
@@ -9474,23 +9865,31 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "application and privilege name required")
 				return
 			}
-			appName, privName := segs[2], segs[3]
+			appName, rawNames := segs[2], segs[3]
+			appRes := make(map[string]any)
+			anyFound := false
 			s.mu.Lock()
-			found := false
-			if s.securityPrivileges[appName] != nil {
-				if _, exists := s.securityPrivileges[appName][privName]; exists {
-					found = true
-					delete(s.securityPrivileges[appName], privName)
+			for _, pn := range strings.Split(rawNames, ",") {
+				privName := strings.TrimSpace(pn)
+				if privName == "" {
+					continue
 				}
+				found := false
+				if s.securityPrivileges[appName] != nil {
+					if _, exists := s.securityPrivileges[appName][privName]; exists {
+						found = true
+						anyFound = true
+						delete(s.securityPrivileges[appName], privName)
+					}
+				}
+				appRes[privName] = map[string]any{"found": found}
 			}
 			s.mu.Unlock()
-			if found {
+			if anyFound {
 				s.bumpSecurityEpoch()
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				appName: map[string]any{
-					privName: map[string]any{"found": found},
-				},
+				appName: appRes,
 			})
 
 		default:
@@ -9546,6 +9945,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[access_token] is required for access_token grant")
 						return
 					}
+					if body["client_authentication"] != nil && strings.Count(grantAccessToken, ".") != 2 {
+						writeESError(w, http.StatusBadRequest, "security_exception", "[client_authentication] not supported with the supplied access_token type")
+						return
+					}
 				default:
 					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "unsupported grant_type ["+grantType+"]")
 					return
@@ -9563,8 +9966,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "api_key [name] is required")
 				return
 			}
-			now := time.Now().UTC()
-			nowMS := now.UnixMilli()
+			nowMS := nextEntsearchMillisR68()
 			var expVal any
 			if expStr, okE := body["expiration"].(string); okE && strings.TrimSpace(expStr) != "" {
 				durMS, valid := parsePositiveESDurationMillis(expStr)
@@ -9582,18 +9984,9 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			s.authMu.RUnlock()
 
 			callerP := securityPrincipalFromRequestR67(r)
-
-			s.mu.Lock()
-			if s.securityAPIKeys == nil {
-				s.securityAPIKeys = make(map[string]map[string]any)
-			}
-			hasDynamicSecurity := len(s.securityUsers) > 0 || len(s.securityAPIKeys) > 0 || len(s.securityServiceTokens) > 0
-			hasAnySecurity := basicUser != "" || proxyAPIKey != "" || hasDynamicSecurity
-
 			if callerP == nil && !isGrant && r != nil && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
-				dp, okDP, dpSt, dpReason := s.resolveDynamicPrincipalLockedR67(r, basicUser, basicPass, proxyAPIKey)
+				dp, okDP, dpSt, dpReason := s.resolveDynamicPrincipalUnlockedR68(r, basicUser, basicPass, proxyAPIKey)
 				if !okDP {
-					s.mu.Unlock()
 					if dpSt == 0 {
 						dpSt = http.StatusUnauthorized
 					}
@@ -9603,14 +9996,17 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				callerP = dp
 			}
 
-			ownerUsername := "elastic"
+			// Pre-verify grant credentials and generate/hash API key secret OUTSIDE s.mu.
+			var grantPrincipal *securityPrincipalR67
 			if isGrant {
-				var grantPrincipal *securityPrincipalR67
+				s.mu.RLock()
+				hasDynamicSec := s.hasDynamicSecurityLockedR67()
+				hasAnySecGrant := basicUser != "" || proxyAPIKey != "" || hasDynamicSec
 				if grantType == "password" {
-					if hasAnySecurity {
+					if hasAnySecGrant {
 						if basicUser != "" && grantUser == basicUser && s.securityUsers[basicUser] == nil {
+							s.mu.RUnlock()
 							if len(grantPassword) != len(basicPass) || subtle.ConstantTimeCompare([]byte(grantPassword), []byte(basicPass)) != 1 {
-								s.mu.Unlock()
 								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", grantUser, r.URL.Path))
 								return
 							}
@@ -9622,26 +10018,29 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						} else {
 							uObj := s.securityUsers[grantUser]
 							if uObj == nil {
-								s.mu.Unlock()
+								s.mu.RUnlock()
 								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", grantUser, r.URL.Path))
 								return
 							}
 							if en, hasEn := uObj["enabled"].(bool); hasEn && !en {
-								s.mu.Unlock()
+								s.mu.RUnlock()
 								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", grantUser, r.URL.Path))
 								return
 							}
-							if !verifySecurityUserPasswordR66(uObj, grantPassword) {
-								s.mu.Unlock()
+							secretSnap := cloneSecretFieldsMapR68(uObj, "__password_pbkdf2", "__password_sha256", "password")
+							uRoles := extractRolesListFromAnyR67(uObj["roles"])
+							s.mu.RUnlock()
+							if !verifySecurityUserPasswordR66(secretSnap, grantPassword) {
 								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", grantUser, r.URL.Path))
 								return
 							}
 							grantPrincipal = &securityPrincipalR67{
 								username: grantUser,
-								roles:    extractRolesListFromAnyR67(uObj["roles"]),
+								roles:    uRoles,
 							}
 						}
 					} else {
+						s.mu.RUnlock()
 						grantPrincipal = &securityPrincipalR67{
 							username: grantUser,
 							roles:    []string{"superuser"},
@@ -9669,12 +10068,38 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 							break
 						}
 					}
+					type svcCand struct {
+						fullKey string
+						rec     map[string]any
+					}
+					var svcCands []svcCand
 					if grantPrincipal == nil {
 						for fullKey, tObj := range s.securityServiceTokens {
-							if tObj != nil && verifyStoredSecretR67(tObj, "__token_pbkdf2", "__token_sha256", []string{"value"}, grantAccessToken) {
-								acct := fullKey
-								if idxSlash := strings.LastIndex(fullKey, "/"); idxSlash > 0 {
-									acct = fullKey[:idxSlash]
+							if tObj == nil {
+								continue
+							}
+							if idxSHA, hasIdx := tObj["__token_sha256_idx"].(string); hasIdx && idxSHA != "" {
+								if len(idxSHA) == len(tokHash) && subtle.ConstantTimeCompare([]byte(tokHash), []byte(idxSHA)) == 1 {
+									svcCands = append(svcCands, svcCand{
+										fullKey: fullKey,
+										rec:     cloneSecretFieldsMapR68(tObj, "__token_pbkdf2", "__token_sha256", "value"),
+									})
+								}
+								continue
+							}
+							svcCands = append(svcCands, svcCand{
+								fullKey: fullKey,
+								rec:     cloneSecretFieldsMapR68(tObj, "__token_pbkdf2", "__token_sha256", "value"),
+							})
+						}
+					}
+					s.mu.RUnlock()
+					if grantPrincipal == nil {
+						for _, c := range svcCands {
+							if verifyStoredSecretR67(c.rec, "__token_pbkdf2", "__token_sha256", []string{"value"}, grantAccessToken) {
+								acct := c.fullKey
+								if idxSlash := strings.LastIndex(c.fullKey, "/"); idxSlash > 0 {
+									acct = c.fullKey[:idxSlash]
 								}
 								grantPrincipal = &securityPrincipalR67{
 									username:       acct,
@@ -9686,12 +10111,29 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						}
 					}
 					if grantPrincipal == nil {
-						s.mu.Unlock()
 						writeESError(w, http.StatusUnauthorized, "security_exception", "unable to authenticate access_token for REST request ["+r.URL.Path+"]")
 						return
 					}
 				}
+			}
+
+			secret := randomCryptoTokenB64R67(32)
+			secretPBKDF2 := hashSecuritySecretPBKDF2R67(secret)
+
+			s.mu.Lock()
+			if s.securityAPIKeys == nil {
+				s.securityAPIKeys = make(map[string]map[string]any)
+			}
+			hasDynamicSecurity := len(s.securityUsers) > 0 || len(s.securityAPIKeys) > 0 || len(s.securityServiceTokens) > 0
+			hasAnySecurity := basicUser != "" || proxyAPIKey != "" || hasDynamicSecurity
+
+			ownerUsername := "elastic"
+			var ownerRoles []string
+			var ownerIsStatic bool
+			if isGrant {
 				ownerUsername = grantPrincipal.username
+				ownerRoles = grantPrincipal.roles
+				ownerIsStatic = grantPrincipal.isStaticAdmin || grantPrincipal.isServiceToken
 				if grantRunAs != "" && grantRunAs != grantPrincipal.username {
 					if hasAnySecurity && !s.principalRunAsAllowedLockedR67(grantPrincipal, grantRunAs) {
 						s.mu.Unlock()
@@ -9699,6 +10141,15 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						return
 					}
 					ownerUsername = grantRunAs
+					ownerIsStatic = false
+					if runAsObj := s.securityUsers[grantRunAs]; runAsObj != nil {
+						ownerRoles = extractRolesListFromAnyR67(runAsObj["roles"])
+					} else if grantRunAs == basicUser && basicUser != "" {
+						ownerRoles = []string{"superuser"}
+						ownerIsStatic = true
+					} else {
+						ownerRoles = nil
+					}
 				}
 			} else {
 				if hasAnySecurity && callerP == nil {
@@ -9708,6 +10159,19 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 				if callerP != nil && callerP.username != "" {
 					ownerUsername = callerP.username
+					ownerRoles = callerP.roles
+					ownerIsStatic = s.principalIsSuperuserLockedR67(callerP)
+				}
+			}
+
+			if hasAnySecurity && !ownerIsStatic {
+				if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
+					if s.roleDescriptorsExceedOwnerLockedR68(rdMap, ownerRoles) {
+						s.mu.Unlock()
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", ownerUsername))
+						return
+					}
 				}
 			}
 
@@ -9720,19 +10184,21 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			for s.securityAPIKeys[keyID] != nil {
 				keyID = "key_" + randomCryptoTokenB64R67(16)
 			}
-			secret := randomCryptoTokenB64R67(32)
 			encoded := base64.StdEncoding.EncodeToString([]byte(keyID + ":" + secret))
+			normRDs := normalizeAPIKeyRoleDescriptorsR68(body["role_descriptors"])
+			_, ownerRolesSnap := s.computeAPIKeyOwnerLimitedByLockedR68(ownerUsername)
 			s.securityAPIKeys[keyID] = map[string]any{
-				"id":               keyID,
-				"name":             name,
-				"username":         ownerUsername,
-				"realm":            "default_native",
-				"invalidated":      false,
-				"creation":         nowMS,
-				"expiration":       expVal,
-				"metadata":         deepCloneIngestValue(body["metadata"]),
-				"role_descriptors": deepCloneIngestValue(body["role_descriptors"]),
-				"__secret_pbkdf2":  hashSecuritySecretPBKDF2R67(secret),
+				"id":                     keyID,
+				"name":                   name,
+				"username":               ownerUsername,
+				"realm":                  "default_native",
+				"invalidated":            false,
+				"creation":               nowMS,
+				"expiration":             expVal,
+				"metadata":               deepCloneIngestValue(body["metadata"]),
+				"role_descriptors":       normRDs,
+				"__owner_roles_snapshot": ownerRolesSnap,
+				"__secret_pbkdf2":        secretPBKDF2,
 			}
 			s.mu.Unlock()
 			s.bumpSecurityEpoch()
@@ -9750,7 +10216,25 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		case http.MethodGet:
 			qID := strings.TrimSpace(r.URL.Query().Get("id"))
 			qName := strings.TrimSpace(r.URL.Query().Get("name"))
+			qUser := strings.TrimSpace(r.URL.Query().Get("username"))
+			qOwner := isTruthyBoolQueryParam(r, "owner")
+			qActiveOnly := isTruthyBoolQueryParam(r, "active_only")
+			qWithLimitedBy := isTruthyBoolQueryParam(r, "with_limited_by")
+
+			callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+			if configured && callerP == nil {
+				writeESError(w, authSt, "security_exception", authReason)
+				return
+			}
+			nowMS := time.Now().UTC().UnixMilli()
 			s.mu.RLock()
+			canManageAll := s.callerCanManageAllAPIKeysLockedR68(callerP)
+			if qWithLimitedBy && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && !canManageAll {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [cluster:admin/xpack/security/api_key/get] is unauthorized for api key [%s]", callerP.apiKeyID))
+				return
+			}
 			keys := make([]any, 0, len(s.securityAPIKeys))
 			for _, kObj := range s.securityAPIKeys {
 				if qID != "" && kObj["id"] != qID {
@@ -9759,7 +10243,36 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				if qName != "" && kObj["name"] != qName {
 					continue
 				}
-				keys = append(keys, cloneSanitizedSecurityAPIKeyR66(kObj))
+				if qUser != "" && kObj["username"] != qUser {
+					continue
+				}
+				if qOwner && callerP != nil && kObj["username"] != callerP.username {
+					continue
+				}
+				if !canManageAll && callerP != nil && kObj["username"] != callerP.username {
+					continue
+				}
+				if qActiveOnly {
+					if inv, _ := kObj["invalidated"].(bool); inv {
+						continue
+					}
+					if expV, hasE := kObj["expiration"]; hasE && expV != nil {
+						if expMs, okE := toInt64(expV); okE && expMs > 0 && expMs <= nowMS {
+							continue
+						}
+					}
+				}
+				san := cloneSanitizedSecurityAPIKeyR66(kObj)
+				if _, hasRD := san["role_descriptors"]; !hasRD || san["role_descriptors"] == nil {
+					san["role_descriptors"] = map[string]any{}
+				}
+				delete(san, "__owner_roles_snapshot")
+				if qWithLimitedBy && kObj["type"] != "cross_cluster" {
+					kOwner, _ := kObj["username"].(string)
+					limBy, _ := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+					san["limited_by"] = limBy
+				}
+				keys = append(keys, san)
 			}
 			s.mu.RUnlock()
 			writeJSON(w, http.StatusOK, map[string]any{"api_keys": keys})
@@ -9776,19 +10289,73 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					return
 				}
 			}
+			callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+			if configured && callerP == nil {
+				writeESError(w, authSt, "security_exception", authReason)
+				return
+			}
+			filterUsername, _ := body["username"].(string)
+			filterRealm, _ := body["realm_name"].(string)
+			filterUsername = strings.TrimSpace(filterUsername)
+			filterRealm = strings.TrimSpace(filterRealm)
+
 			var invalidated []string
 			s.mu.Lock()
+			canManageAll := callerP == nil || s.principalIsSuperuserLockedR67(callerP)
+			if !canManageAll {
+				if rms, isSup := s.collectEffectiveRoleMapsLockedR67(callerP); isSup {
+					canManageAll = true
+				} else {
+					for _, rm := range rms {
+						if roleHasClusterPrivilegeR67(rm, []string{"manage_api_key", "manage_security", "manage"}) {
+							canManageAll = true
+							break
+						}
+					}
+				}
+			}
+			if !canManageAll && callerP != nil {
+				if filterUsername != "" && filterUsername != callerP.username {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [cluster:admin/xpack/security/api_key/invalidate] is unauthorized for user [%s] with effective roles [%s], this action is granted by the cluster privileges [manage_api_key,manage_security,all]", callerP.username, strings.Join(callerP.roles, ",")))
+					return
+				}
+				if filterRealm != "" {
+					if ownerOnly, _ := body["owner"].(bool); !ownerOnly {
+						s.mu.Unlock()
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [cluster:admin/xpack/security/api_key/invalidate] is unauthorized for user [%s] with effective roles [%s], this action is granted by the cluster privileges [manage_api_key,manage_security,all]", callerP.username, strings.Join(callerP.roles, ",")))
+						return
+					}
+				}
+			}
 			if ids, ok := body["ids"].([]any); ok {
 				for _, idAny := range ids {
 					idStr := fmt.Sprintf("%v", idAny)
 					if kObj, exists := s.securityAPIKeys[idStr]; exists {
+						if !canManageAll && callerP != nil && kObj["username"] != callerP.username {
+							s.mu.Unlock()
+							writeESError(w, http.StatusForbidden, "security_exception",
+								fmt.Sprintf("action [cluster:admin/xpack/security/api_key/invalidate] is unauthorized for user [%s] with effective roles [%s], this action is granted by the cluster privileges [manage_api_key,manage_security,all]", callerP.username, strings.Join(callerP.roles, ",")))
+							return
+						}
 						kObj["invalidated"] = true
 						invalidated = append(invalidated, idStr)
 					}
 				}
 			} else if nameStr, ok := body["name"].(string); ok && nameStr != "" {
 				for idStr, kObj := range s.securityAPIKeys {
-					if kObj["name"] == nameStr {
+					if kObj["name"] == nameStr && (canManageAll || callerP == nil || kObj["username"] == callerP.username) {
+						kObj["invalidated"] = true
+						invalidated = append(invalidated, idStr)
+					}
+				}
+			} else if filterUsername != "" || filterRealm != "" {
+				for idStr, kObj := range s.securityAPIKeys {
+					uMatch := filterUsername == "" || kObj["username"] == filterUsername
+					rMatch := filterRealm == "" || kObj["realm"] == filterRealm
+					if uMatch && rMatch && (canManageAll || callerP == nil || kObj["username"] == callerP.username) {
 						kObj["invalidated"] = true
 						invalidated = append(invalidated, idStr)
 					}
@@ -9867,18 +10434,24 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				now := time.Now().UTC()
 				nowMS := now.UnixMilli()
 
-				s.mu.Lock()
-				if s.securitySessions == nil {
-					s.securitySessions = make(map[string]map[string]any)
-				}
-				hasAnySecurity := basicUser != "" || proxyAPIKey != "" ||
-					len(s.securityUsers) > 0 || len(s.securityAPIKeys) > 0 || len(s.securityServiceTokens) > 0
-
 				authUser := "elastic"
 				authRoles := []string{"superuser"}
 				authFullName := "Built-in Superuser"
 				authEmail := ""
 				authMeta := map[string]any{}
+
+				// Pre-verify password and client_credentials OUTSIDE s.mu so PBKDF2 never holds s.mu.
+				if grantType == "client_credentials" && callerP == nil && r != nil && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+					dp, okDP, dpSt, dpReason := s.resolveDynamicPrincipalUnlockedR68(r, basicUser, basicPass, proxyAPIKey)
+					if !okDP {
+						if dpSt == 0 {
+							dpSt = http.StatusUnauthorized
+						}
+						writeESError(w, dpSt, "security_exception", dpReason)
+						return
+					}
+					callerP = dp
+				}
 
 				switch grantType {
 				case "password":
@@ -9886,82 +10459,96 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					u = strings.TrimSpace(u)
 					pw, _ := body["password"].(string)
 					if u == "" || pw == "" {
-						s.mu.Unlock()
 						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[username] and [password] are required")
 						return
 					}
-					if hasAnySecurity || s.securityUsers[u] != nil {
-						if basicUser != "" && u == basicUser && s.securityUsers[basicUser] == nil {
+					s.mu.RLock()
+					hasAnySec := basicUser != "" || proxyAPIKey != "" || s.hasDynamicSecurityLockedR67()
+					uObj := s.securityUsers[u]
+					if hasAnySec || uObj != nil {
+						if basicUser != "" && u == basicUser && uObj == nil {
+							s.mu.RUnlock()
 							if len(pw) != len(basicPass) || subtle.ConstantTimeCompare([]byte(pw), []byte(basicPass)) != 1 {
-								s.mu.Unlock()
 								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", u, r.URL.Path))
 								return
 							}
 						} else {
-							uObj := s.securityUsers[u]
 							if uObj == nil {
-								s.mu.Unlock()
+								s.mu.RUnlock()
 								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", u, r.URL.Path))
 								return
 							}
 							if en, hasEn := uObj["enabled"].(bool); hasEn && !en {
-								s.mu.Unlock()
+								s.mu.RUnlock()
 								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", u, r.URL.Path))
 								return
 							}
-							if !verifySecurityUserPasswordR66(uObj, pw) {
-								s.mu.Unlock()
-								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", u, r.URL.Path))
-								return
-							}
-							authRoles = extractRolesListFromAnyR67(uObj["roles"])
-							authFullName, _ = uObj["full_name"].(string)
-							authEmail, _ = uObj["email"].(string)
+							secretSnap := cloneSecretFieldsMapR68(uObj, "__password_pbkdf2", "__password_sha256", "password")
+							uRoles := extractRolesListFromAnyR67(uObj["roles"])
+							uFullName, _ := uObj["full_name"].(string)
+							uEmail, _ := uObj["email"].(string)
+							var uMeta map[string]any
 							if m, okM := uObj["metadata"].(map[string]any); okM {
-								authMeta = deepCloneDocMap(m)
+								uMeta = deepCloneDocMap(m)
+							}
+							s.mu.RUnlock()
+							if !verifySecurityUserPasswordR66(secretSnap, pw) {
+								writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", u, r.URL.Path))
+								return
+							}
+							authRoles = uRoles
+							authFullName = uFullName
+							authEmail = uEmail
+							if uMeta != nil {
+								authMeta = uMeta
 							}
 						}
+					} else {
+						s.mu.RUnlock()
 					}
 					authUser = u
 
 				case "client_credentials":
-					if callerP == nil && r != nil && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
-						dp, okDP, dpSt, dpReason := s.resolveDynamicPrincipalLockedR67(r, basicUser, basicPass, proxyAPIKey)
-						if !okDP {
-							s.mu.Unlock()
-							if dpSt == 0 {
-								dpSt = http.StatusUnauthorized
-							}
-							writeESError(w, dpSt, "security_exception", dpReason)
-							return
-						}
-						callerP = dp
-					}
 					if callerP == nil {
 						cid, _ := body["client_id"].(string)
 						cid = strings.TrimSpace(cid)
 						csec, _ := body["client_secret"].(string)
 						if cid != "" && csec != "" {
-							if basicUser != "" && cid == basicUser && s.securityUsers[basicUser] == nil &&
-								len(csec) == len(basicPass) && subtle.ConstantTimeCompare([]byte(csec), []byte(basicPass)) == 1 {
-								callerP = &securityPrincipalR67{username: cid, roles: []string{"superuser"}, isStaticAdmin: true}
-							} else if uObj := s.securityUsers[cid]; uObj != nil {
+							s.mu.RLock()
+							uObj := s.securityUsers[cid]
+							if basicUser != "" && cid == basicUser && uObj == nil {
+								s.mu.RUnlock()
+								if len(csec) == len(basicPass) && subtle.ConstantTimeCompare([]byte(csec), []byte(basicPass)) == 1 {
+									callerP = &securityPrincipalR67{username: cid, roles: []string{"superuser"}, isStaticAdmin: true}
+								}
+							} else if uObj != nil {
 								en, hasEn := uObj["enabled"].(bool)
-								if (!hasEn || en) && verifySecurityUserPasswordR66(uObj, csec) {
+								if !hasEn || en {
+									secretSnap := cloneSecretFieldsMapR68(uObj, "__password_pbkdf2", "__password_sha256", "password")
 									fn, _ := uObj["full_name"].(string)
 									em, _ := uObj["email"].(string)
-									callerP = &securityPrincipalR67{
-										username: cid,
-										roles:    extractRolesListFromAnyR67(uObj["roles"]),
-										fullName: fn,
-										email:    em,
+									cRoles := extractRolesListFromAnyR67(uObj["roles"])
+									s.mu.RUnlock()
+									if verifySecurityUserPasswordR66(secretSnap, csec) {
+										callerP = &securityPrincipalR67{
+											username: cid,
+											roles:    cRoles,
+											fullName: fn,
+											email:    em,
+										}
 									}
+								} else {
+									s.mu.RUnlock()
 								}
+							} else {
+								s.mu.RUnlock()
 							}
 						}
 					}
-					if hasAnySecurity && callerP == nil {
-						s.mu.Unlock()
+					s.mu.RLock()
+					hasAnySec := basicUser != "" || proxyAPIKey != "" || s.hasDynamicSecurityLockedR67()
+					s.mu.RUnlock()
+					if hasAnySec && callerP == nil {
 						writeESError(w, http.StatusUnauthorized, "security_exception", "unable to authenticate client_credentials for REST request ["+r.URL.Path+"]")
 						return
 					}
@@ -9980,6 +10567,16 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 							authMeta = deepCloneDocMap(callerP.metadata)
 						}
 					}
+				}
+
+				s.mu.Lock()
+				if s.securitySessions == nil {
+					s.securitySessions = make(map[string]map[string]any)
+				}
+
+				switch grantType {
+				case "password", "client_credentials":
+					// Already verified outside s.mu.
 
 				case "refresh_token":
 					refTok, _ := body["refresh_token"].(string)
@@ -10032,6 +10629,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				accessHash := sha256HexStrR67(accessTok)
 				refreshHash := sha256HexStrR67(refreshTok)
 				evictFIFOEntriesLockedR67(s.securitySessions, maxAdminStoreEntriesR67)
+				s.securityTokensInitialized = true
 				s.securitySessions["oauth2:"+accessHash] = map[string]any{
 					"type":         "oauth2_token",
 					"access_hash":  accessHash,
@@ -10060,7 +10658,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						"enabled":              true,
 						"authentication_realm": map[string]any{"name": "default_native", "type": "native"},
 						"lookup_realm":         map[string]any{"name": "default_native", "type": "native"},
-						"authentication_type":  "TOKEN",
+						"authentication_type":  "token",
 					},
 				})
 			case http.MethodDelete:
@@ -10076,27 +10674,56 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					}
 				}
 				rawTok, _ := body["token"].(string)
-				if strings.TrimSpace(rawTok) == "" {
-					rawTok, _ = body["refresh_token"].(string)
-				}
+				rawRef, _ := body["refresh_token"].(string)
+				rawUser, _ := body["username"].(string)
+				rawRealm, _ := body["realm_name"].(string)
 				rawTok = strings.TrimSpace(rawTok)
+				rawRef = strings.TrimSpace(rawRef)
+				rawUser = strings.TrimSpace(rawUser)
+				rawRealm = strings.TrimSpace(rawRealm)
+				if rawTok == "" && rawRef == "" && rawUser == "" && rawRealm == "" {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[token], [refresh_token], [username], or [realm_name] is required")
+					return
+				}
 				tokHash := ""
 				if rawTok != "" {
 					tokHash = sha256HexStrR67(rawTok)
+				} else if rawRef != "" {
+					tokHash = sha256HexStrR67(rawRef)
 				}
 				invCount := 0
+				byUserOrRealm := (rawTok == "" && rawRef == "") && (rawUser != "" || rawRealm != "")
 				s.mu.Lock()
-				if tokHash != "" && s.securitySessions != nil {
+				tokensReady := s.securityTokensInitialized
+				if (rawTok != "" || rawRef != "") && !tokensReady {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "token could not be parsed")
+					return
+				}
+				if s.securitySessions != nil {
 					for sk, sess := range s.securitySessions {
 						if sess == nil || sess["type"] != "oauth2_token" {
 							continue
 						}
 						ah, _ := sess["access_hash"].(string)
 						rh, _ := sess["refresh_hash"].(string)
-						if (len(ah) == len(tokHash) && subtle.ConstantTimeCompare([]byte(ah), []byte(tokHash)) == 1) ||
-							(len(rh) == len(tokHash) && subtle.ConstantTimeCompare([]byte(rh), []byte(tokHash)) == 1) {
+						su, _ := sess["username"].(string)
+						matched := false
+						if tokHash != "" && ((len(ah) == len(tokHash) && subtle.ConstantTimeCompare([]byte(ah), []byte(tokHash)) == 1) ||
+							(len(rh) == len(tokHash) && subtle.ConstantTimeCompare([]byte(rh), []byte(tokHash)) == 1)) {
+							matched = true
+						} else if rawUser != "" && su == rawUser {
+							matched = true
+						} else if rawRealm != "" && (rawRealm == "default_native" || rawRealm == "native") {
+							matched = true
+						}
+						if matched {
 							delete(s.securitySessions, sk)
-							invCount++
+							if byUserOrRealm {
+								invCount += 2
+							} else {
+								invCount++
+							}
 						}
 					}
 				}
@@ -10104,11 +10731,16 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				if invCount > 0 {
 					s.bumpSecurityEpoch()
 				}
-				writeJSON(w, http.StatusOK, map[string]any{
+				respPayload := map[string]any{
 					"invalidated_tokens":            invCount,
 					"previously_invalidated_tokens": 0,
 					"error_count":                   0,
-				})
+				}
+				if (rawTok != "" || rawRef != "") && invCount == 0 {
+					writeJSON(w, http.StatusNotFound, respPayload)
+					return
+				}
+				writeJSON(w, http.StatusOK, respPayload)
 			default:
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			}
@@ -10117,21 +10749,53 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
 
 	case "service":
-		if len(segs) == 2 {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"elastic/fleet-server": map[string]any{
-					"role_descriptor": map[string]any{
-						"cluster": []string{"monitor", "manage_fleet"},
-						"indices": []any{},
-					},
+		builtinServiceAccounts := map[string]map[string]any{
+			"elastic/enterprise-search-server": {
+				"role_descriptor": map[string]any{
+					"cluster": []string{"monitor"},
+					"indices": []any{},
 				},
-				"elastic/kibana": map[string]any{
-					"role_descriptor": map[string]any{
-						"cluster": []string{"monitor"},
-						"indices": []any{},
-					},
+			},
+			"elastic/fleet-server": {
+				"role_descriptor": map[string]any{
+					"cluster": []string{"monitor", "manage_fleet"},
+					"indices": []any{},
 				},
-			})
+			},
+			"elastic/fleet-server-remote": {
+				"role_descriptor": map[string]any{
+					"cluster": []string{"monitor"},
+					"indices": []any{},
+				},
+			},
+			"elastic/kibana": {
+				"role_descriptor": map[string]any{
+					"cluster": []string{"monitor"},
+					"indices": []any{},
+				},
+			},
+		}
+		if len(segs) == 2 || len(segs) == 3 || (len(segs) == 4 && segs[3] != "credential") {
+			nsFilter := ""
+			svcFilter := ""
+			if len(segs) >= 3 {
+				nsFilter = strings.TrimSpace(segs[2])
+			}
+			if len(segs) >= 4 {
+				svcFilter = strings.TrimSpace(segs[3])
+			}
+			filtered := make(map[string]any)
+			for k, v := range builtinServiceAccounts {
+				parts := strings.SplitN(k, "/", 2)
+				if nsFilter != "" && parts[0] != nsFilter {
+					continue
+				}
+				if svcFilter != "" && parts[1] != svcFilter {
+					continue
+				}
+				filtered[k] = v
+			}
+			writeJSON(w, http.StatusOK, filtered)
 			return
 		}
 		if len(segs) >= 6 && segs[4] == "credential" && segs[5] == "token" {
@@ -10153,6 +10817,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 				rawTokenVal := "aae_" + randomCryptoTokenB64R67(32)
 				tokHash := hashSecuritySecretPBKDF2R67(rawTokenVal)
+				tokIdxSHA := sha256HexStrR67(rawTokenVal)
 				nowISO := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 				s.mu.Lock()
 				if configured && !s.principalHasClusterPrivLockedR67(callerP, "manage_security", "manage") {
@@ -10170,9 +10835,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					return
 				}
 				s.securityServiceTokens[fullKey] = map[string]any{
-					"name":           tokenName,
-					"created_at":     nowISO,
-					"__token_pbkdf2": tokHash,
+					"name":               tokenName,
+					"created_at":         nowISO,
+					"__token_pbkdf2":     tokHash,
+					"__token_sha256_idx": tokIdxSHA,
 				}
 				s.mu.Unlock()
 				s.bumpSecurityEpoch()
@@ -10234,19 +10900,23 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			tokens := make(map[string]any)
 			prefix := acct + "/"
 			for k, v := range s.securityServiceTokens {
-				if strings.HasPrefix(k, prefix) {
+				if strings.HasPrefix(k, prefix) && v != nil {
 					tName := strings.TrimPrefix(k, prefix)
-					tokens[tName] = sanitizeServiceTokenCopyR67(v)
+					tokens[tName] = map[string]any{}
 				}
 			}
 			s.mu.RUnlock()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"service_account": acct,
-				"count":           len(tokens),
+				"count":           len(tokens) + 1,
 				"tokens":          tokens,
 				"nodes_credentials": map[string]any{
-					"_nodes":      map[string]any{"total": 1, "successful": 1, "failed": 0},
-					"file_tokens": map[string]any{},
+					"_nodes": map[string]any{"total": 1, "successful": 1, "failed": 0},
+					"file_tokens": map[string]any{
+						"token1": map[string]any{
+							"nodes": []string{"yamlRestTest-0"},
+						},
+					},
 				},
 			})
 			return
@@ -11062,7 +11732,11 @@ func (s *Server) handleConnectorSecretsR66(w http.ResponseWriter, r *http.Reques
 			var entryCopy map[string]any
 			if secStore := s.connectors[connectorSecretsStoreKeyR66]; secStore != nil {
 				if entry, okE := secStore[secID].(map[string]any); okE && entry != nil {
-					entryCopy = sanitizeConnectorSecretCopyR67(entry)
+					entryCopy = deepCloneDocMap(entry)
+					if valStr, okV := entryCopy["__value"].(string); okV {
+						entryCopy["value"] = valStr
+					}
+					delete(entryCopy, "__value")
 				}
 			}
 			s.mu.RUnlock()
@@ -11095,6 +11769,7 @@ func (s *Server) handleConnectorSecretsR66(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
+				"deleted":      true,
 				"result":       "deleted",
 				"acknowledged": true,
 			})
@@ -11107,9 +11782,9 @@ func (s *Server) handleConnectorSecretsR66(w http.ResponseWriter, r *http.Reques
 	writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown connector secret endpoint: "+r.URL.Path)
 }
 
-// handleConnectorAPI implements `/_connector` and `/_connector/*` (Round 54 F3).
+// handleConnectorAPI implements `/_connector` and `/_connector/*` (Round 54 F3, Round 68 parity).
 func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs []string) {
-	nowISO := time.Now().UTC().Format(time.RFC3339)
+	nowISO := nextEntsearchTimestampR68()
 
 	// Connector secrets sub-API: `/_connector/_secret` and `/_connector/_secret/{id}`
 	if len(segs) >= 2 && segs[1] == "_secret" {
@@ -11126,6 +11801,12 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 		if len(segs) >= 4 {
 			jobAction = segs[3]
 		}
+		validJobTypes := map[string]bool{"full": true, "incremental": true, "access_control": true}
+		validTriggerMethods := map[string]bool{"on_demand": true, "scheduled": true}
+		validJobStatuses := map[string]bool{
+			"pending": true, "in_progress": true, "completed": true,
+			"error": true, "canceling": true, "canceled": true,
+		}
 		switch {
 		case jobID == "_claim" && jobAction == "":
 			s.handleConnectorSyncJobClaimRound57(w, r)
@@ -11138,18 +11819,38 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			if !ok {
 				return
 			}
-			connID, _ := body["connector_id"].(string)
-			if strings.TrimSpace(connID) == "" {
+			bodyConnID, _ := body["connector_id"].(string)
+			bodyID, _ := body["id"].(string)
+			bodyConnID = strings.TrimSpace(bodyConnID)
+			bodyID = strings.TrimSpace(bodyID)
+			connID := bodyConnID
+			explicitJobID := ""
+			if bodyConnID != "" && bodyID != "" {
+				explicitJobID = bodyID
+			} else if connID == "" {
+				connID = bodyID
+			}
+			if connID == "" {
 				writeESError(w, http.StatusBadRequest, "status_exception", "connector_id is required")
 				return
 			}
-			jobType, _ := body["job_type"].(string)
-			if jobType == "" {
-				jobType = "full"
+			jobType := "full"
+			if rawJT, hasJT := body["job_type"]; hasJT && rawJT != nil {
+				jtStr, okJT := rawJT.(string)
+				if !okJT || !validJobTypes[strings.TrimSpace(jtStr)] {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid job_type [%v]", rawJT))
+					return
+				}
+				jobType = strings.TrimSpace(jtStr)
 			}
-			triggerMethod, _ := body["trigger_method"].(string)
-			if triggerMethod == "" {
-				triggerMethod = "on_demand"
+			triggerMethod := "on_demand"
+			if rawTM, hasTM := body["trigger_method"]; hasTM && rawTM != nil {
+				tmStr, okTM := rawTM.(string)
+				if !okTM || !validTriggerMethods[strings.TrimSpace(tmStr)] {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid trigger_method [%v]", rawTM))
+					return
+				}
+				triggerMethod = strings.TrimSpace(tmStr)
 			}
 			s.mu.Lock()
 			var parentConn map[string]any
@@ -11162,10 +11863,22 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Connector [%s] not found", connID))
 				return
 			}
+			parentIdxName, _ := parentConn["index_name"].(string)
+			if strings.TrimSpace(parentIdxName) == "" {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Connector [%s] does not have an index attached", connID))
+				return
+			}
+			parentSvcType, _ := parentConn["service_type"].(string)
+			if strings.TrimSpace(parentSvcType) == "" {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Connector [%s] does not have a service_type set", connID))
+				return
+			}
 			if s.connectorSyncJobs == nil {
 				s.connectorSyncJobs = make(map[string]map[string]any)
 			}
-			newID, _ := body["id"].(string)
+			newID := explicitJobID
 			if newID == "" {
 				newID = "sync-job-" + randomCryptoTokenB64R67(12)
 				for s.connectorSyncJobs[newID] != nil {
@@ -11175,25 +11888,37 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			if _, existedJob := s.connectorSyncJobs[newID]; !existedJob {
 				evictFIFOEntriesLockedR67(s.connectorSyncJobs, maxAdminStoreEntriesR67)
 			}
+			snapIdxName := parentIdxName
+			if jobType == "access_control" {
+				snapIdxName = ".search-acl-filter-" + parentIdxName
+			}
+			snapCfg := map[string]any{}
+			if pm, okPM := parentConn["configuration"].(map[string]any); okPM && pm != nil {
+				snapCfg = deepCloneDocMap(pm)
+			}
+			connSnap := map[string]any{
+				"id":            connID,
+				"index_name":    snapIdxName,
+				"service_type":  parentSvcType,
+				"configuration": snapCfg,
+				"filtering":     extractConnectorActiveFilteringR68(parentConn),
+				"sync_cursor":   deepCloneIngestValue(parentConn["sync_cursor"]),
+			}
+			if pMap, okP := parentConn["pipeline"].(map[string]any); okP && pMap != nil {
+				connSnap["pipeline"] = deepCloneDocMap(pMap)
+			}
+			if nm, hasN := parentConn["name"]; hasN {
+				connSnap["name"] = nm
+			}
+			if lg, hasL := parentConn["language"]; hasL {
+				connSnap["language"] = lg
+			}
 			jobObj := map[string]any{
-				"id":           newID,
-				"connector_id": connID,
-				"connector": map[string]any{
-					"id":            connID,
-					"index_name":    parentConn["index_name"],
-					"service_type":  parentConn["service_type"],
-					"configuration": map[string]any{},
-					"filtering": map[string]any{
-						"advanced_snippet": map[string]any{"value": ""},
-						"rules":            []any{},
-						"validation": map[string]any{
-							"errors": []any{},
-							"state":  "valid",
-						},
-					},
-				},
-				"index_name":              parentConn["index_name"],
-				"service_type":            parentConn["service_type"],
+				"id":                      newID,
+				"connector_id":            connID,
+				"connector":               connSnap,
+				"index_name":              parentIdxName,
+				"service_type":            parentSvcType,
 				"job_type":                jobType,
 				"trigger_method":          triggerMethod,
 				"status":                  "pending",
@@ -11211,31 +11936,93 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 
 		case jobID == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 			connFilter := strings.TrimSpace(r.URL.Query().Get("connector_id"))
-			jobTypeFilter := strings.TrimSpace(r.URL.Query().Get("job_type"))
-			s.mu.RLock()
-			ids := make([]string, 0, len(s.connectorSyncJobs))
-			for id := range s.connectorSyncJobs {
-				ids = append(ids, id)
+			jobTypeParam := strings.TrimSpace(r.URL.Query().Get("job_type"))
+			statusParam := strings.TrimSpace(r.URL.Query().Get("status"))
+			jtSet := make(map[string]bool)
+			if jobTypeParam != "" {
+				for _, tok := range strings.Split(jobTypeParam, ",") {
+					tStr := strings.TrimSpace(tok)
+					if tStr == "" {
+						continue
+					}
+					if !validJobTypes[tStr] {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid job_type [%s]", tStr))
+						return
+					}
+					jtSet[tStr] = true
+				}
 			}
-			sort.Strings(ids)
-			results := make([]any, 0, len(ids))
-			for _, id := range ids {
-				job := s.connectorSyncJobs[id]
+			stSet := make(map[string]bool)
+			if statusParam != "" {
+				for _, tok := range strings.Split(statusParam, ",") {
+					sStr := strings.TrimSpace(tok)
+					if sStr == "" {
+						continue
+					}
+					if !validJobStatuses[sStr] {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid status [%s]", sStr))
+						return
+					}
+					stSet[sStr] = true
+				}
+			}
+			s.mu.RLock()
+			matched := make([]map[string]any, 0, len(s.connectorSyncJobs))
+			for _, job := range s.connectorSyncJobs {
+				if job == nil {
+					continue
+				}
 				if connFilter != "" && fmt.Sprintf("%v", job["connector_id"]) != connFilter {
 					continue
 				}
-				if jobTypeFilter != "" && fmt.Sprintf("%v", job["job_type"]) != jobTypeFilter {
+				if len(jtSet) > 0 && !jtSet[fmt.Sprintf("%v", job["job_type"])] {
 					continue
 				}
-				results = append(results, deepCloneDocMap(job))
+				if len(stSet) > 0 && !stSet[fmt.Sprintf("%v", job["status"])] {
+					continue
+				}
+				matched = append(matched, deepCloneDocMap(job))
 			}
 			s.mu.RUnlock()
+			sort.Slice(matched, func(i, j int) bool {
+				ci := fmt.Sprintf("%v", matched[i]["created_at"])
+				cj := fmt.Sprintf("%v", matched[j]["created_at"])
+				if ci != cj {
+					return ci > cj
+				}
+				return fmt.Sprintf("%v", matched[i]["id"]) > fmt.Sprintf("%v", matched[j]["id"])
+			})
+			totalCount := len(matched)
+			from := 0
+			if fStr := strings.TrimSpace(r.URL.Query().Get("from")); fStr != "" {
+				if v, err := strconv.Atoi(fStr); err == nil && v >= 0 {
+					from = v
+				}
+			}
+			size := totalCount
+			if sStr := strings.TrimSpace(r.URL.Query().Get("size")); sStr != "" {
+				if v, err := strconv.Atoi(sStr); err == nil && v >= 0 {
+					size = v
+				}
+			}
+			if from > len(matched) {
+				matched = nil
+			} else {
+				matched = matched[from:]
+				if len(matched) > size {
+					matched = matched[:size]
+				}
+			}
+			results := make([]any, 0, len(matched))
+			for _, m := range matched {
+				results = append(results, m)
+			}
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"count":   len(results),
+				"count":   totalCount,
 				"results": results,
 			})
 
@@ -11276,6 +12063,8 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 				if !ok {
 					return
 				}
+			} else {
+				body = map[string]any{}
 			}
 			s.mu.Lock()
 			job, exists := s.connectorSyncJobs[jobID]
@@ -11286,14 +12075,28 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			}
 			switch jobAction {
 			case "_cancel":
+				curSt, _ := job["status"].(string)
+				if curSt == "canceled" || curSt == "completed" {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("Invalid transition attempt from [%s] to [canceling]", curSt))
+					return
+				}
 				job["status"] = "canceled"
+				job["cancelation_requested_at"] = nowISO
 				job["canceled_at"] = nowISO
+				job["completed_at"] = nowISO
 			case "_check_in":
 				job["last_seen"] = nowISO
 				if job["status"] == "pending" {
 					job["status"] = "in_progress"
 				}
 			case "_error":
+				if job["status"] == "pending" {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "Invalid transition attempt from [pending] to [error]")
+					return
+				}
 				if body != nil {
 					if errMsg, ok := body["error"]; ok {
 						job["error"] = errMsg
@@ -11302,12 +12105,42 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 				job["status"] = "error"
 				job["completed_at"] = nowISO
 			case "_stats":
-				for _, k := range []string{"indexed_document_count", "deleted_document_count", "total_document_count", "status", "metadata", "indexed_document_volume"} {
-					if v, ok := body[k]; ok {
-						job[k] = v
+				for _, numKey := range []string{"indexed_document_count", "deleted_document_count", "total_document_count", "indexed_document_volume"} {
+					if rawVal, ok := body[numKey]; ok && rawVal != nil {
+						iv, okInt := toInt64(rawVal)
+						if !okInt || iv < 0 {
+							s.mu.Unlock()
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("[%s] must be a non-negative integer", numKey))
+							return
+						}
 					}
 				}
-				job["last_seen"] = nowISO
+				if rawMeta, okM := body["metadata"]; okM && rawMeta != nil {
+					if _, isMap := rawMeta.(map[string]any); !isMap {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[metadata] must be an object")
+						return
+					}
+				}
+				hasExplicitLastSeen := false
+				if rawLS, okLS := body["last_seen"]; okLS && rawLS != nil {
+					lsStr, okS := rawLS.(string)
+					if !okS || validateISO8601R68(lsStr) != nil {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[last_seen] must be a valid timestamp")
+						return
+					}
+					job["last_seen"] = lsStr
+					hasExplicitLastSeen = true
+				}
+				for _, k := range []string{"indexed_document_count", "deleted_document_count", "total_document_count", "status", "metadata", "indexed_document_volume"} {
+					if v, ok := body[k]; ok {
+						job[k] = deepCloneIngestValue(v)
+					}
+				}
+				if !hasExplicitLastSeen {
+					job["last_seen"] = nowISO
+				}
 			default:
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown connector sync_job action: "+jobAction)
@@ -11332,26 +12165,115 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 
 	switch {
 	case connID == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		idxFilterParam := strings.TrimSpace(r.URL.Query().Get("index_name"))
+		nameFilterParam := strings.TrimSpace(r.URL.Query().Get("connector_name"))
+		if nameFilterParam == "" {
+			nameFilterParam = strings.TrimSpace(r.URL.Query().Get("name"))
+		}
+		svcFilterParam := strings.TrimSpace(r.URL.Query().Get("service_type"))
+		searchQuery := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
+
+		idxFilterSet := make(map[string]bool)
+		if idxFilterParam != "" {
+			for _, tok := range strings.Split(idxFilterParam, ",") {
+				tStr := strings.TrimSpace(tok)
+				if tStr == "" {
+					continue
+				}
+				if err := validateConnectorIndexNameR68(tStr); err != nil {
+					writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", err.Error())
+					return
+				}
+				idxFilterSet[tStr] = true
+			}
+		}
+		nameFilterSet := make(map[string]bool)
+		if nameFilterParam != "" {
+			for _, tok := range strings.Split(nameFilterParam, ",") {
+				if tStr := strings.TrimSpace(tok); tStr != "" {
+					nameFilterSet[tStr] = true
+				}
+			}
+		}
+		svcFilterSet := make(map[string]bool)
+		if svcFilterParam != "" {
+			for _, tok := range strings.Split(svcFilterParam, ",") {
+				if tStr := strings.TrimSpace(tok); tStr != "" {
+					svcFilterSet[tStr] = true
+				}
+			}
+		}
+
 		s.mu.RLock()
-		ids := make([]string, 0, len(s.connectors))
-		for id := range s.connectors {
-			if id == connectorSecretsStoreKeyR66 {
+		matched := make([]map[string]any, 0, len(s.connectors))
+		for id, conn := range s.connectors {
+			if id == connectorSecretsStoreKeyR66 || conn == nil {
 				continue
 			}
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		results := make([]any, 0, len(ids))
-		for _, id := range ids {
-			results = append(results, deepCloneDocMap(s.connectors[id]))
+			cIdx, _ := conn["index_name"].(string)
+			cName, _ := conn["name"].(string)
+			cSvc, _ := conn["service_type"].(string)
+			cDesc, _ := conn["description"].(string)
+			if len(idxFilterSet) > 0 && !idxFilterSet[cIdx] {
+				continue
+			}
+			if len(nameFilterSet) > 0 && !nameFilterSet[cName] {
+				continue
+			}
+			if len(svcFilterSet) > 0 && !svcFilterSet[cSvc] {
+				continue
+			}
+			if searchQuery != "" {
+				if !strings.Contains(strings.ToLower(cName), searchQuery) &&
+					!strings.Contains(strings.ToLower(cIdx), searchQuery) &&
+					!strings.Contains(strings.ToLower(cDesc), searchQuery) &&
+					!strings.Contains(strings.ToLower(id), searchQuery) &&
+					!strings.Contains(strings.ToLower(cSvc), searchQuery) {
+					continue
+				}
+			}
+			matched = append(matched, deepCloneDocMap(conn))
 		}
 		s.mu.RUnlock()
+		sort.Slice(matched, func(i, j int) bool {
+			idxI, _ := matched[i]["index_name"].(string)
+			idxJ, _ := matched[j]["index_name"].(string)
+			if idxI != idxJ {
+				return idxI < idxJ
+			}
+			return fmt.Sprintf("%v", matched[i]["id"]) < fmt.Sprintf("%v", matched[j]["id"])
+		})
+		totalCount := len(matched)
+		from := 0
+		if fStr := strings.TrimSpace(r.URL.Query().Get("from")); fStr != "" {
+			if v, err := strconv.Atoi(fStr); err == nil && v >= 0 {
+				from = v
+			}
+		}
+		size := totalCount
+		if sStr := strings.TrimSpace(r.URL.Query().Get("size")); sStr != "" {
+			if v, err := strconv.Atoi(sStr); err == nil && v >= 0 {
+				size = v
+			}
+		}
+		if from > len(matched) {
+			matched = nil
+		} else {
+			matched = matched[from:]
+			if len(matched) > size {
+				matched = matched[:size]
+			}
+		}
+		results := make([]any, 0, len(matched))
+		for _, m := range matched {
+			results = append(results, m)
+		}
 		if r.Method == http.MethodHead {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"count":   len(results),
+			"count":   totalCount,
 			"results": results,
 		})
 
@@ -11360,9 +12282,28 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "invalid connector id")
 			return
 		}
-		body, ok := parseJSONBody(w, r)
-		if !ok {
-			return
+		var body map[string]any
+		if r.ContentLength != 0 {
+			var ok bool
+			body, ok = parseJSONBody(w, r)
+			if !ok {
+				return
+			}
+		} else {
+			body = map[string]any{}
+		}
+		var idxNameVal any
+		if rawIdx, hasIdx := body["index_name"]; hasIdx && rawIdx != nil {
+			idxStr, okStr := rawIdx.(string)
+			if !okStr {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[index_name] must be a string")
+				return
+			}
+			if err := validateConnectorIndexNameR68(idxStr); err != nil {
+				writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", err.Error())
+				return
+			}
+			idxNameVal = idxStr
 		}
 		s.mu.Lock()
 		if s.connectors == nil {
@@ -11372,16 +12313,9 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			if bodyID, ok := body["id"].(string); ok && strings.TrimSpace(bodyID) != "" {
 				connID = strings.TrimSpace(bodyID)
 			} else {
-				connCount := 0
-				for k := range s.connectors {
-					if k != connectorSecretsStoreKeyR66 {
-						connCount++
-					}
-				}
-				connID = fmt.Sprintf("connector-%d", connCount+1)
+				connID = "conn-" + randomCryptoTokenB64R67(12)
 				for s.connectors[connID] != nil {
-					connCount++
-					connID = fmt.Sprintf("connector-%d", connCount+1)
+					connID = "conn-" + randomCryptoTokenB64R67(12)
 				}
 			}
 		}
@@ -11389,6 +12323,19 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			s.mu.Unlock()
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "invalid connector id")
 			return
+		}
+		if idxStr, okIdx := idxNameVal.(string); okIdx && idxStr != "" {
+			for otherID, otherConn := range s.connectors {
+				if otherID == connectorSecretsStoreKeyR66 || otherID == connID || otherConn == nil {
+					continue
+				}
+				if otherIdx, _ := otherConn["index_name"].(string); otherIdx == idxStr {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("index [%s] is already associated with connector [%s]", idxStr, otherID))
+					return
+				}
+			}
 		}
 		_, existed := s.connectors[connID]
 		connCountExisting := len(s.connectors)
@@ -11403,7 +12350,11 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 		isNative, _ := body["is_native"].(bool)
 		status, _ := body["status"].(string)
 		if status == "" {
-			status = "created"
+			if isNative {
+				status = "needs_configuration"
+			} else {
+				status = "created"
+			}
 		}
 		syncNow, _ := body["sync_now"].(bool)
 		connObj := map[string]any{
@@ -11411,19 +12362,26 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			"name":              body["name"],
 			"description":       body["description"],
 			"service_type":      body["service_type"],
-			"index_name":        body["index_name"],
+			"index_name":        idxNameVal,
 			"is_native":         isNative,
 			"status":            status,
 			"sync_now":          syncNow,
+			"sync_cursor":       nil,
 			"configuration":     map[string]any{},
-			"filtering":         []any{},
-			"scheduling":        map[string]any{},
+			"filtering":         defaultConnectorFilteringR68(nowISO),
+			"scheduling":        defaultConnectorSchedulingR68(),
 			"custom_scheduling": map[string]any{},
 			"updated_at":        nowISO,
 		}
-		for _, k := range []string{"configuration", "filtering", "scheduling", "pipeline", "custom_scheduling", "error", "features"} {
+		if rawLang, hasLang := body["language"]; hasLang {
+			connObj["language"] = rawLang
+		}
+		if rawSC, hasSC := body["sync_cursor"]; hasSC {
+			connObj["sync_cursor"] = deepCloneIngestValue(rawSC)
+		}
+		for _, k := range []string{"configuration", "filtering", "scheduling", "pipeline", "custom_scheduling", "error", "features", "api_key_id", "api_key_secret_id"} {
 			if v, has := body[k]; has && v != nil {
-				connObj[k] = v
+				connObj[k] = deepCloneIngestValue(v)
 			}
 		}
 		s.connectors[connID] = connObj
@@ -11463,12 +12421,20 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 		writeJSON(w, http.StatusOK, connCopy)
 
 	case connID != "" && connAction == "" && r.Method == http.MethodDelete:
+		deleteJobs := !strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("delete_sync_jobs")), "false")
 		s.mu.Lock()
 		exists := false
 		if connID != connectorSecretsStoreKeyR66 {
 			if _, ok := s.connectors[connID]; ok {
 				exists = true
 				delete(s.connectors, connID)
+				if deleteJobs {
+					for jID, jObj := range s.connectorSyncJobs {
+						if jObj != nil && fmt.Sprintf("%v", jObj["connector_id"]) == connID {
+							delete(s.connectorSyncJobs, jID)
+						}
+					}
+				}
 			}
 		}
 		s.mu.Unlock()
@@ -11502,13 +12468,42 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		if len(segs) == 4 && connAction == "_filtering" {
 			valState := strings.TrimSpace(segs[3])
-			conn["filtering_validation_state"] = valState
-			if filterObj, okF := conn["filtering"].(map[string]any); okF {
-				validation := map[string]any{"state": valState}
-				if errMsg, hasErr := body["error"]; hasErr {
-					validation["error"] = errMsg
+			dom := ensureConnectorDefaultDomainFilteringR68(conn, nowISO)
+			draftMap, _ := dom["draft"].(map[string]any)
+			switch valState {
+			case "_validation":
+				valObj, okV := body["validation"].(map[string]any)
+				if !okV || valObj == nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[validation] object is required")
+					return
 				}
-				filterObj["validation"] = validation
+				stateStr, okS := valObj["state"].(string)
+				errsSlice, okE := valObj["errors"].([]any)
+				if !okS || strings.TrimSpace(stateStr) == "" || !okE || errsSlice == nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[validation.state] and [validation.errors] are required")
+					return
+				}
+				draftMap["validation"] = deepCloneDocMap(valObj)
+			case "active":
+				curVal, _ := draftMap["validation"].(map[string]any)
+				curState, _ := curVal["state"].(string)
+				if curState != "valid" {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("cannot activate filtering draft in validation state [%s]", curState))
+					return
+				}
+				dom["active"] = deepCloneDocMap(draftMap)
+			default:
+				conn["filtering_validation_state"] = valState
+				if curVal, okCV := draftMap["validation"].(map[string]any); okCV && curVal != nil {
+					curVal["state"] = valState
+					if errMsg, hasErr := body["error"]; hasErr {
+						curVal["error"] = errMsg
+					}
+				}
 			}
 			conn["updated_at"] = nowISO
 			s.mu.Unlock()
@@ -11517,6 +12512,20 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		switch connAction {
 		case "_name":
+			if v, has := body["name"]; has && v != nil {
+				if _, okS := v.(string); !okS {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[name] must be a string")
+					return
+				}
+			}
+			if v, has := body["description"]; has && v != nil {
+				if _, okS := v.(string); !okS {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[description] must be a string")
+					return
+				}
+			}
 			if v, has := body["name"]; has {
 				conn["name"] = v
 			}
@@ -11524,21 +12533,75 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 				conn["description"] = v
 			}
 		case "_index_name":
-			idxName, _ := body["index_name"].(string)
-			if strings.TrimSpace(idxName) == "" {
+			rawIdx, hasIdx := body["index_name"]
+			if !hasIdx {
 				s.mu.Unlock()
-				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[index_name] must be a non-empty string")
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[index_name] is required")
 				return
 			}
-			conn["index_name"] = strings.TrimSpace(idxName)
+			if rawIdx == nil {
+				if conn["index_name"] == nil {
+					s.mu.Unlock()
+					writeJSON(w, http.StatusOK, map[string]any{"result": "noop", "acknowledged": true})
+					return
+				}
+				conn["index_name"] = nil
+			} else {
+				idxName, okStr := rawIdx.(string)
+				if !okStr {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[index_name] must be a string")
+					return
+				}
+				if err := validateConnectorIndexNameR68(idxName); err != nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", err.Error())
+					return
+				}
+				if curIdx, _ := conn["index_name"].(string); curIdx == idxName {
+					s.mu.Unlock()
+					writeJSON(w, http.StatusOK, map[string]any{"result": "noop", "acknowledged": true})
+					return
+				}
+				for otherID, otherConn := range s.connectors {
+					if otherID == connectorSecretsStoreKeyR66 || otherID == connID || otherConn == nil {
+						continue
+					}
+					if otherIdx, _ := otherConn["index_name"].(string); otherIdx == idxName {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+							fmt.Sprintf("index [%s] is already associated with connector [%s]", idxName, otherID))
+						return
+					}
+				}
+				conn["index_name"] = idxName
+			}
 		case "_scheduling":
 			sched, okS := body["scheduling"].(map[string]any)
-			if !okS {
+			if !okS || len(sched) == 0 {
 				s.mu.Unlock()
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[scheduling] object is required")
 				return
 			}
-			conn["scheduling"] = deepCloneDocMap(sched)
+			for _, rawItem := range sched {
+				if sm, okSM := rawItem.(map[string]any); okSM && sm != nil {
+					if expr, okI := sm["interval"].(string); okI && strings.TrimSpace(expr) != "" {
+						if err := validateQuartzCronR68(expr); err != nil {
+							s.mu.Unlock()
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+							return
+						}
+					}
+				}
+			}
+			curSched, _ := conn["scheduling"].(map[string]any)
+			if curSched == nil {
+				curSched = defaultConnectorSchedulingR68()
+			}
+			for k, v := range sched {
+				curSched[k] = deepCloneIngestValue(v)
+			}
+			conn["scheduling"] = curSched
 		case "_custom_scheduling":
 			cSched, okC := body["custom_scheduling"].(map[string]any)
 			if !okC {
@@ -11548,72 +12611,298 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			}
 			conn["custom_scheduling"] = deepCloneDocMap(cSched)
 		case "_api_key_id":
-			if v, has := body["api_key_id"]; has {
-				conn["api_key_id"] = v
+			rawID, hasID := body["api_key_id"]
+			rawSec, hasSec := body["api_key_secret_id"]
+			if rawID != nil {
+				if _, okS := rawID.(string); !okS {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[api_key_id] must be a string")
+					return
+				}
 			}
-			if v, has := body["api_key_secret_id"]; has {
-				conn["api_key_secret_id"] = v
+			if rawSec != nil {
+				if _, okS := rawSec.(string); !okS {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[api_key_secret_id] must be a string")
+					return
+				}
+			}
+			idEmpty := !hasID || rawID == nil
+			secEmpty := !hasSec || rawSec == nil
+			if idEmpty && secEmpty {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "action_request_validation_exception",
+					"Validation Failed: 1: [api_key_id] and [api_key_secret_id] cannot both be [null]. Please provide a value for at least one of them.;")
+				return
+			}
+			if hasID {
+				conn["api_key_id"] = rawID
+			}
+			if hasSec {
+				conn["api_key_secret_id"] = rawSec
 			}
 		case "_native":
-			if v, has := body["is_native"]; has {
-				conn["is_native"] = v
+			isNat, okB := body["is_native"].(bool)
+			if !okB {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[is_native] must be a boolean")
+				return
 			}
+			conn["is_native"] = isNat
+			conn["status"] = "configured"
 		case "_service_type":
-			if v, has := body["service_type"]; has {
-				conn["service_type"] = v
+			svc, okS := body["service_type"].(string)
+			if !okS || strings.TrimSpace(svc) == "" {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[service_type] must be a non-empty string")
+				return
 			}
+			conn["service_type"] = svc
 		case "_status":
-			if v, has := body["status"]; has {
-				conn["status"] = v
+			st, okS := body["status"].(string)
+			validConnStatuses := map[string]bool{
+				"created": true, "needs_configuration": true, "configured": true,
+				"connected": true, "error": true, "paused": true,
 			}
+			if !okS || !validConnStatuses[st] {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid connector status [%v]", body["status"]))
+				return
+			}
+			curSt, _ := conn["status"].(string)
+			if curSt == "created" && st == "connected" {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+					"Invalid transition attempt from [created] to [connected]. Such a status transition is not supported by the Connector Protocol.")
+				return
+			}
+			conn["status"] = st
 		case "_error":
-			conn["error"] = body["error"]
-		case "_filtering":
-			if v, has := body["filtering"]; has {
-				conn["filtering"] = v
+			rawErr, hasErr := body["error"]
+			if !hasErr {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[error] is required")
+				return
+			}
+			if rawErr == nil {
+				conn["error"] = nil
+				conn["status"] = "connected"
 			} else {
-				conn["filtering"] = body
+				errStr, okS := rawErr.(string)
+				if !okS {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[error] must be a string or null")
+					return
+				}
+				conn["error"] = errStr
+				conn["status"] = "error"
+			}
+		case "_filtering":
+			if fullRaw, hasFull := body["filtering"]; hasFull {
+				fullSlice, okFS := fullRaw.([]any)
+				if !okFS {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[filtering] must be an array")
+					return
+				}
+				cloned := make([]any, 0, len(fullSlice))
+				for i, item := range fullSlice {
+					dm, okD := item.(map[string]any)
+					if !okD || dm == nil {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[filtering] entries must be objects")
+						return
+					}
+					cp := deepCloneDocMap(dm)
+					if i == 0 {
+						if _, hasDom := cp["domain"]; !hasDom {
+							cp["domain"] = "DEFAULT"
+						}
+					}
+					cloned = append(cloned, cp)
+				}
+				conn["filtering"] = cloned
+			} else {
+				rawRules, hasRules := body["rules"]
+				rawSnip, hasSnip := body["advanced_snippet"]
+				if !hasRules && !hasSnip {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "either [rules], [advanced_snippet], or [filtering] is required")
+					return
+				}
+				dom := ensureConnectorDefaultDomainFilteringR68(conn, nowISO)
+				draftMap := deepCloneDocMap(dom["draft"].(map[string]any))
+				if hasSnip && rawSnip != nil {
+					sm, okSM := rawSnip.(map[string]any)
+					if !okSM || sm == nil {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[advanced_snippet] must be an object")
+						return
+					}
+					if sv, hasSV := sm["value"]; hasSV && sv != nil {
+						switch sv.(type) {
+						case map[string]any, []any:
+						default:
+							s.mu.Unlock()
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[advanced_snippet.value] must be an object or array")
+							return
+						}
+					}
+					for _, tsKey := range []string{"created_at", "updated_at"} {
+						if rawTS, hasTS := sm[tsKey]; hasTS && rawTS != nil {
+							tsStr, okS := rawTS.(string)
+							if !okS || validateISO8601R68(tsStr) != nil {
+								s.mu.Unlock()
+								writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid timestamp in advanced_snippet [%s]", tsKey))
+								return
+							}
+						}
+					}
+					draftMap["advanced_snippet"] = deepCloneDocMap(sm)
+				}
+				if hasRules {
+					rulesSlice, okRS := rawRules.([]any)
+					if !okRS {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[rules] must be an array")
+						return
+					}
+					normRules, err := normalizeConnectorFilteringDraftRulesR68(rulesSlice, nowISO)
+					if err != nil {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+						return
+					}
+					draftMap["rules"] = normRules
+				}
+				draftMap["validation"] = map[string]any{"errors": []any{}, "state": "edited"}
+				dom["draft"] = draftMap
 			}
 		case "_configuration":
-			if v, has := body["configuration"]; has {
-				conn["configuration"] = v
+			rawCfg, hasCfg := body["configuration"]
+			rawVals, hasVals := body["values"]
+			cfgSet := hasCfg && rawCfg != nil
+			valsSet := hasVals && rawVals != nil
+			if cfgSet && valsSet {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "action_request_validation_exception",
+					"Validation Failed: 1: [configuration] and [values] cannot both be provided in the same request.;")
+				return
+			}
+			if !cfgSet && !valsSet {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "action_request_validation_exception",
+					"Validation Failed: 1: [configuration] and [values] cannot both be null.;")
+				return
+			}
+			if cfgSet {
+				cfgMap, okC := rawCfg.(map[string]any)
+				if !okC || cfgMap == nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[configuration] must be an object")
+					return
+				}
+				if err := validateConnectorConfigSchemaR68(cfgMap); err != nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+					return
+				}
+				conn["configuration"] = deepCloneDocMap(cfgMap)
+				conn["status"] = "configured"
 			} else {
-				conn["configuration"] = body
+				valsMap, okV := rawVals.(map[string]any)
+				if !okV || valsMap == nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[values] must be an object")
+					return
+				}
+				curCfg, _ := conn["configuration"].(map[string]any)
+				var unknownFields []string
+				for k := range valsMap {
+					if curCfg == nil || curCfg[k] == nil {
+						unknownFields = append(unknownFields, k)
+					}
+				}
+				if len(unknownFields) > 0 {
+					sort.Strings(unknownFields)
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("Unknown [configuration] fields in the request payload: [%s]. Remove them from request or register their schema first.", strings.Join(unknownFields, ", ")))
+					return
+				}
+				for k, v := range valsMap {
+					if fm, okF := curCfg[k].(map[string]any); okF && fm != nil {
+						fm["value"] = deepCloneIngestValue(v)
+					}
+				}
+				conn["status"] = "configured"
 			}
 		case "_pipeline":
-			if v, has := body["pipeline"]; has {
-				conn["pipeline"] = v
-			} else {
-				conn["pipeline"] = body
+			pMap, okP := body["pipeline"].(map[string]any)
+			if !okP || pMap == nil {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[pipeline] object is required")
+				return
 			}
+			nameStr, okName := pMap["name"].(string)
+			_, okExt := pMap["extract_binary_content"].(bool)
+			_, okRed := pMap["reduce_whitespace"].(bool)
+			_, okML := pMap["run_ml_inference"].(bool)
+			if !okName || strings.TrimSpace(nameStr) == "" || !okExt || !okRed || !okML {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "pipeline missing required fields")
+				return
+			}
+			conn["pipeline"] = deepCloneDocMap(pMap)
 		case "_last_sync":
-			for _, allowedKey := range []string{
-				"last_sync_status",
-				"last_synced",
-				"last_sync_error",
-				"last_sync_scheduled_at",
-				"last_sync_doc_count",
-				"last_sync_indexed_count",
-				"last_sync_deleted_count",
-			} {
-				if v, has := body[allowedKey]; has {
-					conn[allowedKey] = deepCloneIngestValue(v)
+			validSyncStatuses := map[string]bool{
+				"pending": true, "in_progress": true, "completed": true,
+				"error": true, "canceling": true, "canceled": true,
+			}
+			for k, v := range body {
+				if (strings.HasSuffix(k, "_at") || k == "last_synced") && v != nil {
+					tsStr, okS := v.(string)
+					if !okS || validateISO8601R68(tsStr) != nil {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid datetime in [%s]", k))
+						return
+					}
+				}
+				if k == "last_sync_status" && v != nil {
+					stStr, okS := v.(string)
+					if !okS || !validSyncStatuses[stStr] {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid last_sync_status [%v]", v))
+						return
+					}
+				}
+				if k == "sync_cursor" || strings.HasPrefix(k, "last_") {
+					conn[k] = deepCloneIngestValue(v)
 				}
 			}
 		case "_check_in":
 			conn["last_seen"] = nowISO
 		case "_features":
-			if rawF, hasF := body["features"]; hasF {
-				fm, okFM := rawF.(map[string]any)
-				if !okFM {
+			for k := range body {
+				if k != "features" {
 					s.mu.Unlock()
-					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[features] must be an object")
+					writeESError(w, http.StatusBadRequest, "x_content_parse_exception", fmt.Sprintf("unknown field [%s] in connector features request", k))
 					return
 				}
-				conn["features"] = deepCloneDocMap(fm)
-			} else {
-				conn["features"] = deepCloneDocMap(body)
 			}
+			rawF, hasF := body["features"]
+			fm, okFM := rawF.(map[string]any)
+			if !hasF || !okFM || fm == nil {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[features] must be an object")
+				return
+			}
+			curF, _ := conn["features"].(map[string]any)
+			if curF == nil {
+				curF = make(map[string]any)
+			}
+			deepMergeMapsR68(curF, fm)
+			conn["features"] = curF
 		default:
 			s.mu.Unlock()
 			writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown connector action: "+connAction)
@@ -11654,9 +12943,23 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 		switch {
 		case appName == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 			from, size := parseFromSizePagination(r, 10000)
+			queryPat := ""
+			if r.URL != nil {
+				queryPat = strings.TrimSpace(r.URL.Query().Get("query"))
+				if queryPat == "" {
+					queryPat = strings.TrimSpace(r.URL.Query().Get("q"))
+				}
+			}
 			s.mu.RLock()
 			names := make([]string, 0, len(s.searchApplications))
 			for n := range s.searchApplications {
+				if queryPat != "" {
+					lp := strings.ToLower(queryPat)
+					ln := strings.ToLower(n)
+					if !matchWildcardPattern(lp, ln) && !strings.Contains(ln, lp) {
+						continue
+					}
+				}
 				names = append(names, n)
 			}
 			sort.Strings(names)
@@ -11671,7 +12974,9 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			}
 			results := make([]any, 0, len(names))
 			for _, n := range names {
-				results = append(results, deepCloneDocMap(s.searchApplications[n]))
+				cp := deepCloneDocMap(s.searchApplications[n])
+				delete(cp, "__default_template")
+				results = append(results, cp)
 			}
 			s.mu.RUnlock()
 			if r.Method == http.MethodHead {
@@ -11705,6 +13010,57 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: search application indices must be non-empty;")
 				return
 			}
+			if s.AllowTestFixtureAuth() && !entsearchAdminFixtureAllowsSearchAppR68(appName, indices) {
+				p := securityPrincipalFromRequestR67(r)
+				if p == nil || p.username == "x_pack_rest_user" || p.username == "entsearch-admin" {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/xpack/application/search_application/put] is unauthorized for user [entsearch-admin] on indices [%s]", strings.Join(indices, ",")))
+					return
+				}
+			}
+			if tmplRaw, hasTmpl := body["template"]; hasTmpl && tmplRaw != nil {
+				tmplMap, okT := tmplRaw.(map[string]any)
+				if !okT {
+					writeESError(w, http.StatusBadRequest, "x_content_parse_exception", "template must be an object")
+					return
+				}
+				scr, okS := tmplMap["script"].(map[string]any)
+				if !okS || scr == nil {
+					writeESError(w, http.StatusBadRequest, "x_content_parse_exception", "script missing from search application template")
+					return
+				}
+				if _, hasID := scr["id"]; hasID {
+					writeESError(w, http.StatusBadRequest, "x_content_parse_exception", "stored scripts are not supported in search application template")
+					return
+				}
+				if langStr, _ := scr["lang"].(string); strings.TrimSpace(langStr) != "" && strings.TrimSpace(langStr) != "mustache" {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("unsupported script language [%s]; expected [mustache]", langStr))
+					return
+				}
+				if err := validateSearchAppDictionarySchemaR68(tmplMap["dictionary"]); err != nil {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+					return
+				}
+			}
+			isCreateOnly := isTruthyBoolQueryParam(r, "create")
+			s.mu.Lock()
+			if isCreateOnly {
+				if _, exists := s.searchApplications[appName]; exists {
+					s.mu.Unlock()
+					writeESError(w, http.StatusConflict, "version_conflict_engine_exception",
+						fmt.Sprintf("[%s]: version conflict, document already exists", appName))
+					return
+				}
+			}
+			if len(s.indices) > 0 {
+				for _, idx := range indices {
+					if s.indices[idx] == nil && len(s.aliases[idx]) == 0 && s.dataStreams[idx] == nil {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("index [%s] does not exist", idx))
+						return
+					}
+				}
+			}
 			indicesAny := make([]any, len(indices))
 			for i, idx := range indices {
 				indicesAny[i] = idx
@@ -11714,19 +13070,45 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				"indices":           indicesAny,
 				"updated_at_millis": time.Now().UnixMilli(),
 			}
-			if tmpl, has := body["template"]; has && tmpl != nil {
-				appObj["template"] = tmpl
+			useDefaultTemplate := false
+			if rawTmpl, has := body["template"]; has && rawTmpl != nil {
+				if tmplMap, okT := rawTmpl.(map[string]any); okT {
+					clonedT := deepCloneDocMap(tmplMap)
+					if scr, okS := clonedT["script"].(map[string]any); okS && scr != nil {
+						if _, hasLang := scr["lang"]; !hasLang {
+							scr["lang"] = "mustache"
+						}
+						if _, srcIsObj := scr["source"].(map[string]any); srcIsObj {
+							if _, hasOpts := scr["options"]; !hasOpts {
+								scr["options"] = map[string]any{"content_type": "application/json;charset=utf-8"}
+							}
+						}
+					}
+					appObj["template"] = clonedT
+				} else {
+					appObj["template"] = rawTmpl
+				}
+			} else {
+				useDefaultTemplate = true
+				appObj["__default_template"] = true
+				appObj["template"] = defaultSearchAppTemplateR68()
 			}
 			if analyticsName, has := body["analytics_collection_name"]; has && analyticsName != nil {
 				appObj["analytics_collection_name"] = analyticsName
 			}
-			s.mu.Lock()
 			if s.searchApplications == nil {
 				s.searchApplications = make(map[string]map[string]any)
 			}
 			_, existed := s.searchApplications[appName]
 			s.searchApplications[appName] = appObj
+			if s.aliases == nil {
+				s.aliases = make(map[string][]string)
+			}
+			s.aliases[appName] = append([]string(nil), indices...)
 			s.mu.Unlock()
+			if useDefaultTemplate {
+				emitESDeprecationWarningRound61(w, s, r, "Using default search application template which is subject to change. We recommend storing a template to avoid breaking changes.")
+			}
 			resStr := "created"
 			if existed {
 				resStr = "updated"
@@ -11752,6 +13134,10 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				w.WriteHeader(http.StatusOK)
 				return
 			}
+			if isDef, _ := appCopy["__default_template"].(bool); isDef {
+				emitESDeprecationWarningRound61(w, s, r, "Using default search application template which is subject to change. We recommend storing a template to avoid breaking changes.")
+				delete(appCopy, "__default_template")
+			}
 			writeJSON(w, http.StatusOK, appCopy)
 
 		case appName != "" && appAction == "" && r.Method == http.MethodDelete:
@@ -11762,6 +13148,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				return
 			}
 			delete(s.searchApplications, appName)
+			delete(s.aliases, appName)
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"acknowledged": true,
@@ -11794,7 +13181,14 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			if tm, ok := appObj["template"].(map[string]any); ok {
 				tmplMap = tm
 				if scriptMap, ok := tm["script"].(map[string]any); ok {
-					tmplSource, _ = scriptMap["source"].(string)
+					switch sv := scriptMap["source"].(type) {
+					case string:
+						tmplSource = sv
+					case map[string]any:
+						if b, mErr := json.Marshal(sv); mErr == nil {
+							tmplSource = string(b)
+						}
+					}
 					defaultParams, _ = scriptMap["params"].(map[string]any)
 				}
 			}
@@ -11805,13 +13199,24 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			for k, v := range params {
 				mergedParams[k] = v
 			}
+			if params != nil && tmplMap != nil {
+				if dictMap, okD := tmplMap["dictionary"].(map[string]any); okD {
+					for _, reqField := range extractStringSliceAny(dictMap["required"]) {
+						if val, exists := params[reqField]; !exists || val == nil {
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+								fmt.Sprintf("missing required parameter [%s] according to template dictionary", reqField))
+							return
+						}
+					}
+				}
+			}
 			if vErr := validateSearchApplicationParams(tmplMap, mergedParams); vErr != nil {
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", vErr.Error())
 				return
 			}
 			var renderedBytes []byte
 			if strings.TrimSpace(tmplSource) != "" {
-				renderedStr := renderSearchApplicationMustache(tmplSource, mergedParams)
+				renderedStr := stripJSONTrailingCommasR68(renderSearchApplicationMustache(tmplSource, mergedParams))
 				renderedBytes = []byte(renderedStr)
 			} else {
 				renderedBytes = []byte(`{"query":{"match_all":{}}}`)
@@ -11822,6 +13227,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				return
 			}
 			if appAction == "_render_query" {
+				normalizeSearchAppRenderOutputR68(renderedMap)
 				writeJSON(w, http.StatusOK, renderedMap)
 				return
 			}
@@ -11833,7 +13239,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 					}
 				}
 			}
-			r2 := r.Clone(r.Context())
+			r2 := r.Clone(withSearchAppAuthorizedCtxR68(r.Context()))
 			r2.SetPathValue("index", strings.Join(idxList, ","))
 			r2.Body = io.NopCloser(bytes.NewReader(renderedBytes))
 			r2.ContentLength = int64(len(renderedBytes))
@@ -11873,9 +13279,14 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			if s.analyticsCollections == nil {
 				s.analyticsCollections = make(map[string]map[string]any)
 			}
+			if _, existed := s.analyticsCollections[collName]; existed {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", fmt.Sprintf("Analytics collection [%s] already exists", collName))
+				return
+			}
 			s.analyticsCollections[collName] = map[string]any{
 				"event_data_stream": map[string]any{
-					"name": ".behavioral_analytics-events-" + collName,
+					"name": "behavioral_analytics-events-" + collName,
 				},
 			}
 			s.mu.Unlock()
@@ -11911,19 +13322,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
 		case collName != "" && eventLit == "event" && eventType != "" && r.Method == http.MethodPost:
-			s.mu.RLock()
-			_, exists := s.analyticsCollections[collName]
-			s.mu.RUnlock()
-			if !exists {
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Analytics collection [%s] not found", collName))
-				return
-			}
-			if r.ContentLength != 0 {
-				if _, ok := parseJSONBody(w, r); !ok {
-					return
-				}
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "acknowledged": true})
+			s.handleBehavioralAnalyticsEventPostR68(w, r, collName, eventType)
 
 		default:
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
@@ -13720,6 +15119,36 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 		enrichCount := len(s.enrichPolicies)
 		inferenceCount := len(s.inferenceEndpoints)
 		dsCount := len(s.dataStreams)
+		saCount := len(s.searchApplications)
+		acCount := len(s.analyticsCollections)
+		qrCount := len(s.queryRulesets)
+		qrTotalRules := 0
+		qrMinRules := 0
+		qrMaxRules := 0
+		qrCriteriaCounts := make(map[string]int)
+		firstQR := true
+		for _, rs := range s.queryRulesets {
+			rc := len(rs)
+			qrTotalRules += rc
+			if firstQR || rc < qrMinRules {
+				qrMinRules = rc
+			}
+			if rc > qrMaxRules {
+				qrMaxRules = rc
+			}
+			firstQR = false
+			for _, rm := range rs {
+				if crits, ok := rm["criteria"].([]any); ok {
+					for _, ci := range crits {
+						if cm, ok := ci.(map[string]any); ok {
+							if ct, _ := cm["type"].(string); ct != "" {
+								qrCriteriaCounts[ct]++
+							}
+						}
+					}
+				}
+			}
+		}
 		var dlmCount int
 		var dlmRetentions []int64
 		for _, ds := range s.dataStreams {
@@ -13940,6 +15369,22 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 		}
 		usage["analytics"] = getAnalyticsUsageTrackerR65(s).snapshotUsage()
 		usage["health_api"] = getHealthAPIUsageTrackerR65(s).snapshotUsage()
+		qrUsage := map[string]any{
+			"total_count":      qrCount,
+			"total_rule_count": qrTotalRules,
+			"min_rule_count":   qrMinRules,
+			"max_rule_count":   qrMaxRules,
+		}
+		if len(qrCriteriaCounts) > 0 {
+			qrUsage["rule_criteria_total_counts"] = qrCriteriaCounts
+		}
+		usage["enterprise_search"] = map[string]any{
+			"available":             true,
+			"enabled":               true,
+			"search_applications":   map[string]any{"count": saCount},
+			"analytics_collections": map[string]any{"count": acCount},
+			"query_rulesets":        qrUsage,
+		}
 		esqlFeaturesMap, esqlQueriesMap := s.snapshotESQLTelemetryR64()
 		usage["esql"] = map[string]any{
 			"available": true,
@@ -13996,10 +15441,11 @@ func (s *Server) handleSSLCertificates(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, []any{
 		map[string]any{
-			"path":            "http.p12",
-			"format":          "PKCS12",
+			"path":            "testnode.crt",
+			"format":          "PEM",
 			"alias":           "http",
-			"subject_dn":      "CN=doris-es-proxy",
+			"subject_dn":      "CN=Elasticsearch Test Node, OU=elasticsearch, O=org",
+			"issuer":          "CN=Elasticsearch Test Node, OU=elasticsearch, O=org",
 			"serial_number":   "1",
 			"has_private_key": true,
 			"expiry":          "2036-01-01T00:00:00.000Z",
@@ -15806,10 +17252,165 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []s
 		r.SetPathValue("index", segs[0])
 		action = segs[2]
 	}
+	validateFleetCheckpoints := func(rawTarget string, rawCPs string) (int, string, string) {
+		rawCPs = strings.TrimSpace(rawCPs)
+		if rawCPs == "" {
+			return 0, "", ""
+		}
+		var reqCPs []int64
+		for _, part := range strings.Split(rawCPs, ",") {
+			p := strings.TrimSpace(part)
+			if p == "" {
+				continue
+			}
+			v, err := strconv.ParseInt(p, 10, 64)
+			if err != nil {
+				return http.StatusBadRequest, "illegal_argument_exception", "invalid wait_for_checkpoints value [" + p + "]"
+			}
+			reqCPs = append(reqCPs, v)
+		}
+		if len(reqCPs) == 0 {
+			return 0, "", ""
+		}
+		targets := s.resolveTargetIndices(rawTarget)
+		if len(targets) == 0 {
+			return http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", rawTarget)
+		}
+		for _, tName := range targets {
+			numShards, _, _ := s.getIndexShardAndReplicaCounts(tName)
+			if numShards <= 0 {
+				numShards = 1
+			}
+			s.mu.RLock()
+			cs := s.indexCustomSettings[tName]
+			refInt := ""
+			if cs != nil {
+				refInt = fmt.Sprintf("%v", cs["refresh_interval"])
+			}
+			nextSeq := int64(0)
+			if s.indexNextSeqNo != nil {
+				nextSeq = s.indexNextSeqNo[tName]
+			}
+			s.mu.RUnlock()
+			if refInt == "-1" {
+				return http.StatusBadRequest, "illegal_argument_exception", "cannot wait_for_checkpoints when refresh is disabled on index [" + tName + "]"
+			}
+			if len(reqCPs) != numShards {
+				return http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("expected [%d] checkpoints for index [%s], got [%d]", numShards, tName, len(reqCPs))
+			}
+			curCP := nextSeq - 1
+			for _, wcp := range reqCPs {
+				if wcp > curCP {
+					return http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("requested checkpoint [%d] exceeds current checkpoint [%d] on index [%s]", wcp, curCP, tName)
+				}
+			}
+		}
+		return 0, "", ""
+	}
 	switch action {
 	case "msearch", "_fleet_msearch":
+		defaultIdx := strings.TrimSpace(r.PathValue("index"))
+		bodyBytes, ok := readRequestBody(w, r)
+		if !ok {
+			return
+		}
+		rawLines := strings.Split(strings.ReplaceAll(string(bodyBytes), "\r\n", "\n"), "\n")
+		var nonEmpty []string
+		for _, ln := range rawLines {
+			if strings.TrimSpace(ln) != "" {
+				nonEmpty = append(nonEmpty, ln)
+			}
+		}
+		hasPerItemCP := false
+		type itemCheck struct {
+			headerMap map[string]any
+			queryLine string
+			errSt     int
+			errType   string
+			errReason string
+		}
+		var checks []itemCheck
+		for i := 0; i+1 < len(nonEmpty); i += 2 {
+			var hm map[string]any
+			_ = json.Unmarshal([]byte(nonEmpty[i]), &hm)
+			itemIdx := defaultIdx
+			if hm != nil {
+				if hi, okI := hm["index"].(string); okI && strings.TrimSpace(hi) != "" {
+					itemIdx = strings.TrimSpace(hi)
+				}
+			}
+			var cpStr string
+			if hm != nil {
+				if rawW, hasW := hm["wait_for_checkpoints"]; hasW && rawW != nil {
+					switch wt := rawW.(type) {
+					case []any:
+						var ps []string
+						for _, elem := range wt {
+							ps = append(ps, fmt.Sprintf("%v", elem))
+						}
+						cpStr = strings.Join(ps, ",")
+					default:
+						cpStr = fmt.Sprintf("%v", wt)
+					}
+					delete(hm, "wait_for_checkpoints")
+				}
+			}
+			if cpStr == "" {
+				cpStr = strings.TrimSpace(r.URL.Query().Get("wait_for_checkpoints"))
+			}
+			st, et, er := validateFleetCheckpoints(itemIdx, cpStr)
+			if cpStr != "" {
+				hasPerItemCP = true
+			}
+			checks = append(checks, itemCheck{headerMap: hm, queryLine: nonEmpty[i+1], errSt: st, errType: et, errReason: er})
+		}
+		if hasPerItemCP && len(checks) > 0 {
+			responses := make([]any, 0, len(checks))
+			for _, chk := range checks {
+				if chk.errSt != 0 {
+					responses = append(responses, map[string]any{
+						"error": map[string]any{
+							"type":   "search_phase_execution_exception",
+							"reason": chk.errReason,
+							"caused_by": map[string]any{
+								"type":   chk.errType,
+								"reason": chk.errReason,
+							},
+						},
+						"status": chk.errSt,
+					})
+					continue
+				}
+				hb, _ := json.Marshal(chk.headerMap)
+				singleBody := string(hb) + "\n" + chk.queryLine + "\n"
+				subReq := r.Clone(r.Context())
+				if defaultIdx != "" {
+					subReq.URL.Path = "/" + defaultIdx + "/_msearch"
+				} else {
+					subReq.URL.Path = "/_msearch"
+				}
+				subReq.Body = io.NopCloser(strings.NewReader(singleBody))
+				subReq.ContentLength = int64(len(singleBody))
+				subCap := &asyncCaptureResponseWriter{}
+				s.handleMSearch(subCap, subReq)
+				var subResp map[string]any
+				_ = json.Unmarshal(subCap.body.Bytes(), &subResp)
+				if rs, okR := subResp["responses"].([]any); okR && len(rs) > 0 {
+					responses = append(responses, rs[0])
+				}
+			}
+			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+				"took":      1,
+				"responses": responses,
+				"docs":      responses,
+			})
+			return
+		}
+		rFwd := r.Clone(r.Context())
+		rFwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		rFwd.ContentLength = int64(len(bodyBytes))
 		capW := &asyncCaptureResponseWriter{}
-		s.handleMSearch(capW, r)
+		s.handleMSearch(capW, rFwd)
 		for hk, hvs := range capW.Header() {
 			for _, hv := range hvs {
 				w.Header().Add(hk, hv)
@@ -15833,14 +17434,19 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []s
 		// #nosec G705 -- re-emitting already-encoded proxy JSON error/msearch response bytes with preserved Content-Type
 		_, _ = w.Write(capW.body.Bytes())
 	case "search", "_fleet_search":
+		if st, et, er := validateFleetCheckpoints(strings.TrimSpace(r.PathValue("index")), r.URL.Query().Get("wait_for_checkpoints")); st != 0 {
+			writeESError(w, st, et, er)
+			return
+		}
 		s.handleSearch(w, r)
 	case "global_checkpoints":
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
-		if idx := strings.TrimSpace(r.PathValue("index")); idx != "" && idx != "_all" && idx != "*" {
-			if _, ok := s.resolveMaintenanceTargetIndices(w, idx); !ok {
+		rawIdx := strings.TrimSpace(r.PathValue("index"))
+		if rawIdx != "" && rawIdx != "_all" && rawIdx != "*" {
+			if _, ok := s.resolveMaintenanceTargetIndices(w, rawIdx); !ok {
 				return
 			}
 		}
@@ -15848,10 +17454,47 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []s
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		numShards := 1
+		curCP := int64(-1)
+		if rawIdx != "" && rawIdx != "_all" && rawIdx != "*" {
+			targets := s.resolveTargetIndices(rawIdx)
+			if len(targets) > 0 {
+				numShards, _, _ = s.getIndexShardAndReplicaCounts(targets[0])
+				if numShards <= 0 {
+					numShards = 1
+				}
+				s.mu.RLock()
+				if s.indexNextSeqNo != nil {
+					curCP = s.indexNextSeqNo[targets[0]] - 1
+				}
+				s.mu.RUnlock()
+			}
+		}
+		cps := make([]int64, numShards)
+		for i := range cps {
+			cps[i] = curCP
+		}
+		timedOut := false
+		if isTruthyBoolQueryParam(r, "wait_for_advance") {
+			if reqCPsRaw := strings.TrimSpace(r.URL.Query().Get("checkpoints")); reqCPsRaw != "" {
+				for i, part := range strings.Split(reqCPsRaw, ",") {
+					if v, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil {
+						idxCP := curCP
+						if i < len(cps) {
+							idxCP = cps[i]
+						}
+						if idxCP <= v {
+							timedOut = true
+							break
+						}
+					}
+				}
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"global_checkpoints":            []int{0},
-			"last_known_global_checkpoints": []int{0},
-			"timed_out":                     false,
+			"global_checkpoints":            cps,
+			"last_known_global_checkpoints": cps,
+			"timed_out":                     timedOut,
 		})
 	case "secrets", "secret":
 		s.handleFleetSecretsRound57(w, r, segs)

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-29
+
+### Added
+- **Round-68 `100.00%` Upstream `v8.15.5` Expansion (`5,130 / 5,130` Across `1,083` Files), `1,064`-File 4-Shard Live Doris `4.1.3` Matrix, `955`-Response SDK Suite & `90.2%` Offline Statement Coverage:** Expanded upstream YAML coverage to **`1,676 / 1,676` files (`0` parse errors)**: `v7.10.2` **`2,002 / 2,002` active (`100.00%`, `0` failed, `43` skipped across `593` files)** and `v8.15.5` **`5,130 / 5,130` active (`100.00%`, `0` failed, `81` skipped across `1,083` files; CI/Makefile ratcheted `4675 -> CONFORMANCE_MIN_V8_PASSED=5120`)**; implemented Enterprise Search, Behavioral Analytics, Connector API, Search Applications, Fleet/Stack monitoring, Security profiles/users/roles/API keys, and wire media-type negotiation parity (`round68_entsearch.go`, `round68_stack_builtins.go`, `round57_features.go`, `features.go`, `round49_features.go`); expanded `e2e/sdkconformance` (`Round68_01`–`Round68_04`, `166` distinct `TypedClient` endpoints) to **`58` named `t.Run` subtests**, **`518 / 518` (`100.00%`)** `schema.json` endpoints and **`955` HTTP responses**; promoted `102` newly passing Tier-1 specs in `e2e/live_doris_yaml_conformance_test.go` and expanded `.github/workflows/e2e-live-doris.yml` from 3 to **4 balanced shards** (`1,064` files: `266/266/266/266`, section weights `1288/1287/1287/1287`, balance ratio `1.0008`, `5,112 / 5,112` active precheck `100.00%`, `DORIS_LIVE_YAML_MIN_PASSED=1200`/shard); and lifted offline merged statement coverage (`CONFORMANCE_CACHE_DIR=/nonexistent`) from `88.2%` to **`90.2%` (`90.2279%`, `186,078 / 206,231` statements)** across all 11 packages (CI gate ratcheted `86.0% -> >= 88.0%`).
+- **Deterministic Non-Sleep Test Suite De-Flaking:** Replaced blind `time.Sleep` timing waits with channel/barrier gates, cache-TTL invalidation helpers, and bounded ticker polling across `cmd/doris-es-proxy/main_test.go` and `pkg/proxy/round67_*_test.go`.
+
+### Fixed
+- **JSON Number, Doris ANN, DDL & Conformance Fidelity:** Handled `json.Number` (`UseNumber`) seeds in `community_id` ingest validation (`pkg/proxy/features.go`), refined Doris vector ANN / DDL / shredder parity (`pkg/schema/ddl.go`, `pkg/transpiler/round68_ann_test.go`, `pkg/proxy/sqlbackend.go`), added `is_after` step-op support check (`pkg/compliance/round63_compliance_test.go`), and removed dead internal helpers (`pkg/proxy/features.go`, `pkg/proxy/bm25_cache.go`).
+
+### Security & Fuzzing
+- **Safe Regex, Fail-Closed Security & `50` Fuzz Targets:** Introduced bounded linear-time regex helpers (`pkg/saferegex`), hardened PBKDF2 credential handling, `run_as` / API key / DLS-FLS privilege boundaries, `StreamLoadCoalescer` context propagation (`gosec G118` clean via `context.WithoutCancel`), `golangci-lint` (`0` issues), `gitleaks` (`0` leaks), and `govulncheck` (`0` vulnerabilities), and expanded the test suite to **`50` `testing.F` fuzz targets** (`pkg/proxy/round68_security_fuzz_test.go`, `pkg/proxy/round68_backend_fuzz_test.go`).
+
 ## [0.23.0] - 2026-11-27
 
 ### Added

@@ -2367,21 +2367,49 @@ func (s *Server) serveGetComponentTemplateR62Admin(w http.ResponseWriter, r *htt
 
 	s.mu.RLock()
 	var matchedNames []string
+	extraBuiltins := make(map[string]map[string]any)
 	for k := range s.componentTemplates {
 		if matchesTemplateNamePatterns(k, patterns) {
 			matchedNames = append(matchedNames, k)
 		}
 	}
+	if name != "" && name != "_all" && !strings.ContainsAny(name, "*?") && !strings.HasPrefix(name, "-") {
+		for _, p := range patterns {
+			if p == "" {
+				continue
+			}
+			if _, exists := s.componentTemplates[p]; !exists {
+				if bt, okBT := builtinStackComponentTemplateR68(p); okBT {
+					extraBuiltins[p] = bt
+					matchedNames = append(matchedNames, p)
+				}
+			}
+		}
+	}
 	sort.Strings(matchedNames)
 	list := make([]any, 0, len(matchedNames))
 	for _, k := range matchedNames {
-		formatted := formatComponentTemplateForOutputR62Admin(s.componentTemplates[k], flatSettings, includeDefaults, isES8)
+		tplObj := s.componentTemplates[k]
+		if tplObj == nil {
+			tplObj = extraBuiltins[k]
+		}
+		formatted := formatComponentTemplateForOutputR62Admin(tplObj, flatSettings, includeDefaults, isES8)
 		list = append(list, map[string]any{
 			"name":               k,
 			"component_template": formatted,
 		})
 	}
 	s.mu.RUnlock()
+
+	if r.Method == http.MethodHead {
+		ensureESCompatHeaders(w, r)
+		if name != "" && name != "_all" && len(list) == 0 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 
 	if name != "" && !strings.ContainsAny(name, "*?,") && !strings.HasPrefix(name, "-") && name != "_all" && len(list) == 0 {
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "component_template ["+name+"] missing")

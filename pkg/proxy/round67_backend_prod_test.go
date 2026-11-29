@@ -483,6 +483,10 @@ func TestRound67_StreamLoad_BackoffPublishTimeoutSemaphoreTraceAndChunks(t *test
 
 	// 3. Concurrency semaphore caps concurrent uploads at MaxConcurrentUploads=2.
 	var inFlight, maxInFlight atomic.Int64
+	var enteredCount atomic.Int64
+	pairEntered := make(chan struct{})
+	releasePair := make(chan struct{})
+	var closePairOnce sync.Once
 	slSem := NewStreamLoadClient(StreamLoadConfig{
 		FEHTTPEndpoint:       "https://fe.example.internal:8030",
 		User:                 "root",
@@ -500,7 +504,15 @@ func TestRound67_StreamLoad_BackoffPublishTimeoutSemaphoreTraceAndChunks(t *test
 					break
 				}
 			}
-			time.Sleep(15 * time.Millisecond)
+			if enteredCount.Add(1) == 2 {
+				closePairOnce.Do(func() { close(pairEntered) })
+			}
+			select {
+			case <-releasePair:
+			case <-req.Context().Done():
+				inFlight.Add(-1)
+				return nil, req.Context().Err()
+			}
 			inFlight.Add(-1)
 			return newRound67TestJSONResponse(req, http.StatusOK, nil, `{"Status":"Success"}`), nil
 		}),
@@ -515,6 +527,13 @@ func TestRound67_StreamLoad_BackoffPublishTimeoutSemaphoreTraceAndChunks(t *test
 			}
 		}(i)
 	}
+	select {
+	case <-pairEntered:
+	case <-time.After(2 * time.Second):
+		close(releasePair)
+		t.Fatalf("timed out waiting for 2 concurrent uploads to enter transport")
+	}
+	close(releasePair)
 	wg.Wait()
 	if maxInFlight.Load() > 2 || maxInFlight.Load() == 0 {
 		t.Fatalf("expected max concurrent uploads in [1..2], got %d", maxInFlight.Load())
@@ -658,7 +677,8 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 	}()
 
 	// Wait until both are buffered in shard.
-	deadline := time.Now().Add(time.Second)
+	pendingTicker := time.NewTicker(time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		sh := cPending.getShard("tbl_doc")
 		if sh != nil {
@@ -669,8 +689,9 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(2 * time.Millisecond)
+		<-pendingTicker.C
 	}
+	pendingTicker.Stop()
 	cancel()
 	cwg.Wait()
 	if !errors.Is(cancelSubErr, context.Canceled) {
@@ -693,9 +714,17 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 
 	// 3. FlushAll flushes tables concurrently and respects explicit ctx deadlines.
 	var flushedTables atomic.Int64
+	var concBarrier sync.WaitGroup
+	concBarrier.Add(6)
+	concReleased := make(chan struct{})
+	go func() {
+		concBarrier.Wait()
+		close(concReleased)
+	}()
 	cConc := newStreamLoadCoalescer(func(fCtx context.Context, table string, _ []byte, _ bool) error {
+		concBarrier.Done()
 		select {
-		case <-time.After(70 * time.Millisecond):
+		case <-concReleased:
 			flushedTables.Add(1)
 			return nil
 		case <-fCtx.Done():
@@ -711,7 +740,8 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 			_ = cConc.Submit(ctx, fmt.Sprintf("tbl_p_%d", idx), []byte(`{"_id":"1"}`+"\n"), false)
 		}(i)
 	}
-	waitUntil := time.Now().Add(time.Second)
+	concTicker := time.NewTicker(time.Millisecond)
+	waitUntil := time.Now().Add(2 * time.Second)
 	for time.Now().Before(waitUntil) {
 		if len(cConc.snapshotShards()) == 6 {
 			ready := true
@@ -726,16 +756,17 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(2 * time.Millisecond)
+		<-concTicker.C
 	}
-	start := time.Now()
-	if err := cConc.FlushAll(ctx); err != nil {
+	concTicker.Stop()
+	concCtx, concCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer concCancel()
+	if err := cConc.FlushAll(concCtx); err != nil {
 		t.Fatalf("concurrent FlushAll failed: %v", err)
 	}
-	elapsed := time.Since(start)
 	subWG.Wait()
-	if flushedTables.Load() != 6 || elapsed > 300*time.Millisecond {
-		t.Fatalf("expected 6 tables flushed concurrently (<300ms vs 420ms serial), got count=%d elapsed=%v", flushedTables.Load(), elapsed)
+	if flushedTables.Load() != 6 {
+		t.Fatalf("expected 6 tables flushed concurrently via barrier, got count=%d", flushedTables.Load())
 	}
 
 	// Tight ctx deadline on FlushAll returns DeadlineExceeded cleanly.
@@ -745,8 +776,14 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 	})
 	cDL.Configure(5*time.Second, 64*1024)
 	go func() { _ = cDL.Submit(ctx, "tbl_dl", []byte(`{"_id":"1"}`+"\n"), false) }()
-	for cDL.getShard("tbl_dl") == nil {
-		time.Sleep(time.Millisecond)
+	dlWaitTicker := time.NewTicker(time.Millisecond)
+	dlWaitDeadline := time.Now().Add(2 * time.Second)
+	for cDL.getShard("tbl_dl") == nil && time.Now().Before(dlWaitDeadline) {
+		<-dlWaitTicker.C
+	}
+	dlWaitTicker.Stop()
+	if cDL.getShard("tbl_dl") == nil {
+		t.Fatalf("timed out waiting for tbl_dl shard")
 	}
 	dlCtx, dlCancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer dlCancel()

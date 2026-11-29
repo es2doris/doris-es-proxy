@@ -44,6 +44,6 @@ services:
       - "9200:9200"
     command:
       - "--listen=:9200"
-      - "--doris-dsn=root:@tcp(doris-fe-be:9030)/?interpolateParams=true&multiStatements=true"
+      - "--doris-dsn=root:@tcp(doris-fe-be:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s"
       - "--doris-http=http://doris-fe-be:8030"
       - "--doris-db=es_compat"

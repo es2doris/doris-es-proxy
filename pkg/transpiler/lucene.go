@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
 )
 
@@ -334,12 +335,10 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 		return raw, true
 	}
 	isBoolBinOp := func(tok string) bool {
-		u := strings.ToUpper(tok)
-		return u == "AND" || u == "OR"
+		return tok == "AND" || tok == "OR"
 	}
 	isBoolUnaryOrBinOp := func(tok string) bool {
-		u := strings.ToUpper(tok)
-		return u == "AND" || u == "OR" || u == "NOT" || tok == "+" || tok == "-"
+		return tok == "AND" || tok == "OR" || tok == "NOT" || tok == "+" || tok == "-"
 	}
 	if isBoolBinOp(tokens[0]) || isBoolUnaryOrBinOp(tokens[len(tokens)-1]) {
 		return "", false
@@ -356,7 +355,7 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 			if isBoolBinOp(tokens[i]) && isBoolBinOp(tokens[i+1]) {
 				return "", false
 			}
-			if strings.EqualFold(tokens[i], "NOT") && isBoolUnaryOrBinOp(tokens[i+1]) {
+			if tokens[i] == "NOT" && isBoolUnaryOrBinOp(tokens[i+1]) {
 				return "", false
 			}
 		}
@@ -426,8 +425,7 @@ func hasOnlyFieldedDoris4ClausesDepth(rewrittenRaw string, depth int) bool {
 	tokens := tokenizeLucene(rewrittenRaw)
 	hasClause := false
 	for _, tok := range tokens {
-		upper := strings.ToUpper(tok)
-		if upper == "AND" || upper == "OR" || upper == "NOT" {
+		if tok == "AND" || tok == "OR" || tok == "NOT" {
 			continue
 		}
 		rest := strings.TrimLeft(tok, "+-")
@@ -457,11 +455,10 @@ func canEmitMultiFieldDoris4SearchDisjunctionDepth(rewrittenRaw string, defaultO
 	tokens := tokenizeLucene(rewrittenRaw)
 	clauseCount := 0
 	for _, tok := range tokens {
-		upper := strings.ToUpper(tok)
-		if upper == "AND" || tok == "&&" || upper == "NOT" || tok == "!" || tok == "+" || tok == "-" {
+		if tok == "AND" || tok == "&&" || tok == "NOT" || tok == "!" || tok == "+" || tok == "-" {
 			return false
 		}
-		if upper == "OR" || tok == "||" || tok == "|" {
+		if tok == "OR" || tok == "||" || tok == "|" {
 			continue
 		}
 		if strings.HasPrefix(tok, "+") || strings.HasPrefix(tok, "-") || strings.HasPrefix(tok, "!") {
@@ -606,7 +603,7 @@ func hasLeadingLuceneWildcardDepth(s string, flags simpleQueryFlags, depth int) 
 	tokens := tokenizeLuceneWithFlags(s, false, flags)
 	for _, tok := range tokens {
 		tok = strings.TrimSpace(tok)
-		if tok == "" || strings.EqualFold(tok, "AND") || strings.EqualFold(tok, "OR") || strings.EqualFold(tok, "NOT") || tok == "&&" || tok == "||" || tok == "|" || tok == "+" || tok == "-" || tok == "!" {
+		if tok == "" || tok == "AND" || tok == "OR" || tok == "NOT" || tok == "&&" || tok == "||" || tok == "|" || tok == "+" || tok == "-" || tok == "!" {
 			continue
 		}
 		tok = strings.TrimLeft(tok, "+-!")
@@ -650,7 +647,7 @@ func isLuceneBinaryAnd(tok string, prevWasClause bool, isSimple bool, flags simp
 		}
 		return tok == "&&" || (tok == "+" && prevWasClause)
 	}
-	return strings.EqualFold(tok, "AND") || tok == "&&" || (tok == "+" && prevWasClause)
+	return tok == "AND" || tok == "&&" || (tok == "+" && prevWasClause)
 }
 
 func isLuceneBinaryOr(tok string, isSimple bool, flags simpleQueryFlags) bool {
@@ -660,14 +657,14 @@ func isLuceneBinaryOr(tok string, isSimple bool, flags simpleQueryFlags) bool {
 		}
 		return tok == "|" || tok == "||"
 	}
-	return strings.EqualFold(tok, "OR") || tok == "||" || tok == "|"
+	return tok == "OR" || tok == "||" || tok == "|"
 }
 
 func isLuceneStandaloneNot(tok string, isSimple bool, flags simpleQueryFlags) bool {
 	if isSimple {
 		return flags.not && tok == "-"
 	}
-	return strings.EqualFold(tok, "NOT") || tok == "!" || tok == "-"
+	return tok == "NOT" || tok == "!" || tok == "-"
 }
 
 func extractLuceneTokenUnary(tok string, isSimple bool, flags simpleQueryFlags) (byte, string) {
@@ -3249,7 +3246,7 @@ func (p *luceneRegexpParser) parseCharClass() (*luceneAutoNode, error) {
 		return nil, fmt.Errorf("regexp_syntax_exception: unclosed character class '[' in [%s]", p.raw)
 	}
 	cls := sb.String()
-	if _, err := regexp.Compile(cls); err != nil {
+	if _, err := saferegex.Compile(cls); err != nil {
 		return nil, fmt.Errorf("regexp_syntax_exception: invalid character class %s in [%s]: %w", cls, p.raw, err)
 	}
 	return &luceneAutoNode{kind: luceneNodeRE2, re2: cls}, nil
@@ -3320,7 +3317,7 @@ func validateNodeRE2(n *luceneAutoNode, ci bool, raw string) error {
 	switch n.kind {
 	case luceneNodeRE2:
 		anchored := fullTermAnchorRE2(n.re2, ci)
-		if _, err := regexp.Compile(anchored); err != nil {
+		if _, err := saferegex.Compile(anchored); err != nil {
 			return fmt.Errorf("regexp_syntax_exception: invalid regular expression [%s]: %w", raw, err)
 		}
 	case luceneNodeCompl:

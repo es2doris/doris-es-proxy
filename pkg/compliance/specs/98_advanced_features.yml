@@ -446,6 +446,13 @@
       connector.update_status:
         connector_id: r54_conn
         body:
+          status: "needs_configuration"
+  - match: { acknowledged: true }
+
+  - do:
+      connector.update_status:
+        connector_id: r54_conn
+        body:
           status: "connected"
   - match: { acknowledged: true }
 
@@ -484,6 +491,8 @@
   - match: { acknowledged: true }
 
   - do:
+      headers:
+        Authorization: "Basic ZW50c2VhcmNoLXN1cGVydXNlcjplbnRzZWFyY2gtc3VwZXJ1c2VyLXBhc3N3b3Jk"
       search_application.put:
         name: r54_app
         body:
@@ -518,6 +527,10 @@
         collection_name: r54_analytics
         event_type: page_view
         body:
+          session:
+            id: "r54-sess-1"
+          user:
+            id: "r54-user-1"
           page:
             url: "https://example.com"
   - match: { ok: true }
@@ -2339,6 +2352,8 @@
   - match: { index_name: "search-pg-v2" }
 
   - do:
+      headers:
+        Authorization: "Basic ZW50c2VhcmNoLXN1cGVydXNlcjplbnRzZWFyY2gtc3VwZXJ1c2VyLXBhc3N3b3Jk"
       search_application.put:
         name: r57_sapp
         body:
@@ -2381,6 +2396,10 @@
         collection_name: r57_ba_coll
         event_type: page_view
         body:
+          session:
+            id: "r57-sess-1"
+          user:
+            id: "r57-user-1"
           page:
             url: "https://example.com/docs"
   - match: { ok: true }
@@ -2574,7 +2593,7 @@
   - match: { hits.hits.0._id: "1" }
 
   - do:
-      catch: bad_request
+      catch: missing
       search:
         index: r57_schema_idx
         body:
