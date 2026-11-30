@@ -1732,6 +1732,9 @@ func normalizeRoleDescriptorEntryR68(rm map[string]any) map[string]any {
 	if restr, okR := rm["restriction"].(map[string]any); okR && restr != nil {
 		out["restriction"] = deepCloneDocMap(restr)
 	}
+	if glob, okG := rm["global"].(map[string]any); okG && glob != nil {
+		out["global"] = deepCloneDocMap(glob)
+	}
 	return out
 }
 
@@ -2521,14 +2524,23 @@ func roleHasClusterPrivilegeR67(role map[string]any, needed []string) bool {
 	return false
 }
 
+func isRestrictedSecurityIndexR69(name string) bool {
+	return name == ".security" || strings.HasPrefix(name, ".security-")
+}
+
 func roleIndexEntriesMatchingTargetLockedR67(role map[string]any, targetIdx string, aliases map[string][]string, neededPrivs []string) ([]map[string]any, bool) {
 	if role == nil {
 		return nil, false
 	}
+	isRestrictedTarget := isRestrictedSecurityIndexR69(targetIdx)
 	rawEntries := extractIndexEntriesSliceR68(role)
 	var matched []map[string]any
 	for _, ent := range rawEntries {
 		if ent == nil {
+			continue
+		}
+		allowRes, hasAR := ent["allow_restricted_indices"].(bool)
+		if isRestrictedTarget && hasAR && !allowRes {
 			continue
 		}
 		privs := extractRolesListFromAnyR67(ent["privileges"])
@@ -2556,24 +2568,11 @@ func roleIndexEntriesMatchingTargetLockedR67(role map[string]any, targetIdx stri
 		names := extractRolesListFromAnyR67(ent["names"])
 		nameMatched := false
 		for _, pat := range names {
+			if isRestrictedTarget && strings.ContainsAny(pat, "*?") && (!hasAR || !allowRes) {
+				continue
+			}
 			if matchWildcardPattern(pat, targetIdx) {
 				nameMatched = true
-				break
-			}
-			for alName, alTargets := range aliases {
-				if matchWildcardPattern(pat, alName) {
-					for _, alt := range alTargets {
-						if alt == targetIdx {
-							nameMatched = true
-							break
-						}
-					}
-				}
-				if nameMatched {
-					break
-				}
-			}
-			if nameMatched {
 				break
 			}
 		}
@@ -2699,6 +2698,251 @@ func roleHasAnyIndexPrivilegeLockedR68(rm map[string]any, indices map[string]*sc
 	return false
 }
 
+func (s *Server) roleIndexEntriesMatchingTargetLockedR69(role map[string]any, targetIdx string, neededPrivs []string) ([]map[string]any, bool) {
+	matched, ok := roleIndexEntriesMatchingTargetLockedR67(role, targetIdx, s.aliases, neededPrivs)
+	if dsOwner := s.findOwningDataStreamLockedR62Search(targetIdx); dsOwner != "" {
+		if dsMatched, okDS := roleIndexEntriesMatchingTargetLockedR67(role, dsOwner, s.aliases, neededPrivs); okDS {
+			matched = append(matched, dsMatched...)
+			ok = true
+		}
+	}
+	return matched, ok
+}
+
+func roleHasAnyIndexRoleEntryLockedR69(rm map[string]any, neededPrivs []string) bool {
+	if rm == nil {
+		return false
+	}
+	for _, ent := range extractIndexEntriesSliceR68(rm) {
+		if len(extractRolesListFromAnyR67(ent["names"])) == 0 {
+			continue
+		}
+		for _, p := range extractRolesListFromAnyR67(ent["privileges"]) {
+			if p == "all" {
+				return true
+			}
+			for _, want := range neededPrivs {
+				if p == want {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) roleHasAnyIndexPrivilegeForServerLockedR69(rm map[string]any, neededPrivs []string) bool {
+	if roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, neededPrivs) {
+		return true
+	}
+	for dsName := range s.dataStreams {
+		if _, ok := roleIndexEntriesMatchingTargetLockedR67(rm, dsName, s.aliases, neededPrivs); ok {
+			return true
+		}
+	}
+	for alName := range s.aliases {
+		if _, ok := roleIndexEntriesMatchingTargetLockedR67(rm, alName, s.aliases, neededPrivs); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func roleCanManageAppPrivilegesR69(role map[string]any, appNames []string) bool {
+	if role == nil || len(appNames) == 0 {
+		return false
+	}
+	glob, _ := role["global"].(map[string]any)
+	appObj, _ := glob["application"].(map[string]any)
+	manageObj, _ := appObj["manage"].(map[string]any)
+	pats := extractRolesListFromAnyR67(manageObj["applications"])
+	if len(pats) == 0 {
+		return false
+	}
+	for _, app := range appNames {
+		matched := false
+		for _, pat := range pats {
+			if matchWildcardPattern(pat, app) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) callerAuthorizedForTargetLockedR69(r *http.Request, target string, neededPrivs []string, allowClusterMonitor bool) (bool, bool) {
+	if s == nil || r == nil {
+		return true, true
+	}
+	if isSearchAppAuthorizedCtxR68(r) {
+		return true, true
+	}
+	p := securityPrincipalFromRequestR67(r)
+	if p == nil {
+		return !s.hasAuthConfiguredR68(), true
+	}
+	if s.principalIsSuperuserLockedR67(p) {
+		return true, false
+	}
+	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
+	if isSuper {
+		return true, false
+	}
+	if len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && len(p.roles) > 0 {
+		return true, false
+	}
+	if len(roleMaps) == 0 {
+		return false, false
+	}
+	for _, rm := range roleMaps {
+		if allowClusterMonitor && roleHasClusterPrivilegeR67(rm, []string{"manage"}) {
+			return true, false
+		}
+		if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, target, neededPrivs); ok {
+			return true, false
+		}
+	}
+	return false, false
+}
+
+func (s *Server) callerHasDLSOrFLSOnIndexR69(r *http.Request, targetIdx string) bool {
+	if s == nil || r == nil || targetIdx == "" {
+		return false
+	}
+	p := securityPrincipalFromRequestR67(r)
+	if p == nil || p.isStaticAdmin {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.principalIsSuperuserLockedR67(p) {
+		return false
+	}
+	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
+	if isSuper {
+		return false
+	}
+	for _, rm := range roleMaps {
+		entries, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, targetIdx, nil)
+		if !ok {
+			continue
+		}
+		for _, ent := range entries {
+			if q, hasQ := ent["query"]; hasQ && q != nil {
+				return true
+			}
+			if fs, hasFS := ent["field_security"]; hasFS && fs != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) principalLacksMappingUpdatePrivR69(r *http.Request, origTarget, resolvedIdx string) bool {
+	if s == nil || r == nil {
+		return false
+	}
+	p := securityPrincipalFromRequestR67(r)
+	if p == nil || p.isStaticAdmin {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.principalIsSuperuserLockedR67(p) {
+		return false
+	}
+	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
+	if isSuper || len(roleMaps) == 0 {
+		return false
+	}
+	fullPrivs := []string{"write", "index", "manage", "auto_configure", "all"}
+	for _, rm := range roleMaps {
+		if origTarget != "" {
+			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, origTarget, fullPrivs); ok {
+				return false
+			}
+		}
+		if resolvedIdx != "" && resolvedIdx != origTarget {
+			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, resolvedIdx, fullPrivs); ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func schemaHasFieldPathR69(sc *schema.IndexSchema, dottedPath string) bool {
+	if sc == nil {
+		return false
+	}
+	if _, ok := sc.Fields[dottedPath]; ok {
+		return true
+	}
+	if sc.RawMapping == nil {
+		return false
+	}
+	parts := strings.Split(dottedPath, ".")
+	cur := sc.RawMapping.Properties
+	for i, part := range parts {
+		if cur == nil {
+			return false
+		}
+		fm, ok := cur[part]
+		if !ok {
+			return false
+		}
+		if i == len(parts)-1 {
+			return true
+		}
+		cur = fm.Properties
+	}
+	return false
+}
+
+func docMapIntroducesUnmappedFieldsR69(sc *schema.IndexSchema, prefix string, m map[string]any) bool {
+	for k, v := range m {
+		if prefix == "" && strings.HasPrefix(k, "_") {
+			continue
+		}
+		fullPath := k
+		if prefix != "" {
+			fullPath = prefix + "." + k
+		}
+		if sub, okSub := v.(map[string]any); okSub && len(sub) > 0 {
+			if docMapIntroducesUnmappedFieldsR69(sc, fullPath, sub) {
+				return true
+			}
+			continue
+		}
+		if !schemaHasFieldPathR69(sc, fullPath) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) docIntroducesUnmappedFieldsR69(idxName string, rawDoc []byte) bool {
+	if s == nil || idxName == "" || len(bytes.TrimSpace(rawDoc)) == 0 {
+		return false
+	}
+	var docMap map[string]any
+	if err := json.Unmarshal(rawDoc, &docMap); err != nil || len(docMap) == 0 {
+		return false
+	}
+	s.mu.RLock()
+	sc := s.indices[idxName]
+	s.mu.RUnlock()
+	if sc == nil {
+		return false
+	}
+	return docMapIntroducesUnmappedFieldsR69(sc, "", docMap)
+}
+
 func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *securityPrincipalR67) bool {
 	if s == nil || r == nil || p == nil || p.isStaticAdmin {
 		return true
@@ -2771,8 +3015,19 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		return false
 	}
 
-	trimmed := strings.Trim(r.URL.Path, "/")
-	segs := strings.Split(trimmed, "/")
+	rawTrimmed := strings.Trim(r.URL.EscapedPath(), "/")
+	if rawTrimmed == "" && r.URL.Path != "" {
+		rawTrimmed = strings.Trim(r.URL.Path, "/")
+	}
+	rawSegs := strings.Split(rawTrimmed, "/")
+	segs := make([]string, len(rawSegs))
+	for i, rs := range rawSegs {
+		if unesc, err := url.PathUnescape(rs); err == nil {
+			segs[i] = unesc
+		} else {
+			segs[i] = rs
+		}
+	}
 	if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security" {
 		segs = append([]string{"_security"}, segs[2:]...)
 	}
@@ -2792,6 +3047,47 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		// Top-level system/cluster/security/global route (default-deny).
 		switch segs[0] {
 		case "_security":
+			if len(segs) >= 2 && segs[1] == "privilege" && (len(segs) != 3 || segs[2] != "_builtin") {
+				neededCluster := []string{"manage", "manage_security"}
+				if isReadMethod {
+					neededCluster = []string{"read_security", "manage_security", "manage"}
+				}
+				for _, rm := range roleMaps {
+					if roleHasClusterPrivilegeR67(rm, neededCluster) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				var appNames []string
+				if len(segs) >= 3 && segs[2] != "" {
+					for _, part := range strings.Split(segs[2], ",") {
+						if pt := strings.TrimSpace(part); pt != "" {
+							appNames = append(appNames, pt)
+						}
+					}
+				} else if r.Method == http.MethodPut || r.Method == http.MethodPost {
+					if r.Body != nil {
+						if bodyBytes, err := io.ReadAll(r.Body); err == nil {
+							r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+							var bodyMap map[string]any
+							if json.Unmarshal(bodyBytes, &bodyMap) == nil {
+								for k := range bodyMap {
+									if kt := strings.TrimSpace(k); kt != "" {
+										appNames = append(appNames, kt)
+									}
+								}
+							}
+						}
+					}
+				}
+				for _, rm := range roleMaps {
+					if roleCanManageAppPrivilegesR69(rm, appNames) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
 			if len(segs) >= 2 && (segs[1] == "api_key" || (segs[1] == "_query" && len(segs) >= 3 && segs[2] == "api_key")) {
 				isGrantPath := len(segs) >= 3 && (segs[2] == "grant" || segs[2] == "_grant")
 				var needed []string
@@ -2857,10 +3153,41 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
+		case "_data_stream":
+			for _, rm := range roleMaps {
+				if roleHasClusterPrivilegeR67(rm, []string{"manage"}) || (isReadMethod && roleHasClusterPrivilegeR67(rm, []string{"monitor"})) {
+					s.mu.RUnlock()
+					return true
+				}
+			}
+			if isReadMethod || r.Method == http.MethodDelete {
+				neededDS := []string{"view_index_metadata", "read", "monitor", "manage"}
+				if r.Method == http.MethodDelete {
+					neededDS = []string{"delete_index", "manage"}
+				}
+				for _, rm := range roleMaps {
+					if roleHasAnyIndexRoleEntryLockedR69(rm, neededDS) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
+			if len(segs) >= 2 && segs[1] != "" {
+				dsTarget := resolveESIndexDateMathR62Search(segs[1])
+				for _, rm := range roleMaps {
+					if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"create_index", "manage"}); ok {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+			}
+			return denyRBAC()
+
 		case "_internal", "_doris", "_cluster", "_nodes", "_snapshot", "_slm", "_ilm", "_ingest",
 			"_transform", "_enrich", "_autoscaling", "_ccr", "_watcher", "_fleet", "_connector",
 			"_inference", "_ml", "_scripts", "_template", "_index_template", "_component_template",
-			"_data_stream", "_aliases", "_license", "_ssl", "_migration", "_deprecation",
+			"_aliases", "_license", "_ssl", "_migration", "_deprecation",
 			"_searchable_snapshots", "_rollup", "_features", "_dangling", "_query_rules",
 			"_application", "_synonyms", "_profiling", "_graph", "_text_structure", "_prometheus":
 			var needed []string
@@ -3011,8 +3338,24 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			neededCluster := []string{"monitor", "manage", "read"}
 			neededIdx := []string{"read", "view_index_metadata"}
+			if isReadMethod && ((segs[0] == "_cat" && len(segs) >= 2 && segs[1] == "indices") || segs[0] == "_resolve") {
+				neededCat := []string{"view_index_metadata", "read", "manage"}
+				allowedCluster := neededCluster
+				if segs[0] == "_resolve" {
+					allowedCluster = []string{"manage", "read"}
+				} else {
+					neededCat = []string{"monitor", "view_index_metadata", "read", "manage"}
+				}
+				for _, rm := range roleMaps {
+					if roleHasClusterPrivilegeR67(rm, allowedCluster) || roleHasAnyIndexRoleEntryLockedR69(rm, neededCat) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
 			for _, rm := range roleMaps {
-				if roleHasClusterPrivilegeR67(rm, neededCluster) || roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, neededIdx) {
+				if roleHasClusterPrivilegeR67(rm, neededCluster) || s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededIdx) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3022,7 +3365,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		case "_bulk", "_reindex", "_update_by_query", "_delete_by_query", "_refresh", "_flush", "_forcemerge":
 			neededWrite := []string{"write", "index", "create_index", "delete", "delete_index", "manage"}
 			for _, rm := range roleMaps {
-				if roleHasClusterPrivilegeR67(rm, []string{"manage"}) || roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, neededWrite) {
+				if roleHasClusterPrivilegeR67(rm, []string{"manage"}) || s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededWrite) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3034,7 +3377,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			"_rank_eval", "_termvectors":
 			neededRead := []string{"read"}
 			for _, rm := range roleMaps {
-				if roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, neededRead) {
+				if s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededRead) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3044,7 +3387,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		case "_field_caps", "_validate", "_search_shards", "_render_search_template", "_analyze":
 			neededRead := []string{"read", "view_index_metadata"}
 			for _, rm := range roleMaps {
-				if roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, neededRead) {
+				if s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededRead) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3059,7 +3402,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			if isReadMethod {
 				for _, rm := range roleMaps {
 					if roleHasClusterPrivilegeR67(rm, []string{"monitor", "manage"}) ||
-						roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, []string{"read", "view_index_metadata", "manage"}) {
+						s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"read", "view_index_metadata", "manage"}) {
 						s.mu.RUnlock()
 						return true
 					}
@@ -3068,7 +3411,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			for _, rm := range roleMaps {
 				if roleHasClusterPrivilegeR67(rm, []string{"manage"}) ||
-					roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, []string{"manage"}) {
+					s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"manage"}) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3078,7 +3421,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		case "_cache":
 			for _, rm := range roleMaps {
 				if roleHasClusterPrivilegeR67(rm, []string{"manage"}) ||
-					roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, []string{"manage"}) {
+					s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"manage"}) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3091,7 +3434,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				needed = []string{"read", "view_index_metadata"}
 			}
 			for _, rm := range roleMaps {
-				if roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, needed) {
+				if s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, needed) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3108,11 +3451,24 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		s.mu.RUnlock()
 		return true
 	}
-	rawTarget := segs[0]
+	rawTarget := resolveESIndexDateMathR62Search(segs[0])
+	if len(segs) >= 2 && segs[1] == "_downsample" {
+		for _, rm := range roleMaps {
+			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, rawTarget, []string{"manage"}); ok {
+				s.mu.RUnlock()
+				return true
+			}
+		}
+		s.mu.RUnlock()
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/xpack/downsample] is unauthorized for user [%s] with effective roles [%s] on indices [%s], this action is granted by the index privileges [manage,all]", p.username, strings.Join(p.roles, ","), rawTarget))
+		return false
+	}
 	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias")))) ||
 		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze"))
 	isDocReadOp := isReadMethod ||
 		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit"))
+	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
 	var needed []string
 	switch {
 	case isMetadataReadOp:
@@ -3127,18 +3483,60 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		needed = []string{"delete", "write", "manage"}
 	case len(segs) >= 2 && segs[1] == "_delete_by_query":
 		needed = []string{"delete", "write", "manage"}
+	case len(segs) >= 2 && (segs[1] == "_update" || segs[1] == "_update_by_query"):
+		needed = []string{"write", "index", "manage"}
+	case len(segs) >= 3 && segs[1] == "_doc" && opTypeParam != "create":
+		needed = []string{"write", "index", "manage"}
+	case len(segs) >= 2 && segs[1] == "_doc" && opTypeParam == "index":
+		needed = []string{"write", "index", "manage"}
 	default:
 		needed = []string{"write", "index", "create_doc", "manage"}
 	}
 
-	resolvedTargets := resolveRBACTargetsLockedR67(s.indices, s.aliases, rawTarget)
-	if len(resolvedTargets) == 0 {
-		resolvedTargets = []string{rawTarget}
+	if strings.ContainsAny(rawTarget, "*?") {
+		if isRestrictedSecurityIndexR69(rawTarget) {
+			s.mu.RUnlock()
+			return true
+		}
+		if resolvedTargets := resolveRBACTargetsLockedR67(s.indices, s.aliases, rawTarget); len(resolvedTargets) > 0 && isDocReadOp {
+			for _, rm := range roleMaps {
+				if roleHasAnyIndexRoleEntryLockedR69(rm, needed) {
+					s.mu.RUnlock()
+					return true
+				}
+			}
+		}
 	}
-	for _, tgt := range resolvedTargets {
+	var directTokens []string
+	var expandedNonAlias []string
+	for _, tok := range strings.Split(rawTarget, ",") {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || strings.HasPrefix(tok, "-") {
+			continue
+		}
+		if alTargets := s.aliases[tok]; len(alTargets) > 0 {
+			directTokens = append(directTokens, tok)
+			continue
+		}
+		expandedNonAlias = append(expandedNonAlias, resolveRBACTargetsLockedR67(s.indices, s.aliases, tok)...)
+	}
+	for _, alTok := range directTokens {
+		alAllowed := false
+		for _, rm := range roleMaps {
+			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, alTok, needed); ok {
+				alAllowed = true
+				break
+			}
+		}
+		if alAllowed {
+			continue
+		}
+		expandedNonAlias = append(expandedNonAlias, s.aliases[alTok]...)
+	}
+	for _, tgt := range expandedNonAlias {
 		tgtAllowed := false
 		for _, rm := range roleMaps {
-			if _, ok := roleIndexEntriesMatchingTargetLockedR67(rm, tgt, s.aliases, needed); ok {
+			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, tgt, needed); ok {
 				tgtAllowed = true
 				break
 			}
@@ -3149,6 +3547,18 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				fmt.Sprintf("action [indices:%s] is unauthorized for user [%s] on index [%s]", r.Method, p.username, tgt))
 			return false
 		}
+	}
+	if len(directTokens) == 0 && len(expandedNonAlias) == 0 {
+		for _, rm := range roleMaps {
+			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, rawTarget, needed); ok {
+				s.mu.RUnlock()
+				return true
+			}
+		}
+		s.mu.RUnlock()
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:%s] is unauthorized for user [%s] on index [%s]", r.Method, p.username, rawTarget))
+		return false
 	}
 	s.mu.RUnlock()
 	return true
@@ -3263,13 +3673,37 @@ func (s *Server) filterAuthorizedTargetsStatusR68(r *http.Request, rawTarget str
 	}
 	trimmedRaw := strings.TrimSpace(rawTarget)
 	isWildcard := trimmedRaw == "" || trimmedRaw == "_all" || trimmedRaw == "*" || strings.ContainsAny(trimmedRaw, "*?")
+	aliasAuthorizedTargets := make(map[string]bool)
+	if trimmedRaw != "" && !isWildcard {
+		for _, tok := range strings.Split(trimmedRaw, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" {
+				continue
+			}
+			if alTargets := s.aliases[tok]; len(alTargets) > 0 {
+				for _, rm := range roleMaps {
+					if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, tok, neededPrivs); ok {
+						for _, at := range alTargets {
+							aliasAuthorizedTargets[at] = true
+							for _, bi := range extractDataStreamBackingIndexNames(s.dataStreams[at]) {
+								aliasAuthorizedTargets[bi] = true
+							}
+						}
+						break
+					}
+				}
+			}
+		}
+	}
 	allowed := make([]string, 0, len(targets))
 	for _, tgt := range targets {
-		tgtOK := false
-		for _, rm := range roleMaps {
-			if _, ok := roleIndexEntriesMatchingTargetLockedR67(rm, tgt, s.aliases, neededPrivs); ok {
-				tgtOK = true
-				break
+		tgtOK := aliasAuthorizedTargets[tgt]
+		if !tgtOK {
+			for _, rm := range roleMaps {
+				if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, tgt, neededPrivs); ok {
+					tgtOK = true
+					break
+				}
 			}
 		}
 		if tgtOK {
@@ -3280,15 +3714,20 @@ func (s *Server) filterAuthorizedTargetsStatusR68(r *http.Request, rawTarget str
 				fmt.Sprintf("action [indices:%s] is unauthorized for user [%s] on index [%s]", r.Method, p.username, tgt)
 		}
 	}
-	if len(allowed) == 0 {
-		hasWildcardRole := false
+	if len(allowed) == 0 && !isWildcard {
+		s.mu.RUnlock()
+		return nil, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [%s %s] is unauthorized for user [%s]", r.Method, r.URL.Path, p.username)
+	}
+	if len(allowed) == 0 && isWildcard {
+		hasRoleEntry := false
 		for _, rm := range roleMaps {
-			if _, ok := roleIndexEntriesMatchingTargetLockedR67(rm, "*", s.aliases, neededPrivs); ok {
-				hasWildcardRole = true
+			if roleHasAnyIndexRoleEntryLockedR69(rm, neededPrivs) {
+				hasRoleEntry = true
 				break
 			}
 		}
-		if len(targets) > 0 || !hasWildcardRole {
+		if !hasRoleEntry {
 			s.mu.RUnlock()
 			return nil, http.StatusForbidden, "security_exception",
 				fmt.Sprintf("action [%s %s] is unauthorized for user [%s]", r.Method, r.URL.Path, p.username)
@@ -3340,7 +3779,7 @@ func (s *Server) checkItemRBACR68(r *http.Request, indexName string, neededPrivs
 		return false
 	}
 	for _, rm := range roleMaps {
-		if _, ok := roleIndexEntriesMatchingTargetLockedR67(rm, indexName, s.aliases, neededPrivs); ok {
+		if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, indexName, neededPrivs); ok {
 			return true
 		}
 	}

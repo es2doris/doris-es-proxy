@@ -2735,6 +2735,37 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					"tokens":  map[string]any{},
 					"profile": map[string]any{},
 				}
+				flatSecSettings := isTruthyBoolQueryParam(r, "flat_settings")
+				for _, secIdxKey := range []string{"security", "security-tokens", "security-profile"} {
+					flatMap := map[string]any{
+						"index.number_of_replicas":   "0",
+						"index.auto_expand_replicas": "0-1",
+					}
+					if stored, ok := cp[secIdxKey].(map[string]any); ok {
+						for sk, sv := range stored {
+							flatMap[sk] = fmt.Sprint(sv)
+						}
+					}
+					if flatSecSettings {
+						resp[secIdxKey] = flatMap
+					} else {
+						nested := make(map[string]any)
+						for sk, sv := range flatMap {
+							parts := strings.Split(sk, ".")
+							cur := nested
+							for i := 0; i < len(parts)-1; i++ {
+								sub, okS := cur[parts[i]].(map[string]any)
+								if !okS {
+									sub = make(map[string]any)
+									cur[parts[i]] = sub
+								}
+								cur = sub
+							}
+							cur[parts[len(parts)-1]] = sv
+						}
+						resp[secIdxKey] = nested
+					}
+				}
 				for k, v := range cp {
 					if _, exists := resp[k]; !exists {
 						resp[k] = v
@@ -2754,6 +2785,32 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 				for k, v := range body {
 					if v == nil {
 						delete(s.securitySettings, k)
+						continue
+					}
+					if incomingMap, okMap := v.(map[string]any); okMap {
+						existingMap, okEx := s.securitySettings[k].(map[string]any)
+						if !okEx || existingMap == nil {
+							existingMap = make(map[string]any)
+						}
+						for sk, sv := range incomingMap {
+							if nestedSub, okSub := sv.(map[string]any); okSub {
+								for nsk, nsv := range nestedSub {
+									fullK := sk + "." + nsk
+									if nsv == nil {
+										delete(existingMap, fullK)
+									} else {
+										existingMap[fullK] = fmt.Sprint(nsv)
+									}
+								}
+								continue
+							}
+							if sv == nil {
+								delete(existingMap, sk)
+							} else {
+								existingMap[sk] = fmt.Sprint(sv)
+							}
+						}
+						s.securitySettings[k] = existingMap
 					} else {
 						s.securitySettings[k] = v
 					}

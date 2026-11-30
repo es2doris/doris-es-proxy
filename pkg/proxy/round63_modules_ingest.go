@@ -2168,6 +2168,11 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 		writeESError(w, http.StatusNotFound, "index_not_found_exception", "no such index ["+rawSrcIndex+"]")
 		return
 	}
+	if s.callerHasDLSOrFLSOnIndexR69(r, srcIndex) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("Rollup forbidden for index [%s] with document level or field level security settings.", srcIndex))
+		return
+	}
 	if targetExists || hasTargetCollision || srcIndex == targetIndex {
 		writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", "index ["+targetIndex+"] already exists")
 		return

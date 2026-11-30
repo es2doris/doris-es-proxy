@@ -2943,6 +2943,9 @@ func (s *Server) isIndexWriteBlockedLocked(indexName string) (bool, string) {
 	if indexName == "" {
 		return false, ""
 	}
+	if s.ccrFollowers != nil && s.ccrFollowers[indexName] != nil {
+		return true, fmt.Sprintf("index [%s] blocked by: [FORBIDDEN/12/index read-only / allow delete (api)];", indexName)
+	}
 	if s.isIndexSettingTrueLocked(indexName, "blocks.write") ||
 		s.isIndexSettingTrueLocked(indexName, "blocks.read_only") ||
 		s.isIndexSettingTrueLocked(indexName, "blocks.read_only_allow_delete") {
@@ -8152,6 +8155,62 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 	writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
 }
 
+func defaultCCRFollowerParameters() map[string]any {
+	return map[string]any{
+		"max_outstanding_read_requests":     int64(12),
+		"max_outstanding_write_requests":    int64(9),
+		"max_read_request_operation_count":  int64(5120),
+		"max_read_request_size":             "32mb",
+		"max_retry_delay":                   "500ms",
+		"max_write_buffer_count":            int64(2147483647),
+		"max_write_buffer_size":             "512mb",
+		"max_write_request_operation_count": int64(5120),
+		"max_write_request_size":            "9223372036854775807b",
+		"read_poll_timeout":                 "1m",
+	}
+}
+
+func buildCCRIndexStatsEntry(indexName string, info map[string]any) map[string]any {
+	rc, _ := info["remote_cluster"].(string)
+	li, _ := info["leader_index"].(string)
+	return map[string]any{
+		"index":                       indexName,
+		"total_global_checkpoint_lag": 0,
+		"shards": []any{
+			map[string]any{
+				"remote_cluster":                     rc,
+				"leader_index":                       li,
+				"follower_index":                     indexName,
+				"shard_id":                           0,
+				"leader_global_checkpoint":           0,
+				"leader_max_seq_no":                  0,
+				"follower_global_checkpoint":         0,
+				"follower_max_seq_no":                0,
+				"last_requested_seq_no":              0,
+				"outstanding_read_requests":          0,
+				"outstanding_write_requests":         0,
+				"write_buffer_operation_count":       0,
+				"write_buffer_size_in_bytes":         "0b",
+				"follower_mapping_version":           1,
+				"follower_settings_version":          1,
+				"follower_aliases_version":           1,
+				"total_read_time_millis":             0,
+				"total_read_remote_exec_time_millis": 0,
+				"successful_read_requests":           0,
+				"failed_read_requests":               0,
+				"operations_read":                    0,
+				"bytes_read":                         0,
+				"total_write_time_millis":            0,
+				"successful_write_requests":          0,
+				"failed_write_requests":              0,
+				"operations_written":                 0,
+				"time_since_last_read_millis":        0,
+				"read_exceptions":                    []any{},
+			},
+		},
+	}
+}
+
 // handleCCR implements `/_ccr/*` and `/{index}/_ccr/*` (F7).
 func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string, indexName string) {
 	if indexName != "" {
@@ -8193,18 +8252,7 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				"remote_cluster": remoteCluster,
 				"leader_index":   leaderIndex,
 				"status":         "active",
-				"parameters": map[string]any{
-					"max_outstanding_read_requests":     int64(12),
-					"max_outstanding_write_requests":    int64(9),
-					"max_read_request_operation_count":  int64(5120),
-					"max_read_request_size":             "32mb",
-					"max_retry_delay":                   "500ms",
-					"max_write_buffer_count":            int64(2147483647),
-					"max_write_buffer_size":             "512mb",
-					"max_write_request_operation_count": int64(5120),
-					"max_write_request_size":            "9223372036854775807b",
-					"read_poll_timeout":                 "1m",
-				},
+				"parameters":     defaultCCRFollowerParameters(),
 			}
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -8236,54 +8284,33 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
+			isAllPattern := indexName == "_all" || strings.ContainsAny(indexName, "*?,")
 			s.mu.RLock()
-			info, exists := s.ccrFollowers[indexName]
-			if !exists {
-				s.mu.RUnlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("follower index [%s] not found", indexName))
-				return
+			var entries []any
+			if isAllPattern {
+				keys := make([]string, 0, len(s.ccrFollowers))
+				for k := range s.ccrFollowers {
+					if indexName == "_all" || indexName == "*" || matchMultiWildcardWithExclusions(indexName, k) {
+						keys = append(keys, k)
+					}
+				}
+				sort.Strings(keys)
+				entries = make([]any, 0, len(keys))
+				for _, k := range keys {
+					entries = append(entries, buildCCRIndexStatsEntry(k, s.ccrFollowers[k]))
+				}
+			} else {
+				info, exists := s.ccrFollowers[indexName]
+				if !exists {
+					s.mu.RUnlock()
+					writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("follower index [%s] not found", indexName))
+					return
+				}
+				entries = []any{buildCCRIndexStatsEntry(indexName, info)}
 			}
-			rc, _ := info["remote_cluster"].(string)
-			li, _ := info["leader_index"].(string)
 			s.mu.RUnlock()
 			writeJSON(w, http.StatusOK, map[string]any{
-				"indices": []any{
-					map[string]any{
-						"index": indexName,
-						"shards": []any{
-							map[string]any{
-								"remote_cluster":                     rc,
-								"leader_index":                       li,
-								"follower_index":                     indexName,
-								"shard_id":                           0,
-								"leader_global_checkpoint":           0,
-								"leader_max_seq_no":                  0,
-								"follower_global_checkpoint":         0,
-								"follower_max_seq_no":                0,
-								"last_requested_seq_no":              0,
-								"outstanding_read_requests":          0,
-								"outstanding_write_requests":         0,
-								"write_buffer_operation_count":       0,
-								"write_buffer_size_in_bytes":         "0b",
-								"follower_mapping_version":           1,
-								"follower_settings_version":          1,
-								"follower_aliases_version":           1,
-								"total_read_time_millis":             0,
-								"total_read_remote_exec_time_millis": 0,
-								"successful_read_requests":           0,
-								"failed_read_requests":               0,
-								"operations_read":                    0,
-								"bytes_read":                         0,
-								"total_write_time_millis":            0,
-								"successful_write_requests":          0,
-								"failed_write_requests":              0,
-								"operations_written":                 0,
-								"time_since_last_read_millis":        0,
-								"read_exceptions":                    []any{},
-							},
-						},
-					},
-				},
+				"indices": entries,
 			})
 
 		case "pause_follow":
@@ -8299,6 +8326,7 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				return
 			}
 			info["status"] = "paused"
+			delete(info, "parameters")
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
@@ -8306,6 +8334,17 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 			if r.Method != http.MethodPost {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
+			}
+			bodyBytes, ok := readRequestBody(w, r)
+			if !ok {
+				return
+			}
+			var resumeBody map[string]any
+			if len(bytes.TrimSpace(bodyBytes)) > 0 {
+				if err := json.Unmarshal(bodyBytes, &resumeBody); err != nil {
+					writeESError(w, http.StatusBadRequest, "parse_exception", err.Error())
+					return
+				}
 			}
 			s.mu.Lock()
 			info, exists := s.ccrFollowers[indexName]
@@ -8315,6 +8354,13 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				return
 			}
 			info["status"] = "active"
+			params := defaultCCRFollowerParameters()
+			for k, v := range resumeBody {
+				if v != nil {
+					params[k] = v
+				}
+			}
+			info["parameters"] = params
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 

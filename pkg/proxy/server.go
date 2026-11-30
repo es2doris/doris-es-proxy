@@ -3685,6 +3685,21 @@ func (s *Server) handleCatIndices(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	if pat != "" && pat != "_all" && pat != "*" {
+		s.mu.RLock()
+		for _, tok := range strings.Split(pat, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" || strings.HasPrefix(tok, "-") || strings.ContainsAny(tok, "*?") || tok == "_all" {
+				continue
+			}
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, tok, []string{"monitor", "view_index_metadata", "read", "manage"}, true); !okAuth {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception", "action [indices:monitor/stats] is unauthorized for index ["+tok+"]")
+				return
+			}
+		}
+		s.mu.RUnlock()
+	}
 	var names []string
 	explicitNamedIdx := make(map[string]bool)
 	if pat != "" && pat != "_all" && pat != "*" {
@@ -3762,9 +3777,15 @@ func (s *Server) handleCatIndices(w http.ResponseWriter, r *http.Request) {
 
 	sort.Strings(names)
 	list := make([]map[string]any, 0, len(names))
+	catPrivs := []string{"monitor", "view_index_metadata", "read", "manage"}
 	for _, name := range names {
 		isClosed := s.isIndexClosed(name)
 		s.mu.RLock()
+		okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, name, catPrivs, true)
+		if !okAuth {
+			s.mu.RUnlock()
+			continue
+		}
 		isHidden := s.isIndexExplicitlyHiddenLocked(name) || strings.HasPrefix(name, ".")
 		creationMs := s.getIndexCreationDateMsLocked(name, 1700000000000)
 		var dorisTbl string
@@ -5797,6 +5818,10 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 	effRouting := s.resolveEffectiveWriteRouting(effRawIndex, indexName, "", pipeRouting)
 
 	roSchema := s.getOrCompileReadOnlySchema(r.Context(), indexName)
+	if s.principalLacksMappingUpdatePrivR69(r, effRawIndex, indexName) && s.docIntroducesUnmappedFieldsR69(indexName, docPayload) {
+		writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/mapping/auto_put] is unauthorized for index [%s]", indexName))
+		return
+	}
 	if targetIsDS {
 		tsMs, tsSt, tsET, tsER, tsCaused := validateDataStreamWriteTimestampR62Search(docPayload, roSchema)
 		if tsSt != 0 {
@@ -6319,7 +6344,6 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 	rawReqIndex := r.PathValue("index")
 	if rawReqIndex == ".security" || rawReqIndex == ".security-7" {
 		const secSysWarning = "this request accesses system indices: [.security-7], but in a future major version, direct access to system indices will be prevented by default"
-		emitESDeprecationWarningRound61(w, s, r, secSysWarning)
 		callerP := securityPrincipalFromRequestR67(r)
 		if callerP == nil {
 			if s.hasAuthConfiguredR68() {
@@ -6343,6 +6367,7 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		emitESDeprecationWarningRound61(w, s, r, secSysWarning)
 		docID := r.PathValue("id")
 		if strings.HasPrefix(docID, "user-") {
 			uName := strings.TrimPrefix(docID, "user-")
@@ -8937,6 +8962,8 @@ func bulkItemPrivsR68(action string) []string {
 		return []string{"delete", "write", "manage", "all"}
 	case "create":
 		return []string{"create", "create_doc", "write", "index", "manage", "all"}
+	case "update":
+		return []string{"write", "index", "manage", "all"}
 	default:
 		return []string{"write", "index", "create_doc", "manage", "all"}
 	}
@@ -9033,6 +9060,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	opErrStatus := make([]int, len(ops))
 	opErrType := make([]string, len(ops))
 	opErrReason := make([]string, len(ops))
+	deniedWriteIdxBatch := make(map[string]string)
 	origOpIndices := make([]string, len(ops))
 	pipeRoutings := make([]string, len(ops))
 	pipedOps := make([]bool, len(ops))
@@ -9071,15 +9099,46 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if origOpIndex != "" {
-			idxCheck := origOpIndex
-			if rIdx, _, rErr := s.resolveWriteIndexWithFilter(origOpIndex); rErr == nil && rIdx != "" {
-				idxCheck = rIdx
+			resolvedWriteIdx, _, _ := s.resolveWriteIndexWithFilter(origOpIndex)
+			allowedOrig := s.checkItemRBACR68(r, origOpIndex, bulkItemPrivsR68(op.Action))
+			if !allowedOrig && resolvedWriteIdx != "" && resolvedWriteIdx != origOpIndex {
+				allowedOrig = s.checkItemRBACR68(r, resolvedWriteIdx, bulkItemPrivsR68(op.Action))
 			}
-			if !s.checkItemRBACR68(r, idxCheck, bulkItemPrivsR68(op.Action)) {
+			if !allowedOrig {
+				errTarget := resolvedWriteIdx
+				if errTarget == "" {
+					errTarget = origOpIndex
+				}
+				reason := fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", errTarget)
 				opErrStatus[idx] = http.StatusForbidden
 				opErrType[idx] = "security_exception"
-				opErrReason[idx] = fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", idxCheck)
+				opErrReason[idx] = reason
+				if resolvedWriteIdx != "" && resolvedWriteIdx != origOpIndex {
+					deniedWriteIdxBatch[resolvedWriteIdx] = reason
+				}
 				continue
+			}
+			if op.Action == "index" && !s.checkItemRBACR68(r, origOpIndex, []string{"write", "index", "manage", "all"}) {
+				if resolvedWriteIdx == "" || !s.checkItemRBACR68(r, resolvedWriteIdx, []string{"write", "index", "manage", "all"}) {
+					explicitOpTypeBulk := ""
+					if idx < len(extBulkMetas) {
+						explicitOpTypeBulk = extBulkMetas[idx].explicitOpType
+					}
+					var checkSc *schema.IndexSchema
+					if resolvedWriteIdx != "" {
+						checkSc = s.getOrCompileReadOnlySchema(r.Context(), resolvedWriteIdx)
+					}
+					if (!op.AutoGeneratedID && op.ID != "") || explicitOpTypeBulk == "index" || (checkSc != nil && checkSc.IndexMode == "time_series") {
+						callerUser := ""
+						if sp := securityPrincipalFromRequestR67(r); sp != nil {
+							callerUser = sp.username
+						}
+						opErrStatus[idx] = http.StatusForbidden
+						opErrType[idx] = "security_exception"
+						opErrReason[idx] = fmt.Sprintf("action [indices:data/write/bulk[s]:index] is unauthorized for user [%s] on index [%s]", callerUser, origOpIndex)
+						continue
+					}
+				}
 			}
 		}
 		isBulkCreateForTarget := op.Action == "create" || (op.Action == "index" && op.AutoGeneratedID && (idx >= len(extBulkMetas) || extBulkMetas[idx].explicitOpType != "index"))
@@ -9233,6 +9292,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opErrReason[idx] = writeErr.Error()
 				continue
 			}
+			if opErrStatus[idx] == 0 && len(op.Source) > 0 && s.principalLacksMappingUpdatePrivR69(r, origOpIndex, idxName) && s.docIntroducesUnmappedFieldsR69(idxName, op.Source) {
+				opErrStatus[idx] = http.StatusForbidden
+				opErrType[idx] = "security_exception"
+				opErrReason[idx] = fmt.Sprintf("action [indices:admin/mapping/auto_put] is unauthorized for index [%s]", idxName)
+				continue
+			}
 			hasOCC := op.Version != nil || op.IfSeqNo != nil || op.IfPrimaryTerm != nil
 			if opErrStatus[idx] == 0 && !s.isIndexClosed(idxName) && op.ID != "" && s.shouldPrefetchBulkOpExistingDocR69(r.Context(), idxName, op.Action, op.AutoGeneratedID, hasOCC) {
 				idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
@@ -9260,9 +9325,29 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if blocked, _ := s.isIndexWriteBlocked(idxName); blocked {
 			continue
 		}
+		if opErrStatus[idx] == 0 && (op.Action == "index" || op.Action == "create") && len(op.Source) > 0 && s.principalLacksMappingUpdatePrivR69(r, origOpIndex, idxName) && s.docIntroducesUnmappedFieldsR69(idxName, op.Source) {
+			opErrStatus[idx] = http.StatusForbidden
+			opErrType[idx] = "security_exception"
+			opErrReason[idx] = fmt.Sprintf("action [indices:admin/mapping/auto_put] is unauthorized for index [%s]", idxName)
+			continue
+		}
 		hasOCC := op.Version != nil || op.IfSeqNo != nil || op.IfPrimaryTerm != nil
 		if opErrStatus[idx] == 0 && (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" && s.shouldPrefetchBulkOpExistingDocR69(r.Context(), idxName, op.Action, op.AutoGeneratedID, hasOCC) {
 			idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
+		}
+	}
+	if len(deniedWriteIdxBatch) > 0 {
+		for idx, op := range ops {
+			if opErrStatus[idx] != 0 || op.ParseErr != "" || op.Index == "" {
+				continue
+			}
+			if rIdx, _, rErr := s.resolveWriteIndexWithFilter(op.Index); rErr == nil {
+				if reason, denied := deniedWriteIdxBatch[rIdx]; denied {
+					opErrStatus[idx] = http.StatusForbidden
+					opErrType[idx] = "security_exception"
+					opErrReason[idx] = reason
+				}
+			}
 		}
 	}
 	existingByIndex := make(map[string]map[string]HitRow, len(idsToFetchByIndex))
@@ -9564,7 +9649,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if !s.checkItemRBACR68(r, targetIndex, bulkItemPrivsR68(op.Action)) {
+		if !s.checkItemRBACR68(r, op.Index, bulkItemPrivsR68(op.Action)) && (targetIndex == op.Index || !s.checkItemRBACR68(r, targetIndex, bulkItemPrivsR68(op.Action))) {
 			appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", targetIndex))
 			continue
 		}
@@ -11658,6 +11743,11 @@ func (s *Server) executeSearchRequest(
 		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "view_index_metadata", "manage", "all"})
 		if rbacSt != 0 {
 			return nil, rbacSt, rbacET, rbacER
+		}
+		if len(targets) == 0 {
+			emptyResp := buildESResponse(rawIndexPattern, nil, req, nil, nil, 1, nil)
+			emptyResp["_shards"] = map[string]any{"total": 0, "successful": 0, "skipped": 0, "failed": 0}
+			return emptyResp, http.StatusOK, "", ""
 		}
 	}
 

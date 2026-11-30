@@ -3123,6 +3123,12 @@ func (t *Transpiler) compileMatchFieldWithAnalyzer(
 	}
 	origField := field
 	field, b := t.resolveFieldInNestedCtx(field, false, nctx)
+	if field == "_tsid" {
+		if !t.inLenientQuery && t.searchErr == nil {
+			t.searchErr = esTranspilerError("query_shard_exception: failed to create query: Field [_tsid] of type [_tsid] does not support match queries")
+		}
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
 	if !t.checkFieldSearchable(field, b) || t.isNonStandardQueryRestrictedField(origField, b, "match") || b.Kind == schema.StoragePromotedVector {
 		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
 	}

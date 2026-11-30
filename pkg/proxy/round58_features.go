@@ -1919,6 +1919,7 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 		idxNames = append(idxNames, k)
 	}
 	sort.Strings(idxNames)
+	resolvePrivs := []string{"view_index_metadata", "read", "manage"}
 	for _, name := range idxNames {
 		if _, isDS := s.dataStreams[name]; isDS && backingToDS[name] == "" {
 			continue
@@ -1927,6 +1928,9 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		if !matchMultiWildcardWithExclusions(rawName, name) {
+			continue
+		}
+		if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, name, resolvePrivs, false); !okAuth {
 			continue
 		}
 		isClosed := s.closedIndices[name]
@@ -2040,6 +2044,22 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 			"indices": tCopy,
 		})
 	}
+	var filteredAliasesOut []map[string]any
+	for _, aEntry := range aliasesOut {
+		alName, _ := aEntry["name"].(string)
+		okAlias, _ := s.callerAuthorizedForTargetLockedR69(r, alName, resolvePrivs, false)
+		var authTargets []string
+		for _, t := range aEntry["indices"].([]string) {
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, t, resolvePrivs, false); okAuth || okAlias {
+				authTargets = append(authTargets, t)
+			}
+		}
+		if okAlias || len(authTargets) > 0 {
+			aEntry["indices"] = authTargets
+			filteredAliasesOut = append(filteredAliasesOut, aEntry)
+		}
+	}
+	aliasesOut = filteredAliasesOut
 	if aliasesOut == nil {
 		aliasesOut = []map[string]any{}
 	}
@@ -2052,6 +2072,9 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 	sort.Strings(dsNames)
 	for _, dsName := range dsNames {
 		if !matchMultiWildcardWithExclusions(rawName, dsName) {
+			continue
+		}
+		if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, dsName, resolvePrivs, false); !okAuth {
 			continue
 		}
 		dsMeta := s.dataStreams[dsName]
