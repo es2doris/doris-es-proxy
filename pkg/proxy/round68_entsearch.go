@@ -455,11 +455,11 @@ func apiKeyRestrictionDeniesRequestR68(w http.ResponseWriter, r *http.Request, p
 	for _, wf := range workflows {
 		switch wf {
 		case "search_application_query":
-			if len(segs) >= 4 && segs[0] == "_application" && segs[1] == "search_application" && segs[3] == "_search" && (r.Method == http.MethodPost || r.Method == http.MethodGet) {
+			if len(segs) == 4 && segs[0] == "_application" && segs[1] == "search_application" && segs[3] == "_search" && (r.Method == http.MethodPost || r.Method == http.MethodGet) {
 				allowed = true
 			}
 		default:
-			allowed = true
+			allowed = false
 		}
 		if allowed {
 			return false

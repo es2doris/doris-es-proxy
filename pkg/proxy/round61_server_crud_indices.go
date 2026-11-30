@@ -44,6 +44,7 @@ import (
 type scrollSessionStateR61CRUD struct {
 	mu              sync.Mutex
 	SessionNonce    uint64
+	OwnerPrincipal  string
 	Index           string
 	Req             esast.SearchRequest
 	LastSort        []any
@@ -3509,10 +3510,11 @@ func (s *Server) snapshotMaxSeqNoByIndexR61CRUD(rawIndex string) map[string]int6
 	return out
 }
 
-func (s *Server) registerStatefulScrollR61CRUD(initialToken, rawIndex string, req *esast.SearchRequest, lastSort []any, total, fetched int64, exhausted bool, ttl time.Duration) {
+func (s *Server) registerStatefulScrollForRequestR69(r *http.Request, initialToken, rawIndex string, req *esast.SearchRequest, lastSort []any, total, fetched int64, exhausted bool, ttl time.Duration) {
 	if initialToken == "" {
 		return
 	}
+	ownerPrincipal, _ := s.requestPrincipalIdentityR67(r)
 	nonce := scrollSessionNonceSeqR62Admin.Add(1)
 	uniqueToken := attachScrollSessionNonceR62Admin(initialToken, nonce)
 	s.registerInitialScrollContext(uniqueToken, ttl)
@@ -3527,6 +3529,7 @@ func (s *Server) registerStatefulScrollR61CRUD(initialToken, rawIndex string, re
 	}
 	sess := &scrollSessionStateR61CRUD{
 		SessionNonce:    nonce,
+		OwnerPrincipal:  ownerPrincipal,
 		Index:           rawIndex,
 		Req:             reqCopy,
 		LastSort:        append([]any(nil), lastSort...),
@@ -3553,48 +3556,94 @@ func (s *Server) registerStatefulScrollR61CRUD(initialToken, rawIndex string, re
 	st.mu.Unlock()
 }
 
-func (s *Server) clearStatefulScrollR61CRUD(ids []string, clearAll bool) (bool, int) {
+func (s *Server) clearStatefulScrollForRequestR69(r *http.Request, ids []string, clearAll bool) (bool, int) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	st := getOrCreateServerStateR61CRUD(s)
 	nowMs := time.Now().UnixMilli()
-	st.mu.Lock()
-	sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
+	var keptIDs []string
 	if clearAll {
+		cleared := 0
+		st.mu.Lock()
+		sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
+		var remaining []*scrollSessionStateR61CRUD
 		for _, sess := range st.openScrollList {
-			if sess != nil {
-				sess.Cleared = true
+			if sess == nil {
+				continue
 			}
-		}
-		for _, sess := range st.scrollSessions {
-			if sess != nil {
-				sess.Cleared = true
+			sess.mu.Lock()
+			if r != nil && sess.OwnerPrincipal != "" && !callerIsAdmin && caller != sess.OwnerPrincipal {
+				sess.mu.Unlock()
+				remaining = append(remaining, sess)
+				continue
 			}
-		}
-		st.openScrollList = nil
-		st.scrollSessions = make(map[string]*scrollSessionStateR61CRUD)
-		st.pendingScrollTokens = make(map[string][]string)
-	} else {
-		for _, id := range ids {
-			if sess := st.scrollSessions[id]; sess != nil {
-				sess.Cleared = true
-				for _, tk := range sess.Tokens {
-					if st.scrollSessions[tk] == sess {
-						delete(st.scrollSessions, tk)
-					}
+			sess.Cleared = true
+			toks := append([]string(nil), sess.Tokens...)
+			exp := sess.ExpiresAtMs
+			sess.mu.Unlock()
+			if exp == 0 || exp >= nowMs {
+				cleared++
+			}
+			for _, tk := range toks {
+				if st.scrollSessions[tk] == sess {
+					delete(st.scrollSessions, tk)
 				}
 			}
+			if len(toks) > 0 {
+				keptIDs = append(keptIDs, toks...)
+			}
 		}
-		if len(st.openScrollList) > 0 {
-			kept := st.openScrollList[:0]
-			for _, sess := range st.openScrollList {
-				if sess != nil && !sess.Cleared {
+		st.openScrollList = remaining
+		if len(remaining) == 0 {
+			st.pendingScrollTokens = make(map[string][]string)
+		}
+		st.mu.Unlock()
+		if len(keptIDs) > 0 {
+			_, _ = s.clearScrollTokens(keptIDs, false)
+		} else if len(remaining) == 0 {
+			_, _ = s.clearScrollTokens(nil, true)
+		}
+		return true, cleared
+	}
+	var allowedIDs []string
+	st.mu.Lock()
+	sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
+	for _, id := range ids {
+		if sess := st.scrollSessions[id]; sess != nil {
+			sess.mu.Lock()
+			if r != nil && sess.OwnerPrincipal != "" && !callerIsAdmin && caller != sess.OwnerPrincipal {
+				sess.mu.Unlock()
+				st.mu.Unlock()
+				return false, 0
+			}
+			sess.Cleared = true
+			toks := append([]string(nil), sess.Tokens...)
+			sess.mu.Unlock()
+			for _, tk := range toks {
+				if st.scrollSessions[tk] == sess {
+					delete(st.scrollSessions, tk)
+				}
+			}
+			allowedIDs = append(allowedIDs, id)
+		} else {
+			allowedIDs = append(allowedIDs, id)
+		}
+	}
+	if len(st.openScrollList) > 0 {
+		kept := st.openScrollList[:0]
+		for _, sess := range st.openScrollList {
+			if sess != nil {
+				sess.mu.Lock()
+				cleared := sess.Cleared
+				sess.mu.Unlock()
+				if !cleared {
 					kept = append(kept, sess)
 				}
 			}
-			st.openScrollList = kept
 		}
+		st.openScrollList = kept
 	}
 	st.mu.Unlock()
-	return s.clearScrollTokens(ids, clearAll)
+	return s.clearScrollTokens(allowedIDs, false)
 }
 
 func (s *Server) filterScrollHitsBySnapshotSeqNoR61CRUD(resp map[string]any, maxSeqByIdx map[string]int64) (filteredCount int, lastRawSort []any) {
@@ -3699,13 +3748,29 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		st.mu.Unlock()
 	}
 
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
+	sessLocked := true
+	unlockSess := func() {
+		if sessLocked {
+			sessLocked = false
+			sess.mu.Unlock()
+		}
+	}
+	defer unlockSess()
+
+	if sess.OwnerPrincipal != "" && !callerIsAdmin && caller != sess.OwnerPrincipal {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/search/scroll] is unauthorized for user [%s]", caller))
+		return
+	}
 
 	if sess.Cleared || (sess.ExpiresAtMs > 0 && time.Now().UnixMilli() > sess.ExpiresAtMs) {
 		sess.Cleared = true
+		toks := append([]string(nil), sess.Tokens...)
+		unlockSess()
 		st.mu.Lock()
-		for _, tk := range sess.Tokens {
+		for _, tk := range toks {
 			if st.scrollSessions[tk] == sess {
 				delete(st.scrollSessions, tk)
 			}
@@ -3720,8 +3785,10 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	rootToken := sess.Tokens[0]
 	if !validatedStateless && !s.validateAndAdvanceScrollToken(rootToken, "", extendTTL) {
 		sess.Cleared = true
+		toks := append([]string(nil), sess.Tokens...)
+		unlockSess()
 		st.mu.Lock()
-		for _, tk := range sess.Tokens {
+		for _, tk := range toks {
 			if st.scrollSessions[tk] == sess {
 				delete(st.scrollSessions, tk)
 			}
@@ -3736,6 +3803,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 
 	writeEOFPage := func() {
 		eofScrollID := sess.EOFScrollID
+		needAppendEOF := false
 		if eofScrollID == "" {
 			eofScrollID = attachScrollSessionNonceR62Admin(
 				encodeScrollCursorWithFetched(sess.Index, &sess.Req, nil, sess.Total, sess.FetchedCount, true),
@@ -3744,9 +3812,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 			sess.EOFScrollID = eofScrollID
 			_ = s.validateAndAdvanceScrollToken(rootToken, eofScrollID, extendTTL)
 			if eofScrollID != "" {
-				st.mu.Lock()
-				appendBoundedScrollTokenLockedR62Admin(st, sess, eofScrollID)
-				st.mu.Unlock()
+				needAppendEOF = true
 			}
 		} else {
 			_ = s.validateAndAdvanceScrollToken(rootToken, "", extendTTL)
@@ -3767,6 +3833,12 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 			} else {
 				eofTotal = sess.Total
 			}
+		}
+		unlockSess()
+		if needAppendEOF {
+			st.mu.Lock()
+			appendBoundedScrollTokenLockedR62Admin(st, sess, eofScrollID)
+			st.mu.Unlock()
 		}
 		hitsMap := map[string]any{
 			"max_score": nil,
@@ -3899,6 +3971,9 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	if exhausted && sess.EOFScrollID == "" {
 		sess.EOFScrollID = nextScrollID
 	}
+	sessIndex := sess.Index
+	sessReq := sess.Req
+	unlockSess()
 	if nextScrollID != "" {
 		st.mu.Lock()
 		appendBoundedScrollTokenLockedR62Admin(st, sess, nextScrollID)
@@ -3906,10 +3981,10 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	}
 
 	finalResp["_scroll_id"] = nextScrollID
-	s.applyDynamicFLSOnResponseWithSortR68(r, s.resolveTargetIndices(sess.Index), finalResp, extractSearchSortFieldNamesR68(&sess.Req))
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(r, s.resolveTargetIndices(sessIndex), finalResp, extractSearchSortFieldNamesR68(&sessReq), sessReq.EffectiveAggs())
 	s.applyDocTypeToSearchResponseRound60(finalResp, r)
 	if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
-		applyRestTotalHitsAsInt(finalResp, &sess.Req)
+		applyRestTotalHitsAsInt(finalResp, &sessReq)
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, finalResp)
 }

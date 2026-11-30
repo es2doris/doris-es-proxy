@@ -5367,6 +5367,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 		keepOnComp = isTruthyBoolQueryParam(r, "keep_on_completion")
 	}
 
+	ownerIdent, _ := s.requestPrincipalIdentityR67(r)
 	s.mu.Lock()
 	if s.esqlAsyncQueries == nil {
 		s.esqlAsyncQueries = make(map[string]map[string]any)
@@ -5420,6 +5421,9 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	storedObj := deepCloneDocMap(respObj)
+	if ownerIdent != "" {
+		storedObj["__owner_username"] = ownerIdent
+	}
 	if !keepOnComp {
 		storedObj["__delete_on_get"] = true
 	}

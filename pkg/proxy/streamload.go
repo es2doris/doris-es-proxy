@@ -43,6 +43,7 @@ import (
 var (
 	streamLoadPrefixLinkLocalV4 = netip.MustParsePrefix("169.254.0.0/16")
 	streamLoadPrefixLinkLocalV6 = netip.MustParsePrefix("fe80::/10")
+	streamLoadPrefixCGNATV4     = netip.MustParsePrefix("100.64.0.0/10")
 	streamLoadAddrAWSIMDSv6     = netip.MustParseAddr("fd00:ec2::254")
 	streamLoadPrefixAWSIMDSv6   = netip.MustParsePrefix("fd00:ec2::/32")
 )
@@ -396,6 +397,38 @@ func (c *StreamLoadClient) hasAllowedBEHost(normHost string) bool {
 	return ok
 }
 
+func (c *StreamLoadClient) isKnownBackendHostForAuthR69(u *url.URL) bool {
+	if c == nil || u == nil {
+		return false
+	}
+	h := extractStreamLoadHost(u.Host)
+	if h == "" {
+		return false
+	}
+	if isLoopbackStreamLoadHost(h) {
+		return true
+	}
+	norm := strings.ToLower(strings.TrimSuffix(h, "."))
+	if feURLs, err := c.parseConfiguredFEURLs(); err == nil {
+		for _, fe := range feURLs {
+			if fe != nil && strings.EqualFold(extractStreamLoadHost(fe.Host), norm) {
+				return true
+			}
+		}
+	}
+	if c.hasAllowedBEHost(norm) {
+		return true
+	}
+	c.beMu.RLock()
+	defer c.beMu.RUnlock()
+	for _, b := range c.redirectBEs {
+		if bu, err := url.Parse(b); err == nil && strings.EqualFold(extractStreamLoadHost(bu.Host), norm) {
+			return true
+		}
+	}
+	return false
+}
+
 // ProbeFEHealth probes configured Doris FE HTTP endpoints on /api/health (falling back to
 // /api/bootstrap on HTTP 404), returning true as soon as any configured FE answers 2xx.
 func (c *StreamLoadClient) ProbeFEHealth(ctx context.Context) bool {
@@ -508,6 +541,7 @@ func isBlockedStreamLoadAddr(addr netip.Addr) bool {
 		clean.IsLinkLocalMulticast() ||
 		streamLoadPrefixLinkLocalV4.Contains(clean) ||
 		streamLoadPrefixLinkLocalV6.Contains(clean) ||
+		streamLoadPrefixCGNATV4.Contains(clean) ||
 		clean == streamLoadAddrAWSIMDSv6 ||
 		streamLoadPrefixAWSIMDSv6.Contains(clean)
 }
@@ -1025,7 +1059,12 @@ func (c *StreamLoadClient) recordDiscoveredRedirectBE(resolvedBase string, feBas
 		}
 	}
 	if !found {
-		c.redirectBEs = append(c.redirectBEs, resolvedBase)
+		if len(c.redirectBEs) >= 64 {
+			copy(c.redirectBEs, c.redirectBEs[1:])
+			c.redirectBEs[len(c.redirectBEs)-1] = resolvedBase
+		} else {
+			c.redirectBEs = append(c.redirectBEs, resolvedBase)
+		}
 	}
 	c.beMu.Unlock()
 	c.cachedBEBase.Store(resolvedBase)
@@ -1433,7 +1472,7 @@ func (c *StreamLoadClient) fetchErrorURLDetail(ctx context.Context, errURL strin
 	if err != nil {
 		return ""
 	}
-	if (c.cfg.User != "" || c.cfg.Password != "") && strings.EqualFold(feURL.Scheme, parsedErrURL.Scheme) {
+	if (c.cfg.User != "" || c.cfg.Password != "") && strings.EqualFold(feURL.Scheme, parsedErrURL.Scheme) && c.isKnownBackendHostForAuthR69(parsedErrURL) {
 		req.SetBasicAuth(c.cfg.User, c.cfg.Password)
 	}
 	httpCli := c.errHTTPClient

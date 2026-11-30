@@ -6682,41 +6682,61 @@ func (s *Server) resolveAuthorizedTermsEnumTargetsAndFiltersR66(r *http.Request,
 	s.authMu.RUnlock()
 
 	_ = s.syncCatalogFromBackend(r.Context())
+	authPrincipal := securityPrincipalFromRequestR67(r)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	hasInboundProxyAuth := basicAuthUser != "" || proxyAPIKey != "" ||
 		len(s.securityUsers) > 0 || len(s.securityAPIKeys) > 0 || len(s.securityServiceTokens) > 0
-	if authHeader == "" {
+	if authPrincipal == nil && authHeader == "" {
 		if hasInboundProxyAuth {
 			return nil, nil
 		}
 		return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
 	}
 
+	var preResolvedRoleMaps []map[string]any
+	hasPreResolvedPrincipal := false
+	if authPrincipal != nil {
+		if s.principalIsSuperuserLockedR67(authPrincipal) {
+			return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
+		}
+		rm, isSuper := s.collectEffectiveRoleMapsLockedR67(authPrincipal)
+		if isSuper {
+			return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
+		}
+		if len(rm) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(authPrincipal.roleDescriptors) == 0 && len(authPrincipal.roles) > 0 {
+			return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
+		}
+		preResolvedRoleMaps = rm
+		hasPreResolvedPrincipal = true
+	}
+
 	// Preserve compatibility with configured proxy-level credentials (when not shadowed by securityUsers)
 	// and ES YAML test fixture credentials (`test_admin:x-pack-test-password`) only when proxy auth is disabled.
-	if parts := strings.SplitN(authHeader, " ", 2); len(parts) == 2 {
-		scheme := strings.ToLower(strings.TrimSpace(parts[0]))
-		rawTok := strings.TrimSpace(parts[1])
-		switch scheme {
-		case "basic":
-			if decoded, err := base64.StdEncoding.DecodeString(rawTok); err == nil {
-				cred := string(decoded)
-				if basicAuthUser != "" {
-					if u, p, okCut := strings.Cut(cred, ":"); okCut && u == basicAuthUser && s.securityUsers[basicAuthUser] == nil {
-						if len(p) == len(basicAuthPass) && subtle.ConstantTimeCompare([]byte(p), []byte(basicAuthPass)) == 1 {
-							return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
+	if !hasPreResolvedPrincipal {
+		if parts := strings.SplitN(authHeader, " ", 2); len(parts) == 2 {
+			scheme := strings.ToLower(strings.TrimSpace(parts[0]))
+			rawTok := strings.TrimSpace(parts[1])
+			switch scheme {
+			case "basic":
+				if decoded, err := base64.StdEncoding.DecodeString(rawTok); err == nil {
+					cred := string(decoded)
+					if basicAuthUser != "" {
+						if u, p, okCut := strings.Cut(cred, ":"); okCut && u == basicAuthUser && s.securityUsers[basicAuthUser] == nil {
+							if len(p) == len(basicAuthPass) && subtle.ConstantTimeCompare([]byte(p), []byte(basicAuthPass)) == 1 {
+								return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
+							}
 						}
 					}
+					if s.matchesTestFixtureAdminLockedR66(cred, basicAuthUser, proxyAPIKey) {
+						return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
+					}
 				}
-				if s.matchesTestFixtureAdminLockedR66(cred, basicAuthUser, proxyAPIKey) {
+			case "apikey", "bearer":
+				if proxyAPIKey != "" && len(rawTok) == len(proxyAPIKey) && subtle.ConstantTimeCompare([]byte(rawTok), []byte(proxyAPIKey)) == 1 {
 					return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
 				}
-			}
-		case "apikey", "bearer":
-			if proxyAPIKey != "" && len(rawTok) == len(proxyAPIKey) && subtle.ConstantTimeCompare([]byte(rawTok), []byte(proxyAPIKey)) == 1 {
-				return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
 			}
 		}
 	}
@@ -6754,10 +6774,17 @@ func (s *Server) resolveAuthorizedTermsEnumTargetsAndFiltersR66(r *http.Request,
 		return false
 	}
 
+	isAuthorizedForTarget := func(schemas map[string]*schema.IndexSchema, tgtList []string) bool {
+		if hasPreResolvedPrincipal {
+			return roleSliceAllowsTermsEnumR64(preResolvedRoleMaps, schemas, tgtList, fieldName)
+		}
+		return EvaluateTermsEnumSecurityAccessR64(authHeader, s.securityUsers, s.securityRoles, s.securityAPIKeys, schemas, tgtList, fieldName)
+	}
+
 	allowed := make([]string, 0, len(targets))
 	effFilters := make(map[string]*esast.Query)
 	for _, tgt := range targets {
-		directAuth := EvaluateTermsEnumSecurityAccessR64(authHeader, s.securityUsers, s.securityRoles, s.securityAPIKeys, s.indices, []string{tgt}, fieldName)
+		directAuth := isAuthorizedForTarget(s.indices, []string{tgt})
 		if directAuth {
 			allowed = append(allowed, tgt)
 			if aliasFilters != nil {
@@ -6791,7 +6818,7 @@ func (s *Server) resolveAuthorizedTermsEnumTargetsAndFiltersR66(r *http.Request,
 				evalSchemas[k] = v
 			}
 			evalSchemas[alName] = s.indices[tgt]
-			if EvaluateTermsEnumSecurityAccessR64(authHeader, s.securityUsers, s.securityRoles, s.securityAPIKeys, evalSchemas, []string{alName}, fieldName) {
+			if isAuthorizedForTarget(evalSchemas, []string{alName}) {
 				var af *esast.Query
 				if metaByIdx := s.aliasMeta[alName]; metaByIdx != nil {
 					af = metaByIdx[tgt].Filter

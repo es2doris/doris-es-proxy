@@ -73,6 +73,12 @@ type catalogParsedDeltaR67 struct {
 	seqState   persistedIndexSeqState
 }
 
+type refCountedDDLLockR69 struct {
+	mu            sync.Mutex
+	refs          int
+	pendingDelete bool
+}
+
 // CatalogTombstonePurger is an optional extension of CatalogBackend for bulk purging
 // expired catalog tombstones older than a watermark epoch.
 type CatalogTombstonePurger interface {
@@ -92,7 +98,7 @@ type CatalogSyncer struct {
 	syncedOnce  atomic.Bool
 
 	ddlMu      sync.Mutex
-	indexDDLMu map[string]*sync.Mutex
+	indexDDLMu map[string]*refCountedDDLLockR69
 
 	lifecycleMu     sync.Mutex
 	tickerMu        sync.Mutex
@@ -108,7 +114,7 @@ func newCatalogSyncer(s *Server) *CatalogSyncer {
 	return &CatalogSyncer{
 		server:          s,
 		seenDigests:     make(map[string]catalogEntryDigestR67),
-		indexDDLMu:      make(map[string]*sync.Mutex),
+		indexDDLMu:      make(map[string]*refCountedDDLLockR69),
 		tombstoneRetent: defaultCatalogTombstoneRetentionR67,
 	}
 }
@@ -132,14 +138,27 @@ func (cs *CatalogSyncer) LockIndexDDL(indexName string) func() {
 		key = "_default"
 	}
 	cs.ddlMu.Lock()
-	mu, ok := cs.indexDDLMu[key]
-	if !ok {
-		mu = &sync.Mutex{}
-		cs.indexDDLMu[key] = mu
+	entry, ok := cs.indexDDLMu[key]
+	if !ok || entry.pendingDelete {
+		entry = &refCountedDDLLockR69{}
+		cs.indexDDLMu[key] = entry
 	}
+	entry.refs++
 	cs.ddlMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+
+	entry.mu.Lock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			entry.mu.Unlock()
+			cs.ddlMu.Lock()
+			entry.refs--
+			if entry.refs <= 0 && entry.pendingDelete && cs.indexDDLMu[key] == entry {
+				delete(cs.indexDDLMu, key)
+			}
+			cs.ddlMu.Unlock()
+		})
+	}
 }
 
 // LockIndexDDL acquires the Server's per-index DDL lock and returns an unlock function.
@@ -150,7 +169,7 @@ func (s *Server) LockIndexDDL(indexName string) func() {
 	return s.catalogSyncer.LockIndexDDL(indexName)
 }
 
-// DeleteIndexDDLLock removes the per-index DDL mutex entry when an index is deleted.
+// DeleteIndexDDLLock marks the per-index DDL mutex entry for cleanup once all holders release it.
 func (cs *CatalogSyncer) DeleteIndexDDLLock(indexName string) {
 	if cs == nil {
 		return
@@ -160,7 +179,12 @@ func (cs *CatalogSyncer) DeleteIndexDDLLock(indexName string) {
 		return
 	}
 	cs.ddlMu.Lock()
-	delete(cs.indexDDLMu, key)
+	if entry, ok := cs.indexDDLMu[key]; ok {
+		entry.pendingDelete = true
+		if entry.refs <= 0 {
+			delete(cs.indexDDLMu, key)
+		}
+	}
 	cs.ddlMu.Unlock()
 }
 

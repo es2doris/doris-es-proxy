@@ -3516,6 +3516,11 @@ func (s *Server) executeRemoteReindexRound61(
 	if destIndex == "" {
 		destIndex = s.resolveIndexName(rawDestIndex)
 	}
+	if !s.checkItemRBACR68(r, destIndex, []string{"write", "index", "create_index", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", destIndex))
+		return
+	}
 	s.mu.RLock()
 	_, destExisted := s.indices[destIndex]
 	destClosed := s.closedIndices[destIndex]

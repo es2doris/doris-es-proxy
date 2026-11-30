@@ -6038,6 +6038,7 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			}
 			_, existed := s.synonymSets[setID]
 			s.synonymSets[setID] = rules
+			evictFIFOSliceEntriesLockedR69(s.synonymSets, maxAdminStoreEntriesR67)
 			reloadDetails := s.buildSynonymReloadPayloadRound61Locked(setID)
 			s.adjustSynonymReloadShardsLockedRound63(setID, reloadDetails)
 			s.mu.Unlock()
@@ -6558,6 +6559,7 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 			}
 			_, existed := s.queryRulesets[rulesetID]
 			s.queryRulesets[rulesetID] = rules
+			evictFIFOSliceEntriesLockedR69(s.queryRulesets, maxAdminStoreEntriesR67)
 			s.mu.Unlock()
 			if existed {
 				writeJSON(w, http.StatusOK, map[string]any{"result": "updated"})
@@ -8951,6 +8953,20 @@ func cloneSanitizedSecurityUserR66(u map[string]any) map[string]any {
 	return cp
 }
 
+func evictFIFOSliceEntriesLockedR69(m map[string][]map[string]any, limit int) {
+	if limit <= 0 || len(m) <= limit {
+		return
+	}
+	excess := len(m) - limit
+	for k := range m {
+		if excess <= 0 {
+			break
+		}
+		delete(m, k)
+		excess--
+	}
+}
+
 func cloneSanitizedSecurityAPIKeyR66(k map[string]any) map[string]any {
 	if k == nil {
 		return nil
@@ -8958,6 +8974,7 @@ func cloneSanitizedSecurityAPIKeyR66(k map[string]any) map[string]any {
 	cp := deepCloneDocMap(k)
 	delete(cp, "__secret_pbkdf2")
 	delete(cp, "__secret_sha256")
+	delete(cp, "__owner_roles_snapshot")
 	delete(cp, "api_key")
 	delete(cp, "secret")
 	return cp
@@ -10103,7 +10120,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 								}
 								grantPrincipal = &securityPrincipalR67{
 									username:       acct,
-									roles:          []string{"superuser"},
+									roles:          []string{},
 									isServiceToken: true,
 								}
 								break
@@ -10133,7 +10150,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			if isGrant {
 				ownerUsername = grantPrincipal.username
 				ownerRoles = grantPrincipal.roles
-				ownerIsStatic = grantPrincipal.isStaticAdmin || grantPrincipal.isServiceToken
+				ownerIsStatic = grantPrincipal.isStaticAdmin
 				if grantRunAs != "" && grantRunAs != grantPrincipal.username {
 					if hasAnySecurity && !s.principalRunAsAllowedLockedR67(grantPrincipal, grantRunAs) {
 						s.mu.Unlock()
@@ -10165,7 +10182,22 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 
 			if hasAnySecurity && !ownerIsStatic {
-				if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
+				isRestrictedKeyCaller := !isGrant && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && len(callerP.roleDescriptors) > 0
+				if isRestrictedKeyCaller {
+					callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+					if !callerEffSuper {
+						if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
+							if s.roleDescriptorsExceedRoleMapsLockedR69(rdMap, callerEffMaps) {
+								s.mu.Unlock()
+								writeESError(w, http.StatusForbidden, "security_exception",
+									fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", ownerUsername))
+								return
+							}
+						} else {
+							body["role_descriptors"] = deepCloneAnyR68(callerP.roleDescriptors)
+						}
+					}
+				} else if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
 					if s.roleDescriptorsExceedOwnerLockedR68(rdMap, ownerRoles) {
 						s.mu.Unlock()
 						writeESError(w, http.StatusForbidden, "security_exception",
@@ -10380,9 +10412,17 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 
 	case "_query":
 		if len(segs) == 3 && segs[2] == "api_key" {
+			callerP := securityPrincipalFromRequestR67(r)
 			s.mu.RLock()
+			canManageAll := callerP == nil || callerP.isStaticAdmin || s.callerCanManageAllAPIKeysLockedR68(callerP)
 			hits := make([]any, 0, len(s.securityAPIKeys))
 			for _, kObj := range s.securityAPIKeys {
+				if !canManageAll && callerP != nil {
+					owner, _ := kObj["username"].(string)
+					if owner != callerP.username {
+						continue
+					}
+				}
 				hits = append(hits, cloneSanitizedSecurityAPIKeyR66(kObj))
 			}
 			s.mu.RUnlock()
@@ -13101,6 +13141,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			}
 			_, existed := s.searchApplications[appName]
 			s.searchApplications[appName] = appObj
+			evictFIFOEntriesLockedR67(s.searchApplications, maxAdminStoreEntriesR67)
 			if s.aliases == nil {
 				s.aliases = make(map[string][]string)
 			}
@@ -13289,6 +13330,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 					"name": "behavioral_analytics-events-" + collName,
 				},
 			}
+			evictFIFOEntriesLockedR67(s.analyticsCollections, maxAdminStoreEntriesR67)
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "name": collName})
 
@@ -14023,6 +14065,7 @@ func (rw *asyncCaptureResponseWriter) Write(b []byte) (int, error) {
 
 // handleAsyncSearch implements `/_async_search`, `/{index}/_async_search`, `/_async_search/{id}`, and `/_async_search/status/{id}` (Round 54 F7).
 func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs []string) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	if len(segs) >= 1 && segs[0] == "_async_search" && (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodDelete) && len(segs) >= 2 {
 		isStatus := segs[1] == "status" && len(segs) >= 3
 		asyncID := segs[1]
@@ -14031,9 +14074,15 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		}
 		if r.Method == http.MethodDelete {
 			s.mu.Lock()
-			if _, exists := s.asyncSearches[asyncID]; !exists {
+			entry, exists := s.asyncSearches[asyncID]
+			if !exists {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
+				return
+			}
+			if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+				s.mu.Unlock()
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/async_search/delete] is unauthorized for user [%s]", caller))
 				return
 			}
 			delete(s.asyncSearches, asyncID)
@@ -14044,7 +14093,9 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		s.mu.RLock()
 		entry, exists := s.asyncSearches[asyncID]
 		var entryCopy map[string]any
+		var owner string
 		if exists && entry != nil {
+			owner, _ = entry["__owner_username"].(string)
 			entryCopy = deepCloneDocMap(entry)
 		}
 		s.mu.RUnlock()
@@ -14052,6 +14103,11 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
 			return
 		}
+		if owner != "" && !callerIsAdmin && caller != owner {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/async_search] is unauthorized for user [%s]", caller))
+			return
+		}
+		delete(entryCopy, "__owner_username")
 		if savedWarns, okW := entryCopy["__warnings"].([]string); okW {
 			for _, wh := range savedWarns {
 				w.Header().Add("Warning", wh)
@@ -14232,6 +14288,9 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		asyncID := nextAsyncSearchIDR62Admin()
 		outEnvelope["id"] = asyncID
 		stored := deepCloneDocMap(outEnvelope)
+		if caller != "" {
+			stored["__owner_username"] = caller
+		}
 		if len(warnings) > 0 {
 			stored["__warnings"] = warnings
 		}
@@ -14268,14 +14327,21 @@ func inferESQLValueType(v any) string {
 
 // handleESQLQuery implements `/_query` and `/_query/async*` (Round 54 F7).
 func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []string) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	if len(segs) >= 3 && segs[1] == "async" {
 		queryID := segs[2]
 		isStop := len(segs) >= 4 && segs[3] == "_stop"
 		if r.Method == http.MethodDelete && !isStop {
 			s.mu.Lock()
-			if _, exists := s.esqlAsyncQueries[queryID]; !exists {
+			entry, exists := s.esqlAsyncQueries[queryID]
+			if !exists {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("esql async query [%s] not found", queryID))
+				return
+			}
+			if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+				s.mu.Unlock()
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/esql/async/delete] is unauthorized for user [%s]", caller))
 				return
 			}
 			delete(s.esqlAsyncQueries, queryID)
@@ -14287,12 +14353,22 @@ func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []
 			s.mu.Lock()
 			entry, exists := s.esqlAsyncQueries[queryID]
 			var respCopy map[string]any
+			var denied bool
 			if exists && entry != nil {
-				entry["is_running"] = false
-				respCopy = deepCloneDocMap(entry)
-				delete(respCopy, "__delete_on_get")
+				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+					denied = true
+				} else {
+					entry["is_running"] = false
+					respCopy = deepCloneDocMap(entry)
+					delete(respCopy, "__delete_on_get")
+					delete(respCopy, "__owner_username")
+				}
 			}
 			s.mu.Unlock()
+			if denied {
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/esql/async/stop] is unauthorized for user [%s]", caller))
+				return
+			}
 			if !exists {
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("esql async query [%s] not found", queryID))
 				return
@@ -14304,18 +14380,32 @@ func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []
 			s.mu.Lock()
 			entry, exists := s.esqlAsyncQueries[queryID]
 			var respCopy map[string]any
+			var denied bool
 			if exists && entry != nil {
-				respCopy = deepCloneDocMap(entry)
-				if r.Method == http.MethodGet {
-					isRunning, _ := entry["is_running"].(bool)
-					dropOnGet, _ := entry["__delete_on_get"].(bool)
-					if dropOnGet && !isRunning {
-						delete(s.esqlAsyncQueries, queryID)
+				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+					denied = true
+				} else {
+					respCopy = deepCloneDocMap(entry)
+					if r.Method == http.MethodGet {
+						isRunning, _ := entry["is_running"].(bool)
+						dropOnGet, _ := entry["__delete_on_get"].(bool)
+						if dropOnGet && !isRunning {
+							delete(s.esqlAsyncQueries, queryID)
+						}
 					}
+					delete(respCopy, "__delete_on_get")
+					delete(respCopy, "__owner_username")
 				}
-				delete(respCopy, "__delete_on_get")
 			}
 			s.mu.Unlock()
+			if denied {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/esql/async/get] is unauthorized for user [%s]", caller))
+				return
+			}
 			if !exists {
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)

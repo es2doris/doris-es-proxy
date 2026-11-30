@@ -597,7 +597,7 @@ func (s *Server) handlePITRound58(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": pitID})
 }
 
-func (s *Server) validateAndResolvePITRequest(rawIndex string, req *esast.SearchRequest) (string, int, string, string) {
+func (s *Server) validateAndResolvePITRequestWithReqR69(r *http.Request, rawIndex string, req *esast.SearchRequest) (string, int, string, string) {
 	if req == nil || req.PIT == nil {
 		return rawIndex, 0, "", ""
 	}
@@ -616,6 +616,7 @@ func (s *Server) validateAndResolvePITRequest(rawIndex string, req *esast.Search
 		}
 		extendTTL = ttl
 	}
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	now := time.Now()
 	s.mu.Lock()
 	s.ensurePITStoreLocked()
@@ -627,6 +628,10 @@ func (s *Server) validateAndResolvePITRequest(rawIndex string, req *esast.Search
 		}
 		s.mu.Unlock()
 		return "", http.StatusNotFound, "search_context_missing_exception", fmt.Sprintf("No search context found for id [%s]", pitID)
+	}
+	if r != nil && entry.OwnerPrincipal != "" && !callerIsAdmin && caller != entry.OwnerPrincipal {
+		s.mu.Unlock()
+		return "", http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/search] is unauthorized for user [%s] on pit [%s]", caller, pitID)
 	}
 	if extendTTL > 0 {
 		entry.ExpiresAt = now.Add(extendTTL)

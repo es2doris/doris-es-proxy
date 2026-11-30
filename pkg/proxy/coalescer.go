@@ -70,6 +70,7 @@ type tableCoalesceShard struct {
 	mu             sync.Mutex
 	batch          *coalesceBatch
 	inflight       map[*coalesceBatch]struct{}
+	pruned         bool
 	lastActiveUnix atomic.Int64
 }
 
@@ -187,7 +188,10 @@ func (c *StreamLoadCoalescer) pruneIdleShardsLocked(now time.Time, maxIdle time.
 		if !sh.mu.TryLock() {
 			continue
 		}
-		idle := sh.batch == nil && len(sh.inflight) == 0
+		idle := sh.batch == nil && len(sh.inflight) == 0 && !sh.pruned
+		if idle {
+			sh.pruned = true
+		}
 		sh.mu.Unlock()
 		if idle {
 			delete(c.shards, tbl)
@@ -292,8 +296,15 @@ func (c *StreamLoadCoalescer) Submit(ctx context.Context, table string, ndjson [
 		entryBytes = append(entryBytes, '\n')
 	}
 
-	sh := c.getOrCreateShard(table)
-	sh.mu.Lock()
+	var sh *tableCoalesceShard
+	for {
+		sh = c.getOrCreateShard(table)
+		sh.mu.Lock()
+		if !sh.pruned {
+			break
+		}
+		sh.mu.Unlock()
+	}
 	if c.closedFlag.Load() {
 		sh.mu.Unlock()
 		return c.loadFn(ctx, table, ndjson, syncRefresh)
@@ -615,19 +626,30 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 				case sem <- struct{}{}:
 				case <-ctx.Done():
 					recordErr(ctx.Err())
-					w.batch.err = ctx.Err()
-					if w.batch.done != nil {
-						close(w.batch.done)
+					if w.batch.timer != nil {
+						w.batch.timer.Stop()
 					}
 					if w.shard != nil {
 						w.shard.mu.Lock()
 						delete(w.shard.inflight, w.batch)
+						if shBatch := w.shard.batch; shBatch == nil {
+							// Restore non-executed batch back to shard if possible, or run detached with background context so live callers aren't failed by FlushAll timeout.
+							w.batch.flushing = false
+						}
 						w.shard.mu.Unlock()
 					} else {
 						c.mu.Lock()
 						delete(c.inflight, w.batch)
 						c.mu.Unlock()
 					}
+					// Complete any already-detached submissions outside FlushAll's caller semaphore wait
+					// so live Submit callers are not erroneously failed by a FlushAll deadline.
+					detachedParent := context.WithoutCancel(ctx)
+					go func(parent context.Context, work pendingFlushWork) {
+						bgCtx, bgCancel := context.WithTimeout(parent, 30*time.Second)
+						defer bgCancel()
+						c.executeBatch(bgCtx, work.shard, work.table, work.batch, true)
+					}(detachedParent, w)
 					continue flushLoop
 				}
 			} else {

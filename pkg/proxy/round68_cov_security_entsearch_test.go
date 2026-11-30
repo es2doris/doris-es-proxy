@@ -464,17 +464,17 @@ func TestRound68Cov_FeaturesRBACIntersectionAndFLS(t *testing.T) {
 	if got := intersectPatternNamesLockedR68("logs-*", "logs-2026-01", idxMap, aliasMap); len(got) != 1 || got[0] != "logs-2026-01" {
 		t.Fatalf("expected wildcard matching literal, got %v", got)
 	}
-	if got := intersectPatternNamesLockedR68("logs-*-01", "logs-*", idxMap, aliasMap); len(got) != 1 || got[0] != "logs-2026-01" {
-		t.Fatalf("expected [logs-2026-01] intersection against concrete index, got %v", got)
+	if got := intersectPatternNamesLockedR68("logs-*-01", "logs-*", idxMap, aliasMap); len(got) != 1 || got[0] != "logs-*-01" {
+		t.Fatalf("expected subsumed narrower pattern [logs-*-01], got %v", got)
 	}
-	if got := intersectPatternNamesLockedR68("other-*-01", "other-*", map[string]*schema.IndexSchema{}, map[string][]string{}); len(got) != 0 {
+	if got := intersectPatternNamesLockedR68("other-*", "*-01", map[string]*schema.IndexSchema{}, map[string][]string{}); len(got) != 0 {
 		t.Fatalf("expected empty slice when no concrete indices match, got %v", got)
 	}
-	if got := intersectPatternNamesLockedR68("other-*-01", "other-*", map[string]*schema.IndexSchema{"other-a-01": {}}, map[string][]string{}); len(got) != 1 || got[0] != "other-a-01" {
+	if got := intersectPatternNamesLockedR68("other-*", "*-01", map[string]*schema.IndexSchema{"other-a-01": {}}, map[string][]string{}); len(got) != 1 || got[0] != "other-a-01" {
 		t.Fatalf("expected [other-a-01] intersection against concrete index, got %v", got)
 	}
-	if got := intersectPatternNamesLockedR68("logs-*", "logs-*-01", idxMap, aliasMap); len(got) != 1 || got[0] != "logs-2026-01" {
-		t.Fatalf("expected [logs-2026-01] reversed against concrete index, got %v", got)
+	if got := intersectPatternNamesLockedR68("logs-*", "logs-*-01", idxMap, aliasMap); len(got) != 1 || got[0] != "logs-*-01" {
+		t.Fatalf("expected subsumed narrower pattern [logs-*-01] reversed, got %v", got)
 	}
 	if got := intersectPatternNamesLockedR68("logs-*", "*-alias", idxMap, aliasMap); len(got) != 1 || got[0] != "logs-alias" {
 		t.Fatalf("expected alias intersection [logs-alias], got %v", got)
@@ -1021,8 +1021,8 @@ func TestRound68Cov_EntsearchHelpersAndBehavioralAnalytics(t *testing.T) {
 		authType:        "api_key",
 		roleDescriptors: map[string]any{"d1": map[string]any{"restriction": map[string]any{"workflows": []string{"other_wf"}}}},
 	}
-	if apiKeyRestrictionDeniesRequestR68(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_cat/indices", nil), akOtherWF) {
-		t.Fatal("expected non-search_application_query workflow to be allowed")
+	if !apiKeyRestrictionDeniesRequestR68(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_cat/indices", nil), akOtherWF) {
+		t.Fatal("expected non-search_application_query workflow to fail closed")
 	}
 
 	// 9. normalizeSingleOrSliceObjectsR68, sortQueryRulesByPriorityR68, validateRuleQueryTargetsExistR68

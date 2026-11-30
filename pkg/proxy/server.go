@@ -4213,7 +4213,7 @@ func (s *Server) handleScroll(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: no scroll ids specified;")
 			return
 		}
-		succeeded, numFreed := s.clearStatefulScrollR61CRUD(ids, clearAll)
+		succeeded, numFreed := s.clearStatefulScrollForRequestR69(r, ids, clearAll)
 		if !clearAll && !succeeded {
 			missingID := ids[0]
 			reason := "No search context found for id [" + missingID + "]"
@@ -7712,6 +7712,12 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 			targets = []string{s.resolveIndexName(lookupIndex)}
 		}
 	}
+	var okAuthUBQ bool
+	targets, okAuthUBQ = s.filterAuthorizedTargetsForRequestR68(w, r, lookupIndex, targets, []string{"write", "index", "manage"})
+	if !okAuthUBQ {
+		return
+	}
+	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -7811,7 +7817,7 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 		}
 		s.resolveStoredScriptsInQuery(body.Query)
 		if hasTermsLookupInQuery(body.Query) {
-			s.resolveTermsLookupsInQuery(r.Context(), body.Query)
+			s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Query)
 		}
 		if hasSpecialLookupInQuery(body.Query) {
 			if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), targets, body.Query); err == nil {
@@ -7819,7 +7825,7 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	aliasFilters = s.resolveTermsLookupsInAliasFilters(r.Context(), aliasFilters)
+	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
 
 	buildUBQResp := func(failures []any) map[string]any {
 		tookMs := time.Since(start).Milliseconds()
@@ -8505,6 +8511,12 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 			targets = []string{s.resolveIndexName(lookupIndex)}
 		}
 	}
+	var okAuthDBQ bool
+	targets, okAuthDBQ = s.filterAuthorizedTargetsForRequestR68(w, r, lookupIndex, targets, []string{"delete", "write", "manage"})
+	if !okAuthDBQ {
+		return
+	}
+	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -8582,7 +8594,7 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 	if body.Query != nil {
 		s.resolveStoredScriptsInQuery(body.Query)
 		if hasTermsLookupInQuery(body.Query) {
-			s.resolveTermsLookupsInQuery(r.Context(), body.Query)
+			s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Query)
 		}
 		if hasSpecialLookupInQuery(body.Query) {
 			if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), targets, body.Query); err == nil {
@@ -8590,7 +8602,7 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	aliasFilters = s.resolveTermsLookupsInAliasFilters(r.Context(), aliasFilters)
+	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
 
 	buildDBQResp := func(failures []any) map[string]any {
 		tookMs := time.Since(start).Milliseconds()
@@ -10708,7 +10720,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	rawIndex := r.PathValue("index")
 	if req.PIT != nil {
-		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequest(rawIndex, &req)
+		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, rawIndex, &req)
 		if pStatus != 0 {
 			writeESError(w, pStatus, pType, pReason)
 			return
@@ -10733,7 +10745,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollR61CRUD(tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -10760,7 +10772,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollR61CRUD(tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -10832,7 +10844,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		exhausted := len(lastSort) == 0 || (req.ShouldTrackTotalHits() && returnedNow >= total)
 		tok := encodeScrollCursorWithFetched(rawIndex, &req, lastSort, total, returnedNow, exhausted)
 		resp["_scroll_id"] = tok
-		s.registerStatefulScrollR61CRUD(tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL)
+		s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL)
 	}
 	s.applyDocTypeToSearchResponseRound60(resp, r)
 	if r.URL.Query().Get("doris_explain") == "true" || r.URL.Query().Get("doris_explain") == "1" ||
@@ -11367,7 +11379,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.PIT != nil {
-			pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequest(targetIdx, &req)
+			pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, targetIdx, &req)
 			if pStatus != 0 {
 				responses = append(responses, buildMSearchErrItem(pStatus, pType, pReason, targetIdx))
 				continue
@@ -13423,7 +13435,7 @@ func (s *Server) executeSearchRequest(
 		aggsOutMap, _ := resp["aggregations"].(map[string]any)
 		resp["profile"] = enrichSearchProfilePayloadWithReqR62Search(s, httpReq, targets, prof, primarySchema, req, aggsOutMap, totalQueryHitsSum, allFetchedHits)
 	}
-	s.applyDynamicFLSOnResponseWithSortR68(httpReq, targets, resp, extractSearchSortFieldNamesR68(req))
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(httpReq, targets, resp, extractSearchSortFieldNamesR68(req), req.EffectiveAggs())
 	if shardReqCacheEnabled && partialFailedShards == 0 {
 		s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
@@ -13875,9 +13887,24 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 		if c, ok := ctx.Value(termsLookupDocCacheKey{}).(map[string]*cachedTermsLookupEntry); ok {
 			docCache = c
 		}
+		var lookupHTTPReq *http.Request
+		if execMeta := searchExecMetaFromCtxR61Search(ctx); execMeta != nil && execMeta.httpReq != nil {
+			lookupHTTPReq = execMeta.httpReq
+		} else {
+			lookupHTTPReq = httpRequestFromContextR69(ctx)
+		}
 		for field, lookup := range q.Terms.Lookups {
 			var resolvedVals []any
 			lookupIdx, aliasFilter, readErr := s.resolveReadDocIndexWithFilter(lookup.Index)
+			if readErr == nil && lookupHTTPReq != nil && !s.checkItemRBACR68(lookupHTTPReq, lookupIdx, []string{"read"}) {
+				readErr = fmt.Errorf("security_exception: unauthorized terms lookup on index [%s]", lookupIdx)
+			}
+			if readErr == nil && lookupHTTPReq != nil {
+				dlsFilters := s.applyDynamicDLSFiltersR67(lookupHTTPReq, []string{lookupIdx}, map[string]*esast.Query{lookupIdx: aliasFilter})
+				if len(dlsFilters) > 0 {
+					aliasFilter = dlsFilters[lookupIdx]
+				}
+			}
 			if readErr == nil {
 				lookupSchema := s.getOrCompileReadOnlySchema(ctx, lookupIdx)
 				if lookupSchema != nil {
@@ -13907,7 +13934,11 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 						}
 					}
 					if entry.found && entry.hit != nil && len(entry.hit.Source) > 0 && s.docMatchesAliasFilter(ctx, lookupIdx, lookup.ID, entry.hit.Source, aliasFilter) && (lookup.Routing == "" || s.docMatchesRequestRouting(lookupIdx, lookup.ID, lookup.Routing)) {
-						dec := json.NewDecoder(bytes.NewReader(entry.hit.Source))
+						srcBytes := entry.hit.Source
+						if lookupHTTPReq != nil {
+							srcBytes = s.applyFLSToRawDocBytesR68(lookupHTTPReq, lookupIdx, srcBytes)
+						}
+						dec := json.NewDecoder(bytes.NewReader(srcBytes))
 						dec.UseNumber()
 						var doc map[string]any
 						if err := dec.Decode(&doc); err == nil {
@@ -14651,7 +14682,7 @@ func (s *Server) handleCount(w http.ResponseWriter, r *http.Request) {
 
 	countIdx := r.PathValue("index")
 	if req.PIT != nil {
-		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequest(countIdx, &req)
+		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, countIdx, &req)
 		if pStatus != 0 {
 			writeESError(w, pStatus, pType, pReason)
 			return

@@ -1185,7 +1185,7 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 				}
 				return nil, false, http.StatusUnauthorized, fmt.Sprintf("unable to authenticate user [%s] for REST request [%s]", u, r.URL.Path)
 			}
-			if !hasStaticAuth && s.AllowTestFixtureAuth() && u == "fleet_unprivileged_secrets" && p == "password" {
+			if !hasStaticAuth && s.AllowTestFixtureAuth() && u == "fleet_unprivileged_secrets" && len(p) == len("password") && subtle.ConstantTimeCompare([]byte(p), []byte("password")) == 1 {
 				s.mu.RUnlock()
 				return &securityPrincipalR67{
 					username:      u,
@@ -1424,7 +1424,12 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 				if uName == "" {
 					uName = "elastic"
 				}
-				if uObj := s.securityUsers[uName]; uObj != nil {
+				uObj := s.securityUsers[uName]
+				if len(s.securityUsers) > 0 && uObj == nil && (basicUser == "" || uName != basicUser) {
+					s.mu.RUnlock()
+					return nil, false, http.StatusUnauthorized, "unable to authenticate Bearer token for REST request [" + r.URL.Path + "]"
+				}
+				if uObj != nil {
 					if enabled, hasEnabled := uObj["enabled"].(bool); hasEnabled && !enabled {
 						s.mu.RUnlock()
 						return nil, false, http.StatusUnauthorized, "unable to authenticate Bearer token for REST request [" + r.URL.Path + "]"
@@ -1619,11 +1624,7 @@ func (s *Server) principalIsSuperuserLockedR67(p *securityPrincipalR67) bool {
 		return true
 	}
 	if p.isServiceToken {
-		// Built-in fleet-server and kibana service accounts carry restricted cluster roles (not full superuser).
-		if strings.HasPrefix(p.username, "elastic/") {
-			return false
-		}
-		return true
+		return false
 	}
 	if strings.EqualFold(p.authType, "api_key") && len(p.roleDescriptors) > 0 {
 		return false
@@ -1879,6 +1880,95 @@ func (s *Server) computeAPIKeyOwnerLimitedByLockedR68(owner string) ([]any, stri
 	return out, string(b)
 }
 
+func canonicalizeWildcardPatternR69(pat string) []rune {
+	in := []rune(pat)
+	out := make([]rune, 0, len(in))
+	for i := 0; i < len(in); {
+		if in[i] != '*' && in[i] != '?' {
+			out = append(out, in[i])
+			i++
+			continue
+		}
+		qCount := 0
+		hasStar := false
+		for i < len(in) && (in[i] == '*' || in[i] == '?') {
+			if in[i] == '?' {
+				qCount++
+			} else {
+				hasStar = true
+			}
+			i++
+		}
+		for k := 0; k < qCount; k++ {
+			out = append(out, '?')
+		}
+		if hasStar {
+			out = append(out, '*')
+		}
+	}
+	return out
+}
+
+// wildcardPatternSubsumesR69 reports whether language L(sub) is a subset of L(sup)
+// for ES wildcard patterns ('*' matches 0+ runes, '?' matches any single rune).
+// Guarantees zero false positives.
+func wildcardPatternSubsumesR69(sup, sub string) bool {
+	if sup == "*" || sup == "_all" {
+		return true
+	}
+	if sub == "*" || sub == "_all" {
+		// Check whether sup consists solely of '*' runes (handled cleanly below for non-empty patterns, except "_all").
+		if sub == "_all" {
+			return false
+		}
+	}
+	S := canonicalizeWildcardPatternR69(sup)
+	T := canonicalizeWildcardPatternR69(sub)
+	if len(S) == 0 {
+		return len(T) == 0
+	}
+	if len(S) > 256 || len(T) > 256 {
+		return sup == sub
+	}
+	// Exact DP on canonicalized patterns:
+	// memo[i][j]: 0 = unknown, 1 = false, 2 = true.
+	cols := len(T) + 1
+	memo := make([]uint8, (len(S)+1)*cols)
+	var dp func(i, j int) bool
+	dp = func(i, j int) bool {
+		idx := i*cols + j
+		if memo[idx] != 0 {
+			return memo[idx] == 2
+		}
+		var res bool
+		switch {
+		case j == len(T):
+			res = true
+			for k := i; k < len(S); k++ {
+				if S[k] != '*' {
+					res = false
+					break
+				}
+			}
+		case i == len(S):
+			res = false
+		case S[i] == '*':
+			res = dp(i+1, j) || dp(i, j+1)
+		case S[i] == '?':
+			res = T[j] != '*' && dp(i+1, j+1)
+		default:
+			res = T[j] == S[i] && dp(i+1, j+1)
+		}
+		if res {
+			memo[idx] = 2
+		} else {
+			memo[idx] = 1
+		}
+		return res
+	}
+	return dp(0, 0)
+}
+
 func intersectPatternNamesLockedR68(patA, patB string, indices map[string]*schema.IndexSchema, aliases map[string][]string) []string {
 	if patA == "" || patB == "" {
 		return nil
@@ -1898,10 +1988,10 @@ func intersectPatternNamesLockedR68(patA, patB string, indices map[string]*schem
 	if !strings.ContainsAny(patB, "*?") && matchWildcardPattern(patA, patB) {
 		return []string{patB}
 	}
-	if matchWildcardPattern(patB, patA) {
+	if wildcardPatternSubsumesR69(patB, patA) {
 		return []string{patA}
 	}
-	if matchWildcardPattern(patA, patB) {
+	if wildcardPatternSubsumesR69(patA, patB) {
 		return []string{patB}
 	}
 	var matched []string
@@ -1968,14 +2058,27 @@ func mergeIntersectedFLSR68(fsA, fsB any) any {
 		grA := extractRolesListFromAnyR67(mA["grant"])
 		grB := extractRolesListFromAnyR67(mB["grant"])
 		var merged []any
+		seen := make(map[string]struct{})
+		addGrant := func(g string) {
+			if _, dup := seen[g]; !dup {
+				seen[g] = struct{}{}
+				merged = append(merged, g)
+			}
+		}
 		for _, a := range grA {
-			if fieldAllowedByFLSRulesR67(a, grB, nil) {
-				merged = append(merged, a)
+			for _, b := range grB {
+				if wildcardPatternSubsumesR69(b, a) {
+					addGrant(a)
+					break
+				}
 			}
 		}
 		for _, b := range grB {
-			if fieldAllowedByFLSRulesR67(b, grA, nil) {
-				merged = append(merged, b)
+			for _, a := range grA {
+				if wildcardPatternSubsumesR69(a, b) {
+					addGrant(b)
+					break
+				}
 			}
 		}
 		if merged == nil {
@@ -2051,9 +2154,9 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 							allowedRunAs = append(allowedRunAs, pat)
 						} else if pat == "*" {
 							allowedRunAs = append(allowedRunAs, oPat)
-						} else if matchWildcardPattern(oPat, pat) {
+						} else if wildcardPatternSubsumesR69(oPat, pat) {
 							allowedRunAs = append(allowedRunAs, pat)
-						} else if matchWildcardPattern(pat, oPat) {
+						} else if wildcardPatternSubsumesR69(pat, oPat) {
 							allowedRunAs = append(allowedRunAs, oPat)
 						}
 					}
@@ -2208,6 +2311,13 @@ func (s *Server) roleDescriptorsExceedOwnerLockedR68(descs map[string]any, owner
 			ownerRoleMaps = append(ownerRoleMaps, rm)
 		}
 	}
+	return s.roleDescriptorsExceedRoleMapsLockedR69(descs, ownerRoleMaps)
+}
+
+func (s *Server) roleDescriptorsExceedRoleMapsLockedR69(descs map[string]any, ownerRoleMaps []map[string]any) bool {
+	if len(descs) == 0 {
+		return false
+	}
 	if len(ownerRoleMaps) == 0 {
 		return true
 	}
@@ -2241,7 +2351,7 @@ func (s *Server) roleDescriptorsExceedOwnerLockedR68(descs map[string]any, owner
 			allowed := false
 			for _, oRM := range ownerRoleMaps {
 				for _, oPat := range extractRolesListFromAnyR67(oRM["run_as"]) {
-					if oPat == "*" || (ra != "*" && matchWildcardPattern(oPat, ra)) {
+					if oPat == "*" || wildcardPatternSubsumesR69(oPat, ra) {
 						allowed = true
 						break
 					}
@@ -2271,7 +2381,7 @@ func (s *Server) roleDescriptorsExceedOwnerLockedR68(descs map[string]any, owner
 								continue
 							}
 							for _, oPat := range extractRolesListFromAnyR67(oEnt["names"]) {
-								if oPat == "*" || oPat == "_all" || matchWildcardPattern(oPat, pat) {
+								if oPat == "*" || oPat == "_all" || wildcardPatternSubsumesR69(oPat, pat) {
 									allowed = true
 									break
 								}
@@ -2375,7 +2485,7 @@ func (s *Server) collectEffectiveRoleMapsLockedR67(p *securityPrincipalR67) ([]m
 		case "elastic/enterprise-search-server":
 			return []map[string]any{{"cluster": []string{"monitor"}, "indices": []any{}}}, false
 		}
-		return nil, true
+		return []map[string]any{{"cluster": []string{"monitor"}, "indices": []any{}}}, false
 	}
 	var out []map[string]any
 	for _, rn := range p.roles {
@@ -2643,7 +2753,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 		}
 	}
-	if !isExplicitUnprivFixtureR68 && !p.isServiceToken && len(roleMaps) == 0 && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 {
+	if !isExplicitUnprivFixtureR68 && !p.isServiceToken && len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 {
 		s.mu.RUnlock()
 		return true
 	}
@@ -2664,9 +2774,20 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	trimmed := strings.Trim(r.URL.Path, "/")
 	segs := strings.Split(trimmed, "/")
 	if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security" {
-		segs = segs[1:]
+		segs = append([]string{"_security"}, segs[2:]...)
 	}
 	isReadMethod := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if len(segs) == 1 && segs[0] == "metrics" {
+		if isReadMethod {
+			for _, rm := range roleMaps {
+				if roleHasClusterPrivilegeR67(rm, []string{"monitor", "manage"}) {
+					s.mu.RUnlock()
+					return true
+				}
+			}
+		}
+		return denyRBAC()
+	}
 	if len(segs) > 0 && strings.HasPrefix(segs[0], "_") {
 		// Top-level system/cluster/security/global route (default-deny).
 		switch segs[0] {
@@ -2742,12 +2863,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			"_data_stream", "_aliases", "_license", "_ssl", "_migration", "_deprecation",
 			"_searchable_snapshots", "_rollup", "_features", "_dangling", "_query_rules",
 			"_application", "_synonyms", "_profiling", "_graph", "_text_structure", "_prometheus":
-			needed := []string{
-				"manage", "manage_security",
-				"manage_ingest_pipelines", "manage_ilm", "manage_slm", "manage_index_templates",
-				"manage_ml", "manage_watcher", "manage_ccr", "manage_fleet", "manage_rollup",
-				"manage_autoscaling", "manage_enrich", "manage_transform",
-			}
+			var needed []string
 			isFleetSecrets := segs[0] == "_fleet" && len(segs) >= 2 && (segs[1] == "secret" || segs[1] == "secrets")
 			switch {
 			case isFleetSecrets:
@@ -2805,7 +2921,64 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 					return denyRBAC()
 				}
 				needed = []string{"manage_search_application", "manage"}
-			case isReadMethod:
+			case segs[0] == "_ingest":
+				needed = []string{"manage_ingest_pipelines", "manage"}
+			case segs[0] == "_ilm":
+				needed = []string{"manage_ilm", "manage"}
+				if isReadMethod {
+					needed = append(needed, "read_ilm")
+				}
+			case segs[0] == "_slm":
+				needed = []string{"manage_slm", "manage"}
+				if isReadMethod {
+					needed = append(needed, "read_slm")
+				}
+			case segs[0] == "_template", segs[0] == "_index_template", segs[0] == "_component_template":
+				needed = []string{"manage_index_templates", "manage"}
+			case segs[0] == "_ml":
+				needed = []string{"manage_ml", "manage"}
+				if isReadMethod {
+					needed = append(needed, "monitor_ml")
+				}
+			case segs[0] == "_inference":
+				needed = []string{"manage_inference", "manage_ml", "manage"}
+				if isReadMethod {
+					needed = append(needed, "monitor_ml")
+				}
+			case segs[0] == "_watcher":
+				needed = []string{"manage_watcher", "manage"}
+				if isReadMethod {
+					needed = append(needed, "monitor_watcher")
+				}
+			case segs[0] == "_ccr":
+				needed = []string{"manage_ccr", "manage"}
+				if isReadMethod {
+					needed = append(needed, "read_ccr")
+				}
+			case segs[0] == "_fleet":
+				needed = []string{"manage_fleet", "manage"}
+			case segs[0] == "_rollup":
+				needed = []string{"manage_rollup", "manage"}
+				if isReadMethod {
+					needed = append(needed, "monitor_rollup")
+				}
+			case segs[0] == "_autoscaling":
+				needed = []string{"manage_autoscaling", "manage"}
+			case segs[0] == "_enrich":
+				needed = []string{"manage_enrich", "manage"}
+			case segs[0] == "_transform":
+				needed = []string{"manage_transform", "manage"}
+				if isReadMethod {
+					needed = append(needed, "monitor_transform")
+				}
+			case segs[0] == "_snapshot":
+				needed = []string{"manage", "manage_snapshot"}
+			case segs[0] == "_license", segs[0] == "_ssl":
+				needed = []string{"manage", "manage_security"}
+			default:
+				needed = []string{"manage"}
+			}
+			if isReadMethod && !isFleetSecrets && segs[0] != "_connector" && segs[0] != "_application" && segs[0] != "_query_rules" {
 				needed = append(needed, "monitor")
 			}
 			for _, rm := range roleMaps {
@@ -2856,9 +3029,19 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
-		case "_search", "_msearch", "_count", "_validate", "_field_caps", "_mget", "_mtermvectors",
-			"_sql", "_query", "_eql", "_async_search", "_knn_search", "_pit", "_search_shards",
-			"_rank_eval", "_render_search_template", "_termvectors", "_analyze":
+		case "_search", "_msearch", "_count", "_mget", "_mtermvectors",
+			"_sql", "_query", "_eql", "_async_search", "_knn_search", "_pit",
+			"_rank_eval", "_termvectors":
+			neededRead := []string{"read"}
+			for _, rm := range roleMaps {
+				if roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, neededRead) {
+					s.mu.RUnlock()
+					return true
+				}
+			}
+			return denyRBAC()
+
+		case "_field_caps", "_validate", "_search_shards", "_render_search_template", "_analyze":
 			neededRead := []string{"read", "view_index_metadata"}
 			for _, rm := range roleMaps {
 				if roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, neededRead) {
@@ -2926,11 +3109,26 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		return true
 	}
 	rawTarget := segs[0]
-	isReadOp := isReadMethod ||
-		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_field_caps" || segs[1] == "_mget" || segs[1] == "_explain" || segs[1] == "_knn_search" || segs[1] == "_validate" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_search_shards"))
-	needed := []string{"write", "index", "create_index", "delete", "delete_index", "manage"}
-	if isReadOp {
-		needed = []string{"read", "view_index_metadata"}
+	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias")))) ||
+		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze"))
+	isDocReadOp := isReadMethod ||
+		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit"))
+	var needed []string
+	switch {
+	case isMetadataReadOp:
+		needed = []string{"read", "view_index_metadata", "manage"}
+	case isDocReadOp:
+		needed = []string{"read"}
+	case r.Method == http.MethodDelete && len(segs) == 1:
+		needed = []string{"delete_index", "manage"}
+	case r.Method == http.MethodPut && len(segs) == 1:
+		needed = []string{"create_index", "manage"}
+	case r.Method == http.MethodDelete && len(segs) >= 2 && (segs[1] == "_doc" || segs[1] == "_create"):
+		needed = []string{"delete", "write", "manage"}
+	case len(segs) >= 2 && segs[1] == "_delete_by_query":
+		needed = []string{"delete", "write", "manage"}
+	default:
+		needed = []string{"write", "index", "create_doc", "manage"}
 	}
 
 	resolvedTargets := resolveRBACTargetsLockedR67(s.indices, s.aliases, rawTarget)
@@ -2971,7 +3169,7 @@ func (s *Server) resolveFLSRulesByTargetLockedR68(roleMaps []map[string]any, tar
 		var mergedExcepts []string
 		foundRule := false
 		for _, rm := range roleMaps {
-			entries, ok := roleIndexEntriesMatchingTargetLockedR67(rm, tgt, s.aliases, []string{"read", "view_index_metadata"})
+			entries, ok := roleIndexEntriesMatchingTargetLockedR67(rm, tgt, s.aliases, []string{"read"})
 			if !ok {
 				continue
 			}
@@ -3135,7 +3333,7 @@ func (s *Server) checkItemRBACR68(r *http.Request, indexName string, neededPrivs
 	if isSuper {
 		return true
 	}
-	if len(roleMaps) == 0 && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && len(p.roles) > 0 {
+	if len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && len(p.roles) > 0 {
 		return true
 	}
 	if len(roleMaps) == 0 {
@@ -3377,6 +3575,15 @@ func redactAggsTreeWithFLSRulesR68(aggsMap map[string]any, targets []string, rul
 	if len(aggsMap) == 0 || len(rulesByIdx) == 0 {
 		return
 	}
+	var fallbackRule flsRuleR68
+	hasFallbackRule := false
+	for _, t := range targets {
+		if r, ok := rulesByIdx[t]; ok {
+			fallbackRule = r
+			hasFallbackRule = true
+			break
+		}
+	}
 	for _, val := range aggsMap {
 		node, ok := val.(map[string]any)
 		if !ok || node == nil {
@@ -3384,6 +3591,26 @@ func redactAggsTreeWithFLSRulesR68(aggsMap map[string]any, targets []string, rul
 		}
 		if _, hasHits := node["hits"]; hasHits {
 			redactHitsEnvelopeWithFLSRulesR68(node, targets, rulesByIdx, nil)
+		}
+		if hasFallbackRule {
+			switch topSlice := node["top"].(type) {
+			case []any:
+				for _, item := range topSlice {
+					if tm, okM := item.(map[string]any); okM && tm != nil {
+						if metricsMap, okMet := tm["metrics"].(map[string]any); okMet {
+							tm["metrics"] = filterMapByFLSR67(metricsMap, "", fallbackRule.grants, fallbackRule.excepts)
+						}
+					}
+				}
+			case []map[string]any:
+				for _, tm := range topSlice {
+					if tm != nil {
+						if metricsMap, okMet := tm["metrics"].(map[string]any); okMet {
+							tm["metrics"] = filterMapByFLSR67(metricsMap, "", fallbackRule.grants, fallbackRule.excepts)
+						}
+					}
+				}
+			}
 		}
 		switch buckets := node["buckets"].(type) {
 		case []map[string]any:
@@ -3451,9 +3678,10 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 	}
 	for _, tgt := range targets {
 		hasUnrestricted := false
+		hadDLSQuery := false
 		var dlsClauses []esast.Query
 		for _, rm := range roleMaps {
-			entries, ok := roleIndexEntriesMatchingTargetLockedR67(rm, tgt, s.aliases, []string{"read", "view_index_metadata"})
+			entries, ok := roleIndexEntriesMatchingTargetLockedR67(rm, tgt, s.aliases, []string{"read"})
 			if !ok {
 				continue
 			}
@@ -3463,21 +3691,44 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 					hasUnrestricted = true
 					break
 				}
-				qb, err := json.Marshal(rawQ)
-				if err != nil {
-					continue
+				hadDLSQuery = true
+				var qb []byte
+				if qStr, okStr := rawQ.(string); okStr {
+					trimmed := strings.TrimSpace(qStr)
+					if trimmed == "" || trimmed == "null" {
+						dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
+						continue
+					}
+					qb = []byte(trimmed)
+				} else {
+					var mErr error
+					qb, mErr = json.Marshal(rawQ)
+					if mErr != nil || len(bytes.TrimSpace(qb)) == 0 {
+						dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
+						continue
+					}
 				}
 				var parsedQ esast.Query
-				if err := json.Unmarshal(qb, &parsedQ); err == nil {
-					dlsClauses = append(dlsClauses, parsedQ)
+				if uErr := json.Unmarshal(qb, &parsedQ); uErr != nil {
+					dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
+					continue
 				}
+				// Guard against empty object "{}" or unrecognized query shapes unmarshaling to zero Query{}.
+				if checkBytes, mErr := json.Marshal(parsedQ); mErr != nil || string(bytes.TrimSpace(checkBytes)) == "{}" {
+					dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
+					continue
+				}
+				dlsClauses = append(dlsClauses, parsedQ)
 			}
 			if hasUnrestricted {
 				break
 			}
 		}
-		if hasUnrestricted || len(dlsClauses) == 0 {
+		if hasUnrestricted || (!hadDLSQuery && len(dlsClauses) == 0) {
 			continue
+		}
+		if len(dlsClauses) == 0 {
+			dlsClauses = []esast.Query{{MatchNone: map[string]any{}}}
 		}
 		var dlsQuery esast.Query
 		if len(dlsClauses) == 1 {
@@ -3511,11 +3762,33 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 	return aliasFilters
 }
 
-func fieldAllowedByFLSRulesR67(fieldPath string, grants, excepts []string) bool {
+func isExceptedByFLSRulesR69(fieldPath string, excepts []string) bool {
+	if len(excepts) == 0 || fieldPath == "" {
+		return false
+	}
 	for _, pat := range excepts {
 		if matchWildcardPattern(pat, fieldPath) {
-			return false
+			return true
 		}
+		// Check ancestor prefixes (e.g. except: ["user"] blocks "user.ssn" and "user.a.b").
+		cur := fieldPath
+		for {
+			dot := strings.LastIndexByte(cur, '.')
+			if dot <= 0 {
+				break
+			}
+			cur = cur[:dot]
+			if matchWildcardPattern(pat, cur) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func fieldAllowedByFLSRulesR67(fieldPath string, grants, excepts []string) bool {
+	if isExceptedByFLSRulesR69(fieldPath, excepts) {
+		return false
 	}
 	if grants != nil {
 		for _, pat := range grants {
@@ -3528,6 +3801,62 @@ func fieldAllowedByFLSRulesR67(fieldPath string, grants, excepts []string) bool 
 	return true
 }
 
+func filterValueByFLSR69(v any, full string, grants, excepts []string) (any, bool) {
+	if isExceptedByFLSRulesR69(full, excepts) {
+		return nil, false
+	}
+	allowedHere := fieldAllowedByFLSRulesR67(full, grants, excepts)
+	switch tv := v.(type) {
+	case map[string]any:
+		filteredSub := filterMapByFLSR67(tv, full, grants, excepts)
+		if !allowedHere {
+			if len(filteredSub) == 0 {
+				return nil, false
+			}
+			return filteredSub, true
+		}
+		return filteredSub, true
+	case []any:
+		outArr := make([]any, 0, len(tv))
+		for _, elem := range tv {
+			switch em := elem.(type) {
+			case map[string]any:
+				if filteredElem := filterMapByFLSR67(em, full, grants, excepts); len(filteredElem) > 0 || allowedHere {
+					outArr = append(outArr, filteredElem)
+				}
+			case []any:
+				if filteredSub, keep := filterValueByFLSR69(em, full, grants, excepts); keep {
+					outArr = append(outArr, filteredSub)
+				}
+			default:
+				if allowedHere {
+					outArr = append(outArr, elem)
+				}
+			}
+		}
+		if !allowedHere && len(outArr) == 0 {
+			return nil, false
+		}
+		return outArr, true
+	case []map[string]any:
+		outArr := make([]any, 0, len(tv))
+		for _, elem := range tv {
+			if filteredElem := filterMapByFLSR67(elem, full, grants, excepts); len(filteredElem) > 0 || allowedHere {
+				outArr = append(outArr, filteredElem)
+			}
+		}
+		if !allowedHere && len(outArr) == 0 {
+			return nil, false
+		}
+		return outArr, true
+	default:
+		if !allowedHere {
+			return nil, false
+		}
+		return v, true
+	}
+}
+
 func filterMapByFLSR67(m map[string]any, prefix string, grants, excepts []string) map[string]any {
 	if len(m) == 0 {
 		return m
@@ -3538,25 +3867,284 @@ func filterMapByFLSR67(m map[string]any, prefix string, grants, excepts []string
 		if prefix != "" {
 			full = prefix + "." + k
 		}
-		if !fieldAllowedByFLSRulesR67(full, grants, excepts) {
-			// Check if any sub-path could be explicitly granted inside nested object when except doesn't match parent.
-			if subMap, okSub := v.(map[string]any); okSub {
-				if filteredSub := filterMapByFLSR67(subMap, full, grants, excepts); len(filteredSub) > 0 {
-					out[k] = filteredSub
-				}
-			}
-			continue
+		if filteredVal, keep := filterValueByFLSR69(v, full, grants, excepts); keep {
+			out[k] = filteredVal
 		}
-		if subMap, okSub := v.(map[string]any); okSub {
-			out[k] = filterMapByFLSR67(subMap, full, grants, excepts)
-			continue
-		}
-		out[k] = v
 	}
 	return out
 }
 
+type httpRequestCtxKeyR69 struct{}
+
+func withHTTPRequestCtxR69(ctx context.Context, r *http.Request) context.Context {
+	if ctx == nil || r == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, httpRequestCtxKeyR69{}, r)
+}
+
+func httpRequestFromContextR69(ctx context.Context) *http.Request {
+	if ctx == nil {
+		return nil
+	}
+	r, _ := ctx.Value(httpRequestCtxKeyR69{}).(*http.Request)
+	return r
+}
+
+func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
+	var fields []string
+	add := func(f string) {
+		if f != "" {
+			fields = append(fields, f)
+		}
+	}
+	if spec.Terms != nil {
+		add(spec.Terms.Field)
+	}
+	if spec.CountedTerms != nil {
+		add(spec.CountedTerms.Field)
+	}
+	if spec.MultiTerms != nil {
+		for _, mt := range spec.MultiTerms.Terms {
+			add(mt.Field)
+		}
+	}
+	if spec.RareTerms != nil {
+		add(spec.RareTerms.Field)
+	}
+	if spec.SignificantTerms != nil {
+		add(spec.SignificantTerms.Field)
+	}
+	if spec.SignificantText != nil {
+		add(spec.SignificantText.Field)
+	}
+	if spec.DateHistogram != nil {
+		add(spec.DateHistogram.Field)
+	}
+	if spec.AutoDateHistogram != nil {
+		add(spec.AutoDateHistogram.Field)
+	}
+	if spec.VariableWidthHistogram != nil {
+		add(spec.VariableWidthHistogram.Field)
+	}
+	if spec.Histogram != nil {
+		add(spec.Histogram.Field)
+	}
+	if spec.Range != nil {
+		add(spec.Range.Field)
+	}
+	if spec.DateRange != nil {
+		add(spec.DateRange.Field)
+	}
+	if spec.IPRange != nil {
+		add(spec.IPRange.Field)
+	}
+	if spec.Composite != nil {
+		for _, srcMap := range spec.Composite.Sources {
+			for _, subSpec := range srcMap {
+				fields = append(fields, aggSpecReferencedFieldsR69(subSpec)...)
+			}
+		}
+	}
+	if spec.Missing != nil {
+		add(spec.Missing.Field)
+	}
+	if spec.Cardinality != nil {
+		add(spec.Cardinality.Field)
+	}
+	if spec.ValueCount != nil {
+		add(spec.ValueCount.Field)
+	}
+	if spec.Avg != nil {
+		add(spec.Avg.Field)
+	}
+	if spec.WeightedAvg != nil {
+		add(spec.WeightedAvg.Value.Field)
+		add(spec.WeightedAvg.Weight.Field)
+	}
+	if spec.Sum != nil {
+		add(spec.Sum.Field)
+	}
+	if spec.Min != nil {
+		add(spec.Min.Field)
+	}
+	if spec.Max != nil {
+		add(spec.Max.Field)
+	}
+	if spec.MedianAbsoluteDeviation != nil {
+		add(spec.MedianAbsoluteDeviation.Field)
+	}
+	if spec.Stats != nil {
+		add(spec.Stats.Field)
+	}
+	if spec.ExtendedStats != nil {
+		add(spec.ExtendedStats.Field)
+	}
+	if spec.MatrixStats != nil {
+		for _, mf := range spec.MatrixStats.Fields {
+			add(mf)
+		}
+	}
+	if spec.TTest != nil {
+		add(spec.TTest.A.Field)
+		add(spec.TTest.B.Field)
+	}
+	if spec.StringStats != nil {
+		add(spec.StringStats.Field)
+	}
+	if spec.Boxplot != nil {
+		add(spec.Boxplot.Field)
+	}
+	if spec.Percentiles != nil {
+		add(spec.Percentiles.Field)
+	}
+	if spec.PercentileRanks != nil {
+		add(spec.PercentileRanks.Field)
+	}
+	if spec.TopMetrics != nil {
+		for _, mv := range spec.TopMetrics.Metrics {
+			add(mv.Field)
+		}
+	}
+	if spec.Rate != nil {
+		add(spec.Rate.Field)
+	}
+	if spec.GeoBounds != nil {
+		add(spec.GeoBounds.Field)
+	}
+	if spec.GeoCentroid != nil {
+		add(spec.GeoCentroid.Field)
+	}
+	if spec.CartesianBounds != nil {
+		add(spec.CartesianBounds.Field)
+	}
+	if spec.CartesianCentroid != nil {
+		add(spec.CartesianCentroid.Field)
+	}
+	if spec.GeoDistance != nil {
+		add(spec.GeoDistance.Field)
+	}
+	if spec.GeohashGrid != nil {
+		add(spec.GeohashGrid.Field)
+	}
+	if spec.GeotileGrid != nil {
+		add(spec.GeotileGrid.Field)
+	}
+	return fields
+}
+
+func aggFieldDeniedByFLSRulesR69(field string, targets []string, rulesByIdx map[string]flsRuleR68) bool {
+	if field == "" || strings.HasPrefix(field, "_") || len(rulesByIdx) == 0 {
+		return false
+	}
+	for _, t := range targets {
+		if rule, ok := rulesByIdx[t]; ok {
+			if !fieldOrBaseAllowedByFLSR68(field, rule.grants, rule.excepts) {
+				return true
+			}
+		}
+	}
+	for _, rule := range rulesByIdx {
+		if !fieldOrBaseAllowedByFLSR68(field, rule.grants, rule.excepts) {
+			return true
+		}
+	}
+	return false
+}
+
+func zeroOutFLSDeniedAggNodeR69(node map[string]any) {
+	if node == nil {
+		return
+	}
+	if _, has := node["buckets"]; has {
+		switch node["buckets"].(type) {
+		case map[string]any:
+			node["buckets"] = map[string]any{}
+		default:
+			node["buckets"] = []any{}
+		}
+		if _, hasOther := node["sum_other_doc_count"]; hasOther {
+			node["sum_other_doc_count"] = 0
+		}
+		if _, hasUpper := node["doc_count_error_upper_bound"]; hasUpper {
+			node["doc_count_error_upper_bound"] = 0
+		}
+	}
+	for _, mk := range []string{"value", "min", "max", "avg", "sum"} {
+		if _, has := node[mk]; has {
+			node[mk] = nil
+		}
+	}
+	if _, has := node["count"]; has {
+		node["count"] = 0
+	}
+	if _, has := node["values"]; has {
+		node["values"] = map[string]any{}
+	}
+	if _, has := node["top"]; has {
+		node["top"] = []any{}
+	}
+	if _, has := node["results"]; has {
+		node["results"] = []any{}
+	}
+	delete(node, "value_as_string")
+	delete(node, "min_as_string")
+	delete(node, "max_as_string")
+	delete(node, "avg_as_string")
+	delete(node, "sum_as_string")
+	delete(node, "bounds")
+	delete(node, "location")
+}
+
+func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.AggSpec, targets []string, rulesByIdx map[string]flsRuleR68) {
+	if len(aggsOut) == 0 || len(aggSpecs) == 0 || len(rulesByIdx) == 0 {
+		return
+	}
+	for name, spec := range aggSpecs {
+		node, ok := aggsOut[name].(map[string]any)
+		if !ok || node == nil {
+			continue
+		}
+		denied := false
+		for _, f := range aggSpecReferencedFieldsR69(spec) {
+			if aggFieldDeniedByFLSRulesR69(f, targets, rulesByIdx) {
+				denied = true
+				break
+			}
+		}
+		if denied {
+			zeroOutFLSDeniedAggNodeR69(node)
+			continue
+		}
+		if len(spec.Aggregations) > 0 {
+			switch buckets := node["buckets"].(type) {
+			case []map[string]any:
+				for _, b := range buckets {
+					redactAggsWithSpecsR69(b, spec.Aggregations, targets, rulesByIdx)
+				}
+			case []any:
+				for _, item := range buckets {
+					if b, okB := item.(map[string]any); okB {
+						redactAggsWithSpecsR69(b, spec.Aggregations, targets, rulesByIdx)
+					}
+				}
+			case map[string]any:
+				for _, item := range buckets {
+					if b, okB := item.(map[string]any); okB {
+						redactAggsWithSpecsR69(b, spec.Aggregations, targets, rulesByIdx)
+					}
+				}
+			}
+			redactAggsWithSpecsR69(node, spec.Aggregations, targets, rulesByIdx)
+		}
+	}
+}
+
 func (s *Server) applyDynamicFLSOnResponseWithSortR68(r *http.Request, targets []string, resp map[string]any, sortFields []string) {
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(r, targets, resp, sortFields, nil)
+}
+
+func (s *Server) applyDynamicFLSOnResponseWithSortAndAggsR69(r *http.Request, targets []string, resp map[string]any, sortFields []string, aggSpecs map[string]esast.AggSpec) {
 	p := securityPrincipalFromRequestR67(r)
 	if s == nil || p == nil || p.isStaticAdmin || resp == nil {
 		return
@@ -3579,6 +4167,9 @@ func (s *Server) applyDynamicFLSOnResponseWithSortR68(r *http.Request, targets [
 	redactHitsEnvelopeWithFLSRulesR68(resp, targets, rulesByIdx, sortFields)
 	if aggsOut, okAgg := resp["aggregations"].(map[string]any); okAgg {
 		redactAggsTreeWithFLSRulesR68(aggsOut, targets, rulesByIdx)
+		if len(aggSpecs) > 0 {
+			redactAggsWithSpecsR69(aggsOut, aggSpecs, targets, rulesByIdx)
+		}
 	}
 }
 
@@ -4351,6 +4942,7 @@ func (s *Server) handleIngestPipeline(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.pipelines[id] = body
+		evictFIFOEntriesLockedR67(s.pipelines, maxAdminStoreEntriesR67)
 		s.mu.Unlock()
 		s.resetIngestPipelineStatsRound61(id, body)
 		s.persistIngestPipeline(r.Context(), id, body)
@@ -14906,6 +15498,13 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 			srcTargets = []string{s.resolveIndexName(srcPattern)}
 		}
 	}
+	var okAuthSrc bool
+	srcTargets, okAuthSrc = s.filterAuthorizedTargetsForRequestR68(w, r, srcPattern, srcTargets, []string{"read"})
+	if !okAuthSrc {
+		return
+	}
+	aliasFilters = s.applyDynamicDLSFiltersR67(r, srcTargets, aliasFilters)
+	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
 	s.emitSystemIndexTasksWarningIfNeededRound61(w, r, srcTargets)
 	for _, srcIdx := range srcTargets {
 		if s.isIndexClosed(srcIdx) {
@@ -14980,6 +15579,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", writeErr.Error())
 			return
 		}
+		if !s.checkItemRBACR68(r, destIndex, []string{"write", "index", "create_index", "manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", destIndex))
+			return
+		}
 		if s.isIndexClosed(destIndex) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", destIndex))
 			return
@@ -14998,6 +15602,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		destIndex = destRawTarget
+		if !s.checkItemRBACR68(r, destIndex, []string{"write", "index", "create_index", "manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", destIndex))
+			return
+		}
 		if st, et, er := s.checkDestAutoCreateIndexExactRound61(destIndex); st != 0 {
 			writeESError(w, st, et, er)
 			return
@@ -15091,7 +15700,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 	if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), srcTargets, body.Source.Query); err == nil {
 		body.Source.Query = rq
 	}
-	s.resolveTermsLookupsInQuery(r.Context(), body.Source.Query)
+	s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Source.Query)
 	var effSort esast.SortSlice
 	if len(body.Source.Sort) > 0 {
 		effSort = append(effSort, body.Source.Sort...)
@@ -15349,6 +15958,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 				docDestIdx := destIndex
 				docDestAliasFilter := destAliasFilter
 				docSource := h.Source
+				docSource = s.applyFLSToRawDocBytesR68(r, effSrcIdx, docSource)
 				docSrcVer := h.Version
 				docRouting := s.getDocRouting(effSrcIdx, h.ID)
 				switch {
@@ -15401,6 +16011,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", rErr.Error())
 							return
 						}
+						if !s.checkItemRBACR68(r, resolvedIdx, []string{"write", "index", "create_index", "manage"}) {
+							writeESError(w, http.StatusForbidden, "security_exception",
+								fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", resolvedIdx))
+							return
+						}
 						docDestRawIdx = sIdx
 						docDestIdx = resolvedIdx
 						docDestAliasFilter = resolvedFilter
@@ -15443,6 +16058,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 					resolvedIdx, resolvedFilter, rErr := s.resolveWriteIndexWithFilter(nextDestIdx)
 					if rErr != nil {
 						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", rErr.Error())
+						return
+					}
+					if !s.checkItemRBACR68(r, resolvedIdx, []string{"write", "index", "create_index", "manage"}) {
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", resolvedIdx))
 						return
 					}
 					docDestRawIdx = nextDestIdx
@@ -16746,6 +17366,23 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 // handleReadyz implements `GET /readyz` backend readiness probe with short-TTL caching.
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	status, payload := s.readyzCache.check(r.Context(), s)
+	if s.hasAuthConfiguredR68() {
+		authenticated := securityPrincipalFromRequestR67(r) != nil
+		if !authenticated && r != nil && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+			s.authMu.RLock()
+			basicUser := s.basicAuthUser
+			basicPass := s.basicAuthPass
+			apiKey := s.apiKey
+			s.authMu.RUnlock()
+			if p, ok, _, _ := s.resolveDynamicPrincipalUnlockedR68(r, basicUser, basicPass, apiKey); ok && p != nil {
+				authenticated = true
+			}
+		}
+		if !authenticated {
+			writeJSON(w, status, map[string]any{"status": payload["status"]})
+			return
+		}
+	}
 	writeJSON(w, status, payload)
 }
 
@@ -17221,6 +17858,16 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.checkItemRBACR68(r, indexName, []string{"read"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/explain] is unauthorized for index [%s]", indexName))
+		return
+	}
+	dlsFilters := s.applyDynamicDLSFiltersR67(r, []string{indexName}, map[string]*esast.Query{indexName: aliasFilter})
+	if len(dlsFilters) > 0 {
+		aliasFilter = dlsFilters[indexName]
+	}
+
 	idxSchema := s.getOrCompileReadOnlySchema(r.Context(), indexName)
 	reqRouting := strings.TrimSpace(r.URL.Query().Get("routing"))
 	effRouting := s.resolveEffectiveReadRouting(r.PathValue("index"), indexName, reqRouting)
@@ -17230,8 +17877,9 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resolveStoredScriptsInSearchRequest(&req)
 	_ = s.preResolveSpecialQueriesInSearchRequest(r.Context(), []string{indexName}, &req)
-	s.resolveTermsLookupsInQuery(r.Context(), aliasFilter)
-	resolvedReq := s.resolveTermsLookupsInSearchRequest(r.Context(), &req)
+	reqCtx := withHTTPRequestCtxR69(r.Context(), r)
+	s.resolveTermsLookupsInQuery(reqCtx, aliasFilter)
+	resolvedReq := s.resolveTermsLookupsInSearchRequest(reqCtx, &req)
 	idxSchema = s.augmentSchemaWithRuntimeMappings(idxSchema, resolvedReq.RuntimeMappings)
 	effQuery := combineQueryWithAliasFilter(resolvedReq.Query, aliasFilter)
 	trOpts := s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, resolvedReq.RuntimeMappings)
@@ -17276,7 +17924,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	effSrc := hit.EffectiveSource()
+	effSrc := s.applyFLSToRawDocBytesR68(r, indexName, hit.EffectiveSource())
 	var customExplainNode map[string]any
 	matched := s.docMatchesAliasFilterWithSchema(r.Context(), indexName, idxSchema, docID, effSrc, effQuery)
 	cq := tr.CompileQuery(effQuery, true, nil)
@@ -17462,7 +18110,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 			"_version":      hit.Version,
 		}
 		if resolvedReq.Source == nil || !resolvedReq.Source.Disabled {
-			filtered := filterSourceJSON(hit.Source, resolvedReq.Source)
+			filtered := filterSourceJSON(effSrc, resolvedReq.Source)
 			var srcVal any
 			if len(filtered) > 0 {
 				dec := json.NewDecoder(bytes.NewReader(filtered))
@@ -17478,7 +18126,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		omitAllStored := resolvedReq.HasStoredFieldsNone()
 		if !omitAllStored && len(storedFieldsList) > 0 {
 			var docMap map[string]any
-			dec := json.NewDecoder(bytes.NewReader(hit.Source))
+			dec := json.NewDecoder(bytes.NewReader(effSrc))
 			dec.UseNumber()
 			_ = dec.Decode(&docMap)
 			fieldsMap := make(map[string]any)

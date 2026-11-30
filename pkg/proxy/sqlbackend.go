@@ -365,11 +365,87 @@ func NormalizeDorisSQL(q string) string {
 
 func normalizeDorisSQL(q string) string {
 	if strings.Contains(q, "__DORIS_DELETE_SIGN__") {
-		q = strings.ReplaceAll(q, "`__DORIS_DELETE_SIGN__` = 0 AND ", "")
-		q = strings.ReplaceAll(q, "`__DORIS_DELETE_SIGN__` = 0", "1=1")
+		q = stripDorisDeleteSignOutsideLiteralsR69(q)
 	}
 	q = rewriteDorisUnitSepLiterals(q)
 	return rewriteDorisArrayExists(q)
+}
+
+func stripDorisDeleteSignOutsideLiteralsR69(q string) string {
+	var out strings.Builder
+	out.Grow(len(q))
+	inSingle := false
+	inDouble := false
+	inBacktick := false
+	const targetAnd = "`__DORIS_DELETE_SIGN__` = 0 AND "
+	const targetEq = "`__DORIS_DELETE_SIGN__` = 0"
+	for i := 0; i < len(q); {
+		ch := q[i]
+		if inSingle {
+			out.WriteByte(ch)
+			if ch == '\\' && i+1 < len(q) {
+				out.WriteByte(q[i+1])
+				i += 2
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(q) && q[i+1] == '\'' {
+					out.WriteByte(q[i+1])
+					i += 2
+					continue
+				}
+				inSingle = false
+			}
+			i++
+			continue
+		}
+		if inDouble {
+			out.WriteByte(ch)
+			if ch == '\\' && i+1 < len(q) {
+				out.WriteByte(q[i+1])
+				i += 2
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			i++
+			continue
+		}
+		if inBacktick {
+			out.WriteByte(ch)
+			if ch == '`' {
+				if i+1 < len(q) && q[i+1] == '`' {
+					out.WriteByte(q[i+1])
+					i += 2
+					continue
+				}
+				inBacktick = false
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(q[i:], targetAnd) {
+			i += len(targetAnd)
+			continue
+		}
+		if strings.HasPrefix(q[i:], targetEq) {
+			out.WriteString("1=1")
+			i += len(targetEq)
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		}
+		out.WriteByte(ch)
+		i++
+	}
+	return out.String()
 }
 
 func rewriteDorisUnitSepLiterals(q string) string {
