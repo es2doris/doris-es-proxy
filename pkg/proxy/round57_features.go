@@ -6731,7 +6731,7 @@ func (s *Server) resolveTextEmbeddingFromEndpointLocked(modelID, modelText strin
 			return nil, http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("Inference endpoint [%s] is for task [%s], expected [text_embedding]", modelID, epTask)
 		}
-		return computeDeterministicEmbedding(modelText), 0, "", ""
+		return computeEndpointTextEmbeddingR69(ep, modelText), 0, "", ""
 	}
 	if realModelID, okAlias := s.mlModelAliases[modelID]; okAlias && s.mlTrainedModels[realModelID] != nil {
 		return computeDeterministicEmbedding(modelText), 0, "", ""
@@ -6754,7 +6754,7 @@ func (s *Server) resolveSparseEmbeddingFromEndpointLocked(infID, queryText strin
 			return nil, http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("Inference endpoint [%s] is for task [%s], expected [sparse_embedding]", infID, epTask)
 		}
-		return computeDeterministicSparseEmbedding(queryText), 0, "", ""
+		return computeEndpointSparseEmbeddingR69(ep, queryText, true), 0, "", ""
 	}
 	if realModelID, okAlias := s.mlModelAliases[infID]; okAlias && s.mlTrainedModels[realModelID] != nil {
 		return computeDeterministicSparseEmbedding(queryText), 0, "", ""

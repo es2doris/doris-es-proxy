@@ -98,6 +98,9 @@ var defaultSupportedClusterFeatures = map[string]bool{
 	"stats.include_disk_thresholds":                            true,
 	"mapper.range.null_values_off_by_one_fix":                  true,
 	"esql.mv_ordering_sorted_ascending":                        true,
+	"semantic_text.in_object_field_fix":                        true,
+	"semantic_text.delete_fix":                                 true,
+	"semantic_text.zero_size_fix":                              true,
 	"_internal.get_desired_balance":                            true,
 	"_internal.delete_desired_balance":                         true,
 	"_internal.update_desired_nodes":                           true,
@@ -124,6 +127,9 @@ var es8OnlyClusterFeatures = map[string]bool{
 	"stats.include_disk_thresholds":                            true,
 	"mapper.range.null_values_off_by_one_fix":                  true,
 	"esql.mv_ordering_sorted_ascending":                        true,
+	"semantic_text.in_object_field_fix":                        true,
+	"semantic_text.delete_fix":                                 true,
+	"semantic_text.zero_size_fix":                              true,
 	"_internal.get_desired_balance":                            true,
 	"_internal.delete_desired_balance":                         true,
 	"_internal.update_desired_nodes":                           true,
@@ -6570,6 +6576,14 @@ func serializeNDJSON(rawBody any) ([]byte, error) {
 		for _, item := range b {
 			switch elem := item.(type) {
 			case string:
+				if strings.ContainsAny(elem, "\r\n") {
+					var compacted bytes.Buffer
+					if json.Compact(&compacted, []byte(strings.TrimSpace(elem))) == nil {
+						buf.Write(compacted.Bytes())
+						buf.WriteByte('\n')
+						continue
+					}
+				}
 				line := strings.TrimRight(elem, "\r\n")
 				buf.WriteString(line)
 				buf.WriteByte('\n')

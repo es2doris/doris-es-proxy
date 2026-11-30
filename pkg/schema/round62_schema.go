@@ -566,6 +566,12 @@ func cloneFieldBindingValue(b FieldBinding) FieldBinding {
 	if len(b.AggregateMetrics) > 0 {
 		cp.AggregateMetrics = append([]string(nil), b.AggregateMetrics...)
 	}
+	if len(b.SemanticModelSettings) > 0 {
+		cp.SemanticModelSettings = deepCloneMapStringAny(b.SemanticModelSettings)
+	}
+	if len(b.SemanticChunkingSettings) > 0 {
+		cp.SemanticChunkingSettings = deepCloneMapStringAny(b.SemanticChunkingSettings)
+	}
 	if b.Coerce != nil {
 		v := *b.Coerce
 		cp.Coerce = &v
@@ -722,6 +728,12 @@ func deepCloneFieldProperty(fp esast.FieldProperty) esast.FieldProperty {
 	}
 	if fp.Metrics != nil {
 		cp.Metrics = append([]string(nil), fp.Metrics...)
+	}
+	if len(fp.ModelSettings) > 0 {
+		cp.ModelSettings = deepCloneMapStringAny(fp.ModelSettings)
+	}
+	if len(fp.ChunkingSettings) > 0 {
+		cp.ChunkingSettings = deepCloneMapStringAny(fp.ChunkingSettings)
 	}
 	if len(fp.Fields) > 0 {
 		cp.Fields = make(map[string]esast.FieldProperty, len(fp.Fields))

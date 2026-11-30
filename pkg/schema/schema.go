@@ -144,6 +144,9 @@ type FieldBinding struct {
 	FromRuntime              bool
 	AggregateMetrics         []string
 	DefaultMetric            string
+	InferenceID              string
+	SemanticModelSettings    map[string]any
+	SemanticChunkingSettings map[string]any
 	ES8Mode                  bool
 }
 
@@ -1220,6 +1223,7 @@ var knownESFieldTypes = map[string]bool{
 	"wildcard":                true,
 	"text":                    true,
 	"match_only_text":         true,
+	"semantic_text":           true,
 	"annotated-text":          true,
 	"annotated_text":          true,
 	"search_as_you_type":      true,
@@ -2539,6 +2543,20 @@ func ValidateMappingSpec(m *esast.MappingSpec) error {
 					return fmt.Errorf("mapper_parsing_exception: Field [%s] of type [%s] is not allowed inside [subobjects: false]", fullPath, fType)
 				}
 			}
+			if fType == "semantic_text" {
+				if inSubobjectsFalse {
+					return fmt.Errorf("illegal_argument_exception: semantic_text field [%s] cannot be in an object field with subobjects disabled", fullPath)
+				}
+				if inNested {
+					return fmt.Errorf("mapper_parsing_exception: semantic_text field [%s] cannot be nested", fullPath)
+				}
+				if len(prop.Fields) > 0 {
+					return fmt.Errorf("mapper_parsing_exception: semantic_text field [%s] does not support multi-fields", fullPath)
+				}
+				if prop.CopyTo != nil {
+					return fmt.Errorf("mapper_parsing_exception: semantic_text field [%s] does not support [copy_to]", fullPath)
+				}
+			}
 			allTypes[fullPath] = fType
 			if err := validateSingleFieldProperty(fullPath, fType, prop); err != nil {
 				return err
@@ -2564,6 +2582,9 @@ func ValidateMappingSpec(m *esast.MappingSpec) error {
 				for fk, fprop := range prop.Fields {
 					subFull := fullPath + "." + fk
 					sfType := strings.ToLower(strings.TrimSpace(fprop.Type))
+					if sfType == "semantic_text" {
+						return fmt.Errorf("mapper_parsing_exception: Field [%s] of type [semantic_text] can't be used in multifields", fk)
+					}
 					allTypes[subFull] = sfType
 					if err := validateSingleFieldProperty(subFull, sfType, fprop); err != nil {
 						return err
@@ -3197,6 +3218,15 @@ func deepMergeMappingPropertiesWithSubobjects(
 			if v.TimeZone != "" {
 				merged.TimeZone = v.TimeZone
 			}
+			if v.InferenceID != "" {
+				merged.InferenceID = v.InferenceID
+			}
+			if len(v.ModelSettings) > 0 {
+				merged.ModelSettings = deepCloneMapStringAny(v.ModelSettings)
+			}
+			if len(v.ChunkingSettings) > 0 {
+				merged.ChunkingSettings = deepCloneMapStringAny(v.ChunkingSettings)
+			}
 			if v.SplitQueriesOnWhitespace != nil {
 				merged.SplitQueriesOnWhitespace = v.SplitQueriesOnWhitespace
 			}
@@ -3356,6 +3386,10 @@ func (s *IndexSchema) compileProperties(
 
 		// If leaf type is declared, register the field binding
 		if prop.Type != "" && !strings.EqualFold(prop.Type, "object") {
+			if strings.EqualFold(strings.TrimSpace(prop.Type), "semantic_text") {
+				s.compileSemanticTextField(dotPath, currJSONPath, prop)
+				continue
+			}
 			if inPassthroughTSDim && !isPassthrough && prop.TimeSeriesDimension == nil && prop.TimeSeriesMetric == "" && IsValidTSDBDimensionFieldType(prop.Type) {
 				t := true
 				prop.TimeSeriesDimension = &t
@@ -3398,6 +3432,79 @@ func (s *IndexSchema) compileProperties(
 			}
 		}
 	}
+}
+
+func (s *IndexSchema) compileSemanticTextField(dotPath string, currJSONPath []string, prop esast.FieldProperty) {
+	var msCopy map[string]any
+	if len(prop.ModelSettings) > 0 {
+		msCopy = deepCloneMapStringAny(prop.ModelSettings)
+	}
+	var csCopy map[string]any
+	if len(prop.ChunkingSettings) > 0 {
+		csCopy = deepCloneMapStringAny(prop.ChunkingSettings)
+	}
+	s.Fields[dotPath] = FieldBinding{
+		ESFieldPath:              dotPath,
+		SourceJSONPath:           currJSONPath,
+		Kind:                     StorageDynamicVariant,
+		ColumnName:               "",
+		DorisType:                DorisVariant,
+		ESType:                   "semantic_text",
+		InferenceID:              prop.InferenceID,
+		SemanticModelSettings:    msCopy,
+		SemanticChunkingSettings: csCopy,
+	}
+	textPath := dotPath + ".text"
+	textJSONPath := append(append([]string(nil), currJSONPath...), "text")
+	s.registerLeafField(textPath, textJSONPath, "", 0, esast.FieldProperty{Type: "text"})
+
+	chunksPath := dotPath + ".inference.chunks"
+	chunksJSONPath := append(append([]string(nil), currJSONPath...), "inference", "chunks")
+	corrCol := "n__" + SanitizeDorisIdentifier(chunksPath)
+	s.NestedRoots[chunksPath] = corrCol
+	if s.nestedRootPaths == nil {
+		s.nestedRootPaths = make(map[string][]string)
+	}
+	s.nestedRootPaths[chunksPath] = chunksJSONPath
+	nestedDepth := len(chunksJSONPath)
+
+	s.registerLeafField(chunksPath+".text", append(append([]string(nil), chunksJSONPath...), "text"), chunksPath, nestedDepth, esast.FieldProperty{Type: "text"})
+
+	embProp := esast.FieldProperty{Type: "sparse_vector"}
+	if taskType, _ := prop.ModelSettings["task_type"].(string); strings.EqualFold(strings.TrimSpace(taskType), "text_embedding") {
+		dims := 0
+		if d, ok := prop.ModelSettings["dimensions"]; ok {
+			switch dv := d.(type) {
+			case int:
+				dims = dv
+			case int64:
+				dims = int(dv)
+			case float64:
+				dims = int(dv)
+			case json.Number:
+				if n, err := dv.Int64(); err == nil {
+					dims = int(n)
+				}
+			}
+		}
+		sim, _ := prop.ModelSettings["similarity"].(string)
+		sim = strings.ToLower(strings.TrimSpace(sim))
+		if sim == "" {
+			sim = "cosine"
+		}
+		elemType, _ := prop.ModelSettings["element_type"].(string)
+		elemType = strings.ToLower(strings.TrimSpace(elemType))
+		if elemType == "" {
+			elemType = "float"
+		}
+		embProp = esast.FieldProperty{
+			Type:        "dense_vector",
+			Dims:        dims,
+			Similarity:  sim,
+			ElementType: elemType,
+		}
+	}
+	s.registerLeafField(chunksPath+".embeddings", append(append([]string(nil), chunksJSONPath...), "embeddings"), chunksPath, nestedDepth, embProp)
 }
 
 func parseCopyToTargets(raw any) []string {
@@ -4482,6 +4589,9 @@ func inferObjectPropertiesWithOpts(obj map[string]any, dst map[string]esast.Fiel
 			fullPath = pathPrefix + "." + k
 		}
 		existing, exists := dst[k]
+		if exists && strings.EqualFold(strings.TrimSpace(existing.Type), "semantic_text") {
+			continue
+		}
 		if exists && (len(existing.Properties) > 0 || strings.EqualFold(existing.Type, "object") || strings.EqualFold(existing.Type, "nested") || strings.EqualFold(existing.Type, "passthrough")) {
 			if existing.Enabled != nil && !*existing.Enabled {
 				continue

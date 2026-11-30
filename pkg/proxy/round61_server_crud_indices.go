@@ -2066,6 +2066,11 @@ func (s *Server) handlePutMappingR61CRUD(w http.ResponseWriter, r *http.Request)
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 			return
 		}
+		if st, et, er := validateSemanticTextMappingSpecsR69(s, oldRaw, &spec); st != 0 {
+			s.mu.RUnlock()
+			writeESError(w, st, et, er)
+			return
+		}
 		if len(spec.Runtime) > 0 {
 			if err := ValidateRuntimeMappingsPainlessRound61(oldSchema, spec.Runtime); err != nil {
 				s.mu.RUnlock()

@@ -11612,10 +11612,11 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		switch epTaskType {
 		case "text_embedding":
+			epSnap := deepCloneDocMap(ep)
 			embeddings := make([]any, 0, len(inputs))
 			for _, inp := range inputs {
 				embeddings = append(embeddings, map[string]any{
-					"embedding": computeDeterministicEmbedding(inp),
+					"embedding": computeEndpointTextEmbeddingR69(epSnap, inp),
 				})
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -11624,11 +11625,12 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 				"text_embedding": embeddings,
 			})
 		case "sparse_embedding":
+			epSnap := deepCloneDocMap(ep)
 			embeddings := make([]any, 0, len(inputs))
 			for _, inp := range inputs {
 				embeddings = append(embeddings, map[string]any{
 					"is_truncated": false,
-					"embedding":    computeDeterministicSparseEmbedding(inp),
+					"embedding":    computeEndpointSparseEmbeddingR69(epSnap, inp, false),
 				})
 			}
 			writeJSON(w, http.StatusOK, map[string]any{

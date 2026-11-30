@@ -4914,6 +4914,10 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, et, normalizeUnsupportedParametersSpacingR63(er))
 		return
 	}
+	if st, et, er := validateSemanticTextMappingSpecsR69(s, nil, effectiveMappings); st != 0 {
+		writeESError(w, st, et, er)
+		return
+	}
 	emitCreateIndexWave3DeprecationWarningsR63(w, s, r, bodyBytes, effectiveMappings)
 	if err := validateMappedPropertyScriptsR62Search(effectiveMappings); err != nil {
 		et, er := splitSchemaErrorPrefixR61CRUD(err, "illegal_argument_exception")
@@ -5848,6 +5852,19 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		if updatedSc != nil {
 			roSchema = updatedSc
+		}
+	}
+	if indexHasSemanticTextFieldsR69(roSchema) {
+		var semSt int
+		var semET, semER string
+		var nextSemSc *schema.IndexSchema
+		docPayload, nextSemSc, semSt, semET, semER = s.processSemanticTextForDocR69(r.Context(), r, indexName, roSchema, docPayload)
+		if semSt != 0 {
+			writeESError(w, semSt, semET, semER)
+			return
+		}
+		if nextSemSc != nil {
+			roSchema = nextSemSc
 		}
 	}
 	var idxSchema *schema.IndexSchema
@@ -7254,6 +7271,11 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("update is not supported because the destination index [%s] is in time series mode", indexName))
 		return
 	}
+	if updReq.Script != nil && indexHasSemanticTextFieldsR69(roSchema) {
+		st, et, er := checkUpdateScriptRejectSemanticTextR69(roSchema, false)
+		writeESError(w, st, et, er)
+		return
+	}
 	initEffRouting := s.resolveEffectiveWriteRouting(rawReqIndex, indexName, reqRouting, "")
 	if s.isRoutingRequired(roSchema) && initEffRouting == "" && (updReq.Script == nil || !strings.Contains(updReq.Script.Source, "_routing")) {
 		writeESError(w, http.StatusBadRequest, "routing_missing_exception", fmt.Sprintf("routing is required for [%s]/[_doc]/[%s]", indexName, docID))
@@ -7326,6 +7348,11 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 		scCopy.Params = nextParams
 		updReq.Script = &scCopy
 	}
+	var rawSemUpdDocR69 map[string]any
+	if updReq.Doc != nil && indexHasSemanticTextFieldsR69(roSchema) {
+		rawSemUpdDocR69 = updReq.Doc
+		updReq.Doc = expandDottedKeysInMapR69(updReq.Doc)
+	}
 	mutatedSource, opResult, err := applyUpdateDocWithFieldsAPIR61CRUD(baseSource, &updReq, found, s.isRoutingRequired(roSchema), false, s.isES8Mode(r))
 	if err != nil {
 		if errors.Is(err, painless.ErrSelfReferencingIterable) {
@@ -7343,6 +7370,31 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	if found && opResult == "created" {
 		writeESError(w, http.StatusConflict, "version_conflict_engine_exception", fmt.Sprintf("[%s]: version conflict, document already exists", docID))
 		return
+	}
+	if opResult != "deleted" && len(mutatedSource) > 0 && indexHasSemanticTextFieldsR69(roSchema) {
+		updDocMap := rawSemUpdDocR69
+		if updDocMap == nil && !found && len(updReq.Upsert) > 0 {
+			updDocMap = updReq.Upsert
+		}
+		var nextSemSc *schema.IndexSchema
+		var semRecomp bool
+		var semSt int
+		var semET, semER string
+		mutatedSource, nextSemSc, semRecomp, semSt, semET, semER = s.processSemanticTextForUpdateR69(r.Context(), r, indexName, roSchema, updDocMap, mutatedSource)
+		if semSt != 0 {
+			writeESError(w, semSt, semET, semER)
+			return
+		}
+		if nextSemSc != nil {
+			roSchema = nextSemSc
+		}
+		if semRecomp && opResult == "noop" {
+			if found {
+				opResult = "updated"
+			} else {
+				opResult = "created"
+			}
+		}
 	}
 
 	var nextVersion int64
@@ -8154,6 +8206,37 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				isDel := opRes == "deleted"
+				if !isDel && len(mutated) > 0 && indexHasSemanticTextFieldsR69(idxSchema) {
+					var nextSemSc *schema.IndexSchema
+					var semSt int
+					var semET, semER string
+					var semMutated json.RawMessage
+					semMutated, nextSemSc, semSt, semET, semER = s.processSemanticTextForDocR69(r.Context(), r, indexName, idxSchema, mutated)
+					if semSt != 0 {
+						failItem := map[string]any{
+							"index":  indexName,
+							"id":     h.ID,
+							"status": semSt,
+							"cause": map[string]any{
+								"type":   semET,
+								"reason": semER,
+							},
+						}
+						bResp := buildUBQResp([]any{failItem})
+						finishSyncTask(bResp)
+						writeJSONWithRequest(w, r, semSt, bResp)
+						return
+					}
+					if nextSemSc != nil {
+						idxSchema = nextSemSc
+					}
+					if len(semMutated) > 0 {
+						if opRes == "noop" && !jsonStructurallyEqual(mutated, semMutated) {
+							opRes = "updated"
+						}
+						mutated = semMutated
+					}
+				}
 				if !isDel && len(mutated) > 0 {
 					if immErr := checkTSDBImmutabilityOnUBQR61CRUD(idxSchema, h.Source, mutated); immErr != nil {
 						failItem := map[string]any{
@@ -9515,6 +9598,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	for tIdx, bSamples := range batchSamplesByIdx {
 		if len(bSamples) > 1 && !batchDocTypeConflict[tIdx] {
+			if roSem := s.getOrCompileReadOnlySchema(r.Context(), tIdx); indexHasSemanticTextFieldsR69(roSem) {
+				continue
+			}
 			rBatch := r
 			if dt := batchDocTypeByIdx[tIdx]; dt != "" {
 				rBatch = withLegacyDocType(r, dt)
@@ -9980,6 +10066,16 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "document_source_missing_exception", fmt.Sprintf("_source is disabled for [%s]", targetIndex))
 				continue
 			}
+			if indexHasSemanticTextFieldsR69(roSchema) {
+				var rawUpdMap map[string]any
+				if json.Unmarshal(op.Source, &rawUpdMap) == nil && rawUpdMap != nil {
+					if _, hasScript := rawUpdMap["script"]; hasScript {
+						st, et, er := checkUpdateScriptRejectSemanticTextR69(roSchema, true)
+						appendBulkErrItem(targetIndex, op.ID, st, et, er)
+						continue
+					}
+				}
+			}
 			var upd painless.UpdateRequest
 			if err := json.Unmarshal(op.Source, &upd); err != nil {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "mapper_parsing_exception", err.Error())
@@ -10046,6 +10142,15 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			} else {
 				upd.MetaVersion = 1
 			}
+			var rawBulkSemUpdDocR69 map[string]any
+			if upd.Doc != nil && indexHasSemanticTextFieldsR69(roSchema) {
+				if ctSt, ctET, ctER := validateBulkUpdateCopyToCompletenessR69(roSchema, upd.Doc); ctSt != 0 {
+					appendBulkErrItem(targetIndex, op.ID, ctSt, ctET, ctER)
+					continue
+				}
+				rawBulkSemUpdDocR69 = upd.Doc
+				upd.Doc = expandDottedKeysInMapR69(upd.Doc)
+			}
 			merged, opRes, err := applyUpdateDocWithFieldsAPIR61CRUD(baseSrc, &upd, found, s.isRoutingRequired(roSchema), false, s.isES8Mode(r))
 			if err != nil {
 				errMsg := strings.TrimPrefix(strings.TrimPrefix(err.Error(), "illegal_argument_exception: "), "routing_missing_exception: ")
@@ -10064,6 +10169,31 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if found && opRes == "created" {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusConflict, "version_conflict_engine_exception", fmt.Sprintf("[%s]: version conflict, document already exists", op.ID))
 				continue
+			}
+			if opRes != "deleted" && len(merged) > 0 && indexHasSemanticTextFieldsR69(roSchema) {
+				updDocMap := rawBulkSemUpdDocR69
+				if updDocMap == nil && !found && len(upd.Upsert) > 0 {
+					updDocMap = upd.Upsert
+				}
+				var nextSemSc *schema.IndexSchema
+				var semRecomp bool
+				var semSt int
+				var semET, semER string
+				merged, nextSemSc, semRecomp, semSt, semET, semER = s.processSemanticTextForUpdateR69(r.Context(), r, targetIndex, roSchema, updDocMap, merged)
+				if semSt != 0 {
+					appendBulkErrItem(targetIndex, op.ID, semSt, semET, semER)
+					continue
+				}
+				if nextSemSc != nil {
+					roSchema = nextSemSc
+				}
+				if semRecomp && opRes == "noop" {
+					if found {
+						opRes = "updated"
+					} else {
+						opRes = "created"
+					}
+				}
 			}
 			var prePiped bool
 			var prePipedDoc json.RawMessage
@@ -10302,6 +10432,19 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			_, dtSt, dtET, dtER := s.applyBulkActionDynamicTemplatesR62Search(r.Context(), targetIndex, op.ID, baseSc, extBulkMetas[opIdx].dynamicTemplates, sourceToShred)
 			if dtSt != 0 {
 				appendBulkErrItem(targetIndex, op.ID, dtSt, dtET, dtER)
+				continue
+			}
+		}
+		if !deleted && len(sourceToShred) > 0 && op.Action != "update" && indexHasSemanticTextFieldsR69(roSchema) {
+			var semSt int
+			var semET, semER string
+			sourceToShred, _, semSt, semET, semER = s.processSemanticTextForDocR69(r.Context(), r, targetIndex, roSchema, sourceToShred)
+			if semSt != 0 {
+				var errID any = op.ID
+				if !hadExplicitID[opIdx] {
+					errID = nil
+				}
+				appendBulkErrItem(targetIndex, errID, semSt, semET, semER)
 				continue
 			}
 		}
@@ -10693,6 +10836,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		bodyBytes = s.rewriteSearchBodyQueryRules(bodyBytes)
+	}
+	if bytes.Contains(bodyBytes, []byte(`"semantic"`)) {
+		bodyBytes, ok = s.preprocessSemanticQueriesR69(w, r, r.PathValue("index"), bodyBytes)
+		if !ok {
+			return
+		}
 	}
 	if bytes.Contains(bodyBytes, []byte(`"aggs"`)) || bytes.Contains(bodyBytes, []byte(`"aggregations"`)) ||
 		bytes.Contains(bodyBytes, []byte("query_vector_builder")) || bytes.Contains(bodyBytes, []byte("sparse_vector")) {

@@ -16529,6 +16529,28 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 					docDestAliasFilter = resolvedFilter
 				}
 				docSource = pipedDoc
+				if destSc := s.ensureIndexSchema(r.Context(), docDestIdx); indexHasSemanticTextFieldsR69(destSc) {
+					var st int
+					var et, er string
+					docSource, _, st, et, er = s.processSemanticTextForDocR69(r.Context(), r, docDestIdx, destSc, docSource)
+					if st != 0 {
+						if proceedOnConflict {
+							failures = append(failures, map[string]any{
+								"index":  docDestIdx,
+								"type":   "_doc",
+								"id":     docID,
+								"status": st,
+								"cause": map[string]any{
+									"type":   et,
+									"reason": er,
+								},
+							})
+							continue
+						}
+						writeESError(w, st, et, er)
+						return
+					}
+				}
 				effRouting := s.resolveEffectiveWriteRouting(docDestRawIdx, docDestIdx, "", pipeRouting)
 				if docDestAliasFilter != nil && !s.docMatchesAliasFilter(r.Context(), docDestIdx, docID, docSource, docDestAliasFilter) {
 					if proceedOnConflict {
