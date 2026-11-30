@@ -3728,15 +3728,41 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if len(bytes.TrimSpace(bodyBytes)) == 0 {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: request body is missing;")
+			return
+		}
 		var body map[string]any
-		if len(bytes.TrimSpace(bodyBytes)) > 0 {
-			if err := json.Unmarshal(bodyBytes, &body); err != nil {
-				writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
-				return
-			}
+		if err := json.Unmarshal(bodyBytes, &body); err != nil {
+			writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
+			return
 		}
 		if body == nil || body["trigger"] == nil {
 			writeESError(w, http.StatusBadRequest, "parse_exception", "required field [trigger] is missing for watch ["+id+"]")
+			return
+		}
+		if errMsg, errType := validateWatcherPutBodyR69(body); errMsg != "" {
+			writeESError(w, http.StatusBadRequest, errType, errMsg)
+			return
+		}
+		if !s.validateWatcherScriptsAtPutR69(w, body) {
+			return
+		}
+		normalizeWatcherThrottlePeriodsR69(body)
+		hasRedacted := watchContainsRedactedSecretR69(body)
+		var ifSeqNo, ifPrimaryTerm int64
+		hasOCCParams := r.URL != nil && r.URL.Query().Has("if_seq_no") && r.URL.Query().Has("if_primary_term")
+		if hasOCCParams {
+			var errSeq, errTerm error
+			ifSeqNo, errSeq = strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("if_seq_no")), 10, 64)
+			ifPrimaryTerm, errTerm = strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("if_primary_term")), 10, 64)
+			if errSeq != nil || errTerm != nil {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "invalid if_seq_no or if_primary_term")
+				return
+			}
+		}
+		if hasRedacted && !hasOCCParams {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "watch contains redacted secrets without optimistic concurrency control (if_seq_no/if_primary_term)")
 			return
 		}
 		active := true
@@ -3761,18 +3787,56 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		if s.watches == nil {
 			s.watches = make(map[string]map[string]any)
 		}
-		ver := int64(1)
+		var ver int64 = 1
+		var seqNo int64 = 1
+		var primaryTerm int64 = 1
 		created := true
-		if existing, exists := s.watches[id]; exists {
+		existing, exists := s.watches[id]
+		if hasOCCParams {
+			if !exists || existing == nil {
+				s.mu.Unlock()
+				writeESError(w, http.StatusConflict, "version_conflict_engine_exception", "watch ["+id+"] does not exist")
+				return
+			}
+			curSeq, _ := toInt64(existing["_seq_no"])
+			curTerm, _ := toInt64(existing["_primary_term"])
+			if curSeq != ifSeqNo || curTerm != ifPrimaryTerm {
+				s.mu.Unlock()
+				writeESError(w, http.StatusConflict, "version_conflict_engine_exception",
+					fmt.Sprintf("version conflict, required seqNo [%d], primary term [%d], current seqNo [%d], primary term [%d]", ifSeqNo, ifPrimaryTerm, curSeq, curTerm))
+				return
+			}
+		}
+		if exists && existing != nil {
 			created = false
 			if v, okV := toInt64(existing["_version"]); okV && v > 0 {
 				ver = v + 1
+			}
+			if sNo, okS := toInt64(existing["_seq_no"]); okS && sNo > 0 {
+				seqNo = sNo + 1
+			} else {
+				seqNo = ver
+			}
+			if pt, okPT := toInt64(existing["_primary_term"]); okPT && pt > 0 {
+				primaryTerm = pt
 			}
 		} else if len(s.watches) >= maxAdminStoreEntriesR67 {
 			s.mu.Unlock()
 			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "watch store limit reached")
 			return
 		}
+		rawWatch := deepCloneDocMap(body)
+		if hasRedacted && existing != nil {
+			prevRaw, _ := existing["__raw_watch"].(map[string]any)
+			if prevRaw == nil {
+				prevRaw, _ = existing["watch"].(map[string]any)
+			}
+			if prevRaw != nil {
+				restoreWatcherRedactedSecretsR69(rawWatch, prevRaw)
+			}
+		}
+		redactedWatch := deepCloneDocMap(rawWatch)
+		redactWatcherSecretsR69(redactedWatch)
 		statusObj := map[string]any{
 			"state": map[string]any{
 				"active":    active,
@@ -3784,9 +3848,10 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		s.watches[id] = map[string]any{
 			"_id":           id,
 			"_version":      ver,
-			"_seq_no":       ver,
-			"_primary_term": int64(1),
-			"watch":         body,
+			"_seq_no":       seqNo,
+			"_primary_term": primaryTerm,
+			"watch":         redactedWatch,
+			"__raw_watch":   rawWatch,
 			"status":        statusObj,
 		}
 		s.mu.Unlock()
@@ -3797,8 +3862,8 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, httpStatus, map[string]any{
 			"_id":           id,
 			"_version":      ver,
-			"_seq_no":       ver,
-			"_primary_term": int64(1),
+			"_seq_no":       seqNo,
+			"_primary_term": primaryTerm,
 			"created":       created,
 		})
 
@@ -3829,6 +3894,9 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 				},
 			})
 			return
+		}
+		if watchContainsIndicesOptionsR69(cloned["watch"]) {
+			emitESDeprecationWarningRound61(w, s, r, "Deprecated field [ignore_throttled] used, this field is unused and will be removed entirely")
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"found":         true,
@@ -3887,87 +3955,8 @@ func (s *Server) handleWatcherWatchAction(w http.ResponseWriter, r *http.Request
 
 	switch action {
 	case "_execute":
-		bodyBytes, ok := readRequestBody(w, r)
-		if !ok {
-			return
-		}
-		var body map[string]any
-		if len(bytes.TrimSpace(bodyBytes)) > 0 {
-			if err := json.Unmarshal(bodyBytes, &body); err != nil {
-				writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
-				return
-			}
-		}
-		var watchDef map[string]any
-		var statusObj map[string]any
-		if body != nil {
-			if inlineW, okW := body["watch"].(map[string]any); okW {
-				watchDef = inlineW
-			}
-		}
-		if id != "" {
-			s.mu.RLock()
-			entry, exists := s.watches[id]
-			if exists && entry != nil {
-				cloned := deepCloneDocMap(entry)
-				watchDef, _ = cloned["watch"].(map[string]any)
-				statusObj, _ = cloned["status"].(map[string]any)
-			}
-			s.mu.RUnlock()
-			if !exists && watchDef == nil {
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("watch [%s] not found", id))
-				return
-			}
-		} else if watchDef == nil {
-			writeESError(w, http.StatusBadRequest, "action_request_validation_exception",
-				"Validation Failed: 1: must specify either a watch id or an inline watch;")
-			return
-		}
-		if id == "" {
-			id = "_inlined_"
-		}
-		if statusObj == nil {
-			statusObj = map[string]any{
-				"state":   map[string]any{"active": true, "timestamp": nowISO},
-				"actions": map[string]any{},
-			}
-		}
-		recordID := id + "_0-" + nowISO
-		writeJSON(w, http.StatusOK, map[string]any{
-			"_id": recordID,
-			"watch_record": map[string]any{
-				"watch_id": id,
-				"user":     "elastic",
-				"node":     "doris-fe-1",
-				"state":    "executed",
-				"status":   statusObj,
-				"trigger_event": map[string]any{
-					"type":           "manual",
-					"triggered_time": nowISO,
-					"manual": map[string]any{
-						"schedule": map[string]any{"scheduled_time": nowISO},
-					},
-				},
-				"input":     watchDef["input"],
-				"condition": watchDef["condition"],
-				"result": map[string]any{
-					"execution_time":     nowISO,
-					"execution_duration": 1,
-					"input": map[string]any{
-						"type":    "simple",
-						"status":  "success",
-						"payload": map[string]any{},
-					},
-					"condition": map[string]any{
-						"type":   "always",
-						"status": "success",
-						"met":    true,
-					},
-					"actions": []any{},
-				},
-				"messages": []any{},
-			},
-		})
+		s.executeWatcherWatchR69(w, r, id, nowISO)
+		return
 
 	case "_ack":
 		s.mu.Lock()
@@ -4000,17 +3989,21 @@ func (s *Server) handleWatcherWatchAction(w http.ResponseWriter, r *http.Request
 						fmt.Sprintf("unable to ack watch [%s]: action [%s] not found", id, aid))
 					return
 				}
-				actStat["ack"] = map[string]any{
-					"timestamp": nowISO,
-					"state":     "acked",
+				if curAck, okCA := actStat["ack"].(map[string]any); okCA && curAck["state"] == "ackable" {
+					actStat["ack"] = map[string]any{
+						"timestamp": nowISO,
+						"state":     "acked",
+					}
 				}
 			}
 		} else {
 			for k := range actionsMap {
 				if actStat, okM := actionsMap[k].(map[string]any); okM {
-					actStat["ack"] = map[string]any{
-						"timestamp": nowISO,
-						"state":     "acked",
+					if curAck, okCA := actStat["ack"].(map[string]any); okCA && curAck["state"] == "ackable" {
+						actStat["ack"] = map[string]any{
+							"timestamp": nowISO,
+							"state":     "acked",
+						}
 					}
 				}
 			}
@@ -4056,16 +4049,35 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
-		if metric != "" {
+		wantCurrent := false
+		wantQueued := false
+		wantPendingWarning := false
+		if metric == "" {
+			wantCurrent = true
+			wantQueued = true
+		} else {
 			for _, m := range strings.Split(metric, ",") {
 				m = strings.TrimSpace(m)
 				switch m {
-				case "", "_all", "queued_watches", "current_watches", "pending_watches":
+				case "":
+				case "_all":
+					wantCurrent = true
+					wantQueued = true
+				case "current_watches":
+					wantCurrent = true
+				case "queued_watches":
+					wantQueued = true
+				case "pending_watches":
+					wantQueued = true
+					wantPendingWarning = true
 				default:
 					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "unrecognized metric ["+m+"]")
 					return
 				}
 			}
+		}
+		if wantPendingWarning {
+			emitESDeprecationWarningRound61(w, s, r, "The pending_watches parameter is deprecated, use queued_watches instead")
 		}
 		s.mu.RLock()
 		state := s.watcherState
@@ -4074,20 +4086,23 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 		}
 		watchCount := len(s.watches)
 		s.mu.RUnlock()
+		nodeStat := map[string]any{
+			"node_id":               "doris-fe-1",
+			"watcher_state":         state,
+			"watch_count":           watchCount,
+			"execution_thread_pool": map[string]any{"queue_size": 0, "max_size": 1000},
+		}
+		if wantCurrent {
+			nodeStat["current_watches"] = []any{}
+		}
+		if wantQueued {
+			nodeStat["queued_watches"] = []any{}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"_nodes":           map[string]any{"total": 1, "successful": 1, "failed": 0},
 			"cluster_name":     "apache-doris-search-cluster",
 			"manually_stopped": state == "stopped",
-			"stats": []any{
-				map[string]any{
-					"node_id":               "doris-fe-1",
-					"watcher_state":         state,
-					"watch_count":           watchCount,
-					"execution_thread_pool": map[string]any{"queue_size": 0, "max_size": 1000},
-					"current_watches":       []any{},
-					"queued_watches":        []any{},
-				},
-			},
+			"stats":            []any{nodeStat},
 		})
 
 	case "_start", "start":
@@ -4114,21 +4129,27 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			s.mu.RLock()
-			settingsCopy := make(map[string]any, len(s.watcherSettings))
+			flat := map[string]any{
+				"index.number_of_replicas":   "0",
+				"index.auto_expand_replicas": "0-1",
+			}
 			for k, v := range s.watcherSettings {
-				settingsCopy[k] = v
+				if v != nil {
+					flat[k] = v
+				}
 			}
 			s.mu.RUnlock()
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
+			nested := buildNestedSettingsMapR69(flat)
 			resp := map[string]any{
 				"acknowledged": true,
-				"settings":     settingsCopy,
-				"persistent":   settingsCopy,
+				"settings":     nested,
+				"persistent":   nested,
 			}
-			for k, v := range settingsCopy {
+			for k, v := range nested {
 				if _, exists := resp[k]; !exists {
 					resp[k] = v
 				}
@@ -4143,24 +4164,22 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 			if s.watcherSettings == nil {
 				s.watcherSettings = make(map[string]any)
 			}
-			for k, v := range body {
-				if sub, isMap := v.(map[string]any); isMap && (k == "settings" || k == "persistent" || k == "transient") {
-					for sk, sv := range sub {
-						s.watcherSettings[sk] = sv
-					}
-				} else {
-					s.watcherSettings[k] = v
+			applyWatcherSettingsUpdateR69(s.watcherSettings, "", body)
+			flat := map[string]any{
+				"index.number_of_replicas":   "0",
+				"index.auto_expand_replicas": "0-1",
+			}
+			for k, v := range s.watcherSettings {
+				if v != nil {
+					flat[k] = v
 				}
 			}
-			settingsCopy := make(map[string]any, len(s.watcherSettings))
-			for k, v := range s.watcherSettings {
-				settingsCopy[k] = v
-			}
 			s.mu.Unlock()
+			nested := buildNestedSettingsMapR69(flat)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"acknowledged": true,
-				"settings":     settingsCopy,
-				"persistent":   settingsCopy,
+				"settings":     nested,
+				"persistent":   nested,
 			})
 		default:
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")

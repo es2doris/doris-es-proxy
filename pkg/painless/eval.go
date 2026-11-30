@@ -8526,6 +8526,8 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 		".isIPv4()", ".isIPv6()", ".getHostAddress()", ".toCanonicalString()", ".getAddress()", ".isLoopbackAddress()", ".isMulticastAddress()", ".isSiteLocalAddress()", ".isLinkLocalAddress()",
 		".exists()", ".remove()", ".deduplicate()", ".asBigInteger()", ".asLong()", ".asDate()", ".asGeoPoint()", ".asDouble()", ".asString()", ".asStrings()", ".doc()", ".docs()", ".iterator()",
 		".getAsBoolean()", ".run()", ".getMonthEnum()", ".toOffsetDateTime()", ".getChronology()", ".minLength()", ".maxLength()", ".firstMonthOfQuarter()",
+		".sha1()", ".sha256()", ".md5()", ".sha384()", ".sha512()",
+		".hasNext()", ".next()",
 	} {
 		if strings.HasSuffix(rhs, mSuffix) {
 			rawRecBeforeSuffix := strings.TrimSpace(rhs[:len(rhs)-len(mSuffix)])
@@ -9264,6 +9266,54 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 				}
 				return nil, nil
+			case ".sha1()", ".sha256()", ".md5()", ".sha384()", ".sha512()":
+				raw := toBytesPainless(recVal)
+				switch mSuffix {
+				case ".sha1()":
+					sum := sha1.Sum(raw) // #nosec G401 -- intentional Painless String.sha1() support
+					return hex.EncodeToString(sum[:]), nil
+				case ".sha256()":
+					sum := sha256.Sum256(raw)
+					return hex.EncodeToString(sum[:]), nil
+				case ".md5()":
+					sum := md5.Sum(raw) // #nosec G401 -- intentional Painless String.md5() support
+					return hex.EncodeToString(sum[:]), nil
+				case ".sha384()":
+					sum := sha512.Sum384(raw)
+					return hex.EncodeToString(sum[:]), nil
+				case ".sha512()":
+					sum := sha512.Sum512(raw)
+					return hex.EncodeToString(sum[:]), nil
+				}
+			case ".iterator()":
+				switch tv := recVal.(type) {
+				case *painlessIterator:
+					return tv, nil
+				case []any:
+					return &painlessIterator{items: tv, pos: 0}, nil
+				case []string:
+					items := make([]any, len(tv))
+					for i, s := range tv {
+						items[i] = s
+					}
+					return &painlessIterator{items: items, pos: 0}, nil
+				}
+				return &painlessIterator{}, nil
+			case ".hasNext()":
+				if it, ok := recVal.(*painlessIterator); ok && it != nil {
+					return it.pos < len(it.items), nil
+				}
+				return false, nil
+			case ".next()":
+				if it, ok := recVal.(*painlessIterator); ok && it != nil {
+					if it.pos >= len(it.items) {
+						return nil, &painlessExceptionError{exType: "NoSuchElementException", message: "No more elements"}
+					}
+					v := it.items[it.pos]
+					it.pos++
+					return v, nil
+				}
+				return nil, &painlessExceptionError{exType: "NoSuchElementException", message: "No more elements"}
 			case ".length()", ".size()":
 				switch tv := recVal.(type) {
 				case *painlessBitSet:
@@ -17209,6 +17259,39 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 		}
 		return "", true, nil
+	case "Json.dump":
+		if len(args) >= 1 {
+			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return "", true, err
+			}
+			cloned, cErr := CloneValueCycleSafe(v)
+			if cErr != nil {
+				return "", true, cErr
+			}
+			b, err := json.Marshal(cloned)
+			if err != nil {
+				return "", true, err
+			}
+			return string(b), true, nil
+		}
+		return "null", true, nil
+	case "Json.load":
+		if len(args) >= 1 {
+			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return nil, true, err
+			}
+			rawStr := fmt.Sprintf("%v", v)
+			dec := json.NewDecoder(strings.NewReader(rawStr))
+			dec.UseNumber()
+			var parsed any
+			if err := dec.Decode(&parsed); err != nil {
+				return nil, true, &painlessExceptionError{exType: "JsonParseException", message: err.Error()}
+			}
+			return normalizeJSONNumbersPainlessR69(parsed), true, nil
+		}
+		return nil, true, nil
 	case "Arrays.asList", "Stream.of":
 		if argStr == "" {
 			return newEmptyPainlessSlice(), true, nil
@@ -26027,4 +26110,37 @@ func evalUserObjectMethodPainless(uo *painlessUserObject, methodName, argStr str
 		return nil, nil
 	}
 	return evalUserClassMethodOnClassPainless(uo, uo.class, methodName, argStr, false, sourceMap, params, depth)
+}
+
+func normalizeJSONNumbersPainlessR69(v any) any {
+	switch tv := v.(type) {
+	case json.Number:
+		s := tv.String()
+		if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return iv
+		}
+		if fv, err := strconv.ParseFloat(s, 64); err == nil {
+			return fv
+		}
+		return s
+	case map[string]any:
+		out := make(map[string]any, len(tv))
+		for k, val := range tv {
+			out[k] = normalizeJSONNumbersPainlessR69(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(tv))
+		for i, val := range tv {
+			out[i] = normalizeJSONNumbersPainlessR69(val)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+type painlessIterator struct {
+	items []any
+	pos   int
 }

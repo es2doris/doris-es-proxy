@@ -14891,7 +14891,7 @@ func (s *Server) handleCount(w http.ResponseWriter, r *http.Request) {
 	req.Size = &zero
 	req.TrackTotalHits = true
 
-	countIdx := r.PathValue("index")
+	countIdx := resolveCommaDateMathTokensR62Search(r.PathValue("index"))
 	if req.PIT != nil {
 		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, countIdx, &req)
 		if pStatus != 0 {
