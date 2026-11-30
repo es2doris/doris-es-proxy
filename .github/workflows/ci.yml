@@ -193,7 +193,7 @@ jobs:
         run: |
           CONFORMANCE_REQUIRE_UPSTREAM=1 \
           CONFORMANCE_MIN_V7_PASSED=1995 \
-          CONFORMANCE_MIN_V8_PASSED=5120 \
+          CONFORMANCE_MIN_V8_PASSED=5380 \
           CONFORMANCE_SUMMARY_MD="$GITHUB_STEP_SUMMARY" \
           CONFORMANCE_OUT_JSON="/tmp/conformance-scorecard.json" \
             go test -race -count=1 -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
