@@ -34,6 +34,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/compliance"
 	"github.com/es2doris/doris-es-proxy/pkg/proxy"
+	"github.com/es2doris/doris-es-proxy/pkg/schema"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -2450,6 +2451,289 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		}
 		if code, mRaw := doR67Req(st, tsSync2.URL, http.MethodGet, "/metrics", ""); code != http.StatusOK || !strings.Contains(string(mRaw), "doris_es_proxy_catalog_syncs_total") {
 			st.Fatalf("expected catalog_syncs_total metric on srvSync2, got status=%d body=%s", code, string(mRaw))
+		}
+	})
+
+	t.Run("Round69_LiveDoris413Features", func(st *testing.T) {
+		ctx := context.Background()
+		origDDLOpts := backend.DDLOptions()
+		st.Cleanup(func() {
+			backend.SetDDLOptions(origDDLOpts)
+			backend.SetConditionalRawDocProjection(false)
+		})
+
+		srvDup := proxy.NewServer(dorisDB, backend, transpiler.TranspilerOptions{
+			VectorANNMode:          "hnsw",
+			AllowANNPushdown:       true,
+			AllowCosineANNPushdown: true,
+		})
+		srvDup.SetDorisDDLOptions(schema.DorisDDLOptions{
+			ReplicationNum:        1,
+			BucketsAuto:           true,
+			TableKeyModel:         "duplicate",
+			VectorANNMode:         "hnsw",
+			AutoPartitionInterval: "day",
+		})
+		srvDup.SetAllowTestFixtureAuth(true)
+		srvDup.SetTargetESVersion("8.15.5")
+		srvDup.SetSeqStateFlushInterval(50 * time.Millisecond)
+		if err := srvDup.BootstrapCatalog(ctx); err != nil {
+			st.Fatalf("srvDup.BootstrapCatalog failed: %v", err)
+		}
+		defer func() { _ = srvDup.Close(context.Background()) }()
+
+		tsDup := httptest.NewServer(srvDup.Handler())
+		defer tsDup.Close()
+
+		doR69Req := func(tSub *testing.T, base, method, reqPath, body string) (int, []byte) {
+			tSub.Helper()
+			var rdr io.Reader
+			if body != "" {
+				rdr = strings.NewReader(body)
+			}
+			req, reqErr := http.NewRequest(method, base+reqPath, rdr)
+			if reqErr != nil {
+				tSub.Fatalf("%s %s NewRequest failed: %v", method, reqPath, reqErr)
+			}
+			if body != "" {
+				if strings.Contains(reqPath, "/_bulk") {
+					req.Header.Set("Content-Type", "application/x-ndjson")
+				} else {
+					req.Header.Set("Content-Type", "application/json")
+				}
+			}
+			res, doErr := http.DefaultClient.Do(req)
+			if doErr != nil {
+				tSub.Fatalf("%s %s Do failed: %v", method, reqPath, doErr)
+			}
+			raw, _ := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			return res.StatusCode, raw
+		}
+		st.Cleanup(func() {
+			for _, idxName := range []string{"r69_dup_events", "r69_ann_hnsw", "r69_ann_ivf", "r69_sync_seq"} {
+				_, _ = doR69Req(st, tsDup.URL, http.MethodDelete, "/"+idxName, "")
+			}
+		})
+
+		// 1. DUPLICATE KEY + AUTO PARTITION BY RANGE + BUCKETS AUTO + store_row_column=false + copy_to + overwrite/update/delete
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_dup_events", `{
+			"mappings": {
+				"properties": {
+					"@timestamp": {"type": "date"},
+					"title": {"type": "text", "copy_to": "full_text"},
+					"tag": {"type": "keyword"},
+					"full_text": {"type": "text"}
+				}
+			}
+		}`); code != http.StatusOK {
+			st.Fatalf("PUT /r69_dup_events failed: status=%d body=%s", code, string(raw))
+		}
+
+		// Verify Doris table DDL properties on live Doris (DUPLICATE KEY, AUTO PARTITION, BUCKETS AUTO, store_row_column=false).
+		var tblNameDDL, createTableSQL string
+		if ddlErr := db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`.`r69_dup_events`", dorisDB)).Scan(&tblNameDDL, &createTableSQL); ddlErr != nil {
+			st.Fatalf("SHOW CREATE TABLE r69_dup_events failed: %v", ddlErr)
+		}
+		if !strings.Contains(createTableSQL, "DUPLICATE KEY") ||
+			!strings.Contains(createTableSQL, "AUTO PARTITION BY RANGE") ||
+			!strings.Contains(createTableSQL, "DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO") ||
+			!strings.Contains(createTableSQL, `"store_row_column" = "false"`) {
+			st.Fatalf("unexpected r69_dup_events live Doris DDL:\n%s", createTableSQL)
+		}
+
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_dup_events/_doc/1?refresh=true",
+			`{"@timestamp":"2026-11-29T10:00:00Z","title":"alpha first","tag":"v1"}`); code != http.StatusCreated && code != http.StatusOK {
+			st.Fatalf("index doc 1 failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_dup_events/_doc/2?refresh=true",
+			`{"@timestamp":"2026-11-29T11:00:00Z","title":"beta second","tag":"v1"}`); code != http.StatusCreated && code != http.StatusOK {
+			st.Fatalf("index doc 2 failed: status=%d body=%s", code, string(raw))
+		}
+		// Overwrite doc 1 on DUPLICATE KEY -> must physically replace old row cleanly.
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_dup_events/_doc/1?refresh=true",
+			`{"@timestamp":"2026-11-29T10:05:00Z","title":"alpha overwritten","tag":"v2"}`); code != http.StatusOK && code != http.StatusCreated {
+			st.Fatalf("overwrite doc 1 failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodGet, "/r69_dup_events/_count", ""); code != http.StatusOK || !strings.Contains(string(raw), `"count":2`) {
+			st.Fatalf("expected _count==2 after DUPLICATE KEY overwrite, got status=%d body=%s", code, string(raw))
+		}
+		// Partial update doc 1.
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/r69_dup_events/_update/1?refresh=true",
+			`{"doc":{"tag":"v3"}}`); code != http.StatusOK {
+			st.Fatalf("partial update doc 1 failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodGet, "/r69_dup_events/_doc/1", ""); code != http.StatusOK ||
+			!strings.Contains(string(raw), `"title":"alpha overwritten"`) || !strings.Contains(string(raw), `"tag":"v3"`) {
+			st.Fatalf("unexpected doc 1 after partial update: status=%d body=%s", code, string(raw))
+		}
+		// Delete doc 2.
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodDelete, "/r69_dup_events/_doc/2?refresh=true", ""); code != http.StatusOK {
+			st.Fatalf("delete doc 2 failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodGet, "/r69_dup_events/_count", ""); code != http.StatusOK || !strings.Contains(string(raw), `"count":1`) {
+			st.Fatalf("expected _count==1 after delete doc 2, got status=%d body=%s", code, string(raw))
+		}
+		if code, _ := doR69Req(st, tsDup.URL, http.MethodGet, "/r69_dup_events/_doc/2", ""); code != http.StatusNotFound {
+			st.Fatalf("expected 404 for deleted doc 2, got %d", code)
+		}
+
+		// Conditional _raw_doc skip + copy_to derived field search parity.
+		backend.SetConditionalRawDocProjection(true)
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/r69_dup_events/_search?rest_total_hits_as_int=true",
+			`{"query":{"match":{"full_text":"overwritten"}}}`); code != http.StatusOK ||
+			!strings.Contains(string(raw), `"total":1`) || !strings.Contains(string(raw), `"_id":"1"`) {
+			st.Fatalf("copy_to search with conditional _raw_doc skip failed: status=%d body=%s", code, string(raw))
+		}
+		backend.SetConditionalRawDocProjection(false)
+
+		// 2. Native USING ANN (hnsw cosine + zero-vector fallback, and ivf nlist).
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_ann_hnsw", `{
+			"mappings": {
+				"properties": {
+					"label": {"type": "keyword"},
+					"emb": {"type": "dense_vector", "dims": 4, "similarity": "cosine"}
+				}
+			}
+		}`); code != http.StatusOK {
+			st.Fatalf("PUT /r69_ann_hnsw failed: status=%d body=%s", code, string(raw))
+		}
+		var hnswTbl, hnswDDL string
+		if ddlErr := db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`.`r69_ann_hnsw`", dorisDB)).Scan(&hnswTbl, &hnswDDL); ddlErr != nil {
+			st.Fatalf("SHOW CREATE TABLE r69_ann_hnsw failed: %v", ddlErr)
+		}
+		if !strings.Contains(hnswDDL, "USING ANN") || !strings.Contains(hnswDDL, `"index_type" = "hnsw"`) {
+			st.Fatalf("expected hnsw USING ANN index in live Doris DDL:\n%s", hnswDDL)
+		}
+		annBulk := strings.Join([]string{
+			`{"index":{"_index":"r69_ann_hnsw","_id":"v1"}}`,
+			`{"label":"north","emb":[1.0,0.0,0.0,0.0]}`,
+			`{"index":{"_index":"r69_ann_hnsw","_id":"v2"}}`,
+			`{"label":"east","emb":[0.0,1.0,0.0,0.0]}`,
+			`{"index":{"_index":"r69_ann_hnsw","_id":"v_novec"}}`,
+			`{"label":"missing_vec"}`,
+		}, "\n") + "\n"
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/_bulk?refresh=true", annBulk); code != http.StatusOK || strings.Contains(string(raw), `"errors":true`) {
+			st.Fatalf("bulk index r69_ann_hnsw (including zero-vector fallback doc) failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/r69_ann_hnsw/_search",
+			`{"knn":{"field":"emb","query_vector":[0.99,0.01,0.0,0.0],"k":2,"num_candidates":10}}`); code != http.StatusOK {
+			st.Fatalf("hnsw knn search failed: status=%d body=%s", code, string(raw))
+		} else {
+			var kRes struct {
+				Hits struct {
+					Hits []struct {
+						ID string `json:"_id"`
+					} `json:"hits"`
+				} `json:"hits"`
+			}
+			_ = json.Unmarshal(raw, &kRes)
+			if len(kRes.Hits.Hits) == 0 || kRes.Hits.Hits[0].ID != "v1" {
+				st.Fatalf("expected hnsw top hit v1, got %s", string(raw))
+			}
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodDelete, "/r69_ann_hnsw/_doc/v2?refresh=true", ""); code != http.StatusOK {
+			st.Fatalf("delete v2 on r69_ann_hnsw failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodGet, "/r69_ann_hnsw/_count", ""); code != http.StatusOK || !strings.Contains(string(raw), `"count":2`) {
+			st.Fatalf("expected _count==2 on r69_ann_hnsw after delete, got status=%d body=%s", code, string(raw))
+		}
+
+		// IVF mode with explicit nlist.
+		srvDup.SetDorisDDLOptions(schema.DorisDDLOptions{
+			ReplicationNum: 1,
+			BucketsAuto:    true,
+			TableKeyModel:  "duplicate",
+			VectorANNMode:  "ivf",
+			VectorANNNList: 32,
+		})
+		srvDup.SetTranspilerANNOptionsR69("ivf", true, true)
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_ann_ivf", `{
+			"mappings": {
+				"properties": {
+					"label": {"type": "keyword"},
+					"emb": {"type": "dense_vector", "dims": 4, "similarity": "l2_norm"}
+				}
+			}
+		}`); code != http.StatusOK {
+			st.Fatalf("PUT /r69_ann_ivf failed: status=%d body=%s", code, string(raw))
+		}
+		var ivfTbl, ivfDDL string
+		if ddlErr := db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`.`r69_ann_ivf`", dorisDB)).Scan(&ivfTbl, &ivfDDL); ddlErr != nil {
+			st.Fatalf("SHOW CREATE TABLE r69_ann_ivf failed: %v", ddlErr)
+		}
+		if !strings.Contains(ivfDDL, `"index_type" = "ivf"`) || !strings.Contains(ivfDDL, `"nlist" = "32"`) {
+			st.Fatalf("expected ivf USING ANN with nlist=32 in live Doris DDL:\n%s", ivfDDL)
+		}
+		ivfBulk := strings.Join([]string{
+			`{"index":{"_index":"r69_ann_ivf","_id":"ivf-1"}}`,
+			`{"label":"one","emb":[1.0,0.0,0.0,0.0]}`,
+			`{"index":{"_index":"r69_ann_ivf","_id":"ivf-2"}}`,
+			`{"label":"two","emb":[0.0,1.0,0.0,0.0]}`,
+		}, "\n") + "\n"
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/_bulk?refresh=true", ivfBulk); code != http.StatusOK || strings.Contains(string(raw), `"errors":true`) {
+			st.Fatalf("bulk index r69_ann_ivf failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/r69_ann_ivf/_search",
+			`{"knn":{"field":"emb","query_vector":[1.0,0.0,0.0,0.0],"k":1,"num_candidates":10}}`); code != http.StatusOK || !strings.Contains(string(raw), `"_id":"ivf-1"`) {
+			st.Fatalf("ivf knn search failed: status=%d body=%s", code, string(raw))
+		}
+
+		// 3. 2-replica CatalogSyncer + debounced SetSeqStateFlushInterval + _refresh flush consistency.
+		backend.SetDDLOptions(origDDLOpts)
+		srvReplica2 := proxy.NewServer(dorisDB, backend, transpiler.TranspilerOptions{})
+		srvReplica2.SetAllowTestFixtureAuth(true)
+		if err := srvReplica2.BootstrapCatalog(ctx); err != nil {
+			st.Fatalf("srvReplica2.BootstrapCatalog failed: %v", err)
+		}
+		srvReplica2.SetCatalogSyncInterval(100 * time.Millisecond)
+		defer func() { _ = srvReplica2.Close(context.Background()) }()
+		tsReplica2 := httptest.NewServer(srvReplica2.Handler())
+		defer tsReplica2.Close()
+
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_sync_seq", `{"mappings":{"properties":{"msg":{"type":"keyword"}}}}`); code != http.StatusOK {
+			st.Fatalf("PUT /r69_sync_seq failed: status=%d body=%s", code, string(raw))
+		}
+		syncBulk := strings.Join([]string{
+			`{"index":{"_index":"r69_sync_seq","_id":"s1"}}`,
+			`{"msg":"m1"}`,
+			`{"index":{"_index":"r69_sync_seq","_id":"s2"}}`,
+			`{"msg":"m2"}`,
+		}, "\n") + "\n"
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/_bulk", syncBulk); code != http.StatusOK {
+			st.Fatalf("bulk index r69_sync_seq failed: status=%d body=%s", code, string(raw))
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodPost, "/r69_sync_seq/_refresh", ""); code != http.StatusOK {
+			st.Fatalf("POST /r69_sync_seq/_refresh failed: status=%d body=%s", code, string(raw))
+		}
+		syncedCount := false
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if mCode, _ := doR69Req(st, tsReplica2.URL, http.MethodGet, "/r69_sync_seq/_mapping", ""); mCode == http.StatusOK {
+				if cCode, cRaw := doR69Req(st, tsReplica2.URL, http.MethodGet, "/r69_sync_seq/_count", ""); cCode == http.StatusOK && strings.Contains(string(cRaw), `"count":2`) {
+					syncedCount = true
+					break
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if !syncedCount {
+			st.Fatalf("srvReplica2 did not sync r69_sync_seq with count=2 within 5s")
+		}
+		if code, raw := doR69Req(st, tsDup.URL, http.MethodDelete, "/r69_sync_seq", ""); code != http.StatusOK {
+			st.Fatalf("DELETE /r69_sync_seq failed: status=%d body=%s", code, string(raw))
+		}
+		deletedSynced := false
+		delDeadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(delDeadline) {
+			if mCode, _ := doR69Req(st, tsReplica2.URL, http.MethodGet, "/r69_sync_seq/_mapping", ""); mCode == http.StatusNotFound {
+				deletedSynced = true
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if !deletedSynced {
+			st.Fatalf("srvReplica2 did not propagate delete of r69_sync_seq within 5s")
 		}
 	})
 

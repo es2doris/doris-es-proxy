@@ -5003,10 +5003,35 @@ func TestRound60_F1_RequiresCloseToExistsAndIsTruthy(t *testing.T) {
 	// 1. requires: polarity vs skip: polarity
 	if err := ctx.execRequires(map[string]any{
 		"cluster_features":     []any{"gte_v8.11.0", "lte_v8.99.0", "mapper.source.synthetic"},
-		"test_runner_features": []any{"close_to", "exists", "wait_for_events"},
+		"test_runner_features": []any{"close_to", "exists", "is_after", "wait_for_events"},
 		"reason":               "supported in 8.15.5",
 	}); err != nil {
 		t.Fatalf("expected execRequires on satisfied 8.15.5 features not to skip, got: %v", err)
+	}
+
+	// is_after assertion covers RFC3339Nano, stashed baseline, epoch millis, equal/earlier failures, and bad formats.
+	ctx.stash["prev_ts"] = "2026-11-29T10:00:00.000001000Z"
+	ctx.lastResponse = map[string]any{
+		"last_seen": "2026-11-29T10:00:00.000002000Z",
+		"older":     "2026-11-29T09:59:59Z",
+		"equal":     "2026-11-29T10:00:00.000001000Z",
+		"epoch_ms":  int64(1795946400500),
+		"invalid":   "not-a-timestamp",
+	}
+	if err := ctx.execIsAfter(map[string]any{"last_seen": "$prev_ts"}); err != nil {
+		t.Fatalf("expected execIsAfter pass for strictly later timestamp: %v", err)
+	}
+	if err := ctx.execIsAfter(map[string]any{"epoch_ms": int64(1795946400000)}); err != nil {
+		t.Fatalf("expected execIsAfter pass for epoch millis: %v", err)
+	}
+	if err := ctx.execIsAfter(map[string]any{"equal": "$prev_ts"}); err == nil {
+		t.Fatalf("expected execIsAfter to fail when timestamps are equal")
+	}
+	if err := ctx.execIsAfter(map[string]any{"older": "$prev_ts"}); err == nil {
+		t.Fatalf("expected execIsAfter to fail when actual is earlier than threshold")
+	}
+	if err := ctx.execIsAfter(map[string]any{"invalid": "$prev_ts"}); err == nil {
+		t.Fatalf("expected execIsAfter to fail on invalid timestamp")
 	}
 	if err := ctx.execRequires(map[string]any{
 		"cluster_features": []any{"gte_v8.16.0"},
@@ -5269,5 +5294,19 @@ func TestRound60_F1_ScorecardPanicRecoveryMarkdownAndWriteJSON(t *testing.T) {
 	rawJSON, err := os.ReadFile(outPath)
 	if err != nil || !strings.Contains(string(rawJSON), `"corpus": "unit-scorecard"`) {
 		t.Fatalf("unexpected WriteJSON file content (err=%v): %s", err, string(rawJSON))
+	}
+}
+
+func TestRound69_ConnectorCheckInAction(t *testing.T) {
+	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
+	reqSpec, err := ctx.buildActionRequest("connector.check_in", map[string]any{"connector_id": "conn-1"})
+	if err != nil {
+		t.Fatalf("connector.check_in buildActionRequest failed: %v", err)
+	}
+	if reqSpec.method != http.MethodPut || reqSpec.path != "/_connector/conn-1/_check_in" {
+		t.Fatalf("unexpected request spec: %+v", reqSpec)
+	}
+	if _, err := ctx.buildActionRequest("connector.check_in", map[string]any{"connector_id": ""}); err == nil {
+		t.Fatalf("expected connector.check_in with empty connector_id to return parameter error")
 	}
 }

@@ -47,6 +47,7 @@ var supportedRunnerFeatures = map[string]bool{
 	"gte":                    true,
 	"lt":                     true,
 	"lte":                    true,
+	"is_after":               true,
 	"close_to":               true,
 	"length":                 true,
 	"is_true":                true,
@@ -981,6 +982,8 @@ func (c *runnerContext) execStep(step SpecStep, isTeardown bool) error {
 		return c.execCompare("lt", step.Value)
 	case "lte":
 		return c.execCompare("lte", step.Value)
+	case "is_after":
+		return c.execIsAfter(step.Value)
 	case "wait_for_events":
 		return nil
 	default:
@@ -5026,6 +5029,14 @@ func (c *runnerContext) buildActionRequest(action string, params map[string]any)
 			return nil, fmt.Errorf("connector.sync_job_cancel requires connector_sync_job_id parameter")
 		}
 		reqPath = "/_connector/_sync_job/" + escapeIDSeg(jobID) + "/_cancel"
+
+	case "connector.check_in":
+		method = http.MethodPut
+		connID := popString("connector_id", "id")
+		if connID == "" {
+			return nil, fmt.Errorf("connector.check_in requires connector_id parameter")
+		}
+		reqPath = "/_connector/" + escapeIDSeg(connID) + "/_check_in"
 
 	case "connector.sync_job_check_in":
 		method = http.MethodPost
@@ -9427,6 +9438,96 @@ func (c *runnerContext) execCompare(op string, rawVal any) error {
 			return fmt.Errorf("%s: path %q not found in response: %s", op, fieldPath, c.lastBodyRaw)
 		}
 		if err := checkSingleCompare(op, fieldPath, val, expectedVal, p.Value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseComplianceTimestampR69(v any) (time.Time, bool) {
+	if v == nil {
+		return time.Time{}, false
+	}
+	if num, ok := toFloat64(v); ok && !math.IsNaN(num) && !math.IsInf(num, 0) {
+		sec := int64(num / 1000.0)
+		nsec := int64(math.Round((num - float64(sec)*1000.0) * float64(time.Millisecond)))
+		return time.Unix(sec, nsec).UTC(), true
+	}
+	raw, ok := v.(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.999999999-0700",
+		"2006-01-02T15:04:05.999999999Z0700",
+		"2006-01-02T15:04:05-0700",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func checkSingleIsAfterR69(fieldPath string, actualVal, expectedVal, rawExpected any) error {
+	actualTime, okAct := parseComplianceTimestampR69(actualVal)
+	if !okAct {
+		return fmt.Errorf("is_after %q: actual value %v (%T) is not a recognized timestamp", fieldPath, actualVal, actualVal)
+	}
+	expectedTime, okExp := parseComplianceTimestampR69(expectedVal)
+	if !okExp {
+		return fmt.Errorf("is_after %q: threshold %v (%T) is not a recognized timestamp", fieldPath, rawExpected, expectedVal)
+	}
+	if !actualTime.After(expectedTime) {
+		return fmt.Errorf("is_after %q failed: actual %s is not after %s", fieldPath, actualTime.Format(time.RFC3339Nano), expectedTime.Format(time.RFC3339Nano))
+	}
+	return nil
+}
+
+func (c *runnerContext) execIsAfter(rawVal any) error {
+	pairs, err := extractFieldPairs("is_after", rawVal)
+	if err != nil {
+		return err
+	}
+	for _, p := range pairs {
+		fieldPath := c.expandStashPath(p.Key)
+		expectedVal := c.expandStash(p.Value)
+		if strings.Contains(fieldPath, "_arbitrary_key_") {
+			cands := c.lookupAllResponsePaths(fieldPath)
+			if len(cands) == 0 {
+				return fmt.Errorf("is_after: path %q not found in response: %s", fieldPath, c.lastBodyRaw)
+			}
+			var lastErr error
+			matchedAny := false
+			for _, cand := range cands {
+				if cErr := checkSingleIsAfterR69(fieldPath, cand, expectedVal, p.Value); cErr == nil {
+					matchedAny = true
+					break
+				} else {
+					lastErr = cErr
+				}
+			}
+			if !matchedAny {
+				return lastErr
+			}
+			continue
+		}
+		val, found := c.lookupResponsePath(fieldPath)
+		if !found {
+			return fmt.Errorf("is_after: path %q not found in response: %s", fieldPath, c.lastBodyRaw)
+		}
+		if err := checkSingleIsAfterR69(fieldPath, val, expectedVal, p.Value); err != nil {
 			return err
 		}
 	}
