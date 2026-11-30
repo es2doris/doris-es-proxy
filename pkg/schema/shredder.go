@@ -1295,10 +1295,6 @@ func ShredDocumentWithNow(
 
 	PopulateTSDBColumnsForShred(s, parsedDoc, row)
 
-	if len(ignoredFields) > 0 {
-		sort.Strings(ignoredFields)
-		row["_ignored"] = ignoredFields
-	}
 	for _, mut := range deferredMutations {
 		if mut.cleanBinding != nil {
 			if cleanMalformedNestedLeafInMap(parsedDoc, mut.path, *mut.cleanBinding, getNow()) {
@@ -1315,6 +1311,27 @@ func ShredDocumentWithNow(
 		}
 	}
 	ignoredSrcMap := extractExcessDynamicFieldsToIgnoredSource(s, parsedDoc)
+	if len(ignoredSrcMap) > 0 {
+		var recordIgnoredSrc func(curr map[string]any, prefix string)
+		recordIgnoredSrc = func(curr map[string]any, prefix string) {
+			for k, v := range curr {
+				full := k
+				if prefix != "" {
+					full = prefix + "." + k
+				}
+				if sub, isMap := v.(map[string]any); isMap && len(sub) > 0 {
+					recordIgnoredSrc(sub, full)
+					continue
+				}
+				recordIgnored(full)
+			}
+		}
+		recordIgnoredSrc(ignoredSrcMap, "")
+	}
+	if len(ignoredFields) > 0 {
+		sort.Strings(ignoredFields)
+		row["_ignored"] = ignoredFields
+	}
 	var allTextBuilder strings.Builder
 	allTextBuilder.Grow(len(trimmed) / 2)
 	collectAllTextWithSchema(parsedDoc, s, nil, &allTextBuilder)

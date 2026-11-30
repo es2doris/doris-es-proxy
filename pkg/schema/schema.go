@@ -319,6 +319,9 @@ func (s *IndexSchema) CopyIndexMappingSettingsFrom(src *IndexSchema) {
 		v := *src.DefaultIgnoreMalformed
 		s.DefaultIgnoreMalformed = &v
 	}
+	if src.IgnoreDynamicBeyondLimit {
+		s.IgnoreDynamicBeyondLimit = true
+	}
 	if src.SourceMode != "" && s.SourceMode == "" {
 		s.SourceMode = src.SourceMode
 	}

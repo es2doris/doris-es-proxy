@@ -966,19 +966,30 @@ func lookupNestedMapPathR61Search(m map[string]any, segs []string) (any, bool) {
 	if m == nil || len(segs) == 0 {
 		return nil, false
 	}
-	var cur any = m
-	for _, seg := range segs {
-		cm, ok := cur.(map[string]any)
-		if !ok {
-			return nil, false
+	if v, ok := m[segs[0]]; ok {
+		if len(segs) == 1 {
+			return v, true
 		}
-		nxt, exists := cm[seg]
-		if !exists {
-			return nil, false
+		if sub, okM := v.(map[string]any); okM {
+			if res, found := lookupNestedMapPathR61Search(sub, segs[1:]); found {
+				return res, true
+			}
 		}
-		cur = nxt
 	}
-	return cur, true
+	for i := len(segs); i >= 2; i-- {
+		joined := strings.Join(segs[:i], ".")
+		if v, ok := m[joined]; ok {
+			if i == len(segs) {
+				return v, true
+			}
+			if sub, okM := v.(map[string]any); okM {
+				if res, found := lookupNestedMapPathR61Search(sub, segs[i:]); found {
+					return res, true
+				}
+			}
+		}
+	}
+	return nil, false
 }
 
 func setNestedMapPathR61Search(m map[string]any, segs []string, val any) {

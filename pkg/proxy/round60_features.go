@@ -46,13 +46,27 @@ func catIndexUUID22(indexName string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
+var (
+	esAutoIDSeqR69 atomic.Uint32
+	sortableB64R69 = base64.NewEncoding("-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz").WithPadding(base64.NoPadding)
+)
+
 func generateESAutoIDRound60() string {
 	var b [15]byte
-	if _, err := rand.Read(b[:]); err == nil {
-		return base64.RawURLEncoding.EncodeToString(b[:])
-	}
-	sum := sha256.Sum256([]byte(strconv.FormatInt(time.Now().UnixNano(), 10)))
-	return base64.RawURLEncoding.EncodeToString(sum[:15])
+	ms := uint64(time.Now().UnixMilli()) // #nosec G115 -- UnixMilli is non-negative UTC timestamp
+	b[0] = byte(ms >> 40)
+	b[1] = byte(ms >> 32)
+	b[2] = byte(ms >> 24)
+	b[3] = byte(ms >> 16)
+	b[4] = byte(ms >> 8)
+	b[5] = byte(ms)
+	seq := esAutoIDSeqR69.Add(1)
+	b[6] = byte(seq >> 24)
+	b[7] = byte(seq >> 16)
+	b[8] = byte(seq >> 8)
+	b[9] = byte(seq)
+	_, _ = rand.Read(b[10:])
+	return sortableB64R69.EncodeToString(b[:])
 }
 
 // DorisPhysicalDeleteBackend is implemented by MemoryBackend and DorisSQLBackend to execute

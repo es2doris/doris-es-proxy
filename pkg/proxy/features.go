@@ -6875,6 +6875,11 @@ func (s *Server) applyIngestPipelineForWriteWithRoutingAndIngestMeta(pipelineID,
 		s.mu.RUnlock()
 	}
 	if !ok || pipe == nil {
+		if bp, okBP := builtinAPMIngestPipelineR69(pipelineID); okBP {
+			pipe, ok = bp, true
+		}
+	}
+	if !ok || pipe == nil {
 		return raw, indexName, docID, initialRouting, false, initialIngestMeta, fmt.Errorf("pipeline with id [%s] does not exist", pipelineID)
 	}
 	initialIngestMeta = appendUniqueExecutedPipeline(initialIngestMeta, pipelineID)
@@ -6961,6 +6966,16 @@ func (s *Server) applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(indexName, do
 			return "", false
 		}
 		_, tplDef, hasTplDef, _, _, _ := s.matchingTemplateConfigLocked(target)
+		if !hasTplDef {
+			if _, stTpl, _, okStack := matchingBuiltinAPMOrStackTemplateLockedR69(s, target); okStack {
+				if ts := stTpl.EffectiveSettings(); len(ts) > 0 {
+					if p, found := extractDefaultPipelineFromSettings(ts); found {
+						tplDef = p
+						hasTplDef = true
+					}
+				}
+			}
+		}
 		s.mu.RUnlock()
 		if hasTplDef {
 			tplDef = strings.TrimSpace(tplDef)
@@ -9632,6 +9647,11 @@ func lookupRuntimeIngestPipelineRound60(s *Server, name string, substPipes map[s
 			s.mu.RLock()
 			subPipe = s.pipelines[name]
 			s.mu.RUnlock()
+		}
+		if subPipe == nil {
+			if bp, okBP := builtinAPMIngestPipelineR69(name); okBP {
+				return bp
+			}
 		}
 		return subPipe
 	}

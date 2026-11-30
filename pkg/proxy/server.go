@@ -13043,6 +13043,9 @@ func (s *Server) executeSearchRequest(
 			if allHits[i].Score != allHits[j].Score {
 				return allHits[i].Score > allHits[j].Score
 			}
+			if (req == nil || len(req.Sort) == 0) && allHits[i].Index != allHits[j].Index {
+				return allHits[i].Index < allHits[j].Index
+			}
 			return allHits[i].ID < allHits[j].ID
 		})
 		collapseBeforeRescore := isES8 && s.hasExplicitTargetESVersion()

@@ -5718,7 +5718,13 @@ func (s *Server) collectPipelineHooksForWriteRound63(
 			return
 		}
 		visited[pName] = true
-		if pm := s.pipelines[pName]; pm != nil {
+		pm := s.pipelines[pName]
+		if pm == nil {
+			if bp, okBP := builtinAPMIngestPipelineR69(pName); okBP {
+				pm = bp
+			}
+		}
+		if pm != nil {
 			pipeSpecs = append(pipeSpecs, pm)
 			if procs, ok := pm["processors"].([]any); ok {
 				for _, pr := range procs {
@@ -5915,6 +5921,16 @@ func (s *Server) finalizeReroutedDestinationRound63(
 	}
 	if destDef == "" && !hasConcreteWriteIdx {
 		_, tplDef, hasDef, _, _, _ := s.matchingTemplateConfigLocked(res.TargetIndex)
+		if !hasDef {
+			if _, stTpl, _, okStack := matchingBuiltinAPMOrStackTemplateLockedR69(s, res.TargetIndex); okStack {
+				if ts := stTpl.EffectiveSettings(); len(ts) > 0 {
+					if p, found := extractDefaultPipelineFromSettings(ts); found {
+						tplDef = p
+						hasDef = true
+					}
+				}
+			}
+		}
 		if hasDef {
 			destDef = tplDef
 		}

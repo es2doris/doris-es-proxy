@@ -1229,6 +1229,9 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 						if _, _, okBT := builtinStackIndexTemplateR68(part); okBT {
 							continue
 						}
+						if _, okAPM := builtinAPMIndexTemplateR69(part); okAPM {
+							continue
+						}
 					}
 					found = false
 					break
@@ -1469,6 +1472,11 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 							names = append(names, part)
 							continue
 						}
+						if btAPM, okAPM := builtinAPMIndexTemplateR69(part); okAPM {
+							extraBuiltins[part] = btAPM
+							names = append(names, part)
+							continue
+						}
 					}
 					s.mu.RUnlock()
 					missingMsg := fmt.Sprintf("index template matching [%s] not found", part)
@@ -1484,6 +1492,9 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 					names = append(names, k)
 				}
 			}
+			if !isLegacyEndpoint {
+				names = appendMatchingBuiltinAPMTemplatesR69(name, store, extraBuiltins, names)
+			}
 		} else {
 			if _, ok := store[name]; !ok {
 				if !isLegacyEndpoint {
@@ -1492,6 +1503,11 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 						if btLC != nil {
 							extraBuiltinLifecycles[name] = btLC
 						}
+						names = []string{name}
+						goto renderTemplatesR68
+					}
+					if btAPM, okAPM := builtinAPMIndexTemplateR69(name); okAPM {
+						extraBuiltins[name] = btAPM
 						names = []string{name}
 						goto renderTemplatesR68
 					}
@@ -1564,6 +1580,13 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 			}
 		} else {
 			if _, exists := store[name]; !exists {
+				if !isLegacyEndpoint {
+					if _, isAPM := builtinAPMIndexTemplateR69(name); isAPM {
+						s.mu.Unlock()
+						writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
+						return
+					}
+				}
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "index_template_missing_exception", fmt.Sprintf("index_template [%s] missing", name))
 				return
@@ -1704,6 +1727,11 @@ func (s *Server) prepareAutoCreateTargetRound58(ctx context.Context, rawTarget s
 	_, isAlias := s.aliases[target]
 	_, isDS := s.dataStreams[target]
 	_, _, _, _, _, _, _, winComp := s.matchingTemplateFullConfigLocked(target)
+	if winComp == nil {
+		if _, apmTpl, _, okAPM := builtinAPMDataStreamTemplateForTargetLockedR69(s, target); okAPM {
+			winComp = &apmTpl
+		}
+	}
 	s.mu.RUnlock()
 
 	if isDS {

@@ -4051,6 +4051,26 @@ func (s *Server) buildMSearchErrItemR61CRUD(status int, eType, eReason, idxName 
 //     UBQ/DBQ Immutability & Painless Update Fields API
 // ============================================================================
 
+func mergeCappedDynamicMappingInDocOrderR69(idx *schema.IndexSchema, effES8 bool, sampleDocs []json.RawMessage) *esast.MappingSpec {
+	if idx == nil {
+		return nil
+	}
+	if !idx.IgnoreDynamicBeyondLimit {
+		inferred := schema.InferMappingFromSampleDocsWithES8(sampleDocs, effES8, idx.RawMapping)
+		return schema.MergeMappingSpecs(inferred, idx.RawMapping)
+	}
+	cur := idx.RawMapping
+	for _, raw := range sampleDocs {
+		docInf := schema.InferMappingFromSampleDocsWithES8([]json.RawMessage{raw}, effES8, cur)
+		if docInf == nil {
+			continue
+		}
+		cand := schema.MergeMappingSpecs(docInf, cur)
+		cur = schema.CapDynamicMappingAtTotalFieldsLimit(idx, cur, cand)
+	}
+	return cur
+}
+
 func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 	ctx context.Context,
 	es8Mode bool,
@@ -4104,9 +4124,14 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 			s.queryCache.InvalidateAll()
 			idx = cand
 		} else if idx.RawMapping == nil || idx.RawMapping.Dynamic == nil || idx.RawMapping.Dynamic == true || idx.RawMapping.Dynamic == "true" {
-			inferred := schema.InferMappingFromSampleDocsWithES8(sampleDocs, effES8, idx.RawMapping)
-			s.recordDynamicallyInferredFieldsWave3R63(indexName, idx.RawMapping, inferred, sampleDocs)
-			mergedPreview := schema.MergeMappingSpecs(inferred, idx.RawMapping)
+			var mergedPreview *esast.MappingSpec
+			if idx.IgnoreDynamicBeyondLimit {
+				mergedPreview = mergeCappedDynamicMappingInDocOrderR69(idx, effES8, sampleDocs)
+			} else {
+				inferred := schema.InferMappingFromSampleDocsWithES8(sampleDocs, effES8, idx.RawMapping)
+				s.recordDynamicallyInferredFieldsWave3R63(indexName, idx.RawMapping, inferred, sampleDocs)
+				mergedPreview = schema.MergeMappingSpecs(inferred, idx.RawMapping)
+			}
 			if err := schema.ValidateMappingSpec(mergedPreview); err != nil {
 				return nil, err
 			}

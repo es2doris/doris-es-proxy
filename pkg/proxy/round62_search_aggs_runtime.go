@@ -560,7 +560,7 @@ func (s *Server) applyBulkActionDynamicTemplatesR62Search(
 				fmt.Sprintf("[1:1] failed to parse: Can't find dynamic template for dynamic template name [%s] of field [%s]", tplName, fieldPath)
 		}
 		pType := strings.ToLower(strings.TrimSpace(tplProp.Type))
-		if subObj, isObj := valAtPath.(map[string]any); isObj && pType != "" && pType != "object" && pType != "nested" && pType != "flattened" && pType != "geo_point" && pType != "geo_shape" {
+		if subObj, isObj := valAtPath.(map[string]any); isObj && pType != "" && pType != "object" && pType != "nested" && pType != "flattened" && pType != "geo_point" && pType != "geo_shape" && pType != "aggregate_metric_double" && pType != "histogram" && pType != "sparse_vector" && pType != "rank_features" {
 			s.mu.Unlock()
 			return latest, http.StatusBadRequest, "document_parsing_exception",
 				fmt.Sprintf("[1:1] failed to parse field [%s] of type [%s] in document with id '%s'. Preview of field's value: '%s'",
@@ -604,9 +604,7 @@ func (s *Server) applyBulkActionDynamicTemplatesR62Search(
 	recompiled.TimeSeriesEndTime = cloned.TimeSeriesEndTime
 	recompiled.SyntheticSource = cloned.SyntheticSource
 	recompiled.SourceMode = cloned.SourceMode
-	recompiled.MaxResultWindow = cloned.MaxResultWindow
-	recompiled.DefaultCoerce = cloned.DefaultCoerce
-	recompiled.DefaultIgnoreMalformed = cloned.DefaultIgnoreMalformed
+	recompiled.CopyIndexMappingSettingsFrom(cloned)
 	schema.ApplyIndexModeDefaults(recompiled)
 
 	var addedBindings []schema.FieldBinding
@@ -2420,9 +2418,18 @@ func (s *Server) createPhysicalBackingIndexR62Search(
 	tplMappings, tplDefPipe, hasTplDefPipe, tplFinPipe, hasFinP, _, tplCustomSettings, winComp := s.matchingTemplateFullConfigLocked(streamName)
 	s.mu.RUnlock()
 	if winComp == nil && !isFailureStore {
-		if _, stackTpl, _, okStack := builtinStackDataStreamTemplateForTargetR68(streamName); okStack {
+		if _, stackTpl, _, okStack := matchingBuiltinAPMOrStackTemplateR69(s, streamName); okStack {
 			tplMappings = stackTpl.EffectiveMappings()
-			tplCustomSettings = stackTpl.EffectiveSettings()
+			rawStackSettings := stackTpl.EffectiveSettings()
+			tplCustomSettings = extractCustomIndexSettings(rawStackSettings)
+			if dp, foundDP := extractDefaultPipelineFromSettings(rawStackSettings); foundDP {
+				tplDefPipe = dp
+				hasTplDefPipe = true
+			}
+			if fp, foundFP := extractFinalPipelineFromSettings(rawStackSettings); foundFP {
+				tplFinPipe = fp
+				hasFinP = true
+			}
 		}
 	}
 
@@ -2520,14 +2527,14 @@ func (s *Server) createPhysicalBackingIndexR62Search(
 	if s.indexCustomSettings[backingName] == nil {
 		s.indexCustomSettings[backingName] = make(map[string]any)
 	}
-	for k, v := range mergedSettings {
+	for k, v := range extractCustomIndexSettings(mergedSettings) {
 		if k == "default_pipeline" || k == "final_pipeline" || v == nil {
 			continue
 		}
 		if isFailureStore && (strings.HasSuffix(k, "default_pipeline") || strings.HasSuffix(k, "final_pipeline")) {
 			continue
 		}
-		s.indexCustomSettings[backingName][strings.TrimPrefix(k, "index.")] = normalizeCustomSettingValue(v)
+		s.indexCustomSettings[backingName][k] = normalizeCustomSettingValue(v)
 	}
 	s.ensureIndexCreationDateLocked(backingName)
 	if s.indexStats == nil {
@@ -2601,7 +2608,7 @@ func (s *Server) createOrAutoCreateDataStreamR62Search(
 	_, _, _, _, _, _, tplCustomSettings, winComp := s.matchingTemplateFullConfigLocked(streamName)
 	s.mu.RUnlock()
 	if !hasDS && winComp == nil {
-		if stName, stTpl, stLC, okStack := builtinStackDataStreamTemplateForTargetR68(streamName); okStack {
+		if stName, stTpl, stLC, okStack := matchingBuiltinAPMOrStackTemplateR69(s, streamName); okStack {
 			tplName = stName
 			winTpl = stTpl
 			hasDS = true
@@ -4750,7 +4757,7 @@ func (s *Server) prepareAutoCreateTargetR62Search(
 	_, _, _, _, _, _, _, winComp := s.matchingTemplateFullConfigLocked(target)
 	s.mu.RUnlock()
 	if winComp == nil {
-		if _, stTpl, _, okStack := builtinStackDataStreamTemplateForTargetR68(target); okStack {
+		if _, stTpl, _, okStack := matchingBuiltinAPMOrStackTemplateR69(s, target); okStack {
 			winComp = &stTpl
 		}
 	}
