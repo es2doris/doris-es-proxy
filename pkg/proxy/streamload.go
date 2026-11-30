@@ -53,6 +53,7 @@ const maxStreamLoadErrorDetailBytes = 512
 // StreamLoadConfig configures the Apache Doris HTTP Stream Load client.
 type StreamLoadConfig struct {
 	FEHTTPEndpoint       string // Comma-separated Doris FE HTTP endpoints, e.g. "http://127.0.0.1:8030,http://127.0.0.2:8030"
+	BEScheme             string // Optional Doris BE HTTP scheme override ("http" or "https"; defaults to FE scheme)
 	User                 string // e.g. "root"
 	Password             string
 	Database             string        // e.g. "es_compat"
@@ -90,6 +91,18 @@ type StreamLoadClient struct {
 	lookupNetIP      func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	onLoadMu         sync.RWMutex
 	onLoadComplete   func(dur time.Duration, bytes int64, retries int, err error)
+}
+
+// ConfiguredBEScheme returns the explicit Doris Backend HTTP scheme override ("http" or "https"), or "".
+func (c *StreamLoadClient) ConfiguredBEScheme() string {
+	if c == nil {
+		return ""
+	}
+	s := strings.ToLower(strings.TrimSpace(c.cfg.BEScheme))
+	if s == "http" || s == "https" {
+		return s
+	}
+	return ""
 }
 
 // SetOnLoadComplete updates the callback invoked when each Stream Load batch finishes.
@@ -322,6 +335,13 @@ func (c *StreamLoadClient) SetDiscoveredBEs(beBases []string) {
 		return
 	}
 	reqHTTPS := streamLoadAnyHTTPS(feURLs)
+	beScheme := c.ConfiguredBEScheme()
+	enforceScheme := ""
+	if beScheme != "" {
+		enforceScheme = beScheme
+	} else if reqHTTPS {
+		enforceScheme = "https"
+	}
 	feLoopback := c.isConfiguredFELoopback()
 
 	validBases := make([]string, 0, len(beBases))
@@ -340,7 +360,7 @@ func (c *StreamLoadClient) SetDiscoveredBEs(beBases []string) {
 		if scheme != "http" && scheme != "https" {
 			continue
 		}
-		if reqHTTPS && scheme != "https" {
+		if enforceScheme != "" && scheme != enforceScheme {
 			continue
 		}
 		host := u.Hostname()
@@ -718,8 +738,12 @@ func (c *StreamLoadClient) validateStreamLoadTargetHostAndScheme(targetURL *url.
 	if targetScheme != "http" && targetScheme != "https" {
 		return nil, fmt.Errorf("stream load rejected unsupported scheme %q", targetURL.Scheme)
 	}
-	if streamLoadAnyHTTPS(feURLs) && targetScheme != "https" {
+	beScheme := c.ConfiguredBEScheme()
+	if beScheme == "" && streamLoadAnyHTTPS(feURLs) && targetScheme != "https" {
 		return nil, fmt.Errorf("stream load rejected scheme downgrade from https to %s", targetScheme)
+	}
+	if beScheme != "" && targetScheme != beScheme {
+		return nil, fmt.Errorf("stream load rejected scheme %s outside configured --doris-be-scheme %s", targetScheme, beScheme)
 	}
 	if targetURL.User != nil {
 		return nil, fmt.Errorf("stream load rejected embedded userinfo in target URL")
@@ -1305,6 +1329,20 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		}
 		isPublishTimeout := strings.EqualFold(slResp.Status, "Publish Timeout")
 		if isPublishTimeout && syncRefresh {
+			pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
+			if pollState == "VISIBLE" {
+				if resp.Request != nil && resp.Request.URL != nil &&
+					c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
+					resolvedBase := streamLoadNormalizedBase(resp.Request.URL)
+					c.recordDiscoveredRedirectBE(resolvedBase, feBaseSet)
+				}
+				return nil
+			}
+			if pollState == "ABORTED" && attempt < maxAttempts {
+				batchLabel = buildStreamLoadBatchLabelR68(table)
+				lastErr = fmt.Errorf("doris stream load aborted after publish timeout (status=%s): %s", slResp.Status, slResp.Message)
+				continue
+			}
 			if attempt < maxAttempts {
 				lastErr = fmt.Errorf("doris stream load transient failure (status=%s, sync_refresh=true): %s", slResp.Status, slResp.Message)
 				continue
@@ -1319,6 +1357,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		}
 		if !strings.EqualFold(slResp.Status, "Success") && !isPublishTimeout {
 			if isTransientStreamLoadError(slResp.Status, slResp.Message) && attempt < maxAttempts {
+				batchLabel = buildStreamLoadBatchLabelR68(table)
 				lastErr = fmt.Errorf("doris stream load transient failure (status=%s): %s", slResp.Status, slResp.Message)
 				continue
 			}
@@ -1344,6 +1383,80 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 	return lastErr
 }
 
+func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBases []string, safeDB, batchLabel string) string {
+	if c == nil || len(feBases) == 0 || safeDB == "" || batchLabel == "" || c.httpClient == nil {
+		return ""
+	}
+	_, baseBackoff, _ := c.retrySettings()
+	pollDelay := min(baseBackoff, 50*time.Millisecond)
+	if pollDelay <= 0 {
+		pollDelay = 10 * time.Millisecond
+	}
+	escapedLabel := url.QueryEscape(batchLabel)
+	for poll := 0; poll < 3; poll++ {
+		if ctx.Err() != nil {
+			return ""
+		}
+		if poll > 0 {
+			timer := time.NewTimer(pollDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ""
+			case <-timer.C:
+			}
+		}
+		endpoint := fmt.Sprintf("%s/api/%s/get_load_state?label=%s", feBases[poll%len(feBases)], safeDB, escapedLabel)
+		// #nosec G704 -- configured Doris FE HTTP get_load_state poll
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return ""
+		}
+		req.SetBasicAuth(c.cfg.User, c.cfg.Password)
+		// #nosec G704 -- configured Doris FE HTTP get_load_state poll
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return ""
+		}
+		var env struct {
+			State string          `json:"state"`
+			Data  json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(raw, &env) != nil {
+			return ""
+		}
+		st := strings.ToUpper(strings.TrimSpace(env.State))
+		if st == "" && len(env.Data) > 0 {
+			var strData string
+			if json.Unmarshal(env.Data, &strData) == nil {
+				st = strings.ToUpper(strings.TrimSpace(strData))
+			} else {
+				var objData struct {
+					State string `json:"state"`
+				}
+				if json.Unmarshal(env.Data, &objData) == nil {
+					st = strings.ToUpper(strings.TrimSpace(objData.State))
+				}
+			}
+		}
+		if st == "" {
+			return ""
+		}
+		switch st {
+		case "VISIBLE":
+			return "VISIBLE"
+		case "ABORTED", "CANCELLED", "CANCEL":
+			return "ABORTED"
+		}
+	}
+	return ""
+}
+
 var streamLoadLabelSeq uint64
 
 func isTransientStreamLoadError(status, msg string) bool {
@@ -1353,6 +1466,11 @@ func isTransientStreamLoadError(status, msg string) bool {
 		strings.Contains(combined, "TOO MANY TABLET VERSIONS") ||
 		strings.Contains(combined, "MEM_LIMIT_EXCEEDED") ||
 		strings.Contains(combined, "SERVICE_UNAVAILABLE") ||
+		strings.Contains(combined, "SCHEMA_CHANGE") ||
+		strings.Contains(combined, "DOING SCHEMA CHANGE") ||
+		strings.Contains(combined, "IS NOT NORMAL") ||
+		strings.Contains(combined, "TXN_CONFLICT") ||
+		strings.Contains(combined, "TABLET_NOT_FOUND") ||
 		strings.Contains(combined, "TRY AGAIN")
 }
 

@@ -1606,3 +1606,79 @@ func TestRound68_DoctorEnhancedChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestRound69_CLIFlagsTranspileAndDoctorHealthFallback(t *testing.T) {
+	// 1. normalizeBESchemeCLI and --doris-vector-ann-ivf-nlist validation
+	for _, tc := range []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"", "", false},
+		{"HTTP", "http", false},
+		{"https", "https", false},
+		{"ftp", "", true},
+	} {
+		got, err := normalizeBESchemeCLI(tc.in)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Fatalf("normalizeBESchemeCLI(%q) = (%q, %v), want (%q, err=%v)", tc.in, got, err, tc.want, tc.wantErr)
+		}
+	}
+
+	fs := flag.NewFlagSet("test-r69", flag.ContinueOnError)
+	ddlFlags := registerCommonDDLFlags(fs)
+	if err := fs.Parse([]string{"--doris-table-key-model=duplicate", "--doris-vector-ann=ivf", "--doris-vector-ann-ivf-nlist=256"}); err != nil {
+		t.Fatalf("parse ddl flags: %v", err)
+	}
+	opts, trMode, allowPush, err := ddlFlags.buildDDLOptions(false)
+	if err != nil {
+		t.Fatalf("buildDDLOptions: %v", err)
+	}
+	if opts.VectorANNNList != 256 || opts.TableKeyModel != "duplicate" || opts.StoreRowColumn != nil || trMode != "ivf" || !allowPush {
+		t.Fatalf("unexpected buildDDLOptions output: opts=%+v trMode=%q allowPush=%v", opts, trMode, allowPush)
+	}
+
+	// 2. transpile subcommand accepts common DDL + IVF flags and emits CREATE TABLE DDL with DUPLICATE KEY + nlist.
+	var trOut, trErr bytes.Buffer
+	queryJSON := `{"knn":{"field":"emb","query_vector":[1,0,0,0],"k":2,"num_candidates":10}}`
+	mappingPath := filepath.Join(t.TempDir(), "map.json")
+	if err := os.WriteFile(mappingPath, []byte(`{"properties":{"emb":{"type":"dense_vector","dims":4,"similarity":"cosine"}}}`), 0o600); err != nil {
+		t.Fatalf("write mapping: %v", err)
+	}
+	if err := runTranspileSubcommandErr([]string{
+		"--mapping", mappingPath,
+		"--format", "json",
+		"--doris-table-key-model", "duplicate",
+		"--doris-vector-ann", "ivf",
+		"--doris-vector-ann-ivf-nlist", "256",
+	}, strings.NewReader(queryJSON), &trOut, &trErr); err != nil {
+		t.Fatalf("transpile failed: %v stderr=%s", err, trErr.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(trOut.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal transpile json: %v\n%s", err, trOut.String())
+	}
+	ddlStr, _ := payload["create_table_ddl"].(string)
+	hitsStr, _ := payload["hits_sql"].(string)
+	if !strings.Contains(ddlStr, "DUPLICATE KEY") || !strings.Contains(ddlStr, `"nlist" = "256"`) || !strings.Contains(hitsStr, "inner_product_approximate") {
+		t.Fatalf("expected DUPLICATE KEY + nlist=256 + cosine ANN pushdown in transpile output, got ddl:\n%s\nhits:\n%s", ddlStr, hitsStr)
+	}
+
+	// 3. doctor checkDoctorFEHTTP falls back from 404 /api/bootstrap to 200 /api/health.
+	feHealthFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/bootstrap" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.Path == "/api/health" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer feHealthFallback.Close()
+	code, hErr := checkDoctorFEHTTP(context.Background(), feHealthFallback.URL, "", "")
+	if hErr != nil || code != http.StatusOK {
+		t.Fatalf("expected /api/health fallback 200, got code=%d err=%v", code, hErr)
+	}
+}

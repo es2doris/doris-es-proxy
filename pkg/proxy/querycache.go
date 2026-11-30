@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 )
@@ -38,12 +39,14 @@ const (
 	defaultShardRequestCacheMaxEntriesR63    = 512
 	defaultShardRequestCacheMaxBytesR63      = 64 << 20 // 64 MiB total payload budget
 	defaultShardRequestCacheMaxEntryBytesR63 = 1 << 20  // 1 MiB per-entry payload cap
+	defaultShardRequestCacheTTLR69           = 60 * time.Second
 )
 
 type shardRequestCacheEntryR63 struct {
 	payload        []byte
 	unindexedField []string
 	targets        []string
+	expiresAtNs    int64
 }
 
 type shardRequestCacheStoreR63 struct {
@@ -54,6 +57,7 @@ type shardRequestCacheStoreR63 struct {
 	maxSize        int
 	maxBytes       int64
 	maxEntryBytes  int64
+	ttl            time.Duration
 	totalBytes     int64
 	hitsByIdx      map[string]int64
 	missesByIdx    map[string]int64
@@ -458,8 +462,27 @@ func (s *Server) lookupShardRequestCacheR63(key string) (map[string]any, []strin
 	if st == nil || key == "" {
 		return nil, nil, false
 	}
+	nowNs := time.Now().UnixNano()
 	st.mu.Lock()
 	entry, ok := st.entries[key]
+	if ok && entry.expiresAtNs > 0 && nowNs > entry.expiresAtNs {
+		st.removeFromOrderLocked(key)
+		evBytes := int64(len(entry.payload))
+		st.totalBytes -= evBytes
+		if st.totalBytes < 0 {
+			st.totalBytes = 0
+		}
+		for _, et := range entry.targets {
+			st.evictionsByIdx[et]++
+			st.bytesByIdx[et] -= evBytes
+			if st.bytesByIdx[et] < 0 {
+				st.bytesByIdx[et] = 0
+			}
+		}
+		delete(st.entries, key)
+		st.mu.Unlock()
+		return nil, nil, false
+	}
 	if ok && len(entry.payload) > 0 {
 		st.touchOrderLocked(key)
 	}
@@ -564,10 +587,15 @@ func (s *Server) storeAndRecordShardRequestCacheMissR63(key string, targets []st
 			st.bytesByIdx[t] += entryBytes
 		}
 	}
+	ttl := st.ttl
+	if ttl <= 0 {
+		ttl = defaultShardRequestCacheTTLR69
+	}
 	st.entries[key] = shardRequestCacheEntryR63{
 		payload:        encoded,
 		unindexedField: append([]string(nil), unindexed...),
 		targets:        cpTargets,
+		expiresAtNs:    time.Now().Add(ttl).UnixNano(),
 	}
 }
 

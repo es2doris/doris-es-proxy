@@ -43,17 +43,22 @@ type catalogEntryDigestR67 struct {
 }
 
 type catalogCompiledIndexDeltaR67 struct {
-	entityKey             string
-	deleted               bool
-	compiled              *schema.IndexSchema
-	defaultPipeline       string
-	finalPipeline         string
-	customSettings        map[string]any
-	closed                bool
-	legacyTypeName        string
-	es8Mode               *bool
-	fieldAddedAtSeqNo     map[string]int64
-	adoptedConstantFields []string
+	entityKey                  string
+	deleted                    bool
+	compiled                   *schema.IndexSchema
+	defaultPipeline            string
+	finalPipeline              string
+	customSettings             map[string]any
+	closed                     bool
+	legacyTypeName             string
+	es8Mode                    *bool
+	fieldAddedAtSeqNo          map[string]int64
+	adoptedConstantFields      []string
+	dorisTableKeyModel         string
+	dorisAutoPartitionInterval string
+	dorisAutoPartitionColumn   string
+	dorisVectorANNActive       bool
+	dorisVectorNormalizeCosine bool
 }
 
 type catalogParsedDeltaR67 struct {
@@ -100,14 +105,15 @@ type CatalogSyncer struct {
 	ddlMu      sync.Mutex
 	indexDDLMu map[string]*refCountedDDLLockR69
 
-	lifecycleMu     sync.Mutex
-	tickerMu        sync.Mutex
-	stopCancel      context.CancelFunc
-	doneCh          chan struct{}
-	lastPurgeAt     time.Time
-	tombstoneRetent time.Duration
-	lastSyncUnixNs  atomic.Int64
-	intervalNs      atomic.Int64
+	lifecycleMu         sync.Mutex
+	tickerMu            sync.Mutex
+	stopCancel          context.CancelFunc
+	doneCh              chan struct{}
+	lastPurgeAt         time.Time
+	tombstoneRetent     time.Duration
+	lastSyncUnixNs      atomic.Int64
+	lastFullReconcileAt atomic.Int64
+	intervalNs          atomic.Int64
 }
 
 func newCatalogSyncer(s *Server) *CatalogSyncer {
@@ -232,14 +238,19 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 
 	var spec esast.MappingSpec
 	var metaEnv struct {
-		DefaultPipeline       string           `json:"_default_pipeline,omitempty"`
-		FinalPipeline         string           `json:"_final_pipeline,omitempty"`
-		CustomSettings        map[string]any   `json:"_custom_settings,omitempty"`
-		Closed                bool             `json:"_closed,omitempty"`
-		LegacyTypeName        string           `json:"_legacy_type_name,omitempty"`
-		ES8Mode               *bool            `json:"_es8_mode,omitempty"`
-		FieldAddedAtSeqNo     map[string]int64 `json:"_field_added_seq_no,omitempty"`
-		AdoptedConstantFields []string         `json:"_adopted_constant_fields,omitempty"`
+		DefaultPipeline            string           `json:"_default_pipeline,omitempty"`
+		FinalPipeline              string           `json:"_final_pipeline,omitempty"`
+		CustomSettings             map[string]any   `json:"_custom_settings,omitempty"`
+		Closed                     bool             `json:"_closed,omitempty"`
+		LegacyTypeName             string           `json:"_legacy_type_name,omitempty"`
+		ES8Mode                    *bool            `json:"_es8_mode,omitempty"`
+		FieldAddedAtSeqNo          map[string]int64 `json:"_field_added_seq_no,omitempty"`
+		AdoptedConstantFields      []string         `json:"_adopted_constant_fields,omitempty"`
+		DorisTableKeyModel         string           `json:"_doris_table_key_model,omitempty"`
+		DorisAutoPartitionInterval string           `json:"_doris_auto_partition_interval,omitempty"`
+		DorisAutoPartitionColumn   string           `json:"_doris_auto_partition_column,omitempty"`
+		DorisVectorANNActive       bool             `json:"_doris_vector_ann_active,omitempty"`
+		DorisVectorNormalizeCosine bool             `json:"_doris_vector_normalize_cosine,omitempty"`
 	}
 	if len(strings.TrimSpace(e.PayloadJSON)) > 0 && e.PayloadJSON != "null" {
 		_ = json.Unmarshal([]byte(e.PayloadJSON), &spec)
@@ -267,6 +278,21 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 			compiled.SyntheticSource = true
 		}
 	}
+	if metaEnv.DorisTableKeyModel != "" {
+		compiled.TableKeyModel = metaEnv.DorisTableKeyModel
+	}
+	if metaEnv.DorisAutoPartitionInterval != "" {
+		compiled.AutoPartitionInterval = metaEnv.DorisAutoPartitionInterval
+	}
+	if metaEnv.DorisAutoPartitionColumn != "" {
+		compiled.AutoPartitionColumn = metaEnv.DorisAutoPartitionColumn
+	}
+	if metaEnv.DorisVectorANNActive {
+		compiled.VectorANNActive = true
+	}
+	if metaEnv.DorisVectorNormalizeCosine {
+		compiled.VectorNormalizeCosine = true
+	}
 
 	out.compiled = compiled
 	out.defaultPipeline = metaEnv.DefaultPipeline
@@ -277,6 +303,11 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	out.es8Mode = metaEnv.ES8Mode
 	out.fieldAddedAtSeqNo = metaEnv.FieldAddedAtSeqNo
 	out.adoptedConstantFields = metaEnv.AdoptedConstantFields
+	out.dorisTableKeyModel = metaEnv.DorisTableKeyModel
+	out.dorisAutoPartitionInterval = metaEnv.DorisAutoPartitionInterval
+	out.dorisAutoPartitionColumn = metaEnv.DorisAutoPartitionColumn
+	out.dorisVectorANNActive = metaEnv.DorisVectorANNActive
+	out.dorisVectorNormalizeCosine = metaEnv.DorisVectorNormalizeCosine
 	return out
 }
 
@@ -318,26 +349,46 @@ func (cs *CatalogSyncer) IsFreshWithinInterval() bool {
 	return time.Since(time.Unix(0, last)) < time.Duration(iv)
 }
 
+const (
+	defaultCatalogWatermarkLookbackMsR69   int64 = 15000
+	defaultCatalogFullReconcileIntervalR69       = 5 * time.Minute
+)
+
 func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error {
 	s := cs.server
 	since := cs.lastEpochMs.Load()
 	wasSyncedOnce := cs.syncedOnce.Load()
+	lastFull := cs.lastFullReconcileAt.Load()
+	needFullReconcile := !wasSyncedOnce || since <= 0 || lastFull <= 0 || time.Since(time.Unix(0, lastFull)) >= defaultCatalogFullReconcileIntervalR69
 	var (
-		entries []CatalogEntry
-		err     error
+		entries  []CatalogEntry
+		err      error
+		usedFull bool
 	)
-	if inc, okInc := s.backend.(IncrementalCatalogBackend); okInc && wasSyncedOnce && since > 0 {
-		entries, err = inc.LoadCatalogEntriesSince(ctx, s.dorisDB, since)
+	if inc, okInc := s.backend.(IncrementalCatalogBackend); okInc && !needFullReconcile {
+		lookback := defaultCatalogWatermarkLookbackMsR69
+		if since > 1e14 {
+			lookback *= 1000
+		}
+		querySince := since - lookback
+		if querySince < 1 {
+			querySince = 1
+		}
+		entries, err = inc.LoadCatalogEntriesSince(ctx, s.dorisDB, querySince)
 	} else {
+		usedFull = true
 		entries, err = cb.LoadCatalogEntries(ctx, s.dorisDB)
 	}
 	if err != nil {
 		s.RecordCatalogSyncMetric("error")
 		return err
 	}
-	cs.syncedOnce.Store(true)
-
 	now := time.Now()
+	cs.syncedOnce.Store(true)
+	if usedFull {
+		cs.lastFullReconcileAt.Store(now.UnixNano())
+	}
+
 	cs.stateMu.Lock()
 	retent := cs.tombstoneRetent
 	if retent <= 0 {
@@ -356,7 +407,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			}
 		}
 		cs.stateMu.Unlock()
-		if shouldPurge && (wasSyncedOnce && since > 0) {
+		if shouldPurge && len(expiredTombstoneKeys) > 0 {
 			if purger, okPurge := s.backend.(CatalogTombstonePurger); okPurge {
 				cutoff := catalogTombstoneCutoffEpochR68(now, retent, since)
 				if _, purgeErr := purger.PurgeCatalogTombstones(ctx, s.dorisDB, cutoff); purgeErr != nil {
@@ -411,18 +462,22 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	}
 	cs.stateMu.Unlock()
 
+	purgedDigestKeys := make(map[string]struct{})
 	if shouldPurge {
-		if purger, okPurge := s.backend.(CatalogTombstonePurger); okPurge && (len(purgeCandidates) > 0 || (wasSyncedOnce && refEpoch > 0) || len(staleTombstoneKeys) > 0) {
+		if purger, okPurge := s.backend.(CatalogTombstonePurger); okPurge && (len(purgeCandidates) > 0 || len(staleTombstoneKeys) > 0) {
 			cutoff := catalogTombstoneCutoffEpochR68(now, retent, refEpoch)
 			if _, purgeErr := purger.PurgeCatalogTombstones(ctx, s.dorisDB, cutoff); purgeErr != nil {
 				s.logWarn("failed to purge expired catalog tombstones", "error", purgeErr.Error())
 			} else {
 				cs.stateMu.Lock()
 				for _, pe := range purgeCandidates {
-					delete(cs.seenDigests, pe.EntityType+"\x00"+pe.EntityKey)
+					dk := pe.EntityType + "\x00" + pe.EntityKey
+					delete(cs.seenDigests, dk)
+					purgedDigestKeys[dk] = struct{}{}
 				}
 				for _, dk := range staleTombstoneKeys {
 					delete(cs.seenDigests, dk)
+					purgedDigestKeys[dk] = struct{}{}
 				}
 				cs.lastPurgeAt = time.Now()
 				cs.stateMu.Unlock()
@@ -432,8 +487,10 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				if delErr := cb.DeleteCatalogEntry(ctx, s.dorisDB, pe.EntityType, pe.EntityKey); delErr != nil {
 					s.logWarn("failed to purge expired catalog tombstone", "entity_type", pe.EntityType, "entity_key", pe.EntityKey, "error", delErr.Error())
 				} else {
+					dk := pe.EntityType + "\x00" + pe.EntityKey
 					cs.stateMu.Lock()
-					delete(cs.seenDigests, pe.EntityType+"\x00"+pe.EntityKey)
+					delete(cs.seenDigests, dk)
+					purgedDigestKeys[dk] = struct{}{}
 					cs.stateMu.Unlock()
 				}
 			}
@@ -653,6 +710,31 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			if d.es8Mode != nil {
 				compiled.ES8Mode = *d.es8Mode
 			}
+			if d.dorisTableKeyModel != "" {
+				compiled.TableKeyModel = d.dorisTableKeyModel
+			} else if prevSchema != nil && prevSchema.TableKeyModel != "" {
+				compiled.TableKeyModel = prevSchema.TableKeyModel
+			}
+			if d.dorisAutoPartitionInterval != "" {
+				compiled.AutoPartitionInterval = d.dorisAutoPartitionInterval
+			} else if prevSchema != nil && prevSchema.AutoPartitionInterval != "" {
+				compiled.AutoPartitionInterval = prevSchema.AutoPartitionInterval
+			}
+			if d.dorisAutoPartitionColumn != "" {
+				compiled.AutoPartitionColumn = d.dorisAutoPartitionColumn
+			} else if prevSchema != nil && prevSchema.AutoPartitionColumn != "" {
+				compiled.AutoPartitionColumn = prevSchema.AutoPartitionColumn
+			}
+			if d.dorisVectorANNActive {
+				compiled.VectorANNActive = true
+			} else if prevSchema != nil && prevSchema.VectorANNActive {
+				compiled.VectorANNActive = true
+			}
+			if d.dorisVectorNormalizeCosine {
+				compiled.VectorNormalizeCosine = true
+			} else if prevSchema != nil && prevSchema.VectorNormalizeCosine {
+				compiled.VectorNormalizeCosine = true
+			}
 			if len(d.fieldAddedAtSeqNo) > 0 {
 				if compiled.FieldAddedAtSeqNo == nil {
 					compiled.FieldAddedAtSeqNo = make(map[string]int64, len(d.fieldAddedAtSeqNo))
@@ -769,6 +851,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			if pd.deleted {
 				if _, existed := s.indexNextSeqNo[pd.entityKey]; existed {
 					stateChangedForCache = true
+					affectedIndices = append(affectedIndices, pd.entityKey)
 				}
 				delete(s.indexNextSeqNo, pd.entityKey)
 			} else {
@@ -778,6 +861,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				if pd.seqState.NextSeqNo > s.indexNextSeqNo[pd.entityKey] {
 					s.indexNextSeqNo[pd.entityKey] = pd.seqState.NextSeqNo
 					stateChangedForCache = true
+					affectedIndices = append(affectedIndices, pd.entityKey)
 				}
 			}
 		}
@@ -786,7 +870,12 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 
 	cs.stateMu.Lock()
 	for _, e := range changed {
-		cs.seenDigests[e.EntityType+"\x00"+e.EntityKey] = catalogEntryDigestR67{
+		dk := e.EntityType + "\x00" + e.EntityKey
+		if _, wasPurged := purgedDigestKeys[dk]; wasPurged {
+			delete(cs.seenDigests, dk)
+			continue
+		}
+		cs.seenDigests[dk] = catalogEntryDigestR67{
 			epochMs:     e.UpdatedEpochMs,
 			payloadHash: hashCatalogPayloadR67(e.PayloadJSON),
 		}

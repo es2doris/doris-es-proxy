@@ -141,11 +141,34 @@ func formatESDurationR61Admin(d time.Duration) string {
 	return fmt.Sprintf("%dns", d.Nanoseconds())
 }
 
+func isIdempotentDorisDDLErrorR69(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate column name") ||
+		strings.Contains(msg, "column already exists") ||
+		strings.Contains(msg, "duplicate key name") ||
+		strings.Contains(msg, "index already exists") ||
+		strings.Contains(msg, "already exists")
+}
+
 // effectiveTranspileOptsR61CRUD returns `s.transpileOpts` with `ES8Compat` populated from `s.isES8Mode(r)` (`F10`).
 func (s *Server) effectiveTranspileOptsR61CRUD(r *http.Request) transpiler.TranspilerOptions {
 	var opts transpiler.TranspilerOptions
 	if s != nil {
 		opts = s.transpileOpts
+		s.ddlOptsMu.RLock()
+		if s.annModeOverride != "" {
+			opts.VectorANNMode = s.annModeOverride
+		}
+		if s.annPushdownOverride != nil {
+			opts.AllowANNPushdown = *s.annPushdownOverride
+		}
+		if s.cosineANNPushdownOverride != nil {
+			opts.AllowCosineANNPushdown = *s.cosineANNPushdownOverride
+		}
+		s.ddlOptsMu.RUnlock()
 		opts.ES8Compat = s.isES8Mode(r)
 		opts.LegacyFlatMatchScore = !s.hasExplicitTargetESVersion()
 	} else {
@@ -2193,8 +2216,8 @@ func (s *Server) applyPutMappingTargetR67(
 			return http.StatusInternalServerError, "doris_ddl_exception", err.Error()
 		}
 	} else {
-		for _, stmt := range schema.GenerateAlterTableDDL(oldSchema, newSchema) {
-			if err := s.backend.ExecDDL(ctx, stmt); err != nil {
+		for _, stmt := range schema.GenerateAlterTableDDLWithOptions(oldSchema, newSchema, s.DorisDDLOptions()) {
+			if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 				return http.StatusInternalServerError, "doris_ddl_exception", err.Error()
 			}
 		}
@@ -4092,11 +4115,12 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 			}
 			cand := schema.CompileIndexSchema(s.dorisDB, indexName, mergedPreview)
 			cand.CopyIndexMappingSettingsFrom(idx)
+			s.applyDorisDDLOptionsToSchema(cand)
 			cand.ES8Mode = effES8
-			alterStmts := schema.GenerateAlterTableDDL(idx, cand)
+			alterStmts := schema.GenerateAlterTableDDLWithOptions(idx, cand, s.DorisDDLOptions())
 			if len(cand.Fields) > len(idx.Fields) || len(alterStmts) > 0 {
 				for _, stmt := range alterStmts {
-					if err := s.backend.ExecDDL(ctx, stmt); err != nil {
+					if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 						return nil, err
 					}
 				}

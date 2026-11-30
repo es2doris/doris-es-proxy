@@ -735,7 +735,9 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			)
 			cntStart := time.Now()
 			cntRows, cntErr := rowsBackend.QueryRows(fetchCtx, countSQL)
-			s.RecordSQLMetrics(time.Since(cntStart), cntErr)
+			if !isDorisSQL {
+				s.RecordSQLMetrics(time.Since(cntStart), cntErr)
+			}
 			if cntErr != nil {
 				s.RecordBM25ScanMetric("error")
 				return nil, cntErr
@@ -797,7 +799,9 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		)
 		sqlStart := time.Now()
 		rows, err := rowsBackend.QueryRows(fetchCtx, statsSQL)
-		s.RecordSQLMetrics(time.Since(sqlStart), err)
+		if !isDorisSQL {
+			s.RecordSQLMetrics(time.Since(sqlStart), err)
+		}
 		if err != nil {
 			s.RecordBM25ScanMetric("error")
 			return nil, err

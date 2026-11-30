@@ -659,21 +659,39 @@ func TestRound68_CatalogSyncer_MicrosPurgeStopCancelAndDeleteLock(t *testing.T) 
 		t.Fatalf("expected microsecond PurgeCatalogTombstones cutoff (>1e14), got %v", firstPurges)
 	}
 
-	// Reset lastPurgeAt and verify incremental empty poll STILL purges expired microsecond tombstones!
+	// Empty incremental poll with 0 known expired tombstones skips redundant DELETE.
 	srv.catalogSyncer.stateMu.Lock()
 	srv.catalogSyncer.lastPurgeAt = time.Time{}
 	srv.catalogSyncer.stateMu.Unlock()
 	if err := srv.syncCatalogFromBackend(context.Background()); err != nil {
-		t.Fatalf("incremental empty sync failed: %v", err)
+		t.Fatalf("incremental empty sync (0 tombstones) failed: %v", err)
 	}
 	if loadSinceCount.Load() == 0 {
 		t.Fatalf("expected LoadCatalogEntriesSince called on second sync")
 	}
 	mu.Lock()
+	afterZeroPurgeCount := len(purgedEpochs)
+	mu.Unlock()
+	if afterZeroPurgeCount != 1 {
+		t.Fatalf("expected empty incremental poll with 0 tombstones to skip DELETE, got %d purges", afterZeroPurgeCount)
+	}
+
+	// Re-seed an expired microsecond tombstone in seenDigests and verify incremental empty poll purges it.
+	srv.catalogSyncer.stateMu.Lock()
+	srv.catalogSyncer.lastPurgeAt = time.Time{}
+	srv.catalogSyncer.seenDigests["index\x00aged_micro_idx"] = catalogEntryDigestR67{
+		epochMs:     time.Now().Add(-10 * time.Minute).UnixMicro(),
+		payloadHash: deletedCatalogPayloadHashR68,
+	}
+	srv.catalogSyncer.stateMu.Unlock()
+	if err := srv.syncCatalogFromBackend(context.Background()); err != nil {
+		t.Fatalf("incremental empty sync failed: %v", err)
+	}
+	mu.Lock()
 	secondPurgeCount := len(purgedEpochs)
 	mu.Unlock()
 	if secondPurgeCount != 2 {
-		t.Fatalf("expected PurgeCatalogTombstones on empty incremental poll too, got %d purges", secondPurgeCount)
+		t.Fatalf("expected PurgeCatalogTombstones on empty incremental poll with expired tombstone, got %d purges", secondPurgeCount)
 	}
 
 	// 2. DeleteIndexDDLLock removes per-index mutex entry.

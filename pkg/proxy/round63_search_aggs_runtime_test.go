@@ -706,7 +706,9 @@ func TestRound63DataStreamTSDBAndLifecycleHelpers(t *testing.T) {
 	if !strings.Contains(enrichedErr, "in document with id 'doc-9'") || !strings.Contains(enrichedErr, "Preview of field's value") {
 		t.Fatalf("unexpected enriched mapper error: %s", enrichedErr)
 	}
-	srv.backfillIndexSchemaPreserveVersionR63(context.Background(), "plain-r63-idx", srv.indices["plain-r63-idx"])
+	if err := srv.backfillIndexSchemaPreserveVersionR63(context.Background(), "plain-r63-idx", srv.indices["plain-r63-idx"]); err != nil {
+		t.Fatalf("backfillIndexSchemaPreserveVersionR63 failed: %v", err)
+	}
 
 	srv.mu.Lock()
 	dsMap := map[string]any{

@@ -443,6 +443,17 @@ type Server struct {
 	esDistributionMu              sync.RWMutex
 	esDistribution                string
 	streamLoadMetricsWired        bool
+	seqStateMu                    sync.Mutex
+	dirtyIndexSeqs                map[string]int64
+	seqFlushInterval              time.Duration
+	seqFlushConfigured            bool
+	seqFlushRunning               bool
+	seqFlushClosed                bool
+	seqFlushStopCh                chan struct{}
+	seqFlushDoneCh                chan struct{}
+	annModeOverride               string
+	annPushdownOverride           *bool
+	cosineANNPushdownOverride     *bool
 }
 
 func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerOptions) *Server {
@@ -562,6 +573,7 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 			s.RecordSQLMetrics(dur, err)
 		})
 		s.streamLoadMetricsWired = db.SetStreamLoadMetricsRecorder(s.RecordStreamLoadMetrics)
+		s.seqFlushInterval = defaultSeqStateFlushIntervalR69
 	}
 	s.coalescer = newStreamLoadCoalescer(func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
 		slStart := time.Now()
@@ -620,6 +632,20 @@ func (s *Server) AllowTestFixtureAuth() bool {
 		return false
 	}
 	return s.allowTestFixtureAuth.Load()
+}
+
+// SetTranspilerANNOptionsR69 updates vector ANN transpiler options safely from background probes.
+func (s *Server) SetTranspilerANNOptionsR69(mode string, allowPushdown, allowCosine bool) {
+	if s == nil {
+		return
+	}
+	ap := allowPushdown
+	ac := allowCosine
+	s.ddlOptsMu.Lock()
+	s.annModeOverride = strings.TrimSpace(mode)
+	s.annPushdownOverride = &ap
+	s.cosineANNPushdownOverride = &ac
+	s.ddlOptsMu.Unlock()
 }
 
 // SetDorisDDLOptions configures Doris DDL generation options (replication, cloud mode, buckets, key model, ANN mode).
@@ -861,19 +887,29 @@ func (s *Server) Close(ctx context.Context) error {
 		drainCtx, cancel = context.WithTimeout(drainCtx, 2*time.Second)
 		defer cancel()
 	}
+	s.waitAsyncTasksDrainR68(drainCtx)
+	err := s.coalescer.Close(drainCtx)
+	s.stopSeqStateFlusher()
+	s.seqStateMu.Lock()
+	pendingSeqs := s.dirtyIndexSeqs
+	s.dirtyIndexSeqs = nil
+	s.seqStateMu.Unlock()
 	s.mu.RLock()
-	seqSnap := make(map[string]int64, len(s.indexNextSeqNo))
+	seqSnap := make(map[string]int64, len(s.indexNextSeqNo)+len(pendingSeqs))
 	for idxName, seq := range s.indexNextSeqNo {
 		if seq > 0 {
 			seqSnap[idxName] = seq
 		}
 	}
 	s.mu.RUnlock()
-	for idxName, seq := range seqSnap {
-		s.persistIndexSeqState(drainCtx, idxName, seq)
+	for idxName, seq := range pendingSeqs {
+		if seq > seqSnap[idxName] {
+			seqSnap[idxName] = seq
+		}
 	}
-	err := s.coalescer.Close(drainCtx)
-	s.waitAsyncTasksDrainR68(drainCtx)
+	for idxName, seq := range seqSnap {
+		s.writeIndexSeqStateImmediate(drainCtx, idxName, seq)
+	}
 	s.staticRepoMu.Lock()
 	s.staticPathRepos = nil
 	s.staticAllowedRepoURLs = nil
@@ -886,6 +922,19 @@ func (s *Server) Close(ctx context.Context) error {
 }
 
 // SetBulkCoalesce configures group-commit Stream Load micro-batching across concurrent write requests.
+func (s *Server) shouldPrefetchBulkOpExistingDocR69(ctx context.Context, idxName, action string, autoID, hasOCC bool) bool {
+	if autoID && (action == "index" || action == "create") && !hasOCC {
+		return false
+	}
+	if s.coalescer.Enabled() && action == "index" && !hasOCC {
+		roSc := s.getOrCompileReadOnlySchema(ctx, idxName)
+		if roSc != nil && strings.EqualFold(strings.TrimSpace(roSc.TableKeyModel), "duplicate") && roSc.IndexMode != "time_series" {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) SetBulkCoalesce(window time.Duration, maxBytes int) {
 	s.coalescer.Configure(window, maxBytes)
 }
@@ -1301,6 +1350,21 @@ func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *
 			if len(adoptedCK) > 0 {
 				sort.Strings(adoptedCK)
 				payloadMap["_adopted_constant_fields"] = adoptedCK
+			}
+			if idxSchema.TableKeyModel != "" {
+				payloadMap["_doris_table_key_model"] = idxSchema.TableKeyModel
+			}
+			if idxSchema.AutoPartitionInterval != "" {
+				payloadMap["_doris_auto_partition_interval"] = idxSchema.AutoPartitionInterval
+			}
+			if idxSchema.AutoPartitionColumn != "" {
+				payloadMap["_doris_auto_partition_column"] = idxSchema.AutoPartitionColumn
+			}
+			if idxSchema.VectorANNActive {
+				payloadMap["_doris_vector_ann_active"] = true
+			}
+			if idxSchema.VectorNormalizeCosine {
+				payloadMap["_doris_vector_normalize_cosine"] = true
 			}
 		}
 		if defPipe != "" {
@@ -3992,6 +4056,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		s.mu.RUnlock()
 	}
 	_ = s.coalescer.FlushAll(r.Context())
+	s.FlushPendingIndexSeqStates(r.Context())
 	s.queryCache.InvalidateAll()
 	totalShards := 0
 	successfulShards := 0
@@ -5901,15 +5966,28 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	isDupKey := idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate")
 	var nextVer int64
 	if hasAssignedVer {
 		nextVer = assignedVer
-		if !wasExisting {
+		if wasExisting && isDupKey {
+			if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+				s.queryCache.InvalidateAll()
+				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+				return
+			}
+		} else if !wasExisting && (existingHit != nil || s.wasDocDeletedRound60(indexName, docID)) {
 			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
 		}
 	} else if wasExisting {
 		if isTSDBWrite {
 			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+		} else if isDupKey {
+			if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+				s.queryCache.InvalidateAll()
+				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+				return
+			}
 		}
 		if curVer < 0 {
 			nextVer = 1
@@ -5924,10 +6002,14 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		if tombVer > 0 {
 			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
 			nextVer = tombVer + 1
-		} else if usedPhys, _ := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); usedPhys || existingHit == nil {
-			nextVer = 1
-		} else if existingHit.Version > 0 {
-			nextVer = existingHit.Version + 1
+		} else if existingHit != nil || s.wasDocDeletedRound60(indexName, docID) {
+			if usedPhys, _ := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); usedPhys || existingHit == nil {
+				nextVer = 1
+			} else if existingHit.Version > 0 {
+				nextVer = existingHit.Version + 1
+			} else {
+				nextVer = 1
+			}
 		} else {
 			nextVer = 1
 		}
@@ -7391,7 +7473,9 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			if destWasExisting && destExisting != nil {
 				nextVersion = destExisting.Version + 1
 			} else {
-				_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+				if s.wasDocDeletedRound60(indexName, docID) {
+					_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+				}
 				nextVersion = 1
 			}
 		} else if found && existingHit != nil {
@@ -7400,7 +7484,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			} else {
 				nextVersion = existingHit.Version + 1
 			}
-		} else {
+		} else if existingHit != nil || s.wasDocDeletedRound60(indexName, docID) {
 			if usedPhys, _ := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); usedPhys || existingHit == nil {
 				nextVersion = 1
 			} else if existingHit.Version > 0 {
@@ -7408,6 +7492,8 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			} else {
 				nextVersion = 1
 			}
+		} else {
+			nextVersion = 1
 		}
 
 		docShard := s.shardForDocRoutingRound60(indexName, docID, effRouting)
@@ -7467,6 +7553,13 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else {
+			if idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate") && ((rerouted && destWasExisting) || (!rerouted && found)) {
+				if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+					s.queryCache.InvalidateAll()
+					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+					return
+				}
+			}
 			shredded, updatedSchema, err := s.shredDocumentCopyOnWriteAutoDimsR62Search(r.Context(), indexName, idxSchema, docID, nextVersion, false, mutatedSource)
 			idxSchema = updatedSchema
 			if err != nil {
@@ -9140,8 +9233,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opErrReason[idx] = writeErr.Error()
 				continue
 			}
-			isFastAutoIDInsert := op.AutoGeneratedID && (op.Action == "index" || op.Action == "create") && op.Version == nil && op.IfSeqNo == nil && op.IfPrimaryTerm == nil
-			if opErrStatus[idx] == 0 && !isFastAutoIDInsert && !s.isIndexClosed(idxName) && op.ID != "" {
+			hasOCC := op.Version != nil || op.IfSeqNo != nil || op.IfPrimaryTerm != nil
+			if opErrStatus[idx] == 0 && !s.isIndexClosed(idxName) && op.ID != "" && s.shouldPrefetchBulkOpExistingDocR69(r.Context(), idxName, op.Action, op.AutoGeneratedID, hasOCC) {
 				idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
 			}
 			continue
@@ -9167,8 +9260,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if blocked, _ := s.isIndexWriteBlocked(idxName); blocked {
 			continue
 		}
-		isFastAutoIDInsert := op.AutoGeneratedID && (op.Action == "index" || op.Action == "create") && op.Version == nil && op.IfSeqNo == nil && op.IfPrimaryTerm == nil
-		if opErrStatus[idx] == 0 && !isFastAutoIDInsert && (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" {
+		hasOCC := op.Version != nil || op.IfSeqNo != nil || op.IfPrimaryTerm != nil
+		if opErrStatus[idx] == 0 && (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" && s.shouldPrefetchBulkOpExistingDocR69(r.Context(), idxName, op.Action, op.AutoGeneratedID, hasOCC) {
 			idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
 		}
 	}
@@ -10269,7 +10362,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			refreshedIndicesInBatch[targetIndex] = true
 		}
 
-		needsPhysDel := deleted || deletedInBatch[targetIndex+"\x00"+op.ID] || s.wasDocDeletedRound60(targetIndex, op.ID) || (isTSDBBulkOp && wasExistingBeforeOp)
+		isDupKeyBulkOp := idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate")
+		needsPhysDel := deleted || deletedInBatch[targetIndex+"\x00"+op.ID] || s.wasDocDeletedRound60(targetIndex, op.ID) || ((isTSDBBulkOp || isDupKeyBulkOp) && wasExistingBeforeOp)
 		var cachedShred []byte
 		if !deleted && len(shreddedFirst) > 0 {
 			cachedShred = shreddedFirst
@@ -11934,7 +12028,7 @@ func (s *Server) executeSearchRequest(
 		errReason           string
 		errPayload          map[string]any
 	}
-	runTarget := func(indexName string) (out targetSearchResR68) {
+	runTarget := func(targetCtx context.Context, indexName string) (out targetSearchResR68) {
 		out.indexName = indexName
 		errRes := func(st int, et, er string, payload map[string]any) targetSearchResR68 {
 			out.errStatus = st
@@ -11943,7 +12037,7 @@ func (s *Server) executeSearchRequest(
 			out.errPayload = payload
 			return out
 		}
-		rawIdxSchema := s.getOrCompileReadOnlySchema(ctx, indexName)
+		rawIdxSchema := s.getOrCompileReadOnlySchema(targetCtx, indexName)
 		out.rawIdxSchema = rawIdxSchema
 		if req != nil && req.Source != nil && !req.Source.Disabled && isIndexSourceDisabledRound59(rawIdxSchema) {
 			return errRes(http.StatusBadRequest, "illegal_argument_exception",
@@ -12179,11 +12273,11 @@ func (s *Server) executeSearchRequest(
 		}
 		out.unindexedFields = unindexedFieldsForPlan
 
-		hitsCtx := ctx
+		hitsCtx := targetCtx
 		if rawIdxSchema != nil && !rawIdxSchema.SyntheticSource && !rawIdxSchema.SourceDisabled() && !schemaHasDerivedDocFieldsR68(rawIdxSchema) {
 			inc, exc := rawIdxSchema.SourceIncludesExcludes()
 			if len(inc) == 0 && len(exc) == 0 {
-				hitsCtx = WithSkipRawDocProjection(ctx, true)
+				hitsCtx = WithSkipRawDocProjection(targetCtx, true)
 			}
 		}
 		var (
@@ -12204,33 +12298,50 @@ func (s *Server) executeSearchRequest(
 			}
 		}
 		if plan.HitsSQL != "" && (plan.AggsSQL != "" || rowsBackend != nil) {
+			qCtx, qCancel := context.WithCancel(targetCtx)
+			qHitsCtx := WithSkipRawDocProjection(qCtx, true)
+			if rawIdxSchema == nil || rawIdxSchema.SyntheticSource || rawIdxSchema.SourceDisabled() || schemaHasDerivedDocFieldsR68(rawIdxSchema) {
+				qHitsCtx = qCtx
+			} else {
+				inc, exc := rawIdxSchema.SourceIncludesExcludes()
+				if len(inc) > 0 || len(exc) > 0 {
+					qHitsCtx = qCtx
+				}
+			}
 			var wg sync.WaitGroup
 			if plan.HitsSQL != "" {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					hits, hitsErr = s.backend.QueryHits(hitsCtx, plan.HitsSQL)
+					hits, hitsErr = s.backend.QueryHits(qHitsCtx, plan.HitsSQL)
+					if hitsErr != nil && !isTableNotFoundError(hitsErr) {
+						qCancel()
+					}
 				}()
 			}
 			if plan.AggsSQL != "" {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					aggRows, aggsErr = s.backend.QueryAggs(ctx, plan.AggsSQL)
+					aggRows, aggsErr = s.backend.QueryAggs(qCtx, plan.AggsSQL)
+					if aggsErr != nil && !isTableNotFoundError(aggsErr) {
+						qCancel()
+					}
 				}()
 			}
 			if rowsBackend != nil {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					collapseMaxRows, collapseMaxErr = rowsBackend.QueryRows(ctx, plan.CollapseMaxScoreSQL)
+					collapseMaxRows, collapseMaxErr = rowsBackend.QueryRows(qCtx, plan.CollapseMaxScoreSQL)
 				}()
 			}
 			wg.Wait()
+			qCancel()
 		} else if plan.HitsSQL != "" {
 			hits, hitsErr = s.backend.QueryHits(hitsCtx, plan.HitsSQL)
 		} else if plan.AggsSQL != "" {
-			aggRows, aggsErr = s.backend.QueryAggs(ctx, plan.AggsSQL)
+			aggRows, aggsErr = s.backend.QueryAggs(targetCtx, plan.AggsSQL)
 		}
 
 		if hitsErr != nil && !isTableNotFoundError(hitsErr) {
@@ -12719,7 +12830,7 @@ func (s *Server) executeSearchRequest(
 			cntReq := esast.SearchRequest{From: &zero, Size: &zero, AliasFilter: aliasFilters[indexName]}
 			var idxAllDocs int64
 			if cntPlan, cErr := tr.BuildSearchPlan(&cntReq); cErr == nil && cntPlan.AggsSQL != "" {
-				if cntRows, qErr := s.backend.QueryAggs(ctx, cntPlan.AggsSQL); qErr == nil {
+				if cntRows, qErr := s.backend.QueryAggs(targetCtx, cntPlan.AggsSQL); qErr == nil {
 					for _, cr := range cntRows {
 						if cr.AggName == "__meta_total" {
 							idxAllDocs = cr.effectiveCount()
@@ -12728,7 +12839,7 @@ func (s *Server) executeSearchRequest(
 					}
 				}
 			}
-			_, _, idxAllDocs = s.overlayUnrefreshedDocsOnHitsRound60(ctx, indexName, rawIdxSchema, cntReq.Query, 0, nil, nil, idxAllDocs)
+			_, _, idxAllDocs = s.overlayUnrefreshedDocsOnHitsRound60(targetCtx, indexName, rawIdxSchema, cntReq.Query, 0, nil, nil, idxAllDocs)
 			if idxAllDocs > 0 {
 				out.idxHasDocs = true
 			}
@@ -12740,9 +12851,10 @@ func (s *Server) executeSearchRequest(
 	useParallelFanout := len(targets) > 1 && (req == nil || req.TerminateAfter == nil || *req.TerminateAfter <= 0)
 	if !useParallelFanout {
 		for i, indexName := range targets {
-			targetResults[i] = runTarget(indexName)
+			targetResults[i] = runTarget(ctx, indexName)
 		}
 	} else {
+		fanoutCtx, fanoutCancel := context.WithCancel(ctx)
 		maxWorkers := 8
 		if len(targets) < maxWorkers {
 			maxWorkers = len(targets)
@@ -12754,15 +12866,24 @@ func (s *Server) executeSearchRequest(
 			go func() {
 				defer fanoutWG.Done()
 				for {
+					if fanoutCtx.Err() != nil {
+						return
+					}
 					i := int(nextTargetIdx.Add(1) - 1)
 					if i >= len(targets) {
 						return
 					}
-					targetResults[i] = runTarget(targets[i])
+					res := runTarget(fanoutCtx, targets[i])
+					targetResults[i] = res
+					if res.errStatus != 0 {
+						fanoutCancel()
+						return
+					}
 				}
 			}()
 		}
 		fanoutWG.Wait()
+		fanoutCancel()
 	}
 
 	threshold := s.getAutoPromoteThreshold()
@@ -27282,8 +27403,8 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	newSchema := schema.CompileIndexSchema(s.dorisDB, indexName, merged)
 	newSchema.CopyIndexMappingSettingsFrom(oldSchema)
 	s.applyDorisDDLOptionsToSchema(newSchema)
-	for _, stmt := range schema.GenerateAlterTableDDL(oldSchema, newSchema) {
-		if err := s.backend.ExecDDL(ctx, stmt); err != nil {
+	for _, stmt := range schema.GenerateAlterTableDDLWithOptions(oldSchema, newSchema, s.DorisDDLOptions()) {
+		if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 			s.logWarn("array promotion ALTER TABLE failed", "index", indexName, "error", err.Error())
 		}
 	}
@@ -27291,7 +27412,9 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	s.indices[indexName] = newSchema
 	s.mu.Unlock()
 	s.persistIndex(ctx, indexName, newSchema)
-	s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema)
+	if err := s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema); err != nil {
+		s.logWarn("array promotion backfill failed", "index", indexName, "error", err.Error())
+	}
 	s.invalidateBM25ForIndexR67(indexName)
 	s.queryCache.InvalidateAll()
 	return newSchema
@@ -36003,21 +36126,33 @@ func (s *Server) injectZeroFieldTermsAggRowsR65(
 }
 
 func schemaHasDerivedDocFieldsR68(s *schema.IndexSchema) bool {
-	if s == nil || s.RawMapping == nil {
+	if s == nil {
 		return false
 	}
-	return propsHaveDerivedDocFieldsR68(s.RawMapping.Properties)
+	if s.DefaultIgnoreMalformed != nil && *s.DefaultIgnoreMalformed {
+		return true
+	}
+	if s.RawMapping == nil {
+		return false
+	}
+	return propsHaveDerivedDocFieldsWithSubfieldR69(s.RawMapping.Properties, false)
 }
 
-func propsHaveDerivedDocFieldsR68(props map[string]esast.FieldProperty) bool {
-	for _, p := range props {
-		if p.Script != nil || p.CopyTo != nil || p.NullValue != nil || p.IgnoreAbove > 0 || (p.IgnoreMalformed != nil && *p.IgnoreMalformed) {
+func propsHaveDerivedDocFieldsWithSubfieldR69(props map[string]esast.FieldProperty, isSubfield bool) bool {
+	for name, p := range props {
+		if p.Script != nil || p.CopyTo != nil || p.NullValue != nil || (p.IgnoreMalformed != nil && *p.IgnoreMalformed) {
 			return true
 		}
-		if len(p.Properties) > 0 && propsHaveDerivedDocFieldsR68(p.Properties) {
+		if p.IgnoreAbove > 0 {
+			isStdKeywordSubfield := isSubfield && name == "keyword" && strings.EqualFold(strings.TrimSpace(p.Type), "keyword") && p.IgnoreAbove == 256
+			if !isStdKeywordSubfield {
+				return true
+			}
+		}
+		if len(p.Properties) > 0 && propsHaveDerivedDocFieldsWithSubfieldR69(p.Properties, false) {
 			return true
 		}
-		if len(p.Fields) > 0 && propsHaveDerivedDocFieldsR68(p.Fields) {
+		if len(p.Fields) > 0 && propsHaveDerivedDocFieldsWithSubfieldR69(p.Fields, true) {
 			return true
 		}
 	}

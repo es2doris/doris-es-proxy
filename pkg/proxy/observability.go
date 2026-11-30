@@ -188,8 +188,12 @@ func newProxyMetricsR67() *ProxyMetricsR67 {
 		httpByRoute:        make(map[httpRouteMetricKeyR67]*atomic.Uint64, 64),
 		sqlDuration:        newPromHistogramR67(defaultLatencyBucketsR67),
 		streamLoadDuration: newPromHistogramR67(defaultLatencyBucketsR67),
-		bm25Outcomes:       make(map[string]uint64, 8),
-		catSyncOutcomes:    make(map[string]uint64, 8),
+		bm25Outcomes: map[string]uint64{
+			"error": 0,
+		},
+		catSyncOutcomes: map[string]uint64{
+			"error": 0,
+		},
 	}
 }
 

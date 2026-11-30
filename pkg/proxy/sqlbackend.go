@@ -105,6 +105,12 @@ func ApplyDSNAuth(dsn, user, password string) string {
 // DorisSQLBackend implements `DorisBackend` over a pooled `*sql.DB` (MySQL wire protocol :9030)
 // for DDL, point queries, and search/aggregation SQL, paired with `StreamLoadClient` (:8030/:8040)
 // for high-throughput `/_bulk` and single-document writes.
+const (
+	tableColCapSkipRawDoc uint8 = 1 << iota
+	tableColCapSkipRouting
+	tableColCapSkipDeleteSign
+)
+
 type DorisSQLBackend struct {
 	db                  *sql.DB
 	streamLoad          *StreamLoadClient
@@ -115,6 +121,8 @@ type DorisSQLBackend struct {
 	sqlMetricsRecorder  func(op string, dur time.Duration, err error)
 	alwaysProjectRawDoc atomic.Bool
 	conditionalRawDoc   atomic.Bool
+	tableColCapsMu      sync.RWMutex
+	tableColCaps        map[string]uint8
 }
 
 var (
@@ -337,6 +345,7 @@ func (b *DorisSQLBackend) execDDLWithOp(ctx context.Context, ddl, op string) err
 		}
 		_, err := b.db.ExecContext(ctx, ddl)
 		if err == nil {
+			b.clearTableColCaps()
 			b.recordSQLOp(op, start, nil)
 			return nil
 		}
@@ -1968,6 +1977,82 @@ func scanDocPointRow(
 	}
 }
 
+func (b *DorisSQLBackend) clearTableColCaps() {
+	if b == nil {
+		return
+	}
+	b.tableColCapsMu.Lock()
+	b.tableColCaps = nil
+	b.tableColCapsMu.Unlock()
+}
+
+func (b *DorisSQLBackend) filterPointCandidatesByCaps(dbName, table string, candidates []string) []string {
+	if b == nil || len(candidates) <= 1 {
+		return candidates
+	}
+	key := dbName + "\x00" + table
+	b.tableColCapsMu.RLock()
+	mask := b.tableColCaps[key]
+	b.tableColCapsMu.RUnlock()
+	if mask == 0 {
+		return candidates
+	}
+	filtered := make([]string, 0, len(candidates))
+	for _, q := range candidates {
+		if mask&tableColCapSkipRawDoc != 0 && strings.Contains(q, "CAST(`_doc` AS STRING)") {
+			continue
+		}
+		if mask&tableColCapSkipRouting != 0 && strings.Contains(q, "`_routing`") {
+			continue
+		}
+		if mask&tableColCapSkipDeleteSign != 0 && strings.Contains(q, "`__DORIS_DELETE_SIGN__`") {
+			continue
+		}
+		filtered = append(filtered, q)
+	}
+	if len(filtered) == 0 {
+		return candidates[len(candidates)-1:]
+	}
+	return filtered
+}
+
+func (b *DorisSQLBackend) recordPointTableColCaps(dbName, table string, cols []string) {
+	if b == nil || len(cols) == 0 {
+		return
+	}
+	var hasRawDoc, hasRouting, hasDeleteSign bool
+	for _, c := range cols {
+		switch strings.ToLower(strings.TrimSpace(c)) {
+		case "_raw_doc", "_doc":
+			hasRawDoc = true
+		case "_routing":
+			hasRouting = true
+		case "__doris_delete_sign__":
+			hasDeleteSign = true
+		}
+	}
+	var mask uint8
+	if !hasRawDoc {
+		mask |= tableColCapSkipRawDoc
+	}
+	if !hasRouting {
+		mask |= tableColCapSkipRouting
+	}
+	if !hasDeleteSign {
+		mask |= tableColCapSkipDeleteSign
+	}
+	if mask == 0 {
+		return
+	}
+	key := dbName + "\x00" + table
+	b.tableColCapsMu.Lock()
+	if b.tableColCaps == nil {
+		b.tableColCaps = make(map[string]uint8, 16)
+	}
+	b.tableColCaps[key] |= mask
+	b.tableColCapsMu.Unlock()
+}
+
 func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id string) (resHit *HitRow, found bool, retErr error) {
 	if b.db == nil {
 		return nil, false, nil
@@ -1989,12 +2074,14 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
 	}
+	candidates = b.filterPointCandidatesByCaps(safeDB, safeTable, candidates)
 	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, id)
 	if err != nil {
 		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
+	b.recordPointTableColCaps(safeDB, safeTable, cols)
 	layout := classifyDocPointRowScanLayout(cols)
 	var best HitRow
 	var bestDeleted bool
@@ -2091,12 +2178,14 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
 		fmt.Sprintf("SELECT `_id`, `_version`, `_source` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
 	}
+	candidates = b.filterPointCandidatesByCaps(safeDB, safeTable, candidates)
 	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, args...)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
+	b.recordPointTableColCaps(safeDB, safeTable, cols)
 	layout := classifyDocPointRowScanLayout(cols)
 	for rows.Next() {
 		var h HitRow
@@ -2173,7 +2262,7 @@ func (b *DorisSQLBackend) InitCatalog(ctx context.Context, dbName string) error 
 			")\n"+
 			"ENGINE = OLAP\n"+
 			"UNIQUE KEY(`entity_type`, `entity_key`)\n"+
-			"DISTRIBUTED BY HASH(`entity_key`) BUCKETS 1\n"+
+			"DISTRIBUTED BY HASH(`entity_key`) BUCKETS 4\n"+
 			"PROPERTIES (\n"+
 			"%s\n"+
 			");",
@@ -2613,7 +2702,9 @@ func (b *DorisSQLBackend) ShowBackendsTelemetry(ctx context.Context) ([]DorisBac
 		beHosts := make([]string, 0, len(nodes))
 		var discoveredBEs []string
 		feScheme := "http"
-		if feURL, feErr := b.streamLoad.parseConfiguredFEURL(); feErr == nil && feURL.Scheme != "" {
+		if beScheme := b.streamLoad.ConfiguredBEScheme(); beScheme == "http" || beScheme == "https" {
+			feScheme = beScheme
+		} else if feURL, feErr := b.streamLoad.parseConfiguredFEURL(); feErr == nil && feURL.Scheme != "" {
 			feScheme = strings.ToLower(feURL.Scheme)
 		}
 		sawHTTPPort := false

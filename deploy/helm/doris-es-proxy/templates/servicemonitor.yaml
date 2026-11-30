@@ -26,8 +26,9 @@ spec:
       {{- $basicUserKey := .Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER" }}
       {{- $basicPassKey := .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}
       {{- $apiKeyKey := .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}
-      {{- $hasBasic := or (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (and .Values.auth.existingSecret (or .Values.auth.existingSecretBasicAuthUserKey .Values.auth.existingSecretBasicAuthPassKey)) }}
-      {{- $hasApiKey := or .Values.auth.apiKey (and .Values.auth.existingSecret .Values.auth.existingSecretApiKeyKey) }}
+      {{- $existingAuthType := lower (.Values.auth.existingSecretAuthType | default "") }}
+      {{- $hasBasic := or (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (and .Values.auth.existingSecret (or (eq $existingAuthType "basic") (or .Values.auth.existingSecretBasicAuthUserKey .Values.auth.existingSecretBasicAuthPassKey))) }}
+      {{- $hasApiKey := or .Values.auth.apiKey (and .Values.auth.existingSecret (or (eq $existingAuthType "apikey") .Values.auth.existingSecretApiKeyKey)) }}
       {{- if $hasBasic }}
       basicAuth:
         username:

@@ -97,6 +97,11 @@ type StreamLoadCoalescer struct {
 	coalescedFlushes  int64
 }
 
+// Enabled reports whether background micro-batch coalescing is currently active.
+func (c *StreamLoadCoalescer) Enabled() bool {
+	return c != nil && c.windowNs.Load() > 0 && !c.closedFlag.Load()
+}
+
 func newStreamLoadCoalescer(loadFn func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error) *StreamLoadCoalescer {
 	c := &StreamLoadCoalescer{
 		shards:   make(map[string]*tableCoalesceShard),
