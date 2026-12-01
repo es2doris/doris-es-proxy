@@ -65,6 +65,9 @@ func (c CompiledQuery) EffectiveSafeWhere() string {
 const (
 	DefaultMaxResultWindow = 10_000
 	DefaultMaxAggBuckets   = 10_000
+	maxQueryCompileDepth   = 64
+	maxCompiledSQLBytes    = 2 << 20
+	maxTotalCompiledBytes  = 8 << 20
 )
 
 // ExecutionPlan represents the Doris SQL queries generated for an Elasticsearch `/_search` request.
@@ -154,6 +157,9 @@ type Transpiler struct {
 	activeHasKNN               bool
 	activeHasRescoreOrMinScore bool
 	luceneDepth                int
+	queryDepth                 int
+	compiledSQLBytes           int
+	budgetExceeded             bool
 	inQueryString              bool
 	inGeoGridQuery             bool
 	autoGenSynPhraseQuery      *bool
@@ -1099,6 +1105,9 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	if t.searchErr != nil {
 		return nil, t.searchErr
 	}
+	if len(plan.HitsSQL)+len(plan.AggsSQL)+len(plan.CollapseMaxScoreSQL) > maxTotalCompiledBytes {
+		return nil, esTranspilerError(fmt.Sprintf("too_many_clauses: generated SQL plan size exceeds maximum (%d bytes)", maxTotalCompiledBytes))
+	}
 
 	return plan, nil
 }
@@ -1110,6 +1119,36 @@ func (t *Transpiler) CompileQuery(q *esast.Query, scoring bool, nctx *nestedCtx)
 	if q == nil {
 		return CompiledQuery{WhereSQL: "TRUE", ScoreSQL: "1.0"}
 	}
+	if t.queryDepth == 0 {
+		t.compiledSQLBytes = 0
+		t.budgetExceeded = false
+	}
+	if t.budgetExceeded {
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
+	t.queryDepth++
+	defer func() { t.queryDepth-- }()
+	if t.queryDepth > maxQueryCompileDepth {
+		t.budgetExceeded = true
+		if t.searchErr == nil {
+			t.searchErr = esTranspilerError(fmt.Sprintf("query_shard_exception: max query nesting depth [%d] exceeded", maxQueryCompileDepth))
+		}
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
+	res := t.compileQueryInner(q, scoring, nctx)
+	clauseBytes := len(res.WhereSQL) + len(res.SafeWhereSQL) + len(res.ScoreSQL)
+	if clauseBytes > maxCompiledSQLBytes || t.compiledSQLBytes > maxTotalCompiledBytes-clauseBytes {
+		t.budgetExceeded = true
+		if t.searchErr == nil {
+			t.searchErr = esTranspilerError(fmt.Sprintf("too_many_clauses: compiled SQL size exceeds maximum (%d bytes)", maxCompiledSQLBytes))
+		}
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
+	t.compiledSQLBytes += clauseBytes
+	return res
+}
+
+func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *nestedCtx) CompiledQuery {
 	switch {
 	case q.MatchAll != nil:
 		boost := 1.0
@@ -3084,6 +3123,12 @@ func (t *Transpiler) compileMatchFieldWithAnalyzer(
 	}
 	origField := field
 	field, b := t.resolveFieldInNestedCtx(field, false, nctx)
+	if field == "_tsid" {
+		if !t.inLenientQuery && t.searchErr == nil {
+			t.searchErr = esTranspilerError("query_shard_exception: failed to create query: Field [_tsid] of type [_tsid] does not support match queries")
+		}
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
 	if !t.checkFieldSearchable(field, b) || t.isNonStandardQueryRestrictedField(origField, b, "match") || b.Kind == schema.StoragePromotedVector {
 		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
 	}
@@ -4733,7 +4778,7 @@ func (t *Transpiler) compileNestedWithParent(nq *esast.NestedQuery, scoring bool
 	if parentNctx != nil && strings.HasPrefix(parentNctx.elemVar, "_el") {
 		elemVar = parentNctx.elemVar + "2"
 	}
-	inner := t.CompileQuery(&nq.Query, false, &nestedCtx{
+	inner := t.CompileQuery(&nq.Query, scoring, &nestedCtx{
 		nestedPath: nq.Path,
 		elemVar:    elemVar,
 		inLambda:   true,
@@ -4764,7 +4809,25 @@ func (t *Transpiler) compileNestedWithParent(nq *esast.NestedQuery, scoring bool
 		if nq.Boost != nil {
 			outerBoost = *nq.Boost
 		}
-		scoreSQL = fmt.Sprintf("(CASE WHEN %s THEN %.4f ELSE 0.0 END)", whereSQL, outerBoost)
+		if strings.EqualFold(strings.TrimSpace(nq.ScoreMode), "none") {
+			scoreSQL = fmt.Sprintf("(CASE WHEN %s THEN %.4f ELSE 0.0 END)", whereSQL, outerBoost)
+		} else if inner.ScoreSQL != "" && inner.ScoreSQL != "1.0" && inner.ScoreSQL != "0.0" {
+			aggFn := "ARRAY_AVG"
+			switch strings.ToLower(strings.TrimSpace(nq.ScoreMode)) {
+			case "max":
+				aggFn = "ARRAY_MAX"
+			case "min":
+				aggFn = "ARRAY_MIN"
+			case "sum":
+				aggFn = "ARRAY_SUM"
+			}
+			childScoreAggExpr := fmt.Sprintf("COALESCE(%s(array_map(%s -> IF(%s, %s, NULL), `%s`)), 0.0)",
+				aggFn, elemVar, innerWhere, inner.ScoreSQL, corrCol)
+			boostStr := strconv.FormatFloat(outerBoost, 'g', -1, 64)
+			scoreSQL = fmt.Sprintf("(CASE WHEN %s THEN (%s * (%s)) ELSE 0.0 END)", whereSQL, boostStr, childScoreAggExpr)
+		} else {
+			scoreSQL = fmt.Sprintf("(CASE WHEN %s THEN %.4f ELSE 0.0 END)", whereSQL, outerBoost)
+		}
 	}
 	return CompiledQuery{
 		WhereSQL:          whereSQL,
@@ -7941,6 +8004,11 @@ func (t *Transpiler) compileExistsPredicate(field string, nctx *nestedCtx) strin
 	}
 	if b.ESType == "aggregate_metric_double" {
 		return CompileAggregateMetricExistsExprR63(b)
+	}
+	if b.ESType == "semantic_text" && t.Schema != nil {
+		if corrCol := t.Schema.NestedRoots[field+".inference.chunks"]; corrCol != "" {
+			return fmt.Sprintf("(`%s` IS NOT NULL AND array_size(`%s`) > 0)", corrCol, corrCol)
+		}
 	}
 	if strings.HasSuffix(b.AliasTarget, ".keyword") {
 		preferKw = true

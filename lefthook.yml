@@ -20,14 +20,8 @@ pre-commit:
     go-mod-tidy:
       glob: "*.{go,mod,sum}"
       run: |
-        cp go.mod go.mod.bak && cp go.sum go.sum.bak
-        go mod tidy
-        if ! diff -q go.mod go.mod.bak > /dev/null 2>&1 || ! diff -q go.sum go.sum.bak > /dev/null 2>&1; then
-          echo "go.mod/go.sum not tidy — run 'go mod tidy' and stage the result"
-          mv go.mod.bak go.mod && mv go.sum.bak go.sum
-          exit 1
-        fi
-        rm -f go.mod.bak go.sum.bak
+        go mod tidy -diff
+        go -C e2e/sdkconformance mod tidy -diff
 
 commit-msg:
   commands:

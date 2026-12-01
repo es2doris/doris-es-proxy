@@ -1147,6 +1147,14 @@ func (s *Server) tryHandleAdminWireR63(w http.ResponseWriter, r *http.Request, n
 						break
 					}
 				}
+				if !matchedAny && strings.Contains(strings.ToLower(tplName), "apm") {
+					for k := range builtinAPMIndexTemplatesR69() {
+						if matchWildcardPattern(tplName, k) {
+							matchedAny = true
+							break
+						}
+					}
+				}
 				s.mu.RUnlock()
 				if !matchedAny {
 					writeJSONWithRequest(w, r, http.StatusNotFound, map[string]any{

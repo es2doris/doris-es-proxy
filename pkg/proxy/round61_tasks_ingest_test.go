@@ -483,26 +483,22 @@ func TestRound61TasksIngest_ReindexPreflightOCCSlicesRemote(t *testing.T) {
 	if taskID == "" {
 		t.Fatalf("expected task id, got %#v", asyncResp)
 	}
-	// Poll until worker enters throttle sleep (batches >= 1), wait 20ms so throttled_millis > 0, then trigger instant _rethrottle!
-	enteredThrottle := false
-	for poll := 0; poll < 300; poll++ {
+	// Poll until worker enters throttle sleep (batches >= 1), wait briefly so throttled_millis > 0, then trigger instant _rethrottle!
+	waitUntilR69(t, 3*time.Second, "async reindex worker first batch throttle", func() bool {
 		pRec, pBody := doRound61Req(t, h, http.MethodGet, fmt.Sprintf("/_tasks/%s", taskID), "", nil)
 		if pRec.Code == http.StatusOK {
 			if pTask, _ := pBody["task"].(map[string]any); pTask != nil {
 				if pStatus, _ := pTask["status"].(map[string]any); pStatus != nil {
 					if bVal, _ := toInt64(pStatus["batches"]); bVal >= 1 {
-						enteredThrottle = true
-						break
+						return true
 					}
 				}
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !enteredThrottle {
-		t.Fatalf("timed out waiting for async reindex worker to enter first batch throttle")
-	}
-	time.Sleep(20 * time.Millisecond)
+		return false
+	})
+	throttleTimer := time.NewTimer(20 * time.Millisecond)
+	<-throttleTimer.C
 	rethrottleStart := time.Now()
 	rec, _ = doRound61Req(t, h, http.MethodPost, fmt.Sprintf("/_reindex/%s/_rethrottle?requests_per_second=-1", taskID), "", nil)
 	if rec.Code != http.StatusOK {

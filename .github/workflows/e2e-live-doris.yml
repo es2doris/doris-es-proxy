@@ -113,7 +113,7 @@ jobs:
           DORIS_E2E_HTTP: "http://127.0.0.1:8030"
           DORIS_E2E_DB: "es_yaml_e2e"
           DORIS_LIVE_YAML_SHARD: "${{ matrix.shard }}/4"
-          DORIS_LIVE_YAML_MIN_PASSED: "1200"
+          DORIS_LIVE_YAML_MIN_PASSED: "1300"
           DORIS_LIVE_YAML_OUT_JSON: "/tmp/live-doris-yaml-scorecard-shard-${{ matrix.shard }}.json"
         run: go test -v -race -count=1 -timeout 35m ./e2e/... -run TestLiveDorisUpstreamYAMLConformance_E2E
 

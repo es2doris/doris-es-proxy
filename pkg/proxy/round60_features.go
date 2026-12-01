@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,13 +47,21 @@ func catIndexUUID22(indexName string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
+var (
+	esAutoIDSeqR69 atomic.Uint32
+	sortableB64R69 = base64.NewEncoding("-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz").WithPadding(base64.NoPadding)
+)
+
 func generateESAutoIDRound60() string {
 	var b [15]byte
-	if _, err := rand.Read(b[:]); err == nil {
-		return base64.RawURLEncoding.EncodeToString(b[:])
-	}
-	sum := sha256.Sum256([]byte(strconv.FormatInt(time.Now().UnixNano(), 10)))
-	return base64.RawURLEncoding.EncodeToString(sum[:15])
+	var msBuf [8]byte
+	ms := uint64(time.Now().UnixMilli()) // #nosec G115 -- UnixMilli is non-negative UTC timestamp
+	binary.BigEndian.PutUint64(msBuf[:], ms)
+	copy(b[0:6], msBuf[2:8])
+	seq := esAutoIDSeqR69.Add(1)
+	binary.BigEndian.PutUint32(b[6:10], seq)
+	_, _ = rand.Read(b[10:])
+	return sortableB64R69.EncodeToString(b[:])
 }
 
 // DorisPhysicalDeleteBackend is implemented by MemoryBackend and DorisSQLBackend to execute
@@ -465,6 +474,85 @@ func (s *Server) allocIndexSeqNoInMemory(indexName string) (seq int64, nextToPer
 	return seq, nextToPersist
 }
 
+const defaultSeqStateFlushIntervalR69 = 2 * time.Second
+
+func (s *Server) SetSeqStateFlushInterval(interval time.Duration) {
+	if s == nil {
+		return
+	}
+	s.seqStateMu.Lock()
+	s.seqFlushInterval = interval
+	s.seqFlushConfigured = true
+	s.seqStateMu.Unlock()
+}
+
+func (s *Server) startSeqStateFlusherLocked(interval time.Duration) {
+	if s == nil || s.seqFlushClosed || s.seqFlushRunning || interval <= 0 {
+		return
+	}
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	s.seqFlushStopCh = stopCh
+	s.seqFlushDoneCh = doneCh
+	s.seqFlushRunning = true
+	go func() {
+		defer close(doneCh)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				fCtx, fCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				s.FlushPendingIndexSeqStates(fCtx)
+				fCancel()
+			}
+		}
+	}()
+}
+
+func (s *Server) stopSeqStateFlusher() {
+	if s == nil {
+		return
+	}
+	s.seqStateMu.Lock()
+	s.seqFlushClosed = true
+	stopCh := s.seqFlushStopCh
+	doneCh := s.seqFlushDoneCh
+	s.seqFlushStopCh = nil
+	s.seqFlushDoneCh = nil
+	s.seqFlushRunning = false
+	s.seqStateMu.Unlock()
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if doneCh != nil {
+		<-doneCh
+	}
+}
+
+func (s *Server) FlushPendingIndexSeqStates(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.seqStateMu.Lock()
+	if len(s.dirtyIndexSeqs) == 0 {
+		s.seqStateMu.Unlock()
+		return
+	}
+	pending := s.dirtyIndexSeqs
+	s.dirtyIndexSeqs = nil
+	s.seqStateMu.Unlock()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for idxName, nextSeq := range pending {
+		s.writeIndexSeqStateImmediate(ctx, idxName, nextSeq)
+	}
+}
+
 func (s *Server) allocIndexSeqNo(ctx context.Context, indexName string) int64 {
 	seq, nextToPersist := s.allocIndexSeqNoInMemory(indexName)
 	s.persistIndexSeqState(ctx, indexName, nextToPersist)
@@ -472,6 +560,31 @@ func (s *Server) allocIndexSeqNo(ctx context.Context, indexName string) int64 {
 }
 
 func (s *Server) persistIndexSeqState(ctx context.Context, indexName string, nextSeq int64) {
+	if s == nil || indexName == "" {
+		return
+	}
+	s.seqStateMu.Lock()
+	flushInterval := s.seqFlushInterval
+	closed := s.seqFlushClosed
+	if flushInterval > 0 && !closed {
+		if s.dirtyIndexSeqs == nil {
+			s.dirtyIndexSeqs = make(map[string]int64)
+		}
+		if prev, ok := s.dirtyIndexSeqs[indexName]; !ok || nextSeq > prev {
+			s.dirtyIndexSeqs[indexName] = nextSeq
+		}
+		s.startSeqStateFlusherLocked(flushInterval)
+		s.seqStateMu.Unlock()
+		return
+	}
+	if s.dirtyIndexSeqs != nil {
+		delete(s.dirtyIndexSeqs, indexName)
+	}
+	s.seqStateMu.Unlock()
+	s.writeIndexSeqStateImmediate(ctx, indexName, nextSeq)
+}
+
+func (s *Server) writeIndexSeqStateImmediate(ctx context.Context, indexName string, nextSeq int64) {
 	if indexName == "" {
 		return
 	}

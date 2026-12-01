@@ -415,14 +415,24 @@ func TestRound59_F5_RolloverConditionEngineCreationDateAndSettings(t *testing.T)
 		t.Fatalf("expected rolled_over=false when max_primary_shard_docs=2 unmet, got %d %v", c, rResp)
 	}
 
-	// Wait 5ms so max_age="1ms" is met alongside max_size="10b" & min_docs=2, test dry_run=true first.
+	// Poll until max_age="1ms" is met alongside max_size="10b" & min_docs=2, test dry_run=true first.
 	// Per ES rest-api-spec, dry_run=true evaluates all conditions to true while keeping rolled_over=false.
-	time.Sleep(5 * time.Millisecond)
-	c, _, dryResp, _ := doRound59Req(t, h, http.MethodPost, "/roll_alias/_rollover?dry_run=true", `{
+	var dryCode int
+	var dryResp map[string]any
+	waitUntilR69(t, 2*time.Second, "rollover max_age 1ms elapsed", func() bool {
+		c, _, resp, _ := doRound59Req(t, h, http.MethodPost, "/roll_alias/_rollover?dry_run=true", `{
 		"conditions": {"max_age": "1ms", "max_size": "10b", "min_docs": 2}
 	}`, nil)
+		conds, _ := resp["conditions"].(map[string]any)
+		if c == http.StatusOK && conds["[max_age: 1ms]"] == true {
+			dryCode = c
+			dryResp = resp
+			return true
+		}
+		return false
+	})
 	dryConds, _ := dryResp["conditions"].(map[string]any)
-	if c != http.StatusOK || dryResp["rolled_over"] != false || dryResp["dry_run"] != true ||
+	if dryCode != http.StatusOK || dryResp["rolled_over"] != false || dryResp["dry_run"] != true ||
 		dryConds["[max_age: 1ms]"] != true || dryConds["[max_size: 10b]"] != true || dryConds["[min_docs: 2]"] != true {
 		t.Fatalf("expected dry_run=true with rolled_over=false and all conditions=true, got %d %v", c, dryResp)
 	}

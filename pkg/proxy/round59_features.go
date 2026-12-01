@@ -1141,24 +1141,6 @@ func parseRingCoordsRound59(raw any) ([][2]float64, bool) {
 	return ring, true
 }
 
-func parseWKTCoordSeqRound59(seq string) ([][2]float64, bool) {
-	parts := strings.Split(seq, ",")
-	pts := make([][2]float64, 0, len(parts))
-	for _, p := range parts {
-		fields := strings.Fields(strings.TrimSpace(p))
-		if len(fields) < 2 {
-			return nil, false
-		}
-		lon, err1 := strconv.ParseFloat(fields[0], 64)
-		lat, err2 := strconv.ParseFloat(fields[1], 64)
-		if err1 != nil || err2 != nil || math.IsNaN(lon) || math.IsNaN(lat) {
-			return nil, false
-		}
-		pts = append(pts, [2]float64{lon, lat})
-	}
-	return pts, len(pts) > 0
-}
-
 func parseEnrichGeoShapeRound59(raw any) (enrichGeoShapeRound59, bool) {
 	if raw == nil {
 		return enrichGeoShapeRound59{}, false
@@ -1333,7 +1315,7 @@ func parseEnrichGeoShapeRound59(raw any) (enrichGeoShapeRound59, bool) {
 			openIdx := strings.IndexByte(s, '(')
 			closeIdx := strings.LastIndexByte(s, ')')
 			if openIdx > 0 && closeIdx > openIdx {
-				pts, ok := parseWKTCoordSeqRound59(s[openIdx+1 : closeIdx])
+				pts, ok := parseWKTCoordSeqOptsR64(s[openIdx+1:closeIdx], false, false)
 				if ok && len(pts) == 1 {
 					return enrichGeoShapeRound59{
 						isPoint: true, lon: pts[0][0], lat: pts[0][1],
@@ -1361,7 +1343,7 @@ func parseEnrichGeoShapeRound59(raw any) (enrichGeoShapeRound59, bool) {
 			openIdx := strings.IndexByte(s, '(')
 			closeIdx := strings.LastIndexByte(s, ')')
 			if openIdx > 0 && closeIdx > openIdx {
-				pts, ok := parseWKTCoordSeqRound59(s[openIdx+1 : closeIdx])
+				pts, ok := parseWKTCoordSeqOptsR64(s[openIdx+1:closeIdx], false, false)
 				if ok && len(pts) >= 2 {
 					for i := len(pts) - 2; i >= 0; i-- {
 						pts = append(pts, pts[i])
@@ -1382,7 +1364,7 @@ func parseEnrichGeoShapeRound59(raw any) (enrichGeoShapeRound59, bool) {
 				if strings.HasPrefix(inner, "(") && strings.HasSuffix(inner, ")") {
 					ringEnd := strings.IndexByte(inner, ')')
 					if ringEnd > 1 {
-						pts, ok := parseWKTCoordSeqRound59(inner[1:ringEnd])
+						pts, ok := parseWKTCoordSeqOptsR64(inner[1:ringEnd], false, false)
 						if ok && len(pts) >= 3 {
 							polys := [][][2]float64{pts}
 							minLon, maxLon, minLat, maxLat := computeRingBoundsRound59(polys)
@@ -1411,38 +1393,6 @@ func parseEnrichGeoShapeRound59(raw any) (enrichGeoShapeRound59, bool) {
 	return enrichGeoShapeRound59{}, false
 }
 
-func pointOnSegmentRound59(px, py, ax, ay, bx, by float64) bool {
-	const eps = 1e-9
-	cross := (px-ax)*(by-ay) - (py-ay)*(bx-ax)
-	if math.Abs(cross) > eps {
-		return false
-	}
-	minX, maxX := math.Min(ax, bx)-eps, math.Max(ax, bx)+eps
-	minY, maxY := math.Min(ay, by)-eps, math.Max(ay, by)+eps
-	return px >= minX && px <= maxX && py >= minY && py <= maxY
-}
-
-func pointInRingRound59(px, py float64, ring [][2]float64) bool {
-	n := len(ring)
-	if n < 3 {
-		return false
-	}
-	inside := false
-	j := n - 1
-	for i := 0; i < n; i++ {
-		xi, yi := ring[i][0], ring[i][1]
-		xj, yj := ring[j][0], ring[j][1]
-		if pointOnSegmentRound59(px, py, xi, yi, xj, yj) {
-			return true
-		}
-		if ((yi > py) != (yj > py)) && (px < (xj-xi)*(py-yi)/(yj-yi)+xi) {
-			inside = !inside
-		}
-		j = i
-	}
-	return inside
-}
-
 func pointInShapeRound59(px, py float64, sh enrichGeoShapeRound59) bool {
 	if sh.isPoint {
 		return math.Abs(px-sh.lon) <= 1e-9 && math.Abs(py-sh.lat) <= 1e-9
@@ -1451,7 +1401,7 @@ func pointInShapeRound59(px, py float64, sh enrichGeoShapeRound59) bool {
 		return false
 	}
 	for _, ring := range sh.polygons {
-		if pointInRingRound59(px, py, ring) {
+		if pointInRingOptsR69(py, px, ring, true) {
 			return true
 		}
 	}
@@ -1470,10 +1420,10 @@ func segmentsIntersectRound59(ax, ay, bx, by, cx, cy, dx, dy float64) bool {
 	if ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0)) {
 		return true
 	}
-	if pointOnSegmentRound59(cx, cy, ax, ay, bx, by) ||
-		pointOnSegmentRound59(dx, dy, ax, ay, bx, by) ||
-		pointOnSegmentRound59(ax, ay, cx, cy, dx, dy) ||
-		pointOnSegmentRound59(bx, by, cx, cy, dx, dy) {
+	if onSegment2DR64(cx, cy, ax, ay, bx, by) ||
+		onSegment2DR64(dx, dy, ax, ay, bx, by) ||
+		onSegment2DR64(ax, ay, cx, cy, dx, dy) ||
+		onSegment2DR64(bx, by, cx, cy, dx, dy) {
 		return true
 	}
 	return false

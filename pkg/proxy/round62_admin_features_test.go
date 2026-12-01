@@ -458,8 +458,13 @@ func TestRound62Admin_F28_ScrollBoundsExpiryAndStateCaps(t *testing.T) {
 	}
 
 	// Wait for 60ms TTL to expire; lazy sweep must reclaim both and allow opening a new scroll!
-	time.Sleep(90 * time.Millisecond)
-	c4, _, m4, r4 := doR62AdminReq(t, h, http.MethodPost, "/scr_idx/_search?scroll=5m", `{"size":1,"sort":[{"n":"asc"}]}`, nil)
+	var c4 int
+	var m4 map[string]any
+	var r4 string
+	waitUntilR69(t, 2*time.Second, "scroll TTL sweep allowing new scroll", func() bool {
+		c4, _, m4, r4 = doR62AdminReq(t, h, http.MethodPost, "/scr_idx/_search?scroll=5m", `{"size":1,"sort":[{"n":"asc"}]}`, nil)
+		return c4 == http.StatusOK
+	})
 	if c4 != http.StatusOK {
 		t.Fatalf("expected lazy expiry sweep to allow new scroll after TTL, got %d: %s", c4, r4)
 	}

@@ -42,13 +42,13 @@ import (
 
 const liveDorisRemoteReindexWhitelistForTest = "127.0.0.1:*,[::1]:*,localhost:*,conformance.local:*"
 
-// liveDorisTier1UpstreamYAMLSpecs defines the curated 1064-file Tier-1 upstream Elasticsearch v8.15.5
+// liveDorisTier1UpstreamYAMLSpecs defines the curated 1177-file Tier-1 upstream Elasticsearch v8.15.5
 // YAML REST conformance corpus executed end-to-end against a live Apache Doris 4.1.3 FE+BE cluster.
 // Excluded from the upstream v8.15.5 corpus (including awaits_fix-skipped whole specs such as
 // data_stream/160_unsupported_setting.yml and esql/110_insensitive_equals.yml, setup-skipped specs,
 // and all-section-skipped specs):
-//   - 5 setup/file-skipped specs: cluster.desired_nodes/11_old_format.yml, data_stream/lifecycle/{20_basic,30_not_found}.yml, indices.get_index_template/10_basic.yml, license/100_license.yml
-//   - 2 all-section-skipped specs: delete_by_query/40_versioning.yml, parent-join/50_order_by.yml
+//   - 6 setup/file-skipped specs: cluster.desired_nodes/11_old_format.yml, data_stream/lifecycle/{20_basic,30_not_found}.yml, indices.get_index_template/10_basic.yml, inference/70_text_similarity_rank_retriever.yml, license/100_license.yml
+//   - 4 all-section-skipped/waits_fix specs: data_stream/160_unsupported_setting.yml, delete_by_query/40_versioning.yml, esql/110_insensitive_equals.yml, parent-join/50_order_by.yml
 var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// aggregate-metrics (9)
 	"aggregate-metrics/100_synthetic_source.yml",
@@ -196,6 +196,18 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"api_key/40_view_role_descriptors.yml",
 	"api_key/50_cross_cluster.yml",
 	"api_key/60_admin_user.yml",
+	// apm-data (11)
+	"apm-data/10_apm.yml",
+	"apm-data/10_rollover.yml",
+	"apm-data/20_error_grouping.yml",
+	"apm-data/20_flattened_fields.yml",
+	"apm-data/20_metrics_mapping.yml",
+	"apm-data/20_metrics_rerouting.yml",
+	"apm-data/20_object_fields.yml",
+	"apm-data/20_traces_ingest.yml",
+	"apm-data/30_custom_pipelines.yml",
+	"apm-data/30_custom_templates.yml",
+	"apm-data/30_lenient_mappings.yml",
 	// async-search (2)
 	"async-search/10_deprecation.yml",
 	"async-search/20_keep_alive.yml",
@@ -263,6 +275,14 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"cat.templates/20_matching.yml",
 	// cat.thread_pool (1)
 	"cat.thread_pool/10_basic.yml",
+	// ccr (7)
+	"ccr/auto_follow.yml",
+	"ccr/follow_and_unfollow.yml",
+	"ccr/follow_info.yml",
+	"ccr/follow_stats.yml",
+	"ccr/forget_follower.yml",
+	"ccr/index_directly_into_follower_index.yml",
+	"ccr/stats.yml",
 	// change_password (3)
 	"change_password/10_basic.yml",
 	"change_password/11_token.yml",
@@ -699,7 +719,14 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// indices.validate_query (2)
 	"indices.validate_query/10_basic.yml",
 	"indices.validate_query/20_query_string.yml",
-	// inference (1)
+	// inference (8)
+	"inference/10_semantic_text_field_mapping.yml",
+	"inference/20_semantic_text_field_mapping_incompatible_field_mapping.yml",
+	"inference/30_semantic_text_inference.yml",
+	"inference/40_semantic_text_query.yml",
+	"inference/50_semantic_text_query_inference_endpoint_changes.yml",
+	"inference/60_semantic_text_inference_update.yml",
+	"inference/70_semantic_text_exists_query.yml",
 	"inference/inference_crud.yml",
 	// info (2)
 	"info/10_info.yml",
@@ -822,9 +849,10 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"mlt/20_docs.yml",
 	"mlt/25_docs_one_shard.yml",
 	"mlt/30_unlike.yml",
-	// modules (2; F17 corpus-qualified colliding module specs)
+	// modules (3; F17 corpus-qualified colliding module specs)
 	"modules/analysis-common/indices.analyze/10_analyze.yml",
 	"modules/ingest-common/ingest/10_basic.yml",
+	"modules/lang-painless/painless/10_basic.yml",
 	// monitoring.bulk (1)
 	"monitoring.bulk/10_basic_compat.yml",
 	// monitoring (2)
@@ -838,6 +866,14 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"mtermvectors/10_basic.yml",
 	"mtermvectors/20_deprecated.yml",
 	"mtermvectors/30_routing.yml",
+	// mustache (7)
+	"mustache/10_webhook.yml",
+	"mustache/20_array_access.yml",
+	"mustache/25_array_compare.yml",
+	"mustache/30_search_input.yml",
+	"mustache/40_search_transform.yml",
+	"mustache/50_webhook_url_escaping.yml",
+	"mustache/60_template_with_params.yml",
 	// nodes.hot_threads (2)
 	"nodes.hot_threads/10_basic.yml",
 	"nodes.hot_threads/10_basic_compat.yml",
@@ -860,9 +896,8 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"nodes.stats/70_repository_throttling_stats.yml",
 	"nodes.stats/80_allocation_stats.yml",
 	"nodes.stats/90_fs_watermark_stats.yml",
-	// painless (32)
+	// painless (37)
 	"painless/100_terms_agg.yml",
-	"painless/10_basic.yml",
 	"painless/110_script_score_boost.yml",
 	"painless/120_stored_scripts.yml",
 	"painless/130_metric_agg.yml",
@@ -881,15 +916,21 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"painless/17_update_error.yml",
 	"painless/180_knn_and_binary_dv_fields_api.yml",
 	"painless/185_knn_and_binary_byte_dv_fields_api.yml",
+	"painless/20_minimal_body.yml",
 	"painless/20_scriptfield.yml",
 	"painless/25_script_upsert.yml",
+	"painless/30_inline_watch.yml",
 	"painless/30_search.yml",
+	"painless/40_exception.yml",
 	"painless/45_script_doc_values_cache.yml",
 	"painless/50_script_doc_values.yml",
+	"painless/50_update_scripts.yml",
 	"painless/55_script_doc_values_dup.yml",
+	"painless/60_chain_input_with_transform.yml",
 	"painless/60_script_doc_values_binary.yml",
 	"painless/65_runtime_doc_values.yml",
 	"painless/70_execute_painless_scripts.yml",
+	"painless/70_json_in_watch.yml",
 	"painless/71_context_api.yml",
 	"painless/80_script_score.yml",
 	"painless/85_script_score_random_score.yml",
@@ -1157,6 +1198,46 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// searchable_snapshots (2)
 	"searchable_snapshots/10_usage.yml",
 	"searchable_snapshots/20_synthetic_source.yml",
+	// searchable-snapshots plugin qa (9)
+	"searchable-snapshots/clear_cache.yml",
+	"searchable-snapshots/field_level_security.yml",
+	"searchable-snapshots/indices_stats.yml",
+	"searchable-snapshots/mount.yml",
+	"searchable-snapshots/pit.yml",
+	"searchable-snapshots/repository.yml",
+	"searchable-snapshots/shared_cache_stats.yml",
+	"searchable-snapshots/sort_segments_on_timestamp.yml",
+	"searchable-snapshots/stats.yml",
+	// snapshot-repo-test-kit plugin qa (1)
+	"snapshot-repo-test-kit/10_analyze.yml",
+	// security (27)
+	"security/authz/10_index_doc.yml",
+	"security/authz/11_delete_doc.yml",
+	"security/authz/12_index_alias.yml",
+	"security/authz/13_index_datemath.yml",
+	"security/authz/14_cat_indices.yml",
+	"security/authz/15_auto_create.yml",
+	"security/authz/20_get_doc.yml",
+	"security/authz/21_search_doc.yml",
+	"security/authz/30_dynamic_put_mapping.yml",
+	"security/authz/31_rollover_using_alias.yml",
+	"security/authz/40_condtional_cluster_priv.yml",
+	"security/authz/50_data_streams.yml",
+	"security/authz/51_data_stream_aliases.yml",
+	"security/authz/55_auto_configure.yml",
+	"security/authz/60_resolve_index.yml",
+	"security/authz/70_tsdb.yml",
+	"security/authz/80_downsample.yml",
+	"security/authz_api_keys/10_index_authz.yml",
+	"security/authz_api_keys/20_field_level_security.yml",
+	"security/authz_api_keys/30_field_level_security_synthetic_source.yml",
+	"security/authz_api_keys/40_document_level_security_synthetic_source.yml",
+	"security/hidden-index/10_security_read.yml",
+	"security/hidden-index/11_security-6_read.yml",
+	"security/hidden-index/12_security-7_read.yml",
+	"security/hidden-index/13_security-tokens_read.yml",
+	"security/hidden-index/14_security-tokens-7_read.yml",
+	"security/settings/10_update_security_settings.yml",
 	// service_accounts (1)
 	"service_accounts/10_basic.yml",
 	// simulate.ingest (1)
@@ -1327,11 +1408,50 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"versionfield/20_scripts.yml",
 	// voting_only_node (1)
 	"voting_only_node/10_basic.yml",
+	// watcher (37)
+	"watcher/ack_watch/10_basic.yml",
+	"watcher/ack_watch/20_ack_individual_action.yml",
+	"watcher/ack_watch/30_reset_ack_after_unmet_condition.yml",
+	"watcher/ack_watch/40_reset_ack_after_unmet_action_condition.yml",
+	"watcher/activate_watch/10_basic.yml",
+	"watcher/delete_watch/10_basic.yml",
+	"watcher/execute_watch/10_basic.yml",
+	"watcher/execute_watch/20_transform.yml",
+	"watcher/execute_watch/30_throttled.yml",
+	"watcher/execute_watch/40_ignore_condition.yml",
+	"watcher/execute_watch/50_action_mode.yml",
+	"watcher/execute_watch/60_http_input.yml",
+	"watcher/execute_watch/70_invalid.yml",
+	"watcher/execute_watch/80_foreach.yml",
+	"watcher/execute_watch/90_painless_sha.yml",
+	"watcher/get_watch/10_basic.yml",
+	"watcher/get_watch/20_missing.yml",
+	"watcher/get_watch/30_with_chain_input.yml",
+	"watcher/put_watch/10_basic.yml",
+	"watcher/put_watch/20_put_watch_with_throttle_period.yml",
+	"watcher/put_watch/30_put_watch_with_action_throttle_period.yml",
+	"watcher/put_watch/40_put_watch_as_inactive.yml",
+	"watcher/put_watch/50_email_attachment_validation.yml",
+	"watcher/put_watch/60_put_watch_with_action_condition.yml",
+	"watcher/put_watch/70_put_watch_with_index_action_using_id.yml",
+	"watcher/put_watch/80_put_get_watch_with_passwords.yml",
+	"watcher/put_watch/90_auto_create_index.yml",
+	"watcher/put_watch/90_ensure_watch_gets_overwritten_without_version.yml",
+	"watcher/put_watch/91_search_total_hits_as_int.yml",
+	"watcher/put_watch/92_put_watch_with_indices_options.yml",
+	"watcher/put_watch/93_put_watch_with_reporting_interval.yml",
+	"watcher/query_watches/10_basic.yml",
+	"watcher/start_watcher/10_basic.yml",
+	"watcher/stats/10_basic.yml",
+	"watcher/stop_watcher/10_basic.yml",
+	"watcher/update_settings/10_update_watcher_settings.yml",
+	"watcher/usage/10_basic.yml",
 	// wildcard (3)
 	"wildcard/10_script_values.yml",
 	"wildcard/10_wildcard_basic.yml",
 	"wildcard/20_regexp.yml",
-	// xpack (2)
+	// xpack (3; incl. watcher corpus-qualified painless collision)
+	"x-pack/plugin/watcher/painless/10_basic.yml",
 	"xpack/10_basic.yml",
 	"xpack/20_info.yml",
 }
@@ -1740,8 +1860,8 @@ func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
 	if len(tier1Filter) != len(liveDorisTier1UpstreamYAMLSpecs) {
 		t.Fatalf("duplicate entries in liveDorisTier1UpstreamYAMLSpecs: unique=%d total=%d", len(tier1Filter), len(liveDorisTier1UpstreamYAMLSpecs))
 	}
-	if len(tier1Filter) < 955 {
-		t.Fatalf("curated Tier-1 spec count = %d, want >= 955", len(tier1Filter))
+	if len(tier1Filter) < 1177 {
+		t.Fatalf("curated Tier-1 spec count = %d, want >= 1177", len(tier1Filter))
 	}
 
 	// Verify parseLiveYAMLShardEnv handles empty, valid, and invalid inputs cleanly.
@@ -1901,8 +2021,8 @@ func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
 		}
 		t.Fatalf("ScoreMatchingFiles SectionsFailed = %d, want 0", memCard.SectionsFailed)
 	}
-	if memCard.SectionsPassed < 5000 {
-		t.Fatalf("Tier-1 %d-file suite SectionsPassed = %d, want >= 4650", len(tier1Filter), memCard.SectionsPassed)
+	if memCard.SectionsPassed < 5300 {
+		t.Fatalf("Tier-1 %d-file suite SectionsPassed = %d, want >= 5300", len(tier1Filter), memCard.SectionsPassed)
 	}
 	t.Logf("[Tier-1 %d-File Precheck] files=%d sections=%d passed=%d failed=%d skipped=%d pass_rate=%.2f%%",
 		len(tier1Filter), memCard.TotalFiles, memCard.SectionsTotal, memCard.SectionsPassed, memCard.SectionsFailed, memCard.SectionsSkipped, memCard.PassRatePct)

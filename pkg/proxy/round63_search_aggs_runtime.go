@@ -1747,53 +1747,86 @@ func extractTSDBRoutingHashValueR63(h HitRow, hitIdx string, idxSchema *schema.I
 	return "", false
 }
 
-func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, indexName string, newSchema *schema.IndexSchema) {
-	if s == nil || newSchema == nil {
-		return
+func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, indexName string, newSchema *schema.IndexSchema) error {
+	if s == nil || newSchema == nil || s.backend == nil {
+		return nil
 	}
 	_ = s.coalescer.FlushTable(ctx, newSchema.DorisTable)
-	maxBackfill := 100000
-	tr := transpiler.NewTranspiler(newSchema, transpiler.TranspilerOptions{MaxResultWindow: maxBackfill})
-	plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
-		Size:           &maxBackfill,
-		TrackTotalHits: false,
-	})
-	if err != nil {
-		s.backfillIndexSchema(ctx, newSchema)
-		return
-	}
-	hits, err := s.backend.QueryHits(ctx, plan.HitsSQL)
-	if err != nil || len(hits) == 0 {
-		return
-	}
-	ids := make([]string, 0, len(hits))
-	var buf bytes.Buffer
-	for _, h := range hits {
-		src := h.EffectiveSource()
-		if len(src) == 0 {
-			continue
+	const batchSize = 1000
+	tr := transpiler.NewTranspiler(newSchema, transpiler.TranspilerOptions{MaxResultWindow: 1_000_000})
+	pageSize := batchSize
+	isDupKey := strings.EqualFold(strings.TrimSpace(newSchema.TableKeyModel), "duplicate")
+	var searchAfter []any
+	for page := 0; ; page++ {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		ver := h.Version
-		if ver <= 0 {
-			ver = 1
+		plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
+			Size:           &pageSize,
+			TrackTotalHits: false,
+			Sort:           esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}},
+			SearchAfter:    searchAfter,
+		})
+		if err != nil {
+			if page == 0 {
+				s.backfillIndexSchema(ctx, newSchema)
+				return nil
+			}
+			return err
 		}
-		shredded, sErr := schema.ShredDocument(newSchema, h.ID, ver, false, src)
-		if sErr != nil {
-			continue
+		hits, err := s.backend.QueryHits(ctx, plan.HitsSQL)
+		if err != nil {
+			return err
 		}
-		shredded = s.postProcessShreddedRowWave3R63(indexName, newSchema, src, s.getDocRouting(indexName, h.ID), shredded)
-		ids = append(ids, h.ID)
-		buf.Write(shredded)
-		buf.WriteByte('\n')
+		if len(hits) == 0 {
+			break
+		}
+		ids := make([]string, 0, len(hits))
+		var buf bytes.Buffer
+		for _, h := range hits {
+			src := h.EffectiveSource()
+			if len(src) == 0 {
+				continue
+			}
+			ver := h.Version
+			if ver <= 0 {
+				ver = 1
+			}
+			shredded, sErr := schema.ShredDocument(newSchema, h.ID, ver, false, src)
+			if sErr != nil {
+				continue
+			}
+			shredded = s.postProcessShreddedRowWave3R63(indexName, newSchema, src, s.getDocRouting(indexName, h.ID), shredded)
+			ids = append(ids, h.ID)
+			buf.Write(shredded)
+			buf.WriteByte('\n')
+		}
+		if len(ids) > 0 && buf.Len() > 0 {
+			if isDupKey {
+				if _, pErr := s.physicalDeleteDocs(ctx, newSchema, ids); pErr != nil {
+					return pErr
+				}
+			}
+			var slErr error
+			if slOpt, ok := s.backend.(interface {
+				StreamLoadWithOptions(ctx context.Context, table string, ndjson []byte, syncRefresh bool, opts StreamLoadOptions) error
+			}); ok {
+				slErr = slOpt.StreamLoadWithOptions(ctx, newSchema.DorisTable, buf.Bytes(), true, StreamLoadOptions{
+					TableKeyModel: strings.TrimSpace(newSchema.TableKeyModel),
+				})
+			} else {
+				slErr = s.backend.StreamLoad(ctx, newSchema.DorisTable, buf.Bytes(), true)
+			}
+			if slErr != nil {
+				return slErr
+			}
+		}
+		searchAfter = []any{hits[len(hits)-1].ID}
+		if len(hits) < batchSize {
+			break
+		}
 	}
-	if len(ids) == 0 || buf.Len() == 0 {
-		return
-	}
-	if _, pErr := s.physicalDeleteDocs(ctx, newSchema, ids); pErr != nil {
-		s.backfillIndexSchema(ctx, newSchema)
-		return
-	}
-	_ = s.backend.StreamLoad(ctx, newSchema.DorisTable, buf.Bytes(), true)
+	return nil
 }
 
 func (s *Server) handleIndexCloseR63(w http.ResponseWriter, r *http.Request) {
@@ -3367,14 +3400,6 @@ func isNonTraversableMappedLeafTypeR63(esType string) bool {
 	return false
 }
 
-func formatJavaDoubleR63(f float64) string {
-	s := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.ContainsAny(s, ".eE") {
-		s += ".0"
-	}
-	return s
-}
-
 // preNormalizeSearchBodyR63 validates and normalizes raw search JSON before `json.Unmarshal`:
 //  1. Strips legacy ES 7 `percolate.document_type` when `!isES8`.
 //  2. Validates `random_sampler.probability` (`0 < p < 0.5 || p == 1.0`) and normalizes `p == 1.0` so `esast` accepts it.
@@ -3443,13 +3468,13 @@ func preNormalizeSearchBodyR63(bodyBytes []byte, isES8 bool) ([]byte, int, strin
 						if p, okF := toFloat64(rawP); okF {
 							if p <= 0.0 {
 								return http.StatusBadRequest, "illegal_argument_exception",
-									fmt.Sprintf("[probability] must be greater than 0.0, was [%s]", formatJavaDoubleR63(p))
+									fmt.Sprintf("[probability] must be greater than 0.0, was [%s]", formatJavaDoubleRound60(p))
 							} else if p == 1.0 {
 								rsMap["probability"] = 0.4999999
 								mutated = true
 							} else if !(p > 0.0 && p <= 0.5) {
 								return http.StatusBadRequest, "illegal_argument_exception",
-									fmt.Sprintf("[probability] must be between 0.0 and 0.5 or exactly 1.0, was [%s]", formatJavaDoubleR63(p))
+									fmt.Sprintf("[probability] must be between 0.0 and 0.5 or exactly 1.0, was [%s]", formatJavaDoubleRound60(p))
 							}
 						}
 					}
@@ -3459,7 +3484,7 @@ func preNormalizeSearchBodyR63(bodyBytes []byte, isES8 bool) ([]byte, int, strin
 						if rawS, hasS := esMap["sigma"]; hasS && rawS != nil {
 							if sig, okF := toFloat64(rawS); okF && sig < 0 {
 								return http.StatusBadRequest, "illegal_argument_exception",
-									fmt.Sprintf("[sigma] must be greater than or equal to 0. Found [%s] in [%s]", formatJavaDoubleR63(sig), aggName)
+									fmt.Sprintf("[sigma] must be greater than or equal to 0. Found [%s] in [%s]", formatJavaDoubleRound60(sig), aggName)
 							}
 						}
 					}

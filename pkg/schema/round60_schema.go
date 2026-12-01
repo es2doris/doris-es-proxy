@@ -709,6 +709,15 @@ func SerializeFieldProperty(fp esast.FieldProperty) map[string]any {
 	if len(fp.Relations) > 0 {
 		out["relations"] = fp.Relations
 	}
+	if fp.InferenceID != "" {
+		out["inference_id"] = fp.InferenceID
+	}
+	if len(fp.ModelSettings) > 0 {
+		out["model_settings"] = deepCloneMapStringAny(fp.ModelSettings)
+	}
+	if len(fp.ChunkingSettings) > 0 {
+		out["chunking_settings"] = deepCloneMapStringAny(fp.ChunkingSettings)
+	}
 	if len(fp.Fields) > 0 {
 		fieldsOut := make(map[string]any, len(fp.Fields))
 		for fk, fprop := range fp.Fields {

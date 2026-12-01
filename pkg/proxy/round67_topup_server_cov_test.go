@@ -196,17 +196,17 @@ func TestRound67TopUpSrv_MemBackendR63EvalColumnFuncsAndTryCast(t *testing.T) {
 		"_doc":        `{"a": {"b": [1, 2, 3]}}`,
 	}
 
-	// Lambda arrow helpers (`findTopLevelLambdaArrowR66Mem`, `hasNestedLambdaExprR66Mem`)
-	if idx := findTopLevelLambdaArrowR66Mem(`x -> (x + '->' + "->" + ` + "`->`" + ` + (y -> y))`); idx != 2 {
+	// Lambda arrow helpers (`findTopLevelLambdaArrowR64`, `hasNestedLambdaExprR66Mem`)
+	if idx := findTopLevelLambdaArrowR64(`x -> (x + '->' + "->" + ` + "`->`" + ` + (y -> y))`); idx != 2 {
 		t.Fatalf("expected top-level lambda arrow at 2, got %d", idx)
 	}
-	if idx := findTopLevelLambdaArrowR66Mem(`'escaped''quote' -> z`); idx < 0 {
+	if idx := findTopLevelLambdaArrowR64(`'escaped''quote' -> z`); idx < 0 {
 		t.Fatalf("expected arrow after escaped single quotes, got %d", idx)
 	}
-	if idx := findTopLevelLambdaArrowR66Mem(`"esc\"quote"`); idx != -1 {
+	if idx := findTopLevelLambdaArrowR64(`"esc\"quote"`); idx != -1 {
 		t.Fatalf("expected -1 when no arrow, got %d", idx)
 	}
-	if idx := findTopLevelLambdaArrowR66Mem("`esc``tick` -> x"); idx < 0 {
+	if idx := findTopLevelLambdaArrowR64("`esc``tick` -> x"); idx < 0 {
 		t.Fatalf("expected arrow after escaped backtick, got %d", idx)
 	}
 	if !hasNestedLambdaExprR66Mem("SELECT array_exists(x -> array_exists(y -> y > 1, x), `arr`)") {

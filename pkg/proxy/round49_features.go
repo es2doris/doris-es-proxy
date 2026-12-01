@@ -2943,6 +2943,9 @@ func (s *Server) isIndexWriteBlockedLocked(indexName string) (bool, string) {
 	if indexName == "" {
 		return false, ""
 	}
+	if s.ccrFollowers != nil && s.ccrFollowers[indexName] != nil {
+		return true, fmt.Sprintf("index [%s] blocked by: [FORBIDDEN/12/index read-only / allow delete (api)];", indexName)
+	}
 	if s.isIndexSettingTrueLocked(indexName, "blocks.write") ||
 		s.isIndexSettingTrueLocked(indexName, "blocks.read_only") ||
 		s.isIndexSettingTrueLocked(indexName, "blocks.read_only_allow_delete") {
@@ -3725,15 +3728,41 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if len(bytes.TrimSpace(bodyBytes)) == 0 {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: request body is missing;")
+			return
+		}
 		var body map[string]any
-		if len(bytes.TrimSpace(bodyBytes)) > 0 {
-			if err := json.Unmarshal(bodyBytes, &body); err != nil {
-				writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
-				return
-			}
+		if err := json.Unmarshal(bodyBytes, &body); err != nil {
+			writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
+			return
 		}
 		if body == nil || body["trigger"] == nil {
 			writeESError(w, http.StatusBadRequest, "parse_exception", "required field [trigger] is missing for watch ["+id+"]")
+			return
+		}
+		if errMsg, errType := validateWatcherPutBodyR69(body); errMsg != "" {
+			writeESError(w, http.StatusBadRequest, errType, errMsg)
+			return
+		}
+		if !s.validateWatcherScriptsAtPutR69(w, body) {
+			return
+		}
+		normalizeWatcherThrottlePeriodsR69(body)
+		hasRedacted := watchContainsRedactedSecretR69(body)
+		var ifSeqNo, ifPrimaryTerm int64
+		hasOCCParams := r.URL != nil && r.URL.Query().Has("if_seq_no") && r.URL.Query().Has("if_primary_term")
+		if hasOCCParams {
+			var errSeq, errTerm error
+			ifSeqNo, errSeq = strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("if_seq_no")), 10, 64)
+			ifPrimaryTerm, errTerm = strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("if_primary_term")), 10, 64)
+			if errSeq != nil || errTerm != nil {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "invalid if_seq_no or if_primary_term")
+				return
+			}
+		}
+		if hasRedacted && !hasOCCParams {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "watch contains redacted secrets without optimistic concurrency control (if_seq_no/if_primary_term)")
 			return
 		}
 		active := true
@@ -3758,18 +3787,56 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		if s.watches == nil {
 			s.watches = make(map[string]map[string]any)
 		}
-		ver := int64(1)
+		var ver int64 = 1
+		var seqNo int64 = 1
+		var primaryTerm int64 = 1
 		created := true
-		if existing, exists := s.watches[id]; exists {
+		existing, exists := s.watches[id]
+		if hasOCCParams {
+			if !exists || existing == nil {
+				s.mu.Unlock()
+				writeESError(w, http.StatusConflict, "version_conflict_engine_exception", "watch ["+id+"] does not exist")
+				return
+			}
+			curSeq, _ := toInt64(existing["_seq_no"])
+			curTerm, _ := toInt64(existing["_primary_term"])
+			if curSeq != ifSeqNo || curTerm != ifPrimaryTerm {
+				s.mu.Unlock()
+				writeESError(w, http.StatusConflict, "version_conflict_engine_exception",
+					fmt.Sprintf("version conflict, required seqNo [%d], primary term [%d], current seqNo [%d], primary term [%d]", ifSeqNo, ifPrimaryTerm, curSeq, curTerm))
+				return
+			}
+		}
+		if exists && existing != nil {
 			created = false
 			if v, okV := toInt64(existing["_version"]); okV && v > 0 {
 				ver = v + 1
+			}
+			if sNo, okS := toInt64(existing["_seq_no"]); okS && sNo > 0 {
+				seqNo = sNo + 1
+			} else {
+				seqNo = ver
+			}
+			if pt, okPT := toInt64(existing["_primary_term"]); okPT && pt > 0 {
+				primaryTerm = pt
 			}
 		} else if len(s.watches) >= maxAdminStoreEntriesR67 {
 			s.mu.Unlock()
 			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "watch store limit reached")
 			return
 		}
+		rawWatch := deepCloneDocMap(body)
+		if hasRedacted && existing != nil {
+			prevRaw, _ := existing["__raw_watch"].(map[string]any)
+			if prevRaw == nil {
+				prevRaw, _ = existing["watch"].(map[string]any)
+			}
+			if prevRaw != nil {
+				restoreWatcherRedactedSecretsR69(rawWatch, prevRaw)
+			}
+		}
+		redactedWatch := deepCloneDocMap(rawWatch)
+		redactWatcherSecretsR69(redactedWatch)
 		statusObj := map[string]any{
 			"state": map[string]any{
 				"active":    active,
@@ -3781,9 +3848,10 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		s.watches[id] = map[string]any{
 			"_id":           id,
 			"_version":      ver,
-			"_seq_no":       ver,
-			"_primary_term": int64(1),
-			"watch":         body,
+			"_seq_no":       seqNo,
+			"_primary_term": primaryTerm,
+			"watch":         redactedWatch,
+			"__raw_watch":   rawWatch,
 			"status":        statusObj,
 		}
 		s.mu.Unlock()
@@ -3794,8 +3862,8 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, httpStatus, map[string]any{
 			"_id":           id,
 			"_version":      ver,
-			"_seq_no":       ver,
-			"_primary_term": int64(1),
+			"_seq_no":       seqNo,
+			"_primary_term": primaryTerm,
 			"created":       created,
 		})
 
@@ -3826,6 +3894,9 @@ func (s *Server) handleWatcherWatch(w http.ResponseWriter, r *http.Request) {
 				},
 			})
 			return
+		}
+		if watchContainsIndicesOptionsR69(cloned["watch"]) {
+			emitESDeprecationWarningRound61(w, s, r, "Deprecated field [ignore_throttled] used, this field is unused and will be removed entirely")
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"found":         true,
@@ -3884,87 +3955,8 @@ func (s *Server) handleWatcherWatchAction(w http.ResponseWriter, r *http.Request
 
 	switch action {
 	case "_execute":
-		bodyBytes, ok := readRequestBody(w, r)
-		if !ok {
-			return
-		}
-		var body map[string]any
-		if len(bytes.TrimSpace(bodyBytes)) > 0 {
-			if err := json.Unmarshal(bodyBytes, &body); err != nil {
-				writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
-				return
-			}
-		}
-		var watchDef map[string]any
-		var statusObj map[string]any
-		if body != nil {
-			if inlineW, okW := body["watch"].(map[string]any); okW {
-				watchDef = inlineW
-			}
-		}
-		if id != "" {
-			s.mu.RLock()
-			entry, exists := s.watches[id]
-			if exists && entry != nil {
-				cloned := deepCloneDocMap(entry)
-				watchDef, _ = cloned["watch"].(map[string]any)
-				statusObj, _ = cloned["status"].(map[string]any)
-			}
-			s.mu.RUnlock()
-			if !exists && watchDef == nil {
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("watch [%s] not found", id))
-				return
-			}
-		} else if watchDef == nil {
-			writeESError(w, http.StatusBadRequest, "action_request_validation_exception",
-				"Validation Failed: 1: must specify either a watch id or an inline watch;")
-			return
-		}
-		if id == "" {
-			id = "_inlined_"
-		}
-		if statusObj == nil {
-			statusObj = map[string]any{
-				"state":   map[string]any{"active": true, "timestamp": nowISO},
-				"actions": map[string]any{},
-			}
-		}
-		recordID := id + "_0-" + nowISO
-		writeJSON(w, http.StatusOK, map[string]any{
-			"_id": recordID,
-			"watch_record": map[string]any{
-				"watch_id": id,
-				"user":     "elastic",
-				"node":     "doris-fe-1",
-				"state":    "executed",
-				"status":   statusObj,
-				"trigger_event": map[string]any{
-					"type":           "manual",
-					"triggered_time": nowISO,
-					"manual": map[string]any{
-						"schedule": map[string]any{"scheduled_time": nowISO},
-					},
-				},
-				"input":     watchDef["input"],
-				"condition": watchDef["condition"],
-				"result": map[string]any{
-					"execution_time":     nowISO,
-					"execution_duration": 1,
-					"input": map[string]any{
-						"type":    "simple",
-						"status":  "success",
-						"payload": map[string]any{},
-					},
-					"condition": map[string]any{
-						"type":   "always",
-						"status": "success",
-						"met":    true,
-					},
-					"actions": []any{},
-				},
-				"messages": []any{},
-			},
-		})
+		s.executeWatcherWatchR69(w, r, id, nowISO)
+		return
 
 	case "_ack":
 		s.mu.Lock()
@@ -3997,17 +3989,21 @@ func (s *Server) handleWatcherWatchAction(w http.ResponseWriter, r *http.Request
 						fmt.Sprintf("unable to ack watch [%s]: action [%s] not found", id, aid))
 					return
 				}
-				actStat["ack"] = map[string]any{
-					"timestamp": nowISO,
-					"state":     "acked",
+				if curAck, okCA := actStat["ack"].(map[string]any); okCA && curAck["state"] == "ackable" {
+					actStat["ack"] = map[string]any{
+						"timestamp": nowISO,
+						"state":     "acked",
+					}
 				}
 			}
 		} else {
 			for k := range actionsMap {
 				if actStat, okM := actionsMap[k].(map[string]any); okM {
-					actStat["ack"] = map[string]any{
-						"timestamp": nowISO,
-						"state":     "acked",
+					if curAck, okCA := actStat["ack"].(map[string]any); okCA && curAck["state"] == "ackable" {
+						actStat["ack"] = map[string]any{
+							"timestamp": nowISO,
+							"state":     "acked",
+						}
 					}
 				}
 			}
@@ -4053,16 +4049,35 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
-		if metric != "" {
+		wantCurrent := false
+		wantQueued := false
+		wantPendingWarning := false
+		if metric == "" {
+			wantCurrent = true
+			wantQueued = true
+		} else {
 			for _, m := range strings.Split(metric, ",") {
 				m = strings.TrimSpace(m)
 				switch m {
-				case "", "_all", "queued_watches", "current_watches", "pending_watches":
+				case "":
+				case "_all":
+					wantCurrent = true
+					wantQueued = true
+				case "current_watches":
+					wantCurrent = true
+				case "queued_watches":
+					wantQueued = true
+				case "pending_watches":
+					wantQueued = true
+					wantPendingWarning = true
 				default:
 					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "unrecognized metric ["+m+"]")
 					return
 				}
 			}
+		}
+		if wantPendingWarning {
+			emitESDeprecationWarningRound61(w, s, r, "The pending_watches parameter is deprecated, use queued_watches instead")
 		}
 		s.mu.RLock()
 		state := s.watcherState
@@ -4071,20 +4086,23 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 		}
 		watchCount := len(s.watches)
 		s.mu.RUnlock()
+		nodeStat := map[string]any{
+			"node_id":               "doris-fe-1",
+			"watcher_state":         state,
+			"watch_count":           watchCount,
+			"execution_thread_pool": map[string]any{"queue_size": 0, "max_size": 1000},
+		}
+		if wantCurrent {
+			nodeStat["current_watches"] = []any{}
+		}
+		if wantQueued {
+			nodeStat["queued_watches"] = []any{}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"_nodes":           map[string]any{"total": 1, "successful": 1, "failed": 0},
 			"cluster_name":     "apache-doris-search-cluster",
 			"manually_stopped": state == "stopped",
-			"stats": []any{
-				map[string]any{
-					"node_id":               "doris-fe-1",
-					"watcher_state":         state,
-					"watch_count":           watchCount,
-					"execution_thread_pool": map[string]any{"queue_size": 0, "max_size": 1000},
-					"current_watches":       []any{},
-					"queued_watches":        []any{},
-				},
-			},
+			"stats":            []any{nodeStat},
 		})
 
 	case "_start", "start":
@@ -4111,21 +4129,27 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			s.mu.RLock()
-			settingsCopy := make(map[string]any, len(s.watcherSettings))
+			flat := map[string]any{
+				"index.number_of_replicas":   "0",
+				"index.auto_expand_replicas": "0-1",
+			}
 			for k, v := range s.watcherSettings {
-				settingsCopy[k] = v
+				if v != nil {
+					flat[k] = v
+				}
 			}
 			s.mu.RUnlock()
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
+			nested := buildNestedSettingsMapR69(flat)
 			resp := map[string]any{
 				"acknowledged": true,
-				"settings":     settingsCopy,
-				"persistent":   settingsCopy,
+				"settings":     nested,
+				"persistent":   nested,
 			}
-			for k, v := range settingsCopy {
+			for k, v := range nested {
 				if _, exists := resp[k]; !exists {
 					resp[k] = v
 				}
@@ -4140,24 +4164,22 @@ func (s *Server) handleWatcherRoot(w http.ResponseWriter, r *http.Request) {
 			if s.watcherSettings == nil {
 				s.watcherSettings = make(map[string]any)
 			}
-			for k, v := range body {
-				if sub, isMap := v.(map[string]any); isMap && (k == "settings" || k == "persistent" || k == "transient") {
-					for sk, sv := range sub {
-						s.watcherSettings[sk] = sv
-					}
-				} else {
-					s.watcherSettings[k] = v
+			applyWatcherSettingsUpdateR69(s.watcherSettings, "", body)
+			flat := map[string]any{
+				"index.number_of_replicas":   "0",
+				"index.auto_expand_replicas": "0-1",
+			}
+			for k, v := range s.watcherSettings {
+				if v != nil {
+					flat[k] = v
 				}
 			}
-			settingsCopy := make(map[string]any, len(s.watcherSettings))
-			for k, v := range s.watcherSettings {
-				settingsCopy[k] = v
-			}
 			s.mu.Unlock()
+			nested := buildNestedSettingsMapR69(flat)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"acknowledged": true,
-				"settings":     settingsCopy,
-				"persistent":   settingsCopy,
+				"settings":     nested,
+				"persistent":   nested,
 			})
 		default:
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
@@ -6038,6 +6060,7 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			}
 			_, existed := s.synonymSets[setID]
 			s.synonymSets[setID] = rules
+			evictFIFOSliceEntriesLockedR69(s.synonymSets, maxAdminStoreEntriesR67)
 			reloadDetails := s.buildSynonymReloadPayloadRound61Locked(setID)
 			s.adjustSynonymReloadShardsLockedRound63(setID, reloadDetails)
 			s.mu.Unlock()
@@ -6558,6 +6581,7 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 			}
 			_, existed := s.queryRulesets[rulesetID]
 			s.queryRulesets[rulesetID] = rules
+			evictFIFOSliceEntriesLockedR69(s.queryRulesets, maxAdminStoreEntriesR67)
 			s.mu.Unlock()
 			if existed {
 				writeJSON(w, http.StatusOK, map[string]any{"result": "updated"})
@@ -8150,6 +8174,62 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 	writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
 }
 
+func defaultCCRFollowerParameters() map[string]any {
+	return map[string]any{
+		"max_outstanding_read_requests":     int64(12),
+		"max_outstanding_write_requests":    int64(9),
+		"max_read_request_operation_count":  int64(5120),
+		"max_read_request_size":             "32mb",
+		"max_retry_delay":                   "500ms",
+		"max_write_buffer_count":            int64(2147483647),
+		"max_write_buffer_size":             "512mb",
+		"max_write_request_operation_count": int64(5120),
+		"max_write_request_size":            "9223372036854775807b",
+		"read_poll_timeout":                 "1m",
+	}
+}
+
+func buildCCRIndexStatsEntry(indexName string, info map[string]any) map[string]any {
+	rc, _ := info["remote_cluster"].(string)
+	li, _ := info["leader_index"].(string)
+	return map[string]any{
+		"index":                       indexName,
+		"total_global_checkpoint_lag": 0,
+		"shards": []any{
+			map[string]any{
+				"remote_cluster":                     rc,
+				"leader_index":                       li,
+				"follower_index":                     indexName,
+				"shard_id":                           0,
+				"leader_global_checkpoint":           0,
+				"leader_max_seq_no":                  0,
+				"follower_global_checkpoint":         0,
+				"follower_max_seq_no":                0,
+				"last_requested_seq_no":              0,
+				"outstanding_read_requests":          0,
+				"outstanding_write_requests":         0,
+				"write_buffer_operation_count":       0,
+				"write_buffer_size_in_bytes":         "0b",
+				"follower_mapping_version":           1,
+				"follower_settings_version":          1,
+				"follower_aliases_version":           1,
+				"total_read_time_millis":             0,
+				"total_read_remote_exec_time_millis": 0,
+				"successful_read_requests":           0,
+				"failed_read_requests":               0,
+				"operations_read":                    0,
+				"bytes_read":                         0,
+				"total_write_time_millis":            0,
+				"successful_write_requests":          0,
+				"failed_write_requests":              0,
+				"operations_written":                 0,
+				"time_since_last_read_millis":        0,
+				"read_exceptions":                    []any{},
+			},
+		},
+	}
+}
+
 // handleCCR implements `/_ccr/*` and `/{index}/_ccr/*` (F7).
 func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string, indexName string) {
 	if indexName != "" {
@@ -8191,18 +8271,7 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				"remote_cluster": remoteCluster,
 				"leader_index":   leaderIndex,
 				"status":         "active",
-				"parameters": map[string]any{
-					"max_outstanding_read_requests":     int64(12),
-					"max_outstanding_write_requests":    int64(9),
-					"max_read_request_operation_count":  int64(5120),
-					"max_read_request_size":             "32mb",
-					"max_retry_delay":                   "500ms",
-					"max_write_buffer_count":            int64(2147483647),
-					"max_write_buffer_size":             "512mb",
-					"max_write_request_operation_count": int64(5120),
-					"max_write_request_size":            "9223372036854775807b",
-					"read_poll_timeout":                 "1m",
-				},
+				"parameters":     defaultCCRFollowerParameters(),
 			}
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -8234,54 +8303,33 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
+			isAllPattern := indexName == "_all" || strings.ContainsAny(indexName, "*?,")
 			s.mu.RLock()
-			info, exists := s.ccrFollowers[indexName]
-			if !exists {
-				s.mu.RUnlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("follower index [%s] not found", indexName))
-				return
+			var entries []any
+			if isAllPattern {
+				keys := make([]string, 0, len(s.ccrFollowers))
+				for k := range s.ccrFollowers {
+					if indexName == "_all" || indexName == "*" || matchMultiWildcardWithExclusions(indexName, k) {
+						keys = append(keys, k)
+					}
+				}
+				sort.Strings(keys)
+				entries = make([]any, 0, len(keys))
+				for _, k := range keys {
+					entries = append(entries, buildCCRIndexStatsEntry(k, s.ccrFollowers[k]))
+				}
+			} else {
+				info, exists := s.ccrFollowers[indexName]
+				if !exists {
+					s.mu.RUnlock()
+					writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("follower index [%s] not found", indexName))
+					return
+				}
+				entries = []any{buildCCRIndexStatsEntry(indexName, info)}
 			}
-			rc, _ := info["remote_cluster"].(string)
-			li, _ := info["leader_index"].(string)
 			s.mu.RUnlock()
 			writeJSON(w, http.StatusOK, map[string]any{
-				"indices": []any{
-					map[string]any{
-						"index": indexName,
-						"shards": []any{
-							map[string]any{
-								"remote_cluster":                     rc,
-								"leader_index":                       li,
-								"follower_index":                     indexName,
-								"shard_id":                           0,
-								"leader_global_checkpoint":           0,
-								"leader_max_seq_no":                  0,
-								"follower_global_checkpoint":         0,
-								"follower_max_seq_no":                0,
-								"last_requested_seq_no":              0,
-								"outstanding_read_requests":          0,
-								"outstanding_write_requests":         0,
-								"write_buffer_operation_count":       0,
-								"write_buffer_size_in_bytes":         "0b",
-								"follower_mapping_version":           1,
-								"follower_settings_version":          1,
-								"follower_aliases_version":           1,
-								"total_read_time_millis":             0,
-								"total_read_remote_exec_time_millis": 0,
-								"successful_read_requests":           0,
-								"failed_read_requests":               0,
-								"operations_read":                    0,
-								"bytes_read":                         0,
-								"total_write_time_millis":            0,
-								"successful_write_requests":          0,
-								"failed_write_requests":              0,
-								"operations_written":                 0,
-								"time_since_last_read_millis":        0,
-								"read_exceptions":                    []any{},
-							},
-						},
-					},
-				},
+				"indices": entries,
 			})
 
 		case "pause_follow":
@@ -8297,6 +8345,7 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				return
 			}
 			info["status"] = "paused"
+			delete(info, "parameters")
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
@@ -8304,6 +8353,17 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 			if r.Method != http.MethodPost {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
+			}
+			bodyBytes, ok := readRequestBody(w, r)
+			if !ok {
+				return
+			}
+			var resumeBody map[string]any
+			if len(bytes.TrimSpace(bodyBytes)) > 0 {
+				if err := json.Unmarshal(bodyBytes, &resumeBody); err != nil {
+					writeESError(w, http.StatusBadRequest, "parse_exception", err.Error())
+					return
+				}
 			}
 			s.mu.Lock()
 			info, exists := s.ccrFollowers[indexName]
@@ -8313,6 +8373,13 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				return
 			}
 			info["status"] = "active"
+			params := defaultCCRFollowerParameters()
+			for k, v := range resumeBody {
+				if v != nil {
+					params[k] = v
+				}
+			}
+			info["parameters"] = params
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
@@ -8951,6 +9018,20 @@ func cloneSanitizedSecurityUserR66(u map[string]any) map[string]any {
 	return cp
 }
 
+func evictFIFOSliceEntriesLockedR69(m map[string][]map[string]any, limit int) {
+	if limit <= 0 || len(m) <= limit {
+		return
+	}
+	excess := len(m) - limit
+	for k := range m {
+		if excess <= 0 {
+			break
+		}
+		delete(m, k)
+		excess--
+	}
+}
+
 func cloneSanitizedSecurityAPIKeyR66(k map[string]any) map[string]any {
 	if k == nil {
 		return nil
@@ -8958,6 +9039,7 @@ func cloneSanitizedSecurityAPIKeyR66(k map[string]any) map[string]any {
 	cp := deepCloneDocMap(k)
 	delete(cp, "__secret_pbkdf2")
 	delete(cp, "__secret_sha256")
+	delete(cp, "__owner_roles_snapshot")
 	delete(cp, "api_key")
 	delete(cp, "secret")
 	return cp
@@ -10103,7 +10185,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 								}
 								grantPrincipal = &securityPrincipalR67{
 									username:       acct,
-									roles:          []string{"superuser"},
+									roles:          []string{},
 									isServiceToken: true,
 								}
 								break
@@ -10133,7 +10215,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			if isGrant {
 				ownerUsername = grantPrincipal.username
 				ownerRoles = grantPrincipal.roles
-				ownerIsStatic = grantPrincipal.isStaticAdmin || grantPrincipal.isServiceToken
+				ownerIsStatic = grantPrincipal.isStaticAdmin
 				if grantRunAs != "" && grantRunAs != grantPrincipal.username {
 					if hasAnySecurity && !s.principalRunAsAllowedLockedR67(grantPrincipal, grantRunAs) {
 						s.mu.Unlock()
@@ -10165,7 +10247,22 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 
 			if hasAnySecurity && !ownerIsStatic {
-				if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
+				isRestrictedKeyCaller := !isGrant && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && len(callerP.roleDescriptors) > 0
+				if isRestrictedKeyCaller {
+					callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+					if !callerEffSuper {
+						if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
+							if s.roleDescriptorsExceedRoleMapsLockedR69(rdMap, callerEffMaps) {
+								s.mu.Unlock()
+								writeESError(w, http.StatusForbidden, "security_exception",
+									fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", ownerUsername))
+								return
+							}
+						} else {
+							body["role_descriptors"] = deepCloneAnyR68(callerP.roleDescriptors)
+						}
+					}
+				} else if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
 					if s.roleDescriptorsExceedOwnerLockedR68(rdMap, ownerRoles) {
 						s.mu.Unlock()
 						writeESError(w, http.StatusForbidden, "security_exception",
@@ -10380,9 +10477,17 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 
 	case "_query":
 		if len(segs) == 3 && segs[2] == "api_key" {
+			callerP := securityPrincipalFromRequestR67(r)
 			s.mu.RLock()
+			canManageAll := callerP == nil || callerP.isStaticAdmin || s.callerCanManageAllAPIKeysLockedR68(callerP)
 			hits := make([]any, 0, len(s.securityAPIKeys))
 			for _, kObj := range s.securityAPIKeys {
+				if !canManageAll && callerP != nil {
+					owner, _ := kObj["username"].(string)
+					if owner != callerP.username {
+						continue
+					}
+				}
 				hits = append(hits, cloneSanitizedSecurityAPIKeyR66(kObj))
 			}
 			s.mu.RUnlock()
@@ -11507,10 +11612,11 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		switch epTaskType {
 		case "text_embedding":
+			epSnap := deepCloneDocMap(ep)
 			embeddings := make([]any, 0, len(inputs))
 			for _, inp := range inputs {
 				embeddings = append(embeddings, map[string]any{
-					"embedding": computeDeterministicEmbedding(inp),
+					"embedding": computeEndpointTextEmbeddingR69(epSnap, inp),
 				})
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -11519,11 +11625,12 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 				"text_embedding": embeddings,
 			})
 		case "sparse_embedding":
+			epSnap := deepCloneDocMap(ep)
 			embeddings := make([]any, 0, len(inputs))
 			for _, inp := range inputs {
 				embeddings = append(embeddings, map[string]any{
 					"is_truncated": false,
-					"embedding":    computeDeterministicSparseEmbedding(inp),
+					"embedding":    computeEndpointSparseEmbeddingR69(epSnap, inp, false),
 				})
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -13101,6 +13208,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			}
 			_, existed := s.searchApplications[appName]
 			s.searchApplications[appName] = appObj
+			evictFIFOEntriesLockedR67(s.searchApplications, maxAdminStoreEntriesR67)
 			if s.aliases == nil {
 				s.aliases = make(map[string][]string)
 			}
@@ -13289,6 +13397,7 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 					"name": "behavioral_analytics-events-" + collName,
 				},
 			}
+			evictFIFOEntriesLockedR67(s.analyticsCollections, maxAdminStoreEntriesR67)
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "name": collName})
 
@@ -14023,6 +14132,7 @@ func (rw *asyncCaptureResponseWriter) Write(b []byte) (int, error) {
 
 // handleAsyncSearch implements `/_async_search`, `/{index}/_async_search`, `/_async_search/{id}`, and `/_async_search/status/{id}` (Round 54 F7).
 func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs []string) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	if len(segs) >= 1 && segs[0] == "_async_search" && (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodDelete) && len(segs) >= 2 {
 		isStatus := segs[1] == "status" && len(segs) >= 3
 		asyncID := segs[1]
@@ -14031,9 +14141,15 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		}
 		if r.Method == http.MethodDelete {
 			s.mu.Lock()
-			if _, exists := s.asyncSearches[asyncID]; !exists {
+			entry, exists := s.asyncSearches[asyncID]
+			if !exists {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
+				return
+			}
+			if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+				s.mu.Unlock()
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/async_search/delete] is unauthorized for user [%s]", caller))
 				return
 			}
 			delete(s.asyncSearches, asyncID)
@@ -14044,7 +14160,9 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		s.mu.RLock()
 		entry, exists := s.asyncSearches[asyncID]
 		var entryCopy map[string]any
+		var owner string
 		if exists && entry != nil {
+			owner, _ = entry["__owner_username"].(string)
 			entryCopy = deepCloneDocMap(entry)
 		}
 		s.mu.RUnlock()
@@ -14052,6 +14170,11 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
 			return
 		}
+		if owner != "" && !callerIsAdmin && caller != owner {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/async_search] is unauthorized for user [%s]", caller))
+			return
+		}
+		delete(entryCopy, "__owner_username")
 		if savedWarns, okW := entryCopy["__warnings"].([]string); okW {
 			for _, wh := range savedWarns {
 				w.Header().Add("Warning", wh)
@@ -14232,6 +14355,9 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		asyncID := nextAsyncSearchIDR62Admin()
 		outEnvelope["id"] = asyncID
 		stored := deepCloneDocMap(outEnvelope)
+		if caller != "" {
+			stored["__owner_username"] = caller
+		}
 		if len(warnings) > 0 {
 			stored["__warnings"] = warnings
 		}
@@ -14268,14 +14394,21 @@ func inferESQLValueType(v any) string {
 
 // handleESQLQuery implements `/_query` and `/_query/async*` (Round 54 F7).
 func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []string) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	if len(segs) >= 3 && segs[1] == "async" {
 		queryID := segs[2]
 		isStop := len(segs) >= 4 && segs[3] == "_stop"
 		if r.Method == http.MethodDelete && !isStop {
 			s.mu.Lock()
-			if _, exists := s.esqlAsyncQueries[queryID]; !exists {
+			entry, exists := s.esqlAsyncQueries[queryID]
+			if !exists {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("esql async query [%s] not found", queryID))
+				return
+			}
+			if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+				s.mu.Unlock()
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/esql/async/delete] is unauthorized for user [%s]", caller))
 				return
 			}
 			delete(s.esqlAsyncQueries, queryID)
@@ -14287,12 +14420,22 @@ func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []
 			s.mu.Lock()
 			entry, exists := s.esqlAsyncQueries[queryID]
 			var respCopy map[string]any
+			var denied bool
 			if exists && entry != nil {
-				entry["is_running"] = false
-				respCopy = deepCloneDocMap(entry)
-				delete(respCopy, "__delete_on_get")
+				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+					denied = true
+				} else {
+					entry["is_running"] = false
+					respCopy = deepCloneDocMap(entry)
+					delete(respCopy, "__delete_on_get")
+					delete(respCopy, "__owner_username")
+				}
 			}
 			s.mu.Unlock()
+			if denied {
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/esql/async/stop] is unauthorized for user [%s]", caller))
+				return
+			}
 			if !exists {
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("esql async query [%s] not found", queryID))
 				return
@@ -14304,18 +14447,32 @@ func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []
 			s.mu.Lock()
 			entry, exists := s.esqlAsyncQueries[queryID]
 			var respCopy map[string]any
+			var denied bool
 			if exists && entry != nil {
-				respCopy = deepCloneDocMap(entry)
-				if r.Method == http.MethodGet {
-					isRunning, _ := entry["is_running"].(bool)
-					dropOnGet, _ := entry["__delete_on_get"].(bool)
-					if dropOnGet && !isRunning {
-						delete(s.esqlAsyncQueries, queryID)
+				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+					denied = true
+				} else {
+					respCopy = deepCloneDocMap(entry)
+					if r.Method == http.MethodGet {
+						isRunning, _ := entry["is_running"].(bool)
+						dropOnGet, _ := entry["__delete_on_get"].(bool)
+						if dropOnGet && !isRunning {
+							delete(s.esqlAsyncQueries, queryID)
+						}
 					}
+					delete(respCopy, "__delete_on_get")
+					delete(respCopy, "__owner_username")
 				}
-				delete(respCopy, "__delete_on_get")
 			}
 			s.mu.Unlock()
+			if denied {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/esql/async/get] is unauthorized for user [%s]", caller))
+				return
+			}
 			if !exists {
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)

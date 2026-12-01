@@ -29,6 +29,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -49,10 +50,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var (
-	version  = "v0.24.0"
-	osExitFn = os.Exit
-)
+var version = "v0.25.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -214,10 +212,20 @@ func normalizeESDistributionCLI(dist string) (string, error) {
 	}
 }
 
+func normalizeBESchemeCLI(scheme string) (string, error) {
+	switch s := strings.ToLower(strings.TrimSpace(scheme)); s {
+	case "", "http", "https":
+		return s, nil
+	default:
+		return "", fmt.Errorf("invalid --doris-be-scheme %q: must be empty, http, or https", scheme)
+	}
+}
+
 type cliDDLFlags struct {
 	replicationNum        *int
 	cloud                 *bool
 	vectorANN             *string
+	vectorANNIVFNList     *int
 	tableKeyModel         *string
 	autoPartitionInterval *string
 	autoPartitionColumn   *string
@@ -228,6 +236,7 @@ func registerCommonDDLFlags(fs *flag.FlagSet) *cliDDLFlags {
 		replicationNum:        fs.Int("doris-replication-num", envIntOrDefault("DORIS_REPLICATION_NUM", 1), "Default Apache Doris table replication_num property (env: DORIS_REPLICATION_NUM)"),
 		cloud:                 fs.Bool("doris-cloud", envBoolOrDefault("DORIS_CLOUD", false), "Omit replication properties for Apache Doris Cloud / storage-compute separation (env: DORIS_CLOUD)"),
 		vectorANN:             fs.String("doris-vector-ann", envOrDefault("DORIS_VECTOR_ANN", "off"), "Vector ANN index/pushdown mode: off|auto|hnsw|ivf (env: DORIS_VECTOR_ANN)"),
+		vectorANNIVFNList:     fs.Int("doris-vector-ann-ivf-nlist", envIntOrDefault("DORIS_VECTOR_ANN_IVF_NLIST", 128), "Default Apache Doris IVF ANN index nlist count (must be > 0, env: DORIS_VECTOR_ANN_IVF_NLIST)"),
 		tableKeyModel:         fs.String("doris-table-key-model", envOrDefault("DORIS_TABLE_KEY_MODEL", ""), "Apache Doris table key model: unique|duplicate (env: DORIS_TABLE_KEY_MODEL)"),
 		autoPartitionInterval: fs.String("doris-auto-partition-interval", envOrDefault("DORIS_AUTO_PARTITION_INTERVAL", ""), "Apache Doris AUTO PARTITION interval: hour|day|month|year (env: DORIS_AUTO_PARTITION_INTERVAL)"),
 		autoPartitionColumn:   fs.String("doris-auto-partition-column", envOrDefault("DORIS_AUTO_PARTITION_COLUMN", ""), "Apache Doris AUTO PARTITION target field/column (env: DORIS_AUTO_PARTITION_COLUMN)"),
@@ -237,6 +246,9 @@ func registerCommonDDLFlags(fs *flag.FlagSet) *cliDDLFlags {
 func (f *cliDDLFlags) buildDDLOptions(allowUniqueKeyANN bool) (schema.DorisDDLOptions, string, bool, error) {
 	if *f.replicationNum <= 0 {
 		return schema.DorisDDLOptions{}, "", false, fmt.Errorf("--doris-replication-num must be > 0, got %d", *f.replicationNum)
+	}
+	if *f.vectorANNIVFNList <= 0 {
+		return schema.DorisDDLOptions{}, "", false, fmt.Errorf("--doris-vector-ann-ivf-nlist must be > 0, got %d", *f.vectorANNIVFNList)
 	}
 	normKeyModel, err := normalizeDorisTableKeyModelCLI(*f.tableKeyModel)
 	if err != nil {
@@ -254,6 +266,7 @@ func (f *cliDDLFlags) buildDDLOptions(allowUniqueKeyANN bool) (schema.DorisDDLOp
 		ReplicationNum:        *f.replicationNum,
 		CloudMode:             *f.cloud,
 		VectorANNMode:         ddlANNMode,
+		VectorANNNList:        *f.vectorANNIVFNList,
 		TableKeyModel:         normKeyModel,
 		AllowUniqueKeyANN:     ddlAllowUniqueANN,
 		AutoPartitionInterval: normInterval,
@@ -490,11 +503,12 @@ func startLazyDorisVersionProbe(
 					continue
 				}
 				allowUniqueKeyANN := dorisSupportsUniqueKeyANN(probedVer)
-				ddlANNMode, _, _, ddlAllowUniqueANN, _ := resolveVectorANNConfig(requestedVectorANN, allowUniqueKeyANN, baseDDLOpts.TableKeyModel)
+				ddlANNMode, transpileANNMode, allowANNPushdown, ddlAllowUniqueANN, _ := resolveVectorANNConfig(requestedVectorANN, allowUniqueKeyANN, baseDDLOpts.TableKeyModel)
 				updated := baseDDLOpts
 				updated.VectorANNMode = ddlANNMode
 				updated.AllowUniqueKeyANN = ddlAllowUniqueANN
 				srv.SetDorisDDLOptions(updated)
+				srv.SetTranspilerANNOptionsR69(transpileANNMode, allowANNPushdown, allowANNPushdown)
 				if logger != nil {
 					logger.Info("lazy Apache Doris version probe succeeded",
 						slog.String("version", probedVer),
@@ -543,6 +557,8 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		dorisReplicationAlloc      = fs.String("doris-replication-allocation", envOrDefault("DORIS_REPLICATION_ALLOCATION", ""), "Optional Apache Doris table replication_allocation property (env: DORIS_REPLICATION_ALLOCATION)")
 		dorisBucketsAuto           = fs.Bool("doris-buckets-auto", envBoolOrDefault("DORIS_BUCKETS_AUTO", false), "Emit DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO when explicit shards/buckets are unset (env: DORIS_BUCKETS_AUTO)")
 		dorisStoreRowColumn        = fs.Bool("doris-store-row-column", envBoolOrDefault("DORIS_STORE_ROW_COLUMN", true), "Set Apache Doris store_row_column table property for point lookups (env: DORIS_STORE_ROW_COLUMN)")
+		dorisBEScheme              = fs.String("doris-be-scheme", envOrDefault("DORIS_BE_SCHEME", ""), "Optional Apache Doris BE HTTP scheme override: http|https (defaults to FE scheme, env: DORIS_BE_SCHEME)")
+		seqFlushInterval           = fs.Duration("seq-flush-interval", envDurationOrDefault("SEQ_FLUSH_INTERVAL", 2*time.Second), "Debounce interval for flushing index sequence state to _es_catalog (0s flushes synchronously, env: SEQ_FLUSH_INTERVAL)")
 		catalogSyncInterval        = fs.Duration("catalog-sync-interval", envDurationOrDefault("CATALOG_SYNC_INTERVAL", 5*time.Second), "Periodic _es_catalog sync interval across proxy replicas (0s disables, env: CATALOG_SYNC_INTERVAL)")
 		dorisMaxOpenConns          = fs.Int("doris-max-open-conns", envIntOrDefault("DORIS_MAX_OPEN_CONNS", 50), "Maximum open Doris MySQL connections in pool (must be > 0, env: DORIS_MAX_OPEN_CONNS)")
 		dorisMaxIdleConns          = fs.Int("doris-max-idle-conns", envIntOrDefault("DORIS_MAX_IDLE_CONNS", 10), "Maximum idle Doris MySQL connections in pool (env: DORIS_MAX_IDLE_CONNS)")
@@ -564,6 +580,10 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	explicitFlags := make(map[string]bool)
+	fs.Visit(func(fl *flag.Flag) {
+		explicitFlags[fl.Name] = true
+	})
 
 	if (*basicAuthUser != "") != (*basicAuthPass != "") {
 		return fmt.Errorf("both --basic-auth-user and --basic-auth-pass must be provided together when Basic Auth is enabled")
@@ -572,6 +592,10 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		return fmt.Errorf("both --tls-cert and --tls-key must be provided together when TLS is enabled")
 	}
 	normESDist, err := normalizeESDistributionCLI(*esDistribution)
+	if err != nil {
+		return err
+	}
+	normBEScheme, err := normalizeBESchemeCLI(*dorisBEScheme)
 	if err != nil {
 		return err
 	}
@@ -585,6 +609,9 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	ddlOpts, transpileANNMode, allowANNPushdown, err := ddlFlags.buildDDLOptions(false)
 	if err != nil {
 		return err
+	}
+	if *seqFlushInterval < 0 {
+		return fmt.Errorf("--seq-flush-interval must be >= 0, got %s", *seqFlushInterval)
 	}
 	if *catalogSyncInterval < 0 {
 		return fmt.Errorf("--catalog-sync-interval must be >= 0, got %s", *catalogSyncInterval)
@@ -619,9 +646,14 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 
 	storeRowCol := *dorisStoreRowColumn
+	_, storeRowEnvSet := os.LookupEnv("DORIS_STORE_ROW_COLUMN")
+	storeRowColPtr := (*bool)(nil)
+	if explicitFlags["doris-store-row-column"] || storeRowEnvSet {
+		storeRowColPtr = &storeRowCol
+	}
 	ddlOpts.ReplicationAllocation = strings.TrimSpace(*dorisReplicationAlloc)
 	ddlOpts.BucketsAuto = *dorisBucketsAuto
-	ddlOpts.StoreRowColumn = &storeRowCol
+	ddlOpts.StoreRowColumn = storeRowColPtr
 
 	var (
 		backend              proxy.DorisBackend
@@ -651,6 +683,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 
 		slClient := proxy.NewStreamLoadClient(proxy.StreamLoadConfig{
 			FEHTTPEndpoint: *dorisHTTP,
+			BEScheme:       normBEScheme,
 			User:           *dorisUser,
 			Password:       *dorisPassword,
 			Database:       *dorisDB,
@@ -696,7 +729,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		ddlOpts, transpileANNMode, allowANNPushdown, _ = ddlFlags.buildDDLOptions(allowUniqueKeyANN)
 		ddlOpts.ReplicationAllocation = strings.TrimSpace(*dorisReplicationAlloc)
 		ddlOpts.BucketsAuto = *dorisBucketsAuto
-		ddlOpts.StoreRowColumn = &storeRowCol
+		ddlOpts.StoreRowColumn = storeRowColPtr
 		sqlBackend.SetDDLOptions(ddlOpts)
 		sqlBackend.SetLogSQL(*logSQL)
 		backend = sqlBackend
@@ -714,12 +747,17 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 
 	srv := proxy.NewServer(*dorisDB, backend, transpiler.TranspilerOptions{
-		UseDoris4SearchFunc: *useDoris4SearchFunc,
-		VectorANNMode:       transpileANNMode,
-		AllowANNPushdown:    allowANNPushdown,
+		UseDoris4SearchFunc:    *useDoris4SearchFunc,
+		VectorANNMode:          transpileANNMode,
+		AllowANNPushdown:       allowANNPushdown,
+		AllowCosineANNPushdown: allowANNPushdown,
 	})
 	srv.SetLogger(logger)
 	srv.SetDorisDDLOptions(ddlOpts)
+	_, seqEnvSet := os.LookupEnv("SEQ_FLUSH_INTERVAL")
+	if !*inMemoryMode || explicitFlags["seq-flush-interval"] || seqEnvSet {
+		srv.SetSeqStateFlushInterval(*seqFlushInterval)
+	}
 	srv.SetESDistribution(normESDist)
 	srv.SetBM25Mode(normBM25Mode)
 	srv.SetBM25MaxRows(int64(*bm25MaxRows))
@@ -830,7 +868,10 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), *shutdownTimeout)
 		defer cancel()
 		_ = httpServer.Shutdown(shutCtx)
-		_ = srv.Close(shutCtx)
+		closeTimeout := max(5*time.Second, *shutdownTimeout/2)
+		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer closeCancel()
+		_ = srv.Close(closeCtx)
 	}()
 
 	if listenFn == nil {
@@ -854,12 +895,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	return nil
 }
 
-func runTranspileSubcommand(args []string) {
-	if err := runTranspileSubcommandErr(args, os.Stdin, os.Stdout, os.Stderr); err != nil {
-		log.Fatalf("%v", err)
-	}
-}
-
 func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("transpile", flag.ContinueOnError)
 	if stderr != nil {
@@ -871,7 +906,12 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 	queryPath := fs.String("query", "", "Optional path to Elasticsearch _search JSON file (defaults to stdin)")
 	doris4Search := fs.Bool("doris4-search-fn", false, "Use Apache Doris 4.0 SEARCH() function")
 	format := fs.String("format", "sql", "Output format: sql or json")
+	ddlFlags := registerCommonDDLFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ddlOpts, transpileANNMode, allowANNPushdown, err := ddlFlags.buildDDLOptions(false)
+	if err != nil {
 		return err
 	}
 
@@ -889,7 +929,6 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 	}
 
 	var queryBytes []byte
-	var err error
 	if *queryPath != "" {
 		// #nosec G304 -- CLI subcommand explicitly reads user-specified local file path
 		queryBytes, err = os.ReadFile(filepath.Clean(*queryPath))
@@ -908,8 +947,24 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 	}
 
 	idxSchema := schema.CompileIndexSchema(*dorisDB, *indexName, mappingSpec)
+	if ddlOpts.TableKeyModel != "" {
+		idxSchema.TableKeyModel = ddlOpts.TableKeyModel
+	}
+	if ddlOpts.AutoPartitionInterval != "" {
+		idxSchema.AutoPartitionInterval = ddlOpts.AutoPartitionInterval
+	}
+	if ddlOpts.AutoPartitionColumn != "" {
+		idxSchema.AutoPartitionColumn = ddlOpts.AutoPartitionColumn
+	}
+	if ddlOpts.ANNEnabled() {
+		idxSchema.VectorANNActive = true
+		idxSchema.VectorNormalizeCosine = true
+	}
 	tr := transpiler.NewTranspiler(idxSchema, transpiler.TranspilerOptions{
-		UseDoris4SearchFunc: *doris4Search,
+		UseDoris4SearchFunc:    *doris4Search,
+		VectorANNMode:          transpileANNMode,
+		AllowANNPushdown:       allowANNPushdown,
+		AllowCosineANNPushdown: allowANNPushdown,
 	})
 	plan, err := tr.BuildSearchPlan(&req)
 	if err != nil {
@@ -926,7 +981,7 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 			"index":               *indexName,
 			"doris_database":      idxSchema.DorisDB,
 			"doris_table":         idxSchema.DorisTable,
-			"create_table_ddl":    schema.GenerateCreateTableDDL(idxSchema),
+			"create_table_ddl":    schema.GenerateCreateTableDDLWithOptions(idxSchema, ddlOpts),
 			"hits_sql":            plan.HitsSQL,
 			"hits_sql_normalized": normHitsSQL,
 			"aggs_sql":            plan.AggsSQL,
@@ -945,12 +1000,6 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 		_, _ = fmt.Fprintf(stdout, "-- [AggsSQL - Nereids Multi-Cast CTE] (%s.%s)\n%s;\n", idxSchema.DorisDB, idxSchema.DorisTable, normAggsSQL)
 	}
 	return nil
-}
-
-func runDDLSubcommand(args []string) {
-	if err := runDDLSubcommandErr(args, os.Stdin, os.Stdout, os.Stderr); err != nil {
-		log.Fatalf("%v", err)
-	}
 }
 
 func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -991,12 +1040,6 @@ func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Write
 	idxSchema := schema.CompileIndexSchema(*dorisDB, *indexName, spec)
 	_, _ = fmt.Fprintln(stdout, schema.GenerateCreateTableDDLWithOptions(idxSchema, ddlOpts))
 	return nil
-}
-
-func runDoctorSubcommand(args []string) {
-	if err := runDoctorSubcommandErr(args, os.Stdout, os.Stderr); err != nil {
-		osExitFn(1)
-	}
 }
 
 func runDoctorSubcommandErr(args []string, stdout, stderr io.Writer) error {
@@ -1093,6 +1136,9 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 						failures = append(failures, fmt.Sprintf("no alive Doris backends (0/%d alive)", len(nodes)))
 					} else {
 						_, _ = fmt.Fprintf(stdout, "OK (%d/%d alive)\n", aliveBEs, len(nodes))
+						if beHTTPMsg := checkDoctorBEHTTP(ctx, *dorisHTTP, nodes); beHTTPMsg != "" {
+							_, _ = fmt.Fprintf(stdout, "     BE HTTP check: %s\n", beHTTPMsg)
+						}
 					}
 				}
 
@@ -1207,18 +1253,29 @@ func checkDoctorFEHTTP(ctx context.Context, rawEndpoints, defaultUser, defaultPa
 			}
 			u.User = nil
 		}
-		target := strings.TrimRight(u.String(), "/") + "/api/bootstrap"
-		// #nosec G704 -- operator-supplied --doris-http endpoint in CLI doctor subcommand
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-		if err != nil {
-			return 0, err
-		}
-		if hasAuth && (reqUser != "" || reqPass != "") {
-			req.SetBasicAuth(reqUser, reqPass)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return 0, err
+		baseEP := strings.TrimRight(u.String(), "/")
+		probePaths := []string{"/api/bootstrap", "/api/health"}
+		var resp *http.Response
+		for idx, p := range probePaths {
+			target := baseEP + p
+			// #nosec G704 -- operator-supplied --doris-http endpoint in CLI doctor subcommand
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if reqErr != nil {
+				return 0, reqErr
+			}
+			if hasAuth && (reqUser != "" || reqPass != "") {
+				req.SetBasicAuth(reqUser, reqPass)
+			}
+			resp, err = client.Do(req)
+			if err != nil {
+				return 0, err
+			}
+			if resp.StatusCode == http.StatusNotFound && idx == 0 {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+				continue
+			}
+			break
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
@@ -1230,10 +1287,50 @@ func checkDoctorFEHTTP(ctx context.Context, rawEndpoints, defaultUser, defaultPa
 	return lastStatus, nil
 }
 
-func runMigrateSchemaSubcommand(args []string) {
-	if err := runMigrateSchemaSubcommandErr(args, os.Stdout, os.Stderr); err != nil {
-		log.Fatalf("%v", err)
+func checkDoctorBEHTTP(ctx context.Context, feEndpoints string, nodes []proxy.DorisBackendNodeTelemetry) string {
+	scheme := "http"
+	for _, ep := range splitCommaTrimmedCLI(feEndpoints) {
+		if u, err := url.Parse(ep); err == nil && strings.EqualFold(u.Scheme, "https") {
+			scheme = "https"
+			break
+		}
 	}
+	client := &http.Client{
+		Timeout: 250 * time.Millisecond,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	checked := 0
+	healthy := 0
+	for _, node := range nodes {
+		if !node.Alive || node.HttpPort <= 0 || strings.TrimSpace(node.Host) == "" {
+			continue
+		}
+		checked++
+		probeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		target := fmt.Sprintf("%s://%s/api/health", scheme, net.JoinHostPort(strings.TrimSpace(node.Host), strconv.Itoa(node.HttpPort)))
+		// #nosec G704 -- BE host/port returned by operator's authenticated Doris FE SHOW BACKENDS query
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target, nil)
+		if err != nil {
+			cancel()
+			continue
+		}
+		resp, err := client.Do(req)
+		cancel()
+		if err != nil {
+			continue
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+			healthy++
+		}
+	}
+	if checked == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d alive BE /api/health reachable", healthy, checked)
 }
 
 func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) error {

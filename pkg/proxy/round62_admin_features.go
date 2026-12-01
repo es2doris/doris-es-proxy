@@ -333,11 +333,18 @@ func sweepExpiredScrollSessionsLockedR62Admin(st *serverStateR61CRUD, nowMs int6
 	if len(st.openScrollList) > 0 {
 		kept := st.openScrollList[:0]
 		for _, sess := range st.openScrollList {
-			if sess == nil || sess.Cleared || seen[sess] {
+			if sess == nil || seen[sess] {
+				continue
+			}
+			sess.mu.Lock()
+			cleared := sess.Cleared
+			expMs := sess.ExpiresAtMs
+			sess.mu.Unlock()
+			if cleared {
 				continue
 			}
 			seen[sess] = true
-			if sess.ExpiresAtMs > 0 && nowMs > sess.ExpiresAtMs {
+			if expMs > 0 && nowMs > expMs {
 				expired = append(expired, sess)
 			} else {
 				kept = append(kept, sess)
@@ -347,15 +354,23 @@ func sweepExpiredScrollSessionsLockedR62Admin(st *serverStateR61CRUD, nowMs int6
 		st.openScrollList = kept
 	}
 	for tok, sess := range st.scrollSessions {
-		if sess == nil || sess.Cleared {
+		if sess == nil {
 			delete(st.scrollSessions, tok)
 			continue
 		}
 		if seen[sess] {
 			continue
 		}
+		sess.mu.Lock()
+		cleared := sess.Cleared
+		expMs := sess.ExpiresAtMs
+		sess.mu.Unlock()
+		if cleared {
+			delete(st.scrollSessions, tok)
+			continue
+		}
 		seen[sess] = true
-		if sess.ExpiresAtMs > 0 && nowMs > sess.ExpiresAtMs {
+		if expMs > 0 && nowMs > expMs {
 			expired = append(expired, sess)
 		} else {
 			activeCount++
@@ -364,9 +379,12 @@ func sweepExpiredScrollSessionsLockedR62Admin(st *serverStateR61CRUD, nowMs int6
 	if len(expired) > 0 {
 		expSet := make(map[*scrollSessionStateR61CRUD]bool, len(expired))
 		for _, es := range expired {
+			es.mu.Lock()
 			es.Cleared = true
+			toks := append([]string(nil), es.Tokens...)
+			es.mu.Unlock()
 			expSet[es] = true
-			for _, t := range es.Tokens {
+			for _, t := range toks {
 				if st.scrollSessions[t] == es {
 					delete(st.scrollSessions, t)
 				}
@@ -385,8 +403,10 @@ func appendBoundedScrollTokenLockedR62Admin(st *serverStateR61CRUD, sess *scroll
 	if st == nil || sess == nil || newToken == "" {
 		return
 	}
+	sess.mu.Lock()
 	for _, existing := range sess.Tokens {
 		if existing == newToken {
+			sess.mu.Unlock()
 			st.scrollSessions[newToken] = sess
 			return
 		}
@@ -401,6 +421,7 @@ func appendBoundedScrollTokenLockedR62Admin(st *serverStateR61CRUD, sess *scroll
 			delete(st.scrollSessions, evictTok)
 		}
 	}
+	sess.mu.Unlock()
 }
 
 func (s *Server) checkMaxOpenScrollContextR62Admin(r *http.Request, rawIndex string, req *esast.SearchRequest) (int, string, string) {

@@ -244,68 +244,24 @@ func parseESPositiveDurationRound61(raw string) (time.Duration, error) {
 	if s == "-1" {
 		return 0, nil
 	}
-	var unit string
-	numPart := s
-	for _, u := range []string{"nanos", "micros", "ms", "d", "h", "m", "s"} {
-		if strings.HasSuffix(s, u) {
-			unit = u
-			numPart = strings.TrimSuffix(s, u)
-			break
-		}
+	if dur, err := parseESPositiveDuration(s); err == nil {
+		return dur, nil
 	}
-	if unit == "" {
-		// Bare integer millis in ES time value parsing; reject non-numeric
-		iv, err := strconv.ParseInt(numPart, 10, 64)
-		if err != nil || iv <= 0 {
-			return 0, fmt.Errorf("failed to parse setting with value [%s] as a time value", raw)
-		}
+	if iv, err := strconv.ParseInt(s, 10, 64); err == nil && iv > 0 {
 		return time.Duration(iv) * time.Millisecond, nil
 	}
-	fv, err := strconv.ParseFloat(numPart, 64)
-	if err != nil || math.IsNaN(fv) || math.IsInf(fv, 0) || fv <= 0 {
-		return 0, fmt.Errorf("failed to parse setting with value [%s] as a time value", raw)
-	}
-	var mult time.Duration
-	switch unit {
-	case "d":
-		mult = 24 * time.Hour
-	case "h":
-		mult = time.Hour
-	case "m":
-		mult = time.Minute
-	case "s":
-		mult = time.Second
-	case "ms":
-		mult = time.Millisecond
-	case "micros":
-		mult = time.Microsecond
-	case "nanos":
-		mult = time.Nanosecond
-	}
-	return time.Duration(fv * float64(mult)), nil
+	return 0, fmt.Errorf("failed to parse setting with value [%s] as a time value", raw)
 }
 
 func toFloat64Round61(v any) (float64, bool) {
-	switch tv := v.(type) {
-	case float64:
-		return tv, true
-	case float32:
-		return float64(tv), true
-	case int:
-		return float64(tv), true
-	case int64:
-		return float64(tv), true
-	case int32:
-		return float64(tv), true
-	case json.Number:
-		f, err := tv.Float64()
-		return f, err == nil
-	case string:
-		f, err := strconv.ParseFloat(strings.TrimSpace(tv), 64)
-		return f, err == nil
-	default:
-		return 0, false
+	if f, ok := toFloat64(v); ok {
+		return f, true
 	}
+	if s, ok := v.(string); ok {
+		f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	}
+	return 0, false
 }
 
 func formatCatDurationNanosRound61(nanos int64, unit string, div float64, defaultStr string) string {
@@ -3515,6 +3471,11 @@ func (s *Server) executeRemoteReindexRound61(
 	}
 	if destIndex == "" {
 		destIndex = s.resolveIndexName(rawDestIndex)
+	}
+	if !s.checkItemRBACR68(r, destIndex, []string{"write", "index", "create_index", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", destIndex))
+		return
 	}
 	s.mu.RLock()
 	_, destExisted := s.indices[destIndex]

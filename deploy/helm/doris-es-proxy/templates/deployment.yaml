@@ -24,8 +24,8 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      {{- if .Values.serviceAccount.name }}
-      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- if or .Values.serviceAccount.create .Values.serviceAccount.name }}
+      serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . }}
       {{- end }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken | default false }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
@@ -59,6 +59,15 @@ spec:
             {{- end }}
             - "--doris-store-row-column={{ .Values.doris.storeRowColumn }}"
             - "--doris-vector-ann={{ .Values.doris.vectorANN }}"
+            {{- if .Values.doris.vectorANNIVFNList }}
+            - "--doris-vector-ann-ivf-nlist={{ int .Values.doris.vectorANNIVFNList }}"
+            {{- end }}
+            {{- if .Values.doris.beScheme }}
+            - "--doris-be-scheme={{ .Values.doris.beScheme }}"
+            {{- end }}
+            {{- if .Values.doris.seqFlushInterval }}
+            - "--seq-flush-interval={{ .Values.doris.seqFlushInterval }}"
+            {{- end }}
             {{- if .Values.doris.tableKeyModel }}
             - "--doris-table-key-model={{ .Values.doris.tableKeyModel }}"
             {{- end }}

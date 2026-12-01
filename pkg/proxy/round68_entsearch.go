@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -455,11 +456,11 @@ func apiKeyRestrictionDeniesRequestR68(w http.ResponseWriter, r *http.Request, p
 	for _, wf := range workflows {
 		switch wf {
 		case "search_application_query":
-			if len(segs) >= 4 && segs[0] == "_application" && segs[1] == "search_application" && segs[3] == "_search" && (r.Method == http.MethodPost || r.Method == http.MethodGet) {
+			if len(segs) == 4 && segs[0] == "_application" && segs[1] == "search_application" && segs[3] == "_search" && (r.Method == http.MethodPost || r.Method == http.MethodGet) {
 				allowed = true
 			}
 		default:
-			allowed = true
+			allowed = false
 		}
 		if allowed {
 			return false
@@ -714,7 +715,7 @@ func sortQueryRulesByPriorityR68(rules []map[string]any) {
 }
 
 func (s *Server) validateRuleQueryTargetsExistR68(bodyBytes []byte) (int, string, string) {
-	if len(bytesTrimSpaceR68(bodyBytes)) == 0 {
+	if len(bytes.TrimSpace(bodyBytes)) == 0 {
 		return 0, "", ""
 	}
 	var root map[string]any
@@ -785,10 +786,6 @@ func (s *Server) firstMissingRulesetIDsLockedR68(ids []string) string {
 		}
 	}
 	return ""
-}
-
-func bytesTrimSpaceR68(b []byte) []byte {
-	return []byte(strings.TrimSpace(string(b)))
 }
 
 var trailingCommaBeforeCloseReR68 = regexp.MustCompile(`,(\s*[}\]])`)

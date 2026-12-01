@@ -116,14 +116,9 @@ func TestRound67_P1_6_3_BoundedRegexSyntaxGuardAndRawCache(t *testing.T) {
 		}
 	}
 
-	// Nil AST node & valid complex patterns pass cleanly.
-	if w, rp, err := walkBoundedRegexSyntaxR67(nil, 0, new(int64)); err != nil || w != 1 || rp != 1 {
-		t.Fatalf("walkBoundedRegexSyntaxR67(nil) unexpected (%d, %d, %v)", w, rp, err)
-	}
-	// Exceeding maxRegexASTNodes triggers IllegalArgumentException.
-	var hugeNodes int64 = maxRegexASTNodes
-	if _, _, err := walkBoundedRegexSyntaxR67(nil, 0, &hugeNodes); err != nil {
-		t.Fatalf("expected nil shortcut before astNodes check: %v", err)
+	// Invalid repeat size syntax also returns IllegalArgumentException cleanly.
+	if err := validateBoundedRegexSyntaxR67(`(\p{L}){200}`); err == nil || !strings.Contains(err.Error(), "illegal_argument_exception") {
+		t.Fatalf("expected Unicode NFA bound IllegalArgumentException, got %v", err)
 	}
 
 	// 2. CompileBoundedRawRegex: oversized check, syntax error preservation, raw vs Java group behavior, LRU stress.
@@ -3409,8 +3404,7 @@ func TestRound67Cov_Round5FinalHarvestTarget950Plus(t *testing.T) {
 }
 
 func TestRound67Cov_Round6CrossOver950Target(t *testing.T) {
-	// 1. round61 regex cache nil/hit, unbounded repeat syntax, IPv4-mapped IPv6 & arity errors, DenseVector.getVectorValue.
-	globalBoundedRawRegexCache.put("nil_pat", nil)
+	// 1. round61 regex cache hit, unbounded repeat syntax, IPv4-mapped IPv6 & arity errors, DenseVector.getVectorValue.
 	if _, err := CompileBoundedRawRegex("abc_hit_test"); err != nil {
 		t.Fatal(err)
 	}

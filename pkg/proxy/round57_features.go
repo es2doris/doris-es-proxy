@@ -1868,20 +1868,38 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		}
 		_ = s.syncCatalogFromBackend(r.Context())
 		s.mu.RLock()
-		var matchedSchemas []*schema.IndexSchema
+		candidateIndices := make([]string, 0)
+		var deniedConcrete string
 		if sch, ok := s.indices[targetTbl]; ok && sch != nil {
-			matchedSchemas = append(matchedSchemas, sch)
+			candidateIndices = append(candidateIndices, targetTbl)
+			deniedConcrete = targetTbl
 		} else if aliasTargets, okA := s.aliases[targetTbl]; okA && len(aliasTargets) > 0 {
-			for _, at := range aliasTargets {
-				if sch, okS := s.indices[at]; okS && sch != nil {
-					matchedSchemas = append(matchedSchemas, sch)
-				}
-			}
+			candidateIndices = append(candidateIndices, aliasTargets...)
+			deniedConcrete = targetTbl
 		} else if strings.ContainsAny(targetTbl, "*?") {
 			for idx, sch := range s.indices {
 				if matchSimpleWildcard(targetTbl, idx) && sch != nil {
-					matchedSchemas = append(matchedSchemas, sch)
+					candidateIndices = append(candidateIndices, idx)
 				}
+			}
+		}
+		s.mu.RUnlock()
+		authorizedIndices := make([]string, 0, len(candidateIndices))
+		for _, idx := range candidateIndices {
+			if s.checkItemRBACR68(r, idx, []string{"read", "view_index_metadata"}) {
+				authorizedIndices = append(authorizedIndices, idx)
+			}
+		}
+		if len(candidateIndices) > 0 && len(authorizedIndices) == 0 && deniedConcrete != "" && !strings.ContainsAny(targetTbl, "*?") {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:monitor/settings/get] is unauthorized for index [%s]", deniedConcrete))
+			return
+		}
+		s.mu.RLock()
+		var matchedSchemas []*schema.IndexSchema
+		for _, idx := range authorizedIndices {
+			if sch, ok := s.indices[idx]; ok && sch != nil {
+				matchedSchemas = append(matchedSchemas, sch)
 			}
 		}
 		fieldTypes := make(map[string]string)
@@ -1941,13 +1959,13 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			name string
 			kind string
 		}
-		var entries []tblEntry
+		var rawEntries []tblEntry
 		s.mu.RLock()
 		for idx := range s.indices {
 			if hasLike && !matchSQLLikeExact(idx, likePat) {
 				continue
 			}
-			entries = append(entries, tblEntry{name: idx, kind: "BASE TABLE"})
+			rawEntries = append(rawEntries, tblEntry{name: idx, kind: "BASE TABLE"})
 		}
 		for al, targets := range s.aliases {
 			if len(targets) == 0 {
@@ -1959,9 +1977,15 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			if hasLike && !matchSQLLikeExact(al, likePat) {
 				continue
 			}
-			entries = append(entries, tblEntry{name: al, kind: "VIEW"})
+			rawEntries = append(rawEntries, tblEntry{name: al, kind: "VIEW"})
 		}
 		s.mu.RUnlock()
+		var entries []tblEntry
+		for _, e := range rawEntries {
+			if s.checkItemRBACR68(r, e.name, []string{"read", "view_index_metadata"}) {
+				entries = append(entries, e)
+			}
+		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
 		columns = []any{
 			map[string]any{"name": "name", "type": "keyword"},
@@ -4898,6 +4922,7 @@ func extractEQLTimestampMillis(doc map[string]any, tsField string) int64 {
 }
 
 func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Request, segs []string) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	if segs[0] == "_eql" && len(segs) >= 3 && segs[1] == "search" {
 		if segs[2] == "status" && len(segs) >= 4 {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -4907,13 +4932,19 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 			id := strings.TrimSpace(segs[3])
 			s.mu.RLock()
 			entry, exists := s.eqlSearches[id]
+			var owner string
 			expMS := time.Now().UTC().UnixMilli() + 86400000
 			if exists && entry != nil {
+				owner, _ = entry["__owner_username"].(string)
 				if v, okE := toInt64(entry["__expiration_ms"]); okE && v > 0 {
 					expMS = v
 				}
 			}
 			s.mu.RUnlock()
+			if exists && owner != "" && !callerIsAdmin && caller != owner {
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/eql/status] is unauthorized for user [%s]", caller))
+				return
+			}
 			if !exists {
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)
@@ -4944,17 +4975,31 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 			s.mu.Lock()
 			entry, exists := s.eqlSearches[id]
 			var respCopy map[string]any
+			var denied bool
 			if exists {
-				respCopy = deepCloneDocMap(entry)
-				if r.Method == http.MethodGet {
-					if dropAfterGet, _ := entry["__delete_on_get"].(bool); dropAfterGet {
-						delete(s.eqlSearches, id)
+				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+					denied = true
+				} else {
+					respCopy = deepCloneDocMap(entry)
+					if r.Method == http.MethodGet {
+						if dropAfterGet, _ := entry["__delete_on_get"].(bool); dropAfterGet {
+							delete(s.eqlSearches, id)
+						}
 					}
+					delete(respCopy, "__delete_on_get")
+					delete(respCopy, "__expiration_ms")
+					delete(respCopy, "__owner_username")
 				}
-				delete(respCopy, "__delete_on_get")
-				delete(respCopy, "__expiration_ms")
 			}
 			s.mu.Unlock()
+			if denied {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/eql/get] is unauthorized for user [%s]", caller))
+				return
+			}
 			if !exists {
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)
@@ -4970,7 +5015,14 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 			writeJSONWithRequest(w, r, http.StatusOK, respCopy)
 		case http.MethodDelete:
 			s.mu.Lock()
-			_, exists := s.eqlSearches[id]
+			entry, exists := s.eqlSearches[id]
+			if exists && entry != nil {
+				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/eql/delete] is unauthorized for user [%s]", caller))
+					return
+				}
+			}
 			delete(s.eqlSearches, id)
 			s.mu.Unlock()
 			if !exists {
@@ -5437,6 +5489,9 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 		evictBoundedAsyncRegistryLockedR62Admin(s.eqlSearches)
 		stored := deepCloneDocMap(resp)
 		stored["__expiration_ms"] = time.Now().UTC().UnixMilli() + 86400000
+		if caller != "" {
+			stored["__owner_username"] = caller
+		}
 		if hasExplicitKeepFalse {
 			stored["__delete_on_get"] = true
 		}
@@ -6676,7 +6731,7 @@ func (s *Server) resolveTextEmbeddingFromEndpointLocked(modelID, modelText strin
 			return nil, http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("Inference endpoint [%s] is for task [%s], expected [text_embedding]", modelID, epTask)
 		}
-		return computeDeterministicEmbedding(modelText), 0, "", ""
+		return computeEndpointTextEmbeddingR69(ep, modelText), 0, "", ""
 	}
 	if realModelID, okAlias := s.mlModelAliases[modelID]; okAlias && s.mlTrainedModels[realModelID] != nil {
 		return computeDeterministicEmbedding(modelText), 0, "", ""
@@ -6699,7 +6754,7 @@ func (s *Server) resolveSparseEmbeddingFromEndpointLocked(infID, queryText strin
 			return nil, http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("Inference endpoint [%s] is for task [%s], expected [sparse_embedding]", infID, epTask)
 		}
-		return computeDeterministicSparseEmbedding(queryText), 0, "", ""
+		return computeEndpointSparseEmbeddingR69(ep, queryText, true), 0, "", ""
 	}
 	if realModelID, okAlias := s.mlModelAliases[infID]; okAlias && s.mlTrainedModels[realModelID] != nil {
 		return computeDeterministicSparseEmbedding(queryText), 0, "", ""

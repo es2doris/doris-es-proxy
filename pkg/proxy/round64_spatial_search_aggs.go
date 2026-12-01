@@ -960,6 +960,10 @@ func isFiniteCoordR64(v float64) bool {
 }
 
 func parseWKTCoordSeqR64(seqStr string, quantize bool) ([][2]float64, bool) {
+	return parseWKTCoordSeqOptsR64(seqStr, quantize, true)
+}
+
+func parseWKTCoordSeqOptsR64(seqStr string, quantize, latFirst bool) ([][2]float64, bool) {
 	items := strings.Split(seqStr, ",")
 	out := make([][2]float64, 0, len(items))
 	for _, it := range items {
@@ -972,7 +976,11 @@ func parseWKTCoordSeqR64(seqStr string, quantize bool) ([][2]float64, bool) {
 		if errX != nil || errY != nil || !isFiniteCoordR64(x) || !isFiniteCoordR64(y) {
 			return nil, false
 		}
-		out = append(out, quantizeCoordIfR64(y, x, quantize))
+		if latFirst {
+			out = append(out, quantizeCoordIfR64(y, x, quantize))
+		} else {
+			out = append(out, [2]float64{x, y})
+		}
 	}
 	return out, len(out) > 0
 }
@@ -1505,14 +1513,24 @@ func (c *centroidAccumR64) addGeom(g parsedGeomR64) {
 }
 
 func pointInRingR64(lat, lon float64, ring [][2]float64) bool {
+	return pointInRingOptsR69(lat, lon, ring, false)
+}
+
+func pointInRingOptsR69(lat, lon float64, ring [][2]float64, lonLatOrder bool) bool {
 	if len(ring) < 3 {
 		return false
 	}
 	inside := false
 	j := len(ring) - 1
 	for i := 0; i < len(ring); i++ {
-		yi, xi := ring[i][0], ring[i][1]
-		yj, xj := ring[j][0], ring[j][1]
+		var xi, yi, xj, yj float64
+		if lonLatOrder {
+			xi, yi = ring[i][0], ring[i][1]
+			xj, yj = ring[j][0], ring[j][1]
+		} else {
+			yi, xi = ring[i][0], ring[i][1]
+			yj, xj = ring[j][0], ring[j][1]
+		}
 		if onSegment2DR64(lon, lat, xi, yi, xj, yj) {
 			return true
 		}

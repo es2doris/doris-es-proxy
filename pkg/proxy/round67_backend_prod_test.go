@@ -447,6 +447,9 @@ func TestRound67_StreamLoad_BackoffPublishTimeoutSemaphoreTraceAndChunks(t *test
 	slRetry.httpClient = &http.Client{
 		CheckRedirect: slRetry.checkStreamLoadRedirect,
 		Transport: round67TestRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.Contains(req.URL.Path, "/get_load_state") {
+				return newRound67TestJSONResponse(req, http.StatusNotFound, nil, `{}`), nil
+			}
 			n := attempts.Add(1)
 			switch n {
 			case 1:
@@ -976,6 +979,7 @@ func TestRound67_DorisSQLBackend_CatalogHealthVersionDDLAndErrorGates(t *testing
 	if err != nil || !found || docHit == nil || qCalls.Load() != 2 || string(docHit.Source) != `{"k":1}` {
 		t.Fatalf("GetDocByID Nullable mismatch fallback failed: hit=%+v found=%v calls=%d err=%v", docHit, found, qCalls.Load(), err)
 	}
+	bGate.clearTableColCaps()
 	qCalls.Store(0)
 	batchHits, err := bGate.GetDocsByIDs(ctx, "es_compat", "t", []string{"id1"})
 	if err != nil || len(batchHits) != 1 || qCalls.Load() != 2 || string(batchHits["id1"].Source) != `{"k":1}` {

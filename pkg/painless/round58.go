@@ -1045,7 +1045,7 @@ var knownStaticClassIdentifiersRound58 = map[string]bool{
 	"BigDecimal": true, "BigInteger": true, "MathContext": true, "RoundingMode": true,
 	"BitSet": true, "URI": true, "URL": true, "URLEncoder": true, "URLDecoder": true,
 	"Charset": true, "StandardCharsets": true, "System": true, "Digest": true,
-	"Encoding": true, "Hex": true,
+	"Encoding": true, "Hex": true, "Json": true,
 	"MovingFunctions": true, "Processors": true,
 }
 

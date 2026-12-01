@@ -365,8 +365,11 @@ func TestRound36_F11_F12_F14_MultiIndexMetricNullAndStringStatsAndMinDocCount(t 
 
 func TestRound36_F13_CoalescerPropagatesInflightErrorsOnFlushTableAndFlushAll(t *testing.T) {
 	expectedErr := errors.New("simulated stream load failure")
+	started := make(chan struct{})
 	coal := newStreamLoadCoalescer(func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
-		time.Sleep(25 * time.Millisecond)
+		close(started)
+		timer := time.NewTimer(25 * time.Millisecond)
+		<-timer.C
 		return expectedErr
 	})
 	coal.Configure(5*time.Millisecond, 1024*1024)
@@ -376,7 +379,7 @@ func TestRound36_F13_CoalescerPropagatesInflightErrorsOnFlushTableAndFlushAll(t 
 	go func() {
 		errCh <- coal.Submit(context.Background(), "tbl_a", []byte(`{"_id":"1"}`), false)
 	}()
-	time.Sleep(10 * time.Millisecond) // timer has fired; batch is now in-flight
+	<-started // batch is now deterministically in-flight
 	if flushErr := coal.FlushTable(context.Background(), "tbl_a"); !errors.Is(flushErr, expectedErr) {
 		t.Fatalf("expected FlushTable to propagate in-flight error %v, got %v", expectedErr, flushErr)
 	}

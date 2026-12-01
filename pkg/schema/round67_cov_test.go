@@ -136,13 +136,24 @@ func TestRound67DorisDDLOptionsAndANN(t *testing.T) {
 		t.Fatalf("expected invertedIndexNameForColumn <= 60 chars, got %d (%q)", len(invName), invName)
 	}
 
-	// BucketsAuto does NOT override explicit s.Buckets > 0.
-	explicitBucketDDL := GenerateCreateTableDDLWithOptions(sc, DorisDDLOptions{
+	// BucketsAuto applies to default CompileMapping Buckets (8 with HasExplicitBuckets=false),
+	// and does NOT override explicit HasExplicitBuckets overrides.
+	defaultAutoDDL := GenerateCreateTableDDLWithOptions(sc, DorisDDLOptions{
 		BucketsAuto:   true,
 		VectorANNMode: "off",
 	})
-	if !strings.Contains(explicitBucketDDL, "BUCKETS 8") || strings.Contains(explicitBucketDDL, "BUCKETS AUTO") {
-		t.Fatalf("expected explicit s.Buckets=8 preserved over BucketsAuto:\n%s", explicitBucketDDL)
+	if !strings.Contains(defaultAutoDDL, "DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO") {
+		t.Fatalf("expected BucketsAuto on default CompileMapping schema to emit BUCKETS AUTO:\n%s", defaultAutoDDL)
+	}
+	scExplicit := sc.CloneIndexSchema()
+	scExplicit.Buckets = 16
+	scExplicit.HasExplicitBuckets = true
+	explicitBucketDDL := GenerateCreateTableDDLWithOptions(scExplicit, DorisDDLOptions{
+		BucketsAuto:   true,
+		VectorANNMode: "off",
+	})
+	if !strings.Contains(explicitBucketDDL, "BUCKETS 16") || strings.Contains(explicitBucketDDL, "BUCKETS AUTO") {
+		t.Fatalf("expected explicit s.Buckets=16 preserved over BucketsAuto:\n%s", explicitBucketDDL)
 	}
 
 	// Unique Key + AllowUniqueKeyANN=false (Doris <= 4.1.3 fallback) disables ANN.

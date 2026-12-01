@@ -290,7 +290,9 @@ func TestRound68_Observability_ReadyzDrainingContextDecouplingAndQuietAccessLog(
 		defer wg.Done()
 		st2, p2 = srv.readyzCache.check(context.Background(), srv)
 	}()
-	time.Sleep(15 * time.Millisecond)
+	readyzTimer := time.NewTimer(15 * time.Millisecond)
+	<-readyzTimer.C
+	readyzTimer.Stop()
 	close(slowBE.release)
 	wg.Wait()
 	if st1 != http.StatusOK || st2 != http.StatusOK || p2["status"] != "ready" {
@@ -600,7 +602,9 @@ func TestRound68_BM25Cache_RowCapPrecountOverCapPreservationAndDetachedCtx(t *te
 		defer wg.Done()
 		srv.populateCorpusBM25StatsWithCacheR67(context.Background(), idxSchema, sReq, &o2)
 	}()
-	time.Sleep(15 * time.Millisecond)
+	scanTimer := time.NewTimer(15 * time.Millisecond)
+	<-scanTimer.C
+	scanTimer.Stop()
 	close(releaseScan)
 	wg.Wait()
 	if len(o2.CorpusBM25Stats) == 0 {
@@ -659,21 +663,39 @@ func TestRound68_CatalogSyncer_MicrosPurgeStopCancelAndDeleteLock(t *testing.T) 
 		t.Fatalf("expected microsecond PurgeCatalogTombstones cutoff (>1e14), got %v", firstPurges)
 	}
 
-	// Reset lastPurgeAt and verify incremental empty poll STILL purges expired microsecond tombstones!
+	// Empty incremental poll with 0 known expired tombstones skips redundant DELETE.
 	srv.catalogSyncer.stateMu.Lock()
 	srv.catalogSyncer.lastPurgeAt = time.Time{}
 	srv.catalogSyncer.stateMu.Unlock()
 	if err := srv.syncCatalogFromBackend(context.Background()); err != nil {
-		t.Fatalf("incremental empty sync failed: %v", err)
+		t.Fatalf("incremental empty sync (0 tombstones) failed: %v", err)
 	}
 	if loadSinceCount.Load() == 0 {
 		t.Fatalf("expected LoadCatalogEntriesSince called on second sync")
 	}
 	mu.Lock()
+	afterZeroPurgeCount := len(purgedEpochs)
+	mu.Unlock()
+	if afterZeroPurgeCount != 1 {
+		t.Fatalf("expected empty incremental poll with 0 tombstones to skip DELETE, got %d purges", afterZeroPurgeCount)
+	}
+
+	// Re-seed an expired microsecond tombstone in seenDigests and verify incremental empty poll purges it.
+	srv.catalogSyncer.stateMu.Lock()
+	srv.catalogSyncer.lastPurgeAt = time.Time{}
+	srv.catalogSyncer.seenDigests["index\x00aged_micro_idx"] = catalogEntryDigestR67{
+		epochMs:     time.Now().Add(-10 * time.Minute).UnixMicro(),
+		payloadHash: deletedCatalogPayloadHashR68,
+	}
+	srv.catalogSyncer.stateMu.Unlock()
+	if err := srv.syncCatalogFromBackend(context.Background()); err != nil {
+		t.Fatalf("incremental empty sync failed: %v", err)
+	}
+	mu.Lock()
 	secondPurgeCount := len(purgedEpochs)
 	mu.Unlock()
 	if secondPurgeCount != 2 {
-		t.Fatalf("expected PurgeCatalogTombstones on empty incremental poll too, got %d purges", secondPurgeCount)
+		t.Fatalf("expected PurgeCatalogTombstones on empty incremental poll with expired tombstone, got %d purges", secondPurgeCount)
 	}
 
 	// 2. DeleteIndexDDLLock removes per-index mutex entry.
@@ -868,22 +890,21 @@ func TestRound68_Coalescer_SerializedFlushOrderingAndIdleShardPruning(t *testing
 			t.Errorf("b2 submit failed: %v", err)
 		}
 	}()
-	for {
+	waitUntilR69(t, 2*time.Second, "b2 queued in shard batch", func() bool {
 		sh := c.getShard("ord_tbl")
 		sh.mu.Lock()
 		hasB2 := sh.batch != nil
 		sh.mu.Unlock()
-		if hasB2 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return hasB2
+	})
 
 	flushDone := make(chan error, 1)
 	go func() {
 		flushDone <- c.FlushTable(ctx, "ord_tbl")
 	}()
-	time.Sleep(20 * time.Millisecond)
+	flushOrderTimer := time.NewTimer(20 * time.Millisecond)
+	<-flushOrderTimer.C
+	flushOrderTimer.Stop()
 	mu.Lock()
 	beforeRelease := append([]string(nil), events...)
 	mu.Unlock()

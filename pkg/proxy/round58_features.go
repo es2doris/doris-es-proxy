@@ -597,7 +597,7 @@ func (s *Server) handlePITRound58(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": pitID})
 }
 
-func (s *Server) validateAndResolvePITRequest(rawIndex string, req *esast.SearchRequest) (string, int, string, string) {
+func (s *Server) validateAndResolvePITRequestWithReqR69(r *http.Request, rawIndex string, req *esast.SearchRequest) (string, int, string, string) {
 	if req == nil || req.PIT == nil {
 		return rawIndex, 0, "", ""
 	}
@@ -616,6 +616,7 @@ func (s *Server) validateAndResolvePITRequest(rawIndex string, req *esast.Search
 		}
 		extendTTL = ttl
 	}
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	now := time.Now()
 	s.mu.Lock()
 	s.ensurePITStoreLocked()
@@ -627,6 +628,10 @@ func (s *Server) validateAndResolvePITRequest(rawIndex string, req *esast.Search
 		}
 		s.mu.Unlock()
 		return "", http.StatusNotFound, "search_context_missing_exception", fmt.Sprintf("No search context found for id [%s]", pitID)
+	}
+	if r != nil && entry.OwnerPrincipal != "" && !callerIsAdmin && caller != entry.OwnerPrincipal {
+		s.mu.Unlock()
+		return "", http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/search] is unauthorized for user [%s] on pit [%s]", caller, pitID)
 	}
 	if extendTTL > 0 {
 		entry.ExpiresAt = now.Add(extendTTL)
@@ -1224,6 +1229,9 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 						if _, _, okBT := builtinStackIndexTemplateR68(part); okBT {
 							continue
 						}
+						if _, okAPM := builtinAPMIndexTemplateR69(part); okAPM {
+							continue
+						}
 					}
 					found = false
 					break
@@ -1464,6 +1472,11 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 							names = append(names, part)
 							continue
 						}
+						if btAPM, okAPM := builtinAPMIndexTemplateR69(part); okAPM {
+							extraBuiltins[part] = btAPM
+							names = append(names, part)
+							continue
+						}
 					}
 					s.mu.RUnlock()
 					missingMsg := fmt.Sprintf("index template matching [%s] not found", part)
@@ -1479,6 +1492,9 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 					names = append(names, k)
 				}
 			}
+			if !isLegacyEndpoint {
+				names = appendMatchingBuiltinAPMTemplatesR69(name, store, extraBuiltins, names)
+			}
 		} else {
 			if _, ok := store[name]; !ok {
 				if !isLegacyEndpoint {
@@ -1487,6 +1503,11 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 						if btLC != nil {
 							extraBuiltinLifecycles[name] = btLC
 						}
+						names = []string{name}
+						goto renderTemplatesR68
+					}
+					if btAPM, okAPM := builtinAPMIndexTemplateR69(name); okAPM {
+						extraBuiltins[name] = btAPM
 						names = []string{name}
 						goto renderTemplatesR68
 					}
@@ -1559,6 +1580,13 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 			}
 		} else {
 			if _, exists := store[name]; !exists {
+				if !isLegacyEndpoint {
+					if _, isAPM := builtinAPMIndexTemplateR69(name); isAPM {
+						s.mu.Unlock()
+						writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
+						return
+					}
+				}
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "index_template_missing_exception", fmt.Sprintf("index_template [%s] missing", name))
 				return
@@ -1699,6 +1727,11 @@ func (s *Server) prepareAutoCreateTargetRound58(ctx context.Context, rawTarget s
 	_, isAlias := s.aliases[target]
 	_, isDS := s.dataStreams[target]
 	_, _, _, _, _, _, _, winComp := s.matchingTemplateFullConfigLocked(target)
+	if winComp == nil {
+		if _, apmTpl, _, okAPM := builtinAPMDataStreamTemplateForTargetLockedR69(s, target); okAPM {
+			winComp = &apmTpl
+		}
+	}
 	s.mu.RUnlock()
 
 	if isDS {
@@ -1914,6 +1947,7 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 		idxNames = append(idxNames, k)
 	}
 	sort.Strings(idxNames)
+	resolvePrivs := []string{"view_index_metadata", "read", "manage"}
 	for _, name := range idxNames {
 		if _, isDS := s.dataStreams[name]; isDS && backingToDS[name] == "" {
 			continue
@@ -1922,6 +1956,9 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		if !matchMultiWildcardWithExclusions(rawName, name) {
+			continue
+		}
+		if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, name, resolvePrivs, false); !okAuth {
 			continue
 		}
 		isClosed := s.closedIndices[name]
@@ -2035,6 +2072,22 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 			"indices": tCopy,
 		})
 	}
+	var filteredAliasesOut []map[string]any
+	for _, aEntry := range aliasesOut {
+		alName, _ := aEntry["name"].(string)
+		okAlias, _ := s.callerAuthorizedForTargetLockedR69(r, alName, resolvePrivs, false)
+		var authTargets []string
+		for _, t := range aEntry["indices"].([]string) {
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, t, resolvePrivs, false); okAuth || okAlias {
+				authTargets = append(authTargets, t)
+			}
+		}
+		if okAlias || len(authTargets) > 0 {
+			aEntry["indices"] = authTargets
+			filteredAliasesOut = append(filteredAliasesOut, aEntry)
+		}
+	}
+	aliasesOut = filteredAliasesOut
 	if aliasesOut == nil {
 		aliasesOut = []map[string]any{}
 	}
@@ -2047,6 +2100,9 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 	sort.Strings(dsNames)
 	for _, dsName := range dsNames {
 		if !matchMultiWildcardWithExclusions(rawName, dsName) {
+			continue
+		}
+		if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, dsName, resolvePrivs, false); !okAuth {
 			continue
 		}
 		dsMeta := s.dataStreams[dsName]

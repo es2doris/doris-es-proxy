@@ -353,6 +353,7 @@ func (s *Server) handleScriptsAPI(w http.ResponseWriter, r *http.Request) {
 			s.scripts = make(map[string]map[string]any)
 		}
 		s.scripts[id] = stored
+		evictFIFOEntriesLockedR67(s.scripts, maxAdminStoreEntriesR67)
 		s.mu.Unlock()
 		s.persistStoredScript(r.Context(), id, stored)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
@@ -2752,6 +2753,16 @@ func (s *Server) computeSingleTermVectorResponseWithRequestRound61(
 		}
 		aliasFilter = af
 	}
+	if indexName != "" && !s.checkItemRBACR68(r, indexName, []string{"read"}) {
+		return nil, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/termvectors] is unauthorized for index [%s]", indexName)
+	}
+	if indexName != "" {
+		dlsFilters := s.applyDynamicDLSFiltersR67(r, []string{indexName}, map[string]*esast.Query{indexName: aliasFilter})
+		if len(dlsFilters) > 0 {
+			aliasFilter = dlsFilters[indexName]
+		}
+	}
 	if indexName != "" && s.isIndexClosed(indexName) {
 		return nil, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", indexName)
 	}
@@ -2811,6 +2822,9 @@ func (s *Server) computeSingleTermVectorResponseWithRequestRound61(
 				return nil, status, errType, errReason
 			}
 		}
+	}
+	if found && docMap != nil && indexName != "" {
+		docMap = s.redactDocumentByFLSR68(r, indexName, docMap)
 	}
 
 	var requestedFields []string

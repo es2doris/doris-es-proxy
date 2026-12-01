@@ -43,6 +43,7 @@ fuzz:
 	go test -fuzz='^FuzzAnalyze$$' -fuzztime=$(FUZZTIME) ./pkg/analysis
 	go test -fuzz='^FuzzSpatialH3PolyfillAndGridDisk$$' -fuzztime=$(FUZZTIME) ./pkg/spatial
 	go test -fuzz='^FuzzSafeRegexCompileAndMatch$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
+	go test -fuzz='^FuzzSafeRegexUnicodeNFABounds$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
 	go test -fuzz='^FuzzEvalPainless$$' -fuzztime=$(FUZZTIME) ./pkg/painless
 	go test -fuzz='^FuzzPainlessEval$$' -fuzztime=$(FUZZTIME) ./pkg/painless
 	go test -fuzz='^FuzzPainlessBuiltinsAndRegexBombs$$' -fuzztime=$(FUZZTIME) ./pkg/painless
@@ -61,6 +62,7 @@ fuzz:
 	go test -fuzz='^FuzzBuildSearchPlan$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzNormalizeDorisSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzJSONPathAndNestedSQLSafety$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -fuzz='^FuzzDeepESASTTranspileDepthAndSQLCap$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzCompileGrokAndDissect$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzRenderMustacheTemplate$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzDecompressRequestBody$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
@@ -90,6 +92,12 @@ fuzz:
 	go test -fuzz='^FuzzCatalogSyncerDeltaParser$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzObservabilityPromAndSQLCommentSanitizers$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzDDLAndSQLBackendRewriters$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzWildcardPatternSubsumptionAndAPIKeyScope$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzRouterVsRBACPathEquivalence$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzFLSNestedArraysExceptAndAggRedaction$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzCrossEndpointRBACDLSFLSMatrix$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzEntSearchConnectorsAndAPIKeyRestrictions$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzCoalescerAndScrollRaceSafety$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 
 coverage:
 	rm -rf /tmp/covdata
@@ -112,7 +120,7 @@ test-sdk-conformance:
 
 test-conformance:
 	bash scripts/fetch-conformance-specs.sh
-	CONFORMANCE_REQUIRE_UPSTREAM=1 CONFORMANCE_MIN_V7_PASSED=1995 CONFORMANCE_MIN_V8_PASSED=5120 go test -race -count=1 -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
+	CONFORMANCE_REQUIRE_UPSTREAM=1 CONFORMANCE_MIN_V7_PASSED=1995 CONFORMANCE_MIN_V8_PASSED=5380 go test -race -count=1 -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
 	go -C e2e/sdkconformance test -race -count=1 -v ./...
 
 lint:
@@ -122,7 +130,7 @@ lint:
 
 check: lint test
 
-GOVULNCHECK_TOOLCHAIN ?= go1.26.11+auto
+GOVULNCHECK_TOOLCHAIN ?= local
 
 security: scan-vuln scan-sast scan-secrets
 

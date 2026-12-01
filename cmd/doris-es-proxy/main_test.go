@@ -168,14 +168,16 @@ func TestSubcommands_Transpile_DDL_Doctor_MigrateSchema(t *testing.T) {
 
 	// 1. transpile (SQL format + Doris 4.0 SEARCH() pushdown)
 	sqlOut := captureStdout(t, func() {
-		runTranspileSubcommand([]string{
+		if err := runTranspileSubcommandErr([]string{
 			"--index", "table_search_index",
 			"--db", "es_compat",
 			"--mapping", mappingFile,
 			"--query", queryFile,
 			"--doris4-search-fn",
 			"--format", "sql",
-		})
+		}, strings.NewReader(""), os.Stdout, os.Stderr); err != nil {
+			t.Fatalf("runTranspileSubcommandErr sql failed: %v", err)
+		}
 	})
 	if !strings.Contains(sqlOut, "-- [HitsSQL]") || !strings.Contains(sqlOut, "-- [AggsSQL") {
 		t.Fatalf("expected HitsSQL and AggsSQL in transpile sql output, got:\n%s", sqlOut)
@@ -183,13 +185,15 @@ func TestSubcommands_Transpile_DDL_Doctor_MigrateSchema(t *testing.T) {
 
 	// 2. transpile (JSON format)
 	jsonOut := captureStdout(t, func() {
-		runTranspileSubcommand([]string{
+		if err := runTranspileSubcommandErr([]string{
 			"--index", "table_search_index",
 			"--db", "es_compat",
 			"--mapping", mappingFile,
 			"--query", queryFile,
 			"--format", "json",
-		})
+		}, strings.NewReader(""), os.Stdout, os.Stderr); err != nil {
+			t.Fatalf("runTranspileSubcommandErr json failed: %v", err)
+		}
 	})
 	if !strings.Contains(jsonOut, `"hits_sql"`) || !strings.Contains(jsonOut, `"create_table_ddl"`) {
 		t.Fatalf("expected JSON keys in transpile json output, got:\n%s", jsonOut)
@@ -197,11 +201,13 @@ func TestSubcommands_Transpile_DDL_Doctor_MigrateSchema(t *testing.T) {
 
 	// 3. ddl subcommand
 	ddlOut := captureStdout(t, func() {
-		runDDLSubcommand([]string{
+		if err := runDDLSubcommandErr([]string{
 			"--index", "table_search_index",
 			"--db", "es_compat",
 			"--mapping", mappingFile,
-		})
+		}, strings.NewReader(""), os.Stdout, os.Stderr); err != nil {
+			t.Fatalf("runDDLSubcommandErr failed: %v", err)
+		}
 	})
 	if !strings.Contains(ddlOut, "CREATE TABLE IF NOT EXISTS `es_compat`.`table_search_index`") ||
 		!strings.Contains(ddlOut, "`f__embedding` ARRAY<FLOAT> NULL") {
@@ -216,20 +222,15 @@ func TestSubcommands_Transpile_DDL_Doctor_MigrateSchema(t *testing.T) {
 	defer feServer.Close()
 
 	var docOutBuf, docErrBuf bytes.Buffer
-	oldExit := osExitFn
-	exitCode := 0
-	osExitFn = func(code int) {
-		exitCode = code
-	}
+	var docErr error
 	docOut := captureStdout(t, func() {
-		runDoctorSubcommand([]string{
+		docErr = runDoctorSubcommandErr([]string{
 			"--doris-dsn", "root:secret@tcp(127.0.0.1:1)/?timeout=50ms",
 			"--doris-http", feServer.URL,
-		})
+		}, os.Stdout, os.Stderr)
 	})
-	osExitFn = oldExit
-	if exitCode != 1 {
-		t.Fatalf("expected doctor failure to invoke osExitFn(1), got %d", exitCode)
+	if docErr == nil {
+		t.Fatalf("expected doctor failure to return non-nil error")
 	}
 	if !strings.Contains(docOut, "root:***@tcp(127.0.0.1:1)") || !strings.Contains(docOut, "OK (HTTP 200)") {
 		t.Fatalf("unexpected doctor output:\n%s", docOut)
@@ -246,11 +247,13 @@ func TestSubcommands_Transpile_DDL_Doctor_MigrateSchema(t *testing.T) {
 	defer esServer.Close()
 
 	migOut := captureStdout(t, func() {
-		runMigrateSchemaSubcommand([]string{
+		if err := runMigrateSchemaSubcommandErr([]string{
 			"--es-url", esServer.URL,
 			"--index", "_all",
 			"--db", "es_migrated",
-		})
+		}, os.Stdout, os.Stderr); err != nil {
+			t.Fatalf("runMigrateSchemaSubcommandErr failed: %v", err)
+		}
 	})
 	if strings.Contains(migOut, ".kibana") {
 		t.Fatalf("expected system index .kibana to be skipped, got:\n%s", migOut)
@@ -262,35 +265,41 @@ func TestSubcommands_Transpile_DDL_Doctor_MigrateSchema(t *testing.T) {
 
 	// 5b. migrate-schema with --out-dir, --es-api-key, --es-user/--es-password, and --es-insecure-skip-verify
 	outDir := filepath.Join(tmpDir, "ddl_out")
-	runMigrateSchemaSubcommand([]string{
+	if err := runMigrateSchemaSubcommandErr([]string{
 		"--es-url", esServer.URL,
 		"--index", "_all",
 		"--db", "es_migrated",
 		"--out-dir", outDir,
 		"--es-api-key", "test-api-key",
 		"--es-insecure-skip-verify",
-	})
+	}, os.Stdout, os.Stderr); err != nil {
+		t.Fatalf("runMigrateSchemaSubcommandErr (out-dir) failed: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(outDir, "00_create_database.sql")); err != nil {
 		t.Fatalf("expected 00_create_database.sql in --out-dir: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "orders_idx.sql")); err != nil {
 		t.Fatalf("expected orders_idx.sql in --out-dir: %v", err)
 	}
-	runMigrateSchemaSubcommand([]string{
+	if err := runMigrateSchemaSubcommandErr([]string{
 		"--es-url", esServer.URL,
 		"--index", "_all",
 		"--db", "es_migrated",
 		"--out-dir", outDir,
 		"--es-user", "elastic",
 		"--es-password", "changeme",
-	})
-	runMigrateSchemaSubcommand([]string{
+	}, os.Stdout, os.Stderr); err != nil {
+		t.Fatalf("runMigrateSchemaSubcommandErr (basic auth) failed: %v", err)
+	}
+	if err := runMigrateSchemaSubcommandErr([]string{
 		"--es-url", esServer.URL,
 		"--index", "_all",
 		"--db", "es_migrated",
 		"--out-dir", outDir,
 		"--es-api-key", "Bearer custom-token",
-	})
+	}, os.Stdout, os.Stderr); err != nil {
+		t.Fatalf("runMigrateSchemaSubcommandErr (bearer) failed: %v", err)
+	}
 
 	// 6. Stdin branches for transpile and ddl, plus main() version dispatch and doctor error branches
 	oldStdin := os.Stdin
@@ -1169,14 +1178,14 @@ func TestRound67_SleepSubcommand(t *testing.T) {
 }
 
 func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
-	if version != "v0.24.0" {
-		t.Fatalf("expected version v0.24.0, got %q", version)
+	if version != "v0.25.0" {
+		t.Fatalf("expected version v0.25.0, got %q", version)
 	}
 	var verBuf bytes.Buffer
 	if err := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &verBuf, &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("version subcommand failed: %v", err)
 	}
-	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.24.0" {
+	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.25.0" {
 		t.Fatalf("unexpected version output: %q", verBuf.String())
 	}
 
@@ -1604,5 +1613,81 @@ func TestRound68_DoctorEnhancedChecks(t *testing.T) {
 		if !strings.Contains(outOld, want) {
 			t.Fatalf("expected %q in doctor output:\n%s", want, outOld)
 		}
+	}
+}
+
+func TestRound69_CLIFlagsTranspileAndDoctorHealthFallback(t *testing.T) {
+	// 1. normalizeBESchemeCLI and --doris-vector-ann-ivf-nlist validation
+	for _, tc := range []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"", "", false},
+		{"HTTP", "http", false},
+		{"https", "https", false},
+		{"ftp", "", true},
+	} {
+		got, err := normalizeBESchemeCLI(tc.in)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Fatalf("normalizeBESchemeCLI(%q) = (%q, %v), want (%q, err=%v)", tc.in, got, err, tc.want, tc.wantErr)
+		}
+	}
+
+	fs := flag.NewFlagSet("test-r69", flag.ContinueOnError)
+	ddlFlags := registerCommonDDLFlags(fs)
+	if err := fs.Parse([]string{"--doris-table-key-model=duplicate", "--doris-vector-ann=ivf", "--doris-vector-ann-ivf-nlist=256"}); err != nil {
+		t.Fatalf("parse ddl flags: %v", err)
+	}
+	opts, trMode, allowPush, err := ddlFlags.buildDDLOptions(false)
+	if err != nil {
+		t.Fatalf("buildDDLOptions: %v", err)
+	}
+	if opts.VectorANNNList != 256 || opts.TableKeyModel != "duplicate" || opts.StoreRowColumn != nil || trMode != "ivf" || !allowPush {
+		t.Fatalf("unexpected buildDDLOptions output: opts=%+v trMode=%q allowPush=%v", opts, trMode, allowPush)
+	}
+
+	// 2. transpile subcommand accepts common DDL + IVF flags and emits CREATE TABLE DDL with DUPLICATE KEY + nlist.
+	var trOut, trErr bytes.Buffer
+	queryJSON := `{"knn":{"field":"emb","query_vector":[1,0,0,0],"k":2,"num_candidates":10}}`
+	mappingPath := filepath.Join(t.TempDir(), "map.json")
+	if err := os.WriteFile(mappingPath, []byte(`{"properties":{"emb":{"type":"dense_vector","dims":4,"similarity":"cosine"}}}`), 0o600); err != nil {
+		t.Fatalf("write mapping: %v", err)
+	}
+	if err := runTranspileSubcommandErr([]string{
+		"--mapping", mappingPath,
+		"--format", "json",
+		"--doris-table-key-model", "duplicate",
+		"--doris-vector-ann", "ivf",
+		"--doris-vector-ann-ivf-nlist", "256",
+	}, strings.NewReader(queryJSON), &trOut, &trErr); err != nil {
+		t.Fatalf("transpile failed: %v stderr=%s", err, trErr.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(trOut.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal transpile json: %v\n%s", err, trOut.String())
+	}
+	ddlStr, _ := payload["create_table_ddl"].(string)
+	hitsStr, _ := payload["hits_sql"].(string)
+	if !strings.Contains(ddlStr, "DUPLICATE KEY") || !strings.Contains(ddlStr, `"nlist" = "256"`) || !strings.Contains(hitsStr, "inner_product_approximate") {
+		t.Fatalf("expected DUPLICATE KEY + nlist=256 + cosine ANN pushdown in transpile output, got ddl:\n%s\nhits:\n%s", ddlStr, hitsStr)
+	}
+
+	// 3. doctor checkDoctorFEHTTP falls back from 404 /api/bootstrap to 200 /api/health.
+	feHealthFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/bootstrap" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.Path == "/api/health" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer feHealthFallback.Close()
+	code, hErr := checkDoctorFEHTTP(context.Background(), feHealthFallback.URL, "", "")
+	if hErr != nil || code != http.StatusOK {
+		t.Fatalf("expected /api/health fallback 200, got code=%d err=%v", code, hErr)
 	}
 }

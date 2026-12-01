@@ -29,7 +29,7 @@ services:
     environment:
       - PREFER_HOST_MODE=ip
     healthcheck:
-      test: ["CMD", "mysql", "-h", "127.0.0.1", "-P", "9030", "-u", "root", "-e", "SHOW BACKENDS"]
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -P 9030 -u root -e 'SHOW BACKENDS\\G' | grep -Eq 'Alive:[[:space:]]*(true|1)'"]
       interval: 10s
       timeout: 5s
       retries: 30

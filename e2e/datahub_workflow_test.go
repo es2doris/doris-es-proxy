@@ -58,8 +58,11 @@ func TestDataHubFullWorkflow_IndexTemplates_MultiIndexSearch_Aggregations_E2E(t 
 	}`
 	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/_index_template/datahub_entity_template", strings.NewReader(tplJSON))
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT /_index_template failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("PUT /_index_template failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /_index_template failed: status=%d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
 
@@ -67,8 +70,11 @@ func TestDataHubFullWorkflow_IndexTemplates_MultiIndexSearch_Aggregations_E2E(t 
 	for _, idxName := range []string{"datasetindex_v2", "dashboardindex_v2"} {
 		req, _ = http.NewRequest(http.MethodPut, ts.URL+"/"+idxName, strings.NewReader(`{}`))
 		resp, err = http.DefaultClient.Do(req)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			t.Fatalf("PUT /%s failed: status=%v err=%v", idxName, resp.StatusCode, err)
+		if err != nil {
+			t.Fatalf("PUT /%s failed: err=%v", idxName, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PUT /%s failed: status=%d", idxName, resp.StatusCode)
 		}
 		_ = resp.Body.Close()
 	}
@@ -84,8 +90,11 @@ func TestDataHubFullWorkflow_IndexTemplates_MultiIndexSearch_Aggregations_E2E(t 
 		"",
 	}, "\n")
 	resp, err = http.Post(ts.URL+"/_bulk?refresh=true", "application/x-ndjson", strings.NewReader(bulkDocs))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /_bulk failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /_bulk failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /_bulk failed: status=%d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
 
@@ -116,8 +125,11 @@ func TestDataHubFullWorkflow_IndexTemplates_MultiIndexSearch_Aggregations_E2E(t 
 		}
 	}`
 	resp, err = http.Post(ts.URL+"/*index_v2/_search", "application/json", strings.NewReader(searchJSON))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /*index_v2/_search failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /*index_v2/_search failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /*index_v2/_search failed: status=%d", resp.StatusCode)
 	}
 	var searchRes map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&searchRes); err != nil {
@@ -166,8 +178,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 	}`
 	req, _ := http.NewRequest(http.MethodPut, ts1.URL+"/datahub_usage_event_v1", strings.NewReader(createJSON))
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT /datahub_usage_event_v1 failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("PUT /datahub_usage_event_v1 failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /datahub_usage_event_v1 failed: status=%d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
 
@@ -184,8 +199,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 		"",
 	}, "\n")
 	resp, err = http.Post(ts1.URL+"/_bulk?refresh=true", "application/x-ndjson", strings.NewReader(bulkPayload))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /_bulk failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /_bulk failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /_bulk failed: status=%d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
 
@@ -199,8 +217,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 
 	// 4. Verify `/_field_caps` on the restarted server via the persisted alias `usage_alias`
 	resp, err = http.Get(ts2.URL + "/usage_alias/_field_caps?fields=*")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /usage_alias/_field_caps failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("GET /usage_alias/_field_caps failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /usage_alias/_field_caps failed: status=%d", resp.StatusCode)
 	}
 	var capsRes map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&capsRes)
@@ -236,8 +257,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 		}
 	}`
 	resp, err = http.Post(ts2.URL+"/usage_alias/_doris/explain", "application/json", strings.NewReader(aggQuery))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /usage_alias/_doris/explain failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /usage_alias/_doris/explain failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /usage_alias/_doris/explain failed: status=%d", resp.StatusCode)
 	}
 	var explainRes map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&explainRes)
@@ -248,8 +272,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 
 	// Execute the search with `?doris_explain=true`
 	resp, err = http.Post(ts2.URL+"/usage_alias/_search?doris_explain=true", "application/json", strings.NewReader(aggQuery))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /usage_alias/_search?doris_explain=true failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /usage_alias/_search?doris_explain=true failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /usage_alias/_search?doris_explain=true failed: status=%d", resp.StatusCode)
 	}
 	var page1 map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&page1)
@@ -284,8 +311,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 		"search_after": ` + string(sortBytes) + `
 	}`
 	resp, err = http.Post(ts2.URL+"/usage_alias/_search", "application/json", strings.NewReader(page2Query))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /usage_alias/_search (search_after) failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /usage_alias/_search (search_after) failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /usage_alias/_search (search_after) failed: status=%d", resp.StatusCode)
 	}
 	var page2 map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&page2)
@@ -297,8 +327,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 
 	// 7. Test stateless `scroll` pagination (`POST /usage_alias/_search?scroll=1m` -> `POST /_search/scroll`)
 	resp, err = http.Post(ts2.URL+"/usage_alias/_search?scroll=1m", "application/json", strings.NewReader(`{"size": 2}`))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /usage_alias/_search?scroll=1m failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /usage_alias/_search?scroll=1m failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /usage_alias/_search?scroll=1m failed: status=%d", resp.StatusCode)
 	}
 	var scrollPage1 map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&scrollPage1)
@@ -308,8 +341,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 		t.Fatalf("expected valid _scroll_id on scroll page 1, got %q", scrollID)
 	}
 	resp, err = http.Post(ts2.URL+"/_search/scroll", "application/json", strings.NewReader(`{"scroll":"1m","scroll_id":"`+scrollID+`"}`))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /_search/scroll failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /_search/scroll failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /_search/scroll failed: status=%d", resp.StatusCode)
 	}
 	var scrollPage2 map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&scrollPage2)
@@ -326,8 +362,11 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 		"sort": [{"rowCount": "desc"}]
 	}`
 	resp, err = http.Post(ts2.URL+"/usage_alias/_search", "application/json", strings.NewReader(collapseQuery))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /usage_alias/_search (collapse) failed: status=%v err=%v", resp.StatusCode, err)
+	if err != nil {
+		t.Fatalf("POST /usage_alias/_search (collapse) failed: err=%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /usage_alias/_search (collapse) failed: status=%d", resp.StatusCode)
 	}
 	var collapseRes map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&collapseRes)

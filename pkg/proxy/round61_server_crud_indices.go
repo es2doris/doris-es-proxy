@@ -44,6 +44,7 @@ import (
 type scrollSessionStateR61CRUD struct {
 	mu              sync.Mutex
 	SessionNonce    uint64
+	OwnerPrincipal  string
 	Index           string
 	Req             esast.SearchRequest
 	LastSort        []any
@@ -140,11 +141,34 @@ func formatESDurationR61Admin(d time.Duration) string {
 	return fmt.Sprintf("%dns", d.Nanoseconds())
 }
 
+func isIdempotentDorisDDLErrorR69(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate column name") ||
+		strings.Contains(msg, "column already exists") ||
+		strings.Contains(msg, "duplicate key name") ||
+		strings.Contains(msg, "index already exists") ||
+		strings.Contains(msg, "already exists")
+}
+
 // effectiveTranspileOptsR61CRUD returns `s.transpileOpts` with `ES8Compat` populated from `s.isES8Mode(r)` (`F10`).
 func (s *Server) effectiveTranspileOptsR61CRUD(r *http.Request) transpiler.TranspilerOptions {
 	var opts transpiler.TranspilerOptions
 	if s != nil {
 		opts = s.transpileOpts
+		s.ddlOptsMu.RLock()
+		if s.annModeOverride != "" {
+			opts.VectorANNMode = s.annModeOverride
+		}
+		if s.annPushdownOverride != nil {
+			opts.AllowANNPushdown = *s.annPushdownOverride
+		}
+		if s.cosineANNPushdownOverride != nil {
+			opts.AllowCosineANNPushdown = *s.cosineANNPushdownOverride
+		}
+		s.ddlOptsMu.RUnlock()
 		opts.ES8Compat = s.isES8Mode(r)
 		opts.LegacyFlatMatchScore = !s.hasExplicitTargetESVersion()
 	} else {
@@ -2042,6 +2066,11 @@ func (s *Server) handlePutMappingR61CRUD(w http.ResponseWriter, r *http.Request)
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 			return
 		}
+		if st, et, er := validateSemanticTextMappingSpecsR69(s, oldRaw, &spec); st != 0 {
+			s.mu.RUnlock()
+			writeESError(w, st, et, er)
+			return
+		}
 		if len(spec.Runtime) > 0 {
 			if err := ValidateRuntimeMappingsPainlessRound61(oldSchema, spec.Runtime); err != nil {
 				s.mu.RUnlock()
@@ -2192,8 +2221,8 @@ func (s *Server) applyPutMappingTargetR67(
 			return http.StatusInternalServerError, "doris_ddl_exception", err.Error()
 		}
 	} else {
-		for _, stmt := range schema.GenerateAlterTableDDL(oldSchema, newSchema) {
-			if err := s.backend.ExecDDL(ctx, stmt); err != nil {
+		for _, stmt := range schema.GenerateAlterTableDDLWithOptions(oldSchema, newSchema, s.DorisDDLOptions()) {
+			if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 				return http.StatusInternalServerError, "doris_ddl_exception", err.Error()
 			}
 		}
@@ -3509,10 +3538,11 @@ func (s *Server) snapshotMaxSeqNoByIndexR61CRUD(rawIndex string) map[string]int6
 	return out
 }
 
-func (s *Server) registerStatefulScrollR61CRUD(initialToken, rawIndex string, req *esast.SearchRequest, lastSort []any, total, fetched int64, exhausted bool, ttl time.Duration) {
+func (s *Server) registerStatefulScrollForRequestR69(r *http.Request, initialToken, rawIndex string, req *esast.SearchRequest, lastSort []any, total, fetched int64, exhausted bool, ttl time.Duration) {
 	if initialToken == "" {
 		return
 	}
+	ownerPrincipal, _ := s.requestPrincipalIdentityR67(r)
 	nonce := scrollSessionNonceSeqR62Admin.Add(1)
 	uniqueToken := attachScrollSessionNonceR62Admin(initialToken, nonce)
 	s.registerInitialScrollContext(uniqueToken, ttl)
@@ -3527,6 +3557,7 @@ func (s *Server) registerStatefulScrollR61CRUD(initialToken, rawIndex string, re
 	}
 	sess := &scrollSessionStateR61CRUD{
 		SessionNonce:    nonce,
+		OwnerPrincipal:  ownerPrincipal,
 		Index:           rawIndex,
 		Req:             reqCopy,
 		LastSort:        append([]any(nil), lastSort...),
@@ -3553,48 +3584,94 @@ func (s *Server) registerStatefulScrollR61CRUD(initialToken, rawIndex string, re
 	st.mu.Unlock()
 }
 
-func (s *Server) clearStatefulScrollR61CRUD(ids []string, clearAll bool) (bool, int) {
+func (s *Server) clearStatefulScrollForRequestR69(r *http.Request, ids []string, clearAll bool) (bool, int) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	st := getOrCreateServerStateR61CRUD(s)
 	nowMs := time.Now().UnixMilli()
-	st.mu.Lock()
-	sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
+	var keptIDs []string
 	if clearAll {
+		cleared := 0
+		st.mu.Lock()
+		sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
+		var remaining []*scrollSessionStateR61CRUD
 		for _, sess := range st.openScrollList {
-			if sess != nil {
-				sess.Cleared = true
+			if sess == nil {
+				continue
 			}
-		}
-		for _, sess := range st.scrollSessions {
-			if sess != nil {
-				sess.Cleared = true
+			sess.mu.Lock()
+			if r != nil && sess.OwnerPrincipal != "" && !callerIsAdmin && caller != sess.OwnerPrincipal {
+				sess.mu.Unlock()
+				remaining = append(remaining, sess)
+				continue
 			}
-		}
-		st.openScrollList = nil
-		st.scrollSessions = make(map[string]*scrollSessionStateR61CRUD)
-		st.pendingScrollTokens = make(map[string][]string)
-	} else {
-		for _, id := range ids {
-			if sess := st.scrollSessions[id]; sess != nil {
-				sess.Cleared = true
-				for _, tk := range sess.Tokens {
-					if st.scrollSessions[tk] == sess {
-						delete(st.scrollSessions, tk)
-					}
+			sess.Cleared = true
+			toks := append([]string(nil), sess.Tokens...)
+			exp := sess.ExpiresAtMs
+			sess.mu.Unlock()
+			if exp == 0 || exp >= nowMs {
+				cleared++
+			}
+			for _, tk := range toks {
+				if st.scrollSessions[tk] == sess {
+					delete(st.scrollSessions, tk)
 				}
 			}
+			if len(toks) > 0 {
+				keptIDs = append(keptIDs, toks...)
+			}
 		}
-		if len(st.openScrollList) > 0 {
-			kept := st.openScrollList[:0]
-			for _, sess := range st.openScrollList {
-				if sess != nil && !sess.Cleared {
+		st.openScrollList = remaining
+		if len(remaining) == 0 {
+			st.pendingScrollTokens = make(map[string][]string)
+		}
+		st.mu.Unlock()
+		if len(keptIDs) > 0 {
+			_, _ = s.clearScrollTokens(keptIDs, false)
+		} else if len(remaining) == 0 {
+			_, _ = s.clearScrollTokens(nil, true)
+		}
+		return true, cleared
+	}
+	var allowedIDs []string
+	st.mu.Lock()
+	sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
+	for _, id := range ids {
+		if sess := st.scrollSessions[id]; sess != nil {
+			sess.mu.Lock()
+			if r != nil && sess.OwnerPrincipal != "" && !callerIsAdmin && caller != sess.OwnerPrincipal {
+				sess.mu.Unlock()
+				st.mu.Unlock()
+				return false, 0
+			}
+			sess.Cleared = true
+			toks := append([]string(nil), sess.Tokens...)
+			sess.mu.Unlock()
+			for _, tk := range toks {
+				if st.scrollSessions[tk] == sess {
+					delete(st.scrollSessions, tk)
+				}
+			}
+			allowedIDs = append(allowedIDs, id)
+		} else {
+			allowedIDs = append(allowedIDs, id)
+		}
+	}
+	if len(st.openScrollList) > 0 {
+		kept := st.openScrollList[:0]
+		for _, sess := range st.openScrollList {
+			if sess != nil {
+				sess.mu.Lock()
+				cleared := sess.Cleared
+				sess.mu.Unlock()
+				if !cleared {
 					kept = append(kept, sess)
 				}
 			}
-			st.openScrollList = kept
 		}
+		st.openScrollList = kept
 	}
 	st.mu.Unlock()
-	return s.clearScrollTokens(ids, clearAll)
+	return s.clearScrollTokens(allowedIDs, false)
 }
 
 func (s *Server) filterScrollHitsBySnapshotSeqNoR61CRUD(resp map[string]any, maxSeqByIdx map[string]int64) (filteredCount int, lastRawSort []any) {
@@ -3699,13 +3776,29 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		st.mu.Unlock()
 	}
 
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
+	sessLocked := true
+	unlockSess := func() {
+		if sessLocked {
+			sessLocked = false
+			sess.mu.Unlock()
+		}
+	}
+	defer unlockSess()
+
+	if sess.OwnerPrincipal != "" && !callerIsAdmin && caller != sess.OwnerPrincipal {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/search/scroll] is unauthorized for user [%s]", caller))
+		return
+	}
 
 	if sess.Cleared || (sess.ExpiresAtMs > 0 && time.Now().UnixMilli() > sess.ExpiresAtMs) {
 		sess.Cleared = true
+		toks := append([]string(nil), sess.Tokens...)
+		unlockSess()
 		st.mu.Lock()
-		for _, tk := range sess.Tokens {
+		for _, tk := range toks {
 			if st.scrollSessions[tk] == sess {
 				delete(st.scrollSessions, tk)
 			}
@@ -3720,8 +3813,10 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	rootToken := sess.Tokens[0]
 	if !validatedStateless && !s.validateAndAdvanceScrollToken(rootToken, "", extendTTL) {
 		sess.Cleared = true
+		toks := append([]string(nil), sess.Tokens...)
+		unlockSess()
 		st.mu.Lock()
-		for _, tk := range sess.Tokens {
+		for _, tk := range toks {
 			if st.scrollSessions[tk] == sess {
 				delete(st.scrollSessions, tk)
 			}
@@ -3736,6 +3831,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 
 	writeEOFPage := func() {
 		eofScrollID := sess.EOFScrollID
+		needAppendEOF := false
 		if eofScrollID == "" {
 			eofScrollID = attachScrollSessionNonceR62Admin(
 				encodeScrollCursorWithFetched(sess.Index, &sess.Req, nil, sess.Total, sess.FetchedCount, true),
@@ -3744,9 +3840,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 			sess.EOFScrollID = eofScrollID
 			_ = s.validateAndAdvanceScrollToken(rootToken, eofScrollID, extendTTL)
 			if eofScrollID != "" {
-				st.mu.Lock()
-				appendBoundedScrollTokenLockedR62Admin(st, sess, eofScrollID)
-				st.mu.Unlock()
+				needAppendEOF = true
 			}
 		} else {
 			_ = s.validateAndAdvanceScrollToken(rootToken, "", extendTTL)
@@ -3767,6 +3861,12 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 			} else {
 				eofTotal = sess.Total
 			}
+		}
+		unlockSess()
+		if needAppendEOF {
+			st.mu.Lock()
+			appendBoundedScrollTokenLockedR62Admin(st, sess, eofScrollID)
+			st.mu.Unlock()
 		}
 		hitsMap := map[string]any{
 			"max_score": nil,
@@ -3899,6 +3999,9 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	if exhausted && sess.EOFScrollID == "" {
 		sess.EOFScrollID = nextScrollID
 	}
+	sessIndex := sess.Index
+	sessReq := sess.Req
+	unlockSess()
 	if nextScrollID != "" {
 		st.mu.Lock()
 		appendBoundedScrollTokenLockedR62Admin(st, sess, nextScrollID)
@@ -3906,10 +4009,10 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	}
 
 	finalResp["_scroll_id"] = nextScrollID
-	s.applyDynamicFLSOnResponseWithSortR68(r, s.resolveTargetIndices(sess.Index), finalResp, extractSearchSortFieldNamesR68(&sess.Req))
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(r, s.resolveTargetIndices(sessIndex), finalResp, extractSearchSortFieldNamesR68(&sessReq), sessReq.EffectiveAggs())
 	s.applyDocTypeToSearchResponseRound60(finalResp, r)
 	if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
-		applyRestTotalHitsAsInt(finalResp, &sess.Req)
+		applyRestTotalHitsAsInt(finalResp, &sessReq)
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, finalResp)
 }
@@ -3952,6 +4055,26 @@ func (s *Server) buildMSearchErrItemR61CRUD(status int, eType, eReason, idxName 
 // F12, F14, F20-F23, F26-F28: ES 8 Dynamic Mapping, AutoDims, TSDB Write,
 //     UBQ/DBQ Immutability & Painless Update Fields API
 // ============================================================================
+
+func mergeCappedDynamicMappingInDocOrderR69(idx *schema.IndexSchema, effES8 bool, sampleDocs []json.RawMessage) *esast.MappingSpec {
+	if idx == nil {
+		return nil
+	}
+	if !idx.IgnoreDynamicBeyondLimit {
+		inferred := schema.InferMappingFromSampleDocsWithES8(sampleDocs, effES8, idx.RawMapping)
+		return schema.MergeMappingSpecs(inferred, idx.RawMapping)
+	}
+	cur := idx.RawMapping
+	for _, raw := range sampleDocs {
+		docInf := schema.InferMappingFromSampleDocsWithES8([]json.RawMessage{raw}, effES8, cur)
+		if docInf == nil {
+			continue
+		}
+		cand := schema.MergeMappingSpecs(docInf, cur)
+		cur = schema.CapDynamicMappingAtTotalFieldsLimit(idx, cur, cand)
+	}
+	return cur
+}
 
 func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 	ctx context.Context,
@@ -4006,9 +4129,14 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 			s.queryCache.InvalidateAll()
 			idx = cand
 		} else if idx.RawMapping == nil || idx.RawMapping.Dynamic == nil || idx.RawMapping.Dynamic == true || idx.RawMapping.Dynamic == "true" {
-			inferred := schema.InferMappingFromSampleDocsWithES8(sampleDocs, effES8, idx.RawMapping)
-			s.recordDynamicallyInferredFieldsWave3R63(indexName, idx.RawMapping, inferred, sampleDocs)
-			mergedPreview := schema.MergeMappingSpecs(inferred, idx.RawMapping)
+			var mergedPreview *esast.MappingSpec
+			if idx.IgnoreDynamicBeyondLimit {
+				mergedPreview = mergeCappedDynamicMappingInDocOrderR69(idx, effES8, sampleDocs)
+			} else {
+				inferred := schema.InferMappingFromSampleDocsWithES8(sampleDocs, effES8, idx.RawMapping)
+				s.recordDynamicallyInferredFieldsWave3R63(indexName, idx.RawMapping, inferred, sampleDocs)
+				mergedPreview = schema.MergeMappingSpecs(inferred, idx.RawMapping)
+			}
 			if err := schema.ValidateMappingSpec(mergedPreview); err != nil {
 				return nil, err
 			}
@@ -4017,11 +4145,12 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 			}
 			cand := schema.CompileIndexSchema(s.dorisDB, indexName, mergedPreview)
 			cand.CopyIndexMappingSettingsFrom(idx)
+			s.applyDorisDDLOptionsToSchema(cand)
 			cand.ES8Mode = effES8
-			alterStmts := schema.GenerateAlterTableDDL(idx, cand)
+			alterStmts := schema.GenerateAlterTableDDLWithOptions(idx, cand, s.DorisDDLOptions())
 			if len(cand.Fields) > len(idx.Fields) || len(alterStmts) > 0 {
 				for _, stmt := range alterStmts {
-					if err := s.backend.ExecDDL(ctx, stmt); err != nil {
+					if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 						return nil, err
 					}
 				}

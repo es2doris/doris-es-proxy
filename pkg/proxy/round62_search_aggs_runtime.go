@@ -560,7 +560,7 @@ func (s *Server) applyBulkActionDynamicTemplatesR62Search(
 				fmt.Sprintf("[1:1] failed to parse: Can't find dynamic template for dynamic template name [%s] of field [%s]", tplName, fieldPath)
 		}
 		pType := strings.ToLower(strings.TrimSpace(tplProp.Type))
-		if subObj, isObj := valAtPath.(map[string]any); isObj && pType != "" && pType != "object" && pType != "nested" && pType != "flattened" && pType != "geo_point" && pType != "geo_shape" {
+		if subObj, isObj := valAtPath.(map[string]any); isObj && pType != "" && pType != "object" && pType != "nested" && pType != "flattened" && pType != "geo_point" && pType != "geo_shape" && pType != "aggregate_metric_double" && pType != "histogram" && pType != "sparse_vector" && pType != "rank_features" {
 			s.mu.Unlock()
 			return latest, http.StatusBadRequest, "document_parsing_exception",
 				fmt.Sprintf("[1:1] failed to parse field [%s] of type [%s] in document with id '%s'. Preview of field's value: '%s'",
@@ -604,9 +604,7 @@ func (s *Server) applyBulkActionDynamicTemplatesR62Search(
 	recompiled.TimeSeriesEndTime = cloned.TimeSeriesEndTime
 	recompiled.SyntheticSource = cloned.SyntheticSource
 	recompiled.SourceMode = cloned.SourceMode
-	recompiled.MaxResultWindow = cloned.MaxResultWindow
-	recompiled.DefaultCoerce = cloned.DefaultCoerce
-	recompiled.DefaultIgnoreMalformed = cloned.DefaultIgnoreMalformed
+	recompiled.CopyIndexMappingSettingsFrom(cloned)
 	schema.ApplyIndexModeDefaults(recompiled)
 
 	var addedBindings []schema.FieldBinding
@@ -2420,9 +2418,18 @@ func (s *Server) createPhysicalBackingIndexR62Search(
 	tplMappings, tplDefPipe, hasTplDefPipe, tplFinPipe, hasFinP, _, tplCustomSettings, winComp := s.matchingTemplateFullConfigLocked(streamName)
 	s.mu.RUnlock()
 	if winComp == nil && !isFailureStore {
-		if _, stackTpl, _, okStack := builtinStackDataStreamTemplateForTargetR68(streamName); okStack {
+		if _, stackTpl, _, okStack := matchingBuiltinAPMOrStackTemplateR69(s, streamName); okStack {
 			tplMappings = stackTpl.EffectiveMappings()
-			tplCustomSettings = stackTpl.EffectiveSettings()
+			rawStackSettings := stackTpl.EffectiveSettings()
+			tplCustomSettings = extractCustomIndexSettings(rawStackSettings)
+			if dp, foundDP := extractDefaultPipelineFromSettings(rawStackSettings); foundDP {
+				tplDefPipe = dp
+				hasTplDefPipe = true
+			}
+			if fp, foundFP := extractFinalPipelineFromSettings(rawStackSettings); foundFP {
+				tplFinPipe = fp
+				hasFinP = true
+			}
 		}
 	}
 
@@ -2520,14 +2527,14 @@ func (s *Server) createPhysicalBackingIndexR62Search(
 	if s.indexCustomSettings[backingName] == nil {
 		s.indexCustomSettings[backingName] = make(map[string]any)
 	}
-	for k, v := range mergedSettings {
+	for k, v := range extractCustomIndexSettings(mergedSettings) {
 		if k == "default_pipeline" || k == "final_pipeline" || v == nil {
 			continue
 		}
 		if isFailureStore && (strings.HasSuffix(k, "default_pipeline") || strings.HasSuffix(k, "final_pipeline")) {
 			continue
 		}
-		s.indexCustomSettings[backingName][strings.TrimPrefix(k, "index.")] = normalizeCustomSettingValue(v)
+		s.indexCustomSettings[backingName][k] = normalizeCustomSettingValue(v)
 	}
 	s.ensureIndexCreationDateLocked(backingName)
 	if s.indexStats == nil {
@@ -2601,7 +2608,7 @@ func (s *Server) createOrAutoCreateDataStreamR62Search(
 	_, _, _, _, _, _, tplCustomSettings, winComp := s.matchingTemplateFullConfigLocked(streamName)
 	s.mu.RUnlock()
 	if !hasDS && winComp == nil {
-		if stName, stTpl, stLC, okStack := builtinStackDataStreamTemplateForTargetR68(streamName); okStack {
+		if stName, stTpl, stLC, okStack := matchingBuiltinAPMOrStackTemplateR69(s, streamName); okStack {
 			tplName = stName
 			winTpl = stTpl
 			hasDS = true
@@ -2736,6 +2743,13 @@ func (s *Server) createOrAutoCreateDataStreamR62Search(
 	if s.dataStreams == nil {
 		s.dataStreams = make(map[string]map[string]any)
 	}
+	var maxSeq int64
+	for _, existing := range s.dataStreams {
+		if seq, okS := toInt64(existing["__created_seq"]); okS && seq > maxSeq {
+			maxSeq = seq
+		}
+	}
+	dsObj["__created_seq"] = maxSeq + 1
 	s.dataStreams[streamName] = dsObj
 	s.mu.Unlock()
 	s.persistDataStream(ctx, streamName, dsObj)
@@ -3217,7 +3231,19 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 		// DELETE /_data_stream defaults expand_wildcards to open,hidden when explicit dot prefix or expand_wildcards includes hidden
 		isWildcardOrAll := strings.ContainsAny(name, "*?") || name == "_all"
 		s.mu.Lock()
+		for _, tok := range strings.Split(name, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" || strings.HasPrefix(tok, "-") || strings.ContainsAny(tok, "*?") || tok == "_all" {
+				continue
+			}
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, tok, []string{"delete_index", "manage"}, false); !okAuth {
+				s.mu.Unlock()
+				writeESError(w, http.StatusForbidden, "security_exception", "action [indices:admin/data_stream/delete] is unauthorized for data stream ["+tok+"]")
+				return
+			}
+		}
 		var matched []string
+		var unauthorizedMatched string
 		var backingIndices []string
 		seenBacking := make(map[string]bool)
 		addBacking := func(idx string) {
@@ -3250,6 +3276,12 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 				}
 			}
 			if matchMultiWildcardWithExclusions(name, k) {
+				if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, k, []string{"delete_index", "manage"}, false); !okAuth {
+					if unauthorizedMatched == "" {
+						unauthorizedMatched = k
+					}
+					continue
+				}
 				matched = append(matched, k)
 				addBacking(k)
 				if rawIndices, ok := ds["indices"].([]any); ok {
@@ -3276,6 +3308,10 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 		}
 		if len(matched) == 0 {
 			s.mu.Unlock()
+			if unauthorizedMatched != "" {
+				writeESError(w, http.StatusForbidden, "security_exception", "action [indices:admin/data_stream/delete] is unauthorized for data stream ["+unauthorizedMatched+"]")
+				return
+			}
 			if isWildcardOrAll || isTruthyBoolQueryParam(r, "ignore_unavailable") || isTruthyBoolQueryParam(r, "allow_no_indices") {
 				writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 				return
@@ -3348,6 +3384,11 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 				if part == "" || strings.HasPrefix(part, "-") || strings.ContainsAny(part, "*?") || part == "_all" {
 					continue
 				}
+				if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, part, []string{"view_index_metadata", "read", "monitor", "manage"}, true); !okAuth {
+					s.mu.RUnlock()
+					writeESError(w, http.StatusForbidden, "security_exception", "action [indices:admin/data_stream/get] is unauthorized for data stream ["+part+"]")
+					return
+				}
 				concreteRequested[part] = true
 				if _, exists := s.dataStreams[part]; !exists && missingConcrete == "" {
 					missingConcrete = part
@@ -3359,6 +3400,9 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 		if !ewNone || len(concreteRequested) > 0 {
 			for k, ds := range s.dataStreams {
 				if ewNone && !concreteRequested[k] {
+					continue
+				}
+				if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, k, []string{"view_index_metadata", "read", "monitor", "manage"}, true); !okAuth {
 					continue
 				}
 				isHid, _ := ds["hidden"].(bool)
@@ -3383,6 +3427,7 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 		for _, k := range names {
 			item := s.enrichDataStreamResponseMapLockedR62Search(s.dataStreams[k])
 			delete(item, "__max_timestamp_ms")
+			delete(item, "__created_seq")
 			if includeDefaults && item["lifecycle"] == nil {
 				item["lifecycle"] = map[string]any{"enabled": true}
 			}
@@ -4169,6 +4214,11 @@ func (s *Server) handleDataStreamsStatsR62Search(w http.ResponseWriter, r *http.
 			if p == "" || strings.HasPrefix(p, "-") || strings.ContainsAny(p, "*?") || p == "_all" {
 				continue
 			}
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, p, []string{"monitor", "view_index_metadata", "read", "manage"}, true); !okAuth {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception", "action [indices:monitor/data_stream/stats] is unauthorized for data stream ["+p+"]")
+				return
+			}
 			if s.dataStreams[p] == nil && missingConcrete == "" {
 				missingConcrete = p
 			}
@@ -4182,10 +4232,20 @@ func (s *Server) handleDataStreamsStatsR62Search(w http.ResponseWriter, r *http.
 	var names []string
 	for k := range s.dataStreams {
 		if matchMultiWildcardWithExclusions(pattern, k) {
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, k, []string{"monitor", "view_index_metadata", "read", "manage"}, true); !okAuth {
+				continue
+			}
 			names = append(names, k)
 		}
 	}
-	sort.Strings(names)
+	sort.Slice(names, func(i, j int) bool {
+		si, _ := toInt64(s.dataStreams[names[i]]["__created_seq"])
+		sj, _ := toInt64(s.dataStreams[names[j]]["__created_seq"])
+		if si != sj {
+			return si < sj
+		}
+		return names[i] < names[j]
+	})
 	dsSnapshots := make(map[string]map[string]any, len(names))
 	for _, n := range names {
 		dsSnapshots[n] = deepCloneDocMap(s.dataStreams[n])
@@ -4348,8 +4408,12 @@ func (s *Server) handleResolveIndexR62Search(w http.ResponseWriter, r *http.Requ
 		idxNames = append(idxNames, k)
 	}
 	sort.Strings(idxNames)
+	resolvePrivs := []string{"view_index_metadata", "read", "manage"}
 	for _, idxName := range idxNames {
 		if !matchesExpr(idxName) {
+			continue
+		}
+		if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, idxName, resolvePrivs, false); !okAuth {
 			continue
 		}
 		isClosed := s.closedIndices[idxName]
@@ -4467,6 +4531,25 @@ func (s *Server) handleResolveIndexR62Search(w http.ResponseWriter, r *http.Requ
 			"indices": targets,
 		})
 	}
+	var filteredAliasesOut []map[string]any
+	for _, aEntry := range aliasesOut {
+		alName, _ := aEntry["name"].(string)
+		okAlias, _ := s.callerAuthorizedForTargetLockedR69(r, alName, resolvePrivs, false)
+		var authTargets []string
+		for _, t := range aEntry["indices"].([]string) {
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, t, resolvePrivs, false); okAuth || okAlias {
+				authTargets = append(authTargets, t)
+			}
+		}
+		if okAlias || len(authTargets) > 0 {
+			aEntry["indices"] = authTargets
+			filteredAliasesOut = append(filteredAliasesOut, aEntry)
+		}
+	}
+	if filteredAliasesOut == nil {
+		filteredAliasesOut = []map[string]any{}
+	}
+	aliasesOut = filteredAliasesOut
 
 	var dsNames []string
 	for dsName := range s.dataStreams {
@@ -4475,6 +4558,9 @@ func (s *Server) handleResolveIndexR62Search(w http.ResponseWriter, r *http.Requ
 	sort.Strings(dsNames)
 	for _, dsName := range dsNames {
 		if !matchesExpr(dsName) {
+			continue
+		}
+		if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, dsName, resolvePrivs, false); !okAuth {
 			continue
 		}
 		ds := s.dataStreams[dsName]
@@ -4671,7 +4757,7 @@ func (s *Server) prepareAutoCreateTargetR62Search(
 	_, _, _, _, _, _, _, winComp := s.matchingTemplateFullConfigLocked(target)
 	s.mu.RUnlock()
 	if winComp == nil {
-		if _, stTpl, _, okStack := builtinStackDataStreamTemplateForTargetR68(target); okStack {
+		if _, stTpl, _, okStack := matchingBuiltinAPMOrStackTemplateR69(s, target); okStack {
 			winComp = &stTpl
 		}
 	}
@@ -4682,7 +4768,10 @@ func (s *Server) prepareAutoCreateTargetR62Search(
 		}
 		return s.maybePerformLazyRolloverR66(ctx, r, target)
 	}
-	if !isIdx && !isAlias {
+	if !isIdx && !isAlias && !isDS {
+		if !s.checkItemRBACR68(r, target, []string{"auto_configure", "create_index", "manage", "all"}) {
+			return http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/auto_create] is unauthorized for index [%s]", target)
+		}
 		if stCode, errType, errReason := s.checkAutoCreateIndexClusterSettingRound60(target); stCode != 0 {
 			return stCode, errType, errReason
 		}

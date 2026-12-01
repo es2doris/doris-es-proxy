@@ -12,7 +12,9 @@ doris:
   feHost: "doris-fe"
   mysqlPort: 9030
   httpScheme: "http"
+  beScheme: ""
   httpPort: 8030
+  beHttpPort: 8040
   # Optional full comma-separated Doris FE HTTP/HTTPS endpoints (overrides httpScheme/feHost/httpPort), e.g. "https://fe1:8030,https://fe2:8030"
   httpEndpoint: ""
   # Optional extra MySQL DSN query parameters, e.g. "tls=true"
@@ -34,6 +36,8 @@ doris:
   bucketsAuto: false
   storeRowColumn: true
   vectorANN: "off"
+  vectorANNIVFNList: 128
+  seqFlushInterval: "2s"
   tableKeyModel: ""
   autoPartitionInterval: ""
   autoPartitionColumn: ""
@@ -61,6 +65,7 @@ auth:
   basicAuthPass: ""
   apiKey: ""
   existingSecret: ""
+  existingSecretAuthType: "ApiKey"
   existingSecretBasicAuthUserKey: ""
   existingSecretBasicAuthPassKey: ""
   existingSecretApiKeyKey: ""
@@ -108,7 +113,13 @@ serviceMonitor:
 serviceAccount:
   create: false
   name: ""
+  annotations: {}
   automountServiceAccountToken: false
+
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress: []
 
 podAnnotations: {}
 podLabels: {}

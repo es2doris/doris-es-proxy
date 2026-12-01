@@ -35,7 +35,7 @@ import (
 
 const (
 	expectedUpstreamV7YAMLCount          = 593
-	expectedUpstreamV8YAMLCount          = 1083
+	expectedUpstreamV8YAMLCount          = 1187
 	defaultRemoteReindexWhitelistForTest = "127.0.0.1:*,[::1]:*,localhost:*,conformance.local:*"
 )
 

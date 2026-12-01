@@ -443,6 +443,17 @@ type Server struct {
 	esDistributionMu              sync.RWMutex
 	esDistribution                string
 	streamLoadMetricsWired        bool
+	seqStateMu                    sync.Mutex
+	dirtyIndexSeqs                map[string]int64
+	seqFlushInterval              time.Duration
+	seqFlushConfigured            bool
+	seqFlushRunning               bool
+	seqFlushClosed                bool
+	seqFlushStopCh                chan struct{}
+	seqFlushDoneCh                chan struct{}
+	annModeOverride               string
+	annPushdownOverride           *bool
+	cosineANNPushdownOverride     *bool
 }
 
 func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerOptions) *Server {
@@ -562,6 +573,7 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 			s.RecordSQLMetrics(dur, err)
 		})
 		s.streamLoadMetricsWired = db.SetStreamLoadMetricsRecorder(s.RecordStreamLoadMetrics)
+		s.seqFlushInterval = defaultSeqStateFlushIntervalR69
 	}
 	s.coalescer = newStreamLoadCoalescer(func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
 		slStart := time.Now()
@@ -620,6 +632,20 @@ func (s *Server) AllowTestFixtureAuth() bool {
 		return false
 	}
 	return s.allowTestFixtureAuth.Load()
+}
+
+// SetTranspilerANNOptionsR69 updates vector ANN transpiler options safely from background probes.
+func (s *Server) SetTranspilerANNOptionsR69(mode string, allowPushdown, allowCosine bool) {
+	if s == nil {
+		return
+	}
+	ap := allowPushdown
+	ac := allowCosine
+	s.ddlOptsMu.Lock()
+	s.annModeOverride = strings.TrimSpace(mode)
+	s.annPushdownOverride = &ap
+	s.cosineANNPushdownOverride = &ac
+	s.ddlOptsMu.Unlock()
 }
 
 // SetDorisDDLOptions configures Doris DDL generation options (replication, cloud mode, buckets, key model, ANN mode).
@@ -861,19 +887,29 @@ func (s *Server) Close(ctx context.Context) error {
 		drainCtx, cancel = context.WithTimeout(drainCtx, 2*time.Second)
 		defer cancel()
 	}
+	s.waitAsyncTasksDrainR68(drainCtx)
+	err := s.coalescer.Close(drainCtx)
+	s.stopSeqStateFlusher()
+	s.seqStateMu.Lock()
+	pendingSeqs := s.dirtyIndexSeqs
+	s.dirtyIndexSeqs = nil
+	s.seqStateMu.Unlock()
 	s.mu.RLock()
-	seqSnap := make(map[string]int64, len(s.indexNextSeqNo))
+	seqSnap := make(map[string]int64, len(s.indexNextSeqNo)+len(pendingSeqs))
 	for idxName, seq := range s.indexNextSeqNo {
 		if seq > 0 {
 			seqSnap[idxName] = seq
 		}
 	}
 	s.mu.RUnlock()
-	for idxName, seq := range seqSnap {
-		s.persistIndexSeqState(drainCtx, idxName, seq)
+	for idxName, seq := range pendingSeqs {
+		if seq > seqSnap[idxName] {
+			seqSnap[idxName] = seq
+		}
 	}
-	err := s.coalescer.Close(drainCtx)
-	s.waitAsyncTasksDrainR68(drainCtx)
+	for idxName, seq := range seqSnap {
+		s.writeIndexSeqStateImmediate(drainCtx, idxName, seq)
+	}
 	s.staticRepoMu.Lock()
 	s.staticPathRepos = nil
 	s.staticAllowedRepoURLs = nil
@@ -886,6 +922,19 @@ func (s *Server) Close(ctx context.Context) error {
 }
 
 // SetBulkCoalesce configures group-commit Stream Load micro-batching across concurrent write requests.
+func (s *Server) shouldPrefetchBulkOpExistingDocR69(ctx context.Context, idxName, action string, autoID, hasOCC bool) bool {
+	if autoID && (action == "index" || action == "create") && !hasOCC {
+		return false
+	}
+	if s.coalescer.Enabled() && action == "index" && !hasOCC {
+		roSc := s.getOrCompileReadOnlySchema(ctx, idxName)
+		if roSc != nil && strings.EqualFold(strings.TrimSpace(roSc.TableKeyModel), "duplicate") && roSc.IndexMode != "time_series" {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) SetBulkCoalesce(window time.Duration, maxBytes int) {
 	s.coalescer.Configure(window, maxBytes)
 }
@@ -1301,6 +1350,21 @@ func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *
 			if len(adoptedCK) > 0 {
 				sort.Strings(adoptedCK)
 				payloadMap["_adopted_constant_fields"] = adoptedCK
+			}
+			if idxSchema.TableKeyModel != "" {
+				payloadMap["_doris_table_key_model"] = idxSchema.TableKeyModel
+			}
+			if idxSchema.AutoPartitionInterval != "" {
+				payloadMap["_doris_auto_partition_interval"] = idxSchema.AutoPartitionInterval
+			}
+			if idxSchema.AutoPartitionColumn != "" {
+				payloadMap["_doris_auto_partition_column"] = idxSchema.AutoPartitionColumn
+			}
+			if idxSchema.VectorANNActive {
+				payloadMap["_doris_vector_ann_active"] = true
+			}
+			if idxSchema.VectorNormalizeCosine {
+				payloadMap["_doris_vector_normalize_cosine"] = true
 			}
 		}
 		if defPipe != "" {
@@ -3621,6 +3685,21 @@ func (s *Server) handleCatIndices(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	if pat != "" && pat != "_all" && pat != "*" {
+		s.mu.RLock()
+		for _, tok := range strings.Split(pat, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" || strings.HasPrefix(tok, "-") || strings.ContainsAny(tok, "*?") || tok == "_all" {
+				continue
+			}
+			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, tok, []string{"monitor", "view_index_metadata", "read", "manage"}, true); !okAuth {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception", "action [indices:monitor/stats] is unauthorized for index ["+tok+"]")
+				return
+			}
+		}
+		s.mu.RUnlock()
+	}
 	var names []string
 	explicitNamedIdx := make(map[string]bool)
 	if pat != "" && pat != "_all" && pat != "*" {
@@ -3698,9 +3777,15 @@ func (s *Server) handleCatIndices(w http.ResponseWriter, r *http.Request) {
 
 	sort.Strings(names)
 	list := make([]map[string]any, 0, len(names))
+	catPrivs := []string{"monitor", "view_index_metadata", "read", "manage"}
 	for _, name := range names {
 		isClosed := s.isIndexClosed(name)
 		s.mu.RLock()
+		okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, name, catPrivs, true)
+		if !okAuth {
+			s.mu.RUnlock()
+			continue
+		}
 		isHidden := s.isIndexExplicitlyHiddenLocked(name) || strings.HasPrefix(name, ".")
 		creationMs := s.getIndexCreationDateMsLocked(name, 1700000000000)
 		var dorisTbl string
@@ -3992,6 +4077,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		s.mu.RUnlock()
 	}
 	_ = s.coalescer.FlushAll(r.Context())
+	s.FlushPendingIndexSeqStates(r.Context())
 	s.queryCache.InvalidateAll()
 	totalShards := 0
 	successfulShards := 0
@@ -4213,7 +4299,7 @@ func (s *Server) handleScroll(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: no scroll ids specified;")
 			return
 		}
-		succeeded, numFreed := s.clearStatefulScrollR61CRUD(ids, clearAll)
+		succeeded, numFreed := s.clearStatefulScrollForRequestR69(r, ids, clearAll)
 		if !clearAll && !succeeded {
 			missingID := ids[0]
 			reason := "No search context found for id [" + missingID + "]"
@@ -4826,6 +4912,10 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 	if err := schema.ValidateMappingSpec(effectiveMappings); err != nil {
 		et, er := splitSchemaErrorPrefixR61CRUD(err, "mapper_parsing_exception")
 		writeESError(w, http.StatusBadRequest, et, normalizeUnsupportedParametersSpacingR63(er))
+		return
+	}
+	if st, et, er := validateSemanticTextMappingSpecsR69(s, nil, effectiveMappings); st != 0 {
+		writeESError(w, st, et, er)
 		return
 	}
 	emitCreateIndexWave3DeprecationWarningsR63(w, s, r, bodyBytes, effectiveMappings)
@@ -5732,6 +5822,10 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 	effRouting := s.resolveEffectiveWriteRouting(effRawIndex, indexName, "", pipeRouting)
 
 	roSchema := s.getOrCompileReadOnlySchema(r.Context(), indexName)
+	if s.principalLacksMappingUpdatePrivR69(r, effRawIndex, indexName) && s.docIntroducesUnmappedFieldsR69(indexName, docPayload) {
+		writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/mapping/auto_put] is unauthorized for index [%s]", indexName))
+		return
+	}
 	if targetIsDS {
 		tsMs, tsSt, tsET, tsER, tsCaused := validateDataStreamWriteTimestampR62Search(docPayload, roSchema)
 		if tsSt != 0 {
@@ -5758,6 +5852,19 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		if updatedSc != nil {
 			roSchema = updatedSc
+		}
+	}
+	if indexHasSemanticTextFieldsR69(roSchema) {
+		var semSt int
+		var semET, semER string
+		var nextSemSc *schema.IndexSchema
+		docPayload, nextSemSc, semSt, semET, semER = s.processSemanticTextForDocR69(r.Context(), r, indexName, roSchema, docPayload)
+		if semSt != 0 {
+			writeESError(w, semSt, semET, semER)
+			return
+		}
+		if nextSemSc != nil {
+			roSchema = nextSemSc
 		}
 	}
 	var idxSchema *schema.IndexSchema
@@ -5901,15 +6008,28 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	isDupKey := idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate")
 	var nextVer int64
 	if hasAssignedVer {
 		nextVer = assignedVer
-		if !wasExisting {
+		if wasExisting && isDupKey {
+			if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+				s.queryCache.InvalidateAll()
+				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+				return
+			}
+		} else if !wasExisting && (existingHit != nil || s.wasDocDeletedRound60(indexName, docID)) {
 			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
 		}
 	} else if wasExisting {
 		if isTSDBWrite {
 			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+		} else if isDupKey {
+			if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+				s.queryCache.InvalidateAll()
+				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+				return
+			}
 		}
 		if curVer < 0 {
 			nextVer = 1
@@ -5924,10 +6044,14 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		if tombVer > 0 {
 			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
 			nextVer = tombVer + 1
-		} else if usedPhys, _ := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); usedPhys || existingHit == nil {
-			nextVer = 1
-		} else if existingHit.Version > 0 {
-			nextVer = existingHit.Version + 1
+		} else if existingHit != nil || s.wasDocDeletedRound60(indexName, docID) {
+			if usedPhys, _ := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); usedPhys || existingHit == nil {
+				nextVer = 1
+			} else if existingHit.Version > 0 {
+				nextVer = existingHit.Version + 1
+			} else {
+				nextVer = 1
+			}
 		} else {
 			nextVer = 1
 		}
@@ -6237,7 +6361,6 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 	rawReqIndex := r.PathValue("index")
 	if rawReqIndex == ".security" || rawReqIndex == ".security-7" {
 		const secSysWarning = "this request accesses system indices: [.security-7], but in a future major version, direct access to system indices will be prevented by default"
-		emitESDeprecationWarningRound61(w, s, r, secSysWarning)
 		callerP := securityPrincipalFromRequestR67(r)
 		if callerP == nil {
 			if s.hasAuthConfiguredR68() {
@@ -6261,6 +6384,7 @@ func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		emitESDeprecationWarningRound61(w, s, r, secSysWarning)
 		docID := r.PathValue("id")
 		if strings.HasPrefix(docID, "user-") {
 			uName := strings.TrimPrefix(docID, "user-")
@@ -7147,6 +7271,11 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("update is not supported because the destination index [%s] is in time series mode", indexName))
 		return
 	}
+	if updReq.Script != nil && indexHasSemanticTextFieldsR69(roSchema) {
+		st, et, er := checkUpdateScriptRejectSemanticTextR69(roSchema, false)
+		writeESError(w, st, et, er)
+		return
+	}
 	initEffRouting := s.resolveEffectiveWriteRouting(rawReqIndex, indexName, reqRouting, "")
 	if s.isRoutingRequired(roSchema) && initEffRouting == "" && (updReq.Script == nil || !strings.Contains(updReq.Script.Source, "_routing")) {
 		writeESError(w, http.StatusBadRequest, "routing_missing_exception", fmt.Sprintf("routing is required for [%s]/[_doc]/[%s]", indexName, docID))
@@ -7219,6 +7348,11 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 		scCopy.Params = nextParams
 		updReq.Script = &scCopy
 	}
+	var rawSemUpdDocR69 map[string]any
+	if updReq.Doc != nil && indexHasSemanticTextFieldsR69(roSchema) {
+		rawSemUpdDocR69 = updReq.Doc
+		updReq.Doc = expandDottedKeysInMapR69(updReq.Doc)
+	}
 	mutatedSource, opResult, err := applyUpdateDocWithFieldsAPIR61CRUD(baseSource, &updReq, found, s.isRoutingRequired(roSchema), false, s.isES8Mode(r))
 	if err != nil {
 		if errors.Is(err, painless.ErrSelfReferencingIterable) {
@@ -7236,6 +7370,31 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	if found && opResult == "created" {
 		writeESError(w, http.StatusConflict, "version_conflict_engine_exception", fmt.Sprintf("[%s]: version conflict, document already exists", docID))
 		return
+	}
+	if opResult != "deleted" && len(mutatedSource) > 0 && indexHasSemanticTextFieldsR69(roSchema) {
+		updDocMap := rawSemUpdDocR69
+		if updDocMap == nil && !found && len(updReq.Upsert) > 0 {
+			updDocMap = updReq.Upsert
+		}
+		var nextSemSc *schema.IndexSchema
+		var semRecomp bool
+		var semSt int
+		var semET, semER string
+		mutatedSource, nextSemSc, semRecomp, semSt, semET, semER = s.processSemanticTextForUpdateR69(r.Context(), r, indexName, roSchema, updDocMap, mutatedSource)
+		if semSt != 0 {
+			writeESError(w, semSt, semET, semER)
+			return
+		}
+		if nextSemSc != nil {
+			roSchema = nextSemSc
+		}
+		if semRecomp && opResult == "noop" {
+			if found {
+				opResult = "updated"
+			} else {
+				opResult = "created"
+			}
+		}
 	}
 
 	var nextVersion int64
@@ -7391,7 +7550,9 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			if destWasExisting && destExisting != nil {
 				nextVersion = destExisting.Version + 1
 			} else {
-				_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+				if s.wasDocDeletedRound60(indexName, docID) {
+					_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+				}
 				nextVersion = 1
 			}
 		} else if found && existingHit != nil {
@@ -7400,7 +7561,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			} else {
 				nextVersion = existingHit.Version + 1
 			}
-		} else {
+		} else if existingHit != nil || s.wasDocDeletedRound60(indexName, docID) {
 			if usedPhys, _ := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); usedPhys || existingHit == nil {
 				nextVersion = 1
 			} else if existingHit.Version > 0 {
@@ -7408,6 +7569,8 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			} else {
 				nextVersion = 1
 			}
+		} else {
+			nextVersion = 1
 		}
 
 		docShard := s.shardForDocRoutingRound60(indexName, docID, effRouting)
@@ -7467,6 +7630,13 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else {
+			if idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate") && ((rerouted && destWasExisting) || (!rerouted && found)) {
+				if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+					s.queryCache.InvalidateAll()
+					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+					return
+				}
+			}
 			shredded, updatedSchema, err := s.shredDocumentCopyOnWriteAutoDimsR62Search(r.Context(), indexName, idxSchema, docID, nextVersion, false, mutatedSource)
 			idxSchema = updatedSchema
 			if err != nil {
@@ -7712,6 +7882,12 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 			targets = []string{s.resolveIndexName(lookupIndex)}
 		}
 	}
+	var okAuthUBQ bool
+	targets, okAuthUBQ = s.filterAuthorizedTargetsForRequestR68(w, r, lookupIndex, targets, []string{"write", "index", "manage"})
+	if !okAuthUBQ {
+		return
+	}
+	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -7811,7 +7987,7 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 		}
 		s.resolveStoredScriptsInQuery(body.Query)
 		if hasTermsLookupInQuery(body.Query) {
-			s.resolveTermsLookupsInQuery(r.Context(), body.Query)
+			s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Query)
 		}
 		if hasSpecialLookupInQuery(body.Query) {
 			if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), targets, body.Query); err == nil {
@@ -7819,7 +7995,7 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	aliasFilters = s.resolveTermsLookupsInAliasFilters(r.Context(), aliasFilters)
+	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
 
 	buildUBQResp := func(failures []any) map[string]any {
 		tookMs := time.Since(start).Milliseconds()
@@ -8030,6 +8206,37 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				isDel := opRes == "deleted"
+				if !isDel && len(mutated) > 0 && indexHasSemanticTextFieldsR69(idxSchema) {
+					var nextSemSc *schema.IndexSchema
+					var semSt int
+					var semET, semER string
+					var semMutated json.RawMessage
+					semMutated, nextSemSc, semSt, semET, semER = s.processSemanticTextForDocR69(r.Context(), r, indexName, idxSchema, mutated)
+					if semSt != 0 {
+						failItem := map[string]any{
+							"index":  indexName,
+							"id":     h.ID,
+							"status": semSt,
+							"cause": map[string]any{
+								"type":   semET,
+								"reason": semER,
+							},
+						}
+						bResp := buildUBQResp([]any{failItem})
+						finishSyncTask(bResp)
+						writeJSONWithRequest(w, r, semSt, bResp)
+						return
+					}
+					if nextSemSc != nil {
+						idxSchema = nextSemSc
+					}
+					if len(semMutated) > 0 {
+						if opRes == "noop" && !jsonStructurallyEqual(mutated, semMutated) {
+							opRes = "updated"
+						}
+						mutated = semMutated
+					}
+				}
 				if !isDel && len(mutated) > 0 {
 					if immErr := checkTSDBImmutabilityOnUBQR61CRUD(idxSchema, h.Source, mutated); immErr != nil {
 						failItem := map[string]any{
@@ -8505,6 +8712,12 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 			targets = []string{s.resolveIndexName(lookupIndex)}
 		}
 	}
+	var okAuthDBQ bool
+	targets, okAuthDBQ = s.filterAuthorizedTargetsForRequestR68(w, r, lookupIndex, targets, []string{"delete", "write", "manage"})
+	if !okAuthDBQ {
+		return
+	}
+	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -8582,7 +8795,7 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 	if body.Query != nil {
 		s.resolveStoredScriptsInQuery(body.Query)
 		if hasTermsLookupInQuery(body.Query) {
-			s.resolveTermsLookupsInQuery(r.Context(), body.Query)
+			s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Query)
 		}
 		if hasSpecialLookupInQuery(body.Query) {
 			if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), targets, body.Query); err == nil {
@@ -8590,7 +8803,7 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	aliasFilters = s.resolveTermsLookupsInAliasFilters(r.Context(), aliasFilters)
+	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
 
 	buildDBQResp := func(failures []any) map[string]any {
 		tookMs := time.Since(start).Milliseconds()
@@ -8832,6 +9045,8 @@ func bulkItemPrivsR68(action string) []string {
 		return []string{"delete", "write", "manage", "all"}
 	case "create":
 		return []string{"create", "create_doc", "write", "index", "manage", "all"}
+	case "update":
+		return []string{"write", "index", "manage", "all"}
 	default:
 		return []string{"write", "index", "create_doc", "manage", "all"}
 	}
@@ -8928,6 +9143,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	opErrStatus := make([]int, len(ops))
 	opErrType := make([]string, len(ops))
 	opErrReason := make([]string, len(ops))
+	deniedWriteIdxBatch := make(map[string]string)
 	origOpIndices := make([]string, len(ops))
 	pipeRoutings := make([]string, len(ops))
 	pipedOps := make([]bool, len(ops))
@@ -8966,15 +9182,46 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if origOpIndex != "" {
-			idxCheck := origOpIndex
-			if rIdx, _, rErr := s.resolveWriteIndexWithFilter(origOpIndex); rErr == nil && rIdx != "" {
-				idxCheck = rIdx
+			resolvedWriteIdx, _, _ := s.resolveWriteIndexWithFilter(origOpIndex)
+			allowedOrig := s.checkItemRBACR68(r, origOpIndex, bulkItemPrivsR68(op.Action))
+			if !allowedOrig && resolvedWriteIdx != "" && resolvedWriteIdx != origOpIndex {
+				allowedOrig = s.checkItemRBACR68(r, resolvedWriteIdx, bulkItemPrivsR68(op.Action))
 			}
-			if !s.checkItemRBACR68(r, idxCheck, bulkItemPrivsR68(op.Action)) {
+			if !allowedOrig {
+				errTarget := resolvedWriteIdx
+				if errTarget == "" {
+					errTarget = origOpIndex
+				}
+				reason := fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", errTarget)
 				opErrStatus[idx] = http.StatusForbidden
 				opErrType[idx] = "security_exception"
-				opErrReason[idx] = fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", idxCheck)
+				opErrReason[idx] = reason
+				if resolvedWriteIdx != "" && resolvedWriteIdx != origOpIndex {
+					deniedWriteIdxBatch[resolvedWriteIdx] = reason
+				}
 				continue
+			}
+			if op.Action == "index" && !s.checkItemRBACR68(r, origOpIndex, []string{"write", "index", "manage", "all"}) {
+				if resolvedWriteIdx == "" || !s.checkItemRBACR68(r, resolvedWriteIdx, []string{"write", "index", "manage", "all"}) {
+					explicitOpTypeBulk := ""
+					if idx < len(extBulkMetas) {
+						explicitOpTypeBulk = extBulkMetas[idx].explicitOpType
+					}
+					var checkSc *schema.IndexSchema
+					if resolvedWriteIdx != "" {
+						checkSc = s.getOrCompileReadOnlySchema(r.Context(), resolvedWriteIdx)
+					}
+					if (!op.AutoGeneratedID && op.ID != "") || explicitOpTypeBulk == "index" || (checkSc != nil && checkSc.IndexMode == "time_series") {
+						callerUser := ""
+						if sp := securityPrincipalFromRequestR67(r); sp != nil {
+							callerUser = sp.username
+						}
+						opErrStatus[idx] = http.StatusForbidden
+						opErrType[idx] = "security_exception"
+						opErrReason[idx] = fmt.Sprintf("action [indices:data/write/bulk[s]:index] is unauthorized for user [%s] on index [%s]", callerUser, origOpIndex)
+						continue
+					}
+				}
 			}
 		}
 		isBulkCreateForTarget := op.Action == "create" || (op.Action == "index" && op.AutoGeneratedID && (idx >= len(extBulkMetas) || extBulkMetas[idx].explicitOpType != "index"))
@@ -9128,8 +9375,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opErrReason[idx] = writeErr.Error()
 				continue
 			}
-			isFastAutoIDInsert := op.AutoGeneratedID && (op.Action == "index" || op.Action == "create") && op.Version == nil && op.IfSeqNo == nil && op.IfPrimaryTerm == nil
-			if opErrStatus[idx] == 0 && !isFastAutoIDInsert && !s.isIndexClosed(idxName) && op.ID != "" {
+			if opErrStatus[idx] == 0 && len(op.Source) > 0 && s.principalLacksMappingUpdatePrivR69(r, origOpIndex, idxName) && s.docIntroducesUnmappedFieldsR69(idxName, op.Source) {
+				opErrStatus[idx] = http.StatusForbidden
+				opErrType[idx] = "security_exception"
+				opErrReason[idx] = fmt.Sprintf("action [indices:admin/mapping/auto_put] is unauthorized for index [%s]", idxName)
+				continue
+			}
+			hasOCC := op.Version != nil || op.IfSeqNo != nil || op.IfPrimaryTerm != nil
+			if opErrStatus[idx] == 0 && !s.isIndexClosed(idxName) && op.ID != "" && s.shouldPrefetchBulkOpExistingDocR69(r.Context(), idxName, op.Action, op.AutoGeneratedID, hasOCC) {
 				idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
 			}
 			continue
@@ -9155,9 +9408,29 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if blocked, _ := s.isIndexWriteBlocked(idxName); blocked {
 			continue
 		}
-		isFastAutoIDInsert := op.AutoGeneratedID && (op.Action == "index" || op.Action == "create") && op.Version == nil && op.IfSeqNo == nil && op.IfPrimaryTerm == nil
-		if opErrStatus[idx] == 0 && !isFastAutoIDInsert && (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" {
+		if opErrStatus[idx] == 0 && (op.Action == "index" || op.Action == "create") && len(op.Source) > 0 && s.principalLacksMappingUpdatePrivR69(r, origOpIndex, idxName) && s.docIntroducesUnmappedFieldsR69(idxName, op.Source) {
+			opErrStatus[idx] = http.StatusForbidden
+			opErrType[idx] = "security_exception"
+			opErrReason[idx] = fmt.Sprintf("action [indices:admin/mapping/auto_put] is unauthorized for index [%s]", idxName)
+			continue
+		}
+		hasOCC := op.Version != nil || op.IfSeqNo != nil || op.IfPrimaryTerm != nil
+		if opErrStatus[idx] == 0 && (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" && s.shouldPrefetchBulkOpExistingDocR69(r.Context(), idxName, op.Action, op.AutoGeneratedID, hasOCC) {
 			idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
+		}
+	}
+	if len(deniedWriteIdxBatch) > 0 {
+		for idx, op := range ops {
+			if opErrStatus[idx] != 0 || op.ParseErr != "" || op.Index == "" {
+				continue
+			}
+			if rIdx, _, rErr := s.resolveWriteIndexWithFilter(op.Index); rErr == nil {
+				if reason, denied := deniedWriteIdxBatch[rIdx]; denied {
+					opErrStatus[idx] = http.StatusForbidden
+					opErrType[idx] = "security_exception"
+					opErrReason[idx] = reason
+				}
+			}
 		}
 	}
 	existingByIndex := make(map[string]map[string]HitRow, len(idsToFetchByIndex))
@@ -9325,6 +9598,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	for tIdx, bSamples := range batchSamplesByIdx {
 		if len(bSamples) > 1 && !batchDocTypeConflict[tIdx] {
+			if roSem := s.getOrCompileReadOnlySchema(r.Context(), tIdx); indexHasSemanticTextFieldsR69(roSem) {
+				continue
+			}
 			rBatch := r
 			if dt := batchDocTypeByIdx[tIdx]; dt != "" {
 				rBatch = withLegacyDocType(r, dt)
@@ -9459,7 +9735,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if !s.checkItemRBACR68(r, targetIndex, bulkItemPrivsR68(op.Action)) {
+		if !s.checkItemRBACR68(r, op.Index, bulkItemPrivsR68(op.Action)) && (targetIndex == op.Index || !s.checkItemRBACR68(r, targetIndex, bulkItemPrivsR68(op.Action))) {
 			appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", targetIndex))
 			continue
 		}
@@ -9790,6 +10066,16 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "document_source_missing_exception", fmt.Sprintf("_source is disabled for [%s]", targetIndex))
 				continue
 			}
+			if indexHasSemanticTextFieldsR69(roSchema) {
+				var rawUpdMap map[string]any
+				if json.Unmarshal(op.Source, &rawUpdMap) == nil && rawUpdMap != nil {
+					if _, hasScript := rawUpdMap["script"]; hasScript {
+						st, et, er := checkUpdateScriptRejectSemanticTextR69(roSchema, true)
+						appendBulkErrItem(targetIndex, op.ID, st, et, er)
+						continue
+					}
+				}
+			}
 			var upd painless.UpdateRequest
 			if err := json.Unmarshal(op.Source, &upd); err != nil {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "mapper_parsing_exception", err.Error())
@@ -9856,6 +10142,15 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			} else {
 				upd.MetaVersion = 1
 			}
+			var rawBulkSemUpdDocR69 map[string]any
+			if upd.Doc != nil && indexHasSemanticTextFieldsR69(roSchema) {
+				if ctSt, ctET, ctER := validateBulkUpdateCopyToCompletenessR69(roSchema, upd.Doc); ctSt != 0 {
+					appendBulkErrItem(targetIndex, op.ID, ctSt, ctET, ctER)
+					continue
+				}
+				rawBulkSemUpdDocR69 = upd.Doc
+				upd.Doc = expandDottedKeysInMapR69(upd.Doc)
+			}
 			merged, opRes, err := applyUpdateDocWithFieldsAPIR61CRUD(baseSrc, &upd, found, s.isRoutingRequired(roSchema), false, s.isES8Mode(r))
 			if err != nil {
 				errMsg := strings.TrimPrefix(strings.TrimPrefix(err.Error(), "illegal_argument_exception: "), "routing_missing_exception: ")
@@ -9874,6 +10169,31 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if found && opRes == "created" {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusConflict, "version_conflict_engine_exception", fmt.Sprintf("[%s]: version conflict, document already exists", op.ID))
 				continue
+			}
+			if opRes != "deleted" && len(merged) > 0 && indexHasSemanticTextFieldsR69(roSchema) {
+				updDocMap := rawBulkSemUpdDocR69
+				if updDocMap == nil && !found && len(upd.Upsert) > 0 {
+					updDocMap = upd.Upsert
+				}
+				var nextSemSc *schema.IndexSchema
+				var semRecomp bool
+				var semSt int
+				var semET, semER string
+				merged, nextSemSc, semRecomp, semSt, semET, semER = s.processSemanticTextForUpdateR69(r.Context(), r, targetIndex, roSchema, updDocMap, merged)
+				if semSt != 0 {
+					appendBulkErrItem(targetIndex, op.ID, semSt, semET, semER)
+					continue
+				}
+				if nextSemSc != nil {
+					roSchema = nextSemSc
+				}
+				if semRecomp && opRes == "noop" {
+					if found {
+						opRes = "updated"
+					} else {
+						opRes = "created"
+					}
+				}
 			}
 			var prePiped bool
 			var prePipedDoc json.RawMessage
@@ -10115,6 +10435,19 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+		if !deleted && len(sourceToShred) > 0 && op.Action != "update" && indexHasSemanticTextFieldsR69(roSchema) {
+			var semSt int
+			var semET, semER string
+			sourceToShred, _, semSt, semET, semER = s.processSemanticTextForDocR69(r.Context(), r, targetIndex, roSchema, sourceToShred)
+			if semSt != 0 {
+				var errID any = op.ID
+				if !hadExplicitID[opIdx] {
+					errID = nil
+				}
+				appendBulkErrItem(targetIndex, errID, semSt, semET, semER)
+				continue
+			}
+		}
 		var idxSchema *schema.IndexSchema
 		if preEvolvedSchema != nil {
 			idxSchema = preEvolvedSchema
@@ -10257,7 +10590,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			refreshedIndicesInBatch[targetIndex] = true
 		}
 
-		needsPhysDel := deleted || deletedInBatch[targetIndex+"\x00"+op.ID] || s.wasDocDeletedRound60(targetIndex, op.ID) || (isTSDBBulkOp && wasExistingBeforeOp)
+		isDupKeyBulkOp := idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate")
+		needsPhysDel := deleted || deletedInBatch[targetIndex+"\x00"+op.ID] || s.wasDocDeletedRound60(targetIndex, op.ID) || ((isTSDBBulkOp || isDupKeyBulkOp) && wasExistingBeforeOp)
 		var cachedShred []byte
 		if !deleted && len(shreddedFirst) > 0 {
 			cachedShred = shreddedFirst
@@ -10503,6 +10837,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		bodyBytes = s.rewriteSearchBodyQueryRules(bodyBytes)
 	}
+	if bytes.Contains(bodyBytes, []byte(`"semantic"`)) {
+		bodyBytes, ok = s.preprocessSemanticQueriesR69(w, r, r.PathValue("index"), bodyBytes)
+		if !ok {
+			return
+		}
+	}
 	if bytes.Contains(bodyBytes, []byte(`"aggs"`)) || bytes.Contains(bodyBytes, []byte(`"aggregations"`)) ||
 		bytes.Contains(bodyBytes, []byte("query_vector_builder")) || bytes.Contains(bodyBytes, []byte("sparse_vector")) {
 		bodyBytes, ok = s.preprocessSearchBodyRound57(w, r.PathValue("index"), bodyBytes)
@@ -10708,7 +11048,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	rawIndex := r.PathValue("index")
 	if req.PIT != nil {
-		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequest(rawIndex, &req)
+		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, rawIndex, &req)
 		if pStatus != 0 {
 			writeESError(w, pStatus, pType, pReason)
 			return
@@ -10733,7 +11073,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollR61CRUD(tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -10760,7 +11100,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollR61CRUD(tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -10832,7 +11172,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		exhausted := len(lastSort) == 0 || (req.ShouldTrackTotalHits() && returnedNow >= total)
 		tok := encodeScrollCursorWithFetched(rawIndex, &req, lastSort, total, returnedNow, exhausted)
 		resp["_scroll_id"] = tok
-		s.registerStatefulScrollR61CRUD(tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL)
+		s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL)
 	}
 	s.applyDocTypeToSearchResponseRound60(resp, r)
 	if r.URL.Query().Get("doris_explain") == "true" || r.URL.Query().Get("doris_explain") == "1" ||
@@ -11367,7 +11707,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.PIT != nil {
-			pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequest(targetIdx, &req)
+			pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, targetIdx, &req)
 			if pStatus != 0 {
 				responses = append(responses, buildMSearchErrItem(pStatus, pType, pReason, targetIdx))
 				continue
@@ -11552,6 +11892,11 @@ func (s *Server) executeSearchRequest(
 		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "view_index_metadata", "manage", "all"})
 		if rbacSt != 0 {
 			return nil, rbacSt, rbacET, rbacER
+		}
+		if len(targets) == 0 {
+			emptyResp := buildESResponse(rawIndexPattern, nil, req, nil, nil, 1, nil)
+			emptyResp["_shards"] = map[string]any{"total": 0, "successful": 0, "skipped": 0, "failed": 0}
+			return emptyResp, http.StatusOK, "", ""
 		}
 	}
 
@@ -11922,7 +12267,7 @@ func (s *Server) executeSearchRequest(
 		errReason           string
 		errPayload          map[string]any
 	}
-	runTarget := func(indexName string) (out targetSearchResR68) {
+	runTarget := func(targetCtx context.Context, indexName string) (out targetSearchResR68) {
 		out.indexName = indexName
 		errRes := func(st int, et, er string, payload map[string]any) targetSearchResR68 {
 			out.errStatus = st
@@ -11931,7 +12276,7 @@ func (s *Server) executeSearchRequest(
 			out.errPayload = payload
 			return out
 		}
-		rawIdxSchema := s.getOrCompileReadOnlySchema(ctx, indexName)
+		rawIdxSchema := s.getOrCompileReadOnlySchema(targetCtx, indexName)
 		out.rawIdxSchema = rawIdxSchema
 		if req != nil && req.Source != nil && !req.Source.Disabled && isIndexSourceDisabledRound59(rawIdxSchema) {
 			return errRes(http.StatusBadRequest, "illegal_argument_exception",
@@ -12167,11 +12512,11 @@ func (s *Server) executeSearchRequest(
 		}
 		out.unindexedFields = unindexedFieldsForPlan
 
-		hitsCtx := ctx
+		hitsCtx := targetCtx
 		if rawIdxSchema != nil && !rawIdxSchema.SyntheticSource && !rawIdxSchema.SourceDisabled() && !schemaHasDerivedDocFieldsR68(rawIdxSchema) {
 			inc, exc := rawIdxSchema.SourceIncludesExcludes()
 			if len(inc) == 0 && len(exc) == 0 {
-				hitsCtx = WithSkipRawDocProjection(ctx, true)
+				hitsCtx = WithSkipRawDocProjection(targetCtx, true)
 			}
 		}
 		var (
@@ -12192,33 +12537,50 @@ func (s *Server) executeSearchRequest(
 			}
 		}
 		if plan.HitsSQL != "" && (plan.AggsSQL != "" || rowsBackend != nil) {
+			qCtx, qCancel := context.WithCancel(targetCtx)
+			qHitsCtx := WithSkipRawDocProjection(qCtx, true)
+			if rawIdxSchema == nil || rawIdxSchema.SyntheticSource || rawIdxSchema.SourceDisabled() || schemaHasDerivedDocFieldsR68(rawIdxSchema) {
+				qHitsCtx = qCtx
+			} else {
+				inc, exc := rawIdxSchema.SourceIncludesExcludes()
+				if len(inc) > 0 || len(exc) > 0 {
+					qHitsCtx = qCtx
+				}
+			}
 			var wg sync.WaitGroup
 			if plan.HitsSQL != "" {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					hits, hitsErr = s.backend.QueryHits(hitsCtx, plan.HitsSQL)
+					hits, hitsErr = s.backend.QueryHits(qHitsCtx, plan.HitsSQL)
+					if hitsErr != nil && !isTableNotFoundError(hitsErr) {
+						qCancel()
+					}
 				}()
 			}
 			if plan.AggsSQL != "" {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					aggRows, aggsErr = s.backend.QueryAggs(ctx, plan.AggsSQL)
+					aggRows, aggsErr = s.backend.QueryAggs(qCtx, plan.AggsSQL)
+					if aggsErr != nil && !isTableNotFoundError(aggsErr) {
+						qCancel()
+					}
 				}()
 			}
 			if rowsBackend != nil {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					collapseMaxRows, collapseMaxErr = rowsBackend.QueryRows(ctx, plan.CollapseMaxScoreSQL)
+					collapseMaxRows, collapseMaxErr = rowsBackend.QueryRows(qCtx, plan.CollapseMaxScoreSQL)
 				}()
 			}
 			wg.Wait()
+			qCancel()
 		} else if plan.HitsSQL != "" {
 			hits, hitsErr = s.backend.QueryHits(hitsCtx, plan.HitsSQL)
 		} else if plan.AggsSQL != "" {
-			aggRows, aggsErr = s.backend.QueryAggs(ctx, plan.AggsSQL)
+			aggRows, aggsErr = s.backend.QueryAggs(targetCtx, plan.AggsSQL)
 		}
 
 		if hitsErr != nil && !isTableNotFoundError(hitsErr) {
@@ -12707,7 +13069,7 @@ func (s *Server) executeSearchRequest(
 			cntReq := esast.SearchRequest{From: &zero, Size: &zero, AliasFilter: aliasFilters[indexName]}
 			var idxAllDocs int64
 			if cntPlan, cErr := tr.BuildSearchPlan(&cntReq); cErr == nil && cntPlan.AggsSQL != "" {
-				if cntRows, qErr := s.backend.QueryAggs(ctx, cntPlan.AggsSQL); qErr == nil {
+				if cntRows, qErr := s.backend.QueryAggs(targetCtx, cntPlan.AggsSQL); qErr == nil {
 					for _, cr := range cntRows {
 						if cr.AggName == "__meta_total" {
 							idxAllDocs = cr.effectiveCount()
@@ -12716,7 +13078,7 @@ func (s *Server) executeSearchRequest(
 					}
 				}
 			}
-			_, _, idxAllDocs = s.overlayUnrefreshedDocsOnHitsRound60(ctx, indexName, rawIdxSchema, cntReq.Query, 0, nil, nil, idxAllDocs)
+			_, _, idxAllDocs = s.overlayUnrefreshedDocsOnHitsRound60(targetCtx, indexName, rawIdxSchema, cntReq.Query, 0, nil, nil, idxAllDocs)
 			if idxAllDocs > 0 {
 				out.idxHasDocs = true
 			}
@@ -12728,9 +13090,10 @@ func (s *Server) executeSearchRequest(
 	useParallelFanout := len(targets) > 1 && (req == nil || req.TerminateAfter == nil || *req.TerminateAfter <= 0)
 	if !useParallelFanout {
 		for i, indexName := range targets {
-			targetResults[i] = runTarget(indexName)
+			targetResults[i] = runTarget(ctx, indexName)
 		}
 	} else {
+		fanoutCtx, fanoutCancel := context.WithCancel(ctx)
 		maxWorkers := 8
 		if len(targets) < maxWorkers {
 			maxWorkers = len(targets)
@@ -12742,15 +13105,24 @@ func (s *Server) executeSearchRequest(
 			go func() {
 				defer fanoutWG.Done()
 				for {
+					if fanoutCtx.Err() != nil {
+						return
+					}
 					i := int(nextTargetIdx.Add(1) - 1)
 					if i >= len(targets) {
 						return
 					}
-					targetResults[i] = runTarget(targets[i])
+					res := runTarget(fanoutCtx, targets[i])
+					targetResults[i] = res
+					if res.errStatus != 0 {
+						fanoutCancel()
+						return
+					}
 				}
 			}()
 		}
 		fanoutWG.Wait()
+		fanoutCancel()
 	}
 
 	threshold := s.getAutoPromoteThreshold()
@@ -12819,6 +13191,9 @@ func (s *Server) executeSearchRequest(
 			}
 			if allHits[i].Score != allHits[j].Score {
 				return allHits[i].Score > allHits[j].Score
+			}
+			if (req == nil || len(req.Sort) == 0) && allHits[i].Index != allHits[j].Index {
+				return allHits[i].Index < allHits[j].Index
 			}
 			return allHits[i].ID < allHits[j].ID
 		})
@@ -13423,7 +13798,7 @@ func (s *Server) executeSearchRequest(
 		aggsOutMap, _ := resp["aggregations"].(map[string]any)
 		resp["profile"] = enrichSearchProfilePayloadWithReqR62Search(s, httpReq, targets, prof, primarySchema, req, aggsOutMap, totalQueryHitsSum, allFetchedHits)
 	}
-	s.applyDynamicFLSOnResponseWithSortR68(httpReq, targets, resp, extractSearchSortFieldNamesR68(req))
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(httpReq, targets, resp, extractSearchSortFieldNamesR68(req), req.EffectiveAggs())
 	if shardReqCacheEnabled && partialFailedShards == 0 {
 		s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
@@ -13875,9 +14250,24 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 		if c, ok := ctx.Value(termsLookupDocCacheKey{}).(map[string]*cachedTermsLookupEntry); ok {
 			docCache = c
 		}
+		var lookupHTTPReq *http.Request
+		if execMeta := searchExecMetaFromCtxR61Search(ctx); execMeta != nil && execMeta.httpReq != nil {
+			lookupHTTPReq = execMeta.httpReq
+		} else {
+			lookupHTTPReq = httpRequestFromContextR69(ctx)
+		}
 		for field, lookup := range q.Terms.Lookups {
 			var resolvedVals []any
 			lookupIdx, aliasFilter, readErr := s.resolveReadDocIndexWithFilter(lookup.Index)
+			if readErr == nil && lookupHTTPReq != nil && !s.checkItemRBACR68(lookupHTTPReq, lookupIdx, []string{"read"}) {
+				readErr = fmt.Errorf("security_exception: unauthorized terms lookup on index [%s]", lookupIdx)
+			}
+			if readErr == nil && lookupHTTPReq != nil {
+				dlsFilters := s.applyDynamicDLSFiltersR67(lookupHTTPReq, []string{lookupIdx}, map[string]*esast.Query{lookupIdx: aliasFilter})
+				if len(dlsFilters) > 0 {
+					aliasFilter = dlsFilters[lookupIdx]
+				}
+			}
 			if readErr == nil {
 				lookupSchema := s.getOrCompileReadOnlySchema(ctx, lookupIdx)
 				if lookupSchema != nil {
@@ -13907,7 +14297,11 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 						}
 					}
 					if entry.found && entry.hit != nil && len(entry.hit.Source) > 0 && s.docMatchesAliasFilter(ctx, lookupIdx, lookup.ID, entry.hit.Source, aliasFilter) && (lookup.Routing == "" || s.docMatchesRequestRouting(lookupIdx, lookup.ID, lookup.Routing)) {
-						dec := json.NewDecoder(bytes.NewReader(entry.hit.Source))
+						srcBytes := entry.hit.Source
+						if lookupHTTPReq != nil {
+							srcBytes = s.applyFLSToRawDocBytesR68(lookupHTTPReq, lookupIdx, srcBytes)
+						}
+						dec := json.NewDecoder(bytes.NewReader(srcBytes))
 						dec.UseNumber()
 						var doc map[string]any
 						if err := dec.Decode(&doc); err == nil {
@@ -14649,9 +15043,9 @@ func (s *Server) handleCount(w http.ResponseWriter, r *http.Request) {
 	req.Size = &zero
 	req.TrackTotalHits = true
 
-	countIdx := r.PathValue("index")
+	countIdx := resolveCommaDateMathTokensR62Search(r.PathValue("index"))
 	if req.PIT != nil {
-		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequest(countIdx, &req)
+		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, countIdx, &req)
 		if pStatus != 0 {
 			writeESError(w, pStatus, pType, pReason)
 			return
@@ -21117,7 +21511,15 @@ func toFloat64(v any) (float64, bool) {
 			return 0, false
 		}
 		return tv, true
+	case float32:
+		f := float64(tv)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case int64:
+		return float64(tv), true
+	case int32:
 		return float64(tv), true
 	case int:
 		return float64(tv), true
@@ -23945,39 +24347,11 @@ func collectSchemaAwareScalarValues(doc map[string]any, field string, pathSegs [
 	return vals
 }
 
-func deepCloneAnySlice(s []any) []any {
-	if s == nil {
-		return nil
-	}
-	cp := make([]any, len(s))
-	for i, elem := range s {
-		switch tv := elem.(type) {
-		case map[string]any:
-			cp[i] = deepCloneDocMap(tv)
-		case []any:
-			cp[i] = deepCloneAnySlice(tv)
-		default:
-			cp[i] = elem
-		}
-	}
-	return cp
-}
-
 func deepCloneDocMap(m map[string]any) map[string]any {
 	if m == nil {
 		return nil
 	}
-	cp := make(map[string]any, len(m))
-	for k, v := range m {
-		switch sub := v.(type) {
-		case map[string]any:
-			cp[k] = deepCloneDocMap(sub)
-		case []any:
-			cp[k] = deepCloneAnySlice(sub)
-		default:
-			cp[k] = v
-		}
-	}
+	cp, _ := deepCloneAnyR68(m).(map[string]any)
 	return cp
 }
 
@@ -27251,8 +27625,8 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	newSchema := schema.CompileIndexSchema(s.dorisDB, indexName, merged)
 	newSchema.CopyIndexMappingSettingsFrom(oldSchema)
 	s.applyDorisDDLOptionsToSchema(newSchema)
-	for _, stmt := range schema.GenerateAlterTableDDL(oldSchema, newSchema) {
-		if err := s.backend.ExecDDL(ctx, stmt); err != nil {
+	for _, stmt := range schema.GenerateAlterTableDDLWithOptions(oldSchema, newSchema, s.DorisDDLOptions()) {
+		if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 			s.logWarn("array promotion ALTER TABLE failed", "index", indexName, "error", err.Error())
 		}
 	}
@@ -27260,7 +27634,9 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	s.indices[indexName] = newSchema
 	s.mu.Unlock()
 	s.persistIndex(ctx, indexName, newSchema)
-	s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema)
+	if err := s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema); err != nil {
+		s.logWarn("array promotion backfill failed", "index", indexName, "error", err.Error())
+	}
 	s.invalidateBM25ForIndexR67(indexName)
 	s.queryCache.InvalidateAll()
 	return newSchema
@@ -35972,21 +36348,33 @@ func (s *Server) injectZeroFieldTermsAggRowsR65(
 }
 
 func schemaHasDerivedDocFieldsR68(s *schema.IndexSchema) bool {
-	if s == nil || s.RawMapping == nil {
+	if s == nil {
 		return false
 	}
-	return propsHaveDerivedDocFieldsR68(s.RawMapping.Properties)
+	if s.DefaultIgnoreMalformed != nil && *s.DefaultIgnoreMalformed {
+		return true
+	}
+	if s.RawMapping == nil {
+		return false
+	}
+	return propsHaveDerivedDocFieldsWithSubfieldR69(s.RawMapping.Properties, false)
 }
 
-func propsHaveDerivedDocFieldsR68(props map[string]esast.FieldProperty) bool {
-	for _, p := range props {
-		if p.Script != nil || p.CopyTo != nil || p.NullValue != nil || p.IgnoreAbove > 0 || (p.IgnoreMalformed != nil && *p.IgnoreMalformed) {
+func propsHaveDerivedDocFieldsWithSubfieldR69(props map[string]esast.FieldProperty, isSubfield bool) bool {
+	for name, p := range props {
+		if p.Script != nil || p.CopyTo != nil || p.NullValue != nil || (p.IgnoreMalformed != nil && *p.IgnoreMalformed) {
 			return true
 		}
-		if len(p.Properties) > 0 && propsHaveDerivedDocFieldsR68(p.Properties) {
+		if p.IgnoreAbove > 0 {
+			isStdKeywordSubfield := isSubfield && name == "keyword" && strings.EqualFold(strings.TrimSpace(p.Type), "keyword") && p.IgnoreAbove == 256
+			if !isStdKeywordSubfield {
+				return true
+			}
+		}
+		if len(p.Properties) > 0 && propsHaveDerivedDocFieldsWithSubfieldR69(p.Properties, false) {
 			return true
 		}
-		if len(p.Fields) > 0 && propsHaveDerivedDocFieldsR68(p.Fields) {
+		if len(p.Fields) > 0 && propsHaveDerivedDocFieldsWithSubfieldR69(p.Fields, true) {
 			return true
 		}
 	}

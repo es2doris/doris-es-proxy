@@ -456,12 +456,12 @@
           "refId": "C"
         },
         {
-          "expr": "sum(rate(doris_es_proxy_db_pool_connections{state=\"wait_count\"}[5m]))",
+          "expr": "sum(rate(doris_es_proxy_db_pool_wait_count_total[5m]))",
           "legendFormat": "Wait Count/s",
           "refId": "D"
         },
         {
-          "expr": "sum(rate(doris_es_proxy_db_pool_connections{state=\"wait_duration_seconds\"}[5m]))",
+          "expr": "sum(rate(doris_es_proxy_db_pool_wait_duration_seconds_total[5m]))",
           "legendFormat": "Wait Duration s/s",
           "refId": "E"
         }

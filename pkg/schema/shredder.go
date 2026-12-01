@@ -37,6 +37,83 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
+func ensureNotNullFloatVectorFallback(s *IndexSchema, b FieldBinding, row map[string]any) {
+	if s == nil || !s.VectorANNActive || b.NotIndexed || b.AutoDims || b.VectorDims <= 0 || b.ColumnName == "" || row == nil {
+		return
+	}
+	if _, already := row[b.ColumnName]; already {
+		return
+	}
+	elemType := strings.ToLower(strings.TrimSpace(b.VectorElementType))
+	if elemType == "" || elemType == "float" {
+		// Apache Doris ANN columns are NOT NULL and require exact `dim` array length;
+		// supply a zero vector fallback on tombstones, null/empty values, or malformed skips.
+		row[b.ColumnName] = make([]float32, b.VectorDims)
+	}
+}
+
+func applyNotNullVectorFallbacks(s *IndexSchema, row map[string]any) {
+	if s == nil || !s.VectorANNActive || row == nil {
+		return
+	}
+	fieldsToVisit := s.OrderedFields
+	if len(fieldsToVisit) == 0 && len(s.Fields) > 0 {
+		for _, b := range s.Fields {
+			fieldsToVisit = append(fieldsToVisit, b)
+		}
+	}
+	for _, b := range fieldsToVisit {
+		if b.Kind == StoragePromotedVector {
+			ensureNotNullFloatVectorFallback(s, b, row)
+		}
+	}
+}
+
+func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
+	if s == nil || row == nil || strings.TrimSpace(s.AutoPartitionInterval) == "" {
+		return
+	}
+	partInterval, partESField, partDorisCol, fromIndexedAt := resolveAutoPartitionSpec(s, DorisDDLOptions{})
+	if partInterval == "" || fromIndexedAt || partDorisCol == "" {
+		return
+	}
+	const defaultPartitionDT = "1970-01-01 00:00:00.000"
+	rawVal, exists := row[partDorisCol]
+	if !exists || rawVal == nil {
+		row[partDorisCol] = defaultPartitionDT
+		return
+	}
+	isNanos := false
+	if b, ok := s.Fields[partESField]; ok && strings.EqualFold(b.ESType, "date_nanos") {
+		isNanos = true
+	}
+	formatUnixTime := func(n int64) string {
+		if isNanos {
+			return time.Unix(0, n).UTC().Format("2006-01-02 15:04:05.000")
+		}
+		return time.UnixMilli(n).UTC().Format("2006-01-02 15:04:05.000")
+	}
+	switch v := rawVal.(type) {
+	case int64:
+		row[partDorisCol] = formatUnixTime(v)
+	case float64:
+		row[partDorisCol] = formatUnixTime(int64(v))
+	case json.Number:
+		if iv, err := v.Int64(); err == nil {
+			row[partDorisCol] = formatUnixTime(iv)
+		}
+	case string:
+		tsStr := strings.TrimSpace(v)
+		if tsStr == "" {
+			row[partDorisCol] = defaultPartitionDT
+			return
+		}
+		if tParsed, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
+			row[partDorisCol] = tParsed.UTC().Format("2006-01-02 15:04:05.000")
+		}
+	}
+}
+
 // ShredDocument transforms an Elasticsearch document (`rawSource`) into a flat Doris Stream Load
 // JSON row containing `_id`, `_version`, `__DORIS_DELETE_SIGN__`, verbatim `_source`, `_doc` (VARIANT),
 // `_all_text`, promoted `f__*` columns, and `n__*` correlated + pre-filter nested array columns.
@@ -65,12 +142,16 @@ func ShredDocumentWithNow(
 	}
 	if deleted {
 		tombstone := map[string]any{
-			"_id":                   id,
-			"_version":              version,
-			"__DORIS_DELETE_SIGN__": 1,
-			"_source":               "{}",
-			"_doc":                  map[string]any{},
+			"_id":      id,
+			"_version": version,
+			"_source":  "{}",
+			"_doc":     map[string]any{},
 		}
+		if s == nil || !strings.EqualFold(strings.TrimSpace(s.TableKeyModel), "duplicate") {
+			tombstone["__DORIS_DELETE_SIGN__"] = 1
+		}
+		applyNotNullVectorFallbacks(s, tombstone)
+		applyAutoPartitionDateTimeFormatting(s, tombstone)
 		return json.Marshal(tombstone)
 	}
 
@@ -865,6 +946,7 @@ func ShredDocumentWithNow(
 						if isPrimaryFieldBinding(curVecB) {
 							deferDeletePath(curVecB.SourceJSONPath)
 						}
+						ensureNotNullFloatVectorFallback(s, curVecB, row)
 						continue
 					}
 					return nil, vecErr
@@ -886,14 +968,8 @@ func ShredDocumentWithNow(
 					}
 					row[curVecB.ColumnName] = vec
 				}
-			} else if s.VectorANNActive && !curVecB.NotIndexed && !curVecB.AutoDims && curVecB.VectorDims > 0 {
-				elemType := strings.ToLower(strings.TrimSpace(curVecB.VectorElementType))
-				if elemType == "" || elemType == "float" {
-					// Apache Doris ANN columns are NOT NULL and require exact `dim` array length;
-					// supply a zero vector fallback when a partial document omits the field.
-					row[curVecB.ColumnName] = make([]float32, curVecB.VectorDims)
-				}
 			}
+			ensureNotNullFloatVectorFallback(s, curVecB, row)
 		}
 	}
 
@@ -1265,10 +1341,6 @@ func ShredDocumentWithNow(
 
 	PopulateTSDBColumnsForShred(s, parsedDoc, row)
 
-	if len(ignoredFields) > 0 {
-		sort.Strings(ignoredFields)
-		row["_ignored"] = ignoredFields
-	}
 	for _, mut := range deferredMutations {
 		if mut.cleanBinding != nil {
 			if cleanMalformedNestedLeafInMap(parsedDoc, mut.path, *mut.cleanBinding, getNow()) {
@@ -1285,6 +1357,27 @@ func ShredDocumentWithNow(
 		}
 	}
 	ignoredSrcMap := extractExcessDynamicFieldsToIgnoredSource(s, parsedDoc)
+	if len(ignoredSrcMap) > 0 {
+		var recordIgnoredSrc func(curr map[string]any, prefix string)
+		recordIgnoredSrc = func(curr map[string]any, prefix string) {
+			for k, v := range curr {
+				full := k
+				if prefix != "" {
+					full = prefix + "." + k
+				}
+				if sub, isMap := v.(map[string]any); isMap && len(sub) > 0 {
+					recordIgnoredSrc(sub, full)
+					continue
+				}
+				recordIgnored(full)
+			}
+		}
+		recordIgnoredSrc(ignoredSrcMap, "")
+	}
+	if len(ignoredFields) > 0 {
+		sort.Strings(ignoredFields)
+		row["_ignored"] = ignoredFields
+	}
 	var allTextBuilder strings.Builder
 	allTextBuilder.Grow(len(trimmed) / 2)
 	collectAllTextWithSchema(parsedDoc, s, nil, &allTextBuilder)
@@ -1314,6 +1407,7 @@ func ShredDocumentWithNow(
 		}
 	}
 
+	applyAutoPartitionDateTimeFormatting(s, row)
 	return json.Marshal(row)
 }
 
@@ -3536,7 +3630,7 @@ func parseESWeekDatePatternR63(input, pat string) (time.Time, bool, bool) {
 		i = j
 	}
 	regexBuf.WriteByte('$')
-	re, err := regexp.Compile(regexBuf.String())
+	re, err := saferegex.Compile(regexBuf.String())
 	if err != nil {
 		return time.Time{}, false, false
 	}

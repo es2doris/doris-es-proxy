@@ -82,6 +82,17 @@ func applyFieldMappingEntryRound60(fieldDef map[string]any, fb schema.FieldBindi
 	if len(fb.Relations) > 0 {
 		fieldDef["relations"] = fb.Relations
 	}
+	if esType == "aggregate_metric_double" {
+		if len(fb.AggregateMetrics) > 0 {
+			fieldDef["metrics"] = append([]string(nil), fb.AggregateMetrics...)
+		}
+		if fb.DefaultMetric != "" {
+			fieldDef["default_metric"] = fb.DefaultMetric
+		}
+	}
+	if fb.NotIndexed && !fb.EnabledFalse && esType != "alias" && esType != "nested" && esType != "object" && esType != "flattened" && esType != "aggregate_metric_double" {
+		fieldDef["index"] = false
+	}
 	if !includeDefaults || esType == "alias" || esType == "nested" || esType == "object" {
 		return
 	}

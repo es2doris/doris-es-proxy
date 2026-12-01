@@ -15056,6 +15056,9 @@ type FieldProperty struct {
 	Priority                 *int                     `json:"priority,omitempty"`
 	TermVector               string                   `json:"term_vector,omitempty"`
 	Relations                map[string]any           `json:"relations,omitempty"`
+	InferenceID              string                   `json:"inference_id,omitempty"`
+	ModelSettings            map[string]any           `json:"model_settings,omitempty"`
+	ChunkingSettings         map[string]any           `json:"chunking_settings,omitempty"`
 	Fields                   map[string]FieldProperty `json:"fields,omitempty"`
 	Properties               map[string]FieldProperty `json:"properties,omitempty"`
 }
