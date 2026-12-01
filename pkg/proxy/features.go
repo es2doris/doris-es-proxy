@@ -1158,6 +1158,9 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 	case "basic":
 		dec, err := base64.StdEncoding.DecodeString(rawTok)
 		if err != nil {
+			dec, err = base64.RawStdEncoding.DecodeString(rawTok)
+		}
+		if err != nil {
 			return nil, false, http.StatusUnauthorized, "unable to authenticate credentials for REST request [" + r.URL.Path + "]"
 		}
 		u, p, okCut := strings.Cut(string(dec), ":")
@@ -2904,7 +2907,7 @@ func (s *Server) principalLacksMappingUpdatePrivR69(r *http.Request, origTarget,
 	if isSuper || len(roleMaps) == 0 {
 		return false
 	}
-	fullPrivs := []string{"write", "index", "manage", "auto_configure", "all"}
+	fullPrivs := []string{"write", "index", "create", "manage", "auto_configure", "all"}
 	for _, rm := range roleMaps {
 		if origTarget != "" {
 			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, origTarget, fullPrivs); ok {
@@ -3273,6 +3276,8 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				}
 			case segs[0] == "_query_rules":
 				needed = []string{"manage_query_rules", "manage"}
+			case segs[0] == "_synonyms":
+				needed = []string{"manage_search_synonyms", "manage"}
 			case segs[0] == "_application" && len(segs) >= 2 && segs[1] == "analytics":
 				if len(segs) >= 5 && segs[3] == "event" {
 					needed = []string{"post_behavioral_analytics_event", "manage_behavioral_analytics", "manage"}
@@ -3440,7 +3445,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
-		case "_field_caps", "_validate", "_search_shards", "_render_search_template", "_analyze":
+		case "_field_caps", "_validate", "_search_shards", "_render_search_template", "_render", "_analyze":
 			neededRead := []string{"read", "view_index_metadata"}
 			for _, rm := range roleMaps {
 				if s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededRead) {
@@ -3565,7 +3570,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	case len(segs) >= 2 && segs[1] == "_doc" && opTypeParam == "index":
 		needed = []string{"write", "index", "manage"}
 	default:
-		needed = []string{"write", "index", "create_doc", "manage"}
+		needed = []string{"write", "index", "create", "create_doc", "manage"}
 	}
 
 	var directTokens []string
@@ -4341,6 +4346,86 @@ func (s *Server) applyDynamicFLSOnHitMapR68(r *http.Request, targets []string, h
 	redactHitMapWithFLSRulesR68(hm, targets, rulesByIdx, nil)
 }
 
+// renderDLSRoleQueryJSONLockedR70 converts a role DLS query (including templated `query.template`)
+// into rendered JSON bytes suitable for unmarshaling into esast.Query. Caller must hold s.mu.RLock().
+func (s *Server) renderDLSRoleQueryJSONLockedR70(rawQ any, p *securityPrincipalR67) ([]byte, bool) {
+	var qObj map[string]any
+	if qStr, okStr := rawQ.(string); okStr {
+		trimmed := strings.TrimSpace(qStr)
+		if trimmed == "" || trimmed == "null" {
+			return nil, false
+		}
+		var decObj map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &decObj); err != nil || decObj == nil {
+			return []byte(trimmed), true
+		}
+		qObj = decObj
+	} else if m, okMap := rawQ.(map[string]any); okMap {
+		qObj = m
+	} else {
+		qb, err := json.Marshal(rawQ)
+		if err != nil || len(bytes.TrimSpace(qb)) == 0 {
+			return nil, false
+		}
+		return qb, true
+	}
+
+	if tplRaw, hasTpl := qObj["template"]; hasTpl && len(qObj) == 1 {
+		tplObj, okTpl := tplRaw.(map[string]any)
+		if !okTpl || tplObj == nil {
+			return nil, false
+		}
+		var tplSource any
+		if id, _ := tplObj["id"].(string); strings.TrimSpace(id) != "" {
+			if sc := s.scripts[strings.TrimSpace(id)]; sc != nil {
+				tplSource = sc["source"]
+			}
+		} else {
+			tplSource = tplObj["source"]
+		}
+		if tplSource == nil {
+			return nil, false
+		}
+		params := make(map[string]any)
+		if pMap, okP := tplObj["params"].(map[string]any); okP {
+			for k, v := range pMap {
+				params[k] = v
+			}
+		}
+		if p != nil {
+			roles := p.roles
+			if roles == nil {
+				roles = []string{}
+			}
+			meta := p.metadata
+			if meta == nil {
+				meta = map[string]any{}
+			}
+			params["_user"] = map[string]any{
+				"username":  p.username,
+				"roles":     roles,
+				"metadata":  meta,
+				"full_name": p.fullName,
+				"email":     p.email,
+			}
+		}
+		rendered, err := renderMustacheSearchTemplate(tplSource, params)
+		if err != nil || len(bytes.TrimSpace(rendered)) == 0 {
+			return nil, false
+		}
+		return rendered, true
+	}
+
+	if qStr, okStr := rawQ.(string); okStr {
+		return []byte(strings.TrimSpace(qStr)), true
+	}
+	qb, err := json.Marshal(qObj)
+	if err != nil || len(bytes.TrimSpace(qb)) == 0 {
+		return nil, false
+	}
+	return qb, true
+}
+
 func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, aliasFilters map[string]*esast.Query) map[string]*esast.Query {
 	p := securityPrincipalFromRequestR67(r)
 	if s == nil || p == nil || p.isStaticAdmin || len(targets) == 0 {
@@ -4380,21 +4465,10 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 					break
 				}
 				hadDLSQuery = true
-				var qb []byte
-				if qStr, okStr := rawQ.(string); okStr {
-					trimmed := strings.TrimSpace(qStr)
-					if trimmed == "" || trimmed == "null" {
-						dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
-						continue
-					}
-					qb = []byte(trimmed)
-				} else {
-					var mErr error
-					qb, mErr = json.Marshal(rawQ)
-					if mErr != nil || len(bytes.TrimSpace(qb)) == 0 {
-						dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
-						continue
-					}
+				qb, tplOK := s.renderDLSRoleQueryJSONLockedR70(rawQ, p)
+				if !tplOK {
+					dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
+					continue
 				}
 				var parsedQ esast.Query
 				if uErr := json.Unmarshal(qb, &parsedQ); uErr != nil {
@@ -4977,6 +5051,12 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				if cp.roles == nil {
 					cp.roles = []string{}
 				}
+				cp.fullName = ""
+				cp.email = ""
+				cp.apiKeyID = ""
+				cp.apiKeyName = ""
+				cp.authType = "REALM"
+				cp.realm = "default_native"
 				if fn, okFN := runAsObj["full_name"].(string); okFN {
 					cp.fullName = fn
 				}
@@ -7155,6 +7235,10 @@ func (s *Server) applyEffectiveAndFinalPipelinesWithMetaRound61(indexName, docID
 }
 
 func (s *Server) applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage) (json.RawMessage, string, string, string, bool, []string, map[string]any, error) {
+	return s.applyEffectiveAndFinalPipelinesWithPrincipalR70(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting, raw, nil)
+}
+
+func (s *Server) applyEffectiveAndFinalPipelinesWithPrincipalR70(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage, principal *securityPrincipalR67) (json.RawMessage, string, string, string, bool, []string, map[string]any, error) {
 	resolveSettingDef := func(target string) (val string, explicitNone bool) {
 		if s == nil || target == "" {
 			return "", false
@@ -7317,12 +7401,17 @@ func (s *Server) applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(indexName, do
 			}
 		}
 		stepStart := time.Now()
-		if docType != "" {
-			nextMeta := make(map[string]any, len(inMeta)+1)
+		if docType != "" || principal != nil {
+			nextMeta := make(map[string]any, len(inMeta)+2)
 			for mk, mv := range inMeta {
 				nextMeta[mk] = mv
 			}
-			nextMeta["_doc_type"] = docType
+			if docType != "" {
+				nextMeta["_doc_type"] = docType
+			}
+			if principal != nil {
+				nextMeta["_security_principal"] = principal
+			}
 			inMeta = nextMeta
 		}
 		out, outIdx, outID, outRouting, dropped, outMeta, err := s.applyIngestPipelineForWriteWithRoutingAndIngestMeta(pipeID, inIdx, inID, inRouting, inRaw, inMeta)
@@ -13093,23 +13182,11 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 		if field == "" {
 			return false, false, procType, procTag, specMap, fmt.Errorf("[field] required property is missing")
 		}
-		userObj := map[string]any{
-			"username":  "elastic",
-			"roles":     []any{"superuser"},
-			"full_name": nil,
-			"email":     nil,
-			"metadata":  map[string]any{},
-			"enabled":   true,
-			"authentication_realm": map[string]any{
-				"name": "default_native",
-				"type": "native",
-			},
-			"lookup_realm": map[string]any{
-				"name": "default_native",
-				"type": "native",
-			},
-			"authentication_type": "realm",
+		var principal *securityPrincipalR67
+		if om, okOM := doc["__internal_ingest_orig"].(map[string]any); okOM && om != nil {
+			principal, _ = om["_security_principal"].(*securityPrincipalR67)
 		}
+		userObj := s.buildSetSecurityUserObjectR70(principal)
 		if props, ok := specMap["properties"].([]any); ok && len(props) > 0 {
 			allowed := make(map[string]bool, len(props))
 			for _, p := range props {
@@ -13170,6 +13247,102 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 		return false, false, procType, procTag, specMap, fmt.Errorf("no processor type exists with name [%s]", procType)
 	}
 	return mutated, false, procType, procTag, specMap, nil
+}
+
+// buildSetSecurityUserObjectR70 constructs the `set_security_user` ingest payload from the active
+// authenticated principal (including API key ID/name/metadata when authenticated via ApiKey).
+func (s *Server) buildSetSecurityUserObjectR70(p *securityPrincipalR67) map[string]any {
+	if p == nil {
+		return map[string]any{
+			"username":  "elastic",
+			"roles":     []any{"superuser"},
+			"full_name": nil,
+			"email":     nil,
+			"metadata":  map[string]any{},
+			"enabled":   true,
+			"authentication_realm": map[string]any{
+				"name": "default_native",
+				"type": "native",
+			},
+			"lookup_realm": map[string]any{
+				"name": "default_native",
+				"type": "native",
+			},
+			"authentication_type": "realm",
+		}
+	}
+	rolesAny := make([]any, 0, len(p.roles))
+	for _, rName := range p.roles {
+		rolesAny = append(rolesAny, rName)
+	}
+	var fullNameVal any
+	if p.fullName != "" {
+		fullNameVal = p.fullName
+	}
+	var emailVal any
+	if p.email != "" {
+		emailVal = p.email
+	}
+	meta := map[string]any{}
+	if len(p.metadata) > 0 && p.apiKeyID == "" {
+		meta = deepCloneDocMap(p.metadata)
+	}
+	realmName := p.realm
+	if realmName == "" {
+		realmName = "default_native"
+	}
+	realmType := "native"
+	authType := "realm"
+	if p.apiKeyID != "" || strings.EqualFold(p.authType, "api_key") {
+		authType = "api_key"
+		if realmName == "_es_api_key" {
+			realmType = "api_key"
+		}
+	}
+	userObj := map[string]any{
+		"username":  p.username,
+		"roles":     rolesAny,
+		"full_name": fullNameVal,
+		"email":     emailVal,
+		"metadata":  meta,
+		"enabled":   true,
+		"authentication_realm": map[string]any{
+			"name": realmName,
+			"type": realmType,
+		},
+		"lookup_realm": map[string]any{
+			"name": realmName,
+			"type": realmType,
+		},
+		"authentication_type": authType,
+	}
+	if p.apiKeyID != "" {
+		akName := p.apiKeyName
+		var akMeta map[string]any
+		if s != nil {
+			s.mu.RLock()
+			if kObj := s.securityAPIKeys[p.apiKeyID]; kObj != nil {
+				if akName == "" {
+					akName, _ = kObj["name"].(string)
+				}
+				if km, okKM := kObj["metadata"].(map[string]any); okKM && len(km) > 0 {
+					akMeta = deepCloneDocMap(km)
+				}
+			}
+			s.mu.RUnlock()
+		} else if len(p.metadata) > 0 {
+			akMeta = deepCloneDocMap(p.metadata)
+		}
+		akObj := map[string]any{
+			"id":   p.apiKeyID,
+			"name": akName,
+		}
+		if len(akMeta) > 0 {
+			akObj["metadata"] = akMeta
+		}
+		userObj["api_key"] = akObj
+	}
+	return userObj
 }
 
 func parseIngestCircleRadius(raw any, shapeType string) (float64, error) {
@@ -13799,7 +13972,7 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 		}
 		out := make(map[string]any, len(initialIngestMeta))
 		for k, v := range initialIngestMeta {
-			if k == "_subst_pipes" || k == "_inline_sim_pipeline" || k == "_is_es8_mode" || k == "pipeline" || k == "_doc_type" {
+			if k == "_subst_pipes" || k == "_inline_sim_pipeline" || k == "_is_es8_mode" || k == "pipeline" || k == "_doc_type" || k == "_security_principal" {
 				continue
 			}
 			out[k] = v
@@ -13876,6 +14049,7 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 	var seedInlineSim bool
 	var seedHasES8 bool
 	var seedES8Mode bool
+	var seedPrincipal *securityPrincipalR67
 	for k, v := range initialIngestMeta {
 		switch k {
 		case "__executed_pipelines":
@@ -13892,6 +14066,8 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 			seedES8Mode, seedHasES8 = v.(bool)
 		case "_doc_type":
 			continue
+		case "_security_principal":
+			seedPrincipal, _ = v.(*securityPrincipalR67)
 		default:
 			if _, exists := ingestMeta[k]; !exists {
 				ingestMeta[k] = v
@@ -13903,6 +14079,7 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 	delete(ingestMeta, "_inline_sim_pipeline")
 	delete(ingestMeta, "_is_es8_mode")
 	delete(ingestMeta, "_doc_type")
+	delete(ingestMeta, "_security_principal")
 	if _, hasTS := ingestMeta["timestamp"]; !hasTS {
 		ingestMeta["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
 	}
@@ -13930,6 +14107,7 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 		"_executed_pipelines":  seedExecPipes,
 		"_subst_pipes":         seedSubstPipes,
 		"_inline_sim_pipeline": seedInlineSim,
+		"_security_principal":  seedPrincipal,
 	}
 	if seedHasES8 {
 		origMeta["_is_es8_mode"] = seedES8Mode
@@ -14497,6 +14675,7 @@ func (s *Server) handleSimulateIngestPipeline(w http.ResponseWriter, r *http.Req
 			"_inline_sim_pipeline": effIsInline,
 			"_is_es8_mode":         isES8,
 			"_doc_type":            inType,
+			"_security_principal":  securityPrincipalFromRequestR67(r),
 		}
 		outBytes, outIdx, outID, outIngestTS, outRouting, dropped, trace, outIngestMeta, procErr := applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s, effPipe, effPipeName, idx, id, inRouting, rawSrc, verbose, initMeta)
 		if outIngestTS != "" {

@@ -2440,6 +2440,7 @@ func TestOfficialElasticGoSDKv8_Conformance(t *testing.T) {
 	runRound67InternalEndpointsSubtest(t, ctx, esClient, wireTransport)
 	runRound68SDKConformanceSubtests(t, ctx, esCfg, idx, aliasName, esClient, typedClient, wireTransport, validator, isInProcess)
 	runRound69SDKConformanceSubtests(t, ctx, esCfg, idx, aliasName, esClient, typedClient, wireTransport, validator, isInProcess)
+	runRound70SDKConformanceSubtests(t, ctx, idx, typedClient, wireTransport)
 
 	ubqBody := `{"query":{"term":{"category":"storage"}},"script":{"source":"ctx._source.quantity = ctx._source.quantity + params.bump","lang":"painless","params":{"bump":6}}}`
 	ubqRes, err := esClient.UpdateByQuery(

@@ -164,6 +164,10 @@ ES8_EXTRA_MODULE_TEST_PATHS=(
   "x-pack/plugin/apm-data/src/yamlRestTest"
   "x-pack/plugin/inference/src/yamlRestTest"
   "x-pack/plugin/ccr/qa/rest/src/yamlRestTest"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/set_security_user"
+  "x-pack/qa/smoke-test-security-with-mustache/src/yamlRestTest/resources/rest-api-spec/test"
+  "x-pack/qa/core-rest-tests-with-security/src/yamlRestTest/resources/rest-api-spec/test"
+  "x-pack/plugin/downsample/qa/with-security/src/yamlRestTest/resources/rest-api-spec/test"
 )
 
 sparse_clone_or_reuse() {

@@ -1416,6 +1416,15 @@ func (s *Server) applyWritePipelinesFullWithTypeR67(
 	rawDoc json.RawMessage,
 	requireAlias bool,
 ) (IngestWriteResultRound61, int, string, string) {
+	return s.applyWritePipelinesFullWithPrincipalR70(rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting, rawDoc, requireAlias, nil)
+}
+
+func (s *Server) applyWritePipelinesFullWithPrincipalR70(
+	rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting string,
+	rawDoc json.RawMessage,
+	requireAlias bool,
+	principal *securityPrincipalR67,
+) (IngestWriteResultRound61, int, string, string) {
 	res := IngestWriteResultRound61{
 		Doc:         rawDoc,
 		TargetIndex: rawTargetIndex,
@@ -1426,8 +1435,8 @@ func (s *Server) applyWritePipelinesFullWithTypeR67(
 	if hookErr != nil {
 		return res, http.StatusBadRequest, "illegal_argument_exception", cleanIngestErrorReasonRound60(hookErr.Error())
 	}
-	cur, curIdx, curID, curRouting, dropped, execPipes, ingestMeta, err := s.applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(
-		rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting, rawDoc,
+	cur, curIdx, curID, curRouting, dropped, execPipes, ingestMeta, err := s.applyEffectiveAndFinalPipelinesWithPrincipalR70(
+		rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting, rawDoc, principal,
 	)
 	res.ExecutedPipelines = execPipes
 	if err != nil {

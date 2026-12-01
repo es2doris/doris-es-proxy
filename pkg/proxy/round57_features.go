@@ -9322,9 +9322,6 @@ func (s *Server) handleSimulateIndexIngestRound57(w http.ResponseWriter, r *http
 			"_version":           "-3",
 			"_source":            finalSource,
 			"executed_pipelines": executedPipelines,
-			"_ingest": map[string]any{
-				"timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-			},
 		}
 		if docRouting != "" {
 			docOut["_routing"] = docRouting

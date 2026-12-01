@@ -5780,8 +5780,8 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 	}
 
 	docType := explicitLegacyDocTypeFromRequest(r)
-	ingRes, ingSt, ingET, ingER := s.applyWritePipelinesFullWithTypeR67(
-		rawReqIndex, docType, docID, reqPipe, "", initPipeRouting, json.RawMessage(rawDoc), false,
+	ingRes, ingSt, ingET, ingER := s.applyWritePipelinesFullWithPrincipalR70(
+		rawReqIndex, docType, docID, reqPipe, "", initPipeRouting, json.RawMessage(rawDoc), false, securityPrincipalFromRequestR67(r),
 	)
 	if ingSt != 0 {
 		if fsBacking, fsID, fsSeq, okFS := s.recordFailureStoreDocumentR62Search(
@@ -9387,8 +9387,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opType = strings.TrimSpace(metaInfos[idx].docType)
 			}
 			pStart := time.Now()
-			ingRes, ingSt, ingET, ingER := s.applyWritePipelinesFullWithTypeR67(
-				origOpIndex, opType, pipeInputID, op.Pipeline, defaultPipeline, initOpRouting, op.Source, false,
+			ingRes, ingSt, ingET, ingER := s.applyWritePipelinesFullWithPrincipalR70(
+				origOpIndex, opType, pipeInputID, op.Pipeline, defaultPipeline, initOpRouting, op.Source, false, securityPrincipalFromRequestR67(r),
 			)
 			if len(ingRes.ExecutedPipelines) > 0 || ingSt != 0 {
 				ingestDur += time.Since(pStart)
@@ -12315,6 +12315,9 @@ func (s *Server) executeSearchRequest(
 		}
 	}
 
+	if req != nil && req.Retriever != nil && req.Retriever.TextSimilarityReranker != nil {
+		return s.executeTextSimilarityRerankerSearchR70(ctx, httpReq, rawIndexPattern, targets, req, start)
+	}
 	if req != nil && req.Rank != nil && req.Rank.RRF != nil {
 		return s.executeRRFSearchR62Search(ctx, httpReq, rawIndexPattern, targets, req, start)
 	}

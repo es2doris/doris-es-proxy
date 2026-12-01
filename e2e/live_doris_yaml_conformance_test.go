@@ -42,12 +42,12 @@ import (
 
 const liveDorisRemoteReindexWhitelistForTest = "127.0.0.1:*,[::1]:*,localhost:*,conformance.local:*"
 
-// liveDorisTier1UpstreamYAMLSpecs defines the curated 1177-file Tier-1 upstream Elasticsearch v8.15.5
+// liveDorisTier1UpstreamYAMLSpecs defines the curated 1178-file Tier-1 upstream Elasticsearch v8.15.5
 // YAML REST conformance corpus executed end-to-end against a live Apache Doris 4.1.3 FE+BE cluster.
 // Excluded from the upstream v8.15.5 corpus (including awaits_fix-skipped whole specs such as
 // data_stream/160_unsupported_setting.yml and esql/110_insensitive_equals.yml, setup-skipped specs,
 // and all-section-skipped specs):
-//   - 6 setup/file-skipped specs: cluster.desired_nodes/11_old_format.yml, data_stream/lifecycle/{20_basic,30_not_found}.yml, indices.get_index_template/10_basic.yml, inference/70_text_similarity_rank_retriever.yml, license/100_license.yml
+//   - 5 setup/file-skipped specs: cluster.desired_nodes/11_old_format.yml, data_stream/lifecycle/{20_basic,30_not_found}.yml, indices.get_index_template/10_basic.yml, license/100_license.yml
 //   - 4 all-section-skipped/waits_fix specs: data_stream/160_unsupported_setting.yml, delete_by_query/40_versioning.yml, esql/110_insensitive_equals.yml, parent-join/50_order_by.yml
 var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// aggregate-metrics (9)
@@ -392,8 +392,9 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"deprecation/10_basic.yml",
 	// dlm (1)
 	"dlm/10_usage.yml",
-	// downsample (6)
-	"downsample/10_basic.yml",
+	// downsample (6 + 1 QA security)
+	"x-pack/plugin/downsample/downsample/10_basic.yml",
+	"x-pack/plugin/downsample/qa/with-security/downsample/10_basic.yml",
 	"downsample/20_unsupported_aggs.yml",
 	"downsample/30_date_histogram.yml",
 	"downsample/40_runtime_fields.yml",
@@ -719,7 +720,7 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	// indices.validate_query (2)
 	"indices.validate_query/10_basic.yml",
 	"indices.validate_query/20_query_string.yml",
-	// inference (8)
+	// inference (9)
 	"inference/10_semantic_text_field_mapping.yml",
 	"inference/20_semantic_text_field_mapping_incompatible_field_mapping.yml",
 	"inference/30_semantic_text_inference.yml",
@@ -727,6 +728,7 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"inference/50_semantic_text_query_inference_endpoint_changes.yml",
 	"inference/60_semantic_text_inference_update.yml",
 	"inference/70_semantic_text_exists_query.yml",
+	"inference/70_text_similarity_rank_retriever.yml",
 	"inference/inference_crud.yml",
 	// info (2)
 	"info/10_info.yml",
@@ -1454,6 +1456,16 @@ var liveDorisTier1UpstreamYAMLSpecs = []string{
 	"x-pack/plugin/watcher/painless/10_basic.yml",
 	"xpack/10_basic.yml",
 	"xpack/20_info.yml",
+	// security integration QA (9 additional; x-pack/plugin/downsample/qa/with-security/downsample/10_basic.yml listed under downsample)
+	"10_templated_role_query.yml",
+	"11_templated_role_query_runas.yml",
+	"20_small_users_one_index.yml",
+	"30_search_template.yml",
+	"rankeval/10_rankeval.yml",
+	"set_security_user/10_small_users_one_index.yml",
+	"set_security_user/20_api_key.yml",
+	"synonyms_privileges/10_synonyms_with_privileges.yml",
+	"synonyms_privileges/20_synonyms_no_privileges.yml",
 }
 
 type liveInProcessHandlerTransport struct {
@@ -1672,6 +1684,9 @@ func deriveUpstreamCorpusQualifier(rootDir string) string {
 			markerParts := strings.Count(strings.Trim(marker, "/"), "/") + 1
 			parts := strings.Split(rest, "/")
 			if len(parts) > markerParts && parts[markerParts] != "" {
+				if marker == "/x-pack/plugin/" && len(parts) > markerParts+2 && parts[markerParts+1] == "qa" && parts[markerParts+2] != "" && parts[markerParts+2] != "rest" {
+					return strings.Join(parts[:markerParts+3], "/")
+				}
 				return strings.Join(parts[:markerParts+1], "/")
 			}
 		}
@@ -1860,8 +1875,8 @@ func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
 	if len(tier1Filter) != len(liveDorisTier1UpstreamYAMLSpecs) {
 		t.Fatalf("duplicate entries in liveDorisTier1UpstreamYAMLSpecs: unique=%d total=%d", len(tier1Filter), len(liveDorisTier1UpstreamYAMLSpecs))
 	}
-	if len(tier1Filter) < 1177 {
-		t.Fatalf("curated Tier-1 spec count = %d, want >= 1177", len(tier1Filter))
+	if len(tier1Filter) < 1188 {
+		t.Fatalf("curated Tier-1 spec count = %d, want >= 1188", len(tier1Filter))
 	}
 
 	// Verify parseLiveYAMLShardEnv handles empty, valid, and invalid inputs cleanly.

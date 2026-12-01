@@ -139,6 +139,10 @@ func TestRound62_Coverage_RRF_Profile_SAYT_And_SignificantText(t *testing.T) {
 	if stRS != http.StatusOK && stRS != http.StatusCreated {
 		t.Fatalf("expected 200/201 creating query ruleset rs1, got (%d): %v", stRS, resRS)
 	}
+	stInf, resInf := doStatusR62Cov(t, srv, http.MethodPut, "/_inference/rerank/rerank-1", `{"service":"test_reranking_service","service_settings":{}}`)
+	if stInf != http.StatusOK {
+		t.Fatalf("expected 200 creating rerank inference endpoint rerank-1, got (%d): %v", stInf, resInf)
+	}
 
 	// 2. RRF via `retriever.rrf` (with standard, knn, nested rule/text_similarity_reranker, filter, explain, profile, aggs)
 	st, res = doStatusR62Cov(t, srv, http.MethodPost, "/r62_hybrid/_search", `{
