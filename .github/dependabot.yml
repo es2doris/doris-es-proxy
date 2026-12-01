@@ -18,11 +18,9 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /
-    schedule:
-      interval: weekly
-  - package-ecosystem: gomod
-    directory: /e2e/sdkconformance
+    directories:
+      - /
+      - /e2e/sdkconformance
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
