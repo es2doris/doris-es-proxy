@@ -82,6 +82,16 @@ func ApplyDSNAuth(dsn, user, password string) string {
 		return stripRawDSNMultiStatements(dsn)
 	}
 	cfg.MultiStatements = false
+	cfg.InterpolateParams = true
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 5 * time.Second
+	}
+	if cfg.ReadTimeout == 0 {
+		cfg.ReadTimeout = 30 * time.Second
+	}
+	if cfg.WriteTimeout == 0 {
+		cfg.WriteTimeout = 30 * time.Second
+	}
 	if user != "" && (cfg.User == "" || cfg.User == "root") {
 		cfg.User = user
 	}

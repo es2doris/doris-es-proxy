@@ -701,7 +701,7 @@ func (s *Server) ESDistribution() string {
 }
 
 func (s *Server) applyDorisDDLOptionsToSchema(sch *schema.IndexSchema) {
-	if s == nil || sch == nil {
+	if s == nil || sch == nil || sch.LayoutFinalized {
 		return
 	}
 	opts := s.DorisDDLOptions()
@@ -712,12 +712,28 @@ func (s *Server) applyDorisDDLOptionsToSchema(sch *schema.IndexSchema) {
 		sch.VectorANNActive = true
 		sch.VectorNormalizeCosine = true
 	}
+	if strings.TrimSpace(sch.VectorANNMode) == "" && strings.TrimSpace(opts.VectorANNMode) != "" {
+		sch.VectorANNMode = strings.TrimSpace(opts.VectorANNMode)
+	}
+	if sch.VectorANNNList <= 0 && opts.VectorANNNList > 0 {
+		sch.VectorANNNList = opts.VectorANNNList
+	}
+	if opts.AllowUniqueKeyANN {
+		sch.AllowUniqueKeyANN = true
+	}
 	if strings.TrimSpace(sch.AutoPartitionInterval) == "" && strings.TrimSpace(opts.AutoPartitionInterval) != "" {
 		sch.AutoPartitionInterval = strings.TrimSpace(opts.AutoPartitionInterval)
 	}
 	if strings.TrimSpace(sch.AutoPartitionColumn) == "" && strings.TrimSpace(opts.AutoPartitionColumn) != "" {
 		sch.AutoPartitionColumn = strings.TrimSpace(opts.AutoPartitionColumn)
 	}
+}
+
+func needsPhysicalDeleteBeforeOverwriteR70(sch *schema.IndexSchema) bool {
+	if sch == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(sch.TableKeyModel), "duplicate") || sch.HasAutoPartition()
 }
 
 func (s *Server) tableKeyModelForTableR68(table string) string {
@@ -887,8 +903,29 @@ func (s *Server) Close(ctx context.Context) error {
 		drainCtx, cancel = context.WithTimeout(drainCtx, 2*time.Second)
 		defer cancel()
 	}
-	s.waitAsyncTasksDrainR68(drainCtx)
-	err := s.coalescer.Close(drainCtx)
+	asyncBudget := time.Second
+	if dl, okDL := drainCtx.Deadline(); okDL {
+		if rem := time.Until(dl); rem > 0 {
+			asyncBudget = rem / 2
+			if asyncBudget < 100*time.Millisecond && rem >= 100*time.Millisecond {
+				asyncBudget = 100 * time.Millisecond
+			}
+		} else {
+			asyncBudget = 0
+		}
+	}
+	if asyncBudget > 0 {
+		asyncCtx, asyncCancel := context.WithTimeout(drainCtx, asyncBudget)
+		s.waitAsyncTasksDrainR68(asyncCtx)
+		asyncCancel()
+	}
+	flushCtx := drainCtx
+	if flushCtx.Err() != nil {
+		var fCancel context.CancelFunc
+		flushCtx, fCancel = context.WithTimeout(context.Background(), 3*time.Second)
+		defer fCancel()
+	}
+	err := s.coalescer.Close(flushCtx)
 	s.stopSeqStateFlusher()
 	s.seqStateMu.Lock()
 	pendingSeqs := s.dirtyIndexSeqs
@@ -907,8 +944,13 @@ func (s *Server) Close(ctx context.Context) error {
 			seqSnap[idxName] = seq
 		}
 	}
+	if flushCtx.Err() != nil {
+		var seqCancel context.CancelFunc
+		flushCtx, seqCancel = context.WithTimeout(context.Background(), 3*time.Second)
+		defer seqCancel()
+	}
 	for idxName, seq := range seqSnap {
-		s.writeIndexSeqStateImmediate(drainCtx, idxName, seq)
+		s.writeIndexSeqStateImmediate(flushCtx, idxName, seq)
 	}
 	s.staticRepoMu.Lock()
 	s.staticPathRepos = nil
@@ -928,8 +970,8 @@ func (s *Server) shouldPrefetchBulkOpExistingDocR69(ctx context.Context, idxName
 	}
 	if s.coalescer.Enabled() && action == "index" && !hasOCC {
 		roSc := s.getOrCompileReadOnlySchema(ctx, idxName)
-		if roSc != nil && strings.EqualFold(strings.TrimSpace(roSc.TableKeyModel), "duplicate") && roSc.IndexMode != "time_series" {
-			return false
+		if roSc != nil && needsPhysicalDeleteBeforeOverwriteR70(roSc) && roSc.IndexMode != "time_series" {
+			return true
 		}
 	}
 	return true
@@ -1354,6 +1396,9 @@ func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *
 			if idxSchema.TableKeyModel != "" {
 				payloadMap["_doris_table_key_model"] = idxSchema.TableKeyModel
 			}
+			if idxSchema.LayoutFinalized {
+				payloadMap["_doris_layout_finalized"] = true
+			}
 			if idxSchema.AutoPartitionInterval != "" {
 				payloadMap["_doris_auto_partition_interval"] = idxSchema.AutoPartitionInterval
 			}
@@ -1365,6 +1410,27 @@ func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *
 			}
 			if idxSchema.VectorNormalizeCosine {
 				payloadMap["_doris_vector_normalize_cosine"] = true
+			}
+			if idxSchema.VectorANNMode != "" {
+				payloadMap["_doris_vector_ann_mode"] = idxSchema.VectorANNMode
+			}
+			if idxSchema.VectorANNNList > 0 {
+				payloadMap["_doris_vector_ann_nlist"] = idxSchema.VectorANNNList
+			}
+			if idxSchema.AllowUniqueKeyANN {
+				payloadMap["_doris_allow_unique_key_ann"] = true
+			}
+			if len(idxSchema.VectorANNColumns) > 0 {
+				annCols := make([]string, 0, len(idxSchema.VectorANNColumns))
+				for colName, active := range idxSchema.VectorANNColumns {
+					if active {
+						annCols = append(annCols, colName)
+					}
+				}
+				sort.Strings(annCols)
+				if len(annCols) > 0 {
+					payloadMap["_doris_vector_ann_columns"] = annCols
+				}
 			}
 		}
 		if defPipe != "" {
@@ -6045,28 +6111,21 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	isDupKey := idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate")
+	needsPhysDel := needsPhysicalDeleteBeforeOverwriteR70(idxSchema)
+	var pendPhysDel, pendPhysDelBestEffort bool
 	var nextVer int64
 	if hasAssignedVer {
 		nextVer = assignedVer
-		if wasExisting && isDupKey {
-			if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
-				s.queryCache.InvalidateAll()
-				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
-				return
-			}
+		if wasExisting && needsPhysDel {
+			pendPhysDel = true
 		} else if !wasExisting && (existingHit != nil || s.wasDocDeletedRound60(indexName, docID)) {
-			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+			pendPhysDelBestEffort = true
 		}
 	} else if wasExisting {
 		if isTSDBWrite {
-			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
-		} else if isDupKey {
-			if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
-				s.queryCache.InvalidateAll()
-				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
-				return
-			}
+			pendPhysDelBestEffort = true
+		} else if needsPhysDel {
+			pendPhysDel = true
 		}
 		if curVer < 0 {
 			nextVer = 1
@@ -6079,10 +6138,11 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 			tombVer = s.getDocTombstoneVersionR63(indexName, docID)
 		}
 		if tombVer > 0 {
-			_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+			pendPhysDelBestEffort = true
 			nextVer = tombVer + 1
 		} else if existingHit != nil || s.wasDocDeletedRound60(indexName, docID) {
-			if usedPhys, _ := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); usedPhys || existingHit == nil {
+			pendPhysDelBestEffort = true
+			if _, hasPhysBackend := s.backend.(DorisPhysicalDeleteBackend); hasPhysBackend || existingHit == nil {
 				nextVer = 1
 			} else if existingHit.Version > 0 {
 				nextVer = existingHit.Version + 1
@@ -6113,6 +6173,16 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shredded = s.postProcessShreddedRowWave3R63(indexName, idxSchema, docPayload, effRouting, shredded)
+
+	if pendPhysDel {
+		if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+			s.queryCache.InvalidateAll()
+			writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+			return
+		}
+	} else if pendPhysDelBestEffort {
+		_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
+	}
 
 	if err := s.streamLoad(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), syncRefresh); err != nil {
 		s.queryCache.InvalidateAll()
@@ -7667,18 +7737,19 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else {
-			if idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate") && ((rerouted && destWasExisting) || (!rerouted && found)) {
-				if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
-					s.queryCache.InvalidateAll()
-					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
-					return
-				}
-			}
+			pendPhysDel := needsPhysicalDeleteBeforeOverwriteR70(idxSchema) && ((rerouted && destWasExisting) || (!rerouted && found))
 			shredded, updatedSchema, err := s.shredDocumentCopyOnWriteAutoDimsR62Search(r.Context(), indexName, idxSchema, docID, nextVersion, false, mutatedSource)
 			idxSchema = updatedSchema
 			if err != nil {
 				writeESError(w, http.StatusBadRequest, vectorOrShredErrorTypeR62Search(err), trimSchemaErrorPrefixR62Search(err))
 				return
+			}
+			if pendPhysDel {
+				if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+					s.queryCache.InvalidateAll()
+					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+					return
+				}
 			}
 			if err := s.streamLoad(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), syncRefresh); err != nil {
 				s.queryCache.InvalidateAll()
@@ -8560,6 +8631,9 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 						}
 						totalDeleted++
 					} else {
+						if destExisted && needsPhysicalDeleteBeforeOverwriteR70(tSch) {
+							physDelByIdx[pu.targetIndex] = append(physDelByIdx[pu.targetIndex], pu.id)
+						}
 						shredded, err := s.shredDocumentAndPersistAutoDimsR61CRUD(r.Context(), pu.targetIndex, tSch, pu.id, nextVer, false, pu.source)
 						if err != nil {
 							finishSyncTask(nil)
@@ -10627,7 +10701,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			refreshedIndicesInBatch[targetIndex] = true
 		}
 
-		isDupKeyBulkOp := idxSchema != nil && strings.EqualFold(strings.TrimSpace(idxSchema.TableKeyModel), "duplicate")
+		isDupKeyBulkOp := needsPhysicalDeleteBeforeOverwriteR70(idxSchema)
 		needsPhysDel := deleted || deletedInBatch[targetIndex+"\x00"+op.ID] || s.wasDocDeletedRound60(targetIndex, op.ID) || ((isTSDBBulkOp || isDupKeyBulkOp) && wasExistingBeforeOp)
 		var cachedShred []byte
 		if !deleted && len(shreddedFirst) > 0 {
@@ -10748,27 +10822,15 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.RUnlock()
 		}
-		physHandled := false
-		if delSet := physDeleteByTable[dorisTable]; len(delSet) > 0 && tblSchema != nil {
-			delIDs := make([]string, 0, len(delSet))
-			for id := range delSet {
-				delIDs = append(delIDs, id)
-			}
-			sort.Strings(delIDs)
-			var pErr error
-			physHandled, pErr = s.physicalDeleteDocs(r.Context(), tblSchema, delIDs)
-			if pErr != nil {
-				s.queryCache.InvalidateAll()
-				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
-				return
-			}
+		type preparedBulkTableRow struct {
+			id      string
+			deleted bool
+			line    []byte
 		}
-		var buf bytes.Buffer
+		preparedRows := make([]preparedBulkTableRow, 0, len(rowOrderByTable[dorisTable]))
+		failedShredIDs := make(map[string]bool)
 		for _, id := range rowOrderByTable[dorisTable] {
 			row := rowMap[id]
-			if row.deleted && physHandled {
-				continue
-			}
 			var (
 				shredded []byte
 				sErr     error
@@ -10778,17 +10840,49 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			} else {
 				shredded, sErr = shredDocumentWithActiveSchemaR62Search(tblSchema, row.id, row.ver, row.deleted, row.source)
 			}
-			if sErr == nil {
-				if !row.deleted && tblSchema != nil {
-					var bulkRt string
-					if pendingRouting[tblSchema.IndexName] != nil {
-						bulkRt = pendingRouting[tblSchema.IndexName][row.id]
-					}
-					shredded = s.postProcessShreddedRowWave3R63(tblSchema.IndexName, tblSchema, row.source, bulkRt, shredded)
-				}
-				buf.Write(shredded)
-				buf.WriteByte('\n')
+			if sErr != nil {
+				failedShredIDs[id] = true
+				continue
 			}
+			if !row.deleted && tblSchema != nil {
+				var bulkRt string
+				if pendingRouting[tblSchema.IndexName] != nil {
+					bulkRt = pendingRouting[tblSchema.IndexName][row.id]
+				}
+				shredded = s.postProcessShreddedRowWave3R63(tblSchema.IndexName, tblSchema, row.source, bulkRt, shredded)
+			}
+			preparedRows = append(preparedRows, preparedBulkTableRow{
+				id:      row.id,
+				deleted: row.deleted,
+				line:    shredded,
+			})
+		}
+		physHandled := false
+		if delSet := physDeleteByTable[dorisTable]; len(delSet) > 0 && tblSchema != nil {
+			delIDs := make([]string, 0, len(delSet))
+			for id := range delSet {
+				if !failedShredIDs[id] {
+					delIDs = append(delIDs, id)
+				}
+			}
+			sort.Strings(delIDs)
+			if len(delIDs) > 0 {
+				var pErr error
+				physHandled, pErr = s.physicalDeleteDocs(r.Context(), tblSchema, delIDs)
+				if pErr != nil {
+					s.queryCache.InvalidateAll()
+					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+					return
+				}
+			}
+		}
+		var buf bytes.Buffer
+		for _, pr := range preparedRows {
+			if pr.deleted && physHandled {
+				continue
+			}
+			buf.Write(pr.line)
+			buf.WriteByte('\n')
 		}
 		if buf.Len() > 0 {
 			if err := s.streamLoad(r.Context(), dorisTable, buf.Bytes(), syncRefresh); err != nil {

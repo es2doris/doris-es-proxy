@@ -3660,6 +3660,7 @@ func (s *Server) executeRemoteReindexRound61(
 		}
 		batches++
 		var bufByDest map[string]*bytes.Buffer
+		var physDelByDest map[string][]string
 		batchDocs := 0
 		stopLoop := false
 
@@ -3759,13 +3760,24 @@ func (s *Server) executeRemoteReindexRound61(
 			case "delete":
 				tSchema := getDestSchema(targetIdx)
 				delVer := srcVer + 1
-				delRow, err := schema.ShredDocument(tSchema, targetID, delVer, true, json.RawMessage(`{}`))
-				if err == nil {
+				if _, hasPhys := s.backend.(DorisPhysicalDeleteBackend); hasPhys && needsPhysicalDeleteBeforeOverwriteR70(tSchema) {
+					if physDelByDest == nil {
+						physDelByDest = make(map[string][]string)
+					}
+					physDelByDest[targetIdx] = append(physDelByDest[targetIdx], targetID)
 					seqNo := s.allocIndexSeqNo(r.Context(), targetIdx)
-					_ = s.streamLoad(r.Context(), tSchema.DorisTable, append(delRow, '\n'), true)
 					s.setDocRouting(targetIdx, targetID, "")
 					s.recordDocDeleteMetaRound60(targetIdx, targetID, delVer, seqNo, false)
 					totalDeleted++
+				} else {
+					delRow, err := schema.ShredDocument(tSchema, targetID, delVer, true, json.RawMessage(`{}`))
+					if err == nil {
+						seqNo := s.allocIndexSeqNo(r.Context(), targetIdx)
+						_ = s.streamLoad(r.Context(), tSchema.DorisTable, append(delRow, '\n'), true)
+						s.setDocRouting(targetIdx, targetID, "")
+						s.recordDocDeleteMetaRound60(targetIdx, targetID, delVer, seqNo, false)
+						totalDeleted++
+					}
 				}
 				continue
 			}
@@ -3860,6 +3872,12 @@ func (s *Server) executeRemoteReindexRound61(
 				writeESError(w, http.StatusBadRequest, shredErrorType(sErr), sErr.Error())
 				return
 			}
+			if existed && needsPhysicalDeleteBeforeOverwriteR70(tSchema) {
+				if physDelByDest == nil {
+					physDelByDest = make(map[string][]string)
+				}
+				physDelByDest[targetIdx] = append(physDelByDest[targetIdx], targetID)
+			}
 			if bufByDest == nil {
 				bufByDest = make(map[string]*bytes.Buffer)
 			}
@@ -3877,6 +3895,17 @@ func (s *Server) executeRemoteReindexRound61(
 				totalUpdated++
 			} else {
 				totalCreated++
+			}
+		}
+
+		for tIdx, delIDs := range physDelByDest {
+			if len(delIDs) == 0 {
+				continue
+			}
+			tSchema := getDestSchema(tIdx)
+			if _, err := s.physicalDeleteDocs(r.Context(), tSchema, delIDs); err != nil {
+				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", err.Error())
+				return
 			}
 		}
 

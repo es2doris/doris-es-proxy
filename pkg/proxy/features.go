@@ -17115,7 +17115,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 				}
 				seqNo := s.allocIndexSeqNo(r.Context(), pd.destIndex)
 				noteIdxFlush(pd.destIndex)
-				if (exists && nextVer < existing.Version) || (!exists && s.wasDocDeletedRound60(pd.destIndex, pd.id)) {
+				if (exists && (nextVer < existing.Version || needsPhysicalDeleteBeforeOverwriteR70(sch))) || (!exists && s.wasDocDeletedRound60(pd.destIndex, pd.id)) {
 					if pendingPhysDelByIdx[pd.destIndex] == nil {
 						pendingPhysDelByIdx[pd.destIndex] = make(map[string]bool)
 					}
@@ -17514,15 +17514,20 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 			return
 		}
 		var buf bytes.Buffer
+		ids := make([]string, 0, len(hits))
 		for _, h := range hits {
 			shredded, err := schema.ShredDocument(newSchema, h.ID, h.Version+1, false, h.Source)
 			if err != nil {
 				continue
 			}
+			ids = append(ids, h.ID)
 			buf.Write(shredded)
 			buf.WriteByte('\n')
 		}
 		if buf.Len() > 0 {
+			if len(ids) > 0 && needsPhysicalDeleteBeforeOverwriteR70(newSchema) {
+				_, _ = s.physicalDeleteDocs(ctx, newSchema, ids)
+			}
 			_ = s.streamLoad(ctx, newSchema.DorisTable, buf.Bytes(), true)
 		}
 		searchAfter = []any{hits[len(hits)-1].ID}

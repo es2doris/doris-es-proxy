@@ -250,14 +250,16 @@ type IndexSchema struct {
 	RoutingPath              []string
 	TimeSeriesStartTime      string
 	TimeSeriesEndTime        string
-	TableKeyModel            string // "", "unique", "duplicate"
-	VectorANNActive          bool   // true when Doris ANN vector indexes are active for this table
-	VectorNormalizeCosine    bool   // true to L2-normalize cosine dense_vector columns for inner_product ANN
-	VectorANNMode            string // "", "off", "hnsw", "ivf"
-	VectorANNNList           int    // IVF nlist parameter (defaults to 128 when VectorANNMode == "ivf")
-	AllowUniqueKeyANN        bool   // true on Doris >= 4.1.4
-	AutoPartitionInterval    string // "", "hour", "day", "month", "year"
-	AutoPartitionColumn      string // partition column name (ES field path or "_indexed_at")
+	TableKeyModel            string          // "", "unique", "duplicate"
+	LayoutFinalized          bool            // true once table DDL layout (key model, ANN, partition) is finalized
+	VectorANNActive          bool            // true when Doris ANN vector indexes are active for this table
+	VectorNormalizeCosine    bool            // true to L2-normalize cosine dense_vector columns for inner_product ANN
+	VectorANNMode            string          // "", "off", "hnsw", "ivf"
+	VectorANNNList           int             // IVF nlist parameter (defaults to 128 when VectorANNMode == "ivf")
+	AllowUniqueKeyANN        bool            // true on Doris >= 4.1.4
+	VectorANNColumns         map[string]bool // Doris column names that have USING ANN (created at CREATE TABLE time)
+	AutoPartitionInterval    string          // "", "hour", "day", "month", "year"
+	AutoPartitionColumn      string          // partition column name (ES field path or "_indexed_at")
 	IgnoreDynamicBeyondLimit bool
 	IsRuntimeEvalSchema      bool
 	NestedEvalRoot           string
@@ -370,29 +372,55 @@ func (s *IndexSchema) CopyIndexMappingSettingsFrom(src *IndexSchema) {
 	if src.TimeSeriesEndTime != "" && s.TimeSeriesEndTime == "" {
 		s.TimeSeriesEndTime = src.TimeSeriesEndTime
 	}
-	if src.TableKeyModel != "" && s.TableKeyModel == "" {
+	if src.LayoutFinalized {
+		s.LayoutFinalized = true
 		s.TableKeyModel = src.TableKeyModel
-	}
-	if src.VectorANNActive {
-		s.VectorANNActive = true
-	}
-	if src.VectorNormalizeCosine {
-		s.VectorNormalizeCosine = true
-	}
-	if src.VectorANNMode != "" && s.VectorANNMode == "" {
+		s.VectorANNActive = src.VectorANNActive
+		s.VectorNormalizeCosine = src.VectorNormalizeCosine
 		s.VectorANNMode = src.VectorANNMode
-	}
-	if src.VectorANNNList > 0 && s.VectorANNNList <= 0 {
 		s.VectorANNNList = src.VectorANNNList
-	}
-	if src.AllowUniqueKeyANN {
-		s.AllowUniqueKeyANN = true
-	}
-	if src.AutoPartitionInterval != "" && s.AutoPartitionInterval == "" {
+		s.AllowUniqueKeyANN = src.AllowUniqueKeyANN
 		s.AutoPartitionInterval = src.AutoPartitionInterval
-	}
-	if src.AutoPartitionColumn != "" && s.AutoPartitionColumn == "" {
 		s.AutoPartitionColumn = src.AutoPartitionColumn
+		if len(src.VectorANNColumns) > 0 {
+			s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
+			for k, v := range src.VectorANNColumns {
+				s.VectorANNColumns[k] = v
+			}
+		} else {
+			s.VectorANNColumns = nil
+		}
+	} else {
+		if src.TableKeyModel != "" && s.TableKeyModel == "" {
+			s.TableKeyModel = src.TableKeyModel
+		}
+		if src.VectorANNActive {
+			s.VectorANNActive = true
+		}
+		if src.VectorNormalizeCosine {
+			s.VectorNormalizeCosine = true
+		}
+		if src.VectorANNMode != "" && s.VectorANNMode == "" {
+			s.VectorANNMode = src.VectorANNMode
+		}
+		if src.VectorANNNList > 0 && s.VectorANNNList <= 0 {
+			s.VectorANNNList = src.VectorANNNList
+		}
+		if src.AllowUniqueKeyANN {
+			s.AllowUniqueKeyANN = true
+		}
+		if src.AutoPartitionInterval != "" && s.AutoPartitionInterval == "" {
+			s.AutoPartitionInterval = src.AutoPartitionInterval
+		}
+		if src.AutoPartitionColumn != "" && s.AutoPartitionColumn == "" {
+			s.AutoPartitionColumn = src.AutoPartitionColumn
+		}
+		if len(src.VectorANNColumns) > 0 && len(s.VectorANNColumns) == 0 {
+			s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
+			for k, v := range src.VectorANNColumns {
+				s.VectorANNColumns[k] = v
+			}
+		}
 	}
 	if src.IgnoreDynamicBeyondLimit {
 		s.IgnoreDynamicBeyondLimit = true

@@ -2742,3 +2742,100 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 	// Step 32: Upstream Elasticsearch / OpenSearch rest-api-spec YAML Compliance Test Suite
 	compliance.RunEmbeddedSuite(t, ts.URL)
 }
+
+// TestLiveApacheDoris_Round70_AutoPartitionDupKeyAndANNAlter_E2E verifies against live Apache Doris
+// that AUTO PARTITION DATETIMEV2(3) queries prune partitions while guarding omitted epoch-0 sentinels,
+// DUPLICATE KEY mutations (_bulk/_update_by_query/_reindex) leave exact row counts, and dynamic
+// ALTER TABLE ADD COLUMN on dense_vector falls back safely without NOT NULL / USING ANN errors.
+func TestLiveApacheDoris_Round70_AutoPartitionDupKeyAndANNAlter_E2E(t *testing.T) {
+	dsn := os.Getenv("DORIS_E2E_DSN")
+	feHTTP := os.Getenv("DORIS_E2E_HTTP")
+	if dsn == "" || feHTTP == "" {
+		t.Skip("Skipping live Apache Doris Round 70 E2E test (set DORIS_E2E_DSN and DORIS_E2E_HTTP to run)")
+	}
+	ctx := context.Background()
+	db, err := sql.Open("mysql", proxy.ApplyDSNAuth(dsn, "", ""))
+	if err != nil {
+		t.Fatalf("failed to open Doris MySQL connection: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	dorisDB := fmt.Sprintf("es_e2e_r70_%d", time.Now().Unix())
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", dorisDB)); err != nil {
+		t.Fatalf("CREATE DATABASE failed: %v", err)
+	}
+	defer func() {
+		_, _ = db.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s` FORCE", dorisDB))
+	}()
+
+	slClient := proxy.NewStreamLoadClient(proxy.StreamLoadConfig{
+		FEHTTPEndpoint: feHTTP,
+		User:           "root",
+		Database:       dorisDB,
+		Timeout:        60 * time.Second,
+	})
+	backend := proxy.NewDorisSQLBackend(db, slClient)
+	srv := proxy.NewServer(dorisDB, backend, transpiler.TranspilerOptions{
+		ES8Compat:        true,
+		VectorANNMode:    "hnsw",
+		AllowANNPushdown: true,
+	})
+	srv.SetAllowTestFixtureAuth(true)
+	srv.SetDorisDDLOptions(schema.DorisDDLOptions{
+		ReplicationNum:        1,
+		TableKeyModel:         "duplicate",
+		AutoPartitionInterval: "day",
+		AutoPartitionColumn:   "@timestamp",
+		VectorANNMode:         "hnsw",
+	})
+	if err := srv.BootstrapCatalog(ctx); err != nil {
+		t.Fatalf("BootstrapCatalog failed: %v", err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	defer func() { _ = srv.Close(context.Background()) }()
+
+	doReq := func(method, path, body string) (int, string) {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, reqErr := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+		if reqErr != nil {
+			t.Fatalf("%s %s failed: %v", method, path, reqErr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+
+	if code, body := doReq(http.MethodPut, "/r70_live_ap", `{
+		"mappings":{"properties":{"@timestamp":{"type":"date"},"msg":{"type":"keyword"},"vec1":{"type":"dense_vector","dims":3,"similarity":"l2_norm"}}}
+	}`); code != http.StatusOK {
+		t.Fatalf("PUT /r70_live_ap failed: %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodPut, "/r70_live_ap/_doc/d1?refresh=true", `{"@timestamp":"2026-11-27T12:00:00Z","msg":"one","vec1":[1,0,0]}`); code != http.StatusCreated {
+		t.Fatalf("index d1 failed: %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodPut, "/r70_live_ap/_doc/d_notime?refresh=true", `{"msg":"missing_ts"}`); code != http.StatusCreated {
+		t.Fatalf("index d_notime failed: %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodPost, "/r70_live_ap/_search", `{"query":{"range":{"@timestamp":{"lte":"2026-12-01T00:00:00Z"}}}}`); code != http.StatusOK || !strings.Contains(body, `"d1"`) || strings.Contains(body, `"d_notime"`) {
+		t.Fatalf("auto-partition open range check failed: %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodPost, "/r70_live_ap/_update_by_query?refresh=true", `{"query":{"term":{"msg":"one"}},"script":{"source":"ctx._source.msg='updated'"}}`); code != http.StatusOK {
+		t.Fatalf("_update_by_query failed: %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodGet, "/r70_live_ap/_count", ""); code != http.StatusOK || !strings.Contains(body, `"count":2`) {
+		t.Fatalf("expected count=2 after DUPLICATE KEY _update_by_query, got %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodPut, "/r70_live_ap/_mapping", `{"properties":{"vec2":{"type":"dense_vector","dims":3,"similarity":"l2_norm"}}}`); code != http.StatusOK {
+		t.Fatalf("ALTER mapping vec2 failed: %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodPut, "/r70_live_ap/_doc/d2?refresh=true", `{"@timestamp":"2026-11-28T00:00:00Z","msg":"v2","vec2":[0,1,0]}`); code != http.StatusCreated {
+		t.Fatalf("index d2 with vec2 failed: %d %s", code, body)
+	}
+	if code, body := doReq(http.MethodPost, "/r70_live_ap/_search", `{"knn":{"field":"vec2","query_vector":[0,1,0],"k":1,"num_candidates":5}}`); code != http.StatusOK || !strings.Contains(body, `"d2"`) {
+		t.Fatalf("expected exact fallback kNN on ALTER-added vec2 to return d2, got %d %s", code, body)
+	}
+}

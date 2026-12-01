@@ -41,6 +41,9 @@ func ensureNotNullFloatVectorFallback(s *IndexSchema, b FieldBinding, row map[st
 	if s == nil || !s.VectorANNActive || b.NotIndexed || b.AutoDims || b.VectorDims <= 0 || b.ColumnName == "" || row == nil {
 		return
 	}
+	if len(s.VectorANNColumns) > 0 && !s.VectorANNColumns[b.ColumnName] {
+		return
+	}
 	if _, already := row[b.ColumnName]; already {
 		return
 	}

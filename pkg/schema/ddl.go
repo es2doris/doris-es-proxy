@@ -105,6 +105,7 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	if keyModel == "" {
 		keyModel = strings.ToLower(strings.TrimSpace(s.TableKeyModel))
 	}
+	var annCols map[string]bool
 
 	partInterval, partESField, partDorisCol, partFromIndexedAt := resolveAutoPartitionSpec(s, opts)
 
@@ -171,6 +172,12 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 		cols = append(cols, "    "+colDef)
 		if idxDef != "" {
 			idxs = append(idxs, "    "+idxDef)
+			if b.Kind == StoragePromotedVector {
+				if annCols == nil {
+					annCols = make(map[string]bool)
+				}
+				annCols[b.ColumnName] = true
+			}
 		}
 		for _, subB := range AggregateMetricSubColumns(b) {
 			if seenCols[subB.ColumnName] {
@@ -245,6 +252,12 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	if keyModel != "duplicate" {
 		props = append(props, `    "function_column.sequence_col" = "_version"`)
 	}
+	s.LayoutFinalized = true
+	if len(annCols) > 0 {
+		s.VectorANNColumns = annCols
+	} else {
+		s.VectorANNColumns = nil
+	}
 
 	return fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS `%s`.`%s` (\n%s\n)\n"+
@@ -262,6 +275,22 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 		bucketClause,
 		strings.Join(props, ",\n"),
 	)
+}
+
+// HasAutoPartition returns true when the schema resolves a valid Doris AUTO PARTITION clause.
+func (s *IndexSchema) HasAutoPartition() bool {
+	interval, _, dorisCol, _ := resolveAutoPartitionSpec(s, DorisDDLOptions{})
+	return interval != "" && dorisCol != ""
+}
+
+// AutoPartitionDateColumn returns the promoted Doris date column name (e.g. "f___40_timestamp")
+// when the schema uses a mapped date field for AUTO PARTITION (not `_indexed_at`).
+func (s *IndexSchema) AutoPartitionDateColumn() string {
+	interval, _, dorisCol, fromIndexedAt := resolveAutoPartitionSpec(s, DorisDDLOptions{})
+	if interval == "" || fromIndexedAt || dorisCol == "" {
+		return ""
+	}
+	return dorisCol
 }
 
 func resolveAutoPartitionSpec(s *IndexSchema, opts DorisDDLOptions) (interval, esField, dorisCol string, fromIndexedAt bool) {
@@ -446,7 +475,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 							newDBIdent, newTblIdent, b.ColumnName, b.DorisType,
 						))
 						if !b.NotIndexed {
-							_, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
+							_, idxDef := buildColumnAndIndexDDLWithOptionsInternal(b, opts, true)
 							if idxDef != "" {
 								stmts = append(stmts, fmt.Sprintf(
 									"ALTER TABLE `%s`.`%s` ADD %s;",
@@ -455,7 +484,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 							}
 						}
 					} else if oldB.NotIndexed && !b.NotIndexed {
-						_, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
+						_, idxDef := buildColumnAndIndexDDLWithOptionsInternal(b, opts, true)
 						if idxDef != "" {
 							stmts = append(stmts, fmt.Sprintf(
 								"ALTER TABLE `%s`.`%s` ADD %s;",
@@ -468,7 +497,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 			continue
 		}
 		existingCols[b.ColumnName] = true
-		colDef, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
+		colDef, idxDef := buildColumnAndIndexDDLWithOptionsInternal(b, opts, true)
 		stmts = append(stmts, fmt.Sprintf(
 			"ALTER TABLE `%s`.`%s` ADD COLUMN %s;",
 			newDBIdent, newTblIdent, colDef,
@@ -484,7 +513,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 				continue
 			}
 			existingCols[subB.ColumnName] = true
-			sCol, sIdx := buildColumnAndIndexDDLWithOptions(subB, opts)
+			sCol, sIdx := buildColumnAndIndexDDLWithOptionsInternal(subB, opts, true)
 			stmts = append(stmts, fmt.Sprintf("ALTER TABLE `%s`.`%s` ADD COLUMN %s;", newDBIdent, newTblIdent, sCol))
 			if sIdx != "" {
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE `%s`.`%s` ADD %s;", newDBIdent, newTblIdent, sIdx))
@@ -706,10 +735,20 @@ func buildColumnAndIndexDDL(b FieldBinding) (string, string) {
 }
 
 func buildColumnAndIndexDDLWithOptions(b FieldBinding, opts DorisDDLOptions) (string, string) {
+	return buildColumnAndIndexDDLWithOptionsInternal(b, opts, false)
+}
+
+func buildColumnAndIndexDDLWithOptionsInternal(b FieldBinding, opts DorisDDLOptions, forAlter bool) (string, string) {
 	idxName := invertedIndexNameForColumn(b.ColumnName)
 
 	switch b.Kind {
 	case StoragePromotedVector:
+		if forAlter {
+			// Apache Doris 4.x does not support ALTER TABLE ADD COLUMN ... NOT NULL without default
+			// nor ALTER TABLE ADD INDEX ... USING ANN on existing tables; fall back to nullable exact column.
+			colDef := fmt.Sprintf("`%s` ARRAY<FLOAT> NULL", b.ColumnName)
+			return colDef, ""
+		}
 		annMode := strings.ToLower(strings.TrimSpace(opts.VectorANNMode))
 		keyModel := strings.ToLower(strings.TrimSpace(opts.TableKeyModel))
 		annActive := (annMode == "hnsw" || annMode == "ivf") && (keyModel == "duplicate" || opts.AllowUniqueKeyANN)

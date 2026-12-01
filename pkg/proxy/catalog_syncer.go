@@ -55,10 +55,15 @@ type catalogCompiledIndexDeltaR67 struct {
 	fieldAddedAtSeqNo          map[string]int64
 	adoptedConstantFields      []string
 	dorisTableKeyModel         string
+	dorisLayoutFinalized       bool
 	dorisAutoPartitionInterval string
 	dorisAutoPartitionColumn   string
 	dorisVectorANNActive       bool
 	dorisVectorNormalizeCosine bool
+	dorisVectorANNMode         string
+	dorisVectorANNNList        int
+	dorisAllowUniqueKeyANN     bool
+	dorisVectorANNColumns      []string
 }
 
 type catalogParsedDeltaR67 struct {
@@ -248,10 +253,15 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 		FieldAddedAtSeqNo          map[string]int64 `json:"_field_added_seq_no,omitempty"`
 		AdoptedConstantFields      []string         `json:"_adopted_constant_fields,omitempty"`
 		DorisTableKeyModel         string           `json:"_doris_table_key_model,omitempty"`
+		DorisLayoutFinalized       bool             `json:"_doris_layout_finalized,omitempty"`
 		DorisAutoPartitionInterval string           `json:"_doris_auto_partition_interval,omitempty"`
 		DorisAutoPartitionColumn   string           `json:"_doris_auto_partition_column,omitempty"`
 		DorisVectorANNActive       bool             `json:"_doris_vector_ann_active,omitempty"`
 		DorisVectorNormalizeCosine bool             `json:"_doris_vector_normalize_cosine,omitempty"`
+		DorisVectorANNMode         string           `json:"_doris_vector_ann_mode,omitempty"`
+		DorisVectorANNNList        int              `json:"_doris_vector_ann_nlist,omitempty"`
+		DorisAllowUniqueKeyANN     bool             `json:"_doris_allow_unique_key_ann,omitempty"`
+		DorisVectorANNColumns      []string         `json:"_doris_vector_ann_columns,omitempty"`
 	}
 	if len(strings.TrimSpace(e.PayloadJSON)) > 0 && e.PayloadJSON != "null" {
 		_ = json.Unmarshal([]byte(e.PayloadJSON), &spec)
@@ -282,6 +292,8 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	if metaEnv.DorisTableKeyModel != "" {
 		compiled.TableKeyModel = metaEnv.DorisTableKeyModel
 	}
+	// Catalog-persisted indices already have their physical Doris tables created.
+	compiled.LayoutFinalized = true
 	if metaEnv.DorisAutoPartitionInterval != "" {
 		compiled.AutoPartitionInterval = metaEnv.DorisAutoPartitionInterval
 	}
@@ -294,6 +306,23 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	if metaEnv.DorisVectorNormalizeCosine {
 		compiled.VectorNormalizeCosine = true
 	}
+	if metaEnv.DorisVectorANNMode != "" {
+		compiled.VectorANNMode = metaEnv.DorisVectorANNMode
+	}
+	if metaEnv.DorisVectorANNNList > 0 {
+		compiled.VectorANNNList = metaEnv.DorisVectorANNNList
+	}
+	if metaEnv.DorisAllowUniqueKeyANN {
+		compiled.AllowUniqueKeyANN = true
+	}
+	if len(metaEnv.DorisVectorANNColumns) > 0 {
+		compiled.VectorANNColumns = make(map[string]bool, len(metaEnv.DorisVectorANNColumns))
+		for _, c := range metaEnv.DorisVectorANNColumns {
+			if c != "" {
+				compiled.VectorANNColumns[c] = true
+			}
+		}
+	}
 
 	out.compiled = compiled
 	out.defaultPipeline = metaEnv.DefaultPipeline
@@ -305,10 +334,15 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	out.fieldAddedAtSeqNo = metaEnv.FieldAddedAtSeqNo
 	out.adoptedConstantFields = metaEnv.AdoptedConstantFields
 	out.dorisTableKeyModel = metaEnv.DorisTableKeyModel
+	out.dorisLayoutFinalized = true
 	out.dorisAutoPartitionInterval = metaEnv.DorisAutoPartitionInterval
 	out.dorisAutoPartitionColumn = metaEnv.DorisAutoPartitionColumn
 	out.dorisVectorANNActive = metaEnv.DorisVectorANNActive
 	out.dorisVectorNormalizeCosine = metaEnv.DorisVectorNormalizeCosine
+	out.dorisVectorANNMode = metaEnv.DorisVectorANNMode
+	out.dorisVectorANNNList = metaEnv.DorisVectorANNNList
+	out.dorisAllowUniqueKeyANN = metaEnv.DorisAllowUniqueKeyANN
+	out.dorisVectorANNColumns = metaEnv.DorisVectorANNColumns
 	return out
 }
 
@@ -736,6 +770,35 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			} else if prevSchema != nil && prevSchema.VectorNormalizeCosine {
 				compiled.VectorNormalizeCosine = true
 			}
+			if d.dorisVectorANNMode != "" {
+				compiled.VectorANNMode = d.dorisVectorANNMode
+			} else if prevSchema != nil && prevSchema.VectorANNMode != "" {
+				compiled.VectorANNMode = prevSchema.VectorANNMode
+			}
+			if d.dorisVectorANNNList > 0 {
+				compiled.VectorANNNList = d.dorisVectorANNNList
+			} else if prevSchema != nil && prevSchema.VectorANNNList > 0 {
+				compiled.VectorANNNList = prevSchema.VectorANNNList
+			}
+			if d.dorisAllowUniqueKeyANN {
+				compiled.AllowUniqueKeyANN = true
+			} else if prevSchema != nil && prevSchema.AllowUniqueKeyANN {
+				compiled.AllowUniqueKeyANN = true
+			}
+			if len(d.dorisVectorANNColumns) > 0 {
+				compiled.VectorANNColumns = make(map[string]bool, len(d.dorisVectorANNColumns))
+				for _, c := range d.dorisVectorANNColumns {
+					if c != "" {
+						compiled.VectorANNColumns[c] = true
+					}
+				}
+			} else if prevSchema != nil && len(prevSchema.VectorANNColumns) > 0 {
+				compiled.VectorANNColumns = make(map[string]bool, len(prevSchema.VectorANNColumns))
+				for k, v := range prevSchema.VectorANNColumns {
+					compiled.VectorANNColumns[k] = v
+				}
+			}
+			compiled.LayoutFinalized = true
 			if len(d.fieldAddedAtSeqNo) > 0 {
 				if compiled.FieldAddedAtSeqNo == nil {
 					compiled.FieldAddedAtSeqNo = make(map[string]int64, len(d.fieldAddedAtSeqNo))

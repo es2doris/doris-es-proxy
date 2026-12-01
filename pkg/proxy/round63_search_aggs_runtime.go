@@ -1755,7 +1755,7 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 	const batchSize = 1000
 	tr := transpiler.NewTranspiler(newSchema, transpiler.TranspilerOptions{MaxResultWindow: 1_000_000})
 	pageSize := batchSize
-	isDupKey := strings.EqualFold(strings.TrimSpace(newSchema.TableKeyModel), "duplicate")
+	isDupKey := needsPhysicalDeleteBeforeOverwriteR70(newSchema)
 	var searchAfter []any
 	for page := 0; ; page++ {
 		if err := ctx.Err(); err != nil {

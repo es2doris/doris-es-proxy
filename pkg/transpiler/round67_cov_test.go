@@ -303,6 +303,7 @@ func TestRound67_RedTeamSafetyAndANNFixes(t *testing.T) {
 	}
 
 	// F11: Doris 4.1 ANN pushdown vs exact fallback.
+	sch.VectorANNActive = true
 	for _, mode := range []string{"hnsw", "ivf"} {
 		trANN := NewTranspiler(sch, TranspilerOptions{
 			ES8Compat:        true,

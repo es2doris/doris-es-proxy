@@ -853,6 +853,12 @@ func (s *IndexSchema) CloneIndexSchema() *IndexSchema {
 			cp.FieldAddedAtSeqNo[k] = v
 		}
 	}
+	if len(s.VectorANNColumns) > 0 {
+		cp.VectorANNColumns = make(map[string]bool, len(s.VectorANNColumns))
+		for k, v := range s.VectorANNColumns {
+			cp.VectorANNColumns[k] = v
+		}
+	}
 	if len(s.RoutingPath) > 0 {
 		cp.RoutingPath = append([]string(nil), s.RoutingPath...)
 	}

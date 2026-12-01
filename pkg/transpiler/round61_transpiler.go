@@ -1049,6 +1049,9 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 		}
 		switch metric {
 		case "l2_norm", "l2":
+			if nctx == nil && t.isANNVectorColumnR70(b) {
+				baseCond = t.vectorFieldExistsPredR70(resolvedField, b)
+			}
 			dExpr := fmt.Sprintf("L2_DISTANCE(%s, %s)", safeCol, vecLit)
 			rawScoreExpr = fmt.Sprintf("(1.0 / (1.0 + POW(%s, 2)))", dExpr)
 			if kq.Similarity != nil {
@@ -1056,6 +1059,9 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 				simCond = fmt.Sprintf("(%s <= %s)", dExpr, strconv.FormatFloat(effSim, 'f', -1, 64))
 			}
 		case "dot_product":
+			if nctx == nil && t.isANNVectorColumnR70(b) {
+				baseCond = t.vectorFieldExistsPredR70(resolvedField, b)
+			}
 			ipExpr := fmt.Sprintf("INNER_PRODUCT(%s, %s)", safeCol, vecLit)
 			if elemType == "byte" {
 				denom := 32768.0 * float64(dim)
@@ -1067,6 +1073,9 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 				simCond = fmt.Sprintf("(%s >= %s)", ipExpr, strconv.FormatFloat(*kq.Similarity, 'f', -1, 64))
 			}
 		case "max_inner_product":
+			if nctx == nil && t.isANNVectorColumnR70(b) {
+				baseCond = t.vectorFieldExistsPredR70(resolvedField, b)
+			}
 			ipExpr := fmt.Sprintf("INNER_PRODUCT(%s, %s)", safeCol, vecLit)
 			rawScoreExpr = fmt.Sprintf("IF(%s < 0, 1.0 / (1.0 - (%s)), (%s) + 1.0)", ipExpr, ipExpr, ipExpr)
 			if kq.Similarity != nil {
@@ -1208,13 +1217,22 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 			if t.activeAliasWhere != "" && t.activeAliasWhere != "TRUE" {
 				annWhereParts = append(annWhereParts, fmt.Sprintf("(%s)", t.activeAliasWhere))
 			}
+			annFetchLimit := min(10000, max(topLimit*2, topLimit+32))
+			annSelectCols := fmt.Sprintf("`_id`, %s", annCol)
+			if !t.Schema.SourceDisabled() {
+				annSelectCols += ", `_source`"
+			}
+			nonZeroPred := t.vectorFieldExistsPredR70(resolvedField, b)
 			topSubquery := fmt.Sprintf(
-				"`_id` IN (SELECT `_id` FROM (SELECT `_id` FROM `%s`.`%s` WHERE %s ORDER BY %s %s LIMIT %d) `_knn_top`)",
+				"`_id` IN (SELECT `_id` FROM (SELECT `_id` FROM (SELECT %s FROM `%s`.`%s` WHERE %s ORDER BY %s %s LIMIT %d) `_knn_ann` WHERE %s LIMIT %d) `_knn_top`)",
+				annSelectCols,
 				escapedDB,
 				escapedTable,
 				strings.Join(annWhereParts, " AND "),
 				annExpr,
 				annDir,
+				annFetchLimit,
+				nonZeroPred,
 				topLimit,
 			)
 			conds = append(conds, topSubquery)
@@ -1331,6 +1349,9 @@ func (t *Transpiler) resolveKNNANNFuncR67(
 	filterConds []string,
 	nctx *nestedCtx,
 ) (annFn string, annDir string, ok bool) {
+	if t == nil || t.Schema == nil || !t.Schema.VectorANNActive {
+		return "", "", false
+	}
 	if !t.Opts.AllowANNPushdown {
 		return "", "", false
 	}
@@ -1338,10 +1359,11 @@ func (t *Transpiler) resolveKNNANNFuncR67(
 	if annMode != "hnsw" && annMode != "ivf" {
 		return "", "", false
 	}
-	if !t.inTopLevelKNN || nctx != nil || t.activeHasRescoreOrMinScore || kq == nil || kq.Similarity != nil {
+	isTopKNN := t.inTopLevelKNN || (t.topLevelQueryKNN != nil && kq == t.topLevelQueryKNN)
+	if !isTopKNN || nctx != nil || t.activeHasRescoreOrMinScore || kq == nil || kq.Similarity != nil {
 		return "", "", false
 	}
-	if b.Kind != schema.StoragePromotedVector || b.ColumnName == "" || b.NotIndexed || b.VectorDims <= 0 || b.AutoDims {
+	if !t.isANNVectorColumnR70(b) {
 		return "", "", false
 	}
 	if elemType != "float" || isQuantizedVectorForANNR67(t.Schema, resolvedField, b) {
