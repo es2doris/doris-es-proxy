@@ -35,7 +35,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
 )
 
-const watcherRedactedSecretR69 = "::es_redacted::"
+const watcherRedactedSecretR69 = "::es_redacted::" // #nosec G101 -- Elasticsearch redaction placeholder sentinel, not a credential
 
 func buildNestedSettingsMapR69(flat map[string]any) map[string]any {
 	nested := make(map[string]any)

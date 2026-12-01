@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -53,18 +54,12 @@ var (
 
 func generateESAutoIDRound60() string {
 	var b [15]byte
+	var msBuf [8]byte
 	ms := uint64(time.Now().UnixMilli()) // #nosec G115 -- UnixMilli is non-negative UTC timestamp
-	b[0] = byte(ms >> 40)
-	b[1] = byte(ms >> 32)
-	b[2] = byte(ms >> 24)
-	b[3] = byte(ms >> 16)
-	b[4] = byte(ms >> 8)
-	b[5] = byte(ms)
+	binary.BigEndian.PutUint64(msBuf[:], ms)
+	copy(b[0:6], msBuf[2:8])
 	seq := esAutoIDSeqR69.Add(1)
-	b[6] = byte(seq >> 24)
-	b[7] = byte(seq >> 16)
-	b[8] = byte(seq >> 8)
-	b[9] = byte(seq)
+	binary.BigEndian.PutUint32(b[6:10], seq)
 	_, _ = rand.Read(b[10:])
 	return sortableB64R69.EncodeToString(b[:])
 }
