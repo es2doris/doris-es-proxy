@@ -220,6 +220,7 @@ type IndexSchema struct {
 	DorisDB                  string
 	DorisTable               string
 	Buckets                  int
+	HasExplicitBuckets       bool
 	Fields                   map[string]FieldBinding
 	OrderedFields            []FieldBinding
 	NestedRoots              map[string]string // Maps ES nested path (e.g. "columns") -> Doris column ("n__columns")
@@ -1001,6 +1002,7 @@ func (s *IndexSchema) RefreshMappingHash() string {
 		DorisDB                  string
 		DorisTable               string
 		Buckets                  int
+		HasExplicitBuckets       bool
 		MaxTotalFields           int
 		MaxNestedFields          int
 		HasExplicitNestedLimit   bool
@@ -1032,6 +1034,7 @@ func (s *IndexSchema) RefreshMappingHash() string {
 		DorisDB:                  s.DorisDB,
 		DorisTable:               s.DorisTable,
 		Buckets:                  s.Buckets,
+		HasExplicitBuckets:       s.HasExplicitBuckets,
 		MaxTotalFields:           s.MaxTotalFields,
 		MaxNestedFields:          s.MaxNestedFields,
 		HasExplicitNestedLimit:   s.HasExplicitNestedLimit,

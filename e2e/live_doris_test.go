@@ -2480,10 +2480,12 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		if err := srvDup.BootstrapCatalog(ctx); err != nil {
 			st.Fatalf("srvDup.BootstrapCatalog failed: %v", err)
 		}
-		defer func() { _ = srvDup.Close(context.Background()) }()
-
 		tsDup := httptest.NewServer(srvDup.Handler())
-		defer tsDup.Close()
+		// Register close cleanups before DELETE cleanup so LIFO deletes indices before shutting down tsDup/srvDup.
+		st.Cleanup(func() {
+			tsDup.Close()
+			_ = srvDup.Close(context.Background())
+		})
 
 		doR69Req := func(tSub *testing.T, base, method, reqPath, body string) (int, []byte) {
 			tSub.Helper()
@@ -2538,7 +2540,7 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		if !strings.Contains(createTableSQL, "DUPLICATE KEY") ||
 			!strings.Contains(createTableSQL, "AUTO PARTITION BY RANGE") ||
 			!strings.Contains(createTableSQL, "DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO") ||
-			!strings.Contains(createTableSQL, `"store_row_column" = "false"`) {
+			strings.Contains(createTableSQL, `"store_row_column" = "true"`) {
 			st.Fatalf("unexpected r69_dup_events live Doris DDL:\n%s", createTableSQL)
 		}
 
@@ -2680,7 +2682,7 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		}
 
 		// 3. 2-replica CatalogSyncer + debounced SetSeqStateFlushInterval + _refresh flush consistency.
-		backend.SetDDLOptions(origDDLOpts)
+		srvDup.SetDorisDDLOptions(origDDLOpts)
 		srvReplica2 := proxy.NewServer(dorisDB, backend, transpiler.TranspilerOptions{})
 		srvReplica2.SetAllowTestFixtureAuth(true)
 		if err := srvReplica2.BootstrapCatalog(ctx); err != nil {

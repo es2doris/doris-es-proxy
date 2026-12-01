@@ -215,7 +215,7 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	}
 
 	var bucketClause string
-	if opts.BucketsAuto && s.Buckets <= 0 {
+	if opts.BucketsAuto && !s.HasExplicitBuckets && (s.Buckets <= 0 || s.Buckets == 8) {
 		bucketClause = "DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO"
 	} else {
 		buckets := s.Buckets
