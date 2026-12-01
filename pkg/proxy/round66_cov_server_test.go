@@ -245,15 +245,10 @@ func TestRound66CovServer_BulkUpdateByQueryDeleteByQueryAndDocOps(t *testing.T) 
 
 func waitR66CovTaskDone(t *testing.T, h http.Handler, taskID string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntilR69(t, 3*time.Second, "async task "+taskID, func() bool {
 		code, _, body, _ := doR66CovHTTP(t, h, http.MethodGet, "/_tasks/"+taskID, "", nil)
-		if code == http.StatusOK && body["completed"] == true {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("async task %s did not complete in time", taskID)
+		return code == http.StatusOK && body["completed"] == true
+	})
 }
 
 func TestRound66CovServer_MSearchScrollAndUnifiedMatchedFieldsHighlight(t *testing.T) {

@@ -619,9 +619,8 @@ func TestRound68_Compat9_AsyncAutoPromote_CapsAndSafeRegex(t *testing.T) {
 	unlockCheck := s.LockIndexDDL("async_promo")
 	unlockCheck()
 	// Verify task registry recorded the backfill task and wait briefly for completion.
-	deadline := time.Now().Add(2 * time.Second)
-	foundTask := false
-	for time.Now().Before(deadline) {
+	waitUntilR69(t, 2*time.Second, "auto_promote_backfill task registered in taskRegistry", func() bool {
+		foundTask := false
 		for _, entry := range s.getTaskRegistry().activeEntries() {
 			if entry.action == "indices:admin/mapping/auto_promote_backfill" {
 				foundTask = true
@@ -635,12 +634,6 @@ func TestRound68_Compat9_AsyncAutoPromote_CapsAndSafeRegex(t *testing.T) {
 			}
 		}
 		s.getTaskRegistry().mu.RUnlock()
-		if foundTask {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !foundTask {
-		t.Fatalf("expected auto_promote_backfill task registered in taskRegistry")
-	}
+		return foundTask
+	})
 }

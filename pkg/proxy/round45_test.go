@@ -328,7 +328,8 @@ func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
 	var flushCalls atomic.Int32
 	coal := newStreamLoadCoalescer(func(bgCtx context.Context, table string, ndjson []byte, syncRefresh bool) error {
 		flushCalls.Add(1)
-		time.Sleep(40 * time.Millisecond)
+		timer := time.NewTimer(40 * time.Millisecond)
+		<-timer.C
 		return bgCtx.Err()
 	})
 	coal.Configure(15*time.Millisecond, 1024*1024)

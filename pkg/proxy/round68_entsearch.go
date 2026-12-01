@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -714,7 +715,7 @@ func sortQueryRulesByPriorityR68(rules []map[string]any) {
 }
 
 func (s *Server) validateRuleQueryTargetsExistR68(bodyBytes []byte) (int, string, string) {
-	if len(bytesTrimSpaceR68(bodyBytes)) == 0 {
+	if len(bytes.TrimSpace(bodyBytes)) == 0 {
 		return 0, "", ""
 	}
 	var root map[string]any
@@ -785,10 +786,6 @@ func (s *Server) firstMissingRulesetIDsLockedR68(ids []string) string {
 		}
 	}
 	return ""
-}
-
-func bytesTrimSpaceR68(b []byte) []byte {
-	return []byte(strings.TrimSpace(string(b)))
 }
 
 var trailingCommaBeforeCloseReR68 = regexp.MustCompile(`,(\s*[}\]])`)

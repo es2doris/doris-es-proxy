@@ -3400,14 +3400,6 @@ func isNonTraversableMappedLeafTypeR63(esType string) bool {
 	return false
 }
 
-func formatJavaDoubleR63(f float64) string {
-	s := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.ContainsAny(s, ".eE") {
-		s += ".0"
-	}
-	return s
-}
-
 // preNormalizeSearchBodyR63 validates and normalizes raw search JSON before `json.Unmarshal`:
 //  1. Strips legacy ES 7 `percolate.document_type` when `!isES8`.
 //  2. Validates `random_sampler.probability` (`0 < p < 0.5 || p == 1.0`) and normalizes `p == 1.0` so `esast` accepts it.
@@ -3476,13 +3468,13 @@ func preNormalizeSearchBodyR63(bodyBytes []byte, isES8 bool) ([]byte, int, strin
 						if p, okF := toFloat64(rawP); okF {
 							if p <= 0.0 {
 								return http.StatusBadRequest, "illegal_argument_exception",
-									fmt.Sprintf("[probability] must be greater than 0.0, was [%s]", formatJavaDoubleR63(p))
+									fmt.Sprintf("[probability] must be greater than 0.0, was [%s]", formatJavaDoubleRound60(p))
 							} else if p == 1.0 {
 								rsMap["probability"] = 0.4999999
 								mutated = true
 							} else if !(p > 0.0 && p <= 0.5) {
 								return http.StatusBadRequest, "illegal_argument_exception",
-									fmt.Sprintf("[probability] must be between 0.0 and 0.5 or exactly 1.0, was [%s]", formatJavaDoubleR63(p))
+									fmt.Sprintf("[probability] must be between 0.0 and 0.5 or exactly 1.0, was [%s]", formatJavaDoubleRound60(p))
 							}
 						}
 					}
@@ -3492,7 +3484,7 @@ func preNormalizeSearchBodyR63(bodyBytes []byte, isES8 bool) ([]byte, int, strin
 						if rawS, hasS := esMap["sigma"]; hasS && rawS != nil {
 							if sig, okF := toFloat64(rawS); okF && sig < 0 {
 								return http.StatusBadRequest, "illegal_argument_exception",
-									fmt.Sprintf("[sigma] must be greater than or equal to 0. Found [%s] in [%s]", formatJavaDoubleR63(sig), aggName)
+									fmt.Sprintf("[sigma] must be greater than or equal to 0. Found [%s] in [%s]", formatJavaDoubleRound60(sig), aggName)
 							}
 						}
 					}

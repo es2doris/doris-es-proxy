@@ -21511,7 +21511,15 @@ func toFloat64(v any) (float64, bool) {
 			return 0, false
 		}
 		return tv, true
+	case float32:
+		f := float64(tv)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case int64:
+		return float64(tv), true
+	case int32:
 		return float64(tv), true
 	case int:
 		return float64(tv), true
@@ -24339,39 +24347,11 @@ func collectSchemaAwareScalarValues(doc map[string]any, field string, pathSegs [
 	return vals
 }
 
-func deepCloneAnySlice(s []any) []any {
-	if s == nil {
-		return nil
-	}
-	cp := make([]any, len(s))
-	for i, elem := range s {
-		switch tv := elem.(type) {
-		case map[string]any:
-			cp[i] = deepCloneDocMap(tv)
-		case []any:
-			cp[i] = deepCloneAnySlice(tv)
-		default:
-			cp[i] = elem
-		}
-	}
-	return cp
-}
-
 func deepCloneDocMap(m map[string]any) map[string]any {
 	if m == nil {
 		return nil
 	}
-	cp := make(map[string]any, len(m))
-	for k, v := range m {
-		switch sub := v.(type) {
-		case map[string]any:
-			cp[k] = deepCloneDocMap(sub)
-		case []any:
-			cp[k] = deepCloneAnySlice(sub)
-		default:
-			cp[k] = v
-		}
-	}
+	cp, _ := deepCloneAnyR68(m).(map[string]any)
 	return cp
 }
 

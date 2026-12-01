@@ -165,7 +165,16 @@ func TestRound4_P0_CoalescerDrain_TermsLookup_CacheAndAutoPromote_MultiIndexMetr
 	go func() {
 		coalesceDone <- srv.coalescer.Submit(context.Background(), "es_compat__ryow_idx", []byte(`{"_id":"2","_version":99,"_source":"{\"title\":\"flushed_on_close\"}","_doc":{}}`+"\n"), false)
 	}()
-	time.Sleep(15 * time.Millisecond)
+	waitUntilR69(t, 2*time.Second, "pending coalescer batch enqueued", func() bool {
+		sh := srv.coalescer.getShard("es_compat__ryow_idx")
+		if sh == nil {
+			return false
+		}
+		sh.mu.Lock()
+		queued := sh.batch != nil
+		sh.mu.Unlock()
+		return queued
+	})
 	if err := srv.Close(context.Background()); err != nil {
 		t.Fatalf("expected srv.Close to succeed, got %v", err)
 	}

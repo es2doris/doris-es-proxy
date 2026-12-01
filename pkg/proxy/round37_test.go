@@ -467,7 +467,7 @@ func TestRound37_F17_F18_NowDetectionAndCoalescerCanceledWaiterAbort(t *testing.
 		atomic.AddInt64(&flushes, 1)
 		return nil
 	})
-	coal.Configure(40*time.Millisecond, 1024*1024)
+	coal.Configure(15*time.Millisecond, 1024*1024)
 	defer func() { _ = coal.Close(context.Background()) }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
@@ -475,7 +475,16 @@ func TestRound37_F17_F18_NowDetectionAndCoalescerCanceledWaiterAbort(t *testing.
 	if err := coal.Submit(ctx, "tbl_cancel", []byte(`{"_id":"1"}`), false); err == nil {
 		t.Fatalf("expected Submit with 5ms timeout to return context error")
 	}
-	time.Sleep(60 * time.Millisecond)
+	waitUntilR69(t, 2*time.Second, "canceled coalescer batch timer cleanup", func() bool {
+		sh := coal.getShard("tbl_cancel")
+		if sh == nil {
+			return true
+		}
+		sh.mu.Lock()
+		done := sh.batch == nil && len(sh.inflight) == 0
+		sh.mu.Unlock()
+		return done
+	})
 	if got := atomic.LoadInt64(&flushes); got != 0 {
 		t.Fatalf("expected 0 backend flushes when sole waiter canceled before timer fired, got %d", got)
 	}

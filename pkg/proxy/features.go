@@ -2783,7 +2783,7 @@ func (s *Server) callerAuthorizedForTargetLockedR69(r *http.Request, target stri
 	}
 	p := securityPrincipalFromRequestR67(r)
 	if p == nil {
-		return !s.hasAuthConfiguredR68(), true
+		return !s.hasAuthConfiguredLockedR69(), true
 	}
 	if s.principalIsSuperuserLockedR67(p) {
 		return true, false
@@ -3621,14 +3621,28 @@ func (s *Server) resolveFLSRulesByTargetLockedR68(roleMaps []map[string]any, tar
 	return rulesByIdx
 }
 
-func (s *Server) hasAuthConfiguredR68() bool {
+func (s *Server) hasStaticAuthConfiguredR69() bool {
 	if s == nil {
 		return false
 	}
 	s.authMu.RLock()
 	hasStatic := (strings.TrimSpace(s.basicAuthUser) != "" && s.basicAuthPass != "") || strings.TrimSpace(s.apiKey) != ""
 	s.authMu.RUnlock()
-	if hasStatic {
+	return hasStatic
+}
+
+func (s *Server) hasAuthConfiguredLockedR69() bool {
+	if s == nil {
+		return false
+	}
+	return s.hasStaticAuthConfiguredR69() || s.hasDynamicSecurityLockedR67()
+}
+
+func (s *Server) hasAuthConfiguredR68() bool {
+	if s == nil {
+		return false
+	}
+	if s.hasStaticAuthConfiguredR69() {
 		return true
 	}
 	s.mu.RLock()

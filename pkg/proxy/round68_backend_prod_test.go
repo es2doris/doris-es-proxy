@@ -290,7 +290,9 @@ func TestRound68_Observability_ReadyzDrainingContextDecouplingAndQuietAccessLog(
 		defer wg.Done()
 		st2, p2 = srv.readyzCache.check(context.Background(), srv)
 	}()
-	time.Sleep(15 * time.Millisecond)
+	readyzTimer := time.NewTimer(15 * time.Millisecond)
+	<-readyzTimer.C
+	readyzTimer.Stop()
 	close(slowBE.release)
 	wg.Wait()
 	if st1 != http.StatusOK || st2 != http.StatusOK || p2["status"] != "ready" {
@@ -600,7 +602,9 @@ func TestRound68_BM25Cache_RowCapPrecountOverCapPreservationAndDetachedCtx(t *te
 		defer wg.Done()
 		srv.populateCorpusBM25StatsWithCacheR67(context.Background(), idxSchema, sReq, &o2)
 	}()
-	time.Sleep(15 * time.Millisecond)
+	scanTimer := time.NewTimer(15 * time.Millisecond)
+	<-scanTimer.C
+	scanTimer.Stop()
 	close(releaseScan)
 	wg.Wait()
 	if len(o2.CorpusBM25Stats) == 0 {
@@ -886,22 +890,21 @@ func TestRound68_Coalescer_SerializedFlushOrderingAndIdleShardPruning(t *testing
 			t.Errorf("b2 submit failed: %v", err)
 		}
 	}()
-	for {
+	waitUntilR69(t, 2*time.Second, "b2 queued in shard batch", func() bool {
 		sh := c.getShard("ord_tbl")
 		sh.mu.Lock()
 		hasB2 := sh.batch != nil
 		sh.mu.Unlock()
-		if hasB2 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return hasB2
+	})
 
 	flushDone := make(chan error, 1)
 	go func() {
 		flushDone <- c.FlushTable(ctx, "ord_tbl")
 	}()
-	time.Sleep(20 * time.Millisecond)
+	flushOrderTimer := time.NewTimer(20 * time.Millisecond)
+	<-flushOrderTimer.C
+	flushOrderTimer.Stop()
 	mu.Lock()
 	beforeRelease := append([]string(nil), events...)
 	mu.Unlock()

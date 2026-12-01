@@ -4471,7 +4471,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		args := splitTopLevelArgs(colExpr[len("array_map(") : len(colExpr)-1])
 		if len(args) >= 2 {
 			lambda := strings.TrimSpace(args[0])
-			if arrowIdx := findTopLevelLambdaArrowR66Mem(lambda); arrowIdx > 0 {
+			if arrowIdx := findTopLevelLambdaArrowR64(lambda); arrowIdx > 0 {
 				paramPart := strings.TrimSpace(lambda[:arrowIdx])
 				bodyExpr := strings.TrimSpace(lambda[arrowIdx+2:])
 				var paramNames []string
@@ -6365,7 +6365,7 @@ func memArrayMapCastType(expr string) (bool, string) {
 		return false, ""
 	}
 	lambdaArg := strings.TrimSpace(args[0])
-	arrowIdx := findTopLevelLambdaArrowR66Mem(lambdaArg)
+	arrowIdx := findTopLevelLambdaArrowR64(lambdaArg)
 	if arrowIdx < 0 {
 		return false, ""
 	}

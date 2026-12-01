@@ -691,7 +691,16 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	go func() {
 		errCh <- c.Submit(cancelCtx, "tbl_timer", []byte(`{"_id":"cancel1"}`+"\n"), false)
 	}()
-	time.Sleep(2 * time.Millisecond)
+	waitUntilR69(t, 2*time.Second, "tbl_timer batch queued", func() bool {
+		sh := c.getShard("tbl_timer")
+		if sh == nil {
+			return false
+		}
+		sh.mu.Lock()
+		queued := sh.batch != nil
+		sh.mu.Unlock()
+		return queued
+	})
 	cancel()
 	if err := <-errCh; !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
@@ -702,7 +711,16 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	go func() {
 		doneCh <- c.Submit(context.Background(), "tbl_pending", []byte(`{"_id":"docA"}`+"\n"), false)
 	}()
-	time.Sleep(3 * time.Millisecond)
+	waitUntilR69(t, 2*time.Second, "tbl_pending docA queued", func() bool {
+		sh := c.getShard("tbl_pending")
+		if sh == nil {
+			return false
+		}
+		sh.mu.Lock()
+		queued := sh.batch != nil
+		sh.mu.Unlock()
+		return queued
+	})
 	if err := c.FlushTableIfDocPending(context.Background(), "tbl_pending", "otherDoc"); err != nil {
 		t.Fatalf("FlushTableIfDocPending miss failed: %v", err)
 	}
@@ -722,7 +740,9 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	go func() {
 		flushAllErr <- c.FlushAll(context.Background())
 	}()
-	time.Sleep(3 * time.Millisecond)
+	waitFlushAll := time.NewTimer(3 * time.Millisecond)
+	<-waitFlushAll.C
+	waitFlushAll.Stop()
 	close(releaseFlush)
 	if err := <-flushAllErr; err != nil {
 		t.Fatalf("FlushAll failed: %v", err)
@@ -771,7 +791,9 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	entry := srv.getTaskRegistry().register("test:action", "desc", 1.0, nil, func() {})
 	tCtx, tCancel := context.WithCancel(context.WithValue(context.Background(), taskEntryContextKey{}, entry))
 	go func() {
-		time.Sleep(10 * time.Millisecond)
+		tt := time.NewTimer(10 * time.Millisecond)
+		<-tt.C
+		tt.Stop()
 		entry.notifyRethrottle(-1) // unthrottle immediately
 	}()
 	if err := applyTaskThrottleAndProgressRound60(tCtx, 5, 1.0); err != nil {
@@ -779,7 +801,9 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	}
 	entry.notifyRethrottle(0.5)
 	go func() {
-		time.Sleep(10 * time.Millisecond)
+		tt := time.NewTimer(10 * time.Millisecond)
+		<-tt.C
+		tt.Stop()
 		tCancel()
 	}()
 	if err := applyTaskThrottleAndProgressRound60(tCtx, 5, 0.5); !errors.Is(err, context.Canceled) {
@@ -797,16 +821,12 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 		t.Fatalf("expected task id from async launch, got %d %s", recPanic.Code, recPanic.Body.String())
 	}
 	taskID, _ := panicLaunchResp["task"].(string)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntilR69(t, 2*time.Second, "async panic task completion", func() bool {
 		getReq := httptest.NewRequest(http.MethodGet, "/_tasks/"+taskID, nil)
 		getRec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(getRec, getReq)
-		if getRec.Code == http.StatusOK && strings.Contains(getRec.Body.String(), `"completed":true`) && strings.Contains(getRec.Body.String(), "internal_server_error") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return getRec.Code == http.StatusOK && strings.Contains(getRec.Body.String(), `"completed":true`) && strings.Contains(getRec.Body.String(), "internal_server_error")
+	})
 
 	recErr := httptest.NewRecorder()
 	reqErr := httptest.NewRequest(http.MethodPost, "/_reindex?wait_for_completion=false", strings.NewReader(`{}`))
@@ -816,16 +836,12 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	var errLaunchResp map[string]any
 	_ = json.Unmarshal(recErr.Body.Bytes(), &errLaunchResp)
 	errTaskID, _ := errLaunchResp["task"].(string)
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntilR69(t, 2*time.Second, "async error status task completion", func() bool {
 		getReq := httptest.NewRequest(http.MethodGet, "/_tasks/"+errTaskID, nil)
 		getRec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(getRec, getReq)
-		if getRec.Code == http.StatusOK && strings.Contains(getRec.Body.String(), `"completed":true`) && strings.Contains(getRec.Body.String(), "task failed with status 400") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return getRec.Code == http.StatusOK && strings.Contains(getRec.Body.String(), `"completed":true`) && strings.Contains(getRec.Body.String(), "task failed with status 400")
+	})
 }
 
 func TestRound66CovBackends_DirectMemAndHelperBranches(t *testing.T) {

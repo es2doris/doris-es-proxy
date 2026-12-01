@@ -6521,8 +6521,8 @@ func ApplyGeoGridProcessorR64(doc map[string]any, cfg map[string]any) error {
 		precision = zoom
 		if targetFormat == "wkt" {
 			shapeVal = fmt.Sprintf("BBOX (%s, %s, %s, %s)",
-				formatJavaDoubleR63(leftLon), formatJavaDoubleR63(rightLon),
-				formatJavaDoubleR63(topLat), formatJavaDoubleR63(botLat))
+				formatJavaDoubleRound60(leftLon), formatJavaDoubleRound60(rightLon),
+				formatJavaDoubleRound60(topLat), formatJavaDoubleRound60(botLat))
 		} else {
 			shapeVal = map[string]any{
 				"type": "Envelope",
@@ -6554,8 +6554,8 @@ func ApplyGeoGridProcessorR64(doc map[string]any, cfg map[string]any) error {
 		precision = len(cellStr)
 		if targetFormat == "wkt" {
 			shapeVal = fmt.Sprintf("BBOX (%s, %s, %s, %s)",
-				formatJavaDoubleR63(lonMin), formatJavaDoubleR63(lonMax),
-				formatJavaDoubleR63(latMax), formatJavaDoubleR63(latMin))
+				formatJavaDoubleRound60(lonMin), formatJavaDoubleRound60(lonMax),
+				formatJavaDoubleRound60(latMax), formatJavaDoubleRound60(latMin))
 		} else {
 			shapeVal = map[string]any{
 				"type": "Envelope",
@@ -6594,7 +6594,7 @@ func ApplyGeoGridProcessorR64(doc map[string]any, cfg map[string]any) error {
 		if targetFormat == "wkt" {
 			pts := make([]string, 0, len(boundary))
 			for _, pt := range boundary {
-				pts = append(pts, formatJavaDoubleR63(pt[1])+" "+formatJavaDoubleR63(pt[0]))
+				pts = append(pts, formatJavaDoubleRound60(pt[1])+" "+formatJavaDoubleRound60(pt[0]))
 			}
 			shapeVal = "POLYGON ((" + strings.Join(pts, ", ") + "))"
 		} else {

@@ -155,10 +155,10 @@ func TestRound58_F2_PITAndScrollLifecycle(t *testing.T) {
 
 	_, _, pitRespExp, _ := doRound58Req(t, handler, http.MethodPost, "/r58_pit_idx/_pit?keep_alive=2ms", "", nil)
 	pitIDExp, _ := pitRespExp["id"].(string)
-	time.Sleep(12 * time.Millisecond)
-	if c, _, _, rawExp := doRound58Req(t, handler, http.MethodPost, "/_search", fmt.Sprintf(`{"pit":{"id":%q}}`, pitIDExp), nil); c != http.StatusNotFound || !strings.Contains(rawExp, "search_context_missing_exception") {
-		t.Fatalf("expected 404 search_context_missing_exception on expired PIT, got %d %s", c, rawExp)
-	}
+	waitUntilR69(t, 2*time.Second, "PIT TTL expiration", func() bool {
+		c, _, _, rawExp := doRound58Req(t, handler, http.MethodPost, "/_search", fmt.Sprintf(`{"pit":{"id":%q}}`, pitIDExp), nil)
+		return c == http.StatusNotFound && strings.Contains(rawExp, "search_context_missing_exception")
+	})
 
 	// 5. Scroll lifecycle: method guard, invalid duration, from>0, scroll+pit, clear & expiry
 	if c, _, _, _ := doRound58Req(t, handler, http.MethodPut, "/_search/scroll", `{"scroll_id":"abc"}`, nil); c != http.StatusMethodNotAllowed {
@@ -219,10 +219,10 @@ func TestRound58_F2_PITAndScrollLifecycle(t *testing.T) {
 
 	_, _, scExpInit, _ := doRound58Req(t, handler, http.MethodPost, "/r58_pit_idx/_search?scroll=2ms", `{"size":1}`, nil)
 	scExpID, _ := scExpInit["_scroll_id"].(string)
-	time.Sleep(12 * time.Millisecond)
-	if c, _, _, _ := doRound58Req(t, handler, http.MethodPost, "/_search/scroll", fmt.Sprintf(`{"scroll_id":%q}`, scExpID), nil); c != http.StatusNotFound {
-		t.Fatalf("expected 404 on expired scroll_id, got %d", c)
-	}
+	waitUntilR69(t, 2*time.Second, "scroll TTL expiration", func() bool {
+		c, _, _, _ := doRound58Req(t, handler, http.MethodPost, "/_search/scroll", fmt.Sprintf(`{"scroll_id":%q}`, scExpID), nil)
+		return c == http.StatusNotFound
+	})
 }
 
 func TestRound58_F3_TransformAndRollupMaterialization(t *testing.T) {

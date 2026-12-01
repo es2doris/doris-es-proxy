@@ -485,11 +485,16 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 	// 4. QueryResultCache auth/runas isolation on size > 0 queries.
 	srv.SetQueryCacheTTL(30*time.Second, 64)
 	searchBody := `{"size":5,"query":{"match_all":{}}}`
+	// Granting read on filtered alias_acme MUST NOT grant direct read on backing concrete index cat_shared.
 	st, _, _, raw = doR66Req(t, h, http.MethodPost, "/cat_shared/_search", searchBody, basic("acme_user", "acme-pw"))
+	if st != http.StatusForbidden {
+		t.Fatalf("expected 403 for acme_user querying backing index cat_shared directly, got %d %s", st, raw)
+	}
+	st, _, _, raw = doR66Req(t, h, http.MethodPost, "/alias_acme/_search", searchBody, basic("acme_user", "acme-pw"))
 	if st != http.StatusOK {
 		t.Fatalf("search as acme_user failed: %d %s", st, raw)
 	}
-	st, _, _, raw = doR66Req(t, h, http.MethodPost, "/cat_shared/_search", searchBody, basic("acme_user", "acme-pw"))
+	st, _, _, raw = doR66Req(t, h, http.MethodPost, "/alias_acme/_search", searchBody, basic("acme_user", "acme-pw"))
 	if st != http.StatusOK {
 		t.Fatalf("cached search as acme_user failed: %d %s", st, raw)
 	}
@@ -499,7 +504,7 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 	}
 
 	// Different user / runas header MUST miss cache rather than reusing acme_user's cached result.
-	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/cat_shared/_search", searchBody, basic("cat_user", "cat-pw"))
+	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/alias_acme/_search", searchBody, basic("cat_user", "cat-pw"))
 	if st != http.StatusOK {
 		t.Fatalf("search as cat_user failed: %d", st)
 	}
@@ -510,14 +515,14 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 
 	runAsHdr := basic("cat_user", "cat-pw")
 	runAsHdr["es-security-runas-user"] = "acme_user"
-	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/cat_shared/_search", searchBody, runAsHdr)
+	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/alias_acme/_search", searchBody, runAsHdr)
 	if st != http.StatusForbidden {
 		t.Fatalf("expected 403 without run_as privilege, got %d", st)
 	}
 	srv.mu.Lock()
 	srv.securityRoles["dls_all_role"]["run_as"] = []any{"acme_user"}
 	srv.mu.Unlock()
-	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/cat_shared/_search", searchBody, runAsHdr)
+	st, _, _, _ = doR66Req(t, h, http.MethodPost, "/alias_acme/_search", searchBody, runAsHdr)
 	if st != http.StatusOK {
 		t.Fatalf("search with runas failed: %d", st)
 	}

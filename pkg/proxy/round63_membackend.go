@@ -229,7 +229,7 @@ func hasNestedLambdaExprR66Mem(sqlStr string) bool {
 				continue
 			}
 			lambdaArg := parts[0]
-			if arrowIdx := findTopLevelLambdaArrowR66Mem(lambdaArg); arrowIdx > 0 {
+			if arrowIdx := findTopLevelLambdaArrowR64(lambdaArg); arrowIdx > 0 {
 				lambdaBody := lambdaArg[arrowIdx+2:]
 				if containsSQLArrowOutsideLiteralsR66Mem(lambdaBody) {
 					return true
@@ -238,67 +238,6 @@ func hasNestedLambdaExprR66Mem(sqlStr string) bool {
 		}
 	}
 	return false
-}
-
-func findTopLevelLambdaArrowR66Mem(s string) int {
-	depth := 0
-	inSingle, inDouble, inBacktick := false, false, false
-	for i := 0; i < len(s)-1; i++ {
-		c := s[i]
-		if inSingle {
-			if c == '\\' && i+1 < len(s) {
-				i++
-				continue
-			}
-			if c == '\'' {
-				if i+1 < len(s) && s[i+1] == '\'' {
-					i++
-					continue
-				}
-				inSingle = false
-			}
-			continue
-		}
-		if inDouble {
-			if c == '\\' && i+1 < len(s) {
-				i++
-				continue
-			}
-			if c == '"' {
-				inDouble = false
-			}
-			continue
-		}
-		if inBacktick {
-			if c == '`' {
-				if i+1 < len(s) && s[i+1] == '`' {
-					i++
-					continue
-				}
-				inBacktick = false
-			}
-			continue
-		}
-		switch c {
-		case '\'':
-			inSingle = true
-		case '"':
-			inDouble = true
-		case '`':
-			inBacktick = true
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		case '-':
-			if depth == 0 && s[i+1] == '>' {
-				return i
-			}
-		}
-	}
-	return -1
 }
 
 var (

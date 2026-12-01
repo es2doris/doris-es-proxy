@@ -50,10 +50,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var (
-	version  = "v0.24.0"
-	osExitFn = os.Exit
-)
+var version = "v0.24.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -898,12 +895,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	return nil
 }
 
-func runTranspileSubcommand(args []string) {
-	if err := runTranspileSubcommandErr(args, os.Stdin, os.Stdout, os.Stderr); err != nil {
-		log.Fatalf("%v", err)
-	}
-}
-
 func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("transpile", flag.ContinueOnError)
 	if stderr != nil {
@@ -1011,12 +1002,6 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 	return nil
 }
 
-func runDDLSubcommand(args []string) {
-	if err := runDDLSubcommandErr(args, os.Stdin, os.Stdout, os.Stderr); err != nil {
-		log.Fatalf("%v", err)
-	}
-}
-
 func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("ddl", flag.ContinueOnError)
 	if stderr != nil {
@@ -1055,12 +1040,6 @@ func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Write
 	idxSchema := schema.CompileIndexSchema(*dorisDB, *indexName, spec)
 	_, _ = fmt.Fprintln(stdout, schema.GenerateCreateTableDDLWithOptions(idxSchema, ddlOpts))
 	return nil
-}
-
-func runDoctorSubcommand(args []string) {
-	if err := runDoctorSubcommandErr(args, os.Stdout, os.Stderr); err != nil {
-		osExitFn(1)
-	}
 }
 
 func runDoctorSubcommandErr(args []string, stdout, stderr io.Writer) error {
@@ -1352,12 +1331,6 @@ func checkDoctorBEHTTP(ctx context.Context, feEndpoints string, nodes []proxy.Do
 		return ""
 	}
 	return fmt.Sprintf("%d/%d alive BE /api/health reachable", healthy, checked)
-}
-
-func runMigrateSchemaSubcommand(args []string) {
-	if err := runMigrateSchemaSubcommandErr(args, os.Stdout, os.Stderr); err != nil {
-		log.Fatalf("%v", err)
-	}
 }
 
 func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) error {
