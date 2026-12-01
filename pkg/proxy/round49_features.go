@@ -8266,6 +8266,11 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 			if s.ccrFollowers == nil {
 				s.ccrFollowers = make(map[string]map[string]any)
 			}
+			if _, exists := s.ccrFollowers[indexName]; !exists && len(s.ccrFollowers) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "ccr follower store limit reached")
+				return
+			}
 			s.ccrFollowers[indexName] = map[string]any{
 				"follower_index": indexName,
 				"remote_cluster": remoteCluster,
@@ -8496,6 +8501,11 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 			s.mu.Lock()
 			if s.ccrAutoFollow == nil {
 				s.ccrAutoFollow = make(map[string]map[string]any)
+			}
+			if _, exists := s.ccrAutoFollow[name]; !exists && len(s.ccrAutoFollow) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "ccr auto_follow store limit reached")
+				return
 			}
 			cp := deepCloneDocMap(body)
 			cp["active"] = true
@@ -11522,6 +11532,16 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		taskSettings, _ := body["task_settings"].(map[string]any)
 		if taskSettings == nil {
 			taskSettings = map[string]any{}
+		}
+		for _, sm := range []map[string]any{serviceSettings, taskSettings} {
+			if rawDim, hasDim := sm["dimensions"]; hasDim && rawDim != nil {
+				dims, okD := extractIntFromSettingMapR69(sm, "dimensions")
+				if !okD || dims < 1 || dims > maxInferenceEmbeddingDimensionsR70 {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("[dimensions] must be between 1 and %d", maxInferenceEmbeddingDimensionsR70))
+					return
+				}
+			}
 		}
 		ep := map[string]any{
 			"inference_id":     inferenceID,
@@ -14559,6 +14579,8 @@ func (s *Server) handleWatcherQueryWatches(w http.ResponseWriter, r *http.Reques
 	watches := make([]any, 0, len(ids))
 	for _, id := range ids {
 		wObj := deepCloneDocMap(s.watches[id])
+		delete(wObj, "__raw_watch")
+		redactWatcherSecretsR69(wObj)
 		hits = append(hits, map[string]any{
 			"_index":  ".watches",
 			"_id":     id,
@@ -14573,6 +14595,7 @@ func (s *Server) handleWatcherQueryWatches(w http.ResponseWriter, r *http.Reques
 		watchSpec := deepCloneDocMap(wObj)
 		delete(watchSpec, "status")
 		delete(watchSpec, "_id")
+		redactWatcherSecretsR69(watchSpec)
 		if watchSpec["actions"] == nil {
 			watchSpec["actions"] = map[string]any{}
 		}

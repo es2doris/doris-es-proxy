@@ -98,6 +98,9 @@ fuzz:
 	go test -fuzz='^FuzzCrossEndpointRBACDLSFLSMatrix$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzEntSearchConnectorsAndAPIKeyRestrictions$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzCoalescerAndScrollRaceSafety$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzWatcherMustacheAndSecretRestoreR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzDynamicRBACMultiTargetAndFLSDLSR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzSemanticTextChunkingAndInferenceBoundsR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 
 coverage:
 	rm -rf /tmp/covdata

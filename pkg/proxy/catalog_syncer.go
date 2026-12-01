@@ -145,10 +145,11 @@ func (cs *CatalogSyncer) LockIndexDDL(indexName string) func() {
 	}
 	cs.ddlMu.Lock()
 	entry, ok := cs.indexDDLMu[key]
-	if !ok || entry.pendingDelete {
+	if !ok {
 		entry = &refCountedDDLLockR69{}
 		cs.indexDDLMu[key] = entry
 	}
+	entry.pendingDelete = false
 	entry.refs++
 	cs.ddlMu.Unlock()
 

@@ -19,13 +19,14 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -220,42 +221,87 @@ func redactWatcherSecretsR69(v any) {
 	}
 }
 
+func watcherSecretDestinationMatchesR70(dstMap, prevMap map[string]any) bool {
+	if dstMap == nil || prevMap == nil {
+		return false
+	}
+	destKeys := []string{"scheme", "host", "port", "path", "url", "method"}
+	for _, k := range destKeys {
+		dv, hasD := dstMap[k]
+		pv, hasP := prevMap[k]
+		if !hasD && !hasP {
+			continue
+		}
+		if hasD != hasP {
+			return false
+		}
+		ds := strings.TrimSpace(fmt.Sprint(dv))
+		ps := strings.TrimSpace(fmt.Sprint(pv))
+		if k == "scheme" || k == "host" || k == "method" {
+			if !strings.EqualFold(ds, ps) {
+				return false
+			}
+		} else if ds != ps {
+			return false
+		}
+	}
+	return true
+}
+
 func restoreWatcherRedactedSecretsR69(dst, prev any) {
-	dMap, okD := dst.(map[string]any)
-	pMap, okP := prev.(map[string]any)
-	if !okD || !okP {
-		return
-	}
-	if dAuth, ok := dMap["auth"].(map[string]any); ok {
-		if pAuth, ok2 := pMap["auth"].(map[string]any); ok2 {
-			if dBasic, okB := dAuth["basic"].(map[string]any); okB {
-				if pBasic, okPB := pAuth["basic"].(map[string]any); okPB {
-					if pw, _ := dBasic["password"].(string); pw == watcherRedactedSecretR69 {
-						if origPW, has := pBasic["password"]; has {
-							dBasic["password"] = origPW
+	switch dTyped := dst.(type) {
+	case []any:
+		pSlice, okP := prev.([]any)
+		if !okP {
+			return
+		}
+		for i := 0; i < len(dTyped) && i < len(pSlice); i++ {
+			restoreWatcherRedactedSecretsR69(dTyped[i], pSlice[i])
+		}
+	case map[string]any:
+		pMap, okP := prev.(map[string]any)
+		if !okP || pMap == nil {
+			return
+		}
+		destUnchanged := watcherSecretDestinationMatchesR70(dTyped, pMap)
+		if destUnchanged {
+			if dAuth, ok := dTyped["auth"].(map[string]any); ok {
+				if pAuth, ok2 := pMap["auth"].(map[string]any); ok2 {
+					if dBasic, okB := dAuth["basic"].(map[string]any); okB {
+						if pBasic, okPB := pAuth["basic"].(map[string]any); okPB {
+							if pw, _ := dBasic["password"].(string); pw == watcherRedactedSecretR69 {
+								if origPW, has := pBasic["password"]; has {
+									dBasic["password"] = origPW
+								}
+							}
+						}
+					}
+				}
+			}
+			if dHdr, ok := dTyped["headers"].(map[string]any); ok {
+				if pHdr, ok2 := pMap["headers"].(map[string]any); ok2 {
+					for hk, hv := range dHdr {
+						if strings.EqualFold(hk, "authorization") && hv == watcherRedactedSecretR69 {
+							for phk, phv := range pHdr {
+								if strings.EqualFold(phk, hk) {
+									dHdr[hk] = phv
+									break
+								}
+							}
 						}
 					}
 				}
 			}
 		}
-	}
-	if dHdr, ok := dMap["headers"].(map[string]any); ok {
-		if pHdr, ok2 := pMap["headers"].(map[string]any); ok2 {
-			for hk, hv := range dHdr {
-				if strings.EqualFold(hk, "authorization") && hv == watcherRedactedSecretR69 {
-					for phk, phv := range pHdr {
-						if strings.EqualFold(phk, hk) {
-							dHdr[hk] = phv
-							break
-						}
-					}
+		for k, dv := range dTyped {
+			if k == "auth" || k == "headers" {
+				if !destUnchanged {
+					continue
 				}
 			}
-		}
-	}
-	for k, dv := range dMap {
-		if pv, exists := pMap[k]; exists {
-			restoreWatcherRedactedSecretsR69(dv, pv)
+			if pv, exists := pMap[k]; exists {
+				restoreWatcherRedactedSecretsR69(dv, pv)
+			}
 		}
 	}
 }
@@ -529,8 +575,78 @@ func formatMustacheScalarR69(v any) string {
 	return fmt.Sprint(v)
 }
 
+const (
+	maxWatcherMustacheDepthR70     = 16
+	maxWatcherMustacheStepsR70     = 10000
+	maxWatcherMustacheOutBytesR70  = 1 << 20 // 1 MiB
+	maxWatcherInProcessDepthR70    = 1
+	maxWatcherInProcessRespBytes   = 16 << 20 // 16 MiB
+	maxWatcherChainDepthR70        = 8
+	maxWatcherChainStepsR70        = 64
+	maxWatcherForeachIterationsR70 = 100
+)
+
+type mustacheBudgetR70 struct {
+	depth       int
+	maxDepth    int
+	steps       int
+	maxSteps    int
+	outBytes    int
+	maxOutBytes int
+}
+
+func newMustacheBudgetR70() *mustacheBudgetR70 {
+	return &mustacheBudgetR70{
+		maxDepth:    maxWatcherMustacheDepthR70,
+		maxSteps:    maxWatcherMustacheStepsR70,
+		maxOutBytes: maxWatcherMustacheOutBytesR70,
+	}
+}
+
+func (b *mustacheBudgetR70) exhausted() bool {
+	return b != nil && (b.depth > b.maxDepth || b.steps >= b.maxSteps || b.outBytes >= b.maxOutBytes)
+}
+
+func (b *mustacheBudgetR70) writeCapped(sb *strings.Builder, s string) bool {
+	if s == "" {
+		return true
+	}
+	if b == nil {
+		sb.WriteString(s)
+		return true
+	}
+	rem := b.maxOutBytes - b.outBytes
+	if rem <= 0 {
+		return false
+	}
+	if len(s) > rem {
+		sb.WriteString(s[:rem])
+		b.outBytes = b.maxOutBytes
+		return false
+	}
+	sb.WriteString(s)
+	b.outBytes += len(s)
+	return true
+}
+
 func renderMustacheStringR69(tmpl string, scopes ...map[string]any) string {
-	if !strings.Contains(tmpl, "{{") {
+	return renderMustacheStringWithBudgetR70(tmpl, newMustacheBudgetR70(), scopes...)
+}
+
+func renderMustacheStringWithBudgetR70(tmpl string, budget *mustacheBudgetR70, scopes ...map[string]any) string {
+	if !strings.Contains(tmpl, "{{") || budget.exhausted() {
+		if budget != nil && len(tmpl) > budget.maxOutBytes-budget.outBytes {
+			rem := budget.maxOutBytes - budget.outBytes
+			if rem <= 0 {
+				return ""
+			}
+			return tmpl[:rem]
+		}
+		return tmpl
+	}
+	budget.depth++
+	defer func() { budget.depth-- }()
+	if budget.depth > budget.maxDepth {
 		return tmpl
 	}
 	lookup := func(key string) (any, bool) {
@@ -546,12 +662,19 @@ func renderMustacheStringR69(tmpl string, scopes ...map[string]any) string {
 	}
 	out := tmpl
 	for iter := 0; iter < 8; iter++ {
+		if budget.exhausted() {
+			break
+		}
 		next := replaceMustacheSectionsR69(out, func(kind, key, inner string) string {
+			budget.steps++
+			if budget.exhausted() {
+				return ""
+			}
 			val, ok := lookup(key)
 			truthy := ok && isMustacheTruthyR69(val)
 			if kind == "^" {
 				if !truthy {
-					return renderMustacheStringR69(inner, scopes...)
+					return renderMustacheStringWithBudgetR70(inner, budget, scopes...)
 				}
 				return ""
 			}
@@ -561,6 +684,9 @@ func renderMustacheStringR69(tmpl string, scopes ...map[string]any) string {
 			if arr, okA := val.([]any); okA {
 				var buf strings.Builder
 				for _, el := range arr {
+					if budget.exhausted() {
+						break
+					}
 					elScope := make(map[string]any)
 					if elMap, okM := el.(map[string]any); okM {
 						for k, v := range elMap {
@@ -571,68 +697,99 @@ func renderMustacheStringR69(tmpl string, scopes ...map[string]any) string {
 						elScope["_value"] = el
 					}
 					nextScopes := append([]map[string]any{elScope}, scopes...)
-					buf.WriteString(renderMustacheStringR69(inner, nextScopes...))
+					rendered := renderMustacheStringWithBudgetR70(inner, budget, nextScopes...)
+					if !budget.writeCapped(&buf, rendered) {
+						break
+					}
 				}
 				return buf.String()
 			}
 			if valMap, okM := val.(map[string]any); okM {
 				nextScopes := append([]map[string]any{valMap}, scopes...)
-				return renderMustacheStringR69(inner, nextScopes...)
+				return renderMustacheStringWithBudgetR70(inner, budget, nextScopes...)
 			}
-			return renderMustacheStringR69(inner, scopes...)
+			return renderMustacheStringWithBudgetR70(inner, budget, scopes...)
 		})
 		if next == out {
 			break
 		}
+		if len(next) > budget.maxOutBytes {
+			out = next[:budget.maxOutBytes]
+			budget.outBytes = budget.maxOutBytes
+			break
+		}
 		out = next
 	}
+	if budget.exhausted() {
+		return out
+	}
 	out = reMustacheTagR69.ReplaceAllStringFunc(out, func(m string) string {
+		budget.steps++
+		if budget.exhausted() {
+			return ""
+		}
 		sub := reMustacheTagR69.FindStringSubmatch(m)
 		if len(sub) < 5 {
 			return m
 		}
+		var rep string
 		switch {
 		case sub[1] != "":
 			if val, ok := lookup(sub[1]); ok {
-				return formatMustacheScalarR69(val)
+				rep = formatMustacheScalarR69(val)
 			}
-			return ""
 		case sub[2] != "":
-			inner := renderMustacheStringR69(sub[2], scopes...)
-			return url.PathEscape(inner)
+			inner := renderMustacheStringWithBudgetR70(sub[2], budget, scopes...)
+			rep = url.PathEscape(inner)
 		case sub[3] != "":
 			if val, ok := lookup(sub[3]); ok {
 				if b, err := json.Marshal(val); err == nil {
-					return string(b)
+					rep = string(b)
+				} else {
+					rep = "null"
 				}
+			} else {
+				rep = "null"
 			}
-			return "null"
 		case sub[4] != "":
 			if val, ok := lookup(sub[4]); ok {
-				return formatMustacheScalarR69(val)
+				rep = formatMustacheScalarR69(val)
 			}
-			return ""
 		default:
 			return m
 		}
+		rem := budget.maxOutBytes - budget.outBytes
+		if rem <= 0 {
+			return ""
+		}
+		if len(rep) > rem {
+			budget.outBytes = budget.maxOutBytes
+			return rep[:rem]
+		}
+		budget.outBytes += len(rep)
+		return rep
 	})
 	return out
 }
 
 func renderMustacheAnyR69(v any, scopes ...map[string]any) any {
+	return renderMustacheAnyWithBudgetR70(v, newMustacheBudgetR70(), scopes...)
+}
+
+func renderMustacheAnyWithBudgetR70(v any, budget *mustacheBudgetR70, scopes ...map[string]any) any {
 	switch tv := v.(type) {
 	case string:
-		return renderMustacheStringR69(tv, scopes...)
+		return renderMustacheStringWithBudgetR70(tv, budget, scopes...)
 	case map[string]any:
 		out := make(map[string]any, len(tv))
 		for k, val := range tv {
-			out[k] = renderMustacheAnyR69(val, scopes...)
+			out[k] = renderMustacheAnyWithBudgetR70(val, budget, scopes...)
 		}
 		return out
 	case []any:
 		out := make([]any, len(tv))
 		for i, val := range tv {
-			out[i] = renderMustacheAnyR69(val, scopes...)
+			out[i] = renderMustacheAnyWithBudgetR70(val, budget, scopes...)
 		}
 		return out
 	default:
@@ -640,8 +797,136 @@ func renderMustacheAnyR69(v any, scopes ...map[string]any) any {
 	}
 }
 
+type watcherRecursionDepthCtxKeyR70 struct{}
+
+type boundedResponseRecorderR70 struct {
+	header    http.Header
+	body      bytes.Buffer
+	code      int
+	maxBytes  int
+	truncated bool
+}
+
+func newBoundedResponseRecorderR70(maxBytes int) *boundedResponseRecorderR70 {
+	return &boundedResponseRecorderR70{
+		header:   make(http.Header),
+		code:     http.StatusOK,
+		maxBytes: maxBytes,
+	}
+}
+
+func (rw *boundedResponseRecorderR70) Header() http.Header { return rw.header }
+
+func (rw *boundedResponseRecorderR70) WriteHeader(statusCode int) {
+	if statusCode > 0 {
+		rw.code = statusCode
+	}
+}
+
+func (rw *boundedResponseRecorderR70) Write(p []byte) (int, error) {
+	rem := rw.maxBytes - rw.body.Len()
+	if rem > 0 {
+		n := len(p)
+		if n > rem {
+			n = rem
+			rw.truncated = true
+		}
+		_, _ = rw.body.Write(p[:n])
+	} else {
+		rw.truncated = true
+	}
+	return len(p), nil
+}
+
+func isValidWatcherHTTPMethodR70(m string) bool {
+	if m == "" {
+		return false
+	}
+	for i := 0; i < len(m); i++ {
+		c := m[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func isRestrictedWatcherSelfPathR70(fullPath string) bool {
+	pOnly := fullPath
+	if idx := strings.IndexAny(pOnly, "?#"); idx >= 0 {
+		pOnly = pOnly[:idx]
+	}
+	cleaned := strings.TrimPrefix(strings.ToLower(path.Clean("/"+pOnly)), "/")
+	return cleaned == "_watcher" || strings.HasPrefix(cleaned, "_watcher/") ||
+		cleaned == "_xpack/watcher" || strings.HasPrefix(cleaned, "_xpack/watcher/")
+}
+
 func (s *Server) doWatcherInProcessHTTPR69(r *http.Request, method, fullPath string, headers map[string]string, bodyBytes []byte) (int, map[string]any, []byte) {
-	req := httptest.NewRequest(method, fullPath, bytes.NewReader(bodyBytes))
+	depth := 0
+	var baseCtx context.Context
+	if r != nil && r.Context() != nil {
+		baseCtx = r.Context()
+		if d, ok := baseCtx.Value(watcherRecursionDepthCtxKeyR70{}).(int); ok {
+			depth = d
+		}
+	} else {
+		baseCtx = context.Background()
+	}
+	if depth >= maxWatcherInProcessDepthR70 {
+		errBody, _ := json.Marshal(map[string]any{
+			"error": map[string]any{
+				"type":   "illegal_argument_exception",
+				"reason": "watcher in-process request recursion depth exceeded",
+			},
+			"status": http.StatusBadRequest,
+		})
+		return http.StatusBadRequest, map[string]any{"content-type": "application/json"}, errBody
+	}
+	normMethod := strings.ToUpper(strings.TrimSpace(method))
+	if normMethod == "" {
+		normMethod = http.MethodGet
+	}
+	if !isValidWatcherHTTPMethodR70(normMethod) {
+		errBody, _ := json.Marshal(map[string]any{
+			"error": map[string]any{
+				"type":   "illegal_argument_exception",
+				"reason": "invalid watcher HTTP method",
+			},
+			"status": http.StatusBadRequest,
+		})
+		return http.StatusBadRequest, map[string]any{"content-type": "application/json"}, errBody
+	}
+	normPath := strings.TrimSpace(fullPath)
+	if !strings.HasPrefix(normPath, "/") {
+		normPath = "/" + normPath
+	}
+	if isRestrictedWatcherSelfPathR70(normPath) {
+		errBody, _ := json.Marshal(map[string]any{
+			"error": map[string]any{
+				"type":   "illegal_argument_exception",
+				"reason": "watcher requests cannot target watcher management endpoints",
+			},
+			"status": http.StatusBadRequest,
+		})
+		return http.StatusBadRequest, map[string]any{"content-type": "application/json"}, errBody
+	}
+	ctx := context.WithValue(baseCtx, watcherRecursionDepthCtxKeyR70{}, depth+1)
+	if _, hasDL := ctx.Deadline(); !hasDL {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, normMethod, "http://127.0.0.1"+normPath, bytes.NewReader(bodyBytes))
+	if err != nil {
+		errBody, _ := json.Marshal(map[string]any{
+			"error": map[string]any{
+				"type":   "illegal_argument_exception",
+				"reason": err.Error(),
+			},
+			"status": http.StatusBadRequest,
+		})
+		return http.StatusBadRequest, map[string]any{"content-type": "application/json"}, errBody
+	}
 	if r != nil && r.Header.Get("Authorization") != "" && headers["authorization"] == "" && headers["Authorization"] == "" {
 		req.Header.Set("Authorization", r.Header.Get("Authorization"))
 	}
@@ -651,7 +936,7 @@ func (s *Server) doWatcherInProcessHTTPR69(r *http.Request, method, fullPath str
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	rec := httptest.NewRecorder()
+	rec := newBoundedResponseRecorderR70(maxWatcherInProcessRespBytes)
 	s.Handler().ServeHTTP(rec, req)
 	respHdrs := make(map[string]any, len(rec.Header()))
 	for k, vals := range rec.Header() {
@@ -661,7 +946,7 @@ func (s *Server) doWatcherInProcessHTTPR69(r *http.Request, method, fullPath str
 			respHdrs[strings.ToLower(k)] = vals
 		}
 	}
-	return rec.Code, respHdrs, rec.Body.Bytes()
+	return rec.code, respHdrs, rec.body.Bytes()
 }
 
 func watcherCtxScopesR69(ctx map[string]any, extra ...map[string]any) []map[string]any {
@@ -1058,6 +1343,18 @@ func evalWatcherConditionSpecR69(s *Server, cond map[string]any, ctx map[string]
 }
 
 func (s *Server) executeWatcherInputR69(r *http.Request, input map[string]any, altInput map[string]any, ctx map[string]any) (map[string]any, map[string]any, error) {
+	return s.executeWatcherInputWithDepthR70(r, input, altInput, ctx, 0)
+}
+
+func (s *Server) executeWatcherInputWithDepthR70(r *http.Request, input map[string]any, altInput map[string]any, ctx map[string]any, depth int) (map[string]any, map[string]any, error) {
+	if depth > maxWatcherChainDepthR70 {
+		err := fmt.Errorf("watcher chain depth exceeds limit (%d)", maxWatcherChainDepthR70)
+		return map[string]any{}, map[string]any{
+			"type":   "chain",
+			"status": "failure",
+			"error":  map[string]any{"type": "illegal_argument_exception", "reason": err.Error()},
+		}, err
+	}
 	if altInput != nil {
 		payload := deepCloneDocMap(altInput)
 		return payload, map[string]any{"type": "simple", "status": "success", "payload": payload}, nil
@@ -1107,18 +1404,36 @@ func (s *Server) executeWatcherInputR69(r *http.Request, input map[string]any, a
 	}
 	if chainSpec, ok := input["chain"].(map[string]any); ok {
 		inputsArr, _ := chainSpec["inputs"].([]any)
+		if len(inputsArr) > maxWatcherChainStepsR70 {
+			err := fmt.Errorf("watcher chain inputs exceed max steps (%d)", maxWatcherChainStepsR70)
+			return map[string]any{}, map[string]any{
+				"type":   "chain",
+				"status": "failure",
+				"error":  map[string]any{"type": "illegal_argument_exception", "reason": err.Error()},
+			}, err
+		}
 		combined := make(map[string]any)
 		chainResults := make([]any, 0, len(inputsArr))
+		stepCount := 0
 		for _, item := range inputsArr {
 			im, okIM := item.(map[string]any)
 			if !okIM {
 				continue
 			}
 			for key, subRaw := range im {
+				stepCount++
+				if stepCount > maxWatcherChainStepsR70 {
+					err := fmt.Errorf("watcher chain inputs exceed max steps (%d)", maxWatcherChainStepsR70)
+					return combined, map[string]any{
+						"type":   "chain",
+						"status": "failure",
+						"error":  map[string]any{"type": "illegal_argument_exception", "reason": err.Error()},
+					}, err
+				}
 				subMap, _ := subRaw.(map[string]any)
 				ctx["payload"] = combined
 				if trSpec, hasTr := subMap["transform"].(map[string]any); hasTr {
-					trPayload, trRes, trErr := s.executeWatcherTransformR69(r, trSpec, ctx)
+					trPayload, trRes, trErr := s.executeWatcherTransformWithDepthR70(r, trSpec, ctx, depth+1)
 					if trErr != nil {
 						return combined, map[string]any{"type": "chain", "status": "failure", "error": trRes["error"]}, trErr
 					}
@@ -1126,7 +1441,7 @@ func (s *Server) executeWatcherInputR69(r *http.Request, input map[string]any, a
 					chainResults = append(chainResults, map[string]any{key: trRes})
 					continue
 				}
-				subPayload, subRes, subErr := s.executeWatcherInputR69(r, subMap, nil, ctx)
+				subPayload, subRes, subErr := s.executeWatcherInputWithDepthR70(r, subMap, nil, ctx, depth+1)
 				if subErr != nil {
 					return combined, map[string]any{"type": "chain", "status": "failure", "error": subRes["error"]}, subErr
 				}
@@ -1140,6 +1455,14 @@ func (s *Server) executeWatcherInputR69(r *http.Request, input map[string]any, a
 }
 
 func (s *Server) executeWatcherTransformR69(r *http.Request, tr map[string]any, ctx map[string]any) (map[string]any, map[string]any, error) {
+	return s.executeWatcherTransformWithDepthR70(r, tr, ctx, 0)
+}
+
+func (s *Server) executeWatcherTransformWithDepthR70(r *http.Request, tr map[string]any, ctx map[string]any, depth int) (map[string]any, map[string]any, error) {
+	if depth > maxWatcherChainDepthR70 {
+		err := fmt.Errorf("watcher transform chain depth exceeds limit (%d)", maxWatcherChainDepthR70)
+		return nil, map[string]any{"type": "chain", "status": "failure", "reason": err.Error(), "error": map[string]any{"type": "illegal_argument_exception", "reason": err.Error()}}, err
+	}
 	if searchSpec, ok := tr["search"].(map[string]any); ok {
 		reqSpec, _ := searchSpec["request"].(map[string]any)
 		payload, renderedReq, err := s.executeWatcherSearchReqR69(r, reqSpec, ctx)
@@ -1172,11 +1495,15 @@ func (s *Server) executeWatcherTransformR69(r *http.Request, tr map[string]any, 
 		return payloadMap, map[string]any{"type": "script", "status": "success", "payload": payloadMap}, nil
 	}
 	if chainSpec, ok := tr["chain"].([]any); ok {
+		if len(chainSpec) > maxWatcherChainStepsR70 {
+			err := fmt.Errorf("watcher transform chain exceeds max steps (%d)", maxWatcherChainStepsR70)
+			return nil, map[string]any{"type": "chain", "status": "failure", "reason": err.Error(), "error": map[string]any{"type": "illegal_argument_exception", "reason": err.Error()}}, err
+		}
 		curPayload, _ := ctx["payload"].(map[string]any)
 		for _, stepRaw := range chainSpec {
 			stepMap, _ := stepRaw.(map[string]any)
 			ctx["payload"] = curPayload
-			nextP, nextRes, err := s.executeWatcherTransformR69(r, stepMap, ctx)
+			nextP, nextRes, err := s.executeWatcherTransformWithDepthR70(r, stepMap, ctx, depth+1)
 			if err != nil {
 				return nil, nextRes, err
 			}
@@ -1562,7 +1889,10 @@ func (s *Server) executeWatcherWatchR69(w http.ResponseWriter, r *http.Request, 
 
 		watchThrottleMS, _ := toInt64(watchDef["throttle_period_in_millis"])
 		watchPrevExec, _ := statusObj["last_execution_timestamp"].(string)
-		actionsDef, _ := watchDef["actions"].(map[string]any)
+		actionsDef, _ := rawWatchDef["actions"].(map[string]any)
+		if actionsDef == nil {
+			actionsDef, _ = watchDef["actions"].(map[string]any)
+		}
 		actIDs := make([]string, 0, len(actionsDef))
 		for actID := range actionsDef {
 			actIDs = append(actIDs, actID)
@@ -1638,6 +1968,15 @@ func (s *Server) executeWatcherWatchR69(w http.ResponseWriter, r *http.Request, 
 			if fePath, _ := actSpec["foreach"].(string); strings.TrimSpace(fePath) != "" {
 				feArrVal, _ := resolveMustachePathR69(map[string]any{"ctx": actCtx}, strings.TrimSpace(fePath))
 				feSlice, _ := feArrVal.([]any)
+				if len(feSlice) > maxWatcherForeachIterationsR70 {
+					feOut := map[string]any{
+						"id":     actID,
+						"status": "failure",
+						"reason": fmt.Sprintf("foreach array size [%d] exceeds max_foreach_iterations [%d]", len(feSlice), maxWatcherForeachIterationsR70),
+					}
+					actionResults = append(actionResults, feOut)
+					continue
+				}
 				feResults := make([]any, 0, len(feSlice))
 				for _, item := range feSlice {
 					itemCtx := deepCloneDocMap(actCtx)
@@ -1697,6 +2036,7 @@ func (s *Server) executeWatcherWatchR69(w http.ResponseWriter, r *http.Request, 
 		s.mu.Unlock()
 	}
 
+	redactWatcherSecretsR69(resultObj)
 	redactedIn := deepCloneDocMap(watchDef)["input"]
 	writeJSON(w, http.StatusOK, map[string]any{
 		"_id": recordID,

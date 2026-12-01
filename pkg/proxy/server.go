@@ -3083,6 +3083,21 @@ func (s *Server) handleIndexSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if len(validTargets) > 0 {
+		rawPat := rawIndex
+		if strings.TrimSpace(rawPat) == "" {
+			rawPat = "*"
+		}
+		neededSettingsPrivs := []string{"read", "view_index_metadata", "manage"}
+		if r.Method == http.MethodPut {
+			neededSettingsPrivs = []string{"write", "index", "create_doc", "manage"}
+		}
+		var okAuth bool
+		validTargets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, validTargets, neededSettingsPrivs)
+		if !okAuth {
+			return
+		}
+	}
 
 	if r.Method == http.MethodPut {
 		bodyBytes, ok := readRequestBody(w, r)
@@ -5721,6 +5736,17 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 	if effRawIndex == "" {
 		effRawIndex = rawReqIndex
 	}
+	if effRawIndex != rawReqIndex {
+		writePrivs := []string{"write", "index", "manage"}
+		if isCreateForTarget {
+			writePrivs = []string{"create_doc", "create", "index", "write", "manage"}
+		}
+		if !s.checkItemRBACR68(r, effRawIndex, writePrivs) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/write/index] is unauthorized for target [%s]", effRawIndex))
+			return
+		}
+	}
 	if ingRes.DocID != "" {
 		if ingRes.DocID != docID {
 			origExplicitDocID = ingRes.DocID
@@ -5795,6 +5821,17 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 	if writeErr != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", writeErr.Error())
 		return
+	}
+	if effRawIndex != rawReqIndex && indexName != "" && indexName != effRawIndex {
+		writePrivs := []string{"write", "index", "manage"}
+		if isCreateForTarget {
+			writePrivs = []string{"create_doc", "create", "index", "write", "manage"}
+		}
+		if !s.checkItemRBACR68(r, indexName, writePrivs) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", indexName))
+			return
+		}
 	}
 	if s.isIndexClosed(indexName) {
 		writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", indexName))
@@ -33698,6 +33735,11 @@ func applyRuntimeScriptAggsForMap(
 }
 
 func hitsToRuntimeMatchedDocs(hits []HitRow, idxSchema *schema.IndexSchema) []runtimeMatchedDoc {
+	var fallbackTargets []string
+	if idxSchema != nil && idxSchema.IndexName != "" {
+		fallbackTargets = []string{idxSchema.IndexName}
+	}
+	flsRules, flsTargets := resolveFLSRulesForHitsR70(nil, nil, hits, fallbackTargets)
 	out := make([]runtimeMatchedDoc, 0, len(hits))
 	for _, h := range hits {
 		var doc map[string]any
@@ -33709,6 +33751,9 @@ func hitsToRuntimeMatchedDocs(hits []HitRow, idxSchema *schema.IndexSchema) []ru
 		}
 		if doc == nil {
 			doc = make(map[string]any)
+		}
+		if len(flsRules) > 0 {
+			doc = redactDocMapForFLSR70(doc, h.Index, flsTargets, flsRules)
 		}
 		doc["__meta_id"] = h.ID
 		if h.Index != "" {
@@ -34274,6 +34319,13 @@ func evalHitScriptFields(h HitRow, scriptFields map[string]any, idxSchema *schem
 	}
 	if doc == nil {
 		doc = make(map[string]any)
+	}
+	var fallbackTargets []string
+	if idxSchema != nil && idxSchema.IndexName != "" {
+		fallbackTargets = []string{idxSchema.IndexName}
+	}
+	if flsRules, flsTargets := resolveFLSRulesForHitsR70(nil, nil, []HitRow{h}, fallbackTargets); len(flsRules) > 0 {
+		doc = redactDocMapForFLSR70(doc, h.Index, flsTargets, flsRules)
 	}
 	if h.ID != "" {
 		doc["__meta_id"] = h.ID

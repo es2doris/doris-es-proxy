@@ -92,6 +92,12 @@ func extractIntFromSettingMapR69(m map[string]any, key string) (int, bool) {
 	return 0, false
 }
 
+const (
+	maxInferenceEmbeddingDimensionsR70 = 4096
+	maxSemanticTextChunksR70           = 256
+	maxSemanticTextTotalBytesR70       = 2 << 20 // 2 MiB
+)
+
 func extractStringFromSettingMapR69(m map[string]any, key string) string {
 	if len(m) == 0 {
 		return ""
@@ -112,6 +118,11 @@ func computeEndpointTextEmbeddingR69(ep map[string]any, input string) []float64 
 		} else {
 			dims = 4
 		}
+	}
+	if dims < 1 {
+		dims = 1
+	} else if dims > maxInferenceEmbeddingDimensionsR70 {
+		dims = maxInferenceEmbeddingDimensionsR70
 	}
 	elemType := strings.ToLower(extractStringFromSettingMapR69(svcSettings, "element_type"))
 	if elemType == "" {
@@ -601,12 +612,21 @@ func chunkSemanticTextR69(text string, chunkSettings map[string]any, ep map[stri
 				step = 1
 			}
 			var chunks []string
+			totalBytes := 0
 			for start := 0; start < len(words); start += step {
+				if len(chunks) >= maxSemanticTextChunksR70 || totalBytes >= maxSemanticTextTotalBytesR70 {
+					break
+				}
 				end := start + maxSize
 				if end > len(words) {
 					end = len(words)
 				}
-				chunks = append(chunks, strings.Join(words[start:end], " "))
+				ch := strings.Join(words[start:end], " ")
+				if totalBytes+len(ch) > maxSemanticTextTotalBytesR70 && len(chunks) > 0 {
+					break
+				}
+				chunks = append(chunks, ch)
+				totalBytes += len(ch)
 				if end == len(words) {
 					break
 				}
@@ -894,10 +914,10 @@ func (s *Server) lockSemanticTextModelSettingsR69(
 	defer unlockDDL()
 
 	s.mu.RLock()
-	curSchema := s.indices[indexName]
+	curSchema, exists := s.indices[indexName]
 	s.mu.RUnlock()
-	if curSchema == nil {
-		curSchema = idxSchema
+	if !exists || curSchema == nil {
+		return idxSchema, nil
 	}
 	if curSchema.RawMapping == nil || len(curSchema.RawMapping.Properties) == 0 {
 		return curSchema, nil
@@ -931,6 +951,10 @@ func (s *Server) lockSemanticTextModelSettingsR69(
 		}
 	}
 	s.mu.Lock()
+	if _, stillExists := s.indices[indexName]; !stillExists {
+		s.mu.Unlock()
+		return curSchema, nil
+	}
 	s.indices[indexName] = cand
 	s.mu.Unlock()
 	s.persistIndex(ctx, indexName, cand)
@@ -1294,6 +1318,14 @@ func (s *Server) preprocessSemanticQueriesR69(w http.ResponseWriter, r *http.Req
 	}
 
 	targetIndices := s.resolveTargetIndices(rawIndex)
+	if len(targetIndices) > 0 && r != nil {
+		allowedTargets, st, et, er := s.filterAuthorizedTargetsStatusR68(r, rawIndex, targetIndices, []string{"read"})
+		if st != 0 {
+			writeESError(w, st, et, er)
+			return nil, false
+		}
+		targetIndices = allowedTargets
+	}
 	s.mu.RLock()
 	schemas := make([]*schema.IndexSchema, 0, len(targetIndices))
 	for _, idxName := range targetIndices {

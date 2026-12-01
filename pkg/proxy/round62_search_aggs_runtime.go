@@ -1457,6 +1457,11 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 				return
 			}
 			for _, tName := range targets {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
+					return
+				}
 				if blocked, reason := s.isIndexMetadataBlockedLocked(tName, false); blocked {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "cluster_block_exception", reason)
@@ -1562,6 +1567,13 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 				}
 			}
 			targets := expandTargetsFromSet(rawIndices, simulatedTargets)
+			for _, tName := range targets {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
+					return
+				}
+			}
 			for _, tName := range targets {
 				if blocked, reason := s.isIndexMetadataBlockedLocked(tName, false); blocked {
 					s.mu.Unlock()
@@ -1696,6 +1708,11 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 			}
 			targets := expandTargetsFromSet(rawIndices, simulatedTargets)
 			for _, indexName := range targets {
+				if !s.checkItemRBACLockedR70(r, indexName, []string{"delete_index", "manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", indexName))
+					return
+				}
 				if blocked, reason := s.isIndexMetadataBlockedLocked(indexName, true); blocked {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "cluster_block_exception", reason)

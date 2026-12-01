@@ -1751,6 +1751,17 @@ func (s *Server) handleGetMappingsWithTypesR61CRUD(w http.ResponseWriter, r *htt
 			}
 		}
 	}
+	if len(targets) > 0 {
+		rawPattern := "*"
+		if !isAll {
+			rawPattern = strings.TrimSpace(r.PathValue("index"))
+		}
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPattern, targets, []string{"read", "view_index_metadata", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 
 	s.mu.RLock()
 	lookupIdxLocked := func(indexName string) (*schema.IndexSchema, bool) {
@@ -2023,6 +2034,13 @@ func (s *Server) handlePutMappingR61CRUD(w http.ResponseWriter, r *http.Request)
 		}
 		writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", missingName))
 		return
+	}
+	if len(validTargets) > 0 {
+		var okAuth bool
+		validTargets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, validTargets, []string{"write", "index", "create_doc", "manage"})
+		if !okAuth {
+			return
+		}
 	}
 	if _, reason := s.findMetadataBlockedTargetIndex(validTargets, false); reason != "" {
 		writeESError(w, http.StatusForbidden, "cluster_block_exception", reason)
@@ -2422,6 +2440,13 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 		writeESError(w, http.StatusNotFound, "index_not_found_exception", "no such index ["+rawIndex+"]")
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"delete_index", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	if _, reason := s.findMetadataBlockedTargetIndex(targets, true); reason != "" {
 		writeESError(w, http.StatusForbidden, "cluster_block_exception", reason)
 		return
@@ -2691,6 +2716,17 @@ func (s *Server) executeGetAliasesCoreR61CRUD(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
+	if len(targetIndices) > 0 {
+		rawPattern := rawIndex
+		if strings.TrimSpace(rawPattern) == "" {
+			rawPattern = "*"
+		}
+		var okAuth bool
+		targetIndices, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPattern, targetIndices, []string{"read", "view_index_metadata", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	rawEW := strings.TrimSpace(r.URL.Query().Get("expand_wildcards"))
 	_, _, ewHidden, ewNone, _ := parseExpandWildcardsFlags(rawEW)
 	ignoreUnavailable := isTruthyBoolQueryParam(r, "ignore_unavailable")
@@ -2898,6 +2934,13 @@ func (s *Server) handleIndexAliasByNameR61CRUD(w http.ResponseWriter, r *http.Re
 	}
 	if len(targetIndices) == 0 && rawIndex != "" && !strings.ContainsAny(rawIndex, "*?,") && rawIndex != "_all" {
 		targetIndices = []string{s.resolveIndexName(rawIndex)}
+	}
+	if len(targetIndices) > 0 {
+		var okAuth bool
+		targetIndices, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targetIndices, []string{"write", "index", "create_doc", "manage"})
+		if !okAuth {
+			return
+		}
 	}
 
 	switch r.Method {
