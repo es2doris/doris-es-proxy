@@ -69,6 +69,51 @@ func applyNotNullVectorFallbacks(s *IndexSchema, row map[string]any) {
 	}
 }
 
+func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
+	if s == nil || row == nil || strings.TrimSpace(s.AutoPartitionInterval) == "" {
+		return
+	}
+	partInterval, partESField, partDorisCol, fromIndexedAt := resolveAutoPartitionSpec(s, DorisDDLOptions{})
+	if partInterval == "" || fromIndexedAt || partDorisCol == "" {
+		return
+	}
+	const defaultPartitionDT = "1970-01-01 00:00:00.000"
+	rawVal, exists := row[partDorisCol]
+	if !exists || rawVal == nil {
+		row[partDorisCol] = defaultPartitionDT
+		return
+	}
+	isNanos := false
+	if b, ok := s.Fields[partESField]; ok && strings.EqualFold(b.ESType, "date_nanos") {
+		isNanos = true
+	}
+	formatUnixTime := func(n int64) string {
+		if isNanos {
+			return time.Unix(0, n).UTC().Format("2006-01-02 15:04:05.000")
+		}
+		return time.UnixMilli(n).UTC().Format("2006-01-02 15:04:05.000")
+	}
+	switch v := rawVal.(type) {
+	case int64:
+		row[partDorisCol] = formatUnixTime(v)
+	case float64:
+		row[partDorisCol] = formatUnixTime(int64(v))
+	case json.Number:
+		if iv, err := v.Int64(); err == nil {
+			row[partDorisCol] = formatUnixTime(iv)
+		}
+	case string:
+		tsStr := strings.TrimSpace(v)
+		if tsStr == "" {
+			row[partDorisCol] = defaultPartitionDT
+			return
+		}
+		if tParsed, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
+			row[partDorisCol] = tParsed.UTC().Format("2006-01-02 15:04:05.000")
+		}
+	}
+}
+
 // ShredDocument transforms an Elasticsearch document (`rawSource`) into a flat Doris Stream Load
 // JSON row containing `_id`, `_version`, `__DORIS_DELETE_SIGN__`, verbatim `_source`, `_doc` (VARIANT),
 // `_all_text`, promoted `f__*` columns, and `n__*` correlated + pre-filter nested array columns.
@@ -106,6 +151,7 @@ func ShredDocumentWithNow(
 			tombstone["__DORIS_DELETE_SIGN__"] = 1
 		}
 		applyNotNullVectorFallbacks(s, tombstone)
+		applyAutoPartitionDateTimeFormatting(s, tombstone)
 		return json.Marshal(tombstone)
 	}
 
@@ -1361,6 +1407,7 @@ func ShredDocumentWithNow(
 		}
 	}
 
+	applyAutoPartitionDateTimeFormatting(s, row)
 	return json.Marshal(row)
 }
 

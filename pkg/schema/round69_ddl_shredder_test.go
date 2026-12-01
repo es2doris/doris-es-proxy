@@ -534,3 +534,50 @@ func TestRound69SchemaCoverageTopUp2(t *testing.T) {
 		t.Fatalf("expected capped inferred mapping")
 	}
 }
+
+func TestRound69_ShredDocumentAutoPartitionDateTime(t *testing.T) {
+	sc := CompileIndexSchema("es_db", "r69_autopart_shred", &esast.MappingSpec{
+		Properties: map[string]esast.FieldProperty{
+			"@timestamp": {Type: "date"},
+			"title":      {Type: "text"},
+		},
+	})
+	sc.TableKeyModel = "duplicate"
+	sc.AutoPartitionInterval = "day"
+
+	raw, err := ShredDocument(sc, "doc1", 1, false, []byte(`{"@timestamp":"2026-11-29T10:00:00Z","title":"alpha"}`))
+	if err != nil {
+		t.Fatalf("ShredDocument with @timestamp failed: %v", err)
+	}
+	var row map[string]any
+	if err := json.Unmarshal(raw, &row); err != nil {
+		t.Fatalf("unmarshal row failed: %v", err)
+	}
+	if got, _ := row["f___40_timestamp"].(string); got != "2026-11-29 10:00:00.000" {
+		t.Fatalf("expected formatted Doris DATETIMEV2(3) string '2026-11-29 10:00:00.000', got %#v", row["f___40_timestamp"])
+	}
+
+	omittedRaw, err := ShredDocument(sc, "doc2", 1, false, []byte(`{"title":"missing_ts"}`))
+	if err != nil {
+		t.Fatalf("ShredDocument without @timestamp failed: %v", err)
+	}
+	var omittedRow map[string]any
+	if err := json.Unmarshal(omittedRaw, &omittedRow); err != nil {
+		t.Fatalf("unmarshal omitted row failed: %v", err)
+	}
+	if got, _ := omittedRow["f___40_timestamp"].(string); got != "1970-01-01 00:00:00.000" {
+		t.Fatalf("expected default partition datetime '1970-01-01 00:00:00.000', got %#v", omittedRow["f___40_timestamp"])
+	}
+
+	tombRaw, err := ShredDocument(sc, "doc1", 2, true, nil)
+	if err != nil {
+		t.Fatalf("ShredDocument tombstone failed: %v", err)
+	}
+	var tombRow map[string]any
+	if err := json.Unmarshal(tombRaw, &tombRow); err != nil {
+		t.Fatalf("unmarshal tombstone failed: %v", err)
+	}
+	if got, _ := tombRow["f___40_timestamp"].(string); got != "1970-01-01 00:00:00.000" {
+		t.Fatalf("expected tombstone partition datetime '1970-01-01 00:00:00.000', got %#v", tombRow["f___40_timestamp"])
+	}
+}

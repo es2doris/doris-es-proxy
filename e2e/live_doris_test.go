@@ -2647,7 +2647,7 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 			BucketsAuto:    true,
 			TableKeyModel:  "duplicate",
 			VectorANNMode:  "ivf",
-			VectorANNNList: 32,
+			VectorANNNList: 2,
 		})
 		srvDup.SetTranspilerANNOptionsR69("ivf", true, true)
 		if code, raw := doR69Req(st, tsDup.URL, http.MethodPut, "/r69_ann_ivf", `{
@@ -2664,8 +2664,8 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		if ddlErr := db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`.`r69_ann_ivf`", dorisDB)).Scan(&ivfTbl, &ivfDDL); ddlErr != nil {
 			st.Fatalf("SHOW CREATE TABLE r69_ann_ivf failed: %v", ddlErr)
 		}
-		if !strings.Contains(ivfDDL, `"index_type" = "ivf"`) || !strings.Contains(ivfDDL, `"nlist" = "32"`) {
-			st.Fatalf("expected ivf USING ANN with nlist=32 in live Doris DDL:\n%s", ivfDDL)
+		if !strings.Contains(ivfDDL, `"index_type" = "ivf"`) || !strings.Contains(ivfDDL, `"nlist" = "2"`) {
+			st.Fatalf("expected ivf USING ANN with nlist=2 in live Doris DDL:\n%s", ivfDDL)
 		}
 		ivfBulk := strings.Join([]string{
 			`{"index":{"_index":"r69_ann_ivf","_id":"ivf-1"}}`,
