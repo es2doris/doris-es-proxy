@@ -538,19 +538,7 @@ func TestRound67Cov_Features_EnrichReindexRolloverCloneExplainTermsEnum(t *testi
 func TestRound67Cov_Features_SecurityAuthRBACAndYAMLWire(t *testing.T) {
 	srv, _ := newR67CovFeatServer(t)
 
-	// 1. base64EncodeStr + PBKDF2 helpers
-	if got := base64EncodeStr("foo"); got != "Zm9v" {
-		t.Fatalf("base64EncodeStr(foo)=%q", got)
-	}
-	if got := base64EncodeStr(""); got != "" {
-		t.Fatalf("base64EncodeStr empty=%q", got)
-	}
-	if got := base64EncodeStr("f"); got != "Zg==" {
-		t.Fatalf("base64EncodeStr(f)=%q", got)
-	}
-	if got := base64EncodeStr("fo"); got != "Zm8=" {
-		t.Fatalf("base64EncodeStr(fo)=%q", got)
-	}
+	// 1. PBKDF2 helpers
 	salt := []byte("testsalt12345678")
 	dk := pbkdf2HMACSHA256R67([]byte("s3cr3t"), salt, 100, 32)
 	encodedPBKDF2 := fmt.Sprintf("$pbkdf2-sha256$100$%s$%s",

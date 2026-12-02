@@ -12744,32 +12744,6 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				quoteStr(subFull), parentBucketExpr, vCol, wCol, wCol, fromClause, subWhere, vCol,
 			))
 
-		case subSpec.MedianAbsoluteDeviation != nil:
-			effField := subSpec.MedianAbsoluteDeviation.Field
-			if effField == "" && subSpec.MedianAbsoluteDeviation.Script != nil {
-				if docF, ok := extractSimpleDocFieldFromScript(subSpec.MedianAbsoluteDeviation.Script); ok {
-					effField = docF
-				}
-			}
-			effField, _ = t.resolveFieldInNestedCtx(effField, false, nctx)
-			col := t.sqlNumericColumnRef(effField, nctx)
-			if subSpec.MedianAbsoluteDeviation.Missing != nil && effField != "" {
-				if mf, ok := resolveHistogramMissingFloat(subSpec.MedianAbsoluteDeviation.Missing); ok {
-					col = fmt.Sprintf("COALESCE(%s, %s)", col, strconv.FormatFloat(mf, 'f', -1, 64))
-				}
-			}
-			if subSpec.MedianAbsoluteDeviation.Script != nil {
-				if se, ok := t.compileMetricScriptExprWithOverride(subSpec.MedianAbsoluteDeviation.Script, effField, col, nctx); ok {
-					col = se
-				}
-			}
-			subWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
-			*branches = append(*branches, fmt.Sprintf(
-				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, 0.5000), 0) AS DOUBLE) AS `_doc_count` "+
-					"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-				quoteStr(subFull), parentBucketExpr, col, fromClause, subWhere, col,
-			))
-
 		case subSpec.RareTerms != nil:
 			maxDocCount := 1
 			if subSpec.RareTerms.MaxDocCount != nil && *subSpec.RareTerms.MaxDocCount >= 1 {

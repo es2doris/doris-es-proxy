@@ -16388,20 +16388,6 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		return iv, nil
 	}
 	switch fnName {
-	case "Math.floorDiv", "Math.floorMod", "Math.addExact", "Math.subtractExact", "Math.multiplyExact", "Math.incrementExact", "Math.decrementExact", "Math.negateExact", "Math.toIntExact":
-		return evalMathExactOrFloorRound57Painless(fnName, args, sourceMap, params, depth)
-	case "Math.getExponent":
-		if f, ok := evalNumArg(0); ok {
-			if f == 0 {
-				return int64(-1023), true, nil
-			}
-			if math.IsNaN(f) || math.IsInf(f, 0) {
-				return int64(1024), true, nil
-			}
-			_, exp := math.Frexp(math.Abs(f))
-			return int64(exp - 1), true, nil
-		}
-		return int64(0), true, nil
 	case "Integer.parseInt", "Long.parseLong", "Short.parseShort", "Byte.parseByte",
 		"Integer.valueOf", "Long.valueOf", "Short.valueOf", "Byte.valueOf":
 		iv, err := parseJavaSignedIntegralPainless(fnName, args, sourceMap, params, depth)
@@ -18428,18 +18414,6 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			return fmt.Sprintf("%v", v), true, nil
 		}
 		return "UTC", true, nil
-	case "ZoneOffset.ofHours":
-		if f, ok := evalNumArg(0); ok {
-			hrs := int(f)
-			if hrs == 0 {
-				return "UTC", true, nil
-			}
-			if hrs > 0 {
-				return fmt.Sprintf("+%02d:00", hrs), true, nil
-			}
-			return fmt.Sprintf("-%02d:00", -hrs), true, nil
-		}
-		return "UTC", true, nil
 	case "Instant.now":
 		nowMs := time.Now().UTC().UnixMilli()
 		if b := getOrInitEvalBudget(params); b != nil && b.nowMillis > 0 {
@@ -18489,13 +18463,6 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		default:
 			return tm.Format(time.RFC3339Nano), true, nil
 		}
-	case "Year.of":
-		if len(args) >= 1 {
-			if y, ok := evalNumArg(0); ok {
-				return painlessYear{year: int64(y)}, true, nil
-			}
-		}
-		return nil, true, nil
 	case "Year.parse":
 		res, err := parseStrictJavaTemporalPainless(fnName, args, sourceMap, params, depth)
 		return res, true, err
@@ -18517,16 +18484,6 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 		}
 		return nil, true, nil
-	case "MonthDay.of":
-		if len(args) >= 2 {
-			mv, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			m := parseMonthIndexPainless(mv)
-			d, _ := evalNumArg(1)
-			if m >= 1 && m <= 12 {
-				return painlessMonthDay{month: m, day: int(d)}, true, nil
-			}
-		}
-		return nil, true, nil
 	case "MonthDay.parse":
 		res, err := parseStrictJavaTemporalPainless(fnName, args, sourceMap, params, depth)
 		return res, true, err
@@ -18544,7 +18501,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 	case "YearMonth.parse":
 		res, err := parseStrictJavaTemporalPainless(fnName, args, sourceMap, params, depth)
 		return res, true, err
-	case "DayOfWeek.of", "DayOfWeek.valueOf":
+	case "DayOfWeek.valueOf":
 		if len(args) >= 1 {
 			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
 			if err != nil {
@@ -18555,7 +18512,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 		}
 		return "", true, nil
-	case "Month.of", "Month.valueOf":
+	case "Month.valueOf":
 		if len(args) >= 1 {
 			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
 			if err != nil {

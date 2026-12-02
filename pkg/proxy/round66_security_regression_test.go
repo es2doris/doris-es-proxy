@@ -544,7 +544,7 @@ func TestRound66_P1_MonitoringBulkAuthAndValidation(t *testing.T) {
 	srv.securityAPIKeys["mon_key"] = map[string]any{
 		"id":              "mon_key",
 		"username":        "mon_writer",
-		"__secret_sha256": hashSecuritySecretR66("mon-secret"),
+		"__secret_sha256": sha256HexStrR67("mon-secret"),
 		"invalidated":     false,
 	}
 	srv.mu.Unlock()

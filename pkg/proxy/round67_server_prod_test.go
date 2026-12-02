@@ -773,13 +773,13 @@ func TestRound67_SecurityAuthPBKDF2RBACDLSFLS(t *testing.T) {
 		"id":              "k_valid",
 		"username":        "alice",
 		"invalidated":     false,
-		"__secret_sha256": hashSecuritySecretR66("sec-123"),
+		"__secret_sha256": sha256HexStrR67("sec-123"),
 	}
 	srv.securityAPIKeys["k_revoked"] = map[string]any{
 		"id":              "k_revoked",
 		"username":        "alice",
 		"invalidated":     true,
-		"__secret_sha256": hashSecuritySecretR66("sec-123"),
+		"__secret_sha256": sha256HexStrR67("sec-123"),
 	}
 	srv.securityServiceTokens["elastic/fleet-server/t1"] = map[string]any{
 		"name":           "t1",

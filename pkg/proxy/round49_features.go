@@ -8586,11 +8586,6 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 	writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
 }
 
-func hashSecuritySecretR66(secret string) string {
-	sum := sha256.Sum256([]byte(secret))
-	return hex.EncodeToString(sum[:])
-}
-
 const maxAdminStoreEntriesR67 = 4096
 
 func randomCryptoTokenB64R67(numBytes int) string {
@@ -11212,35 +11207,6 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 	default:
 		writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
 	}
-}
-
-func base64EncodeStr(s string) string {
-	const table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	b := []byte(s)
-	var out strings.Builder
-	for i := 0; i < len(b); i += 3 {
-		v := uint(b[i]) << 16
-		rem := len(b) - i
-		if rem > 1 {
-			v |= uint(b[i+1]) << 8
-		}
-		if rem > 2 {
-			v |= uint(b[i+2])
-		}
-		out.WriteByte(table[(v>>18)&0x3F])
-		out.WriteByte(table[(v>>12)&0x3F])
-		if rem > 1 {
-			out.WriteByte(table[(v>>6)&0x3F])
-		} else {
-			out.WriteByte('=')
-		}
-		if rem > 2 {
-			out.WriteByte(table[v&0x3F])
-		} else {
-			out.WriteByte('=')
-		}
-	}
-	return out.String()
 }
 
 // handleLogstashPipeline implements `PUT/GET/DELETE /_logstash/pipeline/{id}` and `GET /_logstash/pipeline` (F8).
