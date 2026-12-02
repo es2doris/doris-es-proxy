@@ -53,10 +53,7 @@ jobs:
         run: go vet ./...
 
       - name: Test with race detector
-        run: go test -race -count=1 ./... -v
-
-      - name: Fuzz seed regression
-        run: go test -run='^Fuzz' ./...
+        run: CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 ./...
 
       - name: Merged coverage gate (>= 90.5%)
         run: |
@@ -166,7 +163,8 @@ jobs:
         run: |
           jq empty deploy/grafana/doris-es-proxy-dashboard.json
           docker build -t es2doris/doris-es-proxy:ci .
-          docker run --rm es2doris/doris-es-proxy:ci version | grep -q "v0.26.0"
+          EXPECTED_VER=$(awk -F= '/^ARG VERSION=/{print $2}' Dockerfile)
+          docker run --rm es2doris/doris-es-proxy:ci version | grep -qF "$EXPECTED_VER"
 
   elastic-conformance:
     name: Upstream Elastic Conformance & Go SDK v8

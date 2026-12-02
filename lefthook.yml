@@ -40,6 +40,6 @@ pre-push:
   parallel: true
   commands:
     test:
-      run: go test -race -count=1 ./...
+      run: CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 ./...
     build:
       run: CGO_ENABLED=0 go build -o /dev/null ./cmd/doris-es-proxy

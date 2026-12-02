@@ -42,7 +42,7 @@ import (
 
 const liveDorisRemoteReindexWhitelistForTest = "127.0.0.1:*,[::1]:*,localhost:*,conformance.local:*"
 
-// liveDorisTier1UpstreamYAMLSpecs defines the curated 1178-file Tier-1 upstream Elasticsearch v8.15.5
+// liveDorisTier1UpstreamYAMLSpecs defines the curated 1188-file Tier-1 upstream Elasticsearch v8.15.5
 // YAML REST conformance corpus executed end-to-end against a live Apache Doris 4.1.3 FE+BE cluster.
 // Excluded from the upstream v8.15.5 corpus (including awaits_fix-skipped whole specs such as
 // data_stream/160_unsupported_setting.yml and esql/110_insensitive_equals.yml, setup-skipped specs,
