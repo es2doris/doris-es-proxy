@@ -513,6 +513,23 @@ func LowerRetrieverToSearchRequest(req *SearchRequest) {
 	req.retrieverLowered = true
 }
 
+// CloneWithRetriever returns a shallow copy of req with its retriever replaced by ret
+// and any previously lowered retriever fields reset so ret is lowered cleanly.
+func (req *SearchRequest) CloneWithRetriever(ret *RetrieverSpec) *SearchRequest {
+	if req == nil {
+		return nil
+	}
+	cp := *req
+	cp.Retriever = ret
+	cp.Query = nil
+	cp.KNN = nil
+	cp.Rank = nil
+	cp.SubSearches = nil
+	cp.retrieverLowered = false
+	LowerRetrieverToSearchRequest(&cp)
+	return &cp
+}
+
 func combineFiltersAsQuery(filters []Query) *Query {
 	if len(filters) == 0 {
 		return nil

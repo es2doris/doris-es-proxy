@@ -634,21 +634,8 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 					if w.batch.timer != nil {
 						w.batch.timer.Stop()
 					}
-					if w.shard != nil {
-						w.shard.mu.Lock()
-						delete(w.shard.inflight, w.batch)
-						if shBatch := w.shard.batch; shBatch == nil {
-							// Restore non-executed batch back to shard if possible, or run detached with background context so live callers aren't failed by FlushAll timeout.
-							w.batch.flushing = false
-						}
-						w.shard.mu.Unlock()
-					} else {
-						c.mu.Lock()
-						delete(c.inflight, w.batch)
-						c.mu.Unlock()
-					}
-					// Complete any already-detached submissions outside FlushAll's caller semaphore wait
-					// so live Submit callers are not erroneously failed by a FlushAll deadline.
+					// Hand off already-detached inflight batch to background execution;
+					// executeBatch owns inflight cleanup upon completion.
 					detachedParent := context.WithoutCancel(ctx)
 					go func(parent context.Context, work pendingFlushWork) {
 						bgCtx, bgCancel := context.WithTimeout(parent, 30*time.Second)

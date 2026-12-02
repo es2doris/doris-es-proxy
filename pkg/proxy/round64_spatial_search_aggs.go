@@ -3796,6 +3796,14 @@ func dropSpatialLeafAggRowsR64(aggRows []AggRow, fullKey string, spec esast.AggS
 }
 
 func hitsToRuntimeMatchedDocsWithSchemasR64(hits []HitRow, schemasByIndex map[string]*schema.IndexSchema, primarySchema *schema.IndexSchema) []runtimeMatchedDoc {
+	extraTargets := make([]string, 0, len(schemasByIndex)+1)
+	for k := range schemasByIndex {
+		extraTargets = append(extraTargets, k)
+	}
+	if primarySchema != nil && primarySchema.IndexName != "" {
+		extraTargets = append(extraTargets, primarySchema.IndexName)
+	}
+	flsRules, flsTargets := resolveFLSRulesForHitsR70(nil, nil, hits, extraTargets)
 	out := make([]runtimeMatchedDoc, 0, len(hits))
 	for _, h := range hits {
 		sc := schemasByIndex[h.Index]
@@ -3813,6 +3821,9 @@ func hitsToRuntimeMatchedDocsWithSchemasR64(hits []HitRow, schemasByIndex map[st
 		}
 		if doc == nil {
 			doc = make(map[string]any)
+		}
+		if len(flsRules) > 0 {
+			doc = redactDocMapForFLSR70(doc, hCopy.Index, flsTargets, flsRules)
 		}
 		doc["__meta_id"] = hCopy.ID
 		if hCopy.Index != "" {

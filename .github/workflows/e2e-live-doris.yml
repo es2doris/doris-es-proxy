@@ -27,7 +27,92 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  live-doris-core-sdk:
+    name: Live Apache Doris 4.1.3 Core & Go SDK E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: |
+            go.sum
+            e2e/sdkconformance/go.sum
+
+      - name: Build doris-es-proxy
+        run: make build
+
+      - name: Start Apache Doris 4.1.3 FE+BE Container
+        run: |
+          sudo sysctl -w vm.max_map_count=2000000
+          docker run -d --name doris-fe-be --network host apache/doris:all-in-one-4.1.3
+          echo "Waiting for Apache Doris FE & BE to become ready..."
+          for _ in $(seq 1 90); do
+            OUT=$(mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" 2>/dev/null || true)
+            if echo "$OUT" | grep -q "Alive: true" && ! echo "$OUT" | grep -q "TotalCapacity: 0.000"; then
+              echo "Apache Doris FE+BE is alive and BE storage capacity is reported!"
+              break
+            fi
+            sleep 3
+          done
+          mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"
+          ./bin/doris-es-proxy doctor
+
+      - name: Run Live Apache Doris E2E Test Suite
+        run: make test-e2e
+
+      - name: Run Official Go SDK v8 Conformance against Live Apache Doris
+        run: |
+          ./bin/doris-es-proxy \
+            --listen 127.0.0.1:9200 \
+            --doris-dsn "root:@tcp(127.0.0.1:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s" \
+            --doris-http "http://127.0.0.1:8030" \
+            --doris-db "es_sdk_e2e" \
+            --es-version "8.15.5" \
+            --basic-auth-user=elastic \
+            --basic-auth-pass=es-proxy-e2e-pass \
+            --log-sql >/tmp/doris-es-proxy.log 2>&1 &
+          PROXY_PID=$!
+          trap 'kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true' EXIT
+          READY=0
+          for _ in $(seq 1 30); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:9200/healthz || true)
+            if [ "$STATUS" = "200" ]; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "doris-es-proxy failed to become ready on /healthz:"
+            cat /tmp/doris-es-proxy.log || true
+            exit 1
+          fi
+          DORIS_ES_PROXY_URL=http://127.0.0.1:9200 DORIS_ES_PROXY_USER=elastic DORIS_ES_PROXY_PASS=es-proxy-e2e-pass go -C e2e/sdkconformance test -race -count=1 -v ./...
+
+      - name: Dump Doris logs on failure
+        if: failure()
+        run: |
+          docker logs doris-fe-be --tail 200 || true
+          docker exec doris-fe-be sh -c 'mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"' || mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" || true
+          docker exec doris-fe-be sh -c 'for f in /opt/apache-doris/be/log/be.out /opt/apache-doris/be/log/be.WARNING; do [ -f "$f" ] && echo "=== $f ===" && tail -n 120 "$f"; done' || true
+          dmesg -T | grep -iE 'oom|killed|segfault' | tail -n 20 || true
+          if [ -f /tmp/doris-es-proxy.log ]; then
+            echo "=== doris-es-proxy.log ==="
+            tail -n 200 /tmp/doris-es-proxy.log
+          fi
+
   live-doris-e2e:
     name: Live Apache Doris 4.1.3 E2E (Shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
@@ -69,42 +154,14 @@ jobs:
           mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"
           ./bin/doris-es-proxy doctor
 
+      - name: Cache upstream Elastic specs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache
+          key: conformance-specs-${{ hashFiles('scripts/fetch-conformance-specs.sh') }}
+
       - name: Fetch upstream Elastic rest-api-spec & elasticsearch-specification
         run: bash scripts/fetch-conformance-specs.sh
-
-      - name: Run Live Apache Doris E2E Test Suite
-        if: matrix.shard == 1
-        run: make test-e2e
-
-      - name: Run Official Go SDK v8 Conformance against Live Apache Doris
-        if: matrix.shard == 1
-        run: |
-          ./bin/doris-es-proxy \
-            --listen 127.0.0.1:9200 \
-            --doris-dsn "root:@tcp(127.0.0.1:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s" \
-            --doris-http "http://127.0.0.1:8030" \
-            --doris-db "es_sdk_e2e" \
-            --es-version "8.15.5" \
-            --basic-auth-user=elastic \
-            --basic-auth-pass=es-proxy-e2e-pass \
-            --log-sql >/tmp/doris-es-proxy.log 2>&1 &
-          PROXY_PID=$!
-          trap 'kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true' EXIT
-          READY=0
-          for _ in $(seq 1 30); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:9200/healthz || true)
-            if [ "$STATUS" = "200" ]; then
-              READY=1
-              break
-            fi
-            sleep 1
-          done
-          if [ "$READY" -ne 1 ]; then
-            echo "doris-es-proxy failed to become ready on /healthz:"
-            cat /tmp/doris-es-proxy.log || true
-            exit 1
-          fi
-          DORIS_ES_PROXY_URL=http://127.0.0.1:9200 DORIS_ES_PROXY_USER=elastic DORIS_ES_PROXY_PASS=es-proxy-e2e-pass go -C e2e/sdkconformance test -race -count=1 -v ./...
 
       - name: Run Curated Upstream Elastic YAML Conformance against Live Apache Doris
         env:
@@ -126,10 +183,6 @@ jobs:
           docker exec doris-fe-be sh -c 'mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"' || mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" || true
           docker exec doris-fe-be sh -c 'for f in /opt/apache-doris/be/log/be.out /opt/apache-doris/be/log/be.WARNING; do [ -f "$f" ] && echo "=== $f ===" && tail -n 120 "$f"; done' || true
           dmesg -T | grep -iE 'oom|killed|segfault' | tail -n 20 || true
-          if [ -f /tmp/doris-es-proxy.log ]; then
-            echo "=== doris-es-proxy.log ==="
-            tail -n 200 /tmp/doris-es-proxy.log
-          fi
           if [ -f "$SCORECARD_JSON" ]; then
             echo "=== $SCORECARD_JSON ==="
             head -n 200 "$SCORECARD_JSON"

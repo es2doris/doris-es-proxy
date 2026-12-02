@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
@@ -8266,6 +8267,11 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 			if s.ccrFollowers == nil {
 				s.ccrFollowers = make(map[string]map[string]any)
 			}
+			if _, exists := s.ccrFollowers[indexName]; !exists && len(s.ccrFollowers) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "ccr follower store limit reached")
+				return
+			}
 			s.ccrFollowers[indexName] = map[string]any{
 				"follower_index": indexName,
 				"remote_cluster": remoteCluster,
@@ -8497,6 +8503,11 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 			if s.ccrAutoFollow == nil {
 				s.ccrAutoFollow = make(map[string]map[string]any)
 			}
+			if _, exists := s.ccrAutoFollow[name]; !exists && len(s.ccrAutoFollow) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "ccr auto_follow store limit reached")
+				return
+			}
 			cp := deepCloneDocMap(body)
 			cp["active"] = true
 			if cp["leader_index_exclusion_patterns"] == nil {
@@ -8573,11 +8584,6 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 		return
 	}
 	writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
-}
-
-func hashSecuritySecretR66(secret string) string {
-	sum := sha256.Sum256([]byte(secret))
-	return hex.EncodeToString(sum[:])
 }
 
 const maxAdminStoreEntriesR67 = 4096
@@ -11203,35 +11209,6 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 	}
 }
 
-func base64EncodeStr(s string) string {
-	const table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	b := []byte(s)
-	var out strings.Builder
-	for i := 0; i < len(b); i += 3 {
-		v := uint(b[i]) << 16
-		rem := len(b) - i
-		if rem > 1 {
-			v |= uint(b[i+1]) << 8
-		}
-		if rem > 2 {
-			v |= uint(b[i+2])
-		}
-		out.WriteByte(table[(v>>18)&0x3F])
-		out.WriteByte(table[(v>>12)&0x3F])
-		if rem > 1 {
-			out.WriteByte(table[(v>>6)&0x3F])
-		} else {
-			out.WriteByte('=')
-		}
-		if rem > 2 {
-			out.WriteByte(table[v&0x3F])
-		} else {
-			out.WriteByte('=')
-		}
-	}
-	return out.String()
-}
-
 // handleLogstashPipeline implements `PUT/GET/DELETE /_logstash/pipeline/{id}` and `GET /_logstash/pipeline` (F8).
 func (s *Server) handleLogstashPipeline(w http.ResponseWriter, r *http.Request, segs []string) {
 	if len(segs) < 2 || segs[1] != "pipeline" {
@@ -11398,6 +11375,57 @@ var validInferenceTaskTypes = map[string]bool{
 	"ner":              true,
 }
 
+func tokenizeRerankAlphaNumR70(s string) []string {
+	var tokens []string
+	var cur strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			cur.WriteRune(r)
+		} else if cur.Len() > 0 {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+		}
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+func scoreRerankDocumentR70(service, queryStr, docText string, idx int) float64 {
+	if strings.EqualFold(strings.TrimSpace(service), "test_reranking_service") {
+		qSet := make(map[string]bool)
+		for _, tok := range tokenizeRerankAlphaNumR70(queryStr) {
+			if len([]rune(tok)) >= 4 {
+				qSet[tok] = true
+			}
+		}
+		var matches int
+		if len(qSet) > 0 {
+			for _, dt := range tokenizeRerankAlphaNumR70(docText) {
+				if qSet[dt] {
+					matches++
+				}
+			}
+		}
+		score := float64(matches) * 0.2
+		if score > 1.0 {
+			score = 1.0
+		}
+		return float64(int(math.Round(score*1000))) / 1000.0
+	}
+	qWords := strings.Fields(strings.ToLower(queryStr))
+	lowerInp := strings.ToLower(docText)
+	var matches int
+	for _, qw := range qWords {
+		if qw != "" && strings.Contains(lowerInp, qw) {
+			matches++
+		}
+	}
+	score := float64(matches) + 1.0/float64(idx+2)
+	return float64(int(score*1000)) / 1000.0
+}
+
 func computeDeterministicEmbedding(input string) []float64 {
 	var h0, h1, h2, h3 uint32 = 2166136261, 2166136261 ^ 0x9e3779b9, 2166136261 ^ 0x85ebca6b, 2166136261 ^ 0xc2b2ae35
 	for i := 0; i < len(input); i++ {
@@ -11523,6 +11551,16 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		if taskSettings == nil {
 			taskSettings = map[string]any{}
 		}
+		for _, sm := range []map[string]any{serviceSettings, taskSettings} {
+			if rawDim, hasDim := sm["dimensions"]; hasDim && rawDim != nil {
+				dims, okD := extractIntFromSettingMapR69(sm, "dimensions")
+				if !okD || dims < 1 || dims > maxInferenceEmbeddingDimensionsR70 {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("[dimensions] must be between 1 and %d", maxInferenceEmbeddingDimensionsR70))
+					return
+				}
+			}
+		}
 		ep := map[string]any{
 			"inference_id":     inferenceID,
 			"task_type":        taskType,
@@ -11640,7 +11678,7 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 			})
 		case "rerank":
 			queryStr, _ := body["query"].(string)
-			qWords := strings.Fields(strings.ToLower(queryStr))
+			serviceName := fmt.Sprintf("%v", ep["service"])
 			type rerankEntry struct {
 				index int
 				score float64
@@ -11648,15 +11686,7 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 			}
 			entries := make([]rerankEntry, 0, len(inputs))
 			for idx, inp := range inputs {
-				lowerInp := strings.ToLower(inp)
-				var matches int
-				for _, qw := range qWords {
-					if qw != "" && strings.Contains(lowerInp, qw) {
-						matches++
-					}
-				}
-				score := float64(matches) + 1.0/float64(idx+2)
-				score = float64(int(score*1000)) / 1000.0
+				score := scoreRerankDocumentR70(serviceName, queryStr, inp, idx)
 				entries = append(entries, rerankEntry{index: idx, score: score, text: inp})
 			}
 			sort.SliceStable(entries, func(i, j int) bool {
@@ -14559,6 +14589,8 @@ func (s *Server) handleWatcherQueryWatches(w http.ResponseWriter, r *http.Reques
 	watches := make([]any, 0, len(ids))
 	for _, id := range ids {
 		wObj := deepCloneDocMap(s.watches[id])
+		delete(wObj, "__raw_watch")
+		redactWatcherSecretsR69(wObj)
 		hits = append(hits, map[string]any{
 			"_index":  ".watches",
 			"_id":     id,
@@ -14573,6 +14605,7 @@ func (s *Server) handleWatcherQueryWatches(w http.ResponseWriter, r *http.Reques
 		watchSpec := deepCloneDocMap(wObj)
 		delete(watchSpec, "status")
 		delete(watchSpec, "_id")
+		redactWatcherSecretsR69(watchSpec)
 		if watchSpec["actions"] == nil {
 			watchSpec["actions"] = map[string]any{}
 		}

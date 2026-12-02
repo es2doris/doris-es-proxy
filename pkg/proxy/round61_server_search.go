@@ -8702,6 +8702,12 @@ func evalSearchScriptFieldsR61Search(
 		return nil, 0, nil
 	}
 
+	extraTargets := make([]string, 0, len(schemasByIdx)+1)
+	for k := range schemasByIdx {
+		extraTargets = append(extraTargets, k)
+	}
+	flsRules, flsTargets := resolveFLSRulesForHitsR70(s, r, hits, extraTargets)
+
 	outByHit := make(map[int]map[string]any, len(hits))
 	for hitPos, h := range hits {
 		hitIdx := h.Index
@@ -8725,6 +8731,9 @@ func evalSearchScriptFieldsR61Search(
 		}
 		if docMap == nil {
 			docMap = map[string]any{}
+		}
+		if len(flsRules) > 0 {
+			docMap = redactDocMapForFLSR70(docMap, hitIdx, flsTargets, flsRules)
 		}
 		if h.ID != "" {
 			docMap["__meta_id"] = h.ID

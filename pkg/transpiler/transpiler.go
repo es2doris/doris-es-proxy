@@ -150,6 +150,7 @@ type Transpiler struct {
 	inFilterAggQuery           bool
 	inLenientQuery             bool
 	inTopLevelKNN              bool
+	topLevelQueryKNN           *esast.KNNQuery
 	inSpanQuery                bool
 	activeRequestSize          int
 	activeAliasWhere           string
@@ -851,7 +852,14 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	safeScoreSQL := "1.0"
 	nonScoreMainScoreSQL := "1.0"
 	if req.Query != nil {
+		prevTopLevelQueryKNN := t.topLevelQueryKNN
+		if len(req.KNN) == 0 && req.Query.KNN != nil {
+			t.topLevelQueryKNN = req.Query.KNN
+		} else {
+			t.topLevelQueryKNN = nil
+		}
 		mainQ = t.CompileQuery(req.Query, true, nil)
+		t.topLevelQueryKNN = prevTopLevelQueryKNN
 		safeScoreSQL = mainQ.ScoreSQL
 		nonScoreMainScoreSQL = mainQ.ScoreSQL
 		if len(req.KNN) > 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc {
@@ -6423,6 +6431,17 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 					extracted, rawLit, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
 			}
 			if effDT == schema.DorisDouble && !caseInsensitive && !effLower {
+				if nctx == nil && t.isAutoPartitionDateField(b) {
+					if dtStr, ms, ok := formatAutoPartitionDateLiteral(b, val); ok {
+						colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+						if ms == 0 && t.Schema != nil && !t.Schema.SourceDisabled() {
+							return fmt.Sprintf("(%s = %s AND %s)", colIdent, quoteStr(dtStr), t.sourceJSONExistsSQLR70(field, b))
+						}
+						return fmt.Sprintf("%s = %s", colIdent, quoteStr(dtStr))
+					}
+					return "FALSE"
+				}
+
 				col := t.sqlTypedColumnRef(field, val, true, nctx)
 				return fmt.Sprintf("%s = %s", col, lit)
 			}
@@ -6441,6 +6460,17 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 			}
 			return fmt.Sprintf("array_contains(`%s`, %s)", arrCol, quoteStr(fmt.Sprintf("%v", val)))
 		}
+	}
+
+	if nctx == nil && t.isAutoPartitionDateField(b) {
+		if dtStr, ms, ok := formatAutoPartitionDateLiteral(b, val); ok {
+			colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+			if ms == 0 && t.Schema != nil && !t.Schema.SourceDisabled() {
+				return fmt.Sprintf("(%s = %s AND %s)", colIdent, quoteStr(dtStr), t.sourceJSONExistsSQLR70(field, b))
+			}
+			return fmt.Sprintf("%s = %s", colIdent, quoteStr(dtStr))
+		}
+		return "FALSE"
 	}
 
 	col := t.sqlTypedColumnRef(field, val, true, nctx)
@@ -6831,6 +6861,27 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 	}
 	if len(quoted) == 0 {
 		return "FALSE"
+	}
+	if nctx == nil && t.isAutoPartitionDateField(b) {
+		dtLits := make([]string, 0, len(normalizedVals))
+		hasEpochZero := false
+		for _, nv := range normalizedVals {
+			if dtStr, ms, ok := formatAutoPartitionDateLiteral(b, nv); ok {
+				dtLits = append(dtLits, quoteStr(dtStr))
+				if ms == 0 {
+					hasEpochZero = true
+				}
+			}
+		}
+		if len(dtLits) == 0 {
+			return "FALSE"
+		}
+		colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+		pred := fmt.Sprintf("%s IN (%s)", colIdent, strings.Join(dtLits, ", "))
+		if hasEpochZero && t.Schema != nil && !t.Schema.SourceDisabled() {
+			return fmt.Sprintf("(%s AND %s)", pred, t.autoPartitionDatePresenceSQL(field, b))
+		}
+		return pred
 	}
 	if isArrayCol {
 		colName := b.EffectiveArrayColumn(true)
@@ -7914,6 +7965,51 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 		}
 	}
 
+	if nctx == nil && t.isAutoPartitionDateField(b) {
+		colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+		var parts []string
+		var gtMs, gteMs, ltMs, lteMs *int64
+		if gt != nil {
+			dtStr, ms, ok := formatAutoPartitionDateLiteral(b, gt)
+			if !ok {
+				return "FALSE"
+			}
+			gtMs = &ms
+			parts = append(parts, fmt.Sprintf("%s > %s", colIdent, quoteStr(dtStr)))
+		}
+		if gte != nil {
+			dtStr, ms, ok := formatAutoPartitionDateLiteral(b, gte)
+			if !ok {
+				return "FALSE"
+			}
+			gteMs = &ms
+			parts = append(parts, fmt.Sprintf("%s >= %s", colIdent, quoteStr(dtStr)))
+		}
+		if lt != nil {
+			dtStr, ms, ok := formatAutoPartitionDateLiteral(b, lt)
+			if !ok {
+				return "FALSE"
+			}
+			ltMs = &ms
+			parts = append(parts, fmt.Sprintf("%s < %s", colIdent, quoteStr(dtStr)))
+		}
+		if lte != nil {
+			dtStr, ms, ok := formatAutoPartitionDateLiteral(b, lte)
+			if !ok {
+				return "FALSE"
+			}
+			lteMs = &ms
+			parts = append(parts, fmt.Sprintf("%s <= %s", colIdent, quoteStr(dtStr)))
+		}
+		if len(parts) == 0 {
+			return "TRUE"
+		}
+		if epochZeroMatchesAutoPartRange(gtMs, gteMs, ltMs, lteMs) && t.Schema != nil && !t.Schema.SourceDisabled() {
+			parts = append(parts, t.autoPartitionDatePresenceSQL(field, b))
+		}
+		return strings.Join(parts, " AND ")
+	}
+
 	col := t.sqlTypedColumnRef(field, sampleBound, true, nctx)
 
 	var parts []string
@@ -8019,23 +8115,19 @@ func (t *Transpiler) compileExistsPredicate(field string, nctx *nestedCtx) strin
 	}
 	col := t.sqlColumnRef(field, preferKw, nctx)
 	basePred := fmt.Sprintf("%s IS NOT NULL", col)
+	if nctx == nil && t.isAutoPartitionDateField(b) {
+		if t.Schema != nil && !t.Schema.SourceDisabled() {
+			return t.sourceJSONExistsSQLR70(field, b)
+		}
+		return fmt.Sprintf("(%s IS NOT NULL AND %s != '1970-01-01 00:00:00.000')", col, col)
+	}
+	if nctx == nil && t.isANNVectorColumnR70(b) {
+		return t.vectorFieldExistsPredR70(field, b)
+	}
 	if b.ESType == "flattened" || b.ESType == "histogram" || schema.IsRangeFieldType(b.ESType) {
 		basePred = fmt.Sprintf("(%s IS NOT NULL AND %s != '{}' AND %s != 'null')", col, col, col)
 	} else if nctx == nil && b.Kind == schema.StorageDynamicVariant && !b.NotIndexed && b.ESType != "object" && b.ESType != "nested" && (t.Schema == nil || !t.Schema.SourceDisabled()) && field != "_all_text" && field != "*" {
-		pathField := field
-		if len(b.SourceJSONPath) > 0 {
-			pathField = strings.Join(b.SourceJSONPath, ".")
-		}
-		nestedPath, dottedPath, hasDot := BuildQuotedDorisJSONPaths(pathField)
-		jsonTypeExists := func(jp string) string {
-			ql := quoteStr(jp)
-			return fmt.Sprintf("(JSON_TYPE(TRY_CAST(`_source` AS JSON), %s) IS NOT NULL AND LOWER(JSON_TYPE(TRY_CAST(`_source` AS JSON), %s)) != 'null' AND (LOWER(JSON_TYPE(TRY_CAST(`_source` AS JSON), %s)) != 'array' OR JSON_LENGTH(TRY_CAST(`_source` AS JSON), %s) > 0))", ql, ql, ql, ql)
-		}
-		if !hasDot {
-			basePred = jsonTypeExists(nestedPath)
-		} else {
-			basePred = fmt.Sprintf("(%s OR %s)", jsonTypeExists(nestedPath), jsonTypeExists(dottedPath))
-		}
+		basePred = t.sourceJSONExistsSQLR70(field, b)
 	}
 	if b.Kind == schema.StorageDynamicVariant && t.Schema != nil && nctx == nil && !strings.ContainsAny(field, "*?") {
 		prefix := field + "."
@@ -12652,32 +12744,6 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				quoteStr(subFull), parentBucketExpr, vCol, wCol, wCol, fromClause, subWhere, vCol,
 			))
 
-		case subSpec.MedianAbsoluteDeviation != nil:
-			effField := subSpec.MedianAbsoluteDeviation.Field
-			if effField == "" && subSpec.MedianAbsoluteDeviation.Script != nil {
-				if docF, ok := extractSimpleDocFieldFromScript(subSpec.MedianAbsoluteDeviation.Script); ok {
-					effField = docF
-				}
-			}
-			effField, _ = t.resolveFieldInNestedCtx(effField, false, nctx)
-			col := t.sqlNumericColumnRef(effField, nctx)
-			if subSpec.MedianAbsoluteDeviation.Missing != nil && effField != "" {
-				if mf, ok := resolveHistogramMissingFloat(subSpec.MedianAbsoluteDeviation.Missing); ok {
-					col = fmt.Sprintf("COALESCE(%s, %s)", col, strconv.FormatFloat(mf, 'f', -1, 64))
-				}
-			}
-			if subSpec.MedianAbsoluteDeviation.Script != nil {
-				if se, ok := t.compileMetricScriptExprWithOverride(subSpec.MedianAbsoluteDeviation.Script, effField, col, nctx); ok {
-					col = se
-				}
-			}
-			subWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
-			*branches = append(*branches, fmt.Sprintf(
-				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, 0.5000), 0) AS DOUBLE) AS `_doc_count` "+
-					"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-				quoteStr(subFull), parentBucketExpr, col, fromClause, subWhere, col,
-			))
-
 		case subSpec.RareTerms != nil:
 			maxDocCount := 1
 			if subSpec.RareTerms.MaxDocCount != nil && *subSpec.RareTerms.MaxDocCount >= 1 {
@@ -15615,6 +15681,13 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 	if effType == "version" || b.ESType == "version" {
 		return sqlSemverSortKeyExpr(t.sqlColumnRef(field, true, nil))
 	}
+	if deepestNestedPath == "" && t.isAutoPartitionDateField(b) {
+		msExpr := t.autoPartitionEpochMillisSQLExpr(field, b)
+		if (effType == "date_nanos" || b.ESType == "date_nanos") && !strings.EqualFold(effType, "date") {
+			return fmt.Sprintf("(%s * 1000000)", msExpr)
+		}
+		return msExpr
+	}
 	if (effType == "unsigned_long" || b.ESType == "unsigned_long") && sampleVal == nil {
 		sampleVal = uint64(math.MaxUint64)
 	}
@@ -15640,6 +15713,9 @@ func (t *Transpiler) sqlNumericColumnRef(field string, nctx *nestedCtx) string {
 		}
 	}
 	field, b := t.resolveFieldInNestedCtx(field, true, nctx)
+	if nctx == nil && t.isAutoPartitionDateField(b) {
+		return t.autoPartitionEpochMillisSQLExpr(field, b)
+	}
 	if b.ESType == "aggregate_metric_double" {
 		if sb, ok := ResolveAggregateMetricDefaultBindingR63(b); ok {
 			b = sb
@@ -15669,6 +15745,131 @@ func (t *Transpiler) sqlNumericColumnRef(field string, nctx *nestedCtx) string {
 		return fmt.Sprintf("(TRY_CAST(%s AS DOUBLE) / 1000000.0)", expr)
 	}
 	return expr
+}
+
+func (t *Transpiler) isAutoPartitionDateField(b schema.FieldBinding) bool {
+	return t != nil && t.Schema != nil && b.Kind == schema.StoragePromotedScalar && b.ColumnName != "" &&
+		t.Schema.AutoPartitionDateColumn() == b.ColumnName
+}
+
+func (t *Transpiler) sourceJSONExistsSQLR70(field string, b schema.FieldBinding) string {
+	pathField := field
+	if len(b.SourceJSONPath) > 0 {
+		pathField = strings.Join(b.SourceJSONPath, ".")
+	}
+	nestedPath, dottedPath, hasDot := BuildQuotedDorisJSONPaths(pathField)
+	jsonTypeExists := func(jp string) string {
+		ql := quoteStr(jp)
+		return fmt.Sprintf("(JSON_TYPE(TRY_CAST(`_source` AS JSON), %s) IS NOT NULL AND LOWER(JSON_TYPE(TRY_CAST(`_source` AS JSON), %s)) != 'null' AND (LOWER(JSON_TYPE(TRY_CAST(`_source` AS JSON), %s)) != 'array' OR JSON_LENGTH(TRY_CAST(`_source` AS JSON), %s) > 0))", ql, ql, ql, ql)
+	}
+	if !hasDot {
+		return jsonTypeExists(nestedPath)
+	}
+	return fmt.Sprintf("(%s OR %s)", jsonTypeExists(nestedPath), jsonTypeExists(dottedPath))
+}
+
+func (t *Transpiler) autoPartitionDatePresenceSQL(field string, b schema.FieldBinding) string {
+	colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+	if t.Schema != nil && !t.Schema.SourceDisabled() {
+		return fmt.Sprintf("(%s != '1970-01-01 00:00:00.000' OR %s)", colIdent, t.sourceJSONExistsSQLR70(field, b))
+	}
+	return fmt.Sprintf("%s IS NOT NULL", colIdent)
+}
+
+func (t *Transpiler) autoPartitionEpochMillisSQLExpr(field string, b schema.FieldBinding) string {
+	colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+	msExpr := fmt.Sprintf(
+		"(CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT))",
+		colIdent, colIdent,
+	)
+	if t.Schema != nil && !t.Schema.SourceDisabled() {
+		return fmt.Sprintf("IF(%s, %s, CAST(NULL AS BIGINT))", t.autoPartitionDatePresenceSQL(field, b), msExpr)
+	}
+	return msExpr
+}
+
+func formatAutoPartitionDateLiteral(b schema.FieldBinding, v any) (string, int64, bool) {
+	var raw int64
+	switch nv := v.(type) {
+	case int:
+		raw = int64(nv)
+	case int64:
+		raw = nv
+	case uint64:
+		if nv > math.MaxInt64 {
+			return "", 0, false
+		}
+		raw = int64(nv)
+	case float64:
+		if math.IsNaN(nv) || math.IsInf(nv, 0) || nv < float64(math.MinInt64) || nv >= 9223372036854775808.0 {
+			return "", 0, false
+		}
+		raw = int64(nv)
+	case json.Number:
+		iv, err := nv.Int64()
+		if err != nil {
+			fv, errF := nv.Float64()
+			if errF != nil || math.IsNaN(fv) || math.IsInf(fv, 0) || fv < float64(math.MinInt64) || fv >= 9223372036854775808.0 {
+				return "", 0, false
+			}
+			raw = int64(fv)
+		} else {
+			raw = iv
+		}
+	default:
+		return "", 0, false
+	}
+	var tm time.Time
+	if b.ESType == "date_nanos" {
+		tm = time.Unix(0, raw).UTC()
+	} else {
+		tm = time.UnixMilli(raw).UTC()
+	}
+	return tm.Format("2006-01-02 15:04:05.000"), tm.UnixMilli(), true
+}
+
+func epochZeroMatchesAutoPartRange(gt, gte, lt, lte *int64) bool {
+	if gt != nil && *gt >= 0 {
+		return false
+	}
+	if gte != nil && *gte > 0 {
+		return false
+	}
+	if lt != nil && *lt <= 0 {
+		return false
+	}
+	if lte != nil && *lte < 0 {
+		return false
+	}
+	return true
+}
+
+func (t *Transpiler) isANNVectorColumnR70(b schema.FieldBinding) bool {
+	if t == nil || t.Schema == nil || !t.Schema.VectorANNActive || b.Kind != schema.StoragePromotedVector || b.ColumnName == "" || b.NotIndexed || b.AutoDims || b.VectorDims <= 0 {
+		return false
+	}
+	elemType := strings.ToLower(strings.TrimSpace(b.VectorElementType))
+	if elemType != "" && elemType != "float" {
+		return false
+	}
+	if len(t.Schema.VectorANNColumns) > 0 && !t.Schema.VectorANNColumns[b.ColumnName] {
+		return false
+	}
+	return true
+}
+
+func (t *Transpiler) vectorFieldExistsPredR70(field string, b schema.FieldBinding) string {
+	col := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+	if !t.isANNVectorColumnR70(b) {
+		return fmt.Sprintf("%s IS NOT NULL", col)
+	}
+	zeroVecLit := buildZeroVectorLiteralR61(b.VectorDims)
+	safeDimCol := fmt.Sprintf("IF(%s IS NOT NULL AND array_size(%s) = %d, %s, %s)", col, col, b.VectorDims, col, zeroVecLit)
+	nonZeroCond := fmt.Sprintf("L2_DISTANCE(%s, %s) > 0", safeDimCol, zeroVecLit)
+	if t.Schema != nil && !t.Schema.SourceDisabled() {
+		return fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) = %d AND (%s OR %s))", col, col, b.VectorDims, nonZeroCond, t.sourceJSONExistsSQLR70(field, b))
+	}
+	return fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) = %d AND %s)", col, col, b.VectorDims, nonZeroCond)
 }
 
 func (t *Transpiler) nestedRelativeJSONPath(field string, preferKeyword bool, nestedPath string) string {

@@ -162,7 +162,7 @@ func FuzzMonitoringBulkNDJSON(f *testing.F) {
 		srv.securityAPIKeys["good_key"] = map[string]any{
 			"id":              "good_key",
 			"username":        "writer",
-			"__secret_sha256": hashSecuritySecretR66("good_sec"),
+			"__secret_sha256": sha256HexStrR67("good_sec"),
 			"invalidated":     false,
 		}
 		srv.mu.Unlock()

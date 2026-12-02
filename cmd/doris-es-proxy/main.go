@@ -50,7 +50,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.25.0"
+var version = "v0.26.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -299,7 +299,7 @@ func parseDorisSemver(raw string) (major, minor, patch int, ok bool) {
 		}
 		tok := strings.Trim(search[i:j], ".")
 		parts := strings.Split(tok, ".")
-		if len(parts) < 2 || len(parts) > 3 {
+		if len(parts) < 2 || len(parts) > 4 {
 			i = j
 			continue
 		}
@@ -307,10 +307,14 @@ func parseDorisSemver(raw string) (major, minor, patch int, ok bool) {
 		min, err2 := strconv.Atoi(parts[1])
 		pat := 0
 		var err3 error
-		if len(parts) == 3 {
+		if len(parts) >= 3 {
 			pat, err3 = strconv.Atoi(parts[2])
 		}
-		if err1 != nil || err2 != nil || err3 != nil {
+		var err4 error
+		if len(parts) == 4 {
+			_, err4 = strconv.Atoi(parts[3])
+		}
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
 			i = j
 			continue
 		}
@@ -482,6 +486,36 @@ func startLazyDorisVersionProbe(
 	baseDDLOpts schema.DorisDDLOptions,
 	logger *slog.Logger,
 ) (context.CancelFunc, <-chan struct{}) {
+	return startLazyDorisBootstrapAndProbe(
+		ctx,
+		interval,
+		sqlDB,
+		sqlBackend,
+		srv,
+		"",
+		false,
+		false,
+		true,
+		requestedVectorANN,
+		baseDDLOpts,
+		logger,
+	)
+}
+
+func startLazyDorisBootstrapAndProbe(
+	ctx context.Context,
+	interval time.Duration,
+	sqlDB *sql.DB,
+	sqlBackend *proxy.DorisSQLBackend,
+	srv *proxy.Server,
+	dorisDB string,
+	needDBInit bool,
+	needCatalogBoot bool,
+	needVersionProbe bool,
+	requestedVectorANN string,
+	baseDDLOpts schema.DorisDDLOptions,
+	logger *slog.Logger,
+) (context.CancelFunc, <-chan struct{}) {
 	probeCtx, probeCancel := context.WithCancel(ctx)
 	doneCh := make(chan struct{})
 	if interval <= 0 {
@@ -492,30 +526,56 @@ func startLazyDorisVersionProbe(
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
+			if !needDBInit && !needCatalogBoot && !needVersionProbe {
+				return
+			}
 			select {
 			case <-probeCtx.Done():
 				return
 			case <-ticker.C:
-				attemptCtx, attemptCancel := context.WithTimeout(probeCtx, 2*time.Second)
-				probedVer, err := probeDorisStartupVersion(attemptCtx, sqlDB, sqlBackend)
-				attemptCancel()
-				if err != nil {
-					continue
+				if needDBInit && sqlDB != nil && strings.TrimSpace(dorisDB) != "" {
+					dbCtx, dbCancel := context.WithTimeout(probeCtx, 2*time.Second)
+					// #nosec G201 -- identifier is sanitized and backtick-escaped
+					createDBSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", escapeDorisBacktickIdent(dorisDB))
+					if _, err := sqlDB.ExecContext(dbCtx, createDBSQL); err == nil {
+						needDBInit = false
+						if logger != nil {
+							logger.Info("deferred Doris database bootstrap succeeded", slog.String("doris_db", dorisDB))
+						}
+					}
+					dbCancel()
 				}
-				allowUniqueKeyANN := dorisSupportsUniqueKeyANN(probedVer)
-				ddlANNMode, transpileANNMode, allowANNPushdown, ddlAllowUniqueANN, _ := resolveVectorANNConfig(requestedVectorANN, allowUniqueKeyANN, baseDDLOpts.TableKeyModel)
-				updated := baseDDLOpts
-				updated.VectorANNMode = ddlANNMode
-				updated.AllowUniqueKeyANN = ddlAllowUniqueANN
-				srv.SetDorisDDLOptions(updated)
-				srv.SetTranspilerANNOptionsR69(transpileANNMode, allowANNPushdown, allowANNPushdown)
-				if logger != nil {
-					logger.Info("lazy Apache Doris version probe succeeded",
-						slog.String("version", probedVer),
-						slog.Bool("allow_unique_key_ann", allowUniqueKeyANN),
-					)
+				if needCatalogBoot && !needDBInit && srv != nil {
+					bootCtx, bootCancel := context.WithTimeout(probeCtx, 2*time.Second)
+					if err := srv.BootstrapCatalog(bootCtx); err == nil {
+						needCatalogBoot = false
+						if logger != nil {
+							logger.Info("deferred _es_catalog bootstrap succeeded", slog.String("doris_db", dorisDB))
+						}
+					}
+					bootCancel()
 				}
-				return
+				if needVersionProbe && sqlDB != nil {
+					attemptCtx, attemptCancel := context.WithTimeout(probeCtx, 2*time.Second)
+					probedVer, err := probeDorisStartupVersion(attemptCtx, sqlDB, sqlBackend)
+					attemptCancel()
+					if err == nil {
+						needVersionProbe = false
+						allowUniqueKeyANN := dorisSupportsUniqueKeyANN(probedVer)
+						ddlANNMode, transpileANNMode, allowANNPushdown, ddlAllowUniqueANN, _ := resolveVectorANNConfig(requestedVectorANN, allowUniqueKeyANN, baseDDLOpts.TableKeyModel)
+						updated := baseDDLOpts
+						updated.VectorANNMode = ddlANNMode
+						updated.AllowUniqueKeyANN = ddlAllowUniqueANN
+						srv.SetDorisDDLOptions(updated)
+						srv.SetTranspilerANNOptionsR69(transpileANNMode, allowANNPushdown, allowANNPushdown)
+						if logger != nil {
+							logger.Info("lazy Apache Doris version probe succeeded",
+								slog.String("version", probedVer),
+								slog.Bool("allow_unique_key_ann", allowUniqueKeyANN),
+							)
+						}
+					}
+				}
 			}
 		}
 	}()
@@ -558,6 +618,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		dorisBucketsAuto           = fs.Bool("doris-buckets-auto", envBoolOrDefault("DORIS_BUCKETS_AUTO", false), "Emit DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO when explicit shards/buckets are unset (env: DORIS_BUCKETS_AUTO)")
 		dorisStoreRowColumn        = fs.Bool("doris-store-row-column", envBoolOrDefault("DORIS_STORE_ROW_COLUMN", true), "Set Apache Doris store_row_column table property for point lookups (env: DORIS_STORE_ROW_COLUMN)")
 		dorisBEScheme              = fs.String("doris-be-scheme", envOrDefault("DORIS_BE_SCHEME", ""), "Optional Apache Doris BE HTTP scheme override: http|https (defaults to FE scheme, env: DORIS_BE_SCHEME)")
+		dorisStreamLoadTimeout     = fs.Duration("doris-stream-load-timeout", envDurationOrDefault("DORIS_STREAM_LOAD_TIMEOUT", 60*time.Second), "Apache Doris HTTP Stream Load request timeout (must be > 0, env: DORIS_STREAM_LOAD_TIMEOUT)")
 		seqFlushInterval           = fs.Duration("seq-flush-interval", envDurationOrDefault("SEQ_FLUSH_INTERVAL", 2*time.Second), "Debounce interval for flushing index sequence state to _es_catalog (0s flushes synchronously, env: SEQ_FLUSH_INTERVAL)")
 		catalogSyncInterval        = fs.Duration("catalog-sync-interval", envDurationOrDefault("CATALOG_SYNC_INTERVAL", 5*time.Second), "Periodic _es_catalog sync interval across proxy replicas (0s disables, env: CATALOG_SYNC_INTERVAL)")
 		dorisMaxOpenConns          = fs.Int("doris-max-open-conns", envIntOrDefault("DORIS_MAX_OPEN_CONNS", 50), "Maximum open Doris MySQL connections in pool (must be > 0, env: DORIS_MAX_OPEN_CONNS)")
@@ -625,6 +686,9 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	if *dorisConnMaxLifetime < 0 {
 		return fmt.Errorf("--doris-conn-max-lifetime must be >= 0, got %s", *dorisConnMaxLifetime)
 	}
+	if *dorisStreamLoadTimeout <= 0 {
+		return fmt.Errorf("--doris-stream-load-timeout must be > 0, got %s", *dorisStreamLoadTimeout)
+	}
 	if *httpReadTimeout <= 0 {
 		return fmt.Errorf("--http-read-timeout must be > 0, got %s", *httpReadTimeout)
 	}
@@ -660,6 +724,8 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		sqlDB                *sql.DB
 		sqlBackend           *proxy.DorisSQLBackend
 		needLazyVersionProbe bool
+		needLazyDBInit       bool
+		needLazyCatalogBoot  bool
 		allowUniqueKeyANN    bool
 		dorisVer             string
 	)
@@ -687,7 +753,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 			User:           *dorisUser,
 			Password:       *dorisPassword,
 			Database:       *dorisDB,
-			Timeout:        30 * time.Second,
+			Timeout:        *dorisStreamLoadTimeout,
 		})
 
 		sqlBackend = proxy.NewDorisSQLBackend(sqlDB, slClient)
@@ -701,6 +767,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 			// #nosec G201 -- identifier is strictly sanitized via schema.SanitizeDorisIdentifier and backtick-escaped
 			createDBSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", escapeDorisBacktickIdent(*dorisDB))
 			if _, err := sqlDB.ExecContext(dbCtx, createDBSQL); err != nil {
+				needLazyDBInit = true
 				logger.Warn("initial Doris database bootstrap deferred until cluster is reachable",
 					slog.String("sql", createDBSQL),
 					slog.String("error", err.Error()),
@@ -807,12 +874,15 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 	bootCtx, bootCancel := context.WithTimeout(ctx, 5*time.Second)
 	if err := srv.BootstrapCatalog(bootCtx); err != nil {
+		if sqlDB != nil {
+			needLazyCatalogBoot = true
+		}
 		logger.Warn("initial _es_catalog bootstrap deferred", slog.String("error", err.Error()))
 	}
 	bootCancel()
 
-	if needLazyVersionProbe && sqlDB != nil && sqlBackend != nil {
-		probeCancel, probeDone := startLazyDorisVersionProbe(ctx, 2*time.Second, sqlDB, sqlBackend, srv, *ddlFlags.vectorANN, ddlOpts, logger)
+	if (needLazyVersionProbe || needLazyDBInit || needLazyCatalogBoot) && sqlDB != nil && sqlBackend != nil {
+		probeCancel, probeDone := startLazyDorisBootstrapAndProbe(ctx, 2*time.Second, sqlDB, sqlBackend, srv, *dorisDB, needLazyDBInit, needLazyCatalogBoot, needLazyVersionProbe, *ddlFlags.vectorANN, ddlOpts, logger)
 		defer func() {
 			probeCancel()
 			<-probeDone

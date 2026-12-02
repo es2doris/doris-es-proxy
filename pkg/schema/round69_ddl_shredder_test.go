@@ -81,7 +81,8 @@ func TestRound69DDLAndShredderFixes(t *testing.T) {
 		t.Fatalf("expected _indexed_at AUTO PARTITION on DUPLICATE KEY index:\n%s", ddlDupAutoPart)
 	}
 
-	// 3. GenerateAlterTableDDLWithOptions emits NOT NULL + USING ANN for dynamically added vector columns.
+	// 3. GenerateAlterTableDDLWithOptions emits nullable ARRAY<FLOAT> NULL without USING ANN for dynamically added vector columns
+	// (Doris 4.1.3 rejects ADD COLUMN ... NOT NULL without default and ALTER TABLE ADD INDEX ... USING ANN).
 	newSpec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"msg":     {Type: "keyword"},
@@ -96,9 +97,9 @@ func TestRound69DDLAndShredderFixes(t *testing.T) {
 	scNew.VectorANNNList = 64
 	alterStmts := GenerateAlterTableDDL(sc, scNew)
 	joinedAlter := strings.Join(alterStmts, "\n")
-	if !strings.Contains(joinedAlter, "ADD COLUMN `f__vec_new` ARRAY<FLOAT> NOT NULL") ||
-		!strings.Contains(joinedAlter, "USING ANN PROPERTIES(\"index_type\" = \"ivf\", \"metric_type\" = \"l2_distance\", \"dim\" = \"8\", \"nlist\" = \"64\")") {
-		t.Fatalf("expected ALTER TABLE to emit NOT NULL vector col + USING ANN index, got:\n%s", joinedAlter)
+	if !strings.Contains(joinedAlter, "ADD COLUMN `f__vec_new` ARRAY<FLOAT> NULL;") ||
+		strings.Contains(joinedAlter, "USING ANN") {
+		t.Fatalf("expected ALTER TABLE to emit nullable vector col without USING ANN, got:\n%s", joinedAlter)
 	}
 
 	// 4. Tombstone on VectorANNActive supplies zero-vector fallback and omits __DORIS_DELETE_SIGN__ on duplicate model.

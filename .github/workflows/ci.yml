@@ -58,7 +58,7 @@ jobs:
       - name: Fuzz seed regression
         run: go test -run='^Fuzz' ./...
 
-      - name: Merged coverage gate (>= 89.5%)
+      - name: Merged coverage gate (>= 90.5%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -67,7 +67,7 @@ jobs:
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 89.5) { printf "Coverage %.1f%% is below 89.5%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 90.5) { printf "Coverage %.1f%% is below 90.5%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -155,7 +155,7 @@ jobs:
             | ./bin/doris-es-proxy ddl --index table_search_index
 
       - name: Setup Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
 
       - name: Lint & template Helm chart
         run: |
@@ -166,7 +166,7 @@ jobs:
         run: |
           jq empty deploy/grafana/doris-es-proxy-dashboard.json
           docker build -t es2doris/doris-es-proxy:ci .
-          docker run --rm es2doris/doris-es-proxy:ci version | grep -q "v0.25.0"
+          docker run --rm es2doris/doris-es-proxy:ci version | grep -q "v0.26.0"
 
   elastic-conformance:
     name: Upstream Elastic Conformance & Go SDK v8
@@ -186,6 +186,12 @@ jobs:
             go.sum
             e2e/sdkconformance/go.sum
 
+      - name: Cache upstream Elastic specs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache
+          key: conformance-specs-${{ hashFiles('scripts/fetch-conformance-specs.sh') }}
+
       - name: Fetch upstream Elastic rest-api-spec & elasticsearch-specification
         run: bash scripts/fetch-conformance-specs.sh
 
@@ -193,7 +199,7 @@ jobs:
         run: |
           CONFORMANCE_REQUIRE_UPSTREAM=1 \
           CONFORMANCE_MIN_V7_PASSED=1995 \
-          CONFORMANCE_MIN_V8_PASSED=5380 \
+          CONFORMANCE_MIN_V8_PASSED=5420 \
           CONFORMANCE_SUMMARY_MD="$GITHUB_STEP_SUMMARY" \
           CONFORMANCE_OUT_JSON="/tmp/conformance-scorecard.json" \
             go test -race -count=1 -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'

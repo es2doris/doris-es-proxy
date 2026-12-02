@@ -78,7 +78,7 @@ func FuzzDynamicAuthRBACDLSFLSAndPBKDF2(f *testing.F) {
 				"indices": []any{map[string]any{"names": []any{"*"}, "privileges": []any{"all"}}},
 			},
 		},
-		"__secret_sha256": hashSecuritySecretR66("sec"),
+		"__secret_sha256": sha256HexStrR67("sec"),
 	}
 	s.mu.Unlock()
 

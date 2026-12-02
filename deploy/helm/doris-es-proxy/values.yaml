@@ -48,6 +48,7 @@ doris:
   maxOpenConns: 50
   maxIdleConns: 10
   connMaxLifetime: "5m"
+  streamLoadTimeout: "60s"
 
 bm25:
   mode: "auto"

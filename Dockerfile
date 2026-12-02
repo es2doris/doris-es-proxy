@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-FROM golang:1.25-alpine AS builder
-ARG VERSION=v0.25.0
+FROM golang:1.27-alpine AS builder
+ARG VERSION=v0.26.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

@@ -299,6 +299,9 @@ func deriveCorpusQualifier(rootDir string) string {
 			markerParts := strings.Count(strings.Trim(marker, "/"), "/") + 1
 			parts := strings.Split(rest, "/")
 			if len(parts) > markerParts && parts[markerParts] != "" {
+				if marker == "/x-pack/plugin/" && len(parts) > markerParts+2 && parts[markerParts+1] == "qa" && parts[markerParts+2] != "" && parts[markerParts+2] != "rest" {
+					return strings.Join(parts[:markerParts+3], "/")
+				}
 				return strings.Join(parts[:markerParts+1], "/")
 			}
 		}

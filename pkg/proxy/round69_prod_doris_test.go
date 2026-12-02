@@ -118,7 +118,7 @@ func (b *spyPhysicalDeleteBackendR69) GetDocsByIDs(ctx context.Context, db, tabl
 	return b.MemoryBackend.GetDocsByIDs(ctx, db, table, ids)
 }
 
-func (b *spyPhysicalDeleteBackendR69) DeleteDocsByIDs(ctx context.Context, _ string, table string, ids []string) error {
+func (b *spyPhysicalDeleteBackendR69) DeleteDocsByIDs(ctx context.Context, db string, table string, ids []string) error {
 	b.mu.Lock()
 	b.deleteIDsCalls = append(b.deleteIDsCalls, append([]string(nil), ids...))
 	fail := b.failDelete
@@ -126,15 +126,8 @@ func (b *spyPhysicalDeleteBackendR69) DeleteDocsByIDs(ctx context.Context, _ str
 	if fail {
 		return errors.New("injected delete error")
 	}
-	// Remove physical rows from MemoryBackend store so DUPLICATE KEY overwrites stay single-row.
-	b.MemoryBackend.mu.Lock()
-	if tbl := b.tables[table]; tbl != nil {
-		for _, id := range ids {
-			delete(tbl, id)
-		}
-	}
-	b.MemoryBackend.mu.Unlock()
-	return nil
+	// Remove physical rows from MemoryBackend store (tables + dupRows) so DUPLICATE KEY overwrites stay single-row.
+	return b.MemoryBackend.DeleteDocsByIDs(ctx, db, table, ids)
 }
 
 func (b *spyPhysicalDeleteBackendR69) StreamLoadWithOptions(ctx context.Context, table string, ndjson []byte, syncRefresh bool, opts StreamLoadOptions) error {
@@ -281,15 +274,33 @@ func TestRound69_InsertSkipsPhysicalDeleteAndDupKeyPreDeletes(t *testing.T) {
 		t.Fatalf("expected DUPLICATE KEY _update to call DeleteDocsByIDs (%d -> %d)", afterOverwrite, afterUpdate)
 	}
 
-	// 3. Coalesced DUPLICATE KEY _bulk pure index ops skip pre-fetch & FlushTable.
+	// 3. Coalesced DUPLICATE KEY _bulk auto-ID index ops skip GetDocsByIDs pre-fetch, while explicit _id
+	// prefetches & physically deletes overwrites so duplicate rows are never created.
 	srv.SetBulkCoalesce(5*time.Millisecond, DefaultBulkCoalesceMaxBytes)
-	beforeBulkGetDocs := spy.getDocsCalls.Load()
-	bulkBody := "{\"index\":{\"_index\":\"dup_r69\",\"_id\":\"bulk-1\"}}\n{\"count\":10}\n"
-	if st, _, body := doR68ServerReq(t, h, http.MethodPost, "/_bulk", bulkBody, nil); st != http.StatusOK {
-		t.Fatalf("coalesced dup bulk failed: %d %s", st, body)
+	beforeAutoBulkGetDocs := spy.getDocsCalls.Load()
+	autoBulkBody := "{\"index\":{\"_index\":\"dup_r69\"}}\n{\"count\":10}\n"
+	if st, _, body := doR68ServerReq(t, h, http.MethodPost, "/_bulk", autoBulkBody, nil); st != http.StatusOK {
+		t.Fatalf("coalesced auto-ID dup bulk failed: %d %s", st, body)
 	}
-	if afterBulkGetDocs := spy.getDocsCalls.Load(); afterBulkGetDocs != beforeBulkGetDocs {
-		t.Fatalf("expected coalesced DUPLICATE KEY _bulk pure index op to skip GetDocsByIDs pre-fetch (%d -> %d)", beforeBulkGetDocs, afterBulkGetDocs)
+	if afterAutoBulkGetDocs := spy.getDocsCalls.Load(); afterAutoBulkGetDocs != beforeAutoBulkGetDocs {
+		t.Fatalf("expected coalesced DUPLICATE KEY auto-ID _bulk index op to skip GetDocsByIDs pre-fetch (%d -> %d)", beforeAutoBulkGetDocs, afterAutoBulkGetDocs)
+	}
+	explicitBulk1 := "{\"index\":{\"_index\":\"dup_r69\",\"_id\":\"bulk-1\"}}\n{\"count\":10}\n"
+	if st, _, body := doR68ServerReq(t, h, http.MethodPost, "/_bulk?refresh=true", explicitBulk1, nil); st != http.StatusOK {
+		t.Fatalf("coalesced explicit-ID dup bulk create failed: %d %s", st, body)
+	}
+	spy.mu.Lock()
+	beforeBulkOverwrite := len(spy.deleteIDsCalls)
+	spy.mu.Unlock()
+	explicitBulk2 := "{\"index\":{\"_index\":\"dup_r69\",\"_id\":\"bulk-1\"}}\n{\"count\":20}\n"
+	if st, _, body := doR68ServerReq(t, h, http.MethodPost, "/_bulk?refresh=true", explicitBulk2, nil); st != http.StatusOK {
+		t.Fatalf("coalesced explicit-ID dup bulk overwrite failed: %d %s", st, body)
+	}
+	spy.mu.Lock()
+	afterBulkOverwrite := len(spy.deleteIDsCalls)
+	spy.mu.Unlock()
+	if afterBulkOverwrite != beforeBulkOverwrite+1 {
+		t.Fatalf("expected coalesced explicit-ID DUPLICATE KEY _bulk overwrite to call DeleteDocsByIDs (%d -> %d)", beforeBulkOverwrite, afterBulkOverwrite)
 	}
 }
 

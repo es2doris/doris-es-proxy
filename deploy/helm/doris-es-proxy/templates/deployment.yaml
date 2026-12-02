@@ -93,6 +93,9 @@ spec:
             - "--doris-max-open-conns={{ int .Values.doris.maxOpenConns }}"
             - "--doris-max-idle-conns={{ int .Values.doris.maxIdleConns }}"
             - "--doris-conn-max-lifetime={{ .Values.doris.connMaxLifetime }}"
+            {{- if .Values.doris.streamLoadTimeout }}
+            - "--doris-stream-load-timeout={{ .Values.doris.streamLoadTimeout }}"
+            {{- end }}
             - "--log-format={{ .Values.logging.format }}"
             - "--log-level={{ .Values.logging.level }}"
             {{- if .Values.doris.useDoris4SearchFunc }}

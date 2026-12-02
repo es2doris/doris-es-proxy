@@ -1416,6 +1416,15 @@ func (s *Server) applyWritePipelinesFullWithTypeR67(
 	rawDoc json.RawMessage,
 	requireAlias bool,
 ) (IngestWriteResultRound61, int, string, string) {
+	return s.applyWritePipelinesFullWithPrincipalR70(rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting, rawDoc, requireAlias, nil)
+}
+
+func (s *Server) applyWritePipelinesFullWithPrincipalR70(
+	rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting string,
+	rawDoc json.RawMessage,
+	requireAlias bool,
+	principal *securityPrincipalR67,
+) (IngestWriteResultRound61, int, string, string) {
 	res := IngestWriteResultRound61{
 		Doc:         rawDoc,
 		TargetIndex: rawTargetIndex,
@@ -1426,8 +1435,8 @@ func (s *Server) applyWritePipelinesFullWithTypeR67(
 	if hookErr != nil {
 		return res, http.StatusBadRequest, "illegal_argument_exception", cleanIngestErrorReasonRound60(hookErr.Error())
 	}
-	cur, curIdx, curID, curRouting, dropped, execPipes, ingestMeta, err := s.applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(
-		rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting, rawDoc,
+	cur, curIdx, curID, curRouting, dropped, execPipes, ingestMeta, err := s.applyEffectiveAndFinalPipelinesWithPrincipalR70(
+		rawTargetIndex, docType, docID, reqPipeline, defaultPipeline, initialRouting, rawDoc, principal,
 	)
 	res.ExecutedPipelines = execPipes
 	if err != nil {
@@ -3660,6 +3669,7 @@ func (s *Server) executeRemoteReindexRound61(
 		}
 		batches++
 		var bufByDest map[string]*bytes.Buffer
+		var physDelByDest map[string][]string
 		batchDocs := 0
 		stopLoop := false
 
@@ -3759,13 +3769,24 @@ func (s *Server) executeRemoteReindexRound61(
 			case "delete":
 				tSchema := getDestSchema(targetIdx)
 				delVer := srcVer + 1
-				delRow, err := schema.ShredDocument(tSchema, targetID, delVer, true, json.RawMessage(`{}`))
-				if err == nil {
+				if _, hasPhys := s.backend.(DorisPhysicalDeleteBackend); hasPhys && needsPhysicalDeleteBeforeOverwriteR70(tSchema) {
+					if physDelByDest == nil {
+						physDelByDest = make(map[string][]string)
+					}
+					physDelByDest[targetIdx] = append(physDelByDest[targetIdx], targetID)
 					seqNo := s.allocIndexSeqNo(r.Context(), targetIdx)
-					_ = s.streamLoad(r.Context(), tSchema.DorisTable, append(delRow, '\n'), true)
 					s.setDocRouting(targetIdx, targetID, "")
 					s.recordDocDeleteMetaRound60(targetIdx, targetID, delVer, seqNo, false)
 					totalDeleted++
+				} else {
+					delRow, err := schema.ShredDocument(tSchema, targetID, delVer, true, json.RawMessage(`{}`))
+					if err == nil {
+						seqNo := s.allocIndexSeqNo(r.Context(), targetIdx)
+						_ = s.streamLoad(r.Context(), tSchema.DorisTable, append(delRow, '\n'), true)
+						s.setDocRouting(targetIdx, targetID, "")
+						s.recordDocDeleteMetaRound60(targetIdx, targetID, delVer, seqNo, false)
+						totalDeleted++
+					}
 				}
 				continue
 			}
@@ -3860,6 +3881,12 @@ func (s *Server) executeRemoteReindexRound61(
 				writeESError(w, http.StatusBadRequest, shredErrorType(sErr), sErr.Error())
 				return
 			}
+			if existed && needsPhysicalDeleteBeforeOverwriteR70(tSchema) {
+				if physDelByDest == nil {
+					physDelByDest = make(map[string][]string)
+				}
+				physDelByDest[targetIdx] = append(physDelByDest[targetIdx], targetID)
+			}
 			if bufByDest == nil {
 				bufByDest = make(map[string]*bytes.Buffer)
 			}
@@ -3877,6 +3904,17 @@ func (s *Server) executeRemoteReindexRound61(
 				totalUpdated++
 			} else {
 				totalCreated++
+			}
+		}
+
+		for tIdx, delIDs := range physDelByDest {
+			if len(delIDs) == 0 {
+				continue
+			}
+			tSchema := getDestSchema(tIdx)
+			if _, err := s.physicalDeleteDocs(r.Context(), tSchema, delIDs); err != nil {
+				writeESError(w, http.StatusInternalServerError, "doris_delete_exception", err.Error())
+				return
 			}
 		}
 

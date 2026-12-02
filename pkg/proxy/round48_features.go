@@ -4476,6 +4476,13 @@ func (s *Server) handleIndexShardStores(w http.ResponseWriter, r *http.Request) 
 		if !ok {
 			return
 		}
+		if len(targets) > 0 {
+			var okAuth bool
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+			if !okAuth {
+				return
+			}
+		}
 	} else {
 		targets = s.resolveTargetIndices("")
 		if len(targets) == 0 && r != nil && r.URL != nil && r.URL.Query().Has("allow_no_indices") && !isTruthyBoolQueryParam(r, "allow_no_indices") {
@@ -4714,6 +4721,13 @@ func (s *Server) handleIndexOpen(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if len(targets) > 0 {
+			var okAuth bool
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"write", "index", "create_doc", "manage"})
+			if !okAuth {
+				return
+			}
+		}
 	}
 	s.mu.Lock()
 	for _, idx := range targets {
@@ -4747,6 +4761,13 @@ func (s *Server) handleIndexClose(w http.ResponseWriter, r *http.Request) {
 		targets, _, ok = s.resolveValidatedReadTargets(w, r, rawIndex)
 		if !ok {
 			return
+		}
+		if len(targets) > 0 {
+			var okAuth bool
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"write", "index", "create_doc", "manage"})
+			if !okAuth {
+				return
+			}
 		}
 	}
 	s.mu.Lock()

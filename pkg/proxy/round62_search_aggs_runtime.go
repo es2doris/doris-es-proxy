@@ -1457,6 +1457,11 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 				return
 			}
 			for _, tName := range targets {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
+					return
+				}
 				if blocked, reason := s.isIndexMetadataBlockedLocked(tName, false); blocked {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "cluster_block_exception", reason)
@@ -1562,6 +1567,13 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 				}
 			}
 			targets := expandTargetsFromSet(rawIndices, simulatedTargets)
+			for _, tName := range targets {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
+					return
+				}
+			}
 			for _, tName := range targets {
 				if blocked, reason := s.isIndexMetadataBlockedLocked(tName, false); blocked {
 					s.mu.Unlock()
@@ -1696,6 +1708,11 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 			}
 			targets := expandTargetsFromSet(rawIndices, simulatedTargets)
 			for _, indexName := range targets {
+				if !s.checkItemRBACLockedR70(r, indexName, []string{"delete_index", "manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", indexName))
+					return
+				}
 				if blocked, reason := s.isIndexMetadataBlockedLocked(indexName, true); blocked {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "cluster_block_exception", reason)
@@ -11470,5 +11487,331 @@ func (s *Server) executeRRFSearchR62Search(
 		}
 		resp["profile"] = enrichSearchProfilePayloadWithReqR62Search(s, httpReq, targets, prof, pSchema, &profReq, aggsOut, totalMatched, nil)
 	}
+	return resp, http.StatusOK, "", ""
+}
+
+func cloneRetrieverWithFilterR70(ret *esast.RetrieverSpec, extraFilters esast.QuerySlice) *esast.RetrieverSpec {
+	if ret == nil {
+		return nil
+	}
+	cp := *ret
+	if len(extraFilters) == 0 {
+		return &cp
+	}
+	switch {
+	case cp.Standard != nil:
+		std := *cp.Standard
+		std.Filter = append(append(esast.QuerySlice(nil), std.Filter...), extraFilters...)
+		cp.Standard = &std
+	case cp.KNN != nil:
+		knn := *cp.KNN
+		knn.Filter = append(append(esast.QuerySlice(nil), knn.Filter...), extraFilters...)
+		cp.KNN = &knn
+	case cp.RRF != nil:
+		rrf := *cp.RRF
+		rrf.Filter = append(append(esast.QuerySlice(nil), rrf.Filter...), extraFilters...)
+		cp.RRF = &rrf
+	case cp.Rule != nil:
+		rule := *cp.Rule
+		rule.Retriever = cloneRetrieverWithFilterR70(rule.Retriever, extraFilters)
+		cp.Rule = &rule
+	case cp.TextSimilarityReranker != nil:
+		tsr := *cp.TextSimilarityReranker
+		tsr.Filter = append(append(esast.QuerySlice(nil), tsr.Filter...), extraFilters...)
+		cp.TextSimilarityReranker = &tsr
+	}
+	return &cp
+}
+
+func extractFieldValueStringR70(m map[string]any, dottedPath string) string {
+	if m == nil || dottedPath == "" {
+		return ""
+	}
+	var walk func(cur any, segs []string) []string
+	walk = func(cur any, segs []string) []string {
+		if cur == nil {
+			return nil
+		}
+		if len(segs) == 0 {
+			switch tv := cur.(type) {
+			case string:
+				return []string{tv}
+			case []any:
+				var out []string
+				for _, elem := range tv {
+					out = append(out, walk(elem, nil)...)
+				}
+				return out
+			case []string:
+				return append([]string(nil), tv...)
+			default:
+				return []string{fmt.Sprintf("%v", tv)}
+			}
+		}
+		switch cm := cur.(type) {
+		case map[string]any:
+			if v, ok := cm[segs[0]]; ok {
+				return walk(v, segs[1:])
+			}
+			// Fallback to dotted flat key if present at this level.
+			joined := strings.Join(segs, ".")
+			if v, ok := cm[joined]; ok {
+				return walk(v, nil)
+			}
+		case []any:
+			var out []string
+			for _, elem := range cm {
+				out = append(out, walk(elem, segs)...)
+			}
+			return out
+		}
+		return nil
+	}
+	parts := walk(m, strings.Split(dottedPath, "."))
+	return strings.Join(parts, " ")
+}
+
+func extractRerankTextFromHitR70(hit map[string]any, field string) string {
+	if hit == nil {
+		return ""
+	}
+	switch src := hit["_source"].(type) {
+	case map[string]any:
+		if txt := extractFieldValueStringR70(src, field); txt != "" {
+			return txt
+		}
+	case json.RawMessage:
+		if len(src) > 0 {
+			var srcMap map[string]any
+			if json.Unmarshal(src, &srcMap) == nil {
+				if txt := extractFieldValueStringR70(srcMap, field); txt != "" {
+					return txt
+				}
+			}
+		}
+	case []byte:
+		if len(src) > 0 {
+			var srcMap map[string]any
+			if json.Unmarshal(src, &srcMap) == nil {
+				if txt := extractFieldValueStringR70(srcMap, field); txt != "" {
+					return txt
+				}
+			}
+		}
+	case string:
+		if src != "" {
+			var srcMap map[string]any
+			if json.Unmarshal([]byte(src), &srcMap) == nil {
+				if txt := extractFieldValueStringR70(srcMap, field); txt != "" {
+					return txt
+				}
+			}
+		}
+	}
+	if fieldsMap, ok := hit["fields"].(map[string]any); ok {
+		if txt := extractFieldValueStringR70(fieldsMap, field); txt != "" {
+			return txt
+		}
+	}
+	return ""
+}
+
+func minExplicitRRFRankWindowR70(ret *esast.RetrieverSpec) int {
+	if ret == nil {
+		return 0
+	}
+	minW := 0
+	consider := func(w int) {
+		if w > 0 && (minW == 0 || w < minW) {
+			minW = w
+		}
+	}
+	if ret.RRF != nil {
+		if ret.RRF.RankWindowSize != nil {
+			consider(*ret.RRF.RankWindowSize)
+		}
+		for i := range ret.RRF.Retrievers {
+			consider(minExplicitRRFRankWindowR70(&ret.RRF.Retrievers[i]))
+		}
+	}
+	if ret.Rule != nil {
+		consider(minExplicitRRFRankWindowR70(ret.Rule.Retriever))
+	}
+	if ret.TextSimilarityReranker != nil {
+		consider(minExplicitRRFRankWindowR70(ret.TextSimilarityReranker.Retriever))
+	}
+	return minW
+}
+
+func (s *Server) executeTextSimilarityRerankerSearchR70(
+	ctx context.Context,
+	httpReq *http.Request,
+	rawIndexPattern string,
+	targets []string,
+	req *esast.SearchRequest,
+	start time.Time,
+) (map[string]any, int, string, string) {
+	tsr := req.Retriever.TextSimilarityReranker
+	if len(targets) == 0 {
+		_ = targets
+	}
+	s.mu.RLock()
+	ep, exists := s.inferenceEndpoints[tsr.InferenceID]
+	s.mu.RUnlock()
+	if !exists || ep == nil {
+		return nil, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Inference endpoint not found: [%s]", tsr.InferenceID)
+	}
+	epTaskType := fmt.Sprintf("%v", ep["task_type"])
+	if epTaskType != "rerank" {
+		return nil, http.StatusBadRequest, "illegal_argument_exception",
+			fmt.Sprintf("Inference endpoint [%s] has task_type [%s], expected [rerank]", tsr.InferenceID, epTaskType)
+	}
+	epService := fmt.Sprintf("%v", ep["service"])
+
+	size := 10
+	if req.Size != nil {
+		size = *req.Size
+	}
+	if size < 0 {
+		size = 0
+	}
+	from := 0
+	if req.From != nil && *req.From > 0 {
+		from = *req.From
+	}
+	windowSize := 100
+	if tsr.RankWindowSize != nil && *tsr.RankWindowSize > 0 {
+		windowSize = *tsr.RankWindowSize
+	} else {
+		if minRRF := minExplicitRRFRankWindowR70(tsr.Retriever); minRRF > 0 && minRRF < windowSize {
+			windowSize = minRRF
+		}
+		if size > windowSize {
+			windowSize = size
+		}
+	}
+	fetchSize := windowSize
+	if from+size > fetchSize {
+		fetchSize = from + size
+	}
+	if tsr.MinScore != nil && size > fetchSize {
+		fetchSize = size
+	}
+
+	subRet := cloneRetrieverWithFilterR70(tsr.Retriever, tsr.Filter)
+	subReq := req.CloneWithRetriever(subRet)
+	subReq.MinScore = nil
+	zero := 0
+	subReq.From = &zero
+	subReq.Size = &fetchSize
+	origSource := req.Source
+	hideSource := false
+	reFilterSource := false
+	if origSource != nil {
+		if origSource.Disabled {
+			hideSource = true
+			subReq.Source = nil
+		} else if len(origSource.Includes) > 0 || len(origSource.Excludes) > 0 {
+			reFilterSource = true
+			subReq.Source = nil
+		}
+	}
+
+	resp, st, et, er := s.executeSearchRequest(ctx, rawIndexPattern, subReq)
+	if st != http.StatusOK || resp == nil {
+		return resp, st, et, er
+	}
+	hitsEnv, okH := resp["hits"].(map[string]any)
+	if !okH || hitsEnv == nil {
+		return resp, st, et, er
+	}
+	var rawHits []map[string]any
+	switch hv := hitsEnv["hits"].(type) {
+	case []map[string]any:
+		rawHits = hv
+	case []any:
+		rawHits = make([]map[string]any, 0, len(hv))
+		for _, item := range hv {
+			if hm, okM := item.(map[string]any); okM {
+				rawHits = append(rawHits, hm)
+			}
+		}
+	}
+
+	type scoredHit struct {
+		hit   map[string]any
+		score float64
+		orig  int
+	}
+	scored := make([]scoredHit, 0, len(rawHits))
+	for i, hm := range rawHits {
+		txt := extractRerankTextFromHitR70(hm, tsr.Field)
+		sc := scoreRerankDocumentR70(epService, tsr.InferenceText, txt, i)
+		if tsr.MinScore != nil && sc < *tsr.MinScore {
+			continue
+		}
+		scored = append(scored, scoredHit{hit: hm, score: sc, orig: i})
+	}
+	sort.SliceStable(scored, func(i, j int) bool {
+		if scored[i].score != scored[j].score {
+			return scored[i].score > scored[j].score
+		}
+		return scored[i].orig < scored[j].orig
+	})
+
+	startIdx := from
+	if startIdx > len(scored) {
+		startIdx = len(scored)
+	}
+	endIdx := startIdx + size
+	if endIdx > len(scored) {
+		endIdx = len(scored)
+	}
+	paged := scored[startIdx:endIdx]
+	outHits := make([]map[string]any, 0, len(paged))
+	for i, sh := range paged {
+		sh.hit["_score"] = sh.score
+		sh.hit["_rank"] = startIdx + i + 1
+		if hideSource {
+			delete(sh.hit, "_source")
+		} else if reFilterSource {
+			var rawSrcBytes json.RawMessage
+			switch sVal := sh.hit["_source"].(type) {
+			case json.RawMessage:
+				rawSrcBytes = sVal
+			case []byte:
+				rawSrcBytes = json.RawMessage(sVal)
+			case string:
+				rawSrcBytes = json.RawMessage(sVal)
+			default:
+				rawSrcBytes, _ = json.Marshal(sVal)
+			}
+			if len(rawSrcBytes) > 0 {
+				var sc *schema.IndexSchema
+				if idxName, _ := sh.hit["_index"].(string); idxName != "" {
+					sc = s.getOrCompileReadOnlySchema(ctx, idxName)
+				}
+				if filteredSrc, okF := filterDocumentSourceRound59(rawSrcBytes, sc, origSource); okF {
+					sh.hit["_source"] = filteredSrc
+				} else {
+					delete(sh.hit, "_source")
+				}
+			}
+		}
+		outHits = append(outHits, sh.hit)
+	}
+	hitsEnv["hits"] = outHits
+	if len(scored) > 0 {
+		hitsEnv["max_score"] = scored[0].score
+	} else {
+		hitsEnv["max_score"] = nil
+	}
+	if tsr.MinScore != nil {
+		if totMap, okT := hitsEnv["total"].(map[string]any); okT {
+			totMap["value"] = int64(len(scored))
+		}
+	}
+	_ = httpReq
+	_ = start
 	return resp, http.StatusOK, "", ""
 }

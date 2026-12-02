@@ -593,6 +593,9 @@ func TestRound69Cov2Compliance_ScorecardAndSchemaValidator(t *testing.T) {
 	if got := deriveCorpusQualifier("/repo/yamlRestTestV7Compat/test"); got != "v7compat" {
 		t.Fatalf("deriveCorpusQualifier = %q", got)
 	}
+	if got := deriveCorpusQualifier("/repo/x-pack/plugin/downsample/qa/with-security/src/yamlRestTest/resources/rest-api-spec/test"); got != "x-pack/plugin/downsample/qa/with-security" {
+		t.Fatalf("deriveCorpusQualifier qa = %q", got)
+	}
 
 	// 2. findStaticRepoSettingsSetter & applyRemoteReindexTarget & inProcessHandlerTransport
 	if findStaticRepoSettingsSetter(nil) != nil {

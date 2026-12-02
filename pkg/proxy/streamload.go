@@ -193,7 +193,7 @@ func NewStreamLoadClient(cfg StreamLoadConfig) *StreamLoadClient {
 		MaxIdleConnsPerHost:   64,
 		MaxConnsPerHost:       128,
 		IdleConnTimeout:       90 * time.Second,
-		ExpectContinueTimeout: 50 * time.Millisecond,
+		ExpectContinueTimeout: 1 * time.Second,
 	}
 
 	c.httpClient = &http.Client{

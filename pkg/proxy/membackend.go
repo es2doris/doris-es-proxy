@@ -55,22 +55,26 @@ import (
 // transpiled Doris SQL (`WHERE`, `_score`, `ORDER BY`, `LIMIT/OFFSET`, `WITH base_matched AS (...)`,
 // `LATERAL VIEW EXPLODE`, `array_exists`, `array_contains`, and `MATCH_*` predicates).
 type MemoryBackend struct {
-	mu         sync.RWMutex
-	logSQL     bool
-	ddls       []string
-	hitsSQLs   []string
-	aggsSQLs   []string
-	tables     map[string]map[string]map[string]any // table -> _id -> shredded row map
-	stringCols map[string]map[string]bool           // table -> VARCHAR/STRING scalar columns
-	catalog    map[string]CatalogEntry              // entityType+":"+entityKey -> CatalogEntry
+	mu              sync.RWMutex
+	logSQL          bool
+	ddls            []string
+	hitsSQLs        []string
+	aggsSQLs        []string
+	tables          map[string]map[string]map[string]any // table -> _id -> latest row map
+	duplicateTables map[string]bool                      // table -> true when created with DUPLICATE KEY
+	dupRows         map[string][]map[string]any          // table -> append-only row log for DUPLICATE KEY tables
+	stringCols      map[string]map[string]bool           // table -> VARCHAR/STRING scalar columns
+	catalog         map[string]CatalogEntry              // entityType+":"+entityKey -> CatalogEntry
 }
 
 func NewMemoryBackend(logSQL bool) *MemoryBackend {
 	return &MemoryBackend{
-		logSQL:     logSQL,
-		tables:     make(map[string]map[string]map[string]any),
-		stringCols: make(map[string]map[string]bool),
-		catalog:    make(map[string]CatalogEntry),
+		logSQL:          logSQL,
+		tables:          make(map[string]map[string]map[string]any),
+		duplicateTables: make(map[string]bool),
+		dupRows:         make(map[string][]map[string]any),
+		stringCols:      make(map[string]map[string]bool),
+		catalog:         make(map[string]CatalogEntry),
 	}
 }
 
@@ -132,9 +136,17 @@ func (m *MemoryBackend) ExecDDL(_ context.Context, ddl string) error {
 		if tbl != "" && m.tables[tbl] == nil {
 			m.tables[tbl] = make(map[string]map[string]any)
 		}
+		if tbl != "" && strings.Contains(upper, "DUPLICATE KEY(") {
+			if m.duplicateTables == nil {
+				m.duplicateTables = make(map[string]bool)
+			}
+			m.duplicateTables[tbl] = true
+		}
 	} else if strings.HasPrefix(upper, "DROP TABLE") {
 		tbl := extractTableNameFromDDL(ddl)
 		delete(m.tables, tbl)
+		delete(m.duplicateTables, tbl)
+		delete(m.dupRows, tbl)
 	}
 	return nil
 }
@@ -161,6 +173,15 @@ func (m *MemoryBackend) StreamLoad(_ context.Context, table string, ndjson []byt
 		}
 		coerceRowStringColumnsR63Mem(row, m.stringCols[table])
 		id := fmt.Sprintf("%v", row["_id"])
+		if m.duplicateTables[table] {
+			if m.dupRows == nil {
+				m.dupRows = make(map[string][]map[string]any)
+			}
+			m.dupRows[table] = append(m.dupRows[table], row)
+			m.tables[table][id] = row
+			rowsLoaded++
+			continue
+		}
 		newVer, _ := toInt64(row["_version"])
 		if existing, ok := m.tables[table][id]; ok {
 			if curVer, ok := toInt64(existing["_version"]); ok && newVer < curVer {
@@ -194,13 +215,38 @@ func (m *MemoryBackend) DeleteDocsByIDs(_ context.Context, _, table string, ids 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tbl := m.tables[table]
-	if tbl == nil {
+	if tbl == nil && len(m.dupRows[table]) == 0 {
 		return nil
 	}
+	delSet := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		delete(tbl, id)
+		delSet[id] = true
+		if tbl != nil {
+			delete(tbl, id)
+		}
+	}
+	if m.duplicateTables[table] && len(m.dupRows[table]) > 0 {
+		kept := make([]map[string]any, 0, len(m.dupRows[table]))
+		for _, row := range m.dupRows[table] {
+			if !delSet[fmt.Sprintf("%v", row["_id"])] {
+				kept = append(kept, row)
+			}
+		}
+		m.dupRows[table] = kept
 	}
 	return nil
+}
+
+func (m *MemoryBackend) tableRowsR70(table string) []map[string]any {
+	if m.duplicateTables[table] {
+		return m.dupRows[table]
+	}
+	tbl := m.tables[table]
+	rows := make([]map[string]any, 0, len(tbl))
+	for _, r := range tbl {
+		rows = append(rows, r)
+	}
+	return rows
 }
 
 func (m *MemoryBackend) Ping(_ context.Context) error {
@@ -563,21 +609,23 @@ func (m *MemoryBackend) QueryHits(ctx context.Context, sqlStr string) ([]HitRow,
 	}
 
 	tbl := m.tables[tableName]
+	rows := m.tableRowsR70(tableName)
+	isDup := m.duplicateTables[tableName]
 	if err := checkStrictCastRowsR65Mem(tbl, sqlStr); err != nil {
 		return nil, err
 	}
 	if strings.Contains(mainWhere, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(scoreExpr, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(postWhere, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(collapseSearchAfterWhere, "ROW_NUMBER() OVER (ORDER BY ") {
-		mainWhere = resolveKNNTopKSubqueries(tbl, mainWhere)
-		postWhere = resolveKNNTopKSubqueries(tbl, postWhere)
-		scoreExpr = resolveKNNTopKSubqueries(tbl, scoreExpr)
-		collapseSearchAfterWhere = resolveKNNTopKSubqueries(tbl, collapseSearchAfterWhere)
+		mainWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, mainWhere)
+		postWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, postWhere)
+		scoreExpr = resolveKNNTopKSubqueriesRowsR70(rows, isDup, scoreExpr)
+		collapseSearchAfterWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, collapseSearchAfterWhere)
 	}
 	var matchedRows []map[string]any
 	var hits []HitRow
 	evalScore := prepareScoreEvaluatorR63Mem(ctx, tbl, scoreExpr)
 
-	for _, row := range tbl {
-		if isTombstoneRow(row) {
+	for _, row := range rows {
+		if !isDup && isTombstoneRow(row) {
 			continue
 		}
 		if evalWhereExpr(row, mainWhere) && evalWhereExpr(row, postWhere) {
@@ -726,19 +774,21 @@ func (m *MemoryBackend) QueryRows(ctx context.Context, sqlStr string) ([]map[str
 		tableName := sub[2]
 		mainWhere, postWhere := splitHitsWhereBody(sub[3])
 		tbl := m.tables[tableName]
+		rows := m.tableRowsR70(tableName)
+		isDup := m.duplicateTables[tableName]
 		if err := checkStrictCastRowsR65Mem(tbl, sqlStr); err != nil {
 			return nil, err
 		}
 		if strings.Contains(mainWhere, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(scoreExpr, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(postWhere, "ROW_NUMBER() OVER (ORDER BY ") {
-			mainWhere = resolveKNNTopKSubqueries(tbl, mainWhere)
-			postWhere = resolveKNNTopKSubqueries(tbl, postWhere)
-			scoreExpr = resolveKNNTopKSubqueries(tbl, scoreExpr)
+			mainWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, mainWhere)
+			postWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, postWhere)
+			scoreExpr = resolveKNNTopKSubqueriesRowsR70(rows, isDup, scoreExpr)
 		}
 		evalScore := prepareScoreEvaluatorR63Mem(ctx, tbl, scoreExpr)
 		var maxScore float64
 		matched := false
-		for _, row := range tbl {
-			if isTombstoneRow(row) {
+		for _, row := range rows {
+			if !isDup && isTombstoneRow(row) {
 				continue
 			}
 			if evalWhereExpr(row, mainWhere) && evalWhereExpr(row, postWhere) {
@@ -783,15 +833,17 @@ func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, e
 	unionBranches := strings.Split(sub[3], "\nUNION ALL\n")
 
 	tbl := m.tables[tableName]
+	tableRows := m.tableRowsR70(tableName)
+	isDup := m.duplicateTables[tableName]
 	if err := checkStrictCastRowsR65Mem(tbl, sqlStr); err != nil {
 		return nil, err
 	}
 	if strings.Contains(baseWhere, "ROW_NUMBER() OVER (ORDER BY ") {
-		baseWhere = resolveKNNTopKSubqueries(tbl, baseWhere)
+		baseWhere = resolveKNNTopKSubqueriesRowsR70(tableRows, isDup, baseWhere)
 	}
 	var baseRows []map[string]any
-	for _, row := range tbl {
-		if isTombstoneRow(row) {
+	for _, row := range tableRows {
+		if !isDup && isTombstoneRow(row) {
 			continue
 		}
 		if evalWhereExpr(row, baseWhere) {
@@ -806,7 +858,7 @@ func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, e
 			branch = strings.TrimSpace(branch[1 : len(branch)-1])
 		}
 		if strings.Contains(branch, "ROW_NUMBER() OVER (ORDER BY ") {
-			branch = resolveKNNTopKSubqueries(tbl, branch)
+			branch = resolveKNNTopKSubqueriesRowsR70(tableRows, isDup, branch)
 		}
 		branch = resolveRound62AggSubqueriesR62Mem(baseRows, branch)
 		rows := evalAggBranch(baseRows, branch)
@@ -7274,7 +7326,7 @@ func memEscapeSQLString(s string) string {
 //	`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY <scoreExpr> DESC, `_id` ASC) AS `_rn` FROM `<db>`.`<tbl>` WHERE `__DORIS_DELETE_SIGN__` = 0 AND <preFilter>) `_knn_top` WHERE `_rn` <= <topLimit>)
 //
 // against the in-memory table `tbl`, rewriting each subquery into a deterministic `_id IN (...)` list (or `FALSE`).
-func resolveKNNTopKSubqueries(tbl map[string]map[string]any, sqlExpr string) string {
+func resolveKNNTopKSubqueriesRowsR70(rows []map[string]any, isDup bool, sqlExpr string) string {
 	const prefix = "`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY "
 	const overOffset = len("`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER ")
 	const innerSelectOffset = len("`_id` IN (SELECT `_id` FROM ")
@@ -7319,10 +7371,10 @@ func resolveKNNTopKSubqueries(tbl map[string]map[string]any, sqlExpr string) str
 		}
 
 		if strings.Contains(preFilter, prefix) {
-			preFilter = resolveKNNTopKSubqueries(tbl, preFilter)
+			preFilter = resolveKNNTopKSubqueriesRowsR70(rows, isDup, preFilter)
 		}
 		if strings.Contains(scoreExpr, prefix) {
-			scoreExpr = resolveKNNTopKSubqueries(tbl, scoreExpr)
+			scoreExpr = resolveKNNTopKSubqueriesRowsR70(rows, isDup, scoreExpr)
 		}
 
 		type knnCand struct {
@@ -7330,8 +7382,8 @@ func resolveKNNTopKSubqueries(tbl map[string]map[string]any, sqlExpr string) str
 			score float64
 		}
 		var cands []knnCand
-		for _, row := range tbl {
-			if isTombstoneRow(row) {
+		for _, row := range rows {
+			if !isDup && isTombstoneRow(row) {
 				continue
 			}
 			if !evalWhereExpr(row, preFilter) {
