@@ -1154,7 +1154,7 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 	sort.Strings(matched)
 
 	if missingConcrete != "" && !isTruthyBoolQueryParam(r, "ignore_unavailable") {
-		writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("data_stream [%s] missing", missingConcrete))
+		writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", missingConcrete))
 		return
 	}
 
@@ -1186,9 +1186,11 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 		}
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 	case http.MethodGet:
-		mergedStreams := make(map[string]any)
+		mergedStreams := make([]any, 0, len(matched))
 		var globalCfg any
 		hasGlobal := false
+		var globalRet any
+		hasGlobalRet := false
 		for _, dsName := range matched {
 			rSub := r.Clone(r.Context())
 			rec := httptest.NewRecorder()
@@ -1196,14 +1198,20 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 			if rec.Code == http.StatusOK {
 				var subMap map[string]any
 				if json.Unmarshal(rec.Body.Bytes(), &subMap) == nil && subMap != nil {
-					if dsMap, okM := subMap["data_streams"].(map[string]any); okM {
-						for k, v := range dsMap {
-							mergedStreams[k] = v
+					if dsList, okL := subMap["data_streams"].([]any); okL {
+						mergedStreams = append(mergedStreams, dsList...)
+					} else if dsMap, okM := subMap["data_streams"].(map[string]any); okM {
+						for _, v := range dsMap {
+							mergedStreams = append(mergedStreams, v)
 						}
 					}
 					if gv, okG := subMap["global"]; okG {
 						globalCfg = gv
 						hasGlobal = true
+					}
+					if gr, okGR := subMap["global_retention"]; okGR {
+						globalRet = gr
+						hasGlobalRet = true
 					}
 				}
 			}
@@ -1211,6 +1219,9 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 		out := map[string]any{"data_streams": mergedStreams}
 		if hasGlobal {
 			out["global"] = globalCfg
+		}
+		if hasGlobalRet {
+			out["global_retention"] = globalRet
 		}
 		writeJSONWithRequest(w, r, http.StatusOK, out)
 	default:

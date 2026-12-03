@@ -374,6 +374,9 @@ type Server struct {
 	securityPrivileges            map[string]map[string]map[string]any
 	securityAPIKeys               map[string]map[string]any
 	securityServiceTokens         map[string]map[string]any
+	searchPipelines               map[string]map[string]any
+	ismPolicies                   map[string]map[string]any
+	ismManagedIndices             map[string]map[string]any
 	logstashPipelines             map[string]map[string]any
 	inferenceEndpoints            map[string]map[string]any
 	connectors                    map[string]map[string]any
@@ -523,6 +526,9 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 		logstashPipelines:             make(map[string]map[string]any),
 		inferenceEndpoints:            make(map[string]map[string]any),
 		connectors:                    make(map[string]map[string]any),
+		searchPipelines:               make(map[string]map[string]any),
+		ismPolicies:                   make(map[string]map[string]any),
+		ismManagedIndices:             make(map[string]map[string]any),
 		connectorSyncJobs:             make(map[string]map[string]any),
 		searchApplications:            make(map[string]map[string]any),
 		analyticsCollections:          make(map[string]map[string]any),
@@ -1941,6 +1947,12 @@ func (s *Server) Handler() http.Handler {
 		case segs[0] == "_ml":
 			s.handleMLAPI(w, r, segs)
 			return
+		case segs[0] == "_search" && len(segs) >= 2 && segs[1] == "pipeline":
+			s.handleSearchPipelineR71(w, r, segs)
+			return
+		case segs[0] == "_plugins":
+			s.handleOpenSearchPluginsR71(w, r, segs)
+			return
 		case segs[0] == "_fleet" || (len(segs) == 3 && segs[1] == "_fleet"):
 			s.handleFleetAPI(w, r, segs)
 			return
@@ -2943,6 +2955,10 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 	verNum := s.effectiveClusterESVersionNumber(r)
 	if s.ESDistribution() == "opensearch" {
+		luceneVer := "9.10.0"
+		if strings.HasPrefix(verNum, "3.") {
+			luceneVer = "10.1.0"
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"name":         "doris-es-proxy",
 			"cluster_name": "apache-doris-search-cluster",
@@ -2954,7 +2970,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 				"build_hash":                          "doris4x",
 				"build_date":                          "2021-01-13T00:42:12.435326Z",
 				"build_snapshot":                      false,
-				"lucene_version":                      "9.10.0",
+				"lucene_version":                      luceneVer,
 				"minimum_wire_compatibility_version":  "7.10.0",
 				"minimum_index_compatibility_version": "7.0.0",
 			},
@@ -2964,7 +2980,12 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 	}
 	minWire := "6.8.0"
 	minIdx := "6.0.0-beta1"
-	if s.isES8Mode(r) {
+	luceneVer := "9.10.0"
+	if s.isES9Mode(r) {
+		minWire = "8.18.0"
+		minIdx = "8.0.0"
+		luceneVer = "10.1.0"
+	} else if s.isES8Mode(r) {
 		minWire = "7.17.0"
 		minIdx = "7.0.0"
 	}
@@ -2979,7 +3000,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 			"build_hash":                          "doris4x",
 			"build_date":                          "2021-01-13T00:42:12.435326Z",
 			"build_snapshot":                      false,
-			"lucene_version":                      "9.10.0",
+			"lucene_version":                      luceneVer,
 			"minimum_wire_compatibility_version":  minWire,
 			"minimum_index_compatibility_version": minIdx,
 		},
@@ -11201,6 +11222,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if spID := strings.TrimSpace(r.URL.Query().Get("search_pipeline")); spID != "" && spID != "_none" {
+		if s.interceptSearchWithPipelineR71(w, r, spID, bodyBytes) {
+			return
+		}
+	}
 	origRawSearchBody := append([]byte(nil), bodyBytes...)
 	isES8Mode := s.isES8Mode(r)
 	emitRawBodyDeprecationWarningsR63(w, s, r, origRawSearchBody)
@@ -11284,6 +11310,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case strings.Contains(errMsg, "cannot unmarshal") && strings.Contains(errMsg, "sigma"):
 				errType = "x_content_parse_exception"
+			case strings.HasPrefix(errMsg, "action_request_validation_exception: "):
+				errType = "action_request_validation_exception"
+				errMsg = strings.TrimPrefix(errMsg, "action_request_validation_exception: ")
 			case strings.HasPrefix(errMsg, "illegal_argument_exception: "):
 				errType = "illegal_argument_exception"
 				errMsg = strings.TrimPrefix(errMsg, "illegal_argument_exception: ")
@@ -11382,7 +11411,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		includeNamedQueriesScore = parsedINQS
 	}
-	if tsSt, tsErrType, tsErrReason := s.validateTSDBSearchConstraintsR61CRUD(r, r.PathValue("index"), &req); tsSt != 0 {
+	if tsSt, tsErrType, tsErrReason := s.validateTSDBAndLTRConstraintsR71(r, r.PathValue("index"), &req); tsSt != 0 {
 		writeESError(w, tsSt, tsErrType, tsErrReason)
 		return
 	}
@@ -11562,6 +11591,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if errType != "" {
 		writeESError(w, status, errType, errReason)
 		return
+	}
+	for _, mlWarn := range collectMLSearchDeprecationWarningsR71(&req) {
+		emitESDeprecationWarningRound61(w, s, r, mlWarn)
 	}
 	if len(execMeta.cachedRawJSON) > 0 && resp == nil {
 		if canServeRaw {
@@ -11750,6 +11782,9 @@ func (s *Server) handleDorisExplain(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case strings.Contains(errMsg, "cannot unmarshal") && strings.Contains(errMsg, "sigma"):
 				errType = "x_content_parse_exception"
+			case strings.HasPrefix(errMsg, "action_request_validation_exception: "):
+				errType = "action_request_validation_exception"
+				errMsg = strings.TrimPrefix(errMsg, "action_request_validation_exception: ")
 			case strings.HasPrefix(errMsg, "illegal_argument_exception: "):
 				errType = "illegal_argument_exception"
 				errMsg = strings.TrimPrefix(errMsg, "illegal_argument_exception: ")
@@ -12698,6 +12733,7 @@ func (s *Server) executeSearchRequest(
 	if msErrMsg := validateMatrixStatsCrossIndexFieldsR66(s, targets, rawSchemasByIdxR65, req, req.EffectiveAggs()); msErrMsg != "" {
 		return nil, http.StatusBadRequest, "search_phase_execution_exception", msErrMsg
 	}
+	s.populateSparseVectorPruningPartitionsR71(ctx, targets, rawSchemasByIdxR65, req)
 
 	type targetSearchResR68 struct {
 		indexName           string
@@ -13125,7 +13161,7 @@ func (s *Server) executeSearchRequest(
 					}
 					globalHits = append(globalHits, gh)
 				}
-			} else if (req.Query != nil && globalAggsHaveRuntimeScript(req.EffectiveAggs())) || aggsHaveSignificantTextR63(req.EffectiveAggs()) || (req.Query != nil && aggsHaveChildrenOrParentR65(req.EffectiveAggs())) || ((queryHasRuntimeScript(aliasFilters[indexName]) || queryHasMinScore(aliasFilters[indexName])) && aggsHaveGlobalAgg(req.EffectiveAggs())) {
+			} else if (req.Query != nil && globalAggsHaveRuntimeScript(req.EffectiveAggs())) || aggsHaveSignificantTextR63(req.EffectiveAggs()) || aggsHavePValueSignificantTermsR71(req.EffectiveAggs()) || (req.Query != nil && aggsHaveChildrenOrParentR65(req.EffectiveAggs())) || ((queryHasRuntimeScript(aliasFilters[indexName]) || queryHasMinScore(aliasFilters[indexName])) && aggsHaveGlobalAgg(req.EffectiveAggs())) {
 				zero := 0
 				fetchAll := 10000
 				gReq := esast.SearchRequest{
@@ -14096,6 +14132,13 @@ func (s *Server) executeSearchRequest(
 			if pipeErr := reEvaluatePipelineAggsTreeR61Search(req.EffectiveAggs(), aggsOut); pipeErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(pipeErr, "script_exception")
 				return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+			}
+			if mlPipeErr := validateMLPipelineRuntimeErrorsR71(req.EffectiveAggs(), aggsOut); mlPipeErr != nil {
+				eType, eReason := splitESExceptionErrorR61Search(mlPipeErr, "illegal_argument_exception")
+				return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+			}
+			if !req.Profile {
+				stripFISProfileIfNotRequestedR71(req.EffectiveAggs(), aggsOut)
 			}
 			if stErr := validateStatsDateFormattingOverflowR65(aggsOut, req.EffectiveAggs(), schemasByIndex, primarySchema, isES8); stErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(stErr, "illegal_argument_exception")
@@ -15533,6 +15576,9 @@ func (s *Server) handleCount(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, status, errType, errReason)
 		return
 	}
+	for _, mlWarn := range collectMLSearchDeprecationWarningsR71(&req) {
+		emitESDeprecationWarningRound61(w, s, r, mlWarn)
+	}
 	var count int64
 	if hitsObj, ok := resp["hits"].(map[string]any); ok {
 		if totalObj, ok := hitsObj["total"].(map[string]any); ok {
@@ -15666,6 +15712,18 @@ func aggTypePrefix(spec esast.AggSpec) string {
 		return "extended_stats_bucket"
 	case spec.PercentilesBucket != nil:
 		return "percentiles_bucket"
+	case spec.BucketCorrelation != nil:
+		return "bucket_correlation"
+	case spec.BucketCountKSTest != nil:
+		return "bucket_count_ks_test"
+	case spec.ChangePoint != nil:
+		return "change_point"
+	case spec.Inference != nil:
+		return "inference"
+	case spec.CategorizeText != nil:
+		return "categorize_text"
+	case spec.FrequentItemSets != nil:
+		return "frequent_item_sets"
 	case spec.Derivative != nil:
 		return "derivative"
 	case spec.CumulativeCardinality != nil:
@@ -18402,6 +18460,7 @@ func buildAggsMapWithSchema(
 		case spec.TimeSeries != nil:
 			aggsOut[aggName] = buildTimeSeriesAggObjectR62Search(indexName, fullKey, "", spec.TimeSeries, spec.SubAggs(), rows, bucketsByAgg, docLookup, idxSchema)
 		case spec.RareTerms != nil || spec.MultiTerms != nil || spec.AutoDateHistogram != nil || spec.VariableWidthHistogram != nil ||
+			spec.CategorizeText != nil || spec.FrequentItemSets != nil ||
 			spec.GeoDistance != nil || spec.GeohashGrid != nil || spec.GeotileGrid != nil || spec.GeoHexGrid != nil || spec.AdjacencyMatrix != nil:
 			aggsOut[aggName] = formatRuntimeBucketAggObjectWithSchema(indexName, fullKey, "", spec, rows, bucketsByAgg, docLookup, idxSchema)
 		case spec.WeightedAvg != nil || spec.MedianAbsoluteDeviation != nil || spec.GeoBounds != nil ||
@@ -19816,6 +19875,7 @@ func matchesTermsFilterPrecompiled(key string, filter any, precompiled *regexp.R
 func isBucketAggSpec(spec esast.AggSpec) bool {
 	return spec.EffectiveTerms() != nil || spec.CountedTerms != nil || spec.RareTerms != nil || spec.MultiTerms != nil || spec.Histogram != nil ||
 		spec.DateHistogram != nil || spec.AutoDateHistogram != nil || spec.VariableWidthHistogram != nil ||
+		spec.CategorizeText != nil || spec.FrequentItemSets != nil ||
 		spec.Filters != nil || spec.AdjacencyMatrix != nil || spec.Range != nil || spec.DateRange != nil ||
 		spec.IPRange != nil || spec.IPPrefix != nil || spec.TimeSeries != nil ||
 		spec.GeoDistance != nil || spec.GeohashGrid != nil || spec.GeotileGrid != nil || spec.GeoHexGrid != nil ||
@@ -19827,6 +19887,7 @@ func isBucketAggSpec(spec esast.AggSpec) bool {
 func isMultiBucketAggSpec(spec esast.AggSpec) bool {
 	return spec.EffectiveTerms() != nil || spec.CountedTerms != nil || spec.RareTerms != nil || spec.MultiTerms != nil || spec.Histogram != nil ||
 		spec.DateHistogram != nil || spec.AutoDateHistogram != nil || spec.VariableWidthHistogram != nil ||
+		spec.CategorizeText != nil || spec.FrequentItemSets != nil ||
 		spec.Filters != nil || spec.AdjacencyMatrix != nil || spec.Range != nil || spec.DateRange != nil ||
 		spec.IPRange != nil || spec.IPPrefix != nil || spec.TimeSeries != nil ||
 		spec.GeoDistance != nil || spec.GeohashGrid != nil || spec.GeotileGrid != nil || spec.GeoHexGrid != nil ||
@@ -19870,7 +19931,7 @@ func isKeyedBucketAggSpec(spec esast.AggSpec) bool {
 func isSiblingPipelineAggSpec(spec esast.AggSpec) bool {
 	return spec.AvgBucket != nil || spec.SumBucket != nil || spec.MinBucket != nil ||
 		spec.MaxBucket != nil || spec.StatsBucket != nil || spec.ExtendedStatsBucket != nil ||
-		spec.PercentilesBucket != nil
+		spec.PercentilesBucket != nil || isMLSiblingPipelineAggSpecR71(spec)
 }
 
 func isAllASCIIDigits(s string) bool {
@@ -20147,6 +20208,10 @@ func validatePipelineAggs(aggs map[string]esast.AggSpec) string {
 				if errMsg := validateChildBucketMetricDep("root", aggName, p, aggs); errMsg != "" {
 					return errMsg
 				}
+			}
+		case isMLSiblingPipelineAggSpecR71(spec):
+			if errMsg := validateMLPipelineAggsR71(aggName, spec, aggs); errMsg != "" {
+				return errMsg
 			}
 		}
 		if pSpec != nil {
@@ -20913,6 +20978,7 @@ func evaluateSiblingPipelineAggsWithStrict(strictConformance bool, aggs map[stri
 			}
 		}
 	}
+	evaluateMLSiblingPipelineAggsR71(aggs, aggsOut)
 	var pipeNames []string
 	for aggName, spec := range aggs {
 		if spec.AvgBucket != nil || spec.SumBucket != nil || spec.MinBucket != nil || spec.MaxBucket != nil ||
@@ -21773,6 +21839,11 @@ func extractBucketMetricBySegs(b map[string]any, segs []string) (float64, bool) 
 		return 0, false
 	}
 
+	if len(tail) == 1 && tail[0] == "p_value" {
+		if pv, okPV := extractChangePointPValueFromMapR71(subMap); okPV {
+			return pv, true
+		}
+	}
 	if len(tail) >= 2 {
 		if rawFields, hasFields := subMap["fields"].([]map[string]any); hasFields {
 			if v, okV := extractMatrixStatsFieldMetricR66(rawFields, tail); okV {
@@ -24457,6 +24528,7 @@ func attachSubAggsToBucketWithSchema(
 		case subSpec.TimeSeries != nil:
 			bucketMap[subName] = buildTimeSeriesAggObjectR62Search(indexName, subFullKey, parentBucketKey, subSpec.TimeSeries, subSpec.SubAggs(), subRows, bucketsByAgg, docLookup, idxSchema)
 		case subSpec.RareTerms != nil || subSpec.MultiTerms != nil || subSpec.AutoDateHistogram != nil || subSpec.VariableWidthHistogram != nil ||
+			subSpec.CategorizeText != nil || subSpec.FrequentItemSets != nil ||
 			subSpec.GeoDistance != nil || subSpec.GeohashGrid != nil || subSpec.GeotileGrid != nil || subSpec.GeoHexGrid != nil || subSpec.AdjacencyMatrix != nil:
 			bucketMap[subName] = formatRuntimeBucketAggObjectWithSchema(indexName, subFullKey, parentBucketKey, subSpec, subRows, bucketsByAgg, docLookup, idxSchema)
 		case subSpec.WeightedAvg != nil || subSpec.MedianAbsoluteDeviation != nil || subSpec.GeoBounds != nil ||
@@ -29247,6 +29319,9 @@ func docMatchesNonScriptClauseNoSpatialR64(idxSchema *schema.IndexSchema, doc ma
 	if q == nil {
 		return true
 	}
+	if q.SparseVector != nil {
+		return evalSparseVectorQueryMatchesDocR71(idxSchema, doc, q.SparseVector)
+	}
 	rawSource, docID, err := marshalDocAndExtractEvalID(doc, "_eval")
 	if err != nil {
 		return false
@@ -32260,7 +32335,7 @@ func formatRuntimeBucketAggObjectWithSchema(
 			"doc_count": r.DocCount,
 		}
 		switch {
-		case aggSpec.VariableWidthHistogram != nil:
+		case aggSpec.VariableWidthHistogram != nil || aggSpec.CategorizeText != nil || aggSpec.FrequentItemSets != nil:
 			if idx := strings.IndexByte(leafKey, '\x00'); idx >= 0 {
 				var meta map[string]any
 				if err := json.Unmarshal([]byte(leafKey[idx+1:]), &meta); err == nil {
@@ -32416,6 +32491,9 @@ func formatRuntimeBucketAggObjectWithSchema(
 	}
 	out := map[string]any{
 		"buckets": buckets,
+	}
+	if aggSpec.FrequentItemSets != nil {
+		attachFISProfileToAggObjectR71(fullKey, parentBucketKey, bucketsByAgg, out)
 	}
 	if aggSpec.MultiTerms != nil {
 		out["doc_count_error_upper_bound"] = 0
@@ -33006,12 +33084,16 @@ func emitRuntimeAllSubAggRowsWithGlobal(
 			subFullKey = parentFullKey + "." + subName
 		}
 		switch {
-		case subSpec.SignificantText != nil || (subSpec.IsSignificantTerms() && subSpec.EffectiveTerms() != nil && subSpec.EffectiveTerms().BackgroundFilter != nil):
+		case subSpec.SignificantText != nil || (subSpec.IsSignificantTerms() && subSpec.EffectiveTerms() != nil && (subSpec.EffectiveTerms().BackgroundFilter != nil || subSpec.EffectiveTerms().PValue != nil)):
 			bgCorpus := globalDocs
 			if len(bgCorpus) == 0 {
 				bgCorpus = bDocs
 			}
 			emitRuntimeSignificantTextAggRowsR62Search(subFullKey, parentBucketKey, subSpec, bDocs, bgCorpus, out, idxSchema)
+		case subSpec.CategorizeText != nil:
+			emitRuntimeCategorizeTextAggRowsR71(subFullKey, parentBucketKey, subSpec, bDocs, out, idxSchema)
+		case subSpec.FrequentItemSets != nil:
+			emitRuntimeFrequentItemSetsAggRowsR71(subFullKey, parentBucketKey, subSpec, bDocs, out, idxSchema)
 		case subSpec.EffectiveTerms() != nil:
 			emitRuntimeTermsScriptAggRowsWithSchema(subFullKey, parentBucketKey, subSpec, bDocs, out, idxSchema)
 		case subSpec.CountedTerms != nil:
@@ -33957,9 +34039,15 @@ func applyRuntimeScriptAggsForMap(
 			fullKey = prefix + "." + aggName
 		}
 		switch {
-		case spec.SignificantText != nil || (spec.IsSignificantTerms() && spec.EffectiveTerms() != nil && spec.EffectiveTerms().BackgroundFilter != nil):
+		case spec.SignificantText != nil || (spec.IsSignificantTerms() && spec.EffectiveTerms() != nil && (spec.EffectiveTerms().BackgroundFilter != nil || spec.EffectiveTerms().PValue != nil)):
 			aggRows = dropRuntimeAggRows(aggRows, fullKey, parentBucketKey)
 			emitRuntimeSignificantTextAggRowsR62Search(fullKey, parentBucketKey, spec, docs, globalDocs, &aggRows, idxSchema)
+		case spec.CategorizeText != nil:
+			aggRows = dropRuntimeAggRows(aggRows, fullKey, parentBucketKey)
+			emitRuntimeCategorizeTextAggRowsR71(fullKey, parentBucketKey, spec, docs, &aggRows, idxSchema)
+		case spec.FrequentItemSets != nil:
+			aggRows = dropRuntimeAggRows(aggRows, fullKey, parentBucketKey)
+			emitRuntimeFrequentItemSetsAggRowsR71(fullKey, parentBucketKey, spec, docs, &aggRows, idxSchema)
 		case spec.StringStats != nil:
 			aggRows = dropRuntimeAggRows(aggRows, fullKey, parentBucketKey)
 			emitRuntimeStringStatsAggRowsR65(fullKey, parentBucketKey, spec.StringStats, docs, &aggRows)
@@ -34009,7 +34097,7 @@ func applyRuntimeScriptAggsForMap(
 		case spec.Composite != nil && (aggSpecHasDirectRuntimeScript(spec) || aggsHaveAutoDateOrSignificantTextR62Search(map[string]esast.AggSpec{aggName: spec})):
 			aggRows = dropRuntimeAggRows(aggRows, fullKey, parentBucketKey)
 			emitRuntimeCompositeAggRows(fullKey, parentBucketKey, spec, docs, &aggRows, idxSchema)
-		case spec.Filter != nil && (queryHasRuntimeScript(spec.Filter) || aggsHaveRuntimeScript(spec.SubAggs()) || schemasHaveDocCountOrDownsampleR66([]*schema.IndexSchema{idxSchema})):
+		case spec.Filter != nil && (queryHasRuntimeScript(spec.Filter) || aggsHaveRuntimeScript(spec.SubAggs()) || aggsHaveCategorizeOrFISR71(spec.SubAggs()) || aggsHavePValueSignificantTermsR71(spec.SubAggs()) || schemasHaveDocCountOrDownsampleR66([]*schema.IndexSchema{idxSchema})):
 			var fDocs []runtimeMatchedDoc
 			for _, md := range docs {
 				if evalBranchMatchesDoc(idxSchema, md.doc, spec.Filter) {
@@ -34249,6 +34337,11 @@ func hitsToRuntimeMatchedDocs(hits []HitRow, idxSchema *schema.IndexSchema) []ru
 		}
 		if doc == nil {
 			doc = make(map[string]any)
+		}
+		for rk, rv := range h.RuntimeFields {
+			if _, exists := doc[rk]; !exists {
+				doc[rk] = rv
+			}
 		}
 		if len(flsRules) > 0 {
 			doc = redactDocMapForFLSR70(doc, h.Index, flsTargets, flsRules)
@@ -34633,7 +34726,7 @@ func maxRescoreWindow(req *esast.SearchRequest, defaultWin int) int {
 	}
 	maxW := defaultWin
 	for _, rs := range req.Rescore {
-		if rs.Query == nil || rs.Query.RescoreQuery == nil {
+		if (rs.Query == nil || rs.Query.RescoreQuery == nil) && rs.LearningToRank == nil {
 			continue
 		}
 		if rs.WindowSize != nil && *rs.WindowSize > maxW {
@@ -34663,7 +34756,7 @@ func (s *Server) applyRescoreToHits(
 		hits[i].RescoreWindowFlags = make([]bool, len(req.Rescore))
 	}
 	for rIdx, rs := range req.Rescore {
-		if rs.Query == nil || rs.Query.RescoreQuery == nil {
+		if (rs.Query == nil || rs.Query.RescoreQuery == nil) && rs.LearningToRank == nil {
 			continue
 		}
 		win := defaultWin
@@ -34672,6 +34765,20 @@ func (s *Server) applyRescoreToHits(
 		}
 		if win > len(hits) {
 			win = len(hits)
+		}
+		if rs.LearningToRank != nil {
+			for i := 0; i < win; i++ {
+				hits[i].RescoreWindowFlags[rIdx] = true
+			}
+			s.applyLTRRescoreWindowR71(rs, hits, win, schemasByIndex, primarySchema)
+			windowSlice := hits[:win]
+			sort.SliceStable(windowSlice, func(i, j int) bool {
+				if windowSlice[i].Score != windowSlice[j].Score {
+					return windowSlice[i].Score > windowSlice[j].Score
+				}
+				return windowSlice[i].ID < windowSlice[j].ID
+			})
+			continue
 		}
 		qWeight := 1.0
 		if rs.Query.QueryWeight != nil {
@@ -36677,7 +36784,9 @@ func aggsHaveRuntimeEvalR65(aggs map[string]esast.AggSpec) bool {
 	return aggsHaveRuntimeScript(aggs) ||
 		aggsHaveStringStatsR65(aggs) ||
 		aggsHaveSignificantTextR63(aggs) ||
-		aggsHaveHDRPercentilesRound60(aggs)
+		aggsHaveHDRPercentilesRound60(aggs) ||
+		aggsHaveCategorizeOrFISR71(aggs) ||
+		aggsHavePValueSignificantTermsR71(aggs)
 }
 
 func emitRuntimeHistogramFieldHDRRawRowsR65(

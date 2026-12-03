@@ -5473,6 +5473,17 @@ func collectAggFieldRefsR62Search(aggs map[string]esast.AggSpec, rtCandidates ma
 		if spec.Missing != nil {
 			addField(spec.Missing.Field)
 		}
+		if spec.CategorizeText != nil {
+			addField(spec.CategorizeText.Field)
+		}
+		if spec.FrequentItemSets != nil {
+			for _, f := range spec.FrequentItemSets.Fields {
+				addField(f.Field)
+			}
+			if spec.FrequentItemSets.Filter != nil {
+				collectQueryFieldRefsR62Search(spec.FrequentItemSets.Filter, rtCandidates, addField)
+			}
+		}
 		if spec.Composite != nil {
 			for _, srcMap := range spec.Composite.Sources {
 				for _, cs := range srcMap {
@@ -7815,7 +7826,8 @@ func emitRuntimeAutoDateHistogramAggRowsR62Search(
 
 func aggsHaveAutoDateOrSignificantTextR62Search(aggs map[string]esast.AggSpec) bool {
 	for _, spec := range aggs {
-		if spec.AutoDateHistogram != nil || spec.SignificantText != nil || (spec.IsSignificantTerms() && spec.EffectiveTerms() != nil && spec.EffectiveTerms().BackgroundFilter != nil) {
+		if spec.AutoDateHistogram != nil || spec.SignificantText != nil || spec.CategorizeText != nil || spec.FrequentItemSets != nil ||
+			(spec.IsSignificantTerms() && spec.EffectiveTerms() != nil && (spec.EffectiveTerms().BackgroundFilter != nil || spec.EffectiveTerms().PValue != nil)) {
 			return true
 		}
 		if spec.Composite != nil {
@@ -7939,7 +7951,7 @@ func rewriteSignificantHeuristicParseErrorR62Search(rawBody []byte, errMsg strin
 		return "", "", false
 	}
 	hk := rest[:end]
-	knownHeuristics := []string{"jlh", "mutual_information", "chi_square", "gnd", "percentage", "script_heuristic"}
+	knownHeuristics := []string{"jlh", "mutual_information", "chi_square", "gnd", "percentage", "script_heuristic", "p_value"}
 	levDist := func(a, b string) int {
 		dp := make([]int, len(b)+1)
 		for j := range dp {
@@ -8128,6 +8140,8 @@ func computeSignificantScoreWithSupersetR62Search(heur sigHeuristicSpecR62Search
 		}
 		diff := float64(fgCount) - exp
 		return (diff * diff) / exp
+	case "p_value":
+		return computePValueSignificanceScoreR71(fgCount, fgTotal, bgCount, bgTotal, bgIsSuperset)
 	default:
 		// Default JLH score: `(fgFreq - bgFreq) * (fgFreq / bgFreq)`
 		if fgFreq <= bgFreq {
@@ -8446,6 +8460,12 @@ func emitRuntimeSignificantTextAggRowsR62Search(
 	}
 
 	heur := extractSigHeuristicForAggFromRawR63(scopeRawBodyR63(scope), fullAggName)
+	if tSpec != nil && tSpec.PValue != nil {
+		heur.kind = "p_value"
+		if pm, ok := tSpec.PValue.(map[string]any); ok {
+			heur.params = pm
+		}
+	}
 	includeNeg, _ := heur.params["include_negatives"].(bool)
 	bgIsSuperset := bgFilter == nil
 	type sigCand struct {

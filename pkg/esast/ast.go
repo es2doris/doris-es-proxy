@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -2401,10 +2402,45 @@ func (rqs *RescoreQuerySpec) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// LearningToRankRescoreSpec models the `learning_to_rank` object inside a `rescore` block.
+type LearningToRankRescoreSpec struct {
+	ModelID string         `json:"model_id"`
+	Params  map[string]any `json:"params,omitempty"`
+}
+
+func (l *LearningToRankRescoreSpec) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		return err
+	}
+	for k := range rawMap {
+		switch k {
+		case "model_id", "params":
+		default:
+			return fmt.Errorf("parsing_exception: [learning_to_rank] unknown field [%s]", k)
+		}
+	}
+	type plain LearningToRankRescoreSpec
+	var p plain
+	if err := json.Unmarshal(trimmed, &p); err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.ModelID) == "" {
+		return fmt.Errorf("parsing_exception: [learning_to_rank] requires [model_id]")
+	}
+	*l = LearningToRankRescoreSpec(p)
+	return nil
+}
+
 // RescoreSpec models a single `rescore` entry in a search request.
 type RescoreSpec struct {
-	WindowSize *int              `json:"window_size,omitempty"`
-	Query      *RescoreQuerySpec `json:"query,omitempty"`
+	WindowSize     *int                       `json:"window_size,omitempty"`
+	Query          *RescoreQuerySpec          `json:"query,omitempty"`
+	LearningToRank *LearningToRankRescoreSpec `json:"learning_to_rank,omitempty"`
 }
 
 func (rs *RescoreSpec) UnmarshalJSON(data []byte) error {
@@ -2418,7 +2454,7 @@ func (rs *RescoreSpec) UnmarshalJSON(data []byte) error {
 	}
 	for k := range rawMap {
 		switch k {
-		case "window_size", "query":
+		case "window_size", "query", "learning_to_rank":
 		default:
 			return fmt.Errorf("parsing_exception: [rescore] unknown field [%s]", k)
 		}
@@ -2431,7 +2467,12 @@ func (rs *RescoreSpec) UnmarshalJSON(data []byte) error {
 	if p.WindowSize != nil && *p.WindowSize < 0 {
 		return fmt.Errorf("parsing_exception: [rescore] window_size must be >= 0")
 	}
-	if p.Query == nil || p.Query.RescoreQuery == nil {
+	hasQuery := p.Query != nil && p.Query.RescoreQuery != nil
+	hasLTR := p.LearningToRank != nil
+	if hasQuery && hasLTR {
+		return fmt.Errorf("parsing_exception: [rescore] cannot specify both [query] and [learning_to_rank]")
+	}
+	if !hasQuery && !hasLTR {
 		return fmt.Errorf("parsing_exception: [rescore] requires [query.rescore_query]")
 	}
 	*rs = RescoreSpec(p)
@@ -3071,6 +3112,7 @@ type SparseVectorQuerySpec struct {
 	Filter        *Query             `json:"filter,omitempty"`
 	Boost         *float64           `json:"boost,omitempty"`
 	Name          string             `json:"_name,omitempty"`
+	QueryKind     string             `json:"-"`
 }
 
 func (sv *SparseVectorQuerySpec) EffectiveTokens() map[string]float64 {
@@ -3139,9 +3181,23 @@ func (sv *SparseVectorQuerySpec) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("parsing_exception: [sparse_vector] unknown field [%s]", k)
 		}
 	}
-	type plain SparseVectorQuerySpec
+	type plain struct {
+		Field         string             `json:"field"`
+		InferenceID   string             `json:"inference_id,omitempty"`
+		ModelID       string             `json:"model_id,omitempty"`
+		Query         string             `json:"query,omitempty"`
+		QueryText     string             `json:"query_text,omitempty"`
+		ModelText     string             `json:"model_text,omitempty"`
+		QueryVector   map[string]float64 `json:"query_vector,omitempty"`
+		Prune         *bool              `json:"prune,omitempty"`
+		PruningConfig map[string]any     `json:"pruning_config,omitempty"`
+		Filter        *Query             `json:"filter,omitempty"`
+		Boost         *float64           `json:"boost,omitempty"`
+		Name          string             `json:"_name,omitempty"`
+	}
 	var raw struct {
 		plain
+		Tokens        json.RawMessage `json:"tokens"`
 		Prune         any             `json:"prune"`
 		PruningConfig map[string]any  `json:"pruning_config"`
 		Boost         json.RawMessage `json:"boost"`
@@ -3149,19 +3205,52 @@ func (sv *SparseVectorQuerySpec) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(trimmed, &raw); err != nil {
 		return err
 	}
-	p := raw.plain
+	p := SparseVectorQuerySpec{
+		Field:         raw.Field,
+		InferenceID:   raw.InferenceID,
+		ModelID:       raw.ModelID,
+		Query:         raw.Query,
+		QueryText:     raw.QueryText,
+		ModelText:     raw.ModelText,
+		QueryVector:   raw.QueryVector,
+		PruningConfig: raw.PruningConfig,
+		Filter:        raw.Filter,
+		Name:          raw.Name,
+	}
+	if tokTrim := bytes.TrimSpace(raw.Tokens); len(tokTrim) > 0 && !bytes.Equal(tokTrim, []byte("null")) {
+		if tokTrim[0] == '[' {
+			var tokList []map[string]float64
+			if err := json.Unmarshal(tokTrim, &tokList); err != nil {
+				return fmt.Errorf("parsing_exception: [weighted_tokens] invalid [tokens] array: %w", err)
+			}
+			merged := make(map[string]float64, len(tokList))
+			for _, item := range tokList {
+				for k, w := range item {
+					merged[k] = w
+				}
+			}
+			p.Tokens = merged
+		} else {
+			var tokMap map[string]float64
+			if err := json.Unmarshal(tokTrim, &tokMap); err != nil {
+				return fmt.Errorf("parsing_exception: [sparse_vector] invalid [tokens] map: %w", err)
+			}
+			p.Tokens = tokMap
+		}
+	}
 	if strings.TrimSpace(p.Field) == "" {
 		return fmt.Errorf("parsing_exception: [sparse_vector] requires [field]")
 	}
 	hasText := strings.TrimSpace(p.Query) != "" || strings.TrimSpace(p.QueryText) != "" || strings.TrimSpace(p.ModelText) != ""
+	hasInf := strings.TrimSpace(p.InferenceID) != "" || strings.TrimSpace(p.ModelID) != ""
 	hasVec := len(p.QueryVector) > 0 || len(p.Tokens) > 0
 	if !hasText && !hasVec {
-		return fmt.Errorf("parsing_exception: [sparse_vector] requires either query text or [query_vector]/[tokens]")
+		return fmt.Errorf("parsing_exception: [sparse_vector] requires one of [query_vector] or [inference_id]")
 	}
-	if hasText && hasVec {
-		return fmt.Errorf("parsing_exception: [sparse_vector] cannot specify both query text and [query_vector]/[tokens]")
+	if (hasText || hasInf) && hasVec {
+		return fmt.Errorf("parsing_exception: [sparse_vector] requires one of [query_vector] or [inference_id]")
 	}
-	if hasText && strings.TrimSpace(p.InferenceID) == "" && strings.TrimSpace(p.ModelID) == "" {
+	if hasText && !hasInf {
 		return fmt.Errorf("parsing_exception: [sparse_vector] with query text requires [inference_id] or [model_id]")
 	}
 	for _, w := range p.QueryVector {
@@ -3474,8 +3563,13 @@ func (q *Query) UnmarshalJSON(data []byte) error {
 			return err
 		}
 	}
+	svKind := ""
+	if _, hasSV := raw["sparse_vector"]; hasSV {
+		svKind = "sparse_vector"
+	}
 	for _, svAlias := range []string{"text_expansion", "weighted_tokens"} {
 		if rawSV, ok := raw[svAlias]; ok {
+			svKind = svAlias
 			raw["sparse_vector"] = rawSV
 			delete(raw, svAlias)
 			rawModified = true
@@ -3490,6 +3584,9 @@ func (q *Query) UnmarshalJSON(data []byte) error {
 	var alias queryAlias
 	if err := json.Unmarshal(trimmed, &alias); err != nil {
 		return err
+	}
+	if alias.SparseVector != nil && svKind != "" {
+		alias.SparseVector.QueryKind = svKind
 	}
 	if alias.MatchAll != nil {
 		if rawMB, ok := alias.MatchAll["boost"]; ok && rawMB != nil {
@@ -9834,6 +9931,11 @@ var knownAggTypeKeys = map[string]bool{
 	"scripted_metric":           true,
 	"categorize_text":           true,
 	"frequent_item_sets":        true,
+	"frequent_items":            true,
+	"bucket_correlation":        true,
+	"bucket_count_ks_test":      true,
+	"change_point":              true,
+	"inference":                 true,
 	"moving_percentiles":        true,
 	"cartesian_bounds":          true,
 	"cartesian_centroid":        true,
@@ -9918,6 +10020,10 @@ type AggSpec struct {
 	StatsBucket             *PipelineAggSpec               `json:"stats_bucket,omitempty"`
 	ExtendedStatsBucket     *PipelineAggSpec               `json:"extended_stats_bucket,omitempty"`
 	PercentilesBucket       *PercentilesBucketAggSpec      `json:"percentiles_bucket,omitempty"`
+	BucketCorrelation       *BucketCorrelationAggSpec      `json:"bucket_correlation,omitempty"`
+	BucketCountKSTest       *BucketCountKSTestAggSpec      `json:"bucket_count_ks_test,omitempty"`
+	ChangePoint             *ChangePointAggSpec            `json:"change_point,omitempty"`
+	Inference               *InferenceAggSpec              `json:"inference,omitempty"`
 	BucketSelector          *BucketSelectorAggSpec         `json:"bucket_selector,omitempty"`
 	BucketScript            *BucketSelectorAggSpec         `json:"bucket_script,omitempty"`
 	ScriptedMetric          *ScriptedMetricAggSpec         `json:"scripted_metric,omitempty"`
@@ -9988,7 +10094,10 @@ func (c *CategorizeTextAggSpec) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("illegal_argument_exception: [categorize_text] [max_matched_tokens] must be in [1, 100]")
 	}
 	if p.SimilarityThreshold != nil && (*p.SimilarityThreshold < 1 || *p.SimilarityThreshold > 100) {
-		return fmt.Errorf("illegal_argument_exception: [categorize_text] [similarity_threshold] must be in [1, 100]")
+		return fmt.Errorf("illegal_argument_exception: [categorize_text] [similarity_threshold] must be in the range [1, 100]")
+	}
+	if len(p.CategorizationFilters) > 0 && p.CategorizationAnalyzer != nil {
+		return fmt.Errorf("parsing_exception: [categorize_text] [categorization_filters] cannot be used with [categorization_analyzer]")
 	}
 	*c = CategorizeTextAggSpec(p)
 	return nil
@@ -9996,18 +10105,87 @@ func (c *CategorizeTextAggSpec) UnmarshalJSON(data []byte) error {
 
 // FrequentItemSetsFieldSpec models an entry in `frequent_item_sets.fields`.
 type FrequentItemSetsFieldSpec struct {
-	Field   string   `json:"field"`
-	Include []string `json:"include,omitempty"`
-	Exclude []string `json:"exclude,omitempty"`
+	Field          string   `json:"field"`
+	Include        []string `json:"include,omitempty"`
+	Exclude        []string `json:"exclude,omitempty"`
+	IncludePattern string   `json:"-"`
+	ExcludePattern string   `json:"-"`
+}
+
+func (fs *FrequentItemSetsFieldSpec) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var raw struct {
+		Field   string          `json:"field"`
+		Include json.RawMessage `json:"include"`
+		Exclude json.RawMessage `json:"exclude"`
+	}
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	parseFilter := func(rawVal json.RawMessage) ([]string, string, error) {
+		t := bytes.TrimSpace(rawVal)
+		if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+			return nil, "", nil
+		}
+		if t[0] == '"' {
+			var pat string
+			if err := json.Unmarshal(t, &pat); err != nil {
+				return nil, "", err
+			}
+			if _, err := regexp.Compile(pat); err != nil {
+				return nil, "", fmt.Errorf("illegal_argument_exception: [frequent_item_sets] invalid regex pattern [%s]: %w", pat, err)
+			}
+			return nil, pat, nil
+		}
+		var list []string
+		if err := json.Unmarshal(t, &list); err != nil {
+			return nil, "", err
+		}
+		return list, "", nil
+	}
+	inc, incPat, err := parseFilter(raw.Include)
+	if err != nil {
+		return err
+	}
+	exc, excPat, err := parseFilter(raw.Exclude)
+	if err != nil {
+		return err
+	}
+	*fs = FrequentItemSetsFieldSpec{
+		Field:          raw.Field,
+		Include:        inc,
+		Exclude:        exc,
+		IncludePattern: incPat,
+		ExcludePattern: excPat,
+	}
+	return nil
 }
 
 // FrequentItemSetsAggSpec models an ES `frequent_item_sets` bucket aggregation.
 type FrequentItemSetsAggSpec struct {
-	Fields         []FrequentItemSetsFieldSpec `json:"fields"`
-	MinimumSetSize *int                        `json:"minimum_set_size,omitempty"`
-	Support        *float64                    `json:"support,omitempty"`
-	Size           *int                        `json:"size,omitempty"`
-	Filter         *Query                      `json:"filter,omitempty"`
+	Fields              []FrequentItemSetsFieldSpec `json:"fields"`
+	MinimumSetSize      *int                        `json:"minimum_set_size,omitempty"`
+	Support             *float64                    `json:"support,omitempty"`
+	MinimumSupport      *float64                    `json:"minimum_support,omitempty"`
+	Size                *int                        `json:"size,omitempty"`
+	Filter              *Query                      `json:"filter,omitempty"`
+	FromDeprecatedAlias bool                        `json:"-"`
+}
+
+func (f *FrequentItemSetsAggSpec) EffectiveMinimumSupport() float64 {
+	if f == nil {
+		return 0.01
+	}
+	if f.MinimumSupport != nil {
+		return *f.MinimumSupport
+	}
+	if f.Support != nil {
+		return *f.Support
+	}
+	return 0.01
 }
 
 type FrequentItemSetsAgg = FrequentItemSetsAggSpec
@@ -10023,7 +10201,7 @@ func (f *FrequentItemSetsAggSpec) UnmarshalJSON(data []byte) error {
 	}
 	for k := range rawMap {
 		switch k {
-		case "fields", "minimum_set_size", "support", "size", "filter", "aggs", "aggregations", "meta":
+		case "fields", "minimum_set_size", "support", "minimum_support", "size", "filter", "aggs", "aggregations", "meta":
 		default:
 			return fmt.Errorf("parsing_exception: [frequent_item_sets] unknown field [%s]", k)
 		}
@@ -10047,10 +10225,176 @@ func (f *FrequentItemSetsAggSpec) UnmarshalJSON(data []byte) error {
 	if p.Support != nil && (*p.Support <= 0 || *p.Support > 1 || math.IsNaN(*p.Support) || math.IsInf(*p.Support, 0)) {
 		return fmt.Errorf("illegal_argument_exception: [frequent_item_sets] [support] must be in (0, 1]")
 	}
+	if p.MinimumSupport != nil && (*p.MinimumSupport <= 0 || *p.MinimumSupport > 1 || math.IsNaN(*p.MinimumSupport) || math.IsInf(*p.MinimumSupport, 0)) {
+		return fmt.Errorf("illegal_argument_exception: [frequent_item_sets] [minimum_support] must be in (0, 1]")
+	}
 	if p.Size != nil && *p.Size < 1 {
 		return fmt.Errorf("illegal_argument_exception: [frequent_item_sets] [size] must be >= 1")
 	}
 	*f = FrequentItemSetsAggSpec(p)
+	return nil
+}
+
+// BucketCorrelationAggSpec models an ES `bucket_correlation` sibling pipeline aggregation.
+type BucketCorrelationAggSpec struct {
+	BucketsPath string         `json:"buckets_path,omitempty"`
+	Function    map[string]any `json:"function,omitempty"`
+	GapPolicy   string         `json:"gap_policy,omitempty"`
+	Format      string         `json:"format,omitempty"`
+}
+
+func (bc *BucketCorrelationAggSpec) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		return err
+	}
+	for k := range rawMap {
+		switch k {
+		case "buckets_path", "function", "gap_policy", "format", "meta":
+		default:
+			return fmt.Errorf("parsing_exception: [bucket_correlation] unknown field [%s]", k)
+		}
+	}
+	type plain BucketCorrelationAggSpec
+	var p plain
+	if err := json.Unmarshal(trimmed, &p); err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.BucketsPath) == "" {
+		return fmt.Errorf("parsing_exception: Required [buckets_path]")
+	}
+	if len(p.Function) == 0 {
+		return fmt.Errorf("parsing_exception: Required [function]")
+	}
+	*bc = BucketCorrelationAggSpec(p)
+	return nil
+}
+
+// BucketCountKSTestAggSpec models an ES `bucket_count_ks_test` sibling pipeline aggregation.
+type BucketCountKSTestAggSpec struct {
+	BucketsPath string    `json:"buckets_path,omitempty"`
+	Fractions   []float64 `json:"fractions,omitempty"`
+	Alternative []string  `json:"alternative,omitempty"`
+	Sampling    any       `json:"sampling,omitempty"`
+	GapPolicy   string    `json:"gap_policy,omitempty"`
+	HasAlt      bool      `json:"-"`
+}
+
+func (ks *BucketCountKSTestAggSpec) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		return err
+	}
+	for k := range rawMap {
+		switch k {
+		case "buckets_path", "fractions", "alternative", "sampling", "gap_policy", "meta":
+		default:
+			return fmt.Errorf("parsing_exception: [bucket_count_ks_test] unknown field [%s]", k)
+		}
+	}
+	type plain BucketCountKSTestAggSpec
+	var p plain
+	if err := json.Unmarshal(trimmed, &p); err != nil {
+		return err
+	}
+	if _, hasAlt := rawMap["alternative"]; hasAlt {
+		p.HasAlt = true
+		if len(p.Alternative) == 0 {
+			return fmt.Errorf("action_request_validation_exception: Validation Failed: 1: [alternative] must not be empty for aggregation;")
+		}
+	}
+	if strings.TrimSpace(p.BucketsPath) == "" {
+		return fmt.Errorf("parsing_exception: Required [buckets_path]")
+	}
+	*ks = BucketCountKSTestAggSpec(p)
+	return nil
+}
+
+// ChangePointAggSpec models an ES `change_point` sibling pipeline aggregation.
+type ChangePointAggSpec struct {
+	BucketsPath     string         `json:"buckets_path,omitempty"`
+	ChangePointType map[string]any `json:"change_point_type,omitempty"`
+	GapPolicy       string         `json:"gap_policy,omitempty"`
+}
+
+func (cp *ChangePointAggSpec) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		return err
+	}
+	for k := range rawMap {
+		switch k {
+		case "buckets_path", "change_point_type", "gap_policy", "meta":
+		default:
+			return fmt.Errorf("parsing_exception: [change_point] unknown field [%s]", k)
+		}
+	}
+	type plain ChangePointAggSpec
+	var p plain
+	if err := json.Unmarshal(trimmed, &p); err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.BucketsPath) == "" {
+		return fmt.Errorf("parsing_exception: Required [buckets_path]")
+	}
+	*cp = ChangePointAggSpec(p)
+	return nil
+}
+
+// InferenceAggSpec models an ES `inference` pipeline aggregation.
+type InferenceAggSpec struct {
+	ModelID         string         `json:"model_id,omitempty"`
+	BucketsPath     any            `json:"buckets_path,omitempty"`
+	InferenceConfig map[string]any `json:"inference_config,omitempty"`
+	GapPolicy       string         `json:"gap_policy,omitempty"`
+}
+
+func (inf *InferenceAggSpec) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		return err
+	}
+	for k := range rawMap {
+		switch k {
+		case "model_id", "buckets_path", "inference_config", "gap_policy", "meta":
+		default:
+			return fmt.Errorf("parsing_exception: [inference] unknown field [%s]", k)
+		}
+	}
+	type plain InferenceAggSpec
+	var p plain
+	if err := json.Unmarshal(trimmed, &p); err != nil {
+		return err
+	}
+	if p.InferenceConfig != nil {
+		for _, subVal := range p.InferenceConfig {
+			if subMap, ok := subVal.(map[string]any); ok {
+				if rfVal, hasRF := subMap["results_field"]; hasRF && rfVal != nil {
+					return fmt.Errorf("action_request_validation_exception: Validation Failed: 1: setting option [results_field] to [%v] is not valid for inference aggregations;", rfVal)
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(p.ModelID) == "" {
+		return fmt.Errorf("parsing_exception: Required [model_id]")
+	}
+	*inf = InferenceAggSpec(p)
 	return nil
 }
 
@@ -11233,6 +11577,14 @@ func (a *AggSpec) UnmarshalJSON(data []byte) error {
 		if err := validateCumulativePipelineRaw(rawMap["cumulative_cardinality"], "cumulative_cardinality", p.CumulativeCardinality); err != nil {
 			return err
 		}
+	}
+	if rawFI, hasFI := rawMap["frequent_items"]; hasFI {
+		var fis FrequentItemSetsAggSpec
+		if err := json.Unmarshal(rawFI, &fis); err != nil {
+			return err
+		}
+		fis.FromDeprecatedAlias = true
+		p.FrequentItemSets = &fis
 	}
 	if _, hasMeta := rawMap["meta"]; hasMeta && p.Meta == nil {
 		p.Meta = map[string]any{}
@@ -12897,6 +13249,7 @@ type TermsAggSpec struct {
 	FilterDuplicateText   *bool                `json:"filter_duplicate_text,omitempty"`
 	SourceFields          []string             `json:"source_fields,omitempty"`
 	ScriptHeuristic       any                  `json:"script_heuristic,omitempty"`
+	PValue                any                  `json:"p_value,omitempty"`
 }
 
 func validateBucketAggOrderSpec(order any, aggType string) error {
@@ -12978,7 +13331,7 @@ func (t *TermsAggSpec) UnmarshalJSON(data []byte) error {
 			"order", "min_doc_count", "shard_min_doc_count", "show_term_doc_count_error", "collect_mode",
 			"execution_hint", "include", "exclude", "value_type", "background_filter",
 			"filter_duplicate_text", "source_fields", "script_heuristic",
-			"chi_square", "gnd", "jlh", "mutual_information", "percentage":
+			"chi_square", "gnd", "jlh", "mutual_information", "percentage", "p_value":
 		default:
 			return fmt.Errorf("parsing_exception: [terms] unknown field [%s]", k)
 		}

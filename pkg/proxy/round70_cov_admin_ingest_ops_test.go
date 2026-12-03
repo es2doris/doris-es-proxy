@@ -1667,7 +1667,7 @@ func TestRound70Cov_AdminOps_CatStatsTemplatesAndAdmin(t *testing.T) {
 	if st != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid template lifecycle, got %d", st)
 	}
-	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodPut, "/_index_template/r70_t1", `{"index_patterns":["r70_t_*"],"priority":10,"version":2,"template":{"lifecycle":{"data_retention":"7d"}}}`, nil)
+	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodPut, "/_index_template/r70_t1", `{"index_patterns":["r70_t_*"],"data_stream":{},"priority":10,"version":2,"template":{"lifecycle":{"data_retention":"7d"}}}`, nil)
 	if st != http.StatusOK {
 		t.Fatalf("expected 200 creating r70_t1, got %d", st)
 	}

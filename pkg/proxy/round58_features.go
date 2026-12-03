@@ -1330,6 +1330,10 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 							return
 						}
 						parsedTemplateLifecycle = lcNorm
+						if !isLegacyEndpoint && tpl.DataStream == nil {
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "lifecycle cannot be configured on an index template without data_stream")
+							return
+						}
 					}
 				}
 			}
@@ -1526,6 +1530,7 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 	renderTemplatesR68:
 		sort.Strings(names)
 		flatSettings := isTruthyBoolQueryParam(r, "flat_settings")
+		includeDefaults := isTruthyBoolQueryParam(r, "include_defaults")
 		if isLegacyEndpoint {
 			legacyResp := make(map[string]any, len(names))
 			for _, k := range names {
@@ -1542,6 +1547,13 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 			if !okS {
 				tplObj = extraBuiltins[k]
 				lcObj = extraBuiltinLifecycles[k]
+			}
+			if includeDefaults && len(lcObj) > 0 {
+				lcWithDefaults := deepCloneDocMap(lcObj)
+				if _, hasRoll := lcWithDefaults["rollover"]; !hasRoll {
+					lcWithDefaults["rollover"] = map[string]any{"max_age": "30d", "max_primary_shard_size": "50gb"}
+				}
+				lcObj = lcWithDefaults
 			}
 			list = append(list, formatComposableTemplateOutput(k, tplObj, lcObj, flatSettings))
 		}

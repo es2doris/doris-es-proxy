@@ -6739,8 +6739,7 @@ func (s *Server) collectSynonymRulesFromFilterDefLocked(fDef map[string]any) []p
 	return parseSynonymRuleStrings(rawRules)
 }
 
-// resolveTextEmbeddingFromEndpoint resolves model_id against s.inferenceEndpoints / built-in models.
-func (s *Server) resolveTextEmbeddingFromEndpointLocked(modelID, modelText string) ([]float64, int, string, string) {
+func (s *Server) resolveTextEmbeddingFromEndpointWithDimsLocked(modelID, modelText string, targetDims int) ([]float64, int, string, string) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
 		return nil, http.StatusBadRequest, "illegal_argument_exception", "[query_vector_builder.text_embedding.model_id] is required"
@@ -6753,10 +6752,19 @@ func (s *Server) resolveTextEmbeddingFromEndpointLocked(modelID, modelText strin
 		}
 		return computeEndpointTextEmbeddingR69(ep, modelText), 0, "", ""
 	}
+	var tm map[string]any
 	if realModelID, okAlias := s.mlModelAliases[modelID]; okAlias && s.mlTrainedModels[realModelID] != nil {
-		return computeDeterministicEmbedding(modelText), 0, "", ""
+		tm = s.mlTrainedModels[realModelID]
+	} else if m := s.mlTrainedModels[modelID]; m != nil {
+		tm = m
 	}
-	if s.mlTrainedModels[modelID] != nil || strings.HasPrefix(modelID, ".") {
+	if tm != nil || strings.HasPrefix(modelID, ".") {
+		if targetDims > 0 && targetDims != 4 {
+			return computeEndpointTextEmbeddingR69(map[string]any{
+				"service":       "trained_model",
+				"task_settings": map[string]any{"dimensions": targetDims},
+			}, modelText), 0, "", ""
+		}
 		return computeDeterministicEmbedding(modelText), 0, "", ""
 	}
 	return nil, http.StatusBadRequest, "illegal_argument_exception",
@@ -6776,10 +6784,19 @@ func (s *Server) resolveSparseEmbeddingFromEndpointLocked(infID, queryText strin
 		}
 		return computeEndpointSparseEmbeddingR69(ep, queryText, true), 0, "", ""
 	}
+	var tm map[string]any
 	if realModelID, okAlias := s.mlModelAliases[infID]; okAlias && s.mlTrainedModels[realModelID] != nil {
+		tm = s.mlTrainedModels[realModelID]
+	} else if m := s.mlTrainedModels[infID]; m != nil {
+		tm = m
+	}
+	if tm != nil {
+		if res := computeTrainedModelSparseEmbeddingR71(tm, queryText); len(res) > 0 {
+			return res, 0, "", ""
+		}
 		return computeDeterministicSparseEmbedding(queryText), 0, "", ""
 	}
-	if s.mlTrainedModels[infID] != nil || strings.HasPrefix(infID, ".") {
+	if strings.HasPrefix(infID, ".") {
 		return computeDeterministicSparseEmbedding(queryText), 0, "", ""
 	}
 	return nil, http.StatusBadRequest, "illegal_argument_exception",
@@ -6829,7 +6846,7 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 		}
 	}
 	needsInferenceRewrite := bytes.Contains(bodyBytes, []byte("query_vector_builder")) ||
-		(bytes.Contains(bodyBytes, []byte("sparse_vector")) && (bytes.Contains(bodyBytes, []byte("inference_id")) || bytes.Contains(bodyBytes, []byte("model_id"))))
+		((bytes.Contains(bodyBytes, []byte("sparse_vector")) || bytes.Contains(bodyBytes, []byte("text_expansion"))) && (bytes.Contains(bodyBytes, []byte("inference_id")) || bytes.Contains(bodyBytes, []byte("model_id"))))
 
 	if !needsInferenceRewrite {
 		return bodyBytes, true
@@ -6843,6 +6860,11 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 	mutated := false
 	var errCode int
 	var errType, errMsg string
+
+	var dimsByField map[string]int
+	if bytes.Contains(bodyBytes, []byte("query_vector_builder")) {
+		dimsByField = s.collectDenseVectorDimsByFieldR71(rawIndex)
+	}
 
 	s.mu.RLock()
 	var walkValue func(v any) any
@@ -6860,7 +6882,9 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 		}
 		modelID, _ := te["model_id"].(string)
 		modelText, _ := te["model_text"].(string)
-		vec, c, t, m := s.resolveTextEmbeddingFromEndpointLocked(modelID, modelText)
+		fieldName, _ := km["field"].(string)
+		targetDims := dimsByField[strings.TrimSpace(fieldName)]
+		vec, c, t, m := s.resolveTextEmbeddingFromEndpointWithDimsLocked(modelID, modelText, targetDims)
 		if c != 0 {
 			errCode, errType, errMsg = c, t, m
 			return
@@ -6900,31 +6924,45 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 					}
 				}
 			}
-			if svMap, hasSV := tv["sparse_vector"].(map[string]any); hasSV && svMap != nil {
-				infID, _ := svMap["inference_id"].(string)
-				if infID == "" {
-					infID, _ = svMap["model_id"].(string)
-				}
-				if infID != "" && svMap["query_vector"] == nil {
-					qText, _ := svMap["query"].(string)
-					if qText == "" {
-						qText, _ = svMap["model_text"].(string)
+			for _, svKey := range []string{"sparse_vector", "text_expansion"} {
+				if svMap, hasSV := tv[svKey].(map[string]any); hasSV && svMap != nil {
+					targetMap := svMap
+					if svKey == "text_expansion" {
+						if _, hasInf := targetMap["inference_id"]; !hasInf {
+							if _, hasMod := targetMap["model_id"]; !hasMod && len(svMap) == 1 {
+								for _, innerRaw := range svMap {
+									if innerMap, okInner := innerRaw.(map[string]any); okInner && innerMap != nil {
+										targetMap = innerMap
+									}
+								}
+							}
+						}
 					}
-					sVec, c, t, m := s.resolveSparseEmbeddingFromEndpointLocked(infID, qText)
-					if c != 0 {
-						errCode, errType, errMsg = c, t, m
-						return tv
+					infID, _ := targetMap["inference_id"].(string)
+					if infID == "" {
+						infID, _ = targetMap["model_id"].(string)
 					}
-					qvMap := make(map[string]any, len(sVec))
-					for k, wVal := range sVec {
-						qvMap[k] = wVal
+					if infID != "" && targetMap["query_vector"] == nil {
+						qText, _ := targetMap["query"].(string)
+						if qText == "" {
+							qText, _ = targetMap["model_text"].(string)
+						}
+						sVec, c, t, m := s.resolveSparseEmbeddingFromEndpointLocked(infID, qText)
+						if c != 0 {
+							errCode, errType, errMsg = c, t, m
+							return tv
+						}
+						qvMap := make(map[string]any, len(sVec))
+						for k, wVal := range sVec {
+							qvMap[k] = wVal
+						}
+						targetMap["query_vector"] = qvMap
+						delete(targetMap, "inference_id")
+						delete(targetMap, "model_id")
+						delete(targetMap, "query")
+						delete(targetMap, "model_text")
+						mutated = true
 					}
-					svMap["query_vector"] = qvMap
-					delete(svMap, "inference_id")
-					delete(svMap, "model_id")
-					delete(svMap, "query")
-					delete(svMap, "model_text")
-					mutated = true
 				}
 			}
 

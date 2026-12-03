@@ -802,6 +802,7 @@ func TestRound56ErrorAndEdgeCases(t *testing.T) {
 	// Trained models: text_embedding, regression, pass_through, vocabulary HEAD/400, alias reassign/conflict, deployment 409/404
 	doRound56Raw(t, srv, http.MethodPut, "/_ml/trained_models/r56_tm_te", `{"input":{"field_names":["text"]},"inference_config":{"text_embedding":{"embedding_size":3}}}`)
 	doRound56Raw(t, srv, http.MethodPut, "/_ml/trained_models/r56_tm_reg", `{"input":{"field_names":["x"]},"inference_config":{"regression":{}}}`)
+	doRound56Raw(t, srv, http.MethodPut, "/_ml/trained_models/r56_tm_reg2", `{"input":{"field_names":["x"]},"inference_config":{"regression":{}}}`)
 	doRound56Raw(t, srv, http.MethodPut, "/_ml/trained_models/r56_tm_pt", `{"input":{"field_names":["x"]},"inference_config":{"pass_through":{}}}`)
 
 	for _, mid := range []string{"r56_tm_te", "r56_tm_reg", "r56_tm_pt"} {
@@ -825,7 +826,7 @@ func TestRound56ErrorAndEdgeCases(t *testing.T) {
 	if c, _, _ := doRound56Raw(t, srv, http.MethodPost, "/_ml/trained_models/no_such_dep/deployment/_stop", `{}`); c != http.StatusNotFound {
 		t.Fatalf("expected 404 on missing deployment/_stop, got %d", c)
 	}
-	if c, _, _ := doRound56Raw(t, srv, http.MethodPut, "/_ml/trained_models/r56_tm_te/model_aliases/shared_alias", `{}`); c != http.StatusOK {
+	if c, _, _ := doRound56Raw(t, srv, http.MethodPut, "/_ml/trained_models/r56_tm_reg2/model_aliases/shared_alias", `{}`); c != http.StatusOK {
 		t.Fatalf("expected 200 on model_alias create, got %d", c)
 	}
 	if c, _, _ := doRound56Raw(t, srv, http.MethodPut, "/_ml/trained_models/r56_tm_reg/model_aliases/shared_alias", `{}`); c != http.StatusBadRequest {

@@ -1206,11 +1206,36 @@ func (s *Server) logAccess(r *http.Request, status int, dur time.Duration, reqID
 
 type statusCaptureWriterR67 struct {
 	http.ResponseWriter
-	status int
+	status                 int
+	suppressElasticProduct bool
+}
+
+func (w *statusCaptureWriterR67) stripElasticProductHeader() {
+	if !w.suppressElasticProduct {
+		return
+	}
+	hdr := w.Header()
+	hdr.Del("X-Elastic-Product")
+	if expose := hdr.Get("Access-Control-Expose-Headers"); expose != "" && strings.Contains(expose, "X-Elastic-Product") {
+		parts := strings.Split(expose, ",")
+		kept := make([]string, 0, len(parts))
+		for _, p := range parts {
+			tp := strings.TrimSpace(p)
+			if tp != "" && !strings.EqualFold(tp, "X-Elastic-Product") {
+				kept = append(kept, tp)
+			}
+		}
+		if len(kept) > 0 {
+			hdr.Set("Access-Control-Expose-Headers", strings.Join(kept, ", "))
+		} else {
+			hdr.Del("Access-Control-Expose-Headers")
+		}
+	}
 }
 
 func (w *statusCaptureWriterR67) WriteHeader(code int) {
 	w.status = code
+	w.stripElasticProductHeader()
 	w.ResponseWriter.WriteHeader(code)
 }
 

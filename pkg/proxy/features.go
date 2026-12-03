@@ -696,7 +696,10 @@ func (s *Server) withWireMiddleware(next http.Handler) http.Handler {
 		if r != nil && r.URL != nil && r.URL.Path != "" {
 			reqPath = r.URL.Path
 		}
-		sw := &statusCaptureWriterR67{ResponseWriter: w}
+		sw := &statusCaptureWriterR67{
+			ResponseWriter:         w,
+			suppressElasticProduct: s.ESDistribution() == "opensearch",
+		}
 		w = sw
 		var reqID string
 		r, reqID = ensureRequestIDWireR67(w, r)
@@ -718,6 +721,9 @@ func (s *Server) withWireMiddleware(next http.Handler) http.Handler {
 		}()
 
 		setESCompatHeadersWireR64(w, r)
+		if sw.suppressElasticProduct {
+			sw.stripElasticProductHeader()
+		}
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
@@ -3500,9 +3506,54 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
+		case "_plugins":
+			if len(segs) >= 2 && segs[1] == "_sql" {
+				for _, rm := range roleMaps {
+					if roleHasClusterPrivilegeR67(rm, []string{"read", "manage"}) ||
+						s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"read", "manage"}) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
+			if len(segs) >= 2 && segs[1] == "_ism" {
+				needed := []string{"manage", "manage_ilm"}
+				if isReadMethod {
+					needed = append(needed, "monitor", "read_ilm")
+				}
+				for _, rm := range roleMaps {
+					if roleHasClusterPrivilegeR67(rm, needed) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
+			for _, rm := range roleMaps {
+				if roleHasClusterPrivilegeR67(rm, []string{"manage"}) {
+					s.mu.RUnlock()
+					return true
+				}
+			}
+			return denyRBAC()
+
 		case "_search", "_msearch", "_count", "_mget", "_mtermvectors",
 			"_sql", "_query", "_eql", "_async_search", "_knn_search", "_pit",
 			"_rank_eval", "_termvectors":
+			if segs[0] == "_search" && len(segs) >= 2 && segs[1] == "pipeline" {
+				needed := []string{"manage"}
+				if isReadMethod {
+					needed = append(needed, "monitor")
+				}
+				for _, rm := range roleMaps {
+					if roleHasClusterPrivilegeR67(rm, needed) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
 			neededRead := []string{"read"}
 			for _, rm := range roleMaps {
 				if s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededRead) {

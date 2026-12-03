@@ -176,21 +176,66 @@ func (s *Server) isES8Mode(r *http.Request) bool {
 		}
 		if !s.hasExplicitTargetESVersion() {
 			clientMeta := r.Header.Get("X-Elastic-Client-Meta")
-			if strings.HasPrefix(clientMeta, "es=8.") || strings.Contains(clientMeta, ",es=8.") {
+			if strings.HasPrefix(clientMeta, "es=9.") || strings.Contains(clientMeta, ",es=9.") ||
+				strings.HasPrefix(clientMeta, "es=8.") || strings.Contains(clientMeta, ",es=8.") {
 				return true
 			}
 			if strings.HasPrefix(clientMeta, "es=7.") || strings.Contains(clientMeta, ",es=7.") {
 				return false
 			}
 			if ua := r.Header.Get("User-Agent"); strings.HasPrefix(ua, "go-elasticsearch/8.") ||
+				strings.HasPrefix(ua, "go-elasticsearch/9.") ||
 				strings.Contains(ua, "elasticsearch-py/8.") ||
+				strings.Contains(ua, "elasticsearch-py/9.") ||
 				strings.Contains(ua, "elasticsearch-java/8.") ||
-				strings.Contains(ua, "elasticsearch-js/8.") {
+				strings.Contains(ua, "elasticsearch-java/9.") ||
+				strings.Contains(ua, "elasticsearch-js/8.") ||
+				strings.Contains(ua, "elasticsearch-js/9.") {
 				return true
 			}
 		}
 	}
-	return strings.HasPrefix(s.getTargetESVersion(), "8.")
+	ver := s.getTargetESVersion()
+	return strings.HasPrefix(ver, "8.") || strings.HasPrefix(ver, "9.")
+}
+
+func (s *Server) isES9Mode(r *http.Request) bool {
+	if s.ESDistribution() == "opensearch" {
+		return false
+	}
+	ver := s.getTargetESVersion()
+	if r != nil {
+		if accCompat, hasAccCompat := negotiateAcceptESCompatRound65(r.Header.Values("Accept")); hasAccCompat {
+			return accCompat == "9"
+		}
+		for _, rawCT := range r.Header.Values("Content-Type") {
+			if ctCompat, hasCTCompat := extractCompatibleWithParam(rawCT); hasCTCompat {
+				if ctCompat == "9" {
+					return true
+				}
+				if ctCompat == "8" || ctCompat == "7" {
+					return false
+				}
+			}
+		}
+		if !s.hasExplicitTargetESVersion() {
+			clientMeta := r.Header.Get("X-Elastic-Client-Meta")
+			if strings.HasPrefix(clientMeta, "es=9.") || strings.Contains(clientMeta, ",es=9.") {
+				return true
+			}
+			if strings.HasPrefix(clientMeta, "es=8.") || strings.Contains(clientMeta, ",es=8.") ||
+				strings.HasPrefix(clientMeta, "es=7.") || strings.Contains(clientMeta, ",es=7.") {
+				return false
+			}
+			if ua := r.Header.Get("User-Agent"); strings.HasPrefix(ua, "go-elasticsearch/9.") ||
+				strings.Contains(ua, "elasticsearch-py/9.") ||
+				strings.Contains(ua, "elasticsearch-java/9.") ||
+				strings.Contains(ua, "elasticsearch-js/9.") {
+				return true
+			}
+		}
+	}
+	return strings.HasPrefix(ver, "9.")
 }
 
 func (s *Server) effectiveClusterESVersionNumber(r *http.Request) string {
@@ -203,6 +248,12 @@ func (s *Server) effectiveClusterESVersionNumber(r *http.Request) string {
 			return ver
 		}
 		return "2.15.0"
+	}
+	if s.isES9Mode(r) {
+		if strings.HasPrefix(ver, "9.") {
+			return ver
+		}
+		return "9.0.0"
 	}
 	if s.isES8Mode(r) {
 		if strings.HasPrefix(ver, "8.") || (s.hasExplicitTargetESVersion() && strings.HasPrefix(ver, "9.")) {
@@ -281,7 +332,7 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 			if hasCTCompat && ctCompat != "2" && ctCompat != "1" && ctCompat != "3" {
 				w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 				writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-					fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 2", ctCompat))
+					fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 1, 2, or 3", ctCompat))
 				return false
 			}
 		case hasCTCompat && ctCompat != "7" && ctCompat != "8" && ctCompat != "9":
@@ -322,7 +373,7 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 				if hasPartCompat && partCompat != "2" && partCompat != "1" && partCompat != "3" && q > 0 {
 					w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 					writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-						fmt.Sprintf("Compatible-with version [%s] is not supported; must be 2", partCompat))
+						fmt.Sprintf("Compatible-with version [%s] is not supported; must be 1, 2, or 3", partCompat))
 					return false
 				}
 			} else if hasPartCompat && partCompat != "7" && partCompat != "8" && partCompat != "9" && q > 0 {

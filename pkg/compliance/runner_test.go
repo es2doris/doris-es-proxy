@@ -2898,7 +2898,6 @@ func TestRound56_ActionBuildersAndCleanup(t *testing.T) {
 		"ml.reset_job",
 		"ml.forecast",
 		"ml.delete_forecast",
-		"ml.delete_expired_data",
 		"ml.get_buckets",
 		"ml.get_overall_buckets",
 		"ml.get_records",

@@ -898,11 +898,14 @@ func TestRound67Cov_Features_MLConnectorsAppsTextProfilingLicenseAutoscaling(t *
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_ml/datafeeds/df1",
 		`{"job_id":"job1","indices":["ml_src"]}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodGet, "/_ml/datafeeds/df1", "", http.StatusOK)
+	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_ml/datafeeds/df1/_start", `{}`, http.StatusConflict)
+	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_ml/anomaly_detectors/job1/_open", "", http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_ml/datafeeds/df1/_start", `{}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodGet, "/_ml/datafeeds/df1/_stats", "", http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodGet, "/_ml/datafeeds/df1/_preview", "", http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_ml/datafeeds/df1/_update", `{"chunking_config":{"mode":"auto"}}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_ml/datafeeds/df1/_stop", `{}`, http.StatusOK)
+	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_ml/anomaly_detectors/job1/_close", "", http.StatusOK)
 
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_ml/trained_models/tm1",
 		`{"input":{"field_names":["msg"]}}`, http.StatusOK)

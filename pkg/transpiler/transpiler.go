@@ -710,6 +710,7 @@ func (t *Transpiler) validateAggsDocValuesDepthWithParent(aggs map[string]esast.
 		if spec.Missing != nil {
 			checkFieldForAgg(spec.Missing.Field, "missing", false, nctx)
 		}
+		t.validateMLAggsDepthR71(name, spec, nctx)
 		if spec.Nested != nil && spec.Nested.Path != "" {
 			t.validateAggsDocValuesDepthWithParent(spec.SubAggs(), &nestedCtx{nestedPath: spec.Nested.Path}, depth+1, depth == 0 || onlyNestedAncestors)
 		} else if spec.Filter != nil || spec.Global != nil || spec.EffectiveSampler() != nil {
@@ -19329,102 +19330,7 @@ func (t *Transpiler) compileRuleQuery(rq *esast.RuleQuerySpec, inScoring bool, n
 }
 
 func (t *Transpiler) compileSparseVectorQuery(sv *esast.SparseVectorQuerySpec, inScoring bool, nctx *nestedCtx) CompiledQuery {
-	if sv == nil || strings.TrimSpace(sv.Field) == "" {
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	resolvedField, b := t.resolveFieldInNestedCtx(sv.Field, false, nctx)
-	if !t.checkFieldSearchable(resolvedField, b) {
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	if t.Schema != nil && len(t.Schema.Fields) > 0 && b.ESType != "" && b.ESType != "sparse_vector" && b.ESType != "rank_features" {
-		if t.searchErr == nil {
-			t.searchErr = fmt.Errorf("query_shard_exception: cannot execute [sparse_vector] query on [%s] of type [%s]; must be [sparse_vector] or [rank_features]", resolvedField, b.ESType)
-		}
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	weights := make(map[string]float64)
-	if effToks := sv.EffectiveTokens(); len(effToks) > 0 {
-		for k, w := range effToks {
-			if tk := strings.TrimSpace(k); tk != "" && w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0) {
-				weights[tk] = w
-			}
-		}
-	} else if qt := strings.TrimSpace(sv.EffectiveQueryText()); qt != "" {
-		for _, tok := range strings.Fields(strings.ToLower(qt)) {
-			weights[tok] += 1.0
-		}
-	}
-	if len(weights) == 0 {
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	toks := sortedMapKeys(weights)
-	var retrieveConds []string
-	var allConds []string
-	var scoreTerms []string
-	var prunedScoreTerms []string
-	var weightThreshold float64
-	hasThreshold := false
-	onlyScorePruned := false
-	if sv.Prune != nil && *sv.Prune && sv.PruningConfig != nil {
-		if twt, ok := parseFiniteFloatValue(sv.PruningConfig["tokens_weight_threshold"]); ok {
-			weightThreshold = twt
-			hasThreshold = true
-		}
-		if osp, ok := normalizeBooleanQueryValue(sv.PruningConfig["only_score_pruned_tokens"]); ok {
-			onlyScorePruned = osp
-		}
-	}
-	for _, tok := range toks {
-		w := weights[tok]
-		col := t.buildSparseVectorTokenMaxWeightExprR63(resolvedField, tok, nctx)
-		cond := fmt.Sprintf("(%s IS NOT NULL AND %s > 0)", col, col)
-		allConds = append(allConds, cond)
-		sTerm := fmt.Sprintf("(GREATEST(COALESCE(TRY_CAST(%s AS DOUBLE), 0.0), 0.0) * %g)", col, w)
-		scoreTerms = append(scoreTerms, sTerm)
-		if !hasThreshold || w >= weightThreshold {
-			if !hasThreshold || !onlyScorePruned {
-				retrieveConds = append(retrieveConds, cond)
-			}
-			prunedScoreTerms = append(prunedScoreTerms, sTerm)
-		}
-	}
-	if len(retrieveConds) == 0 {
-		retrieveConds = allConds
-	}
-	if len(prunedScoreTerms) == 0 {
-		prunedScoreTerms = scoreTerms
-	}
-	whereSQL := retrieveConds[0]
-	if len(retrieveConds) > 1 {
-		whereSQL = "(" + strings.Join(retrieveConds, " OR ") + ")"
-	}
-	if sv.Filter != nil {
-		fc := t.CompileQuery(sv.Filter, false, nctx)
-		whereSQL = fmt.Sprintf("(%s AND (%s))", whereSQL, fc.WhereSQL)
-	}
-	scoreSQL := "0.0"
-	if inScoring {
-		boost := 1.0
-		if sv.Boost != nil {
-			boost = *sv.Boost
-		}
-		if boost != 0 {
-			effTerms := scoreTerms
-			if hasThreshold && onlyScorePruned {
-				effTerms = prunedScoreTerms
-			}
-			sumExpr := effTerms[0]
-			if len(effTerms) > 1 {
-				sumExpr = "(" + strings.Join(effTerms, " + ") + ")"
-			}
-			if boost != 1.0 {
-				scoreSQL = fmt.Sprintf("(%g * %s)", boost, sumExpr)
-			} else {
-				scoreSQL = sumExpr
-			}
-		}
-	}
-	return CompiledQuery{WhereSQL: whereSQL, SafeWhereSQL: whereSQL, ScoreSQL: scoreSQL}
+	return t.compileSparseVectorQueryR71(sv, inScoring, nctx)
 }
 
 // hasASCIIFoldPrefixAt reports whether s[idx:] starts with upperPrefix (pure ASCII uppercase/spaces)

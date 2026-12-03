@@ -197,7 +197,7 @@ func runRound66SDKConformanceSubtests(
 		calID := "r66_ml_cal_" + tsSuffix
 		fltID := "r66_ml_flt_" + tsSuffix
 		mdlID := "r66_ml_mdl_" + tsSuffix
-		mdlAlias := "r66_ml_alias_" + tsSuffix
+		mdlAlias := "r66_ml_" + tsSuffix + "_alias"
 		dfaID := "r66_ml_dfa_" + tsSuffix
 		dfaSrcIdx := "sdk_r66_dfa_src_" + tsSuffix
 		dfaDstIdx := "sdk_r66_dfa_dst_" + tsSuffix
@@ -348,6 +348,7 @@ func runRound66SDKConformanceSubtests(
 		doJSONR64(t, ctx, esClient, "ml.get_datafeeds", esapi.MLGetDatafeedsRequest{DatafeedID: dfID}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "ml.get_datafeed_stats", esapi.MLGetDatafeedStatsRequest{DatafeedID: dfID}, http.StatusOK)
 		doRawR64(t, ctx, esClient, "ml.preview_datafeed", esapi.MLPreviewDatafeedRequest{DatafeedID: dfID}, http.StatusOK)
+		doJSONR64(t, ctx, esClient, "ml.open_job(df)", esapi.MLOpenJobRequest{JobID: dfJobID}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "ml.start_datafeed", esapi.MLStartDatafeedRequest{DatafeedID: dfID}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "ml.update_datafeed", esapi.MLUpdateDatafeedRequest{
 			DatafeedID: dfID,
@@ -355,6 +356,7 @@ func runRound66SDKConformanceSubtests(
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "ml.stop_datafeed", esapi.MLStopDatafeedRequest{DatafeedID: dfID}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "ml.delete_datafeed", esapi.MLDeleteDatafeedRequest{DatafeedID: dfID}, http.StatusOK)
+		doJSONR64(t, ctx, esClient, "ml.close_job(df)", esapi.MLCloseJobRequest{JobID: dfJobID}, http.StatusOK)
 
 		// 4. Calendars & Filters lifecycle
 		doJSONR64(t, ctx, esClient, "ml.put_calendar(r66)", esapi.MLPutCalendarRequest{
@@ -404,7 +406,7 @@ func runRound66SDKConformanceSubtests(
 		// 5. Trained Models, Definition Parts, Vocabulary, Aliases & Deployments
 		doJSONR64(t, ctx, esClient, "ml.put_trained_model", esapi.MLPutTrainedModelRequest{
 			ModelID: mdlID,
-			Body:    strings.NewReader(`{"input":{"field_names":["title"]},"inference_config":{"text_embedding":{"vocabulary":{"index":".vocab"}}}}`),
+			Body:    strings.NewReader(`{"input":{"field_names":["title"]},"inference_config":{"text_embedding":{}}}`),
 		}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "ml.get_trained_models", esapi.MLGetTrainedModelsRequest{ModelID: mdlID}, http.StatusOK)
 		doJSONR64(t, ctx, esClient, "ml.put_trained_model_definition_part", esapi.MLPutTrainedModelDefinitionPartRequest{

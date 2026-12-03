@@ -905,7 +905,7 @@ func runRound70SDKConformanceSubtests(
 		calID := "r70_ml_cal_" + sfx
 		fltID := "r70_ml_flt_" + sfx
 		mdlID := "r70_ml_mdl_" + sfx
-		mdlAlias := "r70_ml_alias_" + sfx
+		mdlAlias := "r70_ml_" + sfx + "_alias"
 		dfaID := "r70_ml_dfa_" + sfx
 		dfaSrcIdx := "r70_ml_dfa_src_" + sfx
 		dfaDstIdx := "r70_ml_dfa_dst_" + sfx
@@ -1084,6 +1084,9 @@ func runRound70SDKConformanceSubtests(
 			t.Fatalf("Ml.PreviewDatafeed failed: %v", err)
 		}
 		mark("Ml.PreviewDatafeed")
+		if _, err := typedClient.Ml.OpenJob(dfJobID).Do(ctx); err != nil {
+			t.Fatalf("Ml.OpenJob(df) failed: %v", err)
+		}
 		if _, err := typedClient.Ml.StartDatafeed(dfID).Do(ctx); err != nil {
 			t.Fatalf("Ml.StartDatafeed failed: %v", err)
 		}
@@ -1100,6 +1103,9 @@ func runRound70SDKConformanceSubtests(
 			t.Fatalf("Ml.DeleteDatafeed failed: %v", err)
 		}
 		mark("Ml.DeleteDatafeed")
+		if _, err := typedClient.Ml.CloseJob(dfJobID).Do(ctx); err != nil {
+			t.Fatalf("Ml.CloseJob(df) failed: %v", err)
+		}
 
 		// 4. Calendars & Filters lifecycle (12)
 		if _, err := typedClient.Ml.PutCalendar(calID).Raw(strings.NewReader(`{"description":"r70 calendar"}`)).Do(ctx); err != nil {
@@ -1158,7 +1164,7 @@ func runRound70SDKConformanceSubtests(
 
 		// 5. Trained models, aliases & deployments (13)
 		if _, err := typedClient.Ml.PutTrainedModel(mdlID).
-			Raw(strings.NewReader(`{"input":{"field_names":["title"]},"inference_config":{"text_embedding":{"vocabulary":{"index":".vocab"}}}}`)).Do(ctx); err != nil {
+			Raw(strings.NewReader(`{"input":{"field_names":["title"]},"inference_config":{"text_embedding":{}}}`)).Do(ctx); err != nil {
 			t.Fatalf("Ml.PutTrainedModel failed: %v", err)
 		}
 		mark("Ml.PutTrainedModel")

@@ -1887,7 +1887,10 @@ func TestRound68TopAPI_MLRound56AndPainlessRound48(t *testing.T) {
 	}
 
 	// Datafeeds (handleMLDatafeeds)
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/datafeeds/df1", `{"job_id":"job1"}`); c != http.StatusOK {
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_ml/anomaly_detectors/job1/_open", ``); c != http.StatusOK {
+		t.Fatalf("reopen job1 failed: %d", c)
+	}
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/datafeeds/df1", `{"job_id":"job1","indices":["*"],"indices_options":{"allow_no_indices":true}}`); c != http.StatusOK {
 		t.Fatalf("PUT datafeed failed: %d", c)
 	}
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodGet, "/_ml/datafeeds/_stats", ``); c != http.StatusOK {
@@ -1961,7 +1964,10 @@ func TestRound68TopAPI_MLRound56AndPainlessRound48(t *testing.T) {
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_ml/data_frame/analytics/dfa1/_explain", `{}`); c != http.StatusOK {
 		t.Fatalf("POST dfa1 _explain failed: %d", c)
 	}
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_ml/data_frame/analytics/_explain", `{}`); c != http.StatusOK {
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_ml/data_frame/analytics/_explain", `{}`); c != http.StatusBadRequest {
+		t.Fatalf("expected 400 empty POST dfa _explain, got %d", c)
+	}
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_ml/data_frame/analytics/_explain", `{"source":{"index":"dfa_src"},"analysis":{"outlier_detection":{}}}`); c != http.StatusOK {
 		t.Fatalf("POST dfa _explain failed: %d", c)
 	}
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_ml/data_frame/analytics/dfa1/_update", `{"description":"upd"}`); c != http.StatusOK {
@@ -1999,16 +2005,16 @@ func TestRound68TopAPI_MLRound56AndPainlessRound48(t *testing.T) {
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/tm2", `{"inference_config":{"text_embedding":{}}}`); c != http.StatusOK {
 		t.Fatalf("PUT tm2 failed: %d", c)
 	}
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodGet, "/_ml/trained_models/tm1/model_aliases/a1", ``); c != http.StatusMethodNotAllowed {
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodGet, "/_ml/trained_models/tm1/model_aliases/a_one", ``); c != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405 GET model_aliases, got %d", c)
 	}
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/missing_tm/model_aliases/a1", ``); c != http.StatusNotFound {
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/missing_tm/model_aliases/a_one", ``); c != http.StatusNotFound {
 		t.Fatalf("expected 404 missing model alias, got %d", c)
 	}
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/tm1/model_aliases/a1", ``); c != http.StatusOK {
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/tm1/model_aliases/a_one", ``); c != http.StatusOK {
 		t.Fatalf("PUT model_alias failed: %d", c)
 	}
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/tm2/model_aliases/a1", ``); c != http.StatusBadRequest {
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/tm2/model_aliases/a_one", ``); c != http.StatusBadRequest {
 		t.Fatalf("expected 400 alias conflict without reassign=true, got %d", c)
 	}
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_ml/trained_models/tm1/definition/0", `{"nodes":[]}`); c != http.StatusOK {
@@ -2047,7 +2053,7 @@ func TestRound68TopAPI_MLRound56AndPainlessRound48(t *testing.T) {
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_ml/trained_models/tm1/deployment/_stop", `{}`); c != http.StatusOK {
 		t.Fatalf("POST deployment/_stop failed: %d", c)
 	}
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodDelete, "/_ml/trained_models/tm1/model_aliases/a1", ``); c != http.StatusOK {
+	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodDelete, "/_ml/trained_models/tm1/model_aliases/a_one", ``); c != http.StatusOK {
 		t.Fatalf("DELETE model_alias failed: %d", c)
 	}
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodGet, "/_ml/trained_models/tm1/bogus_sub", ``); c != http.StatusNotFound {

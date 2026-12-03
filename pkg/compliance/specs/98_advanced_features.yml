@@ -1111,6 +1111,8 @@
   - is_true: inference_results
 
   - do:
+      allowed_warnings:
+        - "[POST /_ml/trained_models/{model_id}/deployment/_infer] is deprecated! Use [POST /_ml/trained_models/{model_id}/_infer] instead."
       ml.infer_trained_model_deployment:
         model_id: r56_tm
         body:
@@ -1180,6 +1182,8 @@
   - match: { opened: true }
 
   - do:
+      allowed_warnings:
+        - "Posting data directly to anomaly detection jobs is deprecated, in a future major version it will be compulsory to use a datafeed"
       ml.post_data:
         job_id: r56_anom_job
         body:
@@ -1819,6 +1823,8 @@
   - match: { opened: true }
 
   - do:
+      allowed_warnings:
+        - "Posting data directly to anomaly detection jobs is deprecated, in a future major version it will be compulsory to use a datafeed"
       ml.post_data:
         job_id: r57_ml_job
         body:
@@ -2852,7 +2858,7 @@
       ml.preview_datafeed:
         body:
           datafeed_config:
-            indices: ["*"]
+            indices: ["r58_preview_empty*"]
   - match: { "": [] }
 
   # F2: Stateful PIT & Scroll lifecycle (deterministic _id tiebreak, 404 search_context_missing_exception after close/clear)

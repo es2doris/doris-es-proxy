@@ -6150,17 +6150,7 @@ func (c *runnerContext) buildActionRequest(action string, params map[string]any)
 	case "ml.delete_expired_data":
 		jobID := popString("job_id", "id")
 		switch jobID {
-		case "":
-			if !hasBody && len(remaining) == 0 {
-				return nil, fmt.Errorf("ml.delete_expired_data requires job_id parameter")
-			}
-			if hasBody && rawBody != nil {
-				method = http.MethodPost
-			} else {
-				method = http.MethodDelete
-			}
-			reqPath = "/_ml/_delete_expired_data"
-		case "_all":
+		case "", "_all":
 			if hasBody && rawBody != nil {
 				method = http.MethodPost
 			} else {
