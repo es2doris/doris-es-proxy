@@ -827,7 +827,11 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 		featureValues := []any{}
 		if srcIdx != "" {
 			sz := 10
-			if resp, _, errType, _ := s.executeSearchRequest(r.Context(), srcIdx, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
+			dfCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+				httpReq: r,
+				isES8:   s.isES8Mode(r),
+			})
+			if resp, _, errType, _ := s.executeSearchRequest(dfCtx, srcIdx, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
 				for _, hitItem := range extractSearchResponseHitItems(resp) {
 					if srcDoc := extractHitSourceMap(hitItem); srcDoc != nil {
 						enriched := enrichMLDataFrameSource(srcDoc, analysisType, resultsField)
@@ -949,7 +953,11 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				s.mu.RUnlock()
 				if srcIdx != "" && destSchema != nil {
 					sz := 1000
-					if resp, _, errType, _ := s.executeSearchRequest(r.Context(), srcIdx, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
+					dfCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+						httpReq: r,
+						isES8:   s.isES8Mode(r),
+					})
+					if resp, _, errType, _ := s.executeSearchRequest(dfCtx, srcIdx, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
 						var buf bytes.Buffer
 						for _, hitItem := range extractSearchResponseHitItems(resp) {
 							srcDoc := extractHitSourceMap(hitItem)
@@ -1181,7 +1189,11 @@ func (s *Server) handleMLDataFrameEvaluate(w http.ResponseWriter, r *http.Reques
 
 	var docs []map[string]any
 	sz := 1000
-	if resp, _, errType, _ := s.executeSearchRequest(r.Context(), idxName, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
+	evalCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+		httpReq: r,
+		isES8:   s.isES8Mode(r),
+	})
+	if resp, _, errType, _ := s.executeSearchRequest(evalCtx, idxName, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
 		for _, hitItem := range extractSearchResponseHitItems(resp) {
 			if d := extractHitSourceMap(hitItem); d != nil {
 				docs = append(docs, d)

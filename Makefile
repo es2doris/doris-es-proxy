@@ -63,6 +63,7 @@ fuzz:
 	go test -fuzz='^FuzzNormalizeDorisSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzJSONPathAndNestedSQLSafety$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzDeepESASTTranspileDepthAndSQLCap$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -fuzz='^FuzzAutoPartitionAndANNTranspilerSQLSafetyR71$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
 	go test -fuzz='^FuzzCompileGrokAndDissect$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzRenderMustacheTemplate$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzDecompressRequestBody$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
@@ -101,6 +102,10 @@ fuzz:
 	go test -fuzz='^FuzzWatcherMustacheAndSecretRestoreR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzDynamicRBACMultiTargetAndFLSDLSR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzSemanticTextChunkingAndInferenceBoundsR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzTextSimilarityRerankerAndRetrieverBoundsR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzDLSTemplateAndAliasRoleIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzSecondaryEndpointsRBACDLSFLSAndRerouteR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzWatcherInProcessPathAndAuthIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 
 coverage:
 	rm -rf /tmp/covdata

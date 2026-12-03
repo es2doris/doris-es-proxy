@@ -3745,7 +3745,11 @@ func (s *Server) handleFieldCapsRound61(w http.ResponseWriter, r *http.Request) 
 				Query:          &qCopy,
 				AliasFilter:    aliasFilters[idxName],
 			}
-			resp, _, errType, _ := s.executeSearchRequest(r.Context(), idxName, &cntReq)
+			fcCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+				httpReq: r,
+				isES8:   s.isES8Mode(r),
+			})
+			resp, _, errType, _ := s.executeSearchRequest(fcCtx, idxName, &cntReq)
 			if errType != "" {
 				continue
 			}

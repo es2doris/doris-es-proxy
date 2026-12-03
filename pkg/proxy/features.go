@@ -2528,10 +2528,13 @@ func roleHasClusterPrivilegeR67(role map[string]any, needed []string) bool {
 }
 
 func isRestrictedSecurityIndexR69(name string) bool {
-	if strings.Contains(name, ",") {
-		return false
+	for _, tok := range strings.Split(name, ",") {
+		tok = strings.TrimSpace(tok)
+		if tok == ".security" || strings.HasPrefix(tok, ".security-") {
+			return true
+		}
 	}
-	return name == ".security" || strings.HasPrefix(name, ".security-")
+	return false
 }
 
 func roleIndexEntriesMatchingTargetLockedR67(role map[string]any, targetIdx string, aliases map[string][]string, neededPrivs []string) ([]map[string]any, bool) {
@@ -2715,9 +2718,84 @@ func (s *Server) roleIndexEntriesMatchingTargetLockedR69(role map[string]any, ta
 	return matched, ok
 }
 
-func (s *Server) roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(role map[string]any, targetIdx string, neededPrivs []string) ([]map[string]any, bool) {
+type requestedTargetCtxKeyR71 struct{}
+
+func withRequestedTargetCtxR71(ctx context.Context, target string) context.Context {
+	if ctx == nil || strings.TrimSpace(target) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, requestedTargetCtxKeyR71{}, strings.TrimSpace(target))
+}
+
+func requestedRawTargetFromHTTPRequestR71(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if r.Context() != nil {
+		if raw, ok := r.Context().Value(requestedTargetCtxKeyR71{}).(string); ok && strings.TrimSpace(raw) != "" {
+			return strings.TrimSpace(raw)
+		}
+	}
+	if idx := strings.TrimSpace(r.PathValue("index")); idx != "" {
+		return idx
+	}
+	if r.URL != nil {
+		rawTrimmed := strings.Trim(r.URL.EscapedPath(), "/")
+		if rawTrimmed == "" {
+			rawTrimmed = strings.Trim(r.URL.Path, "/")
+		}
+		if rawTrimmed != "" {
+			first := rawTrimmed
+			if slash := strings.IndexByte(first, '/'); slash >= 0 {
+				first = first[:slash]
+			}
+			if unesc, err := url.PathUnescape(first); err == nil {
+				first = unesc
+			}
+			first = strings.TrimSpace(first)
+			if first != "" && !strings.HasPrefix(first, "_") {
+				return first
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Server) requestedAliasesForTargetLockedR71(requestedRawTarget, targetIdx, dsOwner string) map[string]bool {
+	if strings.TrimSpace(requestedRawTarget) == "" || len(s.aliases) == 0 {
+		return nil
+	}
+	var out map[string]bool
+	for _, tok := range strings.Split(requestedRawTarget, ",") {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || strings.HasPrefix(tok, "-") || strings.ContainsAny(tok, "*?") || tok == "_all" {
+			continue
+		}
+		alTargets := s.aliases[tok]
+		if len(alTargets) == 0 {
+			continue
+		}
+		for _, at := range alTargets {
+			if at == targetIdx || (dsOwner != "" && at == dsOwner) {
+				if out == nil {
+					out = make(map[string]bool)
+				}
+				out[tok] = true
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(role map[string]any, targetIdx, requestedRawTarget string, neededPrivs []string) ([]map[string]any, bool) {
 	matched, ok := s.roleIndexEntriesMatchingTargetLockedR69(role, targetIdx, neededPrivs)
-	if len(s.aliases) == 0 {
+	if len(s.aliases) == 0 || strings.TrimSpace(requestedRawTarget) == "" {
+		return matched, ok
+	}
+	dsOwner := s.findOwningDataStreamLockedR62Search(targetIdx)
+	reqAliases := s.requestedAliasesForTargetLockedR71(requestedRawTarget, targetIdx, dsOwner)
+	if len(reqAliases) == 0 {
 		return matched, ok
 	}
 	seen := make(map[uintptr]struct{}, len(matched))
@@ -2726,18 +2804,7 @@ func (s *Server) roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(role ma
 			seen[reflect.ValueOf(ent).Pointer()] = struct{}{}
 		}
 	}
-	dsOwner := s.findOwningDataStreamLockedR62Search(targetIdx)
-	for alName, alTargets := range s.aliases {
-		pointsToTarget := false
-		for _, at := range alTargets {
-			if at == targetIdx || (dsOwner != "" && at == dsOwner) {
-				pointsToTarget = true
-				break
-			}
-		}
-		if !pointsToTarget {
-			continue
-		}
+	for alName := range reqAliases {
 		if alMatched, okAL := roleIndexEntriesMatchingTargetLockedR67(role, alName, s.aliases, neededPrivs); okAL {
 			for _, ent := range alMatched {
 				if ent == nil {
@@ -3544,8 +3611,13 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		}
 		return denyRBAC()
 	}
-	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias")))) ||
+	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias" || segs[1] == "_aliases")))) ||
 		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze"))
+	isMetadataWriteOp := len(segs) >= 2 && (segs[1] == "_alias" || segs[1] == "_aliases" ||
+		segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" ||
+		segs[1] == "_open" || segs[1] == "_close" || segs[1] == "_freeze" ||
+		segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
+		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split")
 	isDocReadOp := isReadMethod ||
 		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
@@ -3553,6 +3625,8 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	switch {
 	case isMetadataReadOp:
 		needed = []string{"read", "view_index_metadata", "manage"}
+	case isMetadataWriteOp:
+		needed = []string{"manage"}
 	case isDocReadOp:
 		needed = []string{"read"}
 	case r.Method == http.MethodDelete && len(segs) == 1:
@@ -3693,6 +3767,10 @@ type flsRuleR68 struct {
 }
 
 func (s *Server) resolveFLSRulesByTargetLockedR68(roleMaps []map[string]any, targets []string) map[string]flsRuleR68 {
+	return s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, "")
+}
+
+func (s *Server) resolveFLSRulesByTargetForRawLockedR71(roleMaps []map[string]any, targets []string, requestedRawTarget string) map[string]flsRuleR68 {
 	rulesByIdx := make(map[string]flsRuleR68)
 	for _, tgt := range targets {
 		hasUnrestricted := false
@@ -3702,7 +3780,7 @@ func (s *Server) resolveFLSRulesByTargetLockedR68(roleMaps []map[string]any, tar
 		foundRule := false
 		matchedAnyEntry := false
 		for _, rm := range roleMaps {
-			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, []string{"read"})
+			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, requestedRawTarget, []string{"read"})
 			if !ok {
 				continue
 			}
@@ -3901,12 +3979,12 @@ func (s *Server) checkItemRBACR68(r *http.Request, indexName string, neededPrivs
 	if r != nil && r.Context().Value(monitoringBulkAuthorizedCtxKeyR68{}) == true {
 		return true
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	p := securityPrincipalFromRequestR67(r)
 	if p == nil {
 		return !s.hasAuthConfiguredLockedR69()
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	return s.checkItemRBACLockedR70(r, indexName, neededPrivs)
 }
 
@@ -3988,7 +4066,7 @@ func (s *Server) redactDocumentByFLSR68(r *http.Request, indexName string, doc m
 		s.mu.RUnlock()
 		return doc
 	}
-	rulesByIdx := s.resolveFLSRulesByTargetLockedR68(roleMaps, []string{indexName})
+	rulesByIdx := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, []string{indexName}, requestedRawTargetFromHTTPRequestR71(r))
 	s.mu.RUnlock()
 	rule, ok := rulesByIdx[indexName]
 	if !ok {
@@ -4015,7 +4093,7 @@ func (s *Server) applyFLSToRawDocBytesR68(r *http.Request, indexName string, raw
 		s.mu.RUnlock()
 		return raw
 	}
-	rulesByIdx := s.resolveFLSRulesByTargetLockedR68(roleMaps, []string{indexName})
+	rulesByIdx := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, []string{indexName}, requestedRawTargetFromHTTPRequestR71(r))
 	s.mu.RUnlock()
 	rule, ok := rulesByIdx[indexName]
 	if !ok {
@@ -4233,7 +4311,7 @@ func redactAggsTreeWithFLSRulesR68(aggsMap map[string]any, targets []string, rul
 // applyDynamicFLSOnHitMapR68 applies FLS redaction to a single hit map (including _source, fields, highlight, inner_hits).
 func (s *Server) resolveFLSRulesForRequestR70(r *http.Request, targets []string) map[string]flsRuleR68 {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || len(targets) == 0 {
+	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || len(targets) == 0 {
 		return nil
 	}
 	s.mu.RLock()
@@ -4245,7 +4323,7 @@ func (s *Server) resolveFLSRulesForRequestR70(r *http.Request, targets []string)
 	if isSuper || len(roleMaps) == 0 {
 		return nil
 	}
-	rules := s.resolveFLSRulesByTargetLockedR68(roleMaps, targets)
+	rules := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r))
 	if len(rules) == 0 {
 		return nil
 	}
@@ -4328,7 +4406,7 @@ func resolveFLSRulesForHitsR70(s *Server, r *http.Request, hits []HitRow, extraT
 
 func (s *Server) applyDynamicFLSOnHitMapR68(r *http.Request, targets []string, hm map[string]any) {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || hm == nil {
+	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || hm == nil {
 		return
 	}
 	s.mu.RLock()
@@ -4341,14 +4419,12 @@ func (s *Server) applyDynamicFLSOnHitMapR68(r *http.Request, targets []string, h
 		s.mu.RUnlock()
 		return
 	}
-	rulesByIdx := s.resolveFLSRulesByTargetLockedR68(roleMaps, targets)
+	rulesByIdx := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r))
 	s.mu.RUnlock()
 	redactHitMapWithFLSRulesR68(hm, targets, rulesByIdx, nil)
 }
 
-// renderDLSRoleQueryJSONLockedR70 converts a role DLS query (including templated `query.template`)
-// into rendered JSON bytes suitable for unmarshaling into esast.Query. Caller must hold s.mu.RLock().
-func (s *Server) renderDLSRoleQueryJSONLockedR70(rawQ any, p *securityPrincipalR67) ([]byte, bool) {
+func renderDLSRoleQueryJSONWithScriptsR71(rawQ any, p *securityPrincipalR67, scriptSources map[string]any) ([]byte, bool) {
 	var qObj map[string]any
 	if qStr, okStr := rawQ.(string); okStr {
 		trimmed := strings.TrimSpace(qStr)
@@ -4377,9 +4453,7 @@ func (s *Server) renderDLSRoleQueryJSONLockedR70(rawQ any, p *securityPrincipalR
 		}
 		var tplSource any
 		if id, _ := tplObj["id"].(string); strings.TrimSpace(id) != "" {
-			if sc := s.scripts[strings.TrimSpace(id)]; sc != nil {
-				tplSource = sc["source"]
-			}
+			tplSource = scriptSources[strings.TrimSpace(id)]
 		} else {
 			tplSource = tplObj["source"]
 		}
@@ -4416,6 +4490,39 @@ func (s *Server) renderDLSRoleQueryJSONLockedR70(rawQ any, p *securityPrincipalR
 		return rendered, true
 	}
 
+	// Support intersected DLS queries (mergeIntersectedDLSQueryR68) containing templated subclauses.
+	if bRaw, hasBool := qObj["bool"]; hasBool && len(qObj) == 1 {
+		if bMap, okB := bRaw.(map[string]any); okB && bMap != nil {
+			if mustArr, okM := bMap["must"].([]any); okM && len(mustArr) > 0 {
+				resolvedAny := false
+				newMust := make([]any, 0, len(mustArr))
+				for _, clause := range mustArr {
+					cb, okC := renderDLSRoleQueryJSONWithScriptsR71(clause, p, scriptSources)
+					if !okC {
+						return []byte(`{"match_none":{}}`), true
+					}
+					var parsedClause map[string]any
+					if uErr := json.Unmarshal(cb, &parsedClause); uErr != nil || parsedClause == nil {
+						return []byte(`{"match_none":{}}`), true
+					}
+					newMust = append(newMust, parsedClause)
+					resolvedAny = true
+				}
+				if resolvedAny {
+					clonedBool := make(map[string]any, len(bMap))
+					for k, v := range bMap {
+						clonedBool[k] = v
+					}
+					clonedBool["must"] = newMust
+					qb, err := json.Marshal(map[string]any{"bool": clonedBool})
+					if err == nil && len(bytes.TrimSpace(qb)) > 0 {
+						return qb, true
+					}
+				}
+			}
+		}
+	}
+
 	if qStr, okStr := rawQ.(string); okStr {
 		return []byte(strings.TrimSpace(qStr)), true
 	}
@@ -4428,15 +4535,67 @@ func (s *Server) renderDLSRoleQueryJSONLockedR70(rawQ any, p *securityPrincipalR
 
 func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, aliasFilters map[string]*esast.Query) map[string]*esast.Query {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || len(targets) == 0 {
+	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || len(targets) == 0 {
 		return aliasFilters
 	}
+	requestedRawTarget := requestedRawTargetFromHTTPRequestR71(r)
+	type dlsTargetSnap struct {
+		tgt             string
+		hasUnrestricted bool
+		matchedAnyEntry bool
+		rawQueries      []any
+	}
+	snaps := make([]dlsTargetSnap, 0, len(targets))
+	var scriptSources map[string]any
+
 	s.mu.RLock()
 	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
 	if isSuper || len(roleMaps) == 0 {
 		s.mu.RUnlock()
 		return aliasFilters
 	}
+	for _, tgt := range targets {
+		snap := dlsTargetSnap{tgt: tgt}
+		for _, rm := range roleMaps {
+			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, requestedRawTarget, []string{"read"})
+			if !ok {
+				continue
+			}
+			snap.matchedAnyEntry = true
+			for _, ent := range entries {
+				rawQ, hasQ := ent["query"]
+				if !hasQ || rawQ == nil {
+					snap.hasUnrestricted = true
+					snap.rawQueries = nil
+					break
+				}
+				snap.rawQueries = append(snap.rawQueries, deepCloneAnyR68(rawQ))
+			}
+			if snap.hasUnrestricted {
+				break
+			}
+		}
+		snaps = append(snaps, snap)
+	}
+	needsScripts := false
+	for _, snap := range snaps {
+		if !snap.hasUnrestricted && len(snap.rawQueries) > 0 {
+			needsScripts = true
+			break
+		}
+	}
+	if needsScripts && len(s.scripts) > 0 {
+		scriptSources = make(map[string]any, len(s.scripts))
+		for id, sc := range s.scripts {
+			if sc != nil {
+				if src, has := sc["source"]; has {
+					scriptSources[id] = deepCloneAnyR68(src)
+				}
+			}
+		}
+	}
+	s.mu.RUnlock()
+
 	var out map[string]*esast.Query
 	copyBase := func() {
 		if out != nil {
@@ -4447,50 +4606,37 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 			out[k] = v
 		}
 	}
-	for _, tgt := range targets {
-		hasUnrestricted := false
-		hadDLSQuery := false
-		matchedAnyEntry := false
+	for _, snap := range snaps {
+		if snap.hasUnrestricted {
+			continue
+		}
+		hadDLSQuery := len(snap.rawQueries) > 0
 		var dlsClauses []esast.Query
-		for _, rm := range roleMaps {
-			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, []string{"read"})
-			if !ok {
+		for _, rawQ := range snap.rawQueries {
+			qb, tplOK := renderDLSRoleQueryJSONWithScriptsR71(rawQ, p, scriptSources)
+			if !tplOK {
+				dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
 				continue
 			}
-			matchedAnyEntry = true
-			for _, ent := range entries {
-				rawQ, hasQ := ent["query"]
-				if !hasQ || rawQ == nil {
-					hasUnrestricted = true
-					break
-				}
-				hadDLSQuery = true
-				qb, tplOK := s.renderDLSRoleQueryJSONLockedR70(rawQ, p)
-				if !tplOK {
-					dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
-					continue
-				}
-				var parsedQ esast.Query
-				if uErr := json.Unmarshal(qb, &parsedQ); uErr != nil {
-					dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
-					continue
-				}
-				// Guard against empty object "{}" or unrecognized query shapes unmarshaling to zero Query{}.
+			var parsedQ esast.Query
+			if uErr := json.Unmarshal(qb, &parsedQ); uErr != nil {
+				dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
+				continue
+			}
+			// Guard against empty object "{}" or unrecognized query shapes unmarshaling to zero Query{}.
+			if parsedQ.MatchAll == nil && parsedQ.MatchNone == nil {
 				if checkBytes, mErr := json.Marshal(parsedQ); mErr != nil || string(bytes.TrimSpace(checkBytes)) == "{}" {
 					dlsClauses = append(dlsClauses, esast.Query{MatchNone: map[string]any{}})
 					continue
 				}
-				dlsClauses = append(dlsClauses, parsedQ)
 			}
-			if hasUnrestricted {
-				break
-			}
+			dlsClauses = append(dlsClauses, parsedQ)
 		}
-		if !hasUnrestricted && !matchedAnyEntry {
+		if !snap.matchedAnyEntry {
 			hadDLSQuery = true
 			dlsClauses = []esast.Query{{MatchNone: map[string]any{}}}
 		}
-		if hasUnrestricted || (!hadDLSQuery && len(dlsClauses) == 0) {
+		if !hadDLSQuery && len(dlsClauses) == 0 {
 			continue
 		}
 		if len(dlsClauses) == 0 {
@@ -4508,20 +4654,19 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 			}
 		}
 		copyBase()
-		if existing := out[tgt]; existing != nil {
+		if existing := out[snap.tgt]; existing != nil {
 			merged := esast.Query{
 				Bool: &esast.BoolQuery{
 					Must:   []esast.Query{*existing},
 					Filter: []esast.Query{dlsQuery},
 				},
 			}
-			out[tgt] = &merged
+			out[snap.tgt] = &merged
 		} else {
 			qCopy := dlsQuery
-			out[tgt] = &qCopy
+			out[snap.tgt] = &qCopy
 		}
 	}
-	s.mu.RUnlock()
 	if out != nil {
 		return out
 	}
@@ -4912,7 +5057,7 @@ func (s *Server) applyDynamicFLSOnResponseWithSortR68(r *http.Request, targets [
 
 func (s *Server) applyDynamicFLSOnResponseWithSortAndAggsR69(r *http.Request, targets []string, resp map[string]any, sortFields []string, aggSpecs map[string]esast.AggSpec) {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || resp == nil {
+	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || resp == nil {
 		return
 	}
 	s.mu.RLock()
@@ -4925,7 +5070,7 @@ func (s *Server) applyDynamicFLSOnResponseWithSortAndAggsR69(r *http.Request, ta
 		s.mu.RUnlock()
 		return
 	}
-	rulesByIdx := s.resolveFLSRulesByTargetLockedR68(roleMaps, targets)
+	rulesByIdx := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r))
 	s.mu.RUnlock()
 	if len(rulesByIdx) == 0 {
 		return
@@ -5034,8 +5179,13 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				cp.username = runAs
 				cp.roles = []string{"superuser"}
 				cp.fullName = "doris-es-proxy"
+				cp.email = ""
 				cp.metadata = map[string]any{}
 				cp.roleDescriptors = nil
+				cp.apiKeyID = ""
+				cp.apiKeyName = ""
+				cp.authType = "basic"
+				cp.realm = "default_native"
 				cp.isServiceToken = false
 				cp.isStaticAdmin = true
 				principal = &cp
@@ -13187,6 +13337,9 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 			principal, _ = om["_security_principal"].(*securityPrincipalR67)
 		}
 		userObj := s.buildSetSecurityUserObjectR70(principal)
+		if userObj == nil {
+			return false, false, procType, procTag, specMap, fmt.Errorf("security_exception: no authenticated user for [set_security_user] processor")
+		}
 		if props, ok := specMap["properties"].([]any); ok && len(props) > 0 {
 			allowed := make(map[string]bool, len(props))
 			for _, p := range props {
@@ -13253,6 +13406,9 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 // authenticated principal (including API key ID/name/metadata when authenticated via ApiKey).
 func (s *Server) buildSetSecurityUserObjectR70(p *securityPrincipalR67) map[string]any {
 	if p == nil {
+		if s != nil && s.hasAuthConfiguredR68() {
+			return nil
+		}
 		return map[string]any{
 			"username":  "elastic",
 			"roles":     []any{"superuser"},
@@ -16021,7 +16177,11 @@ func (s *Server) handleCatCount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	zero := 0
-	resp, _, _, _ := s.executeSearchRequest(r.Context(), r.PathValue("index"), &esast.SearchRequest{Size: &zero})
+	catCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+		httpReq: r,
+		isES8:   s.isES8Mode(r),
+	})
+	resp, _, _, _ := s.executeSearchRequest(catCtx, r.PathValue("index"), &esast.SearchRequest{Size: &zero})
 	total, _ := extractTotalAndHitIDs(resp)
 	now := time.Now().UTC()
 	rows := []map[string]any{
@@ -16394,7 +16554,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 	if !okAuthSrc {
 		return
 	}
-	aliasFilters = s.applyDynamicDLSFiltersR67(r, srcTargets, aliasFilters)
+	dlsSrcReq := r
+	if dlsSrcReq != nil && strings.TrimSpace(srcPattern) != "" {
+		dlsSrcReq = dlsSrcReq.WithContext(withRequestedTargetCtxR71(dlsSrcReq.Context(), srcPattern))
+	}
+	aliasFilters = s.applyDynamicDLSFiltersR67(dlsSrcReq, srcTargets, aliasFilters)
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
 	s.emitSystemIndexTasksWarningIfNeededRound61(w, r, srcTargets)
 	for _, srcIdx := range srcTargets {
@@ -16933,7 +17097,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 				if prePipeRouting == "" {
 					prePipeRouting = s.resolveEffectiveIndexRouting(docDestRawIdx, "")
 				}
-				pipedDoc, nextDestIdx, nextDocID, pipeRouting, dropped, pipeErr := s.applyEffectiveAndFinalPipelinesWithRouting(docDestRawIdx, docID, body.Dest.Pipeline, "", prePipeRouting, docSource)
+				pipedDoc, nextDestIdx, nextDocID, pipeRouting, dropped, _, _, pipeErr := s.applyEffectiveAndFinalPipelinesWithPrincipalR70(docDestRawIdx, "", docID, body.Dest.Pipeline, "", prePipeRouting, docSource, securityPrincipalFromRequestR67(r))
 				if pipeErr != nil {
 					writeESError(w, http.StatusBadRequest, s.ingestErrorTypeForReqRound60(r, pipeErr), pipeErr.Error())
 					return
@@ -18610,9 +18774,18 @@ func (s *Server) handleTermsEnum(w http.ResponseWriter, r *http.Request) {
 		return keys, true
 	}
 	var allKeys []string
+	termsReq := r
+	if termsReq != nil && strings.TrimSpace(rawIndex) != "" {
+		termsReq = termsReq.WithContext(withRequestedTargetCtxR71(termsReq.Context(), rawIndex))
+	}
+	termsCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+		httpReq:        termsReq,
+		isES8:          s.isES8Mode(r),
+		skipTargetRBAC: true,
+	})
 	if len(allowedTargets) == len(targets) && len(effAliasFilters) == 0 {
 		searchTarget := r.PathValue("index")
-		resp, status, errType, errReason := s.executeSearchRequest(r.Context(), searchTarget, &searchReq)
+		resp, status, errType, errReason := s.executeSearchRequest(termsCtx, searchTarget, &searchReq)
 		if errType != "" {
 			writeESError(w, status, errType, errReason)
 			return
@@ -18628,7 +18801,7 @@ func (s *Server) handleTermsEnum(w http.ResponseWriter, r *http.Request) {
 			if af := effAliasFilters[tgt]; af != nil {
 				tgtReq.Query = combineQueryWithAliasFilter(req.IndexFilter, af)
 			}
-			resp, status, errType, errReason := s.executeSearchRequest(r.Context(), tgt, &tgtReq)
+			resp, status, errType, errReason := s.executeSearchRequest(termsCtx, tgt, &tgtReq)
 			if errType != "" {
 				writeESError(w, status, errType, errReason)
 				return
@@ -20654,6 +20827,28 @@ func (s *Server) handleResizeOrCloneIndex(w http.ResponseWriter, r *http.Request
 		return
 	}
 	srcIndex := s.resolveIndexName(rawSrcIndex)
+	if !s.checkItemRBACR68(r, srcIndex, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/resize] is unauthorized for source index [%s]", srcIndex))
+		return
+	}
+	if !s.checkItemRBACR68(r, targetIndex, []string{"create_index", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/resize] is unauthorized for target index [%s]", targetIndex))
+		return
+	}
+	for alias := range req.Aliases {
+		if !s.checkItemRBACR68(r, alias, []string{"manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", alias))
+			return
+		}
+	}
+	if s.callerHasDLSOrFLSOnIndexR69(r, srcIndex) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("cannot resize or clone index [%s] when document-level or field-level security is active", srcIndex))
+		return
+	}
 	s.mu.RLock()
 	srcSchema := s.indices[srcIndex]
 	srcIsClosed := s.closedIndices[srcIndex]

@@ -5405,7 +5405,7 @@ func (s *Server) handleTransformPreview(w http.ResponseWriter, r *http.Request) 
 		docMap := md.Source
 		if destPipeline != "" && docMap != nil {
 			if rawDoc, mErr := json.Marshal(docMap); mErr == nil {
-				curRaw, _, _, _, dropped, pErr := s.applyEffectiveAndFinalPipelinesWithRouting("_preview", md.ID, destPipeline, "", "", rawDoc)
+				curRaw, _, _, _, dropped, _, _, pErr := s.applyEffectiveAndFinalPipelinesWithPrincipalR70("_preview", "", md.ID, destPipeline, "", "", rawDoc, securityPrincipalFromRequestR67(r))
 				if pErr != nil {
 					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", pErr.Error())
 					return
@@ -11393,11 +11393,15 @@ func tokenizeRerankAlphaNumR70(s string) []string {
 }
 
 func scoreRerankDocumentR70(service, queryStr, docText string, idx int) float64 {
+	const maxRerankQueryTokensR71 = 256
 	if strings.EqualFold(strings.TrimSpace(service), "test_reranking_service") {
 		qSet := make(map[string]bool)
 		for _, tok := range tokenizeRerankAlphaNumR70(queryStr) {
 			if len([]rune(tok)) >= 4 {
 				qSet[tok] = true
+				if len(qSet) >= maxRerankQueryTokensR71 {
+					break
+				}
 			}
 		}
 		var matches int
@@ -11414,11 +11418,26 @@ func scoreRerankDocumentR70(service, queryStr, docText string, idx int) float64 
 		}
 		return float64(int(math.Round(score*1000))) / 1000.0
 	}
-	qWords := strings.Fields(strings.ToLower(queryStr))
+	rawWords := strings.Fields(strings.ToLower(queryStr))
+	seenWords := make(map[string]struct{}, len(rawWords))
+	qWords := make([]string, 0, min(len(rawWords), maxRerankQueryTokensR71))
+	for _, qw := range rawWords {
+		if qw == "" {
+			continue
+		}
+		if _, dup := seenWords[qw]; dup {
+			continue
+		}
+		seenWords[qw] = struct{}{}
+		qWords = append(qWords, qw)
+		if len(qWords) >= maxRerankQueryTokensR71 {
+			break
+		}
+	}
 	lowerInp := strings.ToLower(docText)
 	var matches int
 	for _, qw := range qWords {
-		if qw != "" && strings.Contains(lowerInp, qw) {
+		if strings.Contains(lowerInp, qw) {
 			matches++
 		}
 	}

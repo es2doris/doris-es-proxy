@@ -490,8 +490,8 @@ func (r *RetrieverSpec) UnmarshalJSON(data []byte) error {
 			if tsr.Retriever == nil || strings.TrimSpace(tsr.Field) == "" || strings.TrimSpace(tsr.InferenceID) == "" || strings.TrimSpace(tsr.InferenceText) == "" {
 				return fmt.Errorf("parsing_exception: [text_similarity_reranker] requires [retriever], [field], [inference_id], and [inference_text]")
 			}
-			if tsr.RankWindowSize != nil && *tsr.RankWindowSize <= 0 {
-				return fmt.Errorf("illegal_argument_exception: [text_similarity_reranker] [rank_window_size] must be > 0")
+			if tsr.RankWindowSize != nil && (*tsr.RankWindowSize <= 0 || *tsr.RankWindowSize > 10000) {
+				return fmt.Errorf("illegal_argument_exception: [text_similarity_reranker] [rank_window_size] must be between 1 and 10000")
 			}
 			if tsr.MinScore != nil && (*tsr.MinScore < 0 || math.IsNaN(*tsr.MinScore) || math.IsInf(*tsr.MinScore, 0)) {
 				return fmt.Errorf("illegal_argument_exception: [text_similarity_reranker] [min_score] must be a finite non-negative number")

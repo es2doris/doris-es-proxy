@@ -1457,7 +1457,7 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 				return
 			}
 			for _, tName := range targets {
-				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"manage"}) {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
 					return
@@ -1568,7 +1568,7 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 			}
 			targets := expandTargetsFromSet(rawIndices, simulatedTargets)
 			for _, tName := range targets {
-				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"manage"}) {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
 					return
@@ -10934,6 +10934,10 @@ func (s *Server) executeRRFSearchR62Search(
 	}
 	if rrfCfg.WindowSize != nil && *rrfCfg.WindowSize > 0 {
 		windowSize = *rrfCfg.WindowSize
+		if windowSize > 10000 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[rank] requires [rank_window_size] to be <= 10000"
+		}
 	}
 	if windowSize < size {
 		return nil, http.StatusBadRequest, "illegal_argument_exception",
@@ -10944,6 +10948,8 @@ func (s *Server) executeRRFSearchR62Search(
 		rankConstant = *rrfCfg.RankConstant
 	}
 
+	const maxRetrieverDepthR71 = 16
+	const maxRetrieverFanoutR71 = 64
 	var subs []rrfSubRetrieverSpecR62Search
 	var globalFilter *esast.Query
 	if rrfCfg.Filter != nil {
@@ -10951,6 +10957,31 @@ func (s *Server) executeRRFSearchR62Search(
 		globalFilter = &cpF
 	}
 	if rrfRet := unwrapRRFRetrieverR62Search(req.Retriever); rrfRet != nil {
+		combineFilter := func(base, extra *esast.Query) *esast.Query {
+			if base == nil {
+				return extra
+			}
+			if extra == nil {
+				return base
+			}
+			return &esast.Query{
+				Bool: &esast.BoolQuery{
+					Must:   esast.QuerySlice{*base},
+					Filter: esast.QuerySlice{*extra},
+				},
+			}
+		}
+		sliceToFilter := func(qs esast.QuerySlice) *esast.Query {
+			if len(qs) == 0 {
+				return nil
+			}
+			if len(qs) == 1 {
+				f0 := qs[0]
+				return &f0
+			}
+			cp := append([]esast.Query(nil), qs...)
+			return &esast.Query{Bool: &esast.BoolQuery{Filter: esast.QuerySlice(cp)}}
+		}
 		if len(rrfRet.Filter) == 1 {
 			f0 := rrfRet.Filter[0]
 			globalFilter = &f0
@@ -10958,10 +10989,16 @@ func (s *Server) executeRRFSearchR62Search(
 			cpSlice := append([]esast.Query(nil), rrfRet.Filter...)
 			globalFilter = &esast.Query{Bool: &esast.BoolQuery{Filter: esast.QuerySlice(cpSlice)}}
 		}
-		var collectRet func(node *esast.RetrieverSpec)
-		collectRet = func(node *esast.RetrieverSpec) {
+		var collectRet func(node *esast.RetrieverSpec, activeFilter *esast.Query, depth int) error
+		collectRet = func(node *esast.RetrieverSpec, activeFilter *esast.Query, depth int) error {
 			if node == nil {
-				return
+				return nil
+			}
+			if depth > maxRetrieverDepthR71 {
+				return fmt.Errorf("retriever nesting depth exceeds maximum allowed [%d]", maxRetrieverDepthR71)
+			}
+			if len(subs) >= maxRetrieverFanoutR71 {
+				return fmt.Errorf("retriever sub-retriever count exceeds maximum allowed [%d]", maxRetrieverFanoutR71)
 			}
 			switch {
 			case node.Standard != nil:
@@ -10985,7 +11022,7 @@ func (s *Server) executeRRFSearchR62Search(
 				}
 				subs = append(subs, rrfSubRetrieverSpecR62Search{
 					isTopKNN: false,
-					query:    applyRRFFilterToQueryR62Search(q, globalFilter),
+					query:    applyRRFFilterToQueryR62Search(q, activeFilter),
 					name:     extractSubRetrieverQueryNameR62Search(std.Query),
 				})
 			case node.KNN != nil:
@@ -11006,8 +11043,8 @@ func (s *Server) executeRRFSearchR62Search(
 					InnerHits:          k.InnerHits,
 					Name:               k.Name,
 				}
-				if globalFilter != nil {
-					knnSpec.Filter = append(knnSpec.Filter, *globalFilter)
+				if activeFilter != nil {
+					knnSpec.Filter = append(knnSpec.Filter, *activeFilter)
 				}
 				subs = append(subs, rrfSubRetrieverSpecR62Search{
 					isTopKNN: true,
@@ -11015,17 +11052,28 @@ func (s *Server) executeRRFSearchR62Search(
 					name:     strings.TrimSpace(k.Name),
 				})
 			case node.RRF != nil:
+				nextFilter := combineFilter(activeFilter, sliceToFilter(node.RRF.Filter))
 				for i := range node.RRF.Retrievers {
-					collectRet(&node.RRF.Retrievers[i])
+					if err := collectRet(&node.RRF.Retrievers[i], nextFilter, depth+1); err != nil {
+						return err
+					}
 				}
 			case node.Rule != nil:
-				collectRet(node.Rule.Retriever)
+				if err := collectRet(node.Rule.Retriever, activeFilter, depth+1); err != nil {
+					return err
+				}
 			case node.TextSimilarityReranker != nil:
-				collectRet(node.TextSimilarityReranker.Retriever)
+				nextFilter := combineFilter(activeFilter, sliceToFilter(node.TextSimilarityReranker.Filter))
+				if err := collectRet(node.TextSimilarityReranker.Retriever, nextFilter, depth+1); err != nil {
+					return err
+				}
 			}
+			return nil
 		}
 		for i := range rrfRet.Retrievers {
-			collectRet(&rrfRet.Retrievers[i])
+			if err := collectRet(&rrfRet.Retrievers[i], globalFilter, 1); err != nil {
+				return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+			}
 		}
 	} else if len(req.SubSearches) > 0 {
 		for _, ss := range req.SubSearches {
@@ -11616,6 +11664,33 @@ func extractRerankTextFromHitR70(hit map[string]any, field string) string {
 	return ""
 }
 
+func validateRetrieverDepthAndFanoutR71(ret *esast.RetrieverSpec, depth int) error {
+	if ret == nil {
+		return nil
+	}
+	const maxDepth = 16
+	const maxChildren = 64
+	if depth > maxDepth {
+		return fmt.Errorf("retriever nesting depth exceeds maximum allowed [%d]", maxDepth)
+	}
+	switch {
+	case ret.RRF != nil:
+		if len(ret.RRF.Retrievers) > maxChildren {
+			return fmt.Errorf("retriever sub-retriever count exceeds maximum allowed [%d]", maxChildren)
+		}
+		for i := range ret.RRF.Retrievers {
+			if err := validateRetrieverDepthAndFanoutR71(&ret.RRF.Retrievers[i], depth+1); err != nil {
+				return err
+			}
+		}
+	case ret.Rule != nil:
+		return validateRetrieverDepthAndFanoutR71(ret.Rule.Retriever, depth+1)
+	case ret.TextSimilarityReranker != nil:
+		return validateRetrieverDepthAndFanoutR71(ret.TextSimilarityReranker.Retriever, depth+1)
+	}
+	return nil
+}
+
 func minExplicitRRFRankWindowR70(ret *esast.RetrieverSpec) int {
 	if ret == nil {
 		return 0
@@ -11682,6 +11757,10 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	windowSize := 100
 	if tsr.RankWindowSize != nil && *tsr.RankWindowSize > 0 {
 		windowSize = *tsr.RankWindowSize
+		if windowSize > 10000 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[text_similarity_reranker] [rank_window_size] must be <= 10000"
+		}
 	} else {
 		if minRRF := minExplicitRRFRankWindowR70(tsr.Retriever); minRRF > 0 && minRRF < windowSize {
 			windowSize = minRRF
@@ -11690,9 +11769,15 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 			windowSize = size
 		}
 	}
+	if err := validateRetrieverDepthAndFanoutR71(tsr.Retriever, 1); err != nil {
+		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+	}
 	fetchSize := windowSize
 	if from+size > fetchSize {
 		fetchSize = from + size
+	}
+	if fetchSize > 10000 {
+		fetchSize = 10000
 	}
 	if tsr.MinScore != nil && size > fetchSize {
 		fetchSize = size

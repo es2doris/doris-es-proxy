@@ -829,7 +829,11 @@ func (s *Server) serveMVTRound63(w http.ResponseWriter, r *http.Request) {
 	gridDim := 1 << gridPrecision
 
 	if len(targets) > 0 {
-		resp, _, errType, _ := s.executeSearchRequest(r.Context(), strings.Join(targets, ","), &sReq)
+		mvtCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+			httpReq: r,
+			isES8:   s.isES8Mode(r),
+		})
+		resp, _, errType, _ := s.executeSearchRequest(mvtCtx, strings.Join(targets, ","), &sReq)
 		if errType == "" {
 			rawHits := extractSearchResponseHitItems(resp)
 			minPx := -bufferPx
@@ -5890,6 +5894,14 @@ func (s *Server) finalizeReroutedDestinationRound63(
 	rawTargetIndex string,
 	res *IngestWriteResultRound61,
 ) (int, string, string) {
+	return s.finalizeReroutedDestinationWithPrincipalR71(rawTargetIndex, res, nil)
+}
+
+func (s *Server) finalizeReroutedDestinationWithPrincipalR71(
+	rawTargetIndex string,
+	res *IngestWriteResultRound61,
+	principal *securityPrincipalR67,
+) (int, string, string) {
 	if s == nil || res == nil || res.Dropped || res.TargetIndex == "" || res.TargetIndex == rawTargetIndex {
 		return 0, "", ""
 	}
@@ -5953,8 +5965,8 @@ func (s *Server) finalizeReroutedDestinationRound63(
 			return 0, "", ""
 		}
 		alreadyRan[pipeName] = true
-		nextDoc, nextIdx, nextID, nextRt, dropped, extraExec, extraMeta, err := s.applyEffectiveAndFinalPipelinesWithMetaRound61(
-			res.TargetIndex, res.DocID, pipeName, "_none", res.Routing, res.Doc,
+		nextDoc, nextIdx, nextID, nextRt, dropped, extraExec, extraMeta, err := s.applyEffectiveAndFinalPipelinesWithPrincipalR70(
+			res.TargetIndex, "", res.DocID, pipeName, "_none", res.Routing, res.Doc, principal,
 		)
 		res.ExecutedPipelines = append(res.ExecutedPipelines, extraExec...)
 		if err != nil {

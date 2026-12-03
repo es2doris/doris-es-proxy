@@ -856,6 +856,14 @@ func isRestrictedWatcherSelfPathR70(fullPath string) bool {
 	if idx := strings.IndexAny(pOnly, "?#"); idx >= 0 {
 		pOnly = pOnly[:idx]
 	}
+	for range 3 {
+		unesc, err := url.PathUnescape(pOnly)
+		if err != nil || unesc == pOnly {
+			break
+		}
+		pOnly = unesc
+	}
+	pOnly = strings.ReplaceAll(pOnly, "\\", "/")
 	cleaned := strings.TrimPrefix(strings.ToLower(path.Clean("/"+pOnly)), "/")
 	return cleaned == "_watcher" || strings.HasPrefix(cleaned, "_watcher/") ||
 		cleaned == "_xpack/watcher" || strings.HasPrefix(cleaned, "_xpack/watcher/")
@@ -911,6 +919,8 @@ func (s *Server) doWatcherInProcessHTTPR69(r *http.Request, method, fullPath str
 		return http.StatusBadRequest, map[string]any{"content-type": "application/json"}, errBody
 	}
 	ctx := context.WithValue(baseCtx, watcherRecursionDepthCtxKeyR70{}, depth+1)
+	ctx = context.WithValue(ctx, securityPrincipalCtxKeyR67{}, (*securityPrincipalR67)(nil))
+	ctx = context.WithValue(ctx, httpRequestCtxKeyR69{}, (*http.Request)(nil))
 	if _, hasDL := ctx.Deadline(); !hasDL {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
@@ -1013,16 +1023,28 @@ func (s *Server) executeWatcherSearchReqR69(r *http.Request, reqMap map[string]a
 	if err != nil {
 		return nil, nil, err
 	}
+	validateWatcherIndexTokenR71 := func(tok string) bool {
+		if tok == "" || strings.Contains(tok, "..") || strings.ContainsAny(tok, "/\\?#%") {
+			return false
+		}
+		return true
+	}
 	var idxTokens []string
 	renderedIndices := renderMustacheAnyR69(reqMap["indices"], watcherCtxScopesR69(ctx)...)
 	switch iv := renderedIndices.(type) {
 	case string:
-		if strings.TrimSpace(iv) != "" {
-			idxTokens = append(idxTokens, strings.TrimSpace(iv))
+		if trimmed := strings.TrimSpace(iv); trimmed != "" {
+			if !validateWatcherIndexTokenR71(trimmed) {
+				return nil, nil, fmt.Errorf("invalid_index_name_exception: invalid watcher search index [%s]", trimmed)
+			}
+			idxTokens = append(idxTokens, trimmed)
 		}
 	case []any:
 		for _, el := range iv {
 			if es := strings.TrimSpace(fmt.Sprint(el)); es != "" {
+				if !validateWatcherIndexTokenR71(es) {
+					return nil, nil, fmt.Errorf("invalid_index_name_exception: invalid watcher search index [%s]", es)
+				}
 				idxTokens = append(idxTokens, es)
 			}
 		}

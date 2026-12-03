@@ -2252,7 +2252,11 @@ func (s *Server) handleIndexStatsRound60(w http.ResponseWriter, r *http.Request)
 		var cnt, delCnt, estBytes int64
 		if af := aliasFilters[name]; af != nil && !closed {
 			zero := 0
-			if resp, _, errType, _ := s.executeSearchRequest(r.Context(), name, &esast.SearchRequest{
+			statsCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+				httpReq: r,
+				isES8:   s.isES8Mode(r),
+			})
+			if resp, _, errType, _ := s.executeSearchRequest(statsCtx, name, &esast.SearchRequest{
 				Size:           &zero,
 				TrackTotalHits: true,
 				Query:          af,

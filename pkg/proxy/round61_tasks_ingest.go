@@ -1501,7 +1501,7 @@ func (s *Server) applyWritePipelinesFullWithPrincipalR70(
 	if dropped {
 		return res, 0, "", ""
 	}
-	if stR, etR, erR := s.finalizeReroutedDestinationRound63(rawTargetIndex, &res); stR != 0 || res.Dropped {
+	if stR, etR, erR := s.finalizeReroutedDestinationWithPrincipalR71(rawTargetIndex, &res, principal); stR != 0 || res.Dropped {
 		return res, stR, etR, erR
 	}
 	if requireAlias && s != nil {

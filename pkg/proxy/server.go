@@ -7521,7 +7521,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 		reqPipe := r.URL.Query().Get("pipeline")
 		if s.resolveEffectivePipeline(pipeInputIdx, reqPipe, "") != "" || s.resolveFinalPipeline(pipeInputIdx) != "" {
 			var pipeErr error
-			prePipedDoc, preNextIndex, preNextDocID, pipeRouting, preDropped, pipeErr = s.applyEffectiveAndFinalPipelinesWithRouting(pipeInputIdx, docID, reqPipe, "", scriptRouting, mutatedSource)
+			prePipedDoc, preNextIndex, preNextDocID, pipeRouting, preDropped, _, _, pipeErr = s.applyEffectiveAndFinalPipelinesWithPrincipalR70(pipeInputIdx, "", docID, reqPipe, "", scriptRouting, mutatedSource, securityPrincipalFromRequestR67(r))
 			if pipeErr != nil {
 				writeESError(w, http.StatusBadRequest, ingestErrorType(pipeErr), pipeErr.Error())
 				return
@@ -7561,7 +7561,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				pipedDoc, nextIndex, nextDocID, dropped = prePipedDoc, preNextIndex, preNextDocID, preDropped
 			} else {
 				var pipeErr error
-				pipedDoc, nextIndex, nextDocID, pipeRouting, dropped, pipeErr = s.applyEffectiveAndFinalPipelinesWithRouting(pipeInputIdx, docID, r.URL.Query().Get("pipeline"), "", scriptRouting, mutatedSource)
+				pipedDoc, nextIndex, nextDocID, pipeRouting, dropped, _, _, pipeErr = s.applyEffectiveAndFinalPipelinesWithPrincipalR70(pipeInputIdx, "", docID, r.URL.Query().Get("pipeline"), "", scriptRouting, mutatedSource, securityPrincipalFromRequestR67(r))
 				if pipeErr != nil {
 					writeESError(w, http.StatusBadRequest, ingestErrorType(pipeErr), pipeErr.Error())
 					return
@@ -7603,6 +7603,11 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				resolvedIdx, resolvedFilter, rErr := s.resolveWriteIndexWithFilter(nextIndex)
 				if rErr != nil {
 					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", rErr.Error())
+					return
+				}
+				if resolvedIdx != origIndex && !s.checkItemRBACR68(r, resolvedIdx, []string{"write", "index", "create_doc", "manage"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:data/write/update] is unauthorized for index [%s]", resolvedIdx))
 					return
 				}
 				indexName = resolvedIdx
@@ -8387,7 +8392,7 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 					}
 					reqPipe := r.URL.Query().Get("pipeline")
 					if opRes != "noop" || s.resolveEffectivePipeline(pipeInputIdx, reqPipe, body.Pipeline) != "" || s.resolveFinalPipeline(pipeInputIdx) != "" {
-						piped, nextIdx, nextID, nextRouting, dropped, pipeErr := s.applyEffectiveAndFinalPipelinesWithRouting(pipeInputIdx, h.ID, reqPipe, body.Pipeline, initRouting, mutated)
+						piped, nextIdx, nextID, nextRouting, dropped, _, _, pipeErr := s.applyEffectiveAndFinalPipelinesWithPrincipalR70(pipeInputIdx, "", h.ID, reqPipe, body.Pipeline, initRouting, mutated, securityPrincipalFromRequestR67(r))
 						if pipeErr != nil {
 							writeESError(w, http.StatusBadRequest, ingestErrorType(pipeErr), pipeErr.Error())
 							return
@@ -8415,6 +8420,11 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 							resolvedIdx, resolvedFilter, rErr := s.resolveWriteIndexWithFilter(nextIdx)
 							if rErr != nil {
 								writeESError(w, http.StatusBadRequest, "illegal_argument_exception", rErr.Error())
+								return
+							}
+							if resolvedIdx != indexName && !s.checkItemRBACR68(r, resolvedIdx, []string{"write", "index", "create_doc", "manage"}) {
+								writeESError(w, http.StatusForbidden, "security_exception",
+									fmt.Sprintf("action [indices:data/write/bulk[s]] is unauthorized for index [%s]", resolvedIdx))
 								return
 							}
 							targetIdx = resolvedIdx
@@ -9485,6 +9495,18 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opErrType[idx] = "illegal_argument_exception"
 				opErrReason[idx] = writeErr.Error()
 				continue
+			}
+			if op.Index != origOpIndex {
+				neededReroutePrivs := []string{"write", "index", "manage"}
+				if op.Action == "create" {
+					neededReroutePrivs = []string{"create", "create_doc", "index", "write", "manage"}
+				}
+				if !s.checkItemRBACR68(r, idxName, neededReroutePrivs) {
+					opErrStatus[idx] = http.StatusForbidden
+					opErrType[idx] = "security_exception"
+					opErrReason[idx] = fmt.Sprintf("action [indices:data/write/bulk[s]] is unauthorized for index [%s]", idxName)
+					continue
+				}
 			}
 			if opErrStatus[idx] == 0 && len(op.Source) > 0 && s.principalLacksMappingUpdatePrivR69(r, origOpIndex, idxName) && s.docIntroducesUnmappedFieldsR69(idxName, op.Source) {
 				opErrStatus[idx] = http.StatusForbidden
@@ -11960,7 +11982,22 @@ func (s *Server) executeSearchRequest(
 	if req != nil {
 		rawIndexPattern = extractPITIndex(rawIndexPattern, req.PIT)
 	}
+	execMetaEarly := searchExecMetaFromCtxR61Search(ctx)
+	if execMetaEarly == nil {
+		if ctxHTTPReq := httpRequestFromContextR69(ctx); ctxHTTPReq != nil {
+			execMetaEarly = &searchExecMetaR61Search{
+				httpReq: ctxHTTPReq,
+				isES8:   s.isES8Mode(ctxHTTPReq),
+			}
+			ctx = withSearchExecMetaR61Search(ctx, execMetaEarly)
+		}
+	}
 	if strings.TrimSpace(rawIndexPattern) == ".tasks" {
+		if execMetaEarly != nil && execMetaEarly.httpReq != nil {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, ".tasks", []string{".tasks"}, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+				return nil, rbacSt, rbacET, rbacER
+			}
+		}
 		s.mu.RLock()
 		_, hasTasksIdx := s.indices[".tasks"]
 		s.mu.RUnlock()
@@ -11982,7 +12019,6 @@ func (s *Server) executeSearchRequest(
 		}
 	}
 	targets, aliasFilters := s.resolveTargetIndicesWithFilters(rawIndexPattern)
-	execMetaEarly := searchExecMetaFromCtxR61Search(ctx)
 	ignoreUnavailSearch := execMetaEarly != nil && execMetaEarly.httpReq != nil && isTruthyBoolQueryParam(execMetaEarly.httpReq, "ignore_unavailable")
 	if len(targets) > 0 && (ignoreUnavailSearch || rawIndexPattern == "" || rawIndexPattern == "_all" || rawIndexPattern == "*" || hasExclusionOrWildcard(rawIndexPattern)) {
 		openTargets := make([]string, 0, len(targets))
@@ -11996,7 +12032,7 @@ func (s *Server) executeSearchRequest(
 	if len(targets) == 0 {
 		// If wildcard/all/empty pattern or ignore_unavailable matched nothing, still enforce search request parameter/ES8 construct validation before returning 200.
 		if ignoreUnavailSearch || hasExclusionOrWildcard(rawIndexPattern) || rawIndexPattern == "" || rawIndexPattern == "_all" || s.hasAuthoritativeIndexCatalog() {
-			if execMetaEarly != nil && execMetaEarly.httpReq != nil {
+			if execMetaEarly != nil && execMetaEarly.httpReq != nil && !execMetaEarly.skipTargetRBAC {
 				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, nil, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
 					return nil, rbacSt, rbacET, rbacER
 				}
@@ -12017,7 +12053,7 @@ func (s *Server) executeSearchRequest(
 		}
 		targets = []string{s.resolveIndexName(rawIndexPattern)}
 	}
-	if execMetaEarly != nil && execMetaEarly.httpReq != nil {
+	if execMetaEarly != nil && execMetaEarly.httpReq != nil && !execMetaEarly.skipTargetRBAC {
 		var rbacSt int
 		var rbacET, rbacER string
 		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "view_index_metadata", "manage", "all"})
@@ -12241,7 +12277,11 @@ func (s *Server) executeSearchRequest(
 		}
 	}
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(ctx, aliasFilters)
-	aliasFilters = s.applyDynamicDLSFiltersR67(httpReq, targets, aliasFilters)
+	dlsHTTPReq := httpReq
+	if dlsHTTPReq != nil && strings.TrimSpace(rawIndexPattern) != "" && (execMetaEarly == nil || !execMetaEarly.skipTargetRBAC) {
+		dlsHTTPReq = dlsHTTPReq.WithContext(withRequestedTargetCtxR71(dlsHTTPReq.Context(), rawIndexPattern))
+	}
+	aliasFilters = s.applyDynamicDLSFiltersR67(dlsHTTPReq, targets, aliasFilters)
 	var reqRouting string
 	if req != nil {
 		reqRouting = strings.TrimSpace(req.Routing)
@@ -13932,7 +13972,7 @@ func (s *Server) executeSearchRequest(
 		aggsOutMap, _ := resp["aggregations"].(map[string]any)
 		resp["profile"] = enrichSearchProfilePayloadWithReqR62Search(s, httpReq, targets, prof, primarySchema, req, aggsOutMap, totalQueryHitsSum, allFetchedHits)
 	}
-	s.applyDynamicFLSOnResponseWithSortAndAggsR69(httpReq, targets, resp, extractSearchSortFieldNamesR68(req), req.EffectiveAggs())
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(dlsHTTPReq, targets, resp, extractSearchSortFieldNamesR68(req), req.EffectiveAggs())
 	if shardReqCacheEnabled && partialFailedShards == 0 {
 		s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
@@ -27764,9 +27804,16 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 			s.logWarn("array promotion ALTER TABLE failed", "index", indexName, "error", err.Error())
 		}
 	}
+	stillExists := false
 	s.mu.Lock()
-	s.indices[indexName] = newSchema
+	if s.indices[indexName] != nil {
+		s.indices[indexName] = newSchema
+		stillExists = true
+	}
 	s.mu.Unlock()
+	if !stillExists {
+		return oldSchema
+	}
 	s.persistIndex(ctx, indexName, newSchema)
 	if err := s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema); err != nil {
 		s.logWarn("array promotion backfill failed", "index", indexName, "error", err.Error())

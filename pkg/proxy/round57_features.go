@@ -26,6 +26,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -2056,12 +2057,31 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			searchDSL["query"] = map[string]any{"match_all": map[string]any{}}
 		}
 		dslBytes, _ := json.Marshal(searchDSL)
-		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/_search", bytes.NewReader(dslBytes))
+		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/"+url.PathEscape(stmt.from)+"/_search", bytes.NewReader(dslBytes))
 		if reqErr != nil {
 			writeESError(w, http.StatusInternalServerError, "internal_server_error", reqErr.Error())
 			return
 		}
+		if r != nil {
+			if authH := r.Header.Get("Authorization"); authH != "" {
+				subReq.Header.Set("Authorization", authH)
+			}
+			for _, hk := range []string{"Accept", "Content-Type", "Es-Security-Runas-User"} {
+				if hv := r.Header.Get(hk); hv != "" {
+					subReq.Header.Set(hk, hv)
+				}
+			}
+		}
 		subReq.SetPathValue("index", stmt.from)
+		if p := securityPrincipalFromRequestR67(r); p != nil {
+			if !s.checkDynamicRBACR67(w, subReq, p) {
+				return
+			}
+		} else if !s.checkItemRBACR68(r, stmt.from, []string{"read"}) {
+			writeESError(w, http.StatusUnauthorized, "security_exception",
+				"missing authentication credentials for REST request ["+subReq.URL.Path+"]")
+			return
+		}
 		capW := &asyncCaptureResponseWriter{}
 		s.handleSearch(capW, subReq)
 		if capW.code >= 400 {

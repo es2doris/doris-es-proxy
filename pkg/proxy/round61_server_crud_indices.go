@@ -2937,7 +2937,7 @@ func (s *Server) handleIndexAliasByNameR61CRUD(w http.ResponseWriter, r *http.Re
 	}
 	if len(targetIndices) > 0 {
 		var okAuth bool
-		targetIndices, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targetIndices, []string{"write", "index", "create_doc", "manage"})
+		targetIndices, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targetIndices, []string{"manage"})
 		if !okAuth {
 			return
 		}
@@ -4151,9 +4151,11 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 				restored := idx.CloneIndexSchema()
 				if err := restored.SetAnalysisSettings(normalizeJSONNumbersForAnalysisR65(csCopy)); err == nil && restored.AnalysisConfig != nil {
 					s.mu.Lock()
-					s.indices[indexName] = restored
+					if s.indices[indexName] != nil {
+						s.indices[indexName] = restored
+						idx = restored
+					}
 					s.mu.Unlock()
-					idx = restored
 				}
 			}
 		}
@@ -4165,9 +4167,16 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 			if err := schema.ValidateMappingLimits(cand, nextRaw); err != nil {
 				return nil, err
 			}
+			stillExists := false
 			s.mu.Lock()
-			s.indices[indexName] = cand
+			if s.indices[indexName] != nil {
+				s.indices[indexName] = cand
+				stillExists = true
+			}
 			s.mu.Unlock()
+			if !stillExists {
+				return nil, fmt.Errorf("index_not_found_exception: no such index [%s]", indexName)
+			}
 			s.persistIndex(ctx, indexName, cand)
 			s.queryCache.InvalidateAll()
 			idx = cand

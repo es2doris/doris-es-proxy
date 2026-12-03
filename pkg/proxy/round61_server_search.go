@@ -9228,6 +9228,7 @@ type searchExecMetaR61Search struct {
 	isES8                    bool
 	forceSyntheticSource     bool
 	includeNamedQueriesScore bool
+	skipTargetRBAC           bool
 	rawBody                  []byte
 	errPayload               map[string]any
 }

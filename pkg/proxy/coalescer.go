@@ -92,6 +92,7 @@ type StreamLoadCoalescer struct {
 	windowNs          atomic.Int64
 	maxBytesAtom      atomic.Int64
 	closedFlag        atomic.Bool
+	bgWg              sync.WaitGroup
 	loadFn            func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error
 	coalescedRequests int64
 	coalescedFlushes  int64
@@ -634,10 +635,12 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 					if w.batch.timer != nil {
 						w.batch.timer.Stop()
 					}
-					// Hand off already-detached inflight batch to background execution;
+					// Hand off already-detached inflight batch to tracked background execution;
 					// executeBatch owns inflight cleanup upon completion.
 					detachedParent := context.WithoutCancel(ctx)
+					c.bgWg.Add(1)
 					go func(parent context.Context, work pendingFlushWork) {
+						defer c.bgWg.Done()
 						bgCtx, bgCancel := context.WithTimeout(parent, 30*time.Second)
 						defer bgCancel()
 						c.executeBatch(bgCtx, work.shard, work.table, work.batch, true)
@@ -691,7 +694,24 @@ func (c *StreamLoadCoalescer) Close(ctx context.Context) error {
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
-	return c.FlushAll(ctx)
+	err := c.FlushAll(ctx)
+	waitCh := make(chan struct{})
+	go func() {
+		c.bgWg.Wait()
+		close(waitCh)
+	}()
+	if ctx == nil {
+		<-waitCh
+		return err
+	}
+	select {
+	case <-waitCh:
+	case <-ctx.Done():
+		if err == nil {
+			err = ctx.Err()
+		}
+	}
+	return err
 }
 
 func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string, target *coalesceBatch) {
@@ -722,6 +742,17 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 }
 
 func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesceShard, table string, b *coalesceBatch, syncRefresh bool) {
+	defer func() {
+		if sh != nil {
+			sh.mu.Lock()
+			delete(sh.inflight, b)
+			sh.mu.Unlock()
+		} else if c != nil {
+			c.mu.Lock()
+			delete(c.inflight, b)
+			c.mu.Unlock()
+		}
+	}()
 	if sh != nil {
 		sh.flushMu.Lock()
 		defer sh.flushMu.Unlock()
