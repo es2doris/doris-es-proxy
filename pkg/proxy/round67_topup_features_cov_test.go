@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -388,22 +389,23 @@ func TestRound67TopUpFeat_CoalescerAndQueryCache(t *testing.T) {
 	req2 := &esast.SearchRequest{Query: &esast.Query{Term: map[string]esast.TermEntry{"k": {Value: "v2"}}}}
 	req3 := &esast.SearchRequest{Query: &esast.Query{Term: map[string]esast.TermEntry{"k": {Value: "v3"}}}}
 	qc.PutWithMetaForAuthWithParams([]string{"idx"}, req2, "user1", nil, map[string]any{"ok": true}, nil)
+	k2, _ := buildQueryCacheKeyWithAuthAndParams([]string{"idx"}, req2, "user1", qc.currentSecurityEpoch(), nil)
+	d2 := sha256.Sum256([]byte(k2))
 	qc.mu.Lock()
-	for k, ent := range qc.entries {
-		if strings.Contains(k, "v2") {
-			ent.expiresAt = time.Now().Add(-time.Second)
-			qc.entries[k] = ent
-		}
+	if ent, okE := qc.entries[d2]; okE {
+		ent.expiresAt = time.Now().Add(-time.Second)
+		qc.entries[d2] = ent
 	}
 	qc.mu.Unlock()
 	qc.PutWithMetaForAuthWithParams([]string{"idx"}, req3, "user1", nil, map[string]any{"ok": 3}, nil)
 
 	// Corrupt raw JSON entry to trigger decode error branch in GetWithMetaForAuthWithParams
-	k3, _ := buildQueryCacheKeyWithAuthAndParams([]string{"idx"}, req3, "user1", 42, nil)
+	k3, _ := buildQueryCacheKeyWithAuthAndParams([]string{"idx"}, req3, "user1", qc.currentSecurityEpoch(), nil)
+	d3 := sha256.Sum256([]byte(k3))
 	qc.mu.Lock()
-	ent3 := qc.entries[k3]
+	ent3 := qc.entries[d3]
 	ent3.raw = []byte("{bad-json")
-	qc.entries[k3] = ent3
+	qc.entries[d3] = ent3
 	qc.mu.Unlock()
 	if _, _, found := qc.GetWithMetaForAuthWithParams([]string{"idx"}, req3, "user1", nil); found {
 		t.Fatal("expected false on corrupt cache entry")

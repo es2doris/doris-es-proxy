@@ -2913,7 +2913,9 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					"invalidated":      false,
 					"__secret_pbkdf2":  hashSecuritySecretPBKDF2R67(secret),
 				}
+				persistedKey := deepCloneDocMap(s.securityAPIKeys[id])
 				s.mu.Unlock()
+				s.persistSecurityAPIKeyCatalogR71(r.Context(), id, persistedKey)
 				s.bumpSecurityEpoch()
 				writeJSON(w, http.StatusOK, map[string]any{
 					"id":         id,
@@ -2974,7 +2976,14 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					keyObj["expiration"] = time.Now().UTC().UnixMilli() + durMS
 					updated = true
 				}
+				var persistedUpdated map[string]any
+				if updated {
+					persistedUpdated = deepCloneDocMap(keyObj)
+				}
 				s.mu.Unlock()
+				if persistedUpdated != nil {
+					s.persistSecurityAPIKeyCatalogR71(r.Context(), keyID, persistedUpdated)
+				}
 				if updated {
 					s.bumpSecurityEpoch()
 				}

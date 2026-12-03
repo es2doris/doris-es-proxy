@@ -449,8 +449,9 @@ func (c *StreamLoadClient) isKnownBackendHostForAuthR69(u *url.URL) bool {
 	return false
 }
 
-// ProbeFEHealth probes configured Doris FE HTTP endpoints on /api/health (falling back to
-// /api/bootstrap on HTTP 404), returning true as soon as any configured FE answers 2xx.
+// ProbeFEHealth probes configured Doris FE HTTP endpoints concurrently on /api/health
+// (falling back to /api/bootstrap on HTTP 404), returning true immediately as soon as any
+// configured FE answers 2xx and canceling any slower remaining probes.
 func (c *StreamLoadClient) ProbeFEHealth(ctx context.Context) bool {
 	if c == nil {
 		return false
@@ -470,32 +471,65 @@ func (c *StreamLoadClient) ProbeFEHealth(ctx context.Context) bool {
 			},
 		}
 	}
+	var validBases []string
 	for _, feURL := range feURLs {
-		if isBlockedStreamLoadHost(feURL.Hostname()) {
+		if feURL == nil || isBlockedStreamLoadHost(feURL.Hostname()) {
 			continue
 		}
-		base := streamLoadNormalizedBase(feURL)
-		for _, path := range []string{"/api/health", "/api/bootstrap"} {
-			// #nosec G704 -- configured FE health check over SSRF-hardened errHTTPClient transport
-			req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, base+path, nil)
-			if reqErr != nil {
-				break
+		validBases = append(validBases, streamLoadNormalizedBase(feURL))
+	}
+	if len(validBases) == 0 {
+		return false
+	}
+	resultCh := make(chan bool, len(validBases))
+	var wg sync.WaitGroup
+	for _, base := range validBases {
+		wg.Add(1)
+		go func(feBase string) {
+			defer wg.Done()
+			for _, p := range []string{"/api/health", "/api/bootstrap"} {
+				// #nosec G704 -- configured FE health check over SSRF-hardened errHTTPClient transport
+				req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, feBase+p, nil)
+				if reqErr != nil {
+					return
+				}
+				if c.cfg.User != "" || c.cfg.Password != "" {
+					req.SetBasicAuth(c.cfg.User, c.cfg.Password)
+				}
+				resp, doErr := httpCli.Do(req)
+				if doErr != nil {
+					return
+				}
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+				if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+					resultCh <- true
+					return
+				}
+				if resp.StatusCode != http.StatusNotFound {
+					return
+				}
 			}
-			if c.cfg.User != "" || c.cfg.Password != "" {
-				req.SetBasicAuth(c.cfg.User, c.cfg.Password)
-			}
-			resp, doErr := httpCli.Do(req)
-			if doErr != nil {
-				break
-			}
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
-			if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+		}(base)
+	}
+	allDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(allDone)
+	}()
+	select {
+	case ok := <-resultCh:
+		if ok {
+			cancel()
+			return true
+		}
+	case <-allDone:
+		select {
+		case ok := <-resultCh:
+			if ok {
 				return true
 			}
-			if resp.StatusCode != http.StatusNotFound {
-				break
-			}
+		default:
 		}
 	}
 	return false
@@ -812,6 +846,14 @@ func (c *StreamLoadClient) matchesConfiguredRedirectUserinfo(u *url.Userinfo) bo
 	return false
 }
 
+func isValidGetLoadStatePathR71(p string) bool {
+	if !strings.HasPrefix(p, "/api/") || !strings.HasSuffix(p, "/get_load_state") {
+		return false
+	}
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	return len(parts) == 3 && parts[0] == "api" && parts[1] != "" && parts[2] == "get_load_state"
+}
+
 func (c *StreamLoadClient) checkStreamLoadRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 5 {
 		req.Header.Del("Authorization")
@@ -825,7 +867,10 @@ func (c *StreamLoadClient) checkStreamLoadRedirect(req *http.Request, via []*htt
 		req.Header.Del("Authorization")
 		return err
 	}
-	if !isValidStreamLoadPath(req.URL.Path) || (len(via) > 0 && via[0].URL != nil && req.URL.Path != via[0].URL.Path) {
+	isSameGetLoadState := len(via) > 0 && via[0].URL != nil &&
+		isValidGetLoadStatePathR71(via[0].URL.Path) &&
+		req.URL.Path == via[0].URL.Path
+	if !isSameGetLoadState && (!isValidStreamLoadPath(req.URL.Path) || (len(via) > 0 && via[0].URL != nil && req.URL.Path != via[0].URL.Path)) {
 		req.Header.Del("Authorization")
 		return fmt.Errorf("stream load rejected non-stream-load redirect path %q", req.URL.Path)
 	}
@@ -1303,16 +1348,42 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				if !syncRefresh && attempt > 1 {
 					return nil
 				}
+				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
+				if pollState == "VISIBLE" {
+					if resp.Request != nil && resp.Request.URL != nil &&
+						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
+						c.recordDiscoveredRedirectBE(streamLoadNormalizedBase(resp.Request.URL), feBaseSet)
+					}
+					return nil
+				}
+				if pollState == "ABORTED" && attempt < maxAttempts {
+					batchLabel = buildStreamLoadBatchLabelR68(table)
+					lastErr = fmt.Errorf("doris stream load aborted after label exists status %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					continue
+				}
 				if attempt < maxAttempts {
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
 					continue
 				}
 			case "PREPARE":
+				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
+				if pollState == "VISIBLE" {
+					if resp.Request != nil && resp.Request.URL != nil &&
+						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
+						c.recordDiscoveredRedirectBE(streamLoadNormalizedBase(resp.Request.URL), feBaseSet)
+					}
+					return nil
+				}
+				if pollState == "ABORTED" && attempt < maxAttempts {
+					batchLabel = buildStreamLoadBatchLabelR68(table)
+					lastErr = fmt.Errorf("doris stream load aborted after prepare label exists %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					continue
+				}
 				if attempt < maxAttempts {
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
 					continue
 				}
-			case "ABORTED":
+			case "ABORTED", "CANCELLED":
 				if attempt < maxAttempts {
 					batchLabel = buildStreamLoadBatchLabelR68(table)
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
@@ -1387,13 +1458,16 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 	if c == nil || len(feBases) == 0 || safeDB == "" || batchLabel == "" || c.httpClient == nil {
 		return ""
 	}
-	_, baseBackoff, _ := c.retrySettings()
-	pollDelay := min(baseBackoff, 50*time.Millisecond)
+	_, baseBackoff, maxBackoffCfg := c.retrySettings()
+	pollDelay := min(baseBackoff, 25*time.Millisecond)
 	if pollDelay <= 0 {
 		pollDelay = 10 * time.Millisecond
 	}
+	maxPollDelay := min(max(maxBackoffCfg, 50*time.Millisecond), 500*time.Millisecond)
 	escapedLabel := url.QueryEscape(batchLabel)
-	for poll := 0; poll < 3; poll++ {
+	_, hasDeadline := ctx.Deadline()
+	const fallbackMaxPolls = 20
+	for poll := 0; hasDeadline || poll < fallbackMaxPolls; poll++ {
 		if ctx.Err() != nil {
 			return ""
 		}
@@ -1405,6 +1479,7 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 				return ""
 			case <-timer.C:
 			}
+			pollDelay = min(pollDelay*2, maxPollDelay)
 		}
 		endpoint := fmt.Sprintf("%s/api/%s/get_load_state?label=%s", feBases[poll%len(feBases)], safeDB, escapedLabel)
 		// #nosec G704 -- configured Doris FE HTTP get_load_state poll

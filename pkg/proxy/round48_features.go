@@ -32,6 +32,7 @@ func (s *Server) persistStoredScript(ctx context.Context, id string, scriptObj m
 	activeStoredScriptsServerMu.Lock()
 	activeStoredScriptsServer = s
 	activeStoredScriptsServerMu.Unlock()
+	s.recordCatalogLocalWriteR71("script", id)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(scriptObj); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{

@@ -913,6 +913,7 @@ func (s *Server) persistLegacyTemplate(ctx context.Context, name string, tpl *es
 		s.deleteCatalogEntity(ctx, "legacy_template", name)
 		return
 	}
+	s.recordCatalogLocalWriteR71("legacy_template", name)
 	cb, ok := s.backend.(CatalogBackend)
 	if !ok || cb == nil {
 		return

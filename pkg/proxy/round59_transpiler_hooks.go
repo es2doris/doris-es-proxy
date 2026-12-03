@@ -645,6 +645,14 @@ func adoptConstantKeywordValuesFromDocsRound59(idxSchema *schema.IndexSchema, do
 			updated = true
 		}
 	}
+	stillUnadopted := false
+	for _, fn := range uninitialized {
+		if b := idxSchema.Fields[fn]; b.ESType == "constant_keyword" && !b.HasConstantValue {
+			stillUnadopted = true
+			break
+		}
+	}
+	idxSchema.HasUnadoptedConstantKeyword = stillUnadopted
 	return updated, nil
 }
 

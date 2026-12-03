@@ -1008,7 +1008,9 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		if req.Collapse != nil && req.Collapse.Field != "" {
 			bCollapse := t.Schema.ResolveEffectiveField(req.Collapse.Field, true)
 			collapseCol := t.sqlColumnRef(req.Collapse.Field, true, nil)
-			if bCollapse.Kind == schema.StoragePromotedArray || bCollapse.Kind == schema.StorageNestedSubfield {
+			if t.isAutoPartitionDateField(bCollapse) {
+				collapseCol = t.autoPartitionEpochMillisSQLExpr(req.Collapse.Field, bCollapse)
+			} else if bCollapse.Kind == schema.StoragePromotedArray || bCollapse.Kind == schema.StorageNestedSubfield {
 				if arrCol := bCollapse.EffectiveArrayColumn(true); arrCol != "" {
 					collapseCol = fmt.Sprintf("element_at(`%s`, 1)", arrCol)
 				}
@@ -1512,7 +1514,7 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 					if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 						elemExpr = "CAST(_x AS STRING)"
 					}
-					arrPred := fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND %s REGEXP %s, %s)", elemExpr, quoteStr(pat), arrColExpr)
+					arrPred := fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND %s REGEXP %s, %s)", elemExpr, quoteStr(pat), typedArrayExistsArg(b, arrColExpr))
 					return arrPred, arrPred, false
 				}
 				col := t.sqlColumnRef(field, true, nctx)
@@ -1547,7 +1549,7 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 				if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 					elemExpr = "CAST(_x AS STRING)"
 				}
-				arrPred := fmt.Sprintf("array_exists(_x -> %s, %s)", compiledRE.ArrayElemSQL(elemExpr), arrColExpr)
+				arrPred := fmt.Sprintf("array_exists(_x -> %s, %s)", compiledRE.ArrayElemSQL(elemExpr), typedArrayExistsArg(b, arrColExpr))
 				return arrPred, arrPred, false
 			}
 			col := t.sqlColumnRef(field, true, nctx)
@@ -5855,12 +5857,17 @@ func (t *Transpiler) compileDecayFunction(decayType string, df *esast.DecayFunct
 		if isArrayField {
 			arrCol := fmt.Sprintf("`%s`", b.EffectiveArrayColumn(true))
 			notNullCond = fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) > 0)", arrCol, arrCol)
+			elemExpr := fmt.Sprintf("TRY_CAST(element_at(%s, 1) AS DOUBLE)", arrCol)
+			mapValExpr := "TRY_CAST(_x AS DOUBLE)"
+			if b.ESType == "date_nanos" {
+				elemExpr = fmt.Sprintf("(TRY_CAST(element_at(%s, 1) AS DOUBLE) / 1000000.0)", arrCol)
+				mapValExpr = "(TRY_CAST(_x AS DOUBLE) / 1000000.0)"
+			}
 			if isInLambdaCtxR67(nctx) {
-				elemExpr := fmt.Sprintf("TRY_CAST(element_at(%s, 1) AS DOUBLE)", arrCol)
 				distExpr = fmt.Sprintf("ABS(COALESCE(%s, %.4f) - %.4f)", elemExpr, float64(originMs), float64(originMs))
 			} else {
 				arrFn := resolveDecayArrayFn(df.MultiValueMode)
-				distExpr = fmt.Sprintf("COALESCE(%s(array_map(_x -> ABS(TRY_CAST(_x AS DOUBLE) - %.4f), %s)), 0.0)", arrFn, float64(originMs), arrCol)
+				distExpr = fmt.Sprintf("COALESCE(%s(array_map(_x -> ABS(%s - %.4f), %s)), 0.0)", arrFn, mapValExpr, float64(originMs), arrCol)
 			}
 		} else {
 			col := t.sqlNumericColumnRef(df.Field, nctx)
@@ -8355,7 +8362,9 @@ func (t *Transpiler) appendAggBranches(
 				}
 			} else {
 				col := t.sqlColumnRef(effField, true, nil)
-				if b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effField != "" {
+				if effField != "" && t.isAutoPartitionDateField(b) {
+					col = t.autoPartitionEpochMillisSQLExpr(effField, b)
+				} else if b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effField != "" {
 					col = t.sqlTypedColumnRef(effField, uint64(math.MaxUint64), true, nil)
 				}
 				rawCol := col
@@ -9094,7 +9103,7 @@ func (t *Transpiler) appendAggBranches(
 				if spec.Cardinality.Missing != nil {
 					missLit := quoteStr(formatMissingScalar(spec.Cardinality.Missing))
 					valExpr = fmt.Sprintf("COALESCE(`_elem`, %s)", missLit)
-					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 					wClause = ""
 					if extraWhere != "" {
 						wClause = " WHERE " + extraWhere
@@ -9112,6 +9121,9 @@ func (t *Transpiler) appendAggBranches(
 				))
 			} else {
 				col := t.sqlColumnRef(effCardField, true, nil)
+				if effCardField != "" && t.isAutoPartitionDateField(b) {
+					col = t.autoPartitionEpochMillisSQLExpr(effCardField, b)
+				}
 				if spec.Cardinality.Missing != nil && effCardField != "" {
 					col = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", col, quoteStr(formatMissingScalar(spec.Cardinality.Missing)))
 				}
@@ -9294,7 +9306,7 @@ func (t *Transpiler) appendAggBranches(
 				if spec.StringStats.Missing != nil {
 					missLit := quoteStr(formatMissingScalar(spec.StringStats.Missing))
 					valExpr = fmt.Sprintf("COALESCE(CAST(`_nel` AS STRING), %s)", missLit)
-					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 					wCond = ""
 					if extraWhere != "" {
 						wCond = " WHERE " + extraWhere
@@ -9395,7 +9407,7 @@ func (t *Transpiler) appendAggBranches(
 					if spec.Boxplot.Missing != nil {
 						if mf, ok := resolveHistogramMissingFloat(spec.Boxplot.Missing); ok {
 							valExpr = fmt.Sprintf("COALESCE(TRY_CAST(`_nel` AS DOUBLE), %s)", strconv.FormatFloat(mf, 'f', -1, 64))
-							explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+							explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 							wCond = ""
 							if extraWhere != "" {
 								wCond = " WHERE " + extraWhere
@@ -10521,7 +10533,7 @@ func (t *Transpiler) appendAggBranches(
 				wCond := "`_elem` IS NOT NULL"
 				if spec.RareTerms.Missing != nil {
 					missingLit := quoteStr(formatMissingScalar(spec.RareTerms.Missing))
-					rtFrom = fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END) `_t` AS `_elem`", arrCol, arrCol, arrCol)
+					rtFrom = fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END) `_t` AS `_elem`", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 					bucketKeyExpr = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", elemValExpr, missingLit)
 					wCond = "1=1"
 				}
@@ -10872,7 +10884,7 @@ func (t *Transpiler) appendValueCountAggBranchWithMissingAndScript(branches *[]s
 		if missing != nil {
 			missLit := quoteStr(formatMissingScalar(missing))
 			valExpr = fmt.Sprintf("COALESCE(`_elem`, %s)", missLit)
-			explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+			explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 			wClause = ""
 			if extraWhere != "" {
 				wClause = " WHERE " + extraWhere
@@ -14153,7 +14165,7 @@ func (t *Transpiler) appendMetricAggBranchWithMissingAndScript(branches *[]strin
 		if missing != nil {
 			if mf, ok := resolveHistogramMissingFloat(missing); ok {
 				valExpr = fmt.Sprintf("COALESCE(%s, %s)", valExpr, strconv.FormatFloat(mf, 'f', -1, 64))
-				explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+				explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 				wClause = ""
 				if extraWhere != "" {
 					wClause = " WHERE " + extraWhere
@@ -16068,6 +16080,13 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 
 	switch b.Kind {
 	case schema.StoragePromotedScalar:
+		if t.isAutoPartitionDateField(b) {
+			msExpr := t.autoPartitionEpochMillisSQLExpr(field, b)
+			if castType != "" && castType != "BIGINT" {
+				return fmt.Sprintf("TRY_CAST(%s AS %s)", msExpr, castType)
+			}
+			return msExpr
+		}
 		if b.ESType == "unsigned_long" && b.DorisType != schema.DorisLargeInt && (castType == "LARGEINT" || castType == "DOUBLE") && effField != "" {
 			break
 		}
@@ -16232,11 +16251,24 @@ func quoteValue(v any) string {
 	}
 }
 
+func typedArrayExistsArg(b schema.FieldBinding, arrExpr string) string {
+	if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
+		return fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<LARGEINT>))", arrExpr)
+	}
+	if b.DorisType == schema.DorisFloatArray {
+		return fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<FLOAT>))", arrExpr)
+	}
+	return arrExpr
+}
+
 func nullSingletonArraySQL(b schema.FieldBinding) string {
 	if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 		return "CAST([NULL] AS ARRAY<LARGEINT>)"
 	}
-	return "[NULL]"
+	if b.DorisType == schema.DorisFloatArray {
+		return "CAST([NULL] AS ARRAY<FLOAT>)"
+	}
+	return "CAST([NULL] AS ARRAY<STRING>)"
 }
 
 func parseUnsignedLongRawBound(v any) (uVal uint64, fVal float64, isExactUint, isNeg, isAboveMax, ok bool) {

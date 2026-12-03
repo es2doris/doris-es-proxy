@@ -307,6 +307,8 @@ type Server struct {
 	shadowVerifier       *ShadowVerifier
 	coalescer            *StreamLoadCoalescer
 	queryCache           *QueryResultCache
+	shardReqCacheOnce    sync.Once
+	shardReqCache        *shardRequestCacheStoreR63
 	totalHTTPRequests    int64
 	autoPromoteThreshold int64
 	lastSeqVersion       int64
@@ -330,6 +332,7 @@ type Server struct {
 
 	mu                            sync.RWMutex
 	indices                       map[string]*schema.IndexSchema
+	tableKeyModels                map[string]string                   // dorisTable -> TableKeyModel ("", "unique", "duplicate")
 	aliases                       map[string][]string                 // aliasName -> ordered target indexNames
 	aliasMeta                     map[string]map[string]AliasMetadata // aliasName -> indexName -> metadata
 	docRouting                    map[string]map[string]string        // indexName -> docID -> routing
@@ -445,6 +448,7 @@ type Server struct {
 	streamLoadMetricsWired        bool
 	seqStateMu                    sync.Mutex
 	dirtyIndexSeqs                map[string]int64
+	lastFlushedSeqs               map[string]int64
 	seqFlushInterval              time.Duration
 	seqFlushConfigured            bool
 	seqFlushRunning               bool
@@ -468,10 +472,12 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 		slowTracker:                   newSlowQueryTracker(),
 		shadowVerifier:                newShadowVerifier(""),
 		queryCache:                    newQueryResultCache(),
+		shardReqCache:                 newShardRequestCacheStoreR63(),
 		analyticsUsage:                &analyticsUsageTrackerR65{},
 		healthUsage:                   newHealthAPIUsageR65(),
 		esqlTelemetry:                 newESQLServerTelemetryR64(),
 		indices:                       make(map[string]*schema.IndexSchema),
+		tableKeyModels:                make(map[string]string),
 		aliases:                       make(map[string][]string),
 		aliasMeta:                     make(map[string]map[string]AliasMetadata),
 		docRouting:                    make(map[string]map[string]string),
@@ -740,15 +746,30 @@ func (s *Server) tableKeyModelForTableR68(table string) string {
 	if s == nil {
 		return ""
 	}
-	s.mu.RLock()
-	for _, sc := range s.indices {
-		if sc != nil && sc.DorisTable == table && strings.TrimSpace(sc.TableKeyModel) != "" {
-			km := strings.TrimSpace(sc.TableKeyModel)
+	if table != "" {
+		s.mu.RLock()
+		if km, ok := s.tableKeyModels[table]; ok {
 			s.mu.RUnlock()
-			return km
+			if km != "" {
+				return km
+			}
+			return strings.TrimSpace(s.DorisDDLOptions().TableKeyModel)
 		}
+		for _, sc := range s.indices {
+			if sc != nil && sc.DorisTable == table && strings.TrimSpace(sc.TableKeyModel) != "" {
+				km := strings.TrimSpace(sc.TableKeyModel)
+				s.mu.RUnlock()
+				s.mu.Lock()
+				if s.tableKeyModels == nil {
+					s.tableKeyModels = make(map[string]string)
+				}
+				s.tableKeyModels[table] = km
+				s.mu.Unlock()
+				return km
+			}
+		}
+		s.mu.RUnlock()
 	}
-	s.mu.RUnlock()
 	return strings.TrimSpace(s.DorisDDLOptions().TableKeyModel)
 }
 
@@ -930,27 +951,50 @@ func (s *Server) Close(ctx context.Context) error {
 	s.seqStateMu.Lock()
 	pendingSeqs := s.dirtyIndexSeqs
 	s.dirtyIndexSeqs = nil
+	flushedSnap := make(map[string]int64, len(s.lastFlushedSeqs))
+	for k, v := range s.lastFlushedSeqs {
+		flushedSnap[k] = v
+	}
 	s.seqStateMu.Unlock()
 	s.mu.RLock()
-	seqSnap := make(map[string]int64, len(s.indexNextSeqNo)+len(pendingSeqs))
 	for idxName, seq := range s.indexNextSeqNo {
-		if seq > 0 {
-			seqSnap[idxName] = seq
+		if seq > 0 && seq > flushedSnap[idxName] && seq > pendingSeqs[idxName] {
+			if pendingSeqs == nil {
+				pendingSeqs = make(map[string]int64)
+			}
+			pendingSeqs[idxName] = seq
 		}
 	}
 	s.mu.RUnlock()
-	for idxName, seq := range pendingSeqs {
-		if seq > seqSnap[idxName] {
-			seqSnap[idxName] = seq
+	if len(pendingSeqs) > 0 {
+		if flushCtx.Err() != nil {
+			var seqCancel context.CancelFunc
+			flushCtx, seqCancel = context.WithTimeout(context.Background(), 3*time.Second)
+			defer seqCancel()
 		}
-	}
-	if flushCtx.Err() != nil {
-		var seqCancel context.CancelFunc
-		flushCtx, seqCancel = context.WithTimeout(context.Background(), 3*time.Second)
-		defer seqCancel()
-	}
-	for idxName, seq := range seqSnap {
-		s.writeIndexSeqStateImmediate(flushCtx, idxName, seq)
+		const maxSeqFlushConcurrency = 8
+		sem := make(chan struct{}, maxSeqFlushConcurrency)
+		var seqWG sync.WaitGroup
+	seqLoop:
+		for idxName, seq := range pendingSeqs {
+			if seq <= 0 {
+				continue
+			}
+			select {
+			case sem <- struct{}{}:
+			case <-flushCtx.Done():
+				break seqLoop
+			}
+			seqWG.Add(1)
+			go func(name string, nextSeq int64) {
+				defer func() {
+					<-sem
+					seqWG.Done()
+				}()
+				s.writeIndexSeqStateImmediate(flushCtx, name, nextSeq)
+			}(idxName, seq)
+		}
+		seqWG.Wait()
 	}
 	s.staticRepoMu.Lock()
 	s.staticPathRepos = nil
@@ -992,7 +1036,11 @@ func (s *Server) SetMaxRequestBodyBytes(maxBytes int64) {
 }
 
 func (s *Server) streamLoad(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
-	err := s.coalescer.Submit(ctx, table, ndjson, syncRefresh)
+	return s.streamLoadWithDocIDs(ctx, table, ndjson, nil, syncRefresh)
+}
+
+func (s *Server) streamLoadWithDocIDs(ctx context.Context, table string, ndjson []byte, docIDs []string, syncRefresh bool) error {
+	err := s.coalescer.SubmitWithDocIDs(ctx, table, ndjson, docIDs, syncRefresh)
 	s.queryCache.InvalidateAll()
 	s.invalidateBM25ForTableR67(s.dorisDB, table)
 	return err
@@ -1016,12 +1064,25 @@ func (s *Server) allocVersion(minFloor int64) int64 {
 
 const maxGlobalDocMetaEntriesR67 = 200000
 
+func compactStringOrderSliceR71(ord []string) []string {
+	if len(ord) > 64 && cap(ord) > len(ord)*2 {
+		compacted := make([]string, len(ord))
+		copy(compacted, ord)
+		return compacted
+	}
+	return ord
+}
+
 func (s *Server) setDocRouting(indexName, docID, routing string) {
 	if indexName == "" || docID == "" {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.setDocRoutingLockedR71(indexName, docID, routing)
+	s.mu.Unlock()
+}
+
+func (s *Server) setDocRoutingLockedR71(indexName, docID, routing string) {
 	if s.docRouting == nil {
 		s.docRouting = make(map[string]map[string]string)
 	}
@@ -1038,12 +1099,14 @@ func (s *Server) setDocRouting(indexName, docID, routing string) {
 		s.docRouting[indexName] = make(map[string]string)
 	}
 	if _, exists := s.docRouting[indexName][docID]; !exists {
-		s.docRoutingOrder[indexName] = append(s.docRoutingOrder[indexName], docID)
-		for len(s.docRouting[indexName]) >= maxDocMetaPerIndexR62Admin && len(s.docRoutingOrder[indexName]) > 0 {
-			evictID := s.docRoutingOrder[indexName][0]
-			s.docRoutingOrder[indexName] = s.docRoutingOrder[indexName][1:]
+		ord := append(s.docRoutingOrder[indexName], docID)
+		for len(s.docRouting[indexName]) >= maxDocMetaPerIndexR62Admin && len(ord) > 0 {
+			evictID := ord[0]
+			ord[0] = ""
+			ord = ord[1:]
 			delete(s.docRouting[indexName], evictID)
 		}
+		s.docRoutingOrder[indexName] = compactStringOrderSliceR71(ord)
 		totalRouting := 0
 		for _, m := range s.docRouting {
 			totalRouting += len(m)
@@ -1092,12 +1155,14 @@ func (s *Server) setDocVersion(indexName, docID string, ver int64) {
 		s.docVersions[indexName] = make(map[string]int64)
 	}
 	if _, exists := s.docVersions[indexName][docID]; !exists {
-		s.docVersionOrder[indexName] = append(s.docVersionOrder[indexName], docID)
-		for len(s.docVersions[indexName]) >= maxDocMetaPerIndexR62Admin && len(s.docVersionOrder[indexName]) > 0 {
-			evictID := s.docVersionOrder[indexName][0]
-			s.docVersionOrder[indexName] = s.docVersionOrder[indexName][1:]
+		ord := append(s.docVersionOrder[indexName], docID)
+		for len(s.docVersions[indexName]) >= maxDocMetaPerIndexR62Admin && len(ord) > 0 {
+			evictID := ord[0]
+			ord[0] = ""
+			ord = ord[1:]
 			delete(s.docVersions[indexName], evictID)
 		}
+		s.docVersionOrder[indexName] = compactStringOrderSliceR71(ord)
 		totalVersions := 0
 		for _, m := range s.docVersions {
 			totalVersions += len(m)
@@ -1228,6 +1293,7 @@ func (s *Server) syncCatalogFromBackend(ctx context.Context) error {
 }
 
 func (s *Server) persistDataStream(ctx context.Context, name string, ds map[string]any) {
+	s.recordCatalogLocalWriteR71("data_stream", name)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(ds); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -1245,6 +1311,7 @@ func (s *Server) deleteDataStreamCatalog(ctx context.Context, name string) {
 }
 
 func (s *Server) persistILMPolicy(ctx context.Context, name string, pol map[string]any) {
+	s.recordCatalogLocalWriteR71("ilm_policy", name)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(pol); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -1262,6 +1329,7 @@ func (s *Server) deleteILMPolicyCatalog(ctx context.Context, name string) {
 }
 
 func (s *Server) persistTemplate(ctx context.Context, name string, tpl esast.IndexTemplateRequest) {
+	s.recordCatalogLocalWriteR71("template", name)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := marshalTemplatePreservingEmptyMaps(tpl); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -1275,6 +1343,7 @@ func (s *Server) persistTemplate(ctx context.Context, name string, tpl esast.Ind
 }
 
 func (s *Server) persistComponentTemplate(ctx context.Context, name string, comp map[string]any) {
+	s.recordCatalogLocalWriteR71("component_template", name)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(comp); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -1288,6 +1357,7 @@ func (s *Server) persistComponentTemplate(ctx context.Context, name string, comp
 }
 
 func (s *Server) persistIngestPipeline(ctx context.Context, id string, body map[string]any) {
+	s.recordCatalogLocalWriteR71("pipeline", id)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(body); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -1305,6 +1375,7 @@ func (s *Server) deleteIngestPipelineCatalog(ctx context.Context, id string) {
 }
 
 func (s *Server) persistEnrichPolicy(ctx context.Context, name string, body map[string]any) {
+	s.recordCatalogLocalWriteR71("enrich_policy", name)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(body); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -1322,6 +1393,18 @@ func (s *Server) deleteEnrichPolicyCatalog(ctx context.Context, name string) {
 }
 
 func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *schema.IndexSchema) {
+	if s == nil {
+		return
+	}
+	if idxSchema != nil && idxSchema.DorisTable != "" {
+		s.mu.Lock()
+		if s.tableKeyModels == nil {
+			s.tableKeyModels = make(map[string]string)
+		}
+		s.tableKeyModels[idxSchema.DorisTable] = strings.TrimSpace(idxSchema.TableKeyModel)
+		s.mu.Unlock()
+	}
+	s.recordCatalogLocalWriteR71("index", indexName)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		s.mu.RLock()
 		defPipe := s.indexDefaultPipelines[indexName]
@@ -1461,11 +1544,12 @@ func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *
 }
 
 func (s *Server) persistAlias(ctx context.Context, aliasName string, targets []string) {
+	if len(targets) == 0 {
+		s.deleteCatalogEntity(ctx, "alias", aliasName)
+		return
+	}
+	s.recordCatalogLocalWriteR71("alias", aliasName)
 	if cb, ok := s.backend.(CatalogBackend); ok {
-		if len(targets) == 0 {
-			s.deleteCatalogEntity(ctx, "alias", aliasName)
-			return
-		}
 		s.mu.RLock()
 		metaByIdx := s.aliasMeta[aliasName]
 		hasMeta := false
@@ -1499,7 +1583,109 @@ func (s *Server) persistAlias(ctx context.Context, aliasName string, targets []s
 	}
 }
 
+func (s *Server) recordCatalogLocalWriteR71(entityType, entityKey string) {
+	if s != nil && s.catalogSyncer != nil {
+		s.catalogSyncer.recordLocalCatalogWriteR71(entityType, entityKey)
+	}
+}
+
+func cloneMapExcludingKeysR71(src map[string]any, dropKeys ...string) map[string]any {
+	if src == nil {
+		return nil
+	}
+	cp := deepCloneDocMap(src)
+	for _, k := range dropKeys {
+		delete(cp, k)
+	}
+	return cp
+}
+
+func (s *Server) persistSecurityUserCatalogR71(ctx context.Context, username string, userObj map[string]any) {
+	if s == nil || username == "" || userObj == nil {
+		return
+	}
+	s.recordCatalogLocalWriteR71("security_user", username)
+	if cb, ok := s.backend.(CatalogBackend); ok {
+		sanitized := cloneMapExcludingKeysR71(userObj, "password")
+		if raw, err := json.Marshal(sanitized); err == nil {
+			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
+				EntityType:     "security_user",
+				EntityKey:      username,
+				PayloadJSON:    string(raw),
+				UpdatedEpochMs: s.allocVersion(0),
+			})
+		}
+	}
+}
+
+func (s *Server) deleteSecurityUserCatalogR71(ctx context.Context, username string) {
+	s.deleteCatalogEntity(ctx, "security_user", username)
+}
+
+func (s *Server) persistSecurityRoleCatalogR71(ctx context.Context, roleName string, roleObj map[string]any) {
+	if s == nil || roleName == "" || roleObj == nil {
+		return
+	}
+	s.recordCatalogLocalWriteR71("security_role", roleName)
+	if cb, ok := s.backend.(CatalogBackend); ok {
+		if raw, err := json.Marshal(roleObj); err == nil {
+			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
+				EntityType:     "security_role",
+				EntityKey:      roleName,
+				PayloadJSON:    string(raw),
+				UpdatedEpochMs: s.allocVersion(0),
+			})
+		}
+	}
+}
+
+func (s *Server) deleteSecurityRoleCatalogR71(ctx context.Context, roleName string) {
+	s.deleteCatalogEntity(ctx, "security_role", roleName)
+}
+
+func (s *Server) persistSecurityAPIKeyCatalogR71(ctx context.Context, keyID string, keyObj map[string]any) {
+	if s == nil || keyID == "" || keyObj == nil {
+		return
+	}
+	s.recordCatalogLocalWriteR71("security_api_key", keyID)
+	if cb, ok := s.backend.(CatalogBackend); ok {
+		sanitized := cloneMapExcludingKeysR71(keyObj, "api_key", "secret", "encoded")
+		if raw, err := json.Marshal(sanitized); err == nil {
+			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
+				EntityType:     "security_api_key",
+				EntityKey:      keyID,
+				PayloadJSON:    string(raw),
+				UpdatedEpochMs: s.allocVersion(0),
+			})
+		}
+	}
+}
+
+func (s *Server) persistClusterSettingsCatalogR71(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.recordCatalogLocalWriteR71("cluster_settings", "settings")
+	if cb, ok := s.backend.(CatalogBackend); ok {
+		s.mu.RLock()
+		payloadMap := map[string]any{
+			"persistent": deepCloneDocMap(s.clusterPersistentSettings),
+			"transient":  deepCloneDocMap(s.clusterTransientSettings),
+		}
+		s.mu.RUnlock()
+		if raw, err := json.Marshal(payloadMap); err == nil {
+			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
+				EntityType:     "cluster_settings",
+				EntityKey:      "settings",
+				PayloadJSON:    string(raw),
+				UpdatedEpochMs: s.allocVersion(0),
+			})
+		}
+	}
+}
+
 func (s *Server) deleteCatalogEntity(ctx context.Context, entityType, entityKey string) {
+	s.recordCatalogLocalWriteR71(entityType, entityKey)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		_ = cb.DeleteCatalogEntry(ctx, s.dorisDB, entityType, entityKey)
 		_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -2921,6 +3107,7 @@ func (s *Server) handleClusterSettings(w http.ResponseWriter, r *http.Request) {
 		persOut := formatSettingsMap(s.clusterPersistentSettings, flatSettings)
 		transOut := formatSettingsMap(s.clusterTransientSettings, flatSettings)
 		s.mu.Unlock()
+		s.persistClusterSettingsCatalogR71(r.Context())
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 			"acknowledged": true,
 			"persistent":   persOut,
@@ -9274,6 +9461,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	fsRedirectID := make([]string, len(ops))
 	fsRedirectSeq := make([]int64, len(ops))
 	idsToFetchByIndex := make(map[string][]string)
+	batchSampleDocsByIndex := make(map[string][]json.RawMessage)
 	_ = s.syncCatalogIfStale(r.Context())
 	for idx := range ops {
 		op := &ops[idx]
@@ -9547,9 +9735,44 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			opErrReason[idx] = fmt.Sprintf("action [indices:admin/mapping/auto_put] is unauthorized for index [%s]", idxName)
 			continue
 		}
+		if opErrStatus[idx] == 0 && (op.Action == "index" || op.Action == "create") && len(op.Source) > 0 {
+			hasDT := idx < len(extBulkMetas) && len(extBulkMetas[idx].dynamicTemplates) > 0
+			if !hasDT {
+				s.mu.RLock()
+				_, idxExists := s.indices[idxName]
+				s.mu.RUnlock()
+				if idxExists {
+					batchSampleDocsByIndex[idxName] = append(batchSampleDocsByIndex[idxName], op.Source)
+				}
+			}
+		}
 		hasOCC := op.Version != nil || op.IfSeqNo != nil || op.IfPrimaryTerm != nil
 		if opErrStatus[idx] == 0 && (op.Action == "update" || op.Action == "create" || op.Action == "index" || op.Action == "delete") && op.ID != "" && s.shouldPrefetchBulkOpExistingDocR69(r.Context(), idxName, op.Action, op.AutoGeneratedID, hasOCC) {
 			idsToFetchByIndex[idxName] = append(idsToFetchByIndex[idxName], op.ID)
+		}
+	}
+	preEvolvedBatchSchemas := make(map[string]*schema.IndexSchema, len(batchSampleDocsByIndex))
+	if len(batchSampleDocsByIndex) > 0 {
+		bIdxNames := make([]string, 0, len(batchSampleDocsByIndex))
+		for bIdx := range batchSampleDocsByIndex {
+			bIdxNames = append(bIdxNames, bIdx)
+		}
+		sort.Strings(bIdxNames)
+		reqES8 := s.isES8Mode(r)
+		for _, bIdx := range bIdxNames {
+			bDocs := batchSampleDocsByIndex[bIdx]
+			if len(bDocs) == 0 {
+				continue
+			}
+			s.mu.RLock()
+			bCur := s.indices[bIdx]
+			s.mu.RUnlock()
+			if bCur == nil {
+				continue
+			}
+			if evolved, evErr := s.validateAndEvolveExistingIndexR61CRUD(r.Context(), reqES8, bIdx, bCur, bDocs); evErr == nil && evolved != nil {
+				preEvolvedBatchSchemas[bIdx] = evolved
+			}
 		}
 	}
 	if len(deniedWriteIdxBatch) > 0 {
@@ -9599,6 +9822,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		id             string
 		ver            int64
 		deleted        bool
+		routing        string
 		source         json.RawMessage
 		preShredded    []byte
 		schemaCompiled *schema.IndexSchema
@@ -10584,6 +10808,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		var idxSchema *schema.IndexSchema
 		if preEvolvedSchema != nil {
 			idxSchema = preEvolvedSchema
+		} else if !deleted && len(sourceToShred) > 0 && (op.Action == "index" || op.Action == "create") && docType == "" &&
+			(opIdx >= len(extBulkMetas) || len(extBulkMetas[opIdx].dynamicTemplates) == 0) &&
+			(opIdx >= len(pipedOps) || !pipedOps[opIdx]) && preEvolvedBatchSchemas[targetIndex] != nil {
+			idxSchema = preEvolvedBatchSchemas[targetIndex]
 		} else if !deleted && len(sourceToShred) > 0 {
 			var mErr error
 			rOp := r
@@ -10674,7 +10902,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			idxSchema = s.persistLegacyTypeCopyOnWriteR62Search(r.Context(), targetIndex, idxSchema, effBulkDocType)
 		}
 		// Validate ShredDocument early & persist any AutoDims lock (`F26` Copy-on-Write).
-		shreddedFirst, updatedBulkSchema, shredErr := s.shredDocumentCopyOnWriteAutoDimsR62Search(r.Context(), targetIndex, idxSchema, op.ID, nextVer, deleted, sourceToShred)
+		shreddedFirst, updatedBulkSchema, shredErr := s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(r.Context(), targetIndex, idxSchema, op.ID, nextVer, deleted, sourceToShred, effRouting)
 		idxSchema = updatedBulkSchema
 		if shredErr != nil {
 			if targetIsDS && !deleted {
@@ -10733,6 +10961,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			id:             op.ID,
 			ver:            nextVer,
 			deleted:        deleted,
+			routing:        effRouting,
 			source:         sourceToShred,
 			preShredded:    cachedShred,
 			schemaCompiled: idxSchema,
@@ -10860,18 +11089,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if !row.deleted && len(row.preShredded) > 0 && row.schemaCompiled == tblSchema {
 				shredded = row.preShredded
 			} else {
-				shredded, sErr = shredDocumentWithActiveSchemaR62Search(tblSchema, row.id, row.ver, row.deleted, row.source)
+				shredded, sErr = shredDocumentWithActiveSchemaAndRoutingR71(tblSchema, row.id, row.ver, row.deleted, row.source, row.routing)
+				if sErr == nil && !row.deleted && tblSchema != nil {
+					shredded = s.postProcessShreddedRowWave3R63(tblSchema.IndexName, tblSchema, row.source, "", shredded)
+				}
 			}
 			if sErr != nil {
 				failedShredIDs[id] = true
 				continue
-			}
-			if !row.deleted && tblSchema != nil {
-				var bulkRt string
-				if pendingRouting[tblSchema.IndexName] != nil {
-					bulkRt = pendingRouting[tblSchema.IndexName][row.id]
-				}
-				shredded = s.postProcessShreddedRowWave3R63(tblSchema.IndexName, tblSchema, row.source, bulkRt, shredded)
 			}
 			preparedRows = append(preparedRows, preparedBulkTableRow{
 				id:      row.id,
@@ -10899,36 +11124,47 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var buf bytes.Buffer
+		preparedDocIDs := make([]string, 0, len(preparedRows))
 		for _, pr := range preparedRows {
 			if pr.deleted && physHandled {
 				continue
 			}
 			buf.Write(pr.line)
 			buf.WriteByte('\n')
+			if pr.id != "" {
+				preparedDocIDs = append(preparedDocIDs, pr.id)
+			}
 		}
 		if buf.Len() > 0 {
-			if err := s.streamLoad(r.Context(), dorisTable, buf.Bytes(), syncRefresh); err != nil {
+			if err := s.streamLoadWithDocIDs(r.Context(), dorisTable, buf.Bytes(), preparedDocIDs, syncRefresh); err != nil {
 				s.queryCache.InvalidateAll()
 				writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 				return
 			}
 		}
 	}
-	for idxName, docMap := range pendingRouting {
-		for docID, rVal := range docMap {
-			s.setDocRouting(idxName, docID, rVal)
+	if len(pendingRouting) > 0 || len(pendingMetaOps) > 0 {
+		batchEntries := make([]bulkMetaBatchEntryR71, 0, len(pendingMetaOps))
+		for _, mo := range pendingMetaOps {
+			batchEntries = append(batchEntries, bulkMetaBatchEntryR71{
+				indexName:  mo.indexName,
+				docID:      mo.docID,
+				ver:        mo.ver,
+				seqNo:      mo.seqNo,
+				deleted:    mo.deleted,
+				isExternal: mo.isExternal,
+			})
 		}
-	}
-	for _, mo := range pendingMetaOps {
-		if mo.deleted {
-			s.recordDocDeleteMetaRound60(mo.indexName, mo.docID, mo.ver, mo.seqNo, mo.isExternal)
-			s.recordTSDBTombstoneVersionR63(mo.indexName, mo.docID, mo.ver)
-		} else {
-			s.recordDocWriteMetaRound60(mo.indexName, mo.docID, mo.ver, mo.seqNo)
-			s.clearTSDBTombstoneVersionR63(mo.indexName, mo.docID)
-		}
-		if mo.overwrittenSrc != nil {
-			s.recordUnmergedOverwrittenSourceR66(mo.indexName, mo.overwrittenSrc)
+		s.applyBulkMetaBatchR71(pendingRouting, batchEntries)
+		for _, mo := range pendingMetaOps {
+			if mo.deleted {
+				s.recordTSDBTombstoneVersionR63(mo.indexName, mo.docID, mo.ver)
+			} else {
+				s.clearTSDBTombstoneVersionR63(mo.indexName, mo.docID)
+			}
+			if mo.overwrittenSrc != nil {
+				s.recordUnmergedOverwrittenSourceR66(mo.indexName, mo.overwrittenSrc)
+			}
 		}
 	}
 	for idxName, nextSeq := range pendingSeqPersist {
@@ -11297,11 +11533,24 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if qStats := r.URL.Query()["stats"]; len(qStats) > 0 {
 		recordSearchStatsGroupsRound61(s, resolvedSearchTargets, qStats)
 	}
+	isES8 := s.isES8Mode(r)
+	_, hasFmtOpts := parseESResponseFormatOptionsRound61(r)
+	shadowEnabled := false
+	if s.shadowVerifier != nil {
+		s.shadowVerifier.mu.RLock()
+		shadowEnabled = s.shadowVerifier.targetURL != ""
+		s.shadowVerifier.mu.RUnlock()
+	}
+	canServeRaw := isES8 && req.PIT == nil && !hasScroll && !shadowEnabled && !hasFmtOpts &&
+		!isTruthyBoolQueryParam(r, "doris_explain") && !isTruthyBoolQueryParam(r, "_doris_explain") &&
+		!isTruthyBoolQueryParam(r, "typed_keys") && !isTruthyBoolQueryParam(r, "rest_total_hits_as_int")
 	execMeta := &searchExecMetaR61Search{
 		httpReq:                  r,
-		isES8:                    s.isES8Mode(r),
+		isES8:                    isES8,
 		forceSyntheticSource:     forceSynSrc,
 		includeNamedQueriesScore: includeNamedQueriesScore,
+		allowRawCacheJSON:        canServeRaw,
+		precomputedAuthDigest:    s.buildQueryCacheAuthScopeR66(r),
 		rawBody:                  origRawSearchBody,
 	}
 	searchCtx := withSearchExecMetaR61Search(r.Context(), execMeta)
@@ -11313,6 +11562,22 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if errType != "" {
 		writeESError(w, status, errType, errReason)
 		return
+	}
+	if len(execMeta.cachedRawJSON) > 0 && resp == nil {
+		if canServeRaw {
+			ensureESCompatHeaders(w, r)
+			w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(execMeta.cachedRawJSON)
+			return
+		}
+		dec := json.NewDecoder(bytes.NewReader(execMeta.cachedRawJSON))
+		dec.UseNumber()
+		if err := dec.Decode(&resp); err != nil || resp == nil {
+			writeESError(w, http.StatusInternalServerError, "search_phase_execution_exception", "failed to decode cached search response")
+			return
+		}
+		resp["took"] = int64(1)
 	}
 	if req.PIT != nil && req.PIT.ID != "" {
 		resp["pit_id"] = req.PIT.ID
@@ -11571,7 +11836,7 @@ func (s *Server) handleDorisExplain(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDorisDDL(w http.ResponseWriter, r *http.Request) {
 	indexName := s.resolveIndexName(r.PathValue("index"))
 	idxSchema := s.getOrCompileReadOnlySchema(r.Context(), indexName)
-	ddl := schema.GenerateCreateTableDDLWithOptions(idxSchema, s.DorisDDLOptions())
+	ddl := schema.GenerateCreateTableDDLWithOptions(idxSchema.CloneIndexSchema(), s.DorisDDLOptions())
 	fmtParam := requestQueryValuesR67(r).Get("format")
 	if fmtParam == "txt" || fmtParam == "sql" {
 		ensureESCompatHeaders(w, r)
@@ -11634,7 +11899,7 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 			"index":                    indexName,
 			"doris_database":           idxSchema.DorisDB,
 			"doris_table":              idxSchema.DorisTable,
-			"create_table_ddl":         schema.GenerateCreateTableDDLWithOptions(idxSchema, s.DorisDDLOptions()),
+			"create_table_ddl":         schema.GenerateCreateTableDDLWithOptions(idxSchema.CloneIndexSchema(), s.DorisDDLOptions()),
 			"hits_sql":                 plan.HitsSQL,
 			"hits_sql_normalized":      NormalizeDorisSQL(plan.HitsSQL),
 			"aggs_sql":                 plan.AggsSQL,
@@ -12316,11 +12581,14 @@ func (s *Server) executeSearchRequest(
 	shardReqCacheEnabled := s.isShardRequestCacheEnabledForSearchR63(httpReq, targets, req, rawSearchBody, aliasHasNow, bypassCache)
 	var shardReqCacheKey string
 	var queryCacheAuthScope string
+	var preAuthDigest string
+	if execMeta != nil {
+		preAuthDigest = execMeta.precomputedAuthDigest
+	}
 	if shardReqCacheEnabled {
-		shardReqCacheKey = s.buildShardRequestCacheKeyR63(httpReq, cacheTargets, targets, req, rawSearchBody)
-		if cachedResp, cachedUnindexed, hit := s.lookupShardRequestCacheR63(shardReqCacheKey); hit {
+		shardReqCacheKey = s.buildShardRequestCacheKeyWithAuthR71(httpReq, preAuthDigest, cacheTargets, targets, req, rawSearchBody)
+		if cachedRaw, cachedUnindexed, hit := s.lookupShardRequestCacheRawR63(shardReqCacheKey); hit {
 			s.recordShardRequestCacheHitR63(targets)
-			cachedResp["took"] = int64(1)
 			if len(cachedUnindexed) > 0 && len(targets) > 0 {
 				threshold := s.getAutoPromoteThreshold()
 				toPromote := s.slowTracker.recordWithThreshold(SlowQueryEntry{
@@ -12333,10 +12601,23 @@ func (s *Server) executeSearchRequest(
 					_, _ = s.promoteFieldInternal(ctx, targets[0], fieldToPromote, "keyword")
 				}
 			}
-			return cachedResp, http.StatusOK, "", ""
+			if execMeta != nil && execMeta.allowRawCacheJSON && (req == nil || req.PIT == nil) {
+				execMeta.cachedRawJSON = cachedRaw
+				return nil, http.StatusOK, "", ""
+			}
+			var cachedResp map[string]any
+			dec := json.NewDecoder(bytes.NewReader(cachedRaw))
+			dec.UseNumber()
+			if err := dec.Decode(&cachedResp); err == nil && cachedResp != nil {
+				cachedResp["took"] = int64(1)
+				return cachedResp, http.StatusOK, "", ""
+			}
 		}
 	} else if !aliasHasNow && !bypassCache {
-		queryCacheAuthScope = s.buildQueryCacheAuthScopeR66(httpReq)
+		queryCacheAuthScope = preAuthDigest
+		if queryCacheAuthScope == "" {
+			queryCacheAuthScope = s.buildQueryCacheAuthScopeR66(httpReq)
+		}
 		if cachedResp, cachedUnindexed, hit := s.queryCache.GetWithMetaForAuth(cacheTargets, req, queryCacheAuthScope); hit {
 			cachedResp["took"] = int64(1)
 			if len(cachedUnindexed) > 0 && len(targets) > 0 {
@@ -13974,7 +14255,11 @@ func (s *Server) executeSearchRequest(
 	}
 	s.applyDynamicFLSOnResponseWithSortAndAggsR69(dlsHTTPReq, targets, resp, extractSearchSortFieldNamesR68(req), req.EffectiveAggs())
 	if shardReqCacheEnabled && partialFailedShards == 0 {
-		s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
+		if rawBytes, mErr := json.Marshal(resp); mErr == nil {
+			s.storeRawAndRecordShardRequestCacheMissR71(shardReqCacheKey, targets, rawBytes, allUnindexedFields)
+		} else {
+			s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
+		}
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
 		s.queryCache.PutWithMetaForAuth(cacheTargets, req, queryCacheAuthScope, resp, allUnindexedFields)
 	}
@@ -27785,7 +28070,6 @@ func (s *Server) ensureWritableIndexSchemaWithDocs(ctx context.Context, indexNam
 
 func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string, oldSchema *schema.IndexSchema, delta *esast.MappingSpec) *schema.IndexSchema {
 	unlockDDL := s.LockIndexDDL(indexName)
-	defer unlockDDL()
 	s.mu.RLock()
 	if cur := s.indices[indexName]; cur != nil {
 		oldSchema = cur
@@ -27799,9 +28083,16 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	newSchema := schema.CompileIndexSchema(s.dorisDB, indexName, merged)
 	newSchema.CopyIndexMappingSettingsFrom(oldSchema)
 	s.applyDorisDDLOptionsToSchema(newSchema)
-	for _, stmt := range schema.GenerateAlterTableDDLWithOptions(oldSchema, newSchema, s.DorisDDLOptions()) {
+	alterStmts := schema.GenerateAlterTableDDLWithOptions(oldSchema, newSchema, s.DorisDDLOptions())
+	if len(alterStmts) == 0 {
+		unlockDDL()
+		return oldSchema
+	}
+	for _, stmt := range alterStmts {
 		if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 			s.logWarn("array promotion ALTER TABLE failed", "index", indexName, "error", err.Error())
+			unlockDDL()
+			return oldSchema
 		}
 	}
 	stillExists := false
@@ -27812,14 +28103,17 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	}
 	s.mu.Unlock()
 	if !stillExists {
+		unlockDDL()
 		return oldSchema
 	}
 	s.persistIndex(ctx, indexName, newSchema)
+	// Release the per-index DDL lock BEFORE slow backfill so concurrent writes/DDL are not blocked.
+	unlockDDL()
 	if err := s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema); err != nil {
 		s.logWarn("array promotion backfill failed", "index", indexName, "error", err.Error())
 	}
 	s.invalidateBM25ForIndexR67(indexName)
-	s.queryCache.InvalidateAll()
+	s.queryCache.InvalidateIndices(indexName)
 	return newSchema
 }
 
@@ -27827,19 +28121,41 @@ func detectArrayPromotions(idx *schema.IndexSchema, sampleDocs []json.RawMessage
 	if idx == nil || len(idx.Fields) == 0 || len(sampleDocs) == 0 {
 		return nil
 	}
+	return detectArrayPromotionsFromDocsR71(idx, decodeSampleDocMapsR71(sampleDocs))
+}
+
+func detectArrayPromotionsFromDocsR71(idx *schema.IndexSchema, decodedDocs []map[string]any) *esast.MappingSpec {
+	if idx == nil || len(idx.Fields) == 0 || len(decodedDocs) == 0 {
+		return nil
+	}
+	partCol := idx.AutoPartitionDateColumn()
 	promotedPaths := make(map[string]schema.FieldBinding)
-	for _, docBytes := range sampleDocs {
-		if len(docBytes) == 0 {
-			continue
-		}
-		var doc map[string]any
-		dec := json.NewDecoder(bytes.NewReader(docBytes))
-		dec.UseNumber()
-		if err := dec.Decode(&doc); err != nil {
+	for _, doc := range decodedDocs {
+		if len(doc) == 0 {
 			continue
 		}
 		for _, fb := range idx.Fields {
 			if fb.Kind != schema.StoragePromotedScalar || len(fb.SourceJSONPath) == 0 {
+				continue
+			}
+			// Never array-promote pure text-like fields, rank_feature, aggregate_metric_double, or the AUTO PARTITION key column;
+			// however, allow promotion when a text-like parent has non-text multi-fields (e.g. tags.keyword) still in scalar storage.
+			if schema.IsTextLikeESType(fb.ESType) {
+				hasScalarSubfield := false
+				subPrefix := fb.ESFieldPath + "."
+				for k, sub := range idx.Fields {
+					if strings.HasPrefix(k, subPrefix) && sub.Kind == schema.StoragePromotedScalar &&
+						!schema.IsTextLikeESType(sub.ESType) && sub.ESType != "rank_feature" && sub.ESType != "aggregate_metric_double" {
+						hasScalarSubfield = true
+						break
+					}
+				}
+				if !hasScalarSubfield {
+					continue
+				}
+			}
+			if fb.ESType == "rank_feature" || fb.ESType == "aggregate_metric_double" ||
+				(partCol != "" && fb.ColumnName == partCol) {
 				continue
 			}
 			dotPath := strings.Join(fb.SourceJSONPath, ".")
@@ -27847,6 +28163,12 @@ func detectArrayPromotions(idx *schema.IndexSchema, sampleDocs []json.RawMessage
 				continue
 			}
 			if _, already := promotedPaths[dotPath]; already {
+				continue
+			}
+			if fb.ESType == "geo_point" {
+				if hasMultiGeoPointArrayAtPathR71(doc, fb.SourceJSONPath) {
+					promotedPaths[dotPath] = fb
+				}
 				continue
 			}
 			if hasJSONArrayAtPath(doc, fb.SourceJSONPath) {
@@ -27883,6 +28205,38 @@ func detectArrayPromotions(idx *schema.IndexSchema, sampleDocs []json.RawMessage
 		})
 	}
 	return delta
+}
+
+func hasMultiGeoPointArrayAtPathR71(node any, path []string) bool {
+	if node == nil {
+		return false
+	}
+	if len(path) == 0 {
+		arr, isArr := node.([]any)
+		if !isArr || len(arr) == 0 {
+			return false
+		}
+		// A 2-element [lon, lat] numeric coordinate pair is a single ES geo_point, NOT an array of geo_points.
+		return !schema.IsGeoPointLonLatArray(arr)
+	}
+	switch curr := node.(type) {
+	case map[string]any:
+		if next, ok := curr[path[0]]; ok && hasMultiGeoPointArrayAtPathR71(next, path[1:]) {
+			return true
+		}
+		if len(path) > 1 {
+			if flat, ok := curr[strings.Join(path, ".")]; ok && hasMultiGeoPointArrayAtPathR71(flat, nil) {
+				return true
+			}
+		}
+	case []any:
+		for _, elem := range curr {
+			if hasMultiGeoPointArrayAtPathR71(elem, path) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasJSONNonNilAtPath(node any, path []string) bool {

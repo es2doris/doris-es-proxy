@@ -7856,7 +7856,16 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				kObj["__owner_roles_snapshot"] = nextSnap
 				updatedIDs = append(updatedIDs, idStr)
 			}
+			persistedKeys := make(map[string]map[string]any, len(updatedIDs))
+			for _, idStr := range updatedIDs {
+				if kObj := s.securityAPIKeys[idStr]; kObj != nil {
+					persistedKeys[idStr] = deepCloneDocMap(kObj)
+				}
+			}
 			s.mu.Unlock()
+			for idStr, kObj := range persistedKeys {
+				s.persistSecurityAPIKeyCatalogR71(r.Context(), idStr, kObj)
+			}
 			if len(updatedIDs) > 0 {
 				s.bumpSecurityEpoch()
 			}
@@ -7922,7 +7931,14 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				changed = true
 			}
 			kObj["__owner_roles_snapshot"] = nextSnap
+			var persistedKey map[string]any
+			if changed {
+				persistedKey = deepCloneDocMap(kObj)
+			}
 			s.mu.Unlock()
+			if persistedKey != nil {
+				s.persistSecurityAPIKeyCatalogR71(r.Context(), keyID, persistedKey)
+			}
 			if changed {
 				s.bumpSecurityEpoch()
 			}

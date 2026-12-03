@@ -65,46 +65,38 @@ type shardRequestCacheStoreR63 struct {
 	bytesByIdx     map[string]int64
 }
 
-var (
-	serverShardReqCachesMuR63 sync.Mutex
-	serverShardReqCachesR63   = make(map[*Server]*shardRequestCacheStoreR63)
-)
+func newShardRequestCacheStoreR63() *shardRequestCacheStoreR63 {
+	return &shardRequestCacheStoreR63{
+		entries:        make(map[string]shardRequestCacheEntryR63),
+		lruList:        list.New(),
+		lruIndex:       make(map[string]*list.Element),
+		maxSize:        defaultShardRequestCacheMaxEntriesR63,
+		maxBytes:       defaultShardRequestCacheMaxBytesR63,
+		maxEntryBytes:  defaultShardRequestCacheMaxEntryBytesR63,
+		hitsByIdx:      make(map[string]int64),
+		missesByIdx:    make(map[string]int64),
+		evictionsByIdx: make(map[string]int64),
+		bytesByIdx:     make(map[string]int64),
+	}
+}
 
 func (s *Server) getOrCreateShardRequestCacheR63() *shardRequestCacheStoreR63 {
 	if s == nil {
 		return nil
 	}
-	serverShardReqCachesMuR63.Lock()
-	defer serverShardReqCachesMuR63.Unlock()
-	st := serverShardReqCachesR63[s]
-	if st == nil {
-		st = &shardRequestCacheStoreR63{
-			entries:        make(map[string]shardRequestCacheEntryR63),
-			lruList:        list.New(),
-			lruIndex:       make(map[string]*list.Element),
-			maxSize:        defaultShardRequestCacheMaxEntriesR63,
-			maxBytes:       defaultShardRequestCacheMaxBytesR63,
-			maxEntryBytes:  defaultShardRequestCacheMaxEntryBytesR63,
-			hitsByIdx:      make(map[string]int64),
-			missesByIdx:    make(map[string]int64),
-			evictionsByIdx: make(map[string]int64),
-			bytesByIdx:     make(map[string]int64),
+	s.shardReqCacheOnce.Do(func() {
+		if s.shardReqCache == nil {
+			s.shardReqCache = newShardRequestCacheStoreR63()
 		}
-		serverShardReqCachesR63[s] = st
-	}
-	return st
+	})
+	return s.shardReqCache
 }
 
 func (s *Server) invalidateShardRequestCacheR63() {
-	if s == nil {
+	if s == nil || s.shardReqCache == nil {
 		return
 	}
-	serverShardReqCachesMuR63.Lock()
-	st := serverShardReqCachesR63[s]
-	serverShardReqCachesMuR63.Unlock()
-	if st == nil {
-		return
-	}
+	st := s.shardReqCache
 	st.mu.Lock()
 	clear(st.entries)
 	if st.lruList != nil {
@@ -117,12 +109,22 @@ func (s *Server) invalidateShardRequestCacheR63() {
 }
 
 func (s *Server) cleanupShardRequestCacheR63() {
-	if s == nil {
+	if s == nil || s.shardReqCache == nil {
 		return
 	}
-	serverShardReqCachesMuR63.Lock()
-	delete(serverShardReqCachesR63, s)
-	serverShardReqCachesMuR63.Unlock()
+	st := s.shardReqCache
+	st.mu.Lock()
+	clear(st.entries)
+	if st.lruList != nil {
+		st.lruList.Init()
+	}
+	clear(st.lruIndex)
+	st.totalBytes = 0
+	clear(st.hitsByIdx)
+	clear(st.missesByIdx)
+	clear(st.evictionsByIdx)
+	clear(st.bytesByIdx)
+	st.mu.Unlock()
 }
 
 // isShardRequestCacheEnabledForSearchR63 implements Elasticsearch's shard request cache eligibility rules:
@@ -255,6 +257,17 @@ func (s *Server) buildShardRequestCacheKeyR63(
 	req *esast.SearchRequest,
 	rawBody []byte,
 ) string {
+	return s.buildShardRequestCacheKeyWithAuthR71(httpReq, "", cacheTargets, targets, req, rawBody)
+}
+
+func (s *Server) buildShardRequestCacheKeyWithAuthR71(
+	httpReq *http.Request,
+	precomputedAuthDigest string,
+	cacheTargets []string,
+	targets []string,
+	req *esast.SearchRequest,
+	rawBody []byte,
+) string {
 	h := sha256.New()
 	sortedTargets := append([]string(nil), cacheTargets...)
 	sort.Strings(sortedTargets)
@@ -291,7 +304,13 @@ func (s *Server) buildShardRequestCacheKeyR63(
 		_, _ = h.Write([]byte(mappingDigest))
 		_, _ = h.Write([]byte{';'})
 	}
-	s.appendAuthPrincipalToCacheKeyLockedR65(h, httpReq)
+	if precomputedAuthDigest != "" {
+		_, _ = h.Write([]byte("authDigest="))
+		_, _ = h.Write([]byte(precomputedAuthDigest))
+		_, _ = h.Write([]byte{';'})
+	} else {
+		s.appendAuthPrincipalToCacheKeyLockedR65(h, httpReq)
+	}
 	s.mu.RUnlock()
 
 	if httpReq != nil && httpReq.URL != nil {
@@ -301,8 +320,10 @@ func (s *Server) buildShardRequestCacheKeyR63(
 				_, _ = fmt.Fprintf(h, "qp:%s=%s;", k, strings.Join(vals, "\x1f"))
 			}
 		}
-		if rsp := formatResponseShapingQueryParamsForCacheR67(q); rsp != "" {
-			_, _ = h.Write([]byte(rsp))
+		if precomputedAuthDigest == "" {
+			if rsp := formatResponseShapingQueryParamsForCacheR67(q); rsp != "" {
+				_, _ = h.Write([]byte(rsp))
+			}
 		}
 	}
 	if len(bytes.TrimSpace(rawBody)) > 0 {
@@ -457,46 +478,69 @@ func (st *shardRequestCacheStoreR63) touchOrderLocked(key string) {
 	st.lruIndex[key] = st.lruList.PushBack(key)
 }
 
-func (s *Server) lookupShardRequestCacheR63(key string) (map[string]any, []string, bool) {
+func (s *Server) lookupShardRequestCacheRawR63(key string) ([]byte, []string, bool) {
 	st := s.getOrCreateShardRequestCacheR63()
 	if st == nil || key == "" {
 		return nil, nil, false
 	}
 	nowNs := time.Now().UnixNano()
-	st.mu.Lock()
+	st.mu.RLock()
 	entry, ok := st.entries[key]
-	if ok && entry.expiresAtNs > 0 && nowNs > entry.expiresAtNs {
-		st.removeFromOrderLocked(key)
-		evBytes := int64(len(entry.payload))
-		st.totalBytes -= evBytes
-		if st.totalBytes < 0 {
-			st.totalBytes = 0
-		}
-		for _, et := range entry.targets {
-			st.evictionsByIdx[et]++
-			st.bytesByIdx[et] -= evBytes
-			if st.bytesByIdx[et] < 0 {
-				st.bytesByIdx[et] = 0
+	if !ok || len(entry.payload) == 0 {
+		st.mu.RUnlock()
+		return nil, nil, false
+	}
+	if entry.expiresAtNs > 0 && nowNs > entry.expiresAtNs {
+		st.mu.RUnlock()
+		st.mu.Lock()
+		if e2, still := st.entries[key]; still && e2.expiresAtNs > 0 && time.Now().UnixNano() > e2.expiresAtNs {
+			st.removeFromOrderLocked(key)
+			evBytes := int64(len(e2.payload))
+			st.totalBytes -= evBytes
+			if st.totalBytes < 0 {
+				st.totalBytes = 0
 			}
+			for _, et := range e2.targets {
+				st.evictionsByIdx[et]++
+				st.bytesByIdx[et] -= evBytes
+				if st.bytesByIdx[et] < 0 {
+					st.bytesByIdx[et] = 0
+				}
+			}
+			delete(st.entries, key)
 		}
-		delete(st.entries, key)
 		st.mu.Unlock()
 		return nil, nil, false
 	}
-	if ok && len(entry.payload) > 0 {
-		st.touchOrderLocked(key)
+	payload := entry.payload
+	var unindexed []string
+	if len(entry.unindexedField) > 0 {
+		unindexed = append([]string(nil), entry.unindexedField...)
 	}
-	st.mu.Unlock()
-	if !ok || len(entry.payload) == 0 {
+	needTouch := st.lruList != nil && st.lruList.Len() > 1 && st.lruIndex[key] != nil && st.lruIndex[key] != st.lruList.Back()
+	st.mu.RUnlock()
+	if needTouch {
+		st.mu.Lock()
+		if _, still := st.entries[key]; still {
+			st.touchOrderLocked(key)
+		}
+		st.mu.Unlock()
+	}
+	return payload, unindexed, true
+}
+
+func (s *Server) lookupShardRequestCacheR63(key string) (map[string]any, []string, bool) {
+	payload, unindexed, ok := s.lookupShardRequestCacheRawR63(key)
+	if !ok || len(payload) == 0 {
 		return nil, nil, false
 	}
 	var cloned map[string]any
-	dec := json.NewDecoder(bytes.NewReader(entry.payload))
+	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()
 	if err := dec.Decode(&cloned); err != nil || cloned == nil {
 		return nil, nil, false
 	}
-	return cloned, append([]string(nil), entry.unindexedField...), true
+	return cloned, unindexed, true
 }
 
 func (s *Server) recordShardRequestCacheHitR63(targets []string) {
@@ -513,13 +557,9 @@ func (s *Server) recordShardRequestCacheHitR63(targets []string) {
 	st.mu.Unlock()
 }
 
-func (s *Server) storeAndRecordShardRequestCacheMissR63(key string, targets []string, resp map[string]any, unindexed []string) {
+func (s *Server) storeRawAndRecordShardRequestCacheMissR71(key string, targets []string, encoded []byte, unindexed []string) {
 	st := s.getOrCreateShardRequestCacheR63()
-	if st == nil || key == "" || resp == nil {
-		return
-	}
-	encoded, err := json.Marshal(resp)
-	if err != nil {
+	if st == nil || key == "" || len(encoded) == 0 {
 		return
 	}
 	st.mu.Lock()
@@ -597,6 +637,17 @@ func (s *Server) storeAndRecordShardRequestCacheMissR63(key string, targets []st
 		targets:        cpTargets,
 		expiresAtNs:    time.Now().Add(ttl).UnixNano(),
 	}
+}
+
+func (s *Server) storeAndRecordShardRequestCacheMissR63(key string, targets []string, resp map[string]any, unindexed []string) {
+	if s == nil || key == "" || resp == nil {
+		return
+	}
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	s.storeRawAndRecordShardRequestCacheMissR71(key, targets, encoded, unindexed)
 }
 
 func (s *Server) clearShardRequestCacheEntriesR63(targets []string) {
@@ -690,15 +741,10 @@ func (s *Server) purgeShardRequestCacheIndicesR63(targets []string) {
 }
 
 func (s *Server) getShardRequestCacheStatsR63(indexName string) (hits, misses, evictions, memBytes int64) {
-	if s == nil || indexName == "" {
+	if s == nil || indexName == "" || s.shardReqCache == nil {
 		return 0, 0, 0, 0
 	}
-	serverShardReqCachesMuR63.Lock()
-	st := serverShardReqCachesR63[s]
-	serverShardReqCachesMuR63.Unlock()
-	if st == nil {
-		return 0, 0, 0, 0
-	}
+	st := s.shardReqCache
 	st.mu.RLock()
 	hits = st.hitsByIdx[indexName]
 	misses = st.missesByIdx[indexName]

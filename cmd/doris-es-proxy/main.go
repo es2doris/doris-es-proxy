@@ -421,6 +421,8 @@ func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			return runDDLSubcommandErr(args[1:], stdin, stdout, stderr)
 		case "doctor":
 			return runDoctorSubcommandErr(args[1:], stdout, stderr)
+		case "probe":
+			return runProbeSubcommandErr(ctx, args[1:], stdout, stderr)
 		case "migrate-schema":
 			return runMigrateSchemaSubcommandErr(args[1:], stdout, stderr)
 		case "sleep":
@@ -428,6 +430,53 @@ func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		}
 	}
 	return runServerErr(ctx, args, stderr, listenFn)
+}
+
+func runProbeSubcommandErr(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	timeout := fs.Duration("timeout", 3*time.Second, "HTTP probe timeout")
+	insecure := fs.Bool("insecure", false, "Skip TLS certificate verification when probing HTTPS endpoints")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *timeout <= 0 {
+		return fmt.Errorf("--timeout must be > 0, got %s", *timeout)
+	}
+	targetURL := "http://127.0.0.1:9200/healthz"
+	if fs.NArg() > 0 && strings.TrimSpace(fs.Arg(0)) != "" {
+		targetURL = strings.TrimSpace(fs.Arg(0))
+	}
+	u, err := url.Parse(targetURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid probe URL %q", redactURLCredentials(targetURL))
+	}
+	client := &http.Client{Timeout: *timeout}
+	if *insecure && strings.EqualFold(u.Scheme, "https") {
+		client.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- explicit --insecure CLI flag for self-signed health probe
+		}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	// #nosec G704 -- operator-supplied probe URL in CLI probe subcommand
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("probe %s failed: %w", redactURLCredentials(targetURL), err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("probe %s returned HTTP %d", redactURLCredentials(targetURL), resp.StatusCode)
+	}
+	if stdout != nil {
+		_, _ = fmt.Fprintf(stdout, "OK (HTTP %d)\n", resp.StatusCode)
+	}
+	return nil
 }
 
 func runSleepSubcommandErr(ctx context.Context, args []string) error {
@@ -1306,10 +1355,13 @@ func checkDoctorFEHTTP(ctx context.Context, rawEndpoints, defaultUser, defaultPa
 		},
 	}
 	lastStatus := 0
+	lastErrStatus := 0
+	var errs []string
 	for _, rawEP := range endpoints {
 		u, err := url.Parse(rawEP)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return 0, fmt.Errorf("invalid FE HTTP URL %q", redactURLCredentials(rawEP))
+			errs = append(errs, fmt.Sprintf("invalid FE HTTP URL %q", redactURLCredentials(rawEP)))
+			continue
 		}
 		reqUser, reqPass := defaultUser, defaultPass
 		hasAuth := defaultPass != ""
@@ -1326,19 +1378,22 @@ func checkDoctorFEHTTP(ctx context.Context, rawEndpoints, defaultUser, defaultPa
 		baseEP := strings.TrimRight(u.String(), "/")
 		probePaths := []string{"/api/bootstrap", "/api/health"}
 		var resp *http.Response
+		var epErr error
 		for idx, p := range probePaths {
 			target := baseEP + p
 			// #nosec G704 -- operator-supplied --doris-http endpoint in CLI doctor subcommand
 			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 			if reqErr != nil {
-				return 0, reqErr
+				epErr = reqErr
+				break
 			}
 			if hasAuth && (reqUser != "" || reqPass != "") {
 				req.SetBasicAuth(reqUser, reqPass)
 			}
 			resp, err = client.Do(req)
 			if err != nil {
-				return 0, err
+				epErr = err
+				break
 			}
 			if resp.StatusCode == http.StatusNotFound && idx == 0 {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -1347,12 +1402,23 @@ func checkDoctorFEHTTP(ctx context.Context, rawEndpoints, defaultUser, defaultPa
 			}
 			break
 		}
+		if epErr != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", redactURLCredentials(rawEP), epErr))
+			continue
+		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 		lastStatus = resp.StatusCode
 		if resp.StatusCode >= 400 {
-			return resp.StatusCode, fmt.Errorf("HTTP %d from %s", resp.StatusCode, redactURLCredentials(rawEP))
+			lastErrStatus = resp.StatusCode
+			errs = append(errs, fmt.Sprintf("HTTP %d from %s", resp.StatusCode, redactURLCredentials(rawEP)))
 		}
+	}
+	if len(errs) > 0 {
+		if len(endpoints) == 1 {
+			return lastErrStatus, errors.New(errs[0])
+		}
+		return lastErrStatus, fmt.Errorf("unhealthy FE endpoints (%d/%d): %s", len(errs), len(endpoints), strings.Join(errs, "; "))
 	}
 	return lastStatus, nil
 }

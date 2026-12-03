@@ -27,4 +27,5 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}"
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /out/doris-es-proxy /doris-es-proxy
 EXPOSE 9200
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 CMD ["/doris-es-proxy", "probe", "http://127.0.0.1:9200/healthz"]
 ENTRYPOINT ["/doris-es-proxy"]

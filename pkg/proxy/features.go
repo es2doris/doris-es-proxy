@@ -690,6 +690,7 @@ func (vw *vendorMediaTypeGuardWriterR64) Flush() {
 // 4. Optional `Accept-Encoding: gzip` outbound response compression
 func (s *Server) withWireMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&s.totalHTTPRequests, 1)
 		reqStart := time.Now()
 		reqPath := "/"
 		if r != nil && r.URL != nil && r.URL.Path != "" {
@@ -844,7 +845,6 @@ func (s *Server) withWireMiddleware(next http.Handler) http.Handler {
 			w = fw
 		}
 
-		atomic.AddInt64(&s.totalHTTPRequests, 1)
 		if trimmedPath == "_component_template" || strings.HasPrefix(trimmedPath, "_component_template/") {
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
 				s.serveGetComponentTemplateR62Admin(w, r)
@@ -5255,9 +5255,10 @@ type AutoIndexRecommendation struct {
 
 // SlowQueryTracker maintains a thread-safe ring buffer of query executions and dynamic field access counts.
 type SlowQueryTracker struct {
-	mu            sync.RWMutex
-	entries       []SlowQueryEntry
-	unindexedFreq map[string]map[string]int64 // index -> field -> count
+	mu                    sync.RWMutex
+	entries               []SlowQueryEntry
+	unindexedFreq         map[string]map[string]int64 // index -> field -> count
+	unindexedVariantTotal atomic.Uint64
 }
 
 func newSlowQueryTracker() *SlowQueryTracker {
@@ -5301,6 +5302,7 @@ func (t *SlowQueryTracker) recordWithThreshold(entry SlowQueryEntry, threshold i
 				}
 			}
 			byField[f]++
+			t.unindexedVariantTotal.Add(1)
 			if threshold > 0 && byField[f] >= threshold {
 				promoteFields = append(promoteFields, f)
 				delete(byField, f)
@@ -18478,13 +18480,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 
 	s.slowTracker.mu.RLock()
 	numSlowQueries := len(s.slowTracker.entries)
-	var unindexedTotal int64
-	for _, fields := range s.slowTracker.unindexedFreq {
-		for _, c := range fields {
-			unindexedTotal += c
-		}
-	}
 	s.slowTracker.mu.RUnlock()
+	unindexedTotal := s.slowTracker.unindexedVariantTotal.Load()
 
 	s.shadowVerifier.mu.RLock()
 	shadowTotal := s.shadowVerifier.totalQueries

@@ -67,20 +67,25 @@ type catalogCompiledIndexDeltaR67 struct {
 }
 
 type catalogParsedDeltaR67 struct {
-	entityType string
-	entityKey  string
-	deleted    bool
-	idxDelta   *catalogCompiledIndexDeltaR67
-	tpl        esast.IndexTemplateRequest
-	comp       map[string]any
-	pipe       map[string]any
-	pol        map[string]any
-	aliasTgt   []string
-	aliasMeta  map[string]AliasMetadata
-	ds         map[string]any
-	ilmPol     map[string]any
-	script     map[string]any
-	seqState   persistedIndexSeqState
+	entityType   string
+	entityKey    string
+	deleted      bool
+	idxDelta     *catalogCompiledIndexDeltaR67
+	tpl          esast.IndexTemplateRequest
+	comp         map[string]any
+	pipe         map[string]any
+	pol          map[string]any
+	aliasTgt     []string
+	aliasMeta    map[string]AliasMetadata
+	ds           map[string]any
+	ilmPol       map[string]any
+	script       map[string]any
+	seqState     persistedIndexSeqState
+	secUser      map[string]any
+	secRole      map[string]any
+	secAPIKey    map[string]any
+	clusterPers  map[string]any
+	clusterTrans map[string]any
 }
 
 type refCountedDDLLockR69 struct {
@@ -119,6 +124,23 @@ type CatalogSyncer struct {
 	lastSyncUnixNs      atomic.Int64
 	lastFullReconcileAt atomic.Int64
 	intervalNs          atomic.Int64
+
+	localWriteMu    sync.Mutex
+	localWriteSeq   atomic.Int64
+	localWriteByKey map[string]int64
+}
+
+func (cs *CatalogSyncer) recordLocalCatalogWriteR71(entityType, entityKey string) {
+	if cs == nil || entityType == "" || entityKey == "" {
+		return
+	}
+	seq := cs.localWriteSeq.Add(1)
+	cs.localWriteMu.Lock()
+	if cs.localWriteByKey == nil {
+		cs.localWriteByKey = make(map[string]int64)
+	}
+	cs.localWriteByKey[entityType+"\x00"+entityKey] = seq
+	cs.localWriteMu.Unlock()
 }
 
 func newCatalogSyncer(s *Server) *CatalogSyncer {
@@ -242,8 +264,8 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 		return out
 	}
 
-	var spec esast.MappingSpec
 	var metaEnv struct {
+		esast.MappingSpec
 		DefaultPipeline            string           `json:"_default_pipeline,omitempty"`
 		FinalPipeline              string           `json:"_final_pipeline,omitempty"`
 		CustomSettings             map[string]any   `json:"_custom_settings,omitempty"`
@@ -264,9 +286,9 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 		DorisVectorANNColumns      []string         `json:"_doris_vector_ann_columns,omitempty"`
 	}
 	if len(strings.TrimSpace(e.PayloadJSON)) > 0 && e.PayloadJSON != "null" {
-		_ = json.Unmarshal([]byte(e.PayloadJSON), &spec)
 		_ = json.Unmarshal([]byte(e.PayloadJSON), &metaEnv)
 	}
+	spec := metaEnv.MappingSpec
 	var specPtr *esast.MappingSpec
 	if len(spec.Properties) > 0 || len(spec.Runtime) > 0 || spec.Dynamic != nil || spec.Subobjects != nil || spec.Routing != nil ||
 		len(spec.DynamicTemplates) > 0 || spec.DateDetection != nil || spec.NumericDetection != nil || len(spec.DynamicDateFormats) > 0 ||
@@ -396,9 +418,10 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	lastFull := cs.lastFullReconcileAt.Load()
 	needFullReconcile := !wasSyncedOnce || since <= 0 || lastFull <= 0 || time.Since(time.Unix(0, lastFull)) >= defaultCatalogFullReconcileIntervalR69
 	var (
-		entries  []CatalogEntry
-		err      error
-		usedFull bool
+		entries            []CatalogEntry
+		err                error
+		usedFull           bool
+		sweepStartWriteSeq int64
 	)
 	if inc, okInc := s.backend.(IncrementalCatalogBackend); okInc && !needFullReconcile {
 		lookback := defaultCatalogWatermarkLookbackMsR69
@@ -412,6 +435,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		entries, err = inc.LoadCatalogEntriesSince(ctx, s.dorisDB, querySince)
 	} else {
 		usedFull = true
+		sweepStartWriteSeq = cs.localWriteSeq.Load()
 		entries, err = cb.LoadCatalogEntries(ctx, s.dorisDB)
 	}
 	if err != nil {
@@ -424,6 +448,16 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		cs.lastFullReconcileAt.Store(now.UnixNano())
 	}
 
+	var presentKeys map[string]struct{}
+	if usedFull {
+		presentKeys = make(map[string]struct{}, len(entries))
+		for _, e := range entries {
+			if e.PayloadJSON != "__DELETED__" {
+				presentKeys[e.EntityType+"\x00"+e.EntityKey] = struct{}{}
+			}
+		}
+	}
+
 	cs.stateMu.Lock()
 	retent := cs.tombstoneRetent
 	if retent <= 0 {
@@ -432,7 +466,25 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	retentMs := retent.Milliseconds()
 	shouldPurge := time.Since(cs.lastPurgeAt) >= minCatalogTombstonePurgeIntervalR67
 
-	if len(entries) == 0 {
+	var staleAbsentKeys []string
+	if usedFull {
+		cs.localWriteMu.Lock()
+		for dk, dg := range cs.seenDigests {
+			if dg.payloadHash == deletedCatalogPayloadHashR68 {
+				continue
+			}
+			if _, ok := presentKeys[dk]; ok {
+				continue
+			}
+			if cs.localWriteByKey != nil && cs.localWriteByKey[dk] > sweepStartWriteSeq {
+				continue
+			}
+			staleAbsentKeys = append(staleAbsentKeys, dk)
+		}
+		cs.localWriteMu.Unlock()
+	}
+
+	if len(entries) == 0 && len(staleAbsentKeys) == 0 {
 		var expiredTombstoneKeys []string
 		if shouldPurge {
 			for dk, dg := range cs.seenDigests {
@@ -535,7 +587,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		}
 	}
 
-	if len(changed) == 0 {
+	if len(changed) == 0 && len(staleAbsentKeys) == 0 {
 		if maxEpoch > cs.lastEpochMs.Load() {
 			cs.lastEpochMs.Store(maxEpoch)
 		}
@@ -544,7 +596,18 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	}
 
 	// Parse & compile all changed schemas OUTSIDE s.mu.Lock().
-	parsed := make([]catalogParsedDeltaR67, 0, len(changed))
+	parsed := make([]catalogParsedDeltaR67, 0, len(changed)+len(staleAbsentKeys))
+	for _, dk := range staleAbsentKeys {
+		et, ek, okCut := strings.Cut(dk, "\x00")
+		if !okCut || et == "" || ek == "" {
+			continue
+		}
+		parsed = append(parsed, catalogParsedDeltaR67{
+			entityType: et,
+			entityKey:  ek,
+			deleted:    true,
+		})
+	}
 
 	for _, e := range changed {
 		isDeleted := e.PayloadJSON == "__DELETED__"
@@ -628,6 +691,40 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 					continue
 				}
 			}
+		case "security_user":
+			if !isDeleted {
+				if err := json.Unmarshal([]byte(e.PayloadJSON), &pd.secUser); err != nil || pd.secUser == nil {
+					continue
+				}
+				delete(pd.secUser, "password")
+			}
+		case "security_role":
+			if !isDeleted {
+				if err := json.Unmarshal([]byte(e.PayloadJSON), &pd.secRole); err != nil || pd.secRole == nil {
+					continue
+				}
+			}
+		case "security_api_key":
+			if !isDeleted {
+				if err := json.Unmarshal([]byte(e.PayloadJSON), &pd.secAPIKey); err != nil || pd.secAPIKey == nil {
+					continue
+				}
+				delete(pd.secAPIKey, "api_key")
+				delete(pd.secAPIKey, "secret")
+				delete(pd.secAPIKey, "encoded")
+			}
+		case "cluster_settings":
+			if !isDeleted {
+				var csPayload struct {
+					Persistent map[string]any `json:"persistent"`
+					Transient  map[string]any `json:"transient"`
+				}
+				if err := json.Unmarshal([]byte(e.PayloadJSON), &csPayload); err != nil {
+					continue
+				}
+				pd.clusterPers = csPayload.Persistent
+				pd.clusterTrans = csPayload.Transient
+			}
 		default:
 			continue
 		}
@@ -638,6 +735,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	affectedIndices := make([]string, 0, len(parsed))
 	var deletedIndices []string
 	stateChangedForCache := false
+	securityChanged := false
 	s.mu.Lock()
 	for _, pd := range parsed {
 		switch pd.entityType {
@@ -667,12 +765,25 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			}
 		case "index":
 			if pd.deleted {
-				if _, existed := s.indices[pd.entityKey]; existed {
+				prevIdx := s.indices[pd.entityKey]
+				if prevIdx != nil {
 					stateChangedForCache = true
 					deletedIndices = append(deletedIndices, pd.entityKey)
 				}
 				cs.DeleteIndexDDLLock(pd.entityKey)
 				delete(s.indices, pd.entityKey)
+				if prevIdx != nil && prevIdx.DorisTable != "" && s.tableKeyModels != nil {
+					stillUsed := false
+					for _, other := range s.indices {
+						if other != nil && other.DorisTable == prevIdx.DorisTable {
+							stillUsed = true
+							break
+						}
+					}
+					if !stillUsed {
+						delete(s.tableKeyModels, prevIdx.DorisTable)
+					}
+				}
 				delete(s.indexDefaultPipelines, pd.entityKey)
 				delete(s.indexFinalPipelines, pd.entityKey)
 				delete(s.indexCustomSettings, pd.entityKey)
@@ -813,6 +924,12 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				affectedIndices = append(affectedIndices, pd.entityKey)
 			}
 			s.indices[pd.entityKey] = compiled
+			if compiled.DorisTable != "" {
+				if s.tableKeyModels == nil {
+					s.tableKeyModels = make(map[string]string)
+				}
+				s.tableKeyModels[compiled.DorisTable] = strings.TrimSpace(compiled.TableKeyModel)
+			}
 			if d.defaultPipeline != "" {
 				s.indexDefaultPipelines[pd.entityKey] = d.defaultPipeline
 			} else {
@@ -928,11 +1045,91 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 					affectedIndices = append(affectedIndices, pd.entityKey)
 				}
 			}
+		case "security_user":
+			if pd.deleted {
+				if _, existed := s.securityUsers[pd.entityKey]; existed {
+					securityChanged = true
+					stateChangedForCache = true
+				}
+				delete(s.securityUsers, pd.entityKey)
+			} else if pd.secUser != nil {
+				if s.securityUsers == nil {
+					s.securityUsers = make(map[string]map[string]any)
+				}
+				if prev := s.securityUsers[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.secUser) {
+					securityChanged = true
+					stateChangedForCache = true
+				}
+				s.securityUsers[pd.entityKey] = pd.secUser
+			}
+		case "security_role":
+			if pd.deleted {
+				if _, existed := s.securityRoles[pd.entityKey]; existed {
+					securityChanged = true
+					stateChangedForCache = true
+				}
+				delete(s.securityRoles, pd.entityKey)
+			} else if pd.secRole != nil {
+				if s.securityRoles == nil {
+					s.securityRoles = make(map[string]map[string]any)
+				}
+				if prev := s.securityRoles[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.secRole) {
+					securityChanged = true
+					stateChangedForCache = true
+				}
+				s.securityRoles[pd.entityKey] = pd.secRole
+			}
+		case "security_api_key":
+			if pd.deleted {
+				if _, existed := s.securityAPIKeys[pd.entityKey]; existed {
+					securityChanged = true
+					stateChangedForCache = true
+				}
+				delete(s.securityAPIKeys, pd.entityKey)
+			} else if pd.secAPIKey != nil {
+				if s.securityAPIKeys == nil {
+					s.securityAPIKeys = make(map[string]map[string]any)
+				}
+				if prev := s.securityAPIKeys[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.secAPIKey) {
+					securityChanged = true
+					stateChangedForCache = true
+				}
+				s.securityAPIKeys[pd.entityKey] = pd.secAPIKey
+			}
+		case "cluster_settings":
+			if pd.deleted {
+				if len(s.clusterPersistentSettings) > 0 || len(s.clusterTransientSettings) > 0 {
+					stateChangedForCache = true
+				}
+				s.clusterPersistentSettings = make(map[string]any)
+				s.clusterTransientSettings = make(map[string]any)
+			} else {
+				nextPers := pd.clusterPers
+				if nextPers == nil {
+					nextPers = make(map[string]any)
+				}
+				nextTrans := pd.clusterTrans
+				if nextTrans == nil {
+					nextTrans = make(map[string]any)
+				}
+				if !catalogJSONEqualR67(s.clusterPersistentSettings, nextPers) || !catalogJSONEqualR67(s.clusterTransientSettings, nextTrans) {
+					stateChangedForCache = true
+				}
+				s.clusterPersistentSettings = nextPers
+				s.clusterTransientSettings = nextTrans
+			}
 		}
 	}
 	s.mu.Unlock()
 
+	if securityChanged {
+		s.bumpSecurityEpoch()
+	}
+
 	cs.stateMu.Lock()
+	for _, dk := range staleAbsentKeys {
+		delete(cs.seenDigests, dk)
+	}
 	for _, e := range changed {
 		dk := e.EntityType + "\x00" + e.EntityKey
 		if _, wasPurged := purgedDigestKeys[dk]; wasPurged {

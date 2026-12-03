@@ -272,6 +272,9 @@ func TestRound64_Infra_StreamLoadNonStreamLoadPathAndLabelAlreadyExists(t *testi
 		})
 		var calls atomic.Int32
 		sl.httpClient.Transport = round63RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/get_load_state") {
+				return newRound63JSONResponse(req, http.StatusNotFound, nil, `{}`), nil
+			}
 			idx := int(calls.Add(1)) - 1
 			if idx >= len(responses) {
 				idx = len(responses) - 1

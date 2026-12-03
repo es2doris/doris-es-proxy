@@ -103,9 +103,16 @@ func TestRound68AutoPartitionAndDuplicateKeyAndVectorANN(t *testing.T) {
 	}
 
 	// 4. CopyIndexMappingSettingsFrom propagates TableKeyModel / ANN / AutoPartition fields.
+	if sc.AutoPartitionInterval != "day" || sc.AutoPartitionColumn != "@timestamp" {
+		t.Fatalf("expected finalized AutoPartition (day, @timestamp), got (%q, %q)", sc.AutoPartitionInterval, sc.AutoPartitionColumn)
+	}
+	if scNoTS.AutoPartitionInterval != "hour" || scNoTS.AutoPartitionColumn != "_indexed_at" {
+		t.Fatalf("expected finalized fallback AutoPartition (hour, _indexed_at), got (%q, %q)", scNoTS.AutoPartitionInterval, scNoTS.AutoPartitionColumn)
+	}
 	dst := CompileIndexSchema("es_db", "logs_copy", nil)
 	dst.CopyIndexMappingSettingsFrom(sc)
 	dst.AutoPartitionInterval = ""
+	dst.AutoPartitionColumn = ""
 	src2 := &IndexSchema{
 		TableKeyModel:         "duplicate",
 		VectorANNActive:       true,

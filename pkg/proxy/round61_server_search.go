@@ -9229,6 +9229,9 @@ type searchExecMetaR61Search struct {
 	forceSyntheticSource     bool
 	includeNamedQueriesScore bool
 	skipTargetRBAC           bool
+	allowRawCacheJSON        bool
+	precomputedAuthDigest    string
+	cachedRawJSON            []byte
 	rawBody                  []byte
 	errPayload               map[string]any
 }

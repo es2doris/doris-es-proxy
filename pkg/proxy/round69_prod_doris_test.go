@@ -41,6 +41,7 @@ func TestRound69_SQLBackend_CatalogBucketsAndColCaps(t *testing.T) {
 
 	var ddlQueries []string
 	var delSignProbes atomic.Int64
+	var routingProbes atomic.Int64
 	var plainQueries atomic.Int64
 	db := openRound68MockDB(t, func(isExec bool, query string, _ []driver.NamedValue) round68SQLSpec {
 		if isExec {
@@ -51,7 +52,11 @@ func TestRound69_SQLBackend_CatalogBucketsAndColCaps(t *testing.T) {
 			delSignProbes.Add(1)
 			return round68SQLSpec{err: &mysql.MySQLError{Number: 1054, Message: "Unknown column '__DORIS_DELETE_SIGN__' in 'field list'"}}
 		}
-		if strings.Contains(query, "FROM `es_db`.`dup_docs`") {
+		if strings.Contains(query, "`_routing`") {
+			routingProbes.Add(1)
+			return round68SQLSpec{err: &mysql.MySQLError{Number: 1054, Message: "Unknown column '_routing' in 'field list'"}}
+		}
+		if strings.Contains(query, "FROM `es_db`.`dup_docs`") || strings.Contains(query, "FROM `es_db`.`other_docs`") {
 			plainQueries.Add(1)
 			return round68SQLSpec{
 				cols: []string{"_id", "_version", "_source"},
@@ -69,17 +74,27 @@ func TestRound69_SQLBackend_CatalogBucketsAndColCaps(t *testing.T) {
 		t.Fatalf("expected _es_catalog DDL with BUCKETS 4, got: %v", ddlQueries)
 	}
 
-	// First GetDocByID probes and caches missing optional columns on DUPLICATE KEY table.
+	// First GetDocByID uses non-hidden-column candidates first (0 __DORIS_DELETE_SIGN__ probes)
+	// and probes/caches missing optional columns (_routing) per table.
 	hit, found, err := sqlBE.GetDocByID(context.Background(), "es_db", "dup_docs", "doc-1")
 	if err != nil || !found || hit == nil || hit.ID != "doc-1" {
 		t.Fatalf("first GetDocByID failed: hit=%+v found=%v err=%v", hit, found, err)
 	}
-	firstDelProbes := delSignProbes.Load()
-	if firstDelProbes == 0 {
-		t.Fatalf("expected initial GetDocByID to probe __DORIS_DELETE_SIGN__")
+	if delSignProbes.Load() != 0 {
+		t.Fatalf("expected 0 __DORIS_DELETE_SIGN__ probes when non-hidden candidates run first, got %d", delSignProbes.Load())
+	}
+	firstRoutingProbes := routingProbes.Load()
+	if firstRoutingProbes == 0 {
+		t.Fatalf("expected initial GetDocByID to probe _routing before caching caps")
 	}
 
-	// Second GetDocByID and GetDocsByIDs skip __DORIS_DELETE_SIGN__ entirely using cached table caps.
+	// Seed a second table in cache to verify table-scoped DDL invalidation.
+	if _, _, err := sqlBE.GetDocByID(context.Background(), "es_db", "other_docs", "doc-1"); err != nil {
+		t.Fatalf("other_docs GetDocByID failed: %v", err)
+	}
+	probesAfterOther := routingProbes.Load()
+
+	// Second GetDocByID and GetDocsByIDs skip _routing entirely using cached table caps.
 	if _, _, err := sqlBE.GetDocByID(context.Background(), "es_db", "dup_docs", "doc-1"); err != nil {
 		t.Fatalf("second GetDocByID failed: %v", err)
 	}
@@ -87,19 +102,25 @@ func TestRound69_SQLBackend_CatalogBucketsAndColCaps(t *testing.T) {
 	if err != nil || len(m) != 1 {
 		t.Fatalf("GetDocsByIDs failed: %v %+v", err, m)
 	}
-	if delSignProbes.Load() != firstDelProbes {
-		t.Fatalf("expected cached column caps to eliminate extra __DORIS_DELETE_SIGN__ probes: want=%d got=%d", firstDelProbes, delSignProbes.Load())
+	if routingProbes.Load() != probesAfterOther {
+		t.Fatalf("expected cached column caps to eliminate extra _routing probes: want=%d got=%d", probesAfterOther, routingProbes.Load())
 	}
 
-	// ExecDDL invalidates table column capability cache.
+	// ExecDDL invalidates ONLY the altered table's column capability cache.
 	if err := sqlBE.ExecDDL(context.Background(), "ALTER TABLE `es_db`.`dup_docs` ADD COLUMN `extra` INT"); err != nil {
 		t.Fatalf("ExecDDL failed: %v", err)
+	}
+	if _, _, err := sqlBE.GetDocByID(context.Background(), "es_db", "other_docs", "doc-1"); err != nil {
+		t.Fatalf("other_docs GetDocByID post-DDL failed: %v", err)
+	}
+	if routingProbes.Load() != probesAfterOther {
+		t.Fatalf("expected other_docs tableColCaps to survive dup_docs DDL: want=%d got=%d", probesAfterOther, routingProbes.Load())
 	}
 	if _, _, err := sqlBE.GetDocByID(context.Background(), "es_db", "dup_docs", "doc-1"); err != nil {
 		t.Fatalf("post-DDL GetDocByID failed: %v", err)
 	}
-	if delSignProbes.Load() <= firstDelProbes {
-		t.Fatalf("expected ExecDDL to clear tableColCaps cache and re-probe")
+	if routingProbes.Load() <= probesAfterOther {
+		t.Fatalf("expected ExecDDL on dup_docs to clear dup_docs tableColCaps cache and re-probe")
 	}
 }
 

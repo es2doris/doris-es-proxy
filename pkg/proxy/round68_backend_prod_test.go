@@ -206,7 +206,8 @@ func TestRound68_Observability_HistogramMethodsRoutesEscapeAndPoolMetrics(t *tes
 	m.RecordHTTPRequest("get", "/_cluster/scanner_probe_1", 404, 10*time.Millisecond)
 	m.RecordHTTPRequest("POST", "/_security/probe_2", 401, 10*time.Millisecond)
 	m.RecordHTTPRequest("PATCH", "/my_index/_bogus_action", 400, 10*time.Millisecond)
-	m.RecordHTTPRequest("DELETE", "/my_index/_doc/_evil_type_op", 400, 10*time.Millisecond)
+	m.RecordHTTPRequest("DELETE", "/my_index/mytype/_evil_type_op", 400, 10*time.Millisecond)
+	m.RecordHTTPRequest("GET", "/my_index/_doc/_123", 200, 10*time.Millisecond)
 	m.RecordHTTPRequest("POST", "/my_index/_search", 200, 10*time.Millisecond)
 
 	var sb strings.Builder
@@ -225,6 +226,7 @@ func TestRound68_Observability_HistogramMethodsRoutesEscapeAndPoolMetrics(t *tes
 		`doris_es_proxy_http_requests_by_route_total{method="POST",route="/_security/_other",status_class="4xx"} 1`,
 		`doris_es_proxy_http_requests_by_route_total{method="PATCH",route="/{index}/_other",status_class="4xx"} 1`,
 		`doris_es_proxy_http_requests_by_route_total{method="DELETE",route="/{index}/_type/_other",status_class="4xx"} 1`,
+		`doris_es_proxy_http_requests_by_route_total{method="GET",route="/{index}/_doc",status_class="2xx"} 1`,
 		`doris_es_proxy_http_requests_by_route_total{method="POST",route="/{index}/_search",status_class="2xx"} 1`,
 		`doris_es_proxy_db_pool_connections{state="open"} 8`,
 		`doris_es_proxy_db_pool_max_open_connections 64`,
@@ -451,8 +453,8 @@ func TestRound68_SQLBackend_MetricsConditionalRawDocDuplicateKeyAndTombstonePurg
 	mu.Lock()
 	qGetCalls := len(queries) - qBeforeGet
 	mu.Unlock()
-	if qGetCalls != 2 {
-		t.Fatalf("expected skipDeleteSign to jump directly to DUPLICATE KEY candidate in 2 SQL calls, got %d", qGetCalls)
+	if qGetCalls != 1 {
+		t.Fatalf("expected non-hidden-column DUPLICATE KEY candidate to succeed in 1 SQL call without probing __DORIS_DELETE_SIGN__, got %d", qGetCalls)
 	}
 	docsMap, err := b.GetDocsByIDs(ctx, "es_db", "dup_tbl", []string{"dup-1"})
 	if err != nil || len(docsMap) != 1 || docsMap["dup-1"].Routing != "r-dup" {
@@ -785,6 +787,9 @@ func TestRound68_StreamLoad_DuplicateModelLabelSanitizeAbortedCommittedAndRetrie
 	sl.httpClient = &http.Client{
 		CheckRedirect: sl.checkStreamLoadRedirect,
 		Transport: round68RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/get_load_state") {
+				return newRound68JSONResp(req, http.StatusNotFound, `{}`), nil
+			}
 			mu.Lock()
 			labels = append(labels, req.Header.Get("label"))
 			lastHeaders = req.Header.Clone()
@@ -827,6 +832,9 @@ func TestRound68_StreamLoad_DuplicateModelLabelSanitizeAbortedCommittedAndRetrie
 	sl.httpClient = &http.Client{
 		CheckRedirect: sl.checkStreamLoadRedirect,
 		Transport: round68RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/get_load_state") {
+				return newRound68JSONResp(req, http.StatusNotFound, `{}`), nil
+			}
 			if callNum.Add(1) == 1 {
 				return newRound68JSONResp(req, http.StatusServiceUnavailable, `busy`), nil
 			}

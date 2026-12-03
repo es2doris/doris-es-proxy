@@ -283,7 +283,7 @@ func AggregateMetricSubColumns(b FieldBinding) []FieldBinding {
 	addSub := func(sfx string, dt DorisScalarType) {
 		subs = append(subs, FieldBinding{
 			ESFieldPath: b.ESFieldPath + "." + sfx,
-			ColumnName:  b.ColumnName + "__" + sfx,
+			ColumnName:  FormatDorisColumnWithSuffix(b.ColumnName, "__"+sfx),
 			Kind:        subKind,
 			DorisType:   dt,
 			ESType:      "double",
@@ -302,7 +302,7 @@ func AggregateMetricSubColumns(b FieldBinding) []FieldBinding {
 	if needVC {
 		subs = append(subs, FieldBinding{
 			ESFieldPath: b.ESFieldPath + ".value_count",
-			ColumnName:  b.ColumnName + "__value_count",
+			ColumnName:  FormatDorisColumnWithSuffix(b.ColumnName, "__value_count"),
 			Kind:        subKind,
 			DorisType:   DorisBigInt,
 			ESType:      "long",

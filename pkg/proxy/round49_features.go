@@ -4658,6 +4658,9 @@ func (s *Server) dropSingleIndexIfExistsR65(ctx context.Context, indexName strin
 	}
 	modifiedAliases := make(map[string][]string)
 	delete(s.indices, indexName)
+	if idxSchema != nil && idxSchema.DorisTable != "" {
+		delete(s.tableKeyModels, idxSchema.DorisTable)
+	}
 	delete(s.docRouting, indexName)
 	delete(s.docVersions, indexName)
 	delete(s.indexDefaultPipelines, indexName)
@@ -9200,10 +9203,12 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			if s.securityUsers == nil {
 				s.securityUsers = make(map[string]map[string]any)
 			}
+			var persistedUser map[string]any
 			if cur, okU := s.securityUsers[selfTarget]; okU && cur != nil {
 				cur["__password_pbkdf2"] = pwHashVal
 				delete(cur, "__password_sha256")
 				delete(cur, "password")
+				persistedUser = deepCloneDocMap(cur)
 			} else if selfTarget == "elastic" {
 				s.securityUsers["elastic"] = map[string]any{
 					"username":          "elastic",
@@ -9214,8 +9219,12 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					"enabled":           true,
 					"__password_pbkdf2": pwHashVal,
 				}
+				persistedUser = deepCloneDocMap(s.securityUsers["elastic"])
 			}
 			s.mu.Unlock()
+			if persistedUser != nil {
+				s.persistSecurityUserCatalogR71(r.Context(), selfTarget, persistedUser)
+			}
 			s.bumpSecurityEpoch()
 			writeJSON(w, http.StatusOK, map[string]any{})
 			return
@@ -9301,10 +9310,15 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 			switch action {
 			case "_enable":
+				var enabledUser map[string]any
 				if userObj != nil {
 					userObj["enabled"] = true
+					enabledUser = deepCloneDocMap(userObj)
 				}
 				s.mu.Unlock()
+				if enabledUser != nil {
+					s.persistSecurityUserCatalogR71(r.Context(), target, enabledUser)
+				}
 				s.bumpSecurityEpoch()
 				writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 			case "_disable":
@@ -9313,10 +9327,15 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "users may not update the enabled status of their own account")
 					return
 				}
+				var disabledUser map[string]any
 				if userObj != nil {
 					userObj["enabled"] = false
+					disabledUser = deepCloneDocMap(userObj)
 				}
 				s.mu.Unlock()
+				if disabledUser != nil {
+					s.persistSecurityUserCatalogR71(r.Context(), target, disabledUser)
+				}
 				s.bumpSecurityEpoch()
 				writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 			case "_password":
@@ -9343,10 +9362,12 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				if s.securityUsers == nil {
 					s.securityUsers = make(map[string]map[string]any)
 				}
+				var pwUser map[string]any
 				if cur, okU := s.securityUsers[target]; okU && cur != nil {
 					cur["__password_pbkdf2"] = pwHash
 					delete(cur, "__password_sha256")
 					delete(cur, "password")
+					pwUser = deepCloneDocMap(cur)
 				} else if target == "elastic" {
 					s.securityUsers["elastic"] = map[string]any{
 						"username":          "elastic",
@@ -9357,8 +9378,12 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						"enabled":           true,
 						"__password_pbkdf2": pwHash,
 					}
+					pwUser = deepCloneDocMap(s.securityUsers["elastic"])
 				}
 				s.mu.Unlock()
+				if pwUser != nil {
+					s.persistSecurityUserCatalogR71(r.Context(), target, pwUser)
+				}
 				s.bumpSecurityEpoch()
 				writeJSON(w, http.StatusOK, map[string]any{})
 			case "_clear_cache":
@@ -9445,7 +9470,9 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 			}
 			s.securityUsers[target] = userRecord
+			persistedUser := deepCloneDocMap(userRecord)
 			s.mu.Unlock()
+			s.persistSecurityUserCatalogR71(r.Context(), target, persistedUser)
 			s.bumpSecurityEpoch()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"created": !existed,
@@ -9515,6 +9542,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 			s.mu.Unlock()
 			if exists {
+				s.deleteSecurityUserCatalogR71(r.Context(), target)
 				s.bumpSecurityEpoch()
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"found": exists})
@@ -9628,7 +9656,21 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					s.securityRoles[trimmedRN] = nextObj
 					updated = append(updated, trimmedRN)
 				}
+				persistedRoles := make(map[string]map[string]any, len(created)+len(updated))
+				for _, rn := range created {
+					if rObj := s.securityRoles[rn]; rObj != nil {
+						persistedRoles[rn] = deepCloneDocMap(rObj)
+					}
+				}
+				for _, rn := range updated {
+					if rObj := s.securityRoles[rn]; rObj != nil {
+						persistedRoles[rn] = deepCloneDocMap(rObj)
+					}
+				}
 				s.mu.Unlock()
+				for rn, rObj := range persistedRoles {
+					s.persistSecurityRoleCatalogR71(r.Context(), rn, rObj)
+				}
 				if len(created) > 0 || len(updated) > 0 {
 					s.bumpSecurityEpoch()
 				}
@@ -9694,6 +9736,9 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					}
 				}
 				s.mu.Unlock()
+				for _, rn := range deleted {
+					s.deleteSecurityRoleCatalogR71(r.Context(), rn)
+				}
 				if len(deleted) > 0 {
 					s.bumpSecurityEpoch()
 				}
@@ -9763,7 +9808,9 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				roleStore["metadata"] = map[string]any{}
 			}
 			s.securityRoles[roleName] = roleStore
+			persistedRole := deepCloneDocMap(roleStore)
 			s.mu.Unlock()
+			s.persistSecurityRoleCatalogR71(r.Context(), roleName, persistedRole)
 			s.bumpSecurityEpoch()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"role": map[string]any{"created": !existed},
@@ -9797,6 +9844,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 			s.mu.Unlock()
 			if exists {
+				s.deleteSecurityRoleCatalogR71(r.Context(), roleName)
 				s.bumpSecurityEpoch()
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"found": exists})
@@ -10303,7 +10351,9 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				"__owner_roles_snapshot": ownerRolesSnap,
 				"__secret_pbkdf2":        secretPBKDF2,
 			}
+			persistedKey := deepCloneDocMap(s.securityAPIKeys[keyID])
 			s.mu.Unlock()
+			s.persistSecurityAPIKeyCatalogR71(r.Context(), keyID, persistedKey)
 			s.bumpSecurityEpoch()
 			respObj := map[string]any{
 				"id":      keyID,
@@ -10464,7 +10514,16 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					}
 				}
 			}
+			persistedInvalidated := make(map[string]map[string]any, len(invalidated))
+			for _, idStr := range invalidated {
+				if kObj := s.securityAPIKeys[idStr]; kObj != nil {
+					persistedInvalidated[idStr] = deepCloneDocMap(kObj)
+				}
+			}
 			s.mu.Unlock()
+			for idStr, kObj := range persistedInvalidated {
+				s.persistSecurityAPIKeyCatalogR71(r.Context(), idStr, kObj)
+			}
 			if len(invalidated) > 0 {
 				s.bumpSecurityEpoch()
 			}

@@ -118,7 +118,7 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 		cols = append(cols, "    `_indexed_at` DATETIMEV2(3) NOT NULL DEFAULT CURRENT_TIMESTAMP")
 	} else if partInterval != "" && partESField != "" {
 		if b, ok := s.Fields[partESField]; ok {
-			seenCols[partDorisCol] = true
+			seenCols[strings.ToLower(partDorisCol)] = true
 			cols = append(cols, fmt.Sprintf("    `%s` %s NOT NULL DEFAULT \"1970-01-01 00:00:00.000\"", escapeDorisBacktickIdent(partDorisCol), partColumnDorisType(b.DorisType)))
 			if !b.NotIndexed {
 				idxs = append(idxs, "    "+fmt.Sprintf("INDEX `%s` (`%s`) USING INVERTED", invertedIndexNameForColumn(partDorisCol), escapeDorisBacktickIdent(partDorisCol)))
@@ -164,10 +164,10 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	}
 	for _, fp := range fieldPaths {
 		b := s.Fields[fp]
-		if b.AliasTarget != "" || b.ColumnName == "" || seenCols[b.ColumnName] {
+		if b.AliasTarget != "" || b.ColumnName == "" || seenCols[strings.ToLower(b.ColumnName)] {
 			continue
 		}
-		seenCols[b.ColumnName] = true
+		seenCols[strings.ToLower(b.ColumnName)] = true
 		colDef, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
 		cols = append(cols, "    "+colDef)
 		if idxDef != "" {
@@ -180,10 +180,10 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 			}
 		}
 		for _, subB := range AggregateMetricSubColumns(b) {
-			if seenCols[subB.ColumnName] {
+			if seenCols[strings.ToLower(subB.ColumnName)] {
 				continue
 			}
-			seenCols[subB.ColumnName] = true
+			seenCols[strings.ToLower(subB.ColumnName)] = true
 			sCol, sIdx := buildColumnAndIndexDDLWithOptions(subB, opts)
 			cols = append(cols, "    "+sCol)
 			if sIdx != "" {
@@ -200,8 +200,8 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	sort.Strings(nestedPaths)
 	for _, np := range nestedPaths {
 		corrCol := s.NestedRoots[np]
-		if !seenCols[corrCol] {
-			seenCols[corrCol] = true
+		if !seenCols[strings.ToLower(corrCol)] {
+			seenCols[strings.ToLower(corrCol)] = true
 			cols = append(cols, fmt.Sprintf("    `%s` ARRAY<STRING> NULL COMMENT 'Correlated nested JSON elements for %s'", corrCol, escapeDDLComment(np)))
 		}
 	}
@@ -251,6 +251,16 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	props = append(props, `    "compression" = "zstd"`)
 	if keyModel != "duplicate" {
 		props = append(props, `    "function_column.sequence_col" = "_version"`)
+	}
+	if partInterval == "" {
+		s.AutoPartitionInterval = ""
+		s.AutoPartitionColumn = ""
+	} else if partFromIndexedAt {
+		s.AutoPartitionInterval = partInterval
+		s.AutoPartitionColumn = "_indexed_at"
+	} else {
+		s.AutoPartitionInterval = partInterval
+		s.AutoPartitionColumn = partESField
 	}
 	s.LayoutFinalized = true
 	if len(annCols) > 0 {
@@ -395,13 +405,17 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 			existingCols["__tsid_key"] = true
 		}
 		for _, b := range oldSchema.Fields {
-			existingCols[b.ColumnName] = true
+			if b.ColumnName != "" {
+				existingCols[strings.ToLower(b.ColumnName)] = true
+			}
 			for _, subB := range AggregateMetricSubColumns(b) {
-				existingCols[subB.ColumnName] = true
+				existingCols[strings.ToLower(subB.ColumnName)] = true
 			}
 		}
 		for _, c := range oldSchema.NestedRoots {
-			existingCols[c] = true
+			if c != "" {
+				existingCols[strings.ToLower(c)] = true
+			}
 		}
 	}
 	newDBIdent := escapeDorisBacktickIdent(newSchema.DorisDB)
@@ -430,7 +444,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 				oldB.Kind == StoragePromotedScalar &&
 				b.Kind == StoragePromotedArray &&
 				b.ColumnName == oldB.ColumnName {
-				b.ColumnName = "f__arr__" + SanitizeDorisIdentifier(k)
+				b.ColumnName = FormatDorisColumnName("f__arr__", k, "")
 				newSchema.Fields[k] = b
 				markRawMappingUpgradedArray(newSchema.RawMapping, k, b.SourceJSONPath)
 				upgradedRawMapping = true
@@ -460,7 +474,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 		if b.AliasTarget != "" || b.ColumnName == "" {
 			continue
 		}
-		if existingCols[b.ColumnName] {
+		if existingCols[strings.ToLower(b.ColumnName)] {
 			if oldSchema != nil {
 				if oldB, hadOld := oldSchema.Fields[k]; hadOld {
 					if oldB.DorisType == DorisVarchar && b.DorisType == DorisString {
@@ -650,9 +664,9 @@ func GeneratePromoteVariantFieldDDL(s *IndexSchema, esFieldPath string, esType s
 	case "dense_vector", "knn_vector", "nested", "object", "flattened", "join", "percolator":
 		return nil
 	}
-	colName := "f__" + SanitizeDorisIdentifier(cleanPath)
+	colName := FormatDorisColumnName("f__", cleanPath, "")
 	if isExplicitKeyword {
-		colName += "__keyword"
+		colName = FormatDorisColumnWithSuffix(colName, "__keyword")
 		esType = "keyword"
 	} else if esType == "" {
 		esType = "keyword"
@@ -683,7 +697,7 @@ func GeneratePromoteVariantFieldDDL(s *IndexSchema, esFieldPath string, esType s
 		if existingKw, ok := s.Fields[kwPath]; !ok || existingKw.Kind == StorageDynamicVariant {
 			kwBinding := FieldBinding{
 				ESFieldPath: kwPath,
-				ColumnName:  colName + "__keyword",
+				ColumnName:  FormatDorisColumnWithSuffix(colName, "__keyword"),
 				Kind:        binding.Kind,
 				DorisType:   DorisVarchar,
 				ESType:      "keyword",

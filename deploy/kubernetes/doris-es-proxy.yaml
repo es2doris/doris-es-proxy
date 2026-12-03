@@ -32,7 +32,7 @@ spec:
       labels:
         app.kubernetes.io/name: doris-es-proxy
     spec:
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -73,6 +73,10 @@ spec:
             - name: BM25_MODE
               value: "auto"
             - name: CATALOG_SYNC_INTERVAL
+              value: "5s"
+            - name: SHUTDOWN_TIMEOUT
+              value: "25s"
+            - name: SHUTDOWN_DRAIN_GRACE
               value: "5s"
             - name: DORIS_REPLICATION_NUM
               value: "1"

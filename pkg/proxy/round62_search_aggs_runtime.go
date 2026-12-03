@@ -4639,6 +4639,19 @@ func (s *Server) shredDocumentCopyOnWriteAutoDimsR62Search(
 	isDelete bool,
 	docPayload json.RawMessage,
 ) ([]byte, *schema.IndexSchema, error) {
+	return s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(ctx, indexName, idxSchema, docID, nextVer, isDelete, docPayload, "")
+}
+
+func (s *Server) shredDocumentCopyOnWriteAutoDimsWithRoutingR71(
+	ctx context.Context,
+	indexName string,
+	idxSchema *schema.IndexSchema,
+	docID string,
+	nextVer int64,
+	isDelete bool,
+	docPayload json.RawMessage,
+	routing string,
+) ([]byte, *schema.IndexSchema, error) {
 	if !isDelete && len(docPayload) > 0 && idxSchema != nil {
 		updated, err := s.applyCopyOnWriteAutoDimsR62Search(ctx, indexName, idxSchema, [][]byte{docPayload})
 		if err != nil {
@@ -4646,7 +4659,7 @@ func (s *Server) shredDocumentCopyOnWriteAutoDimsR62Search(
 		}
 		idxSchema = updated
 	}
-	shredded, err := schema.ShredDocument(idxSchema, docID, nextVer, isDelete, docPayload)
+	shredded, err := schema.ShredDocumentWithOptions(idxSchema, docID, nextVer, isDelete, docPayload, time.Time{}, routing)
 	if err != nil {
 		return nil, idxSchema, err
 	}
@@ -4869,8 +4882,8 @@ func hasMappedPropertyScriptsR62Search(props map[string]esast.FieldProperty) boo
 	return false
 }
 
-func shredDocumentWithActiveSchemaR62Search(s *schema.IndexSchema, id string, version int64, deleted bool, rawSource []byte) ([]byte, error) {
-	return schema.ShredDocument(s, id, version, deleted, rawSource)
+func shredDocumentWithActiveSchemaAndRoutingR71(s *schema.IndexSchema, id string, version int64, deleted bool, rawSource []byte, routing string) ([]byte, error) {
+	return schema.ShredDocumentWithOptions(s, id, version, deleted, rawSource, time.Time{}, routing)
 }
 
 func collectMappedScriptPropsR62Search(props map[string]esast.FieldProperty, prefix string, out map[string]esast.FieldProperty) {

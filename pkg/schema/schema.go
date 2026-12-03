@@ -216,63 +216,66 @@ type NestedRootSpec struct {
 
 // IndexSchema holds the compiled schema registry for an Elasticsearch index.
 type IndexSchema struct {
-	IndexName                string
-	DorisDB                  string
-	DorisTable               string
-	Buckets                  int
-	HasExplicitBuckets       bool
-	Fields                   map[string]FieldBinding
-	OrderedFields            []FieldBinding
-	NestedRoots              map[string]string // Maps ES nested path (e.g. "columns") -> Doris column ("n__columns")
-	nestedRootPaths          map[string][]string
-	NestedRootSpecs          []NestedRootSpec
-	RawMapping               *esast.MappingSpec
-	MaxTotalFields           int
-	MaxNestedFields          int
-	HasExplicitNestedLimit   bool
-	MaxNestedObjects         int
-	MaxDepth                 int
-	MaxFieldNameLength       int
-	MaxTermsCount            int
-	MaxResultWindow          int
-	MaxDocvalueFieldsSearch  int
-	MaxScriptFields          int
-	MaxRegexLength           int
-	DefaultCoerce            *bool
-	DefaultIgnoreMalformed   *bool
-	SourceMode               string
-	SyntheticSource          bool
-	SourceConfig             *SourceConfig
-	LegacyTypeName           string
-	FieldAddedAtSeqNo        map[string]int64
-	ES8Mode                  bool
-	IndexMode                string
-	RoutingPath              []string
-	TimeSeriesStartTime      string
-	TimeSeriesEndTime        string
-	TableKeyModel            string          // "", "unique", "duplicate"
-	LayoutFinalized          bool            // true once table DDL layout (key model, ANN, partition) is finalized
-	VectorANNActive          bool            // true when Doris ANN vector indexes are active for this table
-	VectorNormalizeCosine    bool            // true to L2-normalize cosine dense_vector columns for inner_product ANN
-	VectorANNMode            string          // "", "off", "hnsw", "ivf"
-	VectorANNNList           int             // IVF nlist parameter (defaults to 128 when VectorANNMode == "ivf")
-	AllowUniqueKeyANN        bool            // true on Doris >= 4.1.4
-	VectorANNColumns         map[string]bool // Doris column names that have USING ANN (created at CREATE TABLE time)
-	AutoPartitionInterval    string          // "", "hour", "day", "month", "year"
-	AutoPartitionColumn      string          // partition column name (ES field path or "_indexed_at")
-	IgnoreDynamicBeyondLimit bool
-	IsRuntimeEvalSchema      bool
-	NestedEvalRoot           string
-	AnalysisConfig           *analysis.IndexAnalysisConfig
-	MappingHash              string
-	AliasFieldKeys           []string
-	FlattenedFieldKeys       []string
-	SparseFieldKeys          []string
-	histogramFieldKeys       []string
-	rangeFieldKeys           []string
-	extraCopyToKeys          []string
-	enabledFalsePaths        [][]string
-	passthroughNodes         []passthroughNodeSpec
+	IndexName                   string
+	DorisDB                     string
+	DorisTable                  string
+	Buckets                     int
+	HasExplicitBuckets          bool
+	Fields                      map[string]FieldBinding
+	OrderedFields               []FieldBinding
+	NestedRoots                 map[string]string // Maps ES nested path (e.g. "columns") -> Doris column ("n__columns")
+	nestedRootPaths             map[string][]string
+	NestedRootSpecs             []NestedRootSpec
+	RawMapping                  *esast.MappingSpec
+	MaxTotalFields              int
+	MaxNestedFields             int
+	HasExplicitNestedLimit      bool
+	MaxNestedObjects            int
+	MaxDepth                    int
+	MaxFieldNameLength          int
+	MaxTermsCount               int
+	MaxResultWindow             int
+	MaxDocvalueFieldsSearch     int
+	MaxScriptFields             int
+	MaxRegexLength              int
+	DefaultCoerce               *bool
+	DefaultIgnoreMalformed      *bool
+	SourceMode                  string
+	SyntheticSource             bool
+	SourceConfig                *SourceConfig
+	LegacyTypeName              string
+	FieldAddedAtSeqNo           map[string]int64
+	ES8Mode                     bool
+	IndexMode                   string
+	RoutingPath                 []string
+	TimeSeriesStartTime         string
+	TimeSeriesEndTime           string
+	TableKeyModel               string          // "", "unique", "duplicate"
+	LayoutFinalized             bool            // true once table DDL layout (key model, ANN, partition) is finalized
+	VectorANNActive             bool            // true when Doris ANN vector indexes are active for this table
+	VectorNormalizeCosine       bool            // true to L2-normalize cosine dense_vector columns for inner_product ANN
+	VectorANNMode               string          // "", "off", "hnsw", "ivf"
+	VectorANNNList              int             // IVF nlist parameter (defaults to 128 when VectorANNMode == "ivf")
+	AllowUniqueKeyANN           bool            // true on Doris >= 4.1.4
+	VectorANNColumns            map[string]bool // Doris column names that have USING ANN (created at CREATE TABLE time)
+	AutoPartitionInterval       string          // "", "hour", "day", "month", "year"
+	AutoPartitionColumn         string          // partition column name (ES field path or "_indexed_at")
+	IgnoreDynamicBeyondLimit    bool
+	IsRuntimeEvalSchema         bool
+	NestedEvalRoot              string
+	AnalysisConfig              *analysis.IndexAnalysisConfig
+	MappingHash                 string
+	AliasFieldKeys              []string
+	FlattenedFieldKeys          []string
+	SparseFieldKeys             []string
+	histogramFieldKeys          []string
+	rangeFieldKeys              []string
+	extraCopyToKeys             []string
+	enabledFalsePaths           [][]string
+	passthroughNodes            []passthroughNodeSpec
+	HasUnadoptedConstantKeyword bool
+	HasCopyTo                   bool
+	hasPrecomputedFlags         bool
 }
 
 type passthroughNodeSpec struct {
@@ -433,13 +436,45 @@ func (s *IndexSchema) CopyIndexMappingSettingsFrom(src *IndexSchema) {
 		s.refreshNormalizerFlags()
 	}
 	for fn, srcFB := range src.Fields {
-		if srcFB.AdoptedConstantValue {
-			if dstFB, ok := s.Fields[fn]; ok {
+		if dstFB, ok := s.Fields[fn]; ok {
+			if srcFB.AdoptedConstantValue {
 				dstFB.AdoptedConstantValue = true
-				s.Fields[fn] = dstFB
+			}
+			if srcFB.AliasTarget == "" && dstFB.AliasTarget == "" &&
+				srcFB.ColumnName != "" && dstFB.ColumnName != "" &&
+				srcFB.ColumnName != dstFB.ColumnName &&
+				srcFB.Kind == dstFB.Kind &&
+				!strings.HasPrefix(dstFB.ColumnName, "f__arr__") {
+				dstFB.ColumnName = srcFB.ColumnName
+				if srcFB.KeywordCompanion != "" && dstFB.KeywordCompanion != "" {
+					dstFB.KeywordCompanion = srcFB.KeywordCompanion
+				}
+			}
+			s.Fields[fn] = dstFB
+		}
+	}
+	if len(src.NestedRoots) > 0 && len(s.NestedRoots) > 0 {
+		for np, srcCol := range src.NestedRoots {
+			if srcCol != "" {
+				if _, ok := s.NestedRoots[np]; ok {
+					s.NestedRoots[np] = srcCol
+				}
 			}
 		}
 	}
+	pinned := make(map[string]string, len(src.Fields)+len(src.NestedRoots))
+	for np, col := range src.NestedRoots {
+		if col != "" {
+			pinned[strings.ToLower(col)] = "nested:" + np
+		}
+	}
+	for fn, srcFB := range src.Fields {
+		if srcFB.AliasTarget == "" && srcFB.ColumnName != "" {
+			pinned[strings.ToLower(srcFB.ColumnName)] = fn
+		}
+	}
+	s.disambiguateCollidingColumns(pinned)
+	s.syncAliasAndOrderedSlices()
 	s.recomputePrecomputedSlices()
 }
 
@@ -873,10 +908,24 @@ func (s *IndexSchema) finalizeCompiledSlices() {
 		}
 	}
 
+	s.disambiguateCollidingColumns(nil)
+	s.syncAliasAndOrderedSlices()
+	s.recomputePrecomputedSlices()
+}
+
+func (s *IndexSchema) syncAliasAndOrderedSlices() {
+	if s == nil {
+		return
+	}
+	// Propagate target field metadata onto unresolved aliases, then refresh resolved aliases
+	// in case target ColumnName was disambiguated.
 	for pass := 0; pass < 4; pass++ {
 		changed := false
 		for k, b := range s.Fields {
-			if b.AliasTarget != "" && b.ColumnName == "" && (b.ESType == "" || b.ESType == "alias") {
+			if b.AliasTarget == "" {
+				continue
+			}
+			if b.ColumnName == "" && (b.ESType == "" || b.ESType == "alias") {
 				if tb, ok := s.Fields[b.AliasTarget]; ok && (tb.ColumnName != "" || (tb.ESType != "" && tb.ESType != "alias")) {
 					aliased := tb
 					aliased.ESFieldPath = k
@@ -886,6 +935,13 @@ func (s *IndexSchema) finalizeCompiledSlices() {
 					s.Fields[k] = aliased
 					changed = true
 				}
+			} else if tb, ok := s.Fields[b.AliasTarget]; ok && tb.AliasTarget == "" && tb.ColumnName != "" && b.ColumnName != tb.ColumnName {
+				b.ColumnName = tb.ColumnName
+				b.KeywordCompanion = tb.KeywordCompanion
+				b.CorrelatedArrayCol = tb.CorrelatedArrayCol
+				b.PrefilterArrayCol = tb.PrefilterArrayCol
+				s.Fields[k] = b
+				changed = true
 			}
 		}
 		if !changed {
@@ -927,10 +983,14 @@ func (s *IndexSchema) finalizeCompiledSlices() {
 	s.OrderedFields = make([]FieldBinding, 0, len(fieldKeys))
 	for _, k := range fieldKeys {
 		b := s.Fields[k]
-		if b.AliasTarget != "" || b.ColumnName == "" || seenCols[b.ColumnName] {
+		if b.AliasTarget != "" || b.ColumnName == "" {
 			continue
 		}
-		seenCols[b.ColumnName] = true
+		lc := strings.ToLower(b.ColumnName)
+		if seenCols[lc] {
+			continue
+		}
+		seenCols[lc] = true
 		s.OrderedFields = append(s.OrderedFields, b)
 	}
 
@@ -951,7 +1011,6 @@ func (s *IndexSchema) finalizeCompiledSlices() {
 			PathParts:  parts,
 		})
 	}
-	s.recomputePrecomputedSlices()
 }
 
 func (s *IndexSchema) recomputePrecomputedSlices() {
@@ -977,8 +1036,16 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 	s.extraCopyToKeys = make([]string, 0)
 	s.enabledFalsePaths = make([][]string, 0)
 
+	hasUnadoptedCK := false
+	hasCopyTo := false
 	for _, k := range fieldKeys {
 		b := s.Fields[k]
+		if b.ESType == "constant_keyword" && !b.HasConstantValue {
+			hasUnadoptedCK = true
+		}
+		if len(b.CopyTo) > 0 {
+			hasCopyTo = true
+		}
 		if b.EnabledFalse && len(b.SourceJSONPath) > 0 {
 			s.enabledFalsePaths = append(s.enabledFalsePaths, b.SourceJSONPath)
 		}
@@ -1005,6 +1072,9 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 			s.rangeFieldKeys = append(s.rangeFieldKeys, k)
 		}
 	}
+	s.HasUnadoptedConstantKeyword = hasUnadoptedCK
+	s.HasCopyTo = hasCopyTo
+	s.hasPrecomputedFlags = true
 	s.RefreshMappingHash()
 }
 
@@ -3398,7 +3468,7 @@ func (s *IndexSchema) compileProperties(
 		childPassthroughTSDim := inPassthroughTSDim || (isPassthrough && propTSDim)
 
 		if strings.EqualFold(prop.Type, "nested") {
-			corrCol := "n__" + SanitizeDorisIdentifier(dotPath)
+			corrCol := FormatDorisColumnName("n__", dotPath, "")
 			s.NestedRoots[dotPath] = corrCol
 			if s.nestedRootPaths == nil {
 				s.nestedRootPaths = make(map[string][]string)
@@ -3491,7 +3561,7 @@ func (s *IndexSchema) compileSemanticTextField(dotPath string, currJSONPath []st
 
 	chunksPath := dotPath + ".inference.chunks"
 	chunksJSONPath := append(append([]string(nil), currJSONPath...), "inference", "chunks")
-	corrCol := "n__" + SanitizeDorisIdentifier(chunksPath)
+	corrCol := FormatDorisColumnName("n__", chunksPath, "")
 	s.NestedRoots[chunksPath] = corrCol
 	if s.nestedRootPaths == nil {
 		s.nestedRootPaths = make(map[string][]string)
@@ -3680,7 +3750,7 @@ func (s *IndexSchema) registerLeafField(
 			relPrefixLen = len(sourceJSONPath)
 		}
 		relJSONPath := sourceJSONPath[relPrefixLen:]
-		prefilterCol := "n__" + SanitizeDorisIdentifier(dotPath)
+		prefilterCol := FormatDorisColumnName("n__", dotPath, "")
 		var nVecDims int
 		var nAutoDims bool
 		var nVecMetric string
@@ -3758,7 +3828,7 @@ func (s *IndexSchema) registerLeafField(
 			baseNestedB := s.Fields[dotPath]
 			for _, sub := range baseNestedB.SearchAsYouTypeSubfields() {
 				subPath := dotPath + sub
-				subCol := "n__" + SanitizeDorisIdentifier(subPath)
+				subCol := FormatDorisColumnName("n__", subPath, "")
 				s.Fields[subPath] = FieldBinding{
 					ESFieldPath:           subPath,
 					SourceJSONPath:        sourceJSONPath,
@@ -3783,7 +3853,7 @@ func (s *IndexSchema) registerLeafField(
 		return
 	}
 
-	colName := "f__" + SanitizeDorisIdentifier(dotPath)
+	colName := FormatDorisColumnName("f__", dotPath, "")
 	if strings.EqualFold(prop.Type, "dense_vector") || strings.EqualFold(prop.Type, "knn_vector") {
 		elemType := strings.ToLower(strings.TrimSpace(prop.ElementType))
 		if elemType == "" {
@@ -3824,7 +3894,7 @@ func (s *IndexSchema) registerLeafField(
 	if (prop.MultiValued || prop.Script != nil || DefaultMultiValuedPaths[dotPath] || esType == "counted_keyword") && !IsTextLikeESType(esType) && esType != "rank_feature" && esType != "aggregate_metric_double" {
 		arrColName := colName
 		if prop.UpgradedArray {
-			arrColName = "f__arr__" + SanitizeDorisIdentifier(dotPath)
+			arrColName = FormatDorisColumnName("f__arr__", dotPath, "")
 		}
 		s.Fields[dotPath] = FieldBinding{
 			ESFieldPath:              dotPath,
@@ -3912,7 +3982,7 @@ func (s *IndexSchema) registerLeafField(
 		baseB := s.Fields[dotPath]
 		for _, sub := range baseB.SearchAsYouTypeSubfields() {
 			subPath := dotPath + sub
-			subCol := "f__" + SanitizeDorisIdentifier(subPath)
+			subCol := FormatDorisColumnName("f__", subPath, "")
 			s.Fields[subPath] = FieldBinding{
 				ESFieldPath:           subPath,
 				SourceJSONPath:        sourceJSONPath,
@@ -4181,6 +4251,143 @@ func mapESTypeToDoris(esType string) DorisScalarType {
 	default:
 		return DorisString
 	}
+}
+
+// disambiguateCollidingColumns ensures all non-alias columns and correlated
+// nested array columns in s have case-insensitively unique names <= 64 bytes.
+// When pinned is non-nil (e.g. during schema evolution from an existing table),
+// existing column owners keep their allocated names and new fields disambiguate.
+func (s *IndexSchema) disambiguateCollidingColumns(pinned map[string]string) {
+	if s == nil {
+		return
+	}
+	usedCols := make(map[string]string, len(s.Fields)+len(s.NestedRoots)+len(pinned))
+	for lcCol, owner := range pinned {
+		usedCols[lcCol] = owner
+	}
+
+	nestedKeys := make([]string, 0, len(s.NestedRoots))
+	for np := range s.NestedRoots {
+		nestedKeys = append(nestedKeys, np)
+	}
+	sort.Strings(nestedKeys)
+	for _, np := range nestedKeys {
+		corrCol := s.NestedRoots[np]
+		if corrCol == "" {
+			continue
+		}
+		owner := "nested:" + np
+		if len(corrCol) > 64 {
+			if pinnedOwner, isPinned := pinned[strings.ToLower(corrCol)]; !isPinned || pinnedOwner != owner {
+				corrCol = FormatDorisColumnName("n__", np, "")
+			}
+		}
+		lc := strings.ToLower(corrCol)
+		if prevOwner, dup := usedCols[lc]; dup && prevOwner != owner {
+			oldCol := s.NestedRoots[np]
+			newCol := disambiguateDorisColumnName(corrCol, owner, usedCols)
+			s.NestedRoots[np] = newCol
+			for fk, fb := range s.Fields {
+				if fb.NestedPath == np && fb.CorrelatedArrayCol == oldCol {
+					fb.CorrelatedArrayCol = newCol
+					s.Fields[fk] = fb
+				}
+			}
+			corrCol = newCol
+			lc = strings.ToLower(corrCol)
+		} else if corrCol != s.NestedRoots[np] {
+			oldCol := s.NestedRoots[np]
+			s.NestedRoots[np] = corrCol
+			for fk, fb := range s.Fields {
+				if fb.NestedPath == np && fb.CorrelatedArrayCol == oldCol {
+					fb.CorrelatedArrayCol = corrCol
+					s.Fields[fk] = fb
+				}
+			}
+		}
+		usedCols[lc] = owner
+	}
+
+	fieldKeys := make([]string, 0, len(s.Fields))
+	for k := range s.Fields {
+		fieldKeys = append(fieldKeys, k)
+	}
+	sort.Strings(fieldKeys)
+	for _, k := range fieldKeys {
+		b := s.Fields[k]
+		if b.AliasTarget != "" || b.ColumnName == "" {
+			continue
+		}
+		col := b.ColumnName
+		lc := strings.ToLower(col)
+		if prevOwner, dup := usedCols[lc]; dup && prevOwner != k {
+			oldCol := col
+			newCol := disambiguateDorisColumnName(col, k, usedCols)
+			b.ColumnName = newCol
+			if b.PrefilterArrayCol == oldCol {
+				b.PrefilterArrayCol = newCol
+			}
+			s.Fields[k] = b
+			if strings.HasSuffix(k, ".keyword") {
+				basePath := strings.TrimSuffix(k, ".keyword")
+				if baseB, ok := s.Fields[basePath]; ok && baseB.KeywordCompanion == oldCol {
+					baseB.KeywordCompanion = newCol
+					s.Fields[basePath] = baseB
+				}
+			}
+			col = newCol
+			lc = strings.ToLower(col)
+		}
+		usedCols[lc] = k
+	}
+}
+
+func disambiguateDorisColumnName(col, disambigKey string, used map[string]string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(disambigKey))
+	baseSum := h.Sum32()
+	for salt := 0; salt < 64; salt++ {
+		tag := fmt.Sprintf("_%08x", baseSum+uint32(salt))
+		maxBase := 64 - len(tag)
+		prefix := col
+		if len(prefix) > maxBase {
+			prefix = prefix[:maxBase]
+		}
+		cand := prefix + tag
+		if _, taken := used[strings.ToLower(cand)]; !taken {
+			return cand
+		}
+	}
+	return col
+}
+
+// FormatDorisColumnName builds a deterministic Doris column identifier from
+// prefix + SanitizeDorisIdentifier(dotPath) + suffix, strictly bounded to 64
+// bytes while preserving canonical unhashed names whenever len <= 64.
+func FormatDorisColumnName(prefix, dotPath, suffix string) string {
+	sanitized := SanitizeDorisIdentifier(dotPath)
+	return FormatDorisColumnWithSuffix(prefix+sanitized, suffix)
+}
+
+// FormatDorisColumnWithSuffix appends suffix to baseCol while bounding the
+// resulting identifier to <= 64 bytes with a deterministic FNV-32a hash when needed.
+func FormatDorisColumnWithSuffix(baseCol, suffix string) string {
+	full := baseCol + suffix
+	if len(full) <= 64 {
+		return full
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(baseCol))
+	_, _ = h.Write([]byte(suffix))
+	hashTag := fmt.Sprintf("_%08x", h.Sum32())
+	avail := 64 - len(suffix) - len(hashTag)
+	if avail < 0 {
+		return (hashTag + suffix)[:64]
+	}
+	if avail > len(baseCol) {
+		avail = len(baseCol)
+	}
+	return baseCol[:avail] + hashTag + suffix
 }
 
 func SanitizeDorisIdentifier(name string) string {

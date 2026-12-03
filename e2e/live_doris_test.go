@@ -2839,3 +2839,108 @@ func TestLiveApacheDoris_Round70_AutoPartitionDupKeyAndANNAlter_E2E(t *testing.T
 		t.Fatalf("expected exact fallback kNN on ALTER-added vec2 to return d2, got %d %s", code, body)
 	}
 }
+
+func TestLiveApacheDoris_Round71_AutoPartitionArraysAndPointLookup(t *testing.T) {
+	dsn := os.Getenv("DORIS_E2E_DSN")
+	feHTTP := os.Getenv("DORIS_E2E_HTTP")
+	if dsn == "" || feHTTP == "" {
+		t.Skip("Skipping live Apache Doris container E2E test (set DORIS_E2E_DSN and DORIS_E2E_HTTP to run)")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	db, err := sql.Open("mysql", proxy.ApplyDSNAuth(dsn, "", ""))
+	if err != nil {
+		t.Fatalf("sql.Open failed: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	dorisDB := fmt.Sprintf("es_e2e_r71_%d", time.Now().Unix())
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", dorisDB)); err != nil {
+		t.Fatalf("CREATE DATABASE failed: %v", err)
+	}
+	defer func() {
+		_, _ = db.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s` FORCE", dorisDB))
+	}()
+
+	slClient := proxy.NewStreamLoadClient(proxy.StreamLoadConfig{
+		FEHTTPEndpoint: feHTTP,
+		User:           "root",
+		Database:       dorisDB,
+		Timeout:        60 * time.Second,
+	})
+	backend := proxy.NewDorisSQLBackend(db, slClient)
+	srvA := proxy.NewServer(dorisDB, backend, transpiler.TranspilerOptions{ES8Compat: true})
+	srvA.SetAllowTestFixtureAuth(true)
+	srvA.SetDorisDDLOptions(schema.DorisDDLOptions{
+		ReplicationNum:        1,
+		TableKeyModel:         "duplicate",
+		AutoPartitionInterval: "day",
+		AutoPartitionColumn:   "@timestamp",
+	})
+	if err := srvA.BootstrapCatalog(ctx); err != nil {
+		t.Fatalf("BootstrapCatalog replica A failed: %v", err)
+	}
+	tsA := httptest.NewServer(srvA.Handler())
+	defer tsA.Close()
+	defer func() { _ = srvA.Close(context.Background()) }()
+
+	doHTTP := func(baseURL, method, path, body string) (int, string) {
+		req, _ := http.NewRequestWithContext(ctx, method, baseURL+path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, reqErr := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+		if reqErr != nil {
+			t.Fatalf("%s %s failed: %v", method, path, reqErr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+
+	// 1. Auto-partitioned index + array promotion + point lookup + missing agg on typed array.
+	if code, body := doHTTP(tsA.URL, http.MethodPut, "/r71_live_idx", `{
+		"mappings":{"properties":{"@timestamp":{"type":"date"},"tags":{"type":"keyword"},"nums_big":{"type":"unsigned_long"},"nums_flt":{"type":"float"}}}
+	}`); code != http.StatusOK {
+		t.Fatalf("PUT index failed: %d %s", code, body)
+	}
+	if code, body := doHTTP(tsA.URL, http.MethodPost, "/_bulk?refresh=true", strings.Join([]string{
+		`{"index":{"_index":"r71_live_idx","_id":"1"}}`,
+		`{"@timestamp":"2026-12-01T10:00:00Z","tags":["a","b"],"nums_big":[10,20],"nums_flt":[1.5,2.5]}`,
+		`{"index":{"_index":"r71_live_idx","_id":"2"}}`,
+		`{"@timestamp":"2026-12-01T11:00:00Z"}`,
+	}, "\n")+"\n"); code != http.StatusOK {
+		t.Fatalf("bulk index failed: %d %s", code, body)
+	}
+	if code, body := doHTTP(tsA.URL, http.MethodGet, "/r71_live_idx/_doc/1", ""); code != http.StatusOK || !strings.Contains(body, `"nums_big":[10,20]`) {
+		t.Fatalf("point lookup failed: %d %s", code, body)
+	}
+	if code, body := doHTTP(tsA.URL, http.MethodPost, "/r71_live_idx/_search", `{
+		"query":{"regexp":{"nums_flt":"1\\..*"}},
+		"aggs":{"t":{"terms":{"field":"tags","missing":"_none"}}}
+	}`); code != http.StatusOK || !strings.Contains(body, `"_id":"1"`) {
+		t.Fatalf("typed array regexp + missing agg search failed: %d %s", code, body)
+	}
+
+	// 2. Replica B with empty global AutoPartition opts rehydrates catalog + security/settings from Doris.
+	if code, body := doHTTP(tsA.URL, http.MethodPut, "/_cluster/settings", `{"persistent":{"indices.breaker.total.limit":"80%"}}`); code != http.StatusOK {
+		t.Fatalf("cluster settings failed: %d %s", code, body)
+	}
+	srvB := proxy.NewServer(dorisDB, backend, transpiler.TranspilerOptions{ES8Compat: true})
+	srvB.SetAllowTestFixtureAuth(true)
+	if err := srvB.BootstrapCatalog(ctx); err != nil {
+		t.Fatalf("BootstrapCatalog replica B failed: %v", err)
+	}
+	tsB := httptest.NewServer(srvB.Handler())
+	defer tsB.Close()
+	defer func() { _ = srvB.Close(context.Background()) }()
+
+	if code, body := doHTTP(tsB.URL, http.MethodGet, "/_cluster/settings", ""); code != http.StatusOK || !strings.Contains(body, `"80%"`) {
+		t.Fatalf("replica B cluster settings rehydration failed: %d %s", code, body)
+	}
+	if code, body := doHTTP(tsB.URL, http.MethodPost, "/r71_live_idx/_search", `{"query":{"range":{"@timestamp":{"gte":"2026-12-01T00:00:00Z"}}}}`); code != http.StatusOK || !strings.Contains(body, `"_id":"1"`) {
+		t.Fatalf("replica B search on rehydrated auto-partitioned index failed: %d %s", code, body)
+	}
+}
