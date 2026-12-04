@@ -2161,7 +2161,7 @@ func (t *Transpiler) compileNestedKNNQueryR63(nq *esast.NestedQuery, scoring boo
 // ES >= 8.15 multi-value arrays of maps (`[{"tok": 1.2}, {"tok": 2.5}]`), and arrays of parent
 // objects (`[{"tokens": {"tok": 1.2}}]`, taking max weight) (`90_sparse_vector.yml`).
 func (t *Transpiler) buildSparseVectorTokenMaxWeightExprR63(resolvedField, tok string, nctx *nestedCtx) string {
-	scalarCol := t.sqlTypedColumnRef(resolvedField+"."+tok, 1.0, false, nctx)
+	scalarCol := t.sqlTypedColumnRef(resolvedField+"."+tok, 0.5, false, nctx)
 	if nctx != nil {
 		return scalarCol
 	}

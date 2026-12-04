@@ -15791,9 +15791,13 @@ func (t *Transpiler) autoPartitionDatePresenceSQL(field string, b schema.FieldBi
 
 func (t *Transpiler) autoPartitionEpochMillisSQLExpr(field string, b schema.FieldBinding) string {
 	colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+	epochSecExpr := fmt.Sprintf(
+		"CASE WHEN %s >= '1970-01-01 00:00:00' THEN CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) ELSE CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) END",
+		colIdent, colIdent, colIdent,
+	)
 	msExpr := fmt.Sprintf(
-		"(CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT))",
-		colIdent, colIdent,
+		"(%s * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT))",
+		epochSecExpr, colIdent,
 	)
 	if t.Schema != nil && !t.Schema.SourceDisabled() {
 		return fmt.Sprintf("IF(%s, %s, CAST(NULL AS BIGINT))", t.autoPartitionDatePresenceSQL(field, b), msExpr)

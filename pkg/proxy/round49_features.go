@@ -3423,7 +3423,7 @@ func (s *Server) handleSLMPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		nowMs := time.Now().UTC().UnixMilli()
-		s.slmPolicies[policyID] = map[string]any{
+		slmObj := map[string]any{
 			"version":               ver,
 			"modified_date_millis":  nowMs,
 			"modified_date":         time.UnixMilli(nowMs).UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -3437,7 +3437,10 @@ func (s *Server) handleSLMPolicy(w http.ResponseWriter, r *http.Request) {
 				"snapshot_deletion_failures": 0,
 			},
 		}
+		s.slmPolicies[policyID] = slmObj
+		slmPersist := deepCloneDocMap(slmObj)
 		s.mu.Unlock()
+		s.persistSLMPolicyCatalogR72(r.Context(), policyID, slmPersist)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodGet, http.MethodHead:
@@ -3501,6 +3504,9 @@ func (s *Server) handleSLMPolicy(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception",
 				fmt.Sprintf("missing snapshot lifecycle policy [%s]", policyID))
 			return
+		}
+		for _, k := range toDelete {
+			s.deleteSLMPolicyCatalogR72(r.Context(), k)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
@@ -11637,8 +11643,10 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		s.inferenceEndpoints[inferenceID] = ep
+		epPersist := deepCloneDocMap(ep)
 		epResp := redactInferenceEndpointCopyR67(ep)
 		s.mu.Unlock()
+		s.persistInferenceEndpointCatalogR72(r.Context(), inferenceID, epPersist)
 		writeJSON(w, http.StatusOK, epResp)
 
 	case http.MethodPost:
@@ -11789,6 +11797,7 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		delete(s.inferenceEndpoints, inferenceID)
 		s.mu.Unlock()
+		s.deleteInferenceEndpointCatalogR72(r.Context(), inferenceID)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "pipelines": []any{}})
 
 	default:

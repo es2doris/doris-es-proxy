@@ -741,21 +741,26 @@ func rewriteDorisArrayExists(q string) string {
 			lambdaPart := rewriteDorisArrayExists(strings.TrimSpace(q[start:lastTopComma]))
 			colPart := rewriteDorisArrayExists(strings.TrimSpace(q[lastTopComma+1 : j-1]))
 			alreadyWrapped := strings.HasPrefix(colPart, "IFNULL(") && strings.Contains(colPart, "CAST([] AS ARRAY<")
+			alreadyOuterContains := strings.HasSuffix(strings.TrimSpace(out.String()), "array_contains(")
+			if !alreadyOuterContains {
+				out.WriteString("array_contains(")
+			}
+			out.WriteString("array_exists(")
+			out.WriteString(lambdaPart)
+			out.WriteString(", ")
 			if alreadyWrapped {
-				out.WriteString("array_exists(")
-				out.WriteString(lambdaPart)
-				out.WriteString(", ")
 				out.WriteString(colPart)
-				out.WriteString(")")
 			} else {
 				emptyArrType := detectDorisArrayFallbackType(lambdaPart, colPart)
-				out.WriteString("array_contains(array_exists(")
-				out.WriteString(lambdaPart)
-				out.WriteString(", IFNULL(")
+				out.WriteString("IFNULL(")
 				out.WriteString(colPart)
 				out.WriteString(", CAST([] AS ")
 				out.WriteString(emptyArrType)
-				out.WriteString("))), true)")
+				out.WriteString("))")
+			}
+			out.WriteString(")")
+			if !alreadyOuterContains {
+				out.WriteString(", true)")
 			}
 			i = j
 		} else {
@@ -1689,6 +1694,22 @@ func isMissingColumnSQLError(err error) bool {
 			strings.Contains(msg, "no such column"))
 }
 
+func isDorisMissingTableErrorR72(err error) bool {
+	if err == nil {
+		return false
+	}
+	var myErr *mysql.MySQLError
+	if errors.As(err, &myErr) && (myErr.Number == 1146 || myErr.Number == 1049) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "error 1146") ||
+		strings.Contains(msg, "(1146)") ||
+		(strings.Contains(msg, "table") && strings.Contains(msg, "doesn't exist")) ||
+		strings.Contains(msg, "unknown table") ||
+		strings.Contains(msg, "unknown database")
+}
+
 func isDorisVariantRawDocProjectionError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
@@ -2108,8 +2129,16 @@ func (b *DorisSQLBackend) filterPointCandidatesByCaps(dbName, table string, cand
 }
 
 func (b *DorisSQLBackend) recordPointTableColCaps(dbName, table string, cols []string) {
+	b.recordPointTableColCapsWithCtx(context.Background(), dbName, table, cols)
+}
+
+func (b *DorisSQLBackend) recordPointTableColCapsWithCtx(ctx context.Context, dbName, table string, cols []string) {
 	if b == nil || len(cols) == 0 {
 		return
+	}
+	skipRawDoc := false
+	if inc, set := rawDocProjectionFromContext(ctx); set && !inc {
+		skipRawDoc = true
 	}
 	var hasRawDoc, hasRouting, hasDeleteSign bool
 	for _, c := range cols {
@@ -2123,7 +2152,7 @@ func (b *DorisSQLBackend) recordPointTableColCaps(dbName, table string, cols []s
 		}
 	}
 	var mask uint8
-	if !hasRawDoc {
+	if !hasRawDoc && !skipRawDoc {
 		mask |= tableColCapSkipRawDoc
 	}
 	if !hasRouting {
@@ -2161,7 +2190,11 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
-	b.recordPointTableColCaps(safeDB, safeTable, cols)
+	skipRawDoc := false
+	if inc, set := rawDocProjectionFromContext(ctx); set && !inc {
+		skipRawDoc = true
+	}
+	b.recordPointTableColCapsWithCtx(ctx, safeDB, safeTable, cols)
 	layout := classifyDocPointRowScanLayout(cols)
 	var best HitRow
 	var bestDeleted bool
@@ -2189,9 +2222,11 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 		best.RawSource = resolveHitRawSourceR67(best.Source, nullRawDoc)
 		best.Score = 1.0
 		if hasDelSignCol && delSign.Valid {
-			bestDeleted = delSign.Int64 != 0 || (!nullSrc.Valid && !nullRawDoc.Valid)
+			bestDeleted = delSign.Int64 != 0
+		} else if skipRawDoc {
+			bestDeleted = !nullSrc.Valid
 		} else {
-			bestDeleted = !nullSrc.Valid || (strings.TrimSpace(srcStr) == "" && strings.TrimSpace(nullRawDoc.String) == "")
+			bestDeleted = !nullSrc.Valid || (strings.TrimSpace(srcStr) == "" && !nullRawDoc.Valid)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -2254,7 +2289,11 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
-	b.recordPointTableColCaps(safeDB, safeTable, cols)
+	skipRawDoc := false
+	if inc, set := rawDocProjectionFromContext(ctx); set && !inc {
+		skipRawDoc = true
+	}
+	b.recordPointTableColCapsWithCtx(ctx, safeDB, safeTable, cols)
 	layout := classifyDocPointRowScanLayout(cols)
 	for rows.Next() {
 		var h HitRow
@@ -2276,9 +2315,11 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 		srcStr := nullSrc.String
 		var isDeleted bool
 		if hasDelSignCol && delSign.Valid {
-			isDeleted = delSign.Int64 != 0 || (!nullSrc.Valid && !nullRawDoc.Valid)
+			isDeleted = delSign.Int64 != 0
+		} else if skipRawDoc {
+			isDeleted = !nullSrc.Valid
 		} else {
-			isDeleted = !nullSrc.Valid || (strings.TrimSpace(srcStr) == "" && strings.TrimSpace(nullRawDoc.String) == "")
+			isDeleted = !nullSrc.Valid || (strings.TrimSpace(srcStr) == "" && !nullRawDoc.Valid)
 		}
 		if isDeleted {
 			delete(out, h.ID)

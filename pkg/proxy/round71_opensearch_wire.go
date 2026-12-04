@@ -35,6 +35,7 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 		if body == nil {
 			body = map[string]any{}
 		}
+		plObj := deepCloneDocMap(body)
 		s.mu.Lock()
 		if s.searchPipelines == nil {
 			s.searchPipelines = make(map[string]map[string]any)
@@ -42,8 +43,9 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 		if _, existed := s.searchPipelines[rawID]; !existed && len(s.searchPipelines) >= maxAdminStoreEntriesR67 {
 			evictFIFOEntriesLockedR67(s.searchPipelines, maxAdminStoreEntriesR67)
 		}
-		s.searchPipelines[rawID] = deepCloneDocMap(body)
+		s.searchPipelines[rawID] = plObj
 		s.mu.Unlock()
+		s.persistSearchPipelineCatalogR72(r.Context(), rawID, deepCloneDocMap(plObj))
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodGet, http.MethodHead:
@@ -93,22 +95,25 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		s.mu.Lock()
-		deleted := false
+		var deletedKeys []string
 		if rawID == "*" || rawID == "_all" || strings.ContainsAny(rawID, "*?,") {
 			for k := range s.searchPipelines {
 				if rawID == "*" || rawID == "_all" || matchMultiWildcardWithExclusions(rawID, k) {
 					delete(s.searchPipelines, k)
-					deleted = true
+					deletedKeys = append(deletedKeys, k)
 				}
 			}
 		} else if _, exists := s.searchPipelines[rawID]; exists {
 			delete(s.searchPipelines, rawID)
-			deleted = true
+			deletedKeys = append(deletedKeys, rawID)
 		}
 		s.mu.Unlock()
-		if !deleted {
+		if len(deletedKeys) == 0 {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", rawID))
 			return
+		}
+		for _, k := range deletedKeys {
+			s.deleteSearchPipelineCatalogR72(r.Context(), k)
 		}
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
@@ -534,8 +539,10 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 		if !exists && len(s.ismPolicies) >= maxAdminStoreEntriesR67 {
 			evictFIFOEntriesLockedR67(s.ismPolicies, maxAdminStoreEntriesR67)
 		}
+		recPersist := deepCloneDocMap(recObj)
 		s.ismPolicies[id] = deepCloneDocMap(recObj)
 		s.mu.Unlock()
+		s.persistISMPolicyCatalogR72(r.Context(), id, recPersist)
 		status := http.StatusOK
 		if !exists {
 			status = http.StatusCreated
@@ -587,6 +594,7 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 		curVer, _ := toInt64(recObj["_version"])
 		delete(s.ismPolicies, id)
 		s.mu.Unlock()
+		s.deleteISMPolicyCatalogR72(r.Context(), id)
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 			"_id":           id,
 			"_version":      curVer + 1,
@@ -625,9 +633,9 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if isAdd {
 		if _, exists := s.ismPolicies[policyID]; !exists {
+			s.mu.Unlock()
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Policy [%s] not found", policyID))
 			return
 		}
@@ -643,22 +651,37 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 	}
 	sort.Strings(targets)
 	updated := 0
+	var persisted map[string]map[string]any
+	var removed []string
 	for _, idxName := range targets {
 		if isAdd {
 			if _, existed := s.ismManagedIndices[idxName]; !existed && len(s.ismManagedIndices) >= maxAdminStoreEntriesR67 {
 				evictFIFOEntriesLockedR67(s.ismManagedIndices, maxAdminStoreEntriesR67)
 			}
-			s.ismManagedIndices[idxName] = map[string]any{
+			rec := map[string]any{
 				"index":     idxName,
 				"policy_id": policyID,
 				"enabled":   true,
 				"state":     map[string]any{"name": "default"},
 			}
+			s.ismManagedIndices[idxName] = rec
+			if persisted == nil {
+				persisted = make(map[string]map[string]any)
+			}
+			persisted[idxName] = deepCloneDocMap(rec)
 			updated++
 		} else if _, had := s.ismManagedIndices[idxName]; had {
 			delete(s.ismManagedIndices, idxName)
+			removed = append(removed, idxName)
 			updated++
 		}
+	}
+	s.mu.Unlock()
+	for idxName, rec := range persisted {
+		s.persistISMManagedIndexCatalogR72(r.Context(), idxName, rec)
+	}
+	for _, idxName := range removed {
+		s.deleteISMManagedIndexCatalogR72(r.Context(), idxName)
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 		"updated_indices": updated,
