@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-04
+
+### Security
+- **P0–P2 RBAC, DLS/FLS, Enrich & ML Concurrency Hardening:** Closed REST/DLS/FLS/alias/template bypasses across secondary endpoints (`_mget`, `_msearch`, `_reindex`, `_update_by_query`, `_delete_by_query`, `_terms_enum`, `_count`, `_explain`, `_validate/query`, `_analyze`, `_render/template`), restricted `_enrich` and `_ingest/_simulate` cross-index reads, eliminated ML job/model map data races under concurrent requests, and enforced strict input/regex/depth/fanout DoS bounds across Painless, retrievers, and Watcher Mustache templates.
+
+### Added
+- **ES|QL & SQL Doris Pushdown:** Added AST-to-Query-DSL pushdown (`pkg/proxy/round72_esql_sql_pushdown.go`) for leading ES|QL `WHERE` (`==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `LIKE`, `IS NULL`, `IS NOT NULL`, `MATCH`, `KQL`, `QSTR`), `SORT` (with `unmapped_type` safety for disjoint index patterns), `LIMIT`, and `METADATA _score`, alongside SQL `WHERE` / ungrouped `ORDER BY` / `LIMIT` pushdown while guarding bare analyzed `text` and ambiguous fields.
+- **OpenSearch 2.x/3.x & Elasticsearch 9.x Parity:** Added `query.hybrid` (`pkg/esast/ast.go`, `pkg/proxy/round72_ecosystem_parity.go`) with `normalization-processor` (`min_max`/`l2` normalization + `arithmetic_mean`/`harmonic_mean`/`geometric_mean` weighted combination), ES 9 `retriever.linear` (per-retriever normalizers & weights + `rank_window_size`/`min_score`/depth/fanout validation), OpenSearch 3.0 `minimum_index_compatibility_version: "2.0.0"`, `osd-xsrf` CORS header support, OpenSearch PIT endpoints (`/_search/point_in_time`), `/_plugins/_security/authinfo`, `/_plugins/_ppl`, `/_plugins/_asynchronous_search`, `/_plugins/_sql/close`, `/_plugins/_ism/change_policy|retry`, and `_async_search` `keep_alive` TTL pruning/expiration.
+
+### Fixed & Performance
+- **Apache Doris 4.1.x Production Correctness & Performance:** Fixed case-insensitive `existingCols` matching in `GenerateAlterTableDDLWithOptions`, Doris `array_contains` rewriting, live vs deleted tombstone handling (`delSign.Valid` / `!hasDelSignCol` for `_source:false`), pre-1970 negative `AUTO PARTITION` epoch millis SQL expressions, `sparse_vector` dynamic float literal typing, indexed $O(1)$ sub-aggregation attachment (`subAggBucketIndexR72`), derived-table BM25 `REGEXP_REPLACE` subquery factoring with `underCap` `COUNT(*)` cache, zero-copy chunking & DB case preservation in Stream Load, `_es_catalog` persistence & hydration for search pipelines / ISM / SLM / inference endpoints, and per-table `InvalidateIndices` cache invalidation.
+- **Conformance, Modularity & CI Ratchet (`>= 92.0%`):** Split `ci.yml` jobs, added release SBOM/provenance `artifact-metadata: write` + `fuzz.yml`, pruned dead routes (`case "_xpack":`) and stale capability exclusions (`esql_lookup_join`, `retriever_text_similarity`), modularized large `pkg/proxy` & `pkg/transpiler` files, added `t.Parallel()` across stateless `pkg/painless` tests, held `100.00%` upstream conformance (`v7.10.2` `2,002 / 2,002`, `v8.15.5` `6,018 / 6,018`, `e2e/sdkconformance` PASS), and ratcheted CI offline statement coverage gate from `91.5%` to **`92.0%`** (`93.5%` measured offline).
+
 ## [0.27.0] - 2026-12-03
 
 ### Added

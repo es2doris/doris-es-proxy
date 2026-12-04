@@ -488,6 +488,7 @@ func (c *StreamLoadClient) ProbeFEHealth(ctx context.Context) bool {
 		go func(feBase string) {
 			defer wg.Done()
 			for _, p := range []string{"/api/health", "/api/bootstrap"} {
+				// #nosec G704 -- feBase is operator-configured and validated by isBlockedStreamLoadHost
 				req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, feBase+p, nil)
 				if reqErr != nil {
 					return
