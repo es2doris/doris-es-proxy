@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-03
+
+### Added
+- **Round-71 `100.00%` Upstream `v8.15.5` ML & X-Pack Conformance (`6,018 / 6,018` Across `1,263` Files), `1,254`-File 4-Shard Live Doris `4.1.x` Matrix, ES 9.x / OpenSearch 2.x–3.x Wire Parity & `93.7%` Offline Statement Coverage:** Expanded upstream YAML conformance to **`1,856 / 1,856` files (`0` parse errors)**: `v7.10.2` held at **`2,002 / 2,002` active (`100.00%`, `0` failed, `43` skipped across `593` files; CI `CONFORMANCE_MIN_V7_PASSED=1995`)** and `v8.15.5` expanded to **`6,018 / 6,018` active (`100.00%`, `0` failed, `96` skipped across `1,263` files; CI & `Makefile` ratcheted `5420 -> CONFORMANCE_MIN_V8_PASSED=6013`)** by completing `66` upstream ML YAML specs (`ml/*`, `_data_frame/*`, `_trained_models/*`, `ml_standard`/`ml_ngram` analyzers, `text_expansion`, `weighted_tokens`, `sparse_vector`, `learning_to_rank`, `categorize_text`, `frequent_item_sets`, `change_point`, `bucket_correlation`, `bucket_count_ks_test`, and exact empirical `auc_roc`, plus `5` native regression tests for upstream-skipped ML cases in `pkg/compliance/round71_upstream_self_skipped_test.go`); promoted those `66` ML specs into Live Doris Tier-1 CI (**`1,254` files** across 4 balanced shards `314/314/313/313`, section weights `1518/1518/1517/1517`, balance ratio `1.0007`, `MemoryBackend` precheck **`6,018 / 6,018` (`100.00%`, `0` failed, `52` skipped)**); added **Elasticsearch 9.x & OpenSearch 2.x–3.x wire parity** (`pkg/proxy/round71_opensearch_wire.go`: `X-Elastic-Product` suppression, `/_search/pipeline/*` & `?search_pipeline=`, `/_plugins/_ism/*`, `/_plugins/_sql*`) and ecosystem workflow E2E tests (`e2e/round71_ecosystem_workflows_test.go`, `TestLiveApacheDoris_EcosystemWorkflows_E2E`, `Round71_01`–`Round71_03` in `e2e/sdkconformance` totaling **`67` named `t.Run` subtests**, **`518 / 518`** `schema.json` endpoints, **`512 / 512`** `TypedClient`, **`1,485` verified HTTP responses**); modularized `pkg/proxy/features.go` & `pkg/proxy/server.go` into `7` focused domain files (`security_rbac.go`, `ingest_pipeline.go`, `reindex.go`, `doc_crud_bulk.go`, `search_exec.go`, `aggs_response.go`, `search_runtime_eval.go`), pruned `16` dead production helpers and shadowed code, unified geohash/geotile decoding in `pkg/spatial/geogrid.go` (`DecodeGeohashBBox`, `DecodeGeotileBounds`) and MurmurHash3 x86_32 onto `transpiler.LuceneMurmurHash3X8632`, and lifted offline merged statement coverage (`CONFORMANCE_CACHE_DIR=/nonexistent`) from `92.6%` to **`93.7%` (`93.6606%`, `204,684 / 218,538` statements across all 11 packages; CI coverage gate ratcheted `90.5% -> 91.5%`)**.
+
+### Fixed
+- **Production Apache Doris `4.1.x` & CI Hygiene:** Fixed `AUTO PARTITION` datetime drift and backfill storms (`pkg/schema/`, `pkg/proxy/`), optimized `_bulk` hot paths & FE health telemetry, isolated offline `CONFORMANCE_CACHE_DIR=/nonexistent` execution across test suites, and cleaned stale CI/doc targets.
+
+### Security, Supply Chain & Fuzzing
+- **RBAC, Coalescer Concurrency & `66` Fuzz Targets:** Hardened alias, `_clone`, `_mvt`, and `_reroute` RBAC enforcement, eliminated a `StreamLoadCoalescer` timer/goroutine leak, added **`5` new `testing.F` fuzz targets** (bringing the repository total to **`66`**), and verified clean `golangci-lint` (`0` issues), `actionlint` (`0` issues), `gosec` (`0` issues), and `gitleaks` (`0` leaks).
+
 ## [0.26.0] - 2026-12-02
 
 ### Added
