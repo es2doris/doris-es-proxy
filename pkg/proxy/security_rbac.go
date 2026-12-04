@@ -2840,7 +2840,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
 		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split")
 	isDocReadOp := isReadMethod ||
-		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit"))
+		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
 	var needed []string
 	switch {
@@ -3729,9 +3729,16 @@ func renderDLSRoleQueryJSONWithScriptsR71(rawQ any, p *securityPrincipalR67, scr
 }
 
 func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, aliasFilters map[string]*esast.Query) map[string]*esast.Query {
+	return s.applyDynamicDLSFiltersWithPrivsR72(r, targets, aliasFilters, []string{"read"})
+}
+
+func (s *Server) applyDynamicDLSFiltersWithPrivsR72(r *http.Request, targets []string, aliasFilters map[string]*esast.Query, neededPrivs []string) map[string]*esast.Query {
 	p := securityPrincipalFromRequestR67(r)
 	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || len(targets) == 0 {
 		return aliasFilters
+	}
+	if len(neededPrivs) == 0 {
+		neededPrivs = []string{"read"}
 	}
 	requestedRawTarget := requestedRawTargetFromHTTPRequestR71(r)
 	type dlsTargetSnap struct {
@@ -3752,7 +3759,7 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 	for _, tgt := range targets {
 		snap := dlsTargetSnap{tgt: tgt}
 		for _, rm := range roleMaps {
-			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, requestedRawTarget, []string{"read"})
+			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, requestedRawTarget, neededPrivs)
 			if !ok {
 				continue
 			}
@@ -3997,6 +4004,30 @@ func httpRequestFromContextR69(ctx context.Context) *http.Request {
 	return r
 }
 
+func reqWithSecurityPrincipalR72(ctx context.Context, p *securityPrincipalR67) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, securityPrincipalCtxKeyR67{}, p)
+}
+
+func syntheticRequestWithPrincipalR72(ctx context.Context, method, path string, p *securityPrincipalR67) *http.Request {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if p != nil {
+		ctx = reqWithSecurityPrincipalR72(ctx, p)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, path, nil)
+	if err != nil {
+		return nil
+	}
+	return req
+}
+
 func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 	var fields []string
 	add := func(f string) {
@@ -4135,6 +4166,14 @@ func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 	}
 	if spec.GeotileGrid != nil {
 		add(spec.GeotileGrid.Field)
+	}
+	if spec.CategorizeText != nil {
+		add(spec.CategorizeText.Field)
+	}
+	if spec.FrequentItemSets != nil {
+		for _, f := range spec.FrequentItemSets.Fields {
+			add(f.Field)
+		}
 	}
 	return fields
 }

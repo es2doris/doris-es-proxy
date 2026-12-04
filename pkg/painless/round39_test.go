@@ -25,6 +25,7 @@ func applyRound39Update(t *testing.T, initialJSON string, script string, params 
 }
 
 func TestRound39_F21_StringLengthRuneCount(t *testing.T) {
+	t.Parallel()
 	// 1. Eval doc['f'].value.length and params.p.length return Unicode code point count
 	doc := map[string]any{"msg": "日本", "emoji": "é"}
 	val1, err := Eval(doc, "doc['msg'].value.length", map[string]any{"p": "日本"})
@@ -50,6 +51,7 @@ func TestRound39_F21_StringLengthRuneCount(t *testing.T) {
 }
 
 func TestRound39_F22_TypedLambdaRemoveIf(t *testing.T) {
+	t.Parallel()
 	script := `
 		ctx._source.nums.removeIf((def x) -> x < 3);
 		def t = ctx._source.tags;
@@ -71,6 +73,7 @@ func TestRound39_F22_TypedLambdaRemoveIf(t *testing.T) {
 }
 
 func TestRound39_F23_F24_RootAliasPutAndComputeSync(t *testing.T) {
+	t.Parallel()
 	script := `
 		def root = ctx._source;
 		root.put('b', 2);

@@ -89,7 +89,11 @@ func (s *Server) physicalDeleteDocs(ctx context.Context, idxSchema *schema.Index
 	if err := pdb.DeleteDocsByIDs(ctx, idxSchema.DorisDB, idxSchema.DorisTable, ids); err != nil {
 		return true, err
 	}
-	s.queryCache.InvalidateAll()
+	s.invalidateQueryCacheForTableR72(idxSchema.DorisTable)
+	if idxSchema.IndexName != "" {
+		s.queryCache.InvalidateIndices(idxSchema.IndexName)
+	}
+	s.invalidateBM25ForTableR67(idxSchema.DorisDB, idxSchema.DorisTable)
 	return true, nil
 }
 

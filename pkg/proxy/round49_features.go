@@ -3423,7 +3423,7 @@ func (s *Server) handleSLMPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		nowMs := time.Now().UTC().UnixMilli()
-		s.slmPolicies[policyID] = map[string]any{
+		slmObj := map[string]any{
 			"version":               ver,
 			"modified_date_millis":  nowMs,
 			"modified_date":         time.UnixMilli(nowMs).UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -3437,7 +3437,10 @@ func (s *Server) handleSLMPolicy(w http.ResponseWriter, r *http.Request) {
 				"snapshot_deletion_failures": 0,
 			},
 		}
+		s.slmPolicies[policyID] = slmObj
+		slmPersist := deepCloneDocMap(slmObj)
 		s.mu.Unlock()
+		s.persistSLMPolicyCatalogR72(r.Context(), policyID, slmPersist)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodGet, http.MethodHead:
@@ -3501,6 +3504,9 @@ func (s *Server) handleSLMPolicy(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception",
 				fmt.Sprintf("missing snapshot lifecycle policy [%s]", policyID))
 			return
+		}
+		for _, k := range toDelete {
+			s.deleteSLMPolicyCatalogR72(r.Context(), k)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
@@ -8038,7 +8044,7 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 		}
 		if len(segs) == 4 {
 			nodeFilter := strings.TrimSpace(segs[1])
-			if nodeFilter != "" && nodeFilter != "_all" && nodeFilter != "*" && nodeFilter != "_local" && !matchSimpleWildcard(nodeFilter, "doris-fe-1") {
+			if nodeFilter != "" && nodeFilter != "_all" && nodeFilter != "*" && nodeFilter != "_local" && !matchWildcardPattern(nodeFilter, "doris-fe-1") {
 				nodesOut = map[string]any{}
 			}
 		}
@@ -11154,7 +11160,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					}
 					if strings.ContainsAny(pat, "*?") {
 						for k, v := range s.securityRoleMappings {
-							if matchSimpleWildcard(pat, k) {
+							if matchWildcardPattern(pat, k) {
 								out[k] = deepCloneDocMap(v)
 							}
 						}
@@ -11391,17 +11397,6 @@ func parseJSONBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool
 	return body, true
 }
 
-func matchSimpleWildcard(pattern, target string) bool {
-	return matchWildcardPattern(pattern, target)
-}
-
-func renderMustacheTemplate(tmplStr string, params map[string]any) string {
-	if params == nil {
-		params = map[string]any{}
-	}
-	return evalMustacheBlock(tmplStr, params, params)
-}
-
 var validInferenceTaskTypes = map[string]bool{
 	"completion":       true,
 	"text_embedding":   true,
@@ -11563,10 +11558,10 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		endpoints := make([]any, 0, len(ids))
 		for _, id := range ids {
 			ep := s.inferenceEndpoints[id]
-			if inferenceID != "" && !matchSimpleWildcard(inferenceID, id) {
+			if inferenceID != "" && !matchWildcardPattern(inferenceID, id) {
 				continue
 			}
-			if taskType != "" && taskType != "_all" && !matchSimpleWildcard(taskType, fmt.Sprintf("%v", ep["task_type"])) {
+			if taskType != "" && taskType != "_all" && !matchWildcardPattern(taskType, fmt.Sprintf("%v", ep["task_type"])) {
 				continue
 			}
 			endpoints = append(endpoints, redactInferenceEndpointCopyR67(ep))
@@ -11637,8 +11632,10 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		s.inferenceEndpoints[inferenceID] = ep
+		epPersist := deepCloneDocMap(ep)
 		epResp := redactInferenceEndpointCopyR67(ep)
 		s.mu.Unlock()
+		s.persistInferenceEndpointCatalogR72(r.Context(), inferenceID, epPersist)
 		writeJSON(w, http.StatusOK, epResp)
 
 	case http.MethodPost:
@@ -11789,6 +11786,7 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		delete(s.inferenceEndpoints, inferenceID)
 		s.mu.Unlock()
+		s.deleteInferenceEndpointCatalogR72(r.Context(), inferenceID)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "pipelines": []any{}})
 
 	default:
@@ -13114,7 +13112,7 @@ func renderSearchApplicationMustache(tmplStr string, params map[string]any) stri
 	if params == nil {
 		params = map[string]any{}
 	}
-	return renderMustacheTemplate(tmplStr, params)
+	return evalMustacheBlock(tmplStr, params, params)
 }
 
 // handleApplicationAPI implements `/_application/search_application/*` and `/_application/analytics/*` (Round 54 F4).
@@ -14227,6 +14225,8 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		}
 		if r.Method == http.MethodDelete {
 			s.mu.Lock()
+			nowMS := time.Now().UnixMilli()
+			pruneExpiredAsyncSearchesLockedR72(s.asyncSearches, nowMS)
 			entry, exists := s.asyncSearches[asyncID]
 			if !exists {
 				s.mu.Unlock()
@@ -14243,15 +14243,32 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 			return
 		}
-		s.mu.RLock()
+		var extendTTL time.Duration
+		hasExtendTTL := false
+		if r.URL != nil && r.URL.Query().Has("keep_alive") {
+			rawKA := strings.TrimSpace(r.URL.Query().Get("keep_alive"))
+			dur, err := parseESPositiveDuration(rawKA)
+			if err != nil {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", rawKA, err))
+				return
+			}
+			extendTTL = dur
+			hasExtendTTL = true
+		}
+		s.mu.Lock()
+		nowMS := time.Now().UnixMilli()
+		pruneExpiredAsyncSearchesLockedR72(s.asyncSearches, nowMS)
 		entry, exists := s.asyncSearches[asyncID]
 		var entryCopy map[string]any
 		var owner string
 		if exists && entry != nil {
 			owner, _ = entry["__owner_username"].(string)
+			if hasExtendTTL && (owner == "" || callerIsAdmin || caller == owner) {
+				entry["expiration_time_in_millis"] = nowMS + extendTTL.Milliseconds()
+			}
 			entryCopy = deepCloneDocMap(entry)
 		}
-		s.mu.RUnlock()
+		s.mu.Unlock()
 		if !exists {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
 			return
@@ -14350,6 +14367,22 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		waitTimeoutStr = strings.TrimSpace(r.URL.Query().Get("wait_for_completion_timeout"))
 	}
 	isZeroWait := waitTimeoutStr == "0" || waitTimeoutStr == "0s" || waitTimeoutStr == "0ms" || waitTimeoutStr == "0nanos"
+	keepAliveTTL := 24 * time.Hour
+	keepAliveRaw := ""
+	if ka, okKA := peekBody["keep_alive"].(string); okKA && strings.TrimSpace(ka) != "" {
+		keepAliveRaw = strings.TrimSpace(ka)
+	}
+	if r.URL != nil && r.URL.Query().Has("keep_alive") {
+		keepAliveRaw = strings.TrimSpace(r.URL.Query().Get("keep_alive"))
+	}
+	if keepAliveRaw != "" {
+		parsedKA, errKA := parseESPositiveDuration(keepAliveRaw)
+		if errKA != nil {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", keepAliveRaw, errKA))
+			return
+		}
+		keepAliveTTL = parsedKA
+	}
 
 	// Strip async-only body options before delegating to handleSearch
 	searchBytes := rawBodyBytes
@@ -14373,9 +14406,10 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		}
 	}
 	subReq := r.Clone(r.Context())
-	if subReq.URL != nil && subReq.URL.Query().Has("typed_keys") {
+	if subReq.URL != nil && (subReq.URL.Query().Has("typed_keys") || subReq.URL.Query().Has("keep_alive")) {
 		q := subReq.URL.Query()
 		q.Del("typed_keys")
+		q.Del("keep_alive")
 		subReq.URL.RawQuery = q.Encode()
 	}
 	subReq.Body = io.NopCloser(bytes.NewReader(searchBytes))
@@ -14428,7 +14462,7 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		"is_partial":                false,
 		"is_running":                false,
 		"start_time_in_millis":      nowMS,
-		"expiration_time_in_millis": nowMS + 86400000,
+		"expiration_time_in_millis": nowMS + keepAliveTTL.Milliseconds(),
 		"completion_time_in_millis": nowMS,
 		"response":                  searchResp,
 	}
@@ -14437,6 +14471,7 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		if s.asyncSearches == nil {
 			s.asyncSearches = make(map[string]map[string]any)
 		}
+		pruneExpiredAsyncSearchesLockedR72(s.asyncSearches, nowMS)
 		evictBoundedAsyncRegistryLockedR62Admin(s.asyncSearches)
 		asyncID := nextAsyncSearchIDR62Admin()
 		outEnvelope["id"] = asyncID
@@ -15356,6 +15391,7 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		ensureMLPrepackagedModelsSafe(s)
 		s.mu.RLock()
 		watchCount := len(s.watches)
 		ilmCount := len(s.ilmPolicies)
@@ -15427,6 +15463,20 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 				}
 			}
 		}
+		mlTotalJobs := len(s.mlJobs)
+		closedJobsCnt := 0
+		openedJobsCnt := 0
+		for _, job := range s.mlJobs {
+			if strVal(job["state"]) == "opened" {
+				openedJobsCnt++
+			} else {
+				closedJobsCnt++
+			}
+		}
+		mlResultsClosed := isMLResultsIndexClosedLocked(s, ".ml-anomalies-shared")
+		mlDatafeedsCount := len(s.mlDatafeeds)
+		mlDFACount := len(s.mlDataFrameAnalytics)
+		mlTrainedModelsCount := len(s.mlTrainedModels)
 		s.mu.RUnlock()
 
 		var dlmMin, dlmMax, dlmAvg int64
@@ -15538,16 +15588,6 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 			"policy_count": ilmCount,
 			"policy_stats": []any{},
 		}
-		ensureMLPrepackagedModelsLocked(s)
-		closedJobsCnt := 0
-		openedJobsCnt := 0
-		for _, job := range s.mlJobs {
-			if strVal(job["state"]) == "opened" {
-				openedJobsCnt++
-			} else {
-				closedJobsCnt++
-			}
-		}
 		mkMLJobUsageEntry := func(cnt int) map[string]any {
 			return map[string]any{
 				"count":      cnt,
@@ -15558,22 +15598,22 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 			}
 		}
 		mlJobsUsage := map[string]any{
-			"_all": mkMLJobUsageEntry(len(s.mlJobs)),
+			"_all": mkMLJobUsageEntry(mlTotalJobs),
 		}
-		if len(s.mlJobs) > 0 && !isMLResultsIndexClosedLocked(s, ".ml-anomalies-shared") {
+		if mlTotalJobs > 0 && !mlResultsClosed {
 			mlJobsUsage["closed"] = mkMLJobUsageEntry(closedJobsCnt)
 			mlJobsUsage["opened"] = mkMLJobUsageEntry(openedJobsCnt)
 		}
 		usage["ml"] = map[string]any{
 			"available":                 true,
 			"enabled":                   true,
-			"datafeeds":                 map[string]any{"_all": map[string]any{"count": len(s.mlDatafeeds)}},
+			"datafeeds":                 map[string]any{"_all": map[string]any{"count": mlDatafeedsCount}},
 			"jobs":                      mlJobsUsage,
 			"node_count":                1,
-			"data_frame_analytics_jobs": map[string]any{"_all": map[string]any{"count": len(s.mlDataFrameAnalytics)}},
+			"data_frame_analytics_jobs": map[string]any{"_all": map[string]any{"count": mlDFACount}},
 			"inference": map[string]any{
 				"ingest_processors": map[string]any{},
-				"trained_models":    map[string]any{"_all": map[string]any{"count": len(s.mlTrainedModels)}},
+				"trained_models":    map[string]any{"_all": map[string]any{"count": mlTrainedModelsCount}},
 			},
 		}
 		usage["monitoring"] = map[string]any{
@@ -16012,13 +16052,13 @@ func (s *Server) resolveMaintenanceTargetIndices(w http.ResponseWriter, rawIndex
 		}
 		if strings.ContainsAny(pat, "*?") {
 			for idx := range s.indices {
-				if matchSimpleWildcard(pat, idx) && !seen[idx] {
+				if matchWildcardPattern(pat, idx) && !seen[idx] {
 					seen[idx] = true
 					matched = append(matched, idx)
 				}
 			}
 			for dsName, ds := range s.dataStreams {
-				if matchSimpleWildcard(pat, dsName) && ds != nil {
+				if matchWildcardPattern(pat, dsName) && ds != nil {
 					for _, bi := range extractDataStreamBackingIndexNames(ds) {
 						if !seen[bi] {
 							seen[bi] = true
@@ -16343,7 +16383,7 @@ func (s *Server) handleMLAPI(w http.ResponseWriter, r *http.Request, segs []stri
 		includeNode := true
 		if len(segs) == 4 && segs[1] == "memory" {
 			nf := strings.TrimSpace(segs[2])
-			if nf != "" && nf != "_all" && nf != "*" && nf != "_local" && !matchSimpleWildcard(nf, "doris-fe-1") {
+			if nf != "" && nf != "_all" && nf != "*" && nf != "_local" && !matchWildcardPattern(nf, "doris-fe-1") {
 				includeNode = false
 			}
 		}
@@ -17180,7 +17220,7 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 			var matchedIndices []string
 			for _, pat := range indices {
 				for idxName := range s.indices {
-					if pat == "_all" || matchSimpleWildcard(pat, idxName) {
+					if pat == "_all" || matchWildcardPattern(pat, idxName) {
 						matchedIndices = append(matchedIndices, idxName)
 					}
 				}
@@ -18365,6 +18405,9 @@ func (s *Server) handleMLCalendars(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", fmt.Sprintf("A calendar with id [%s] already exists", calID))
 			return
 		}
+		if len(s.mlCalendars) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.mlCalendars, maxAdminStoreEntriesR67)
+		}
 		s.mlCalendars[calID] = entry
 		cp := mlCalendarPublicView(entry)
 		s.mu.Unlock()
@@ -18572,6 +18615,9 @@ func (s *Server) handleMLFilters(w http.ResponseWriter, r *http.Request, segs []
 			s.mu.Unlock()
 			writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", fmt.Sprintf("A filter with id [%s] already exists", filterID))
 			return
+		}
+		if len(s.mlFilters) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.mlFilters, maxAdminStoreEntriesR67)
 		}
 		s.mlFilters[filterID] = entry
 		cp := mlFilterPublicView(entry)
@@ -19144,7 +19190,7 @@ func (s *Server) handleCatComponentTemplates(w http.ResponseWriter, r *http.Requ
 	s.mu.RLock()
 	var names []string
 	for k := range s.componentTemplates {
-		if namePat != "" && namePat != "_all" && namePat != "*" && !matchSimpleWildcard(namePat, k) {
+		if namePat != "" && namePat != "_all" && namePat != "*" && !matchWildcardPattern(namePat, k) {
 			continue
 		}
 		names = append(names, k)

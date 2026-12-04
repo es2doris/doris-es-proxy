@@ -891,8 +891,14 @@ func TestRound67_ErrorPrecisionUnmergedCapsHistogramBudgetMSearchAndRegex(t *tes
 	} else if !strings.Contains(string(list[0]), `"i":50`) {
 		t.Fatalf("expected FIFO eviction keeping i=50 first, got %s", string(list[0]))
 	}
-	bigDoc := bytes.Repeat([]byte("a"), 5*1024*1024)
-	for i := 0; i < 16; i++ {
+	srv.mu.Lock()
+	srv.unmergedDeletedSources["seed"] = [][]byte{[]byte(`{"seed":1}`)}
+	srv.unmergedDeletedBytes["seed"] = 10
+	srv.unmergedDeletedOrder = []string{"seed"}
+	srv.unmergedTotalBytes = maxUnmergedTotalBytesR67 - 4096
+	srv.mu.Unlock()
+	bigDoc := bytes.Repeat([]byte("a"), 4*1024)
+	for i := 0; i < 4; i++ {
 		srv.recordUnmergedOverwrittenSourceR66(fmt.Sprintf("big_idx_%d", i), bigDoc)
 	}
 	srv.mu.RLock()

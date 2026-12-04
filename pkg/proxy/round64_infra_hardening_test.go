@@ -532,18 +532,25 @@ func TestRound64_Infra_ShardRequestCacheByteBudgetAndCap(t *testing.T) {
 		t.Fatalf("expected totalBytes=0 after oversized overwrite removed small_keep, got %d", tbAfterReset)
 	}
 
-	// 2. Bounded total byte budget (default 64 MiB) evicts oldest entries cleanly.
-	chunk960K := map[string]any{"v": strings.Repeat("z", 960<<10)}
-	for i := 0; i < 70; i++ {
-		srv.storeAndRecordShardRequestCacheMissR63(fmt.Sprintf("big64m_%d", i), []string{"idx_64m"}, chunk960K, nil)
+	// 2. Bounded total byte budget evicts oldest entries cleanly without excessive allocation.
+	store.mu.Lock()
+	origMaxBytes := store.maxBytes
+	store.maxBytes = 32 << 10
+	store.mu.Unlock()
+	chunk2K := map[string]any{"v": strings.Repeat("z", 2<<10)}
+	for i := 0; i < 24; i++ {
+		srv.storeAndRecordShardRequestCacheMissR63(fmt.Sprintf("big32k_%d", i), []string{"idx_64m"}, chunk2K, nil)
 	}
 	_, _, ev64, mem64 := srv.getShardRequestCacheStatsR63("idx_64m")
 	store.mu.RLock()
 	tb64 := store.totalBytes
 	store.mu.RUnlock()
-	if ev64 < 1 || mem64 > 64<<20 || tb64 > 64<<20 {
-		t.Fatalf("expected 64 MiB budget eviction, got evicts=%d mem64=%d totalBytes=%d", ev64, mem64, tb64)
+	if ev64 < 1 || mem64 > 32<<10 || tb64 > 32<<10 {
+		t.Fatalf("expected 32 KiB budget eviction, got evicts=%d mem64=%d totalBytes=%d", ev64, mem64, tb64)
 	}
+	store.mu.Lock()
+	store.maxBytes = origMaxBytes
+	store.mu.Unlock()
 	srv.clearShardRequestCacheEntriesR63([]string{"idx_64m"})
 
 	// 3. Deterministic LRU byte eviction with small budget (200 bytes, ~83-byte entries).

@@ -2,12 +2,12 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,12 +36,17 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 		if body == nil {
 			body = map[string]any{}
 		}
+		plObj := deepCloneDocMap(body)
 		s.mu.Lock()
 		if s.searchPipelines == nil {
 			s.searchPipelines = make(map[string]map[string]any)
 		}
-		s.searchPipelines[rawID] = deepCloneDocMap(body)
+		if _, existed := s.searchPipelines[rawID]; !existed && len(s.searchPipelines) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.searchPipelines, maxAdminStoreEntriesR67)
+		}
+		s.searchPipelines[rawID] = plObj
 		s.mu.Unlock()
+		s.persistSearchPipelineCatalogR72(r.Context(), rawID, deepCloneDocMap(plObj))
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodGet, http.MethodHead:
@@ -91,22 +96,25 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		s.mu.Lock()
-		deleted := false
+		var deletedKeys []string
 		if rawID == "*" || rawID == "_all" || strings.ContainsAny(rawID, "*?,") {
 			for k := range s.searchPipelines {
 				if rawID == "*" || rawID == "_all" || matchMultiWildcardWithExclusions(rawID, k) {
 					delete(s.searchPipelines, k)
-					deleted = true
+					deletedKeys = append(deletedKeys, k)
 				}
 			}
 		} else if _, exists := s.searchPipelines[rawID]; exists {
 			delete(s.searchPipelines, rawID)
-			deleted = true
+			deletedKeys = append(deletedKeys, rawID)
 		}
 		s.mu.Unlock()
-		if !deleted {
+		if len(deletedKeys) == 0 {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", rawID))
 			return
+		}
+		for _, k := range deletedKeys {
+			s.deleteSearchPipelineCatalogR72(r.Context(), k)
 		}
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
@@ -136,7 +144,7 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 	}
 
 	reqBody := applySearchPipelineRequestProcessorsR71(pl, bodyBytes)
-	rSub := r.Clone(r.Context())
+	rSub := r.Clone(context.WithValue(r.Context(), searchPipelineCtxKeyR72{}, spID))
 	if rSub.URL != nil {
 		uCopy := *rSub.URL
 		q := uCopy.Query()
@@ -147,7 +155,7 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 	rSub.Body = io.NopCloser(bytes.NewReader(reqBody))
 	rSub.ContentLength = int64(len(reqBody))
 
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleSearch(rec, rSub)
 
 	copyRecorderHeadersSetR63(w, rec.Header())
@@ -156,9 +164,20 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 		if rawProcs, hasProcs := pl["response_processors"].([]any); hasProcs && len(rawProcs) > 0 {
 			var respMap map[string]any
 			if json.Unmarshal(respBytes, &respMap) == nil && respMap != nil {
-				applySearchPipelineResponseProcessorsR71(rawProcs, respMap)
-				writeJSONWithRequest(w, rSub, http.StatusOK, respMap)
-				return true
+				filteredProcs := rawProcs
+				if bytes.Contains(reqBody, []byte(`"hybrid"`)) {
+					filteredProcs = make([]any, 0, len(rawProcs))
+					for _, rp := range rawProcs {
+						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); !isNorm {
+							filteredProcs = append(filteredProcs, rp)
+						}
+					}
+				}
+				if len(filteredProcs) > 0 {
+					applySearchPipelineResponseProcessorsR71(filteredProcs, respMap)
+					writeJSONWithRequest(w, rSub, http.StatusOK, respMap)
+					return true
+				}
 			}
 		}
 	}
@@ -368,6 +387,12 @@ func (s *Server) handleOpenSearchPluginsR71(w http.ResponseWriter, r *http.Reque
 		s.handleOpenSearchSQLR71(w, r, segs)
 	case "_ism":
 		s.handleOpenSearchISMR71(w, r, segs)
+	case "_security":
+		s.handleOpenSearchSecurityPluginR72(w, r, segs)
+	case "_ppl":
+		s.handleOpenSearchPPLPluginR72(w, r, segs)
+	case "_asynchronous_search":
+		s.handleOpenSearchAsyncPluginR72(w, r, segs)
 	default:
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown plugins endpoint ["+segs[1]+"]")
 	}
@@ -376,6 +401,14 @@ func (s *Server) handleOpenSearchPluginsR71(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, segs []string) {
 	if len(segs) == 3 && (segs[2] == "_explain" || segs[2] == "explain") {
 		s.handleSQLTranslateRound57(w, r)
+		return
+	}
+	if len(segs) == 3 && segs[2] == "close" {
+		if r.Method != http.MethodPost {
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+			return
+		}
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"succeeded": true})
 		return
 	}
 	if len(segs) != 2 {
@@ -390,7 +423,7 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleSQLQueryRound57(rec, r, body)
 	copyRecorderHeadersSetR63(w, rec.Header())
 	if rec.Code >= 400 {
@@ -437,6 +470,10 @@ func (s *Server) handleOpenSearchISMR71(w http.ResponseWriter, r *http.Request, 
 		s.handleISMAddRemoveR71(w, r, segs, false)
 	case "explain":
 		s.handleISMExplainR71(w, r, segs)
+	case "change_policy":
+		s.handleOpenSearchISMActionR72(w, r, segs, "change_policy")
+	case "retry":
+		s.handleOpenSearchISMActionR72(w, r, segs, "retry")
 	default:
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_ism action ["+segs[2]+"]")
 	}
@@ -529,8 +566,13 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 			"_primary_term": int64(1),
 			"policy":        policyObj,
 		}
+		if !exists && len(s.ismPolicies) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.ismPolicies, maxAdminStoreEntriesR67)
+		}
+		recPersist := deepCloneDocMap(recObj)
 		s.ismPolicies[id] = deepCloneDocMap(recObj)
 		s.mu.Unlock()
+		s.persistISMPolicyCatalogR72(r.Context(), id, recPersist)
 		status := http.StatusOK
 		if !exists {
 			status = http.StatusCreated
@@ -582,6 +624,7 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 		curVer, _ := toInt64(recObj["_version"])
 		delete(s.ismPolicies, id)
 		s.mu.Unlock()
+		s.deleteISMPolicyCatalogR72(r.Context(), id)
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 			"_id":           id,
 			"_version":      curVer + 1,
@@ -620,9 +663,9 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if isAdd {
 		if _, exists := s.ismPolicies[policyID]; !exists {
+			s.mu.Unlock()
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Policy [%s] not found", policyID))
 			return
 		}
@@ -638,19 +681,37 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 	}
 	sort.Strings(targets)
 	updated := 0
+	var persisted map[string]map[string]any
+	var removed []string
 	for _, idxName := range targets {
 		if isAdd {
-			s.ismManagedIndices[idxName] = map[string]any{
+			if _, existed := s.ismManagedIndices[idxName]; !existed && len(s.ismManagedIndices) >= maxAdminStoreEntriesR67 {
+				evictFIFOEntriesLockedR67(s.ismManagedIndices, maxAdminStoreEntriesR67)
+			}
+			rec := map[string]any{
 				"index":     idxName,
 				"policy_id": policyID,
 				"enabled":   true,
 				"state":     map[string]any{"name": "default"},
 			}
+			s.ismManagedIndices[idxName] = rec
+			if persisted == nil {
+				persisted = make(map[string]map[string]any)
+			}
+			persisted[idxName] = deepCloneDocMap(rec)
 			updated++
 		} else if _, had := s.ismManagedIndices[idxName]; had {
 			delete(s.ismManagedIndices, idxName)
+			removed = append(removed, idxName)
 			updated++
 		}
+	}
+	s.mu.Unlock()
+	for idxName, rec := range persisted {
+		s.persistISMManagedIndexCatalogR72(r.Context(), idxName, rec)
+	}
+	for _, idxName := range removed {
+		s.deleteISMManagedIndexCatalogR72(r.Context(), idxName)
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 		"updated_indices": updated,

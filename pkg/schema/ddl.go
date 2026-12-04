@@ -510,7 +510,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 			}
 			continue
 		}
-		existingCols[b.ColumnName] = true
+		existingCols[strings.ToLower(b.ColumnName)] = true
 		colDef, idxDef := buildColumnAndIndexDDLWithOptionsInternal(b, opts, true)
 		stmts = append(stmts, fmt.Sprintf(
 			"ALTER TABLE `%s`.`%s` ADD COLUMN %s;",
@@ -523,10 +523,10 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 			))
 		}
 		for _, subB := range AggregateMetricSubColumns(b) {
-			if existingCols[subB.ColumnName] {
+			if existingCols[strings.ToLower(subB.ColumnName)] {
 				continue
 			}
-			existingCols[subB.ColumnName] = true
+			existingCols[strings.ToLower(subB.ColumnName)] = true
 			sCol, sIdx := buildColumnAndIndexDDLWithOptionsInternal(subB, opts, true)
 			stmts = append(stmts, fmt.Sprintf("ALTER TABLE `%s`.`%s` ADD COLUMN %s;", newDBIdent, newTblIdent, sCol))
 			if sIdx != "" {
@@ -542,10 +542,10 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 	sort.Strings(nestedPaths)
 	for _, np := range nestedPaths {
 		corrCol := newSchema.NestedRoots[np]
-		if corrCol == "" || existingCols[corrCol] {
+		if corrCol == "" || existingCols[strings.ToLower(corrCol)] {
 			continue
 		}
-		existingCols[corrCol] = true
+		existingCols[strings.ToLower(corrCol)] = true
 		stmts = append(stmts, fmt.Sprintf(
 			"ALTER TABLE `%s`.`%s` ADD COLUMN `%s` ARRAY<STRING> NULL COMMENT 'Correlated nested JSON elements for %s';",
 			newDBIdent, newTblIdent, corrCol, escapeDDLComment(np),

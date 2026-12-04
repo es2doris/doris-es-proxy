@@ -596,7 +596,7 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 		if !s.streamLoadMetricsWired {
 			s.RecordStreamLoadMetrics(time.Since(slStart), int64(len(ndjson)), 0, err)
 		}
-		s.queryCache.InvalidateAll()
+		s.invalidateQueryCacheForTableR72(table)
 		s.invalidateBM25ForTableR67(s.dorisDB, table)
 		return err
 	})
@@ -1040,9 +1040,31 @@ func (s *Server) streamLoad(ctx context.Context, table string, ndjson []byte, sy
 	return s.streamLoadWithDocIDs(ctx, table, ndjson, nil, syncRefresh)
 }
 
+func (s *Server) invalidateQueryCacheForTableR72(table string) {
+	if s == nil || s.queryCache == nil {
+		return
+	}
+	if table == "" {
+		s.queryCache.InvalidateAll()
+		return
+	}
+	s.mu.RLock()
+	var matched []string
+	for idxName, sc := range s.indices {
+		if sc != nil && sc.DorisTable == table {
+			matched = append(matched, idxName)
+		}
+	}
+	s.mu.RUnlock()
+	if len(matched) == 0 {
+		matched = []string{table}
+	}
+	s.queryCache.InvalidateIndices(matched...)
+}
+
 func (s *Server) streamLoadWithDocIDs(ctx context.Context, table string, ndjson []byte, docIDs []string, syncRefresh bool) error {
 	err := s.coalescer.SubmitWithDocIDs(ctx, table, ndjson, docIDs, syncRefresh)
-	s.queryCache.InvalidateAll()
+	s.invalidateQueryCacheForTableR72(table)
 	s.invalidateBM25ForTableR67(s.dorisDB, table)
 	return err
 }
@@ -1685,6 +1707,63 @@ func (s *Server) persistClusterSettingsCatalogR71(ctx context.Context) {
 	}
 }
 
+func (s *Server) upsertCatalogJSONEntityR72(ctx context.Context, entityType, entityKey string, payload map[string]any) {
+	if s == nil || entityType == "" || entityKey == "" || payload == nil {
+		return
+	}
+	s.recordCatalogLocalWriteR71(entityType, entityKey)
+	if cb, ok := s.backend.(CatalogBackend); ok {
+		if raw, err := json.Marshal(payload); err == nil {
+			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
+				EntityType:     entityType,
+				EntityKey:      entityKey,
+				PayloadJSON:    string(raw),
+				UpdatedEpochMs: s.allocVersion(0),
+			})
+		}
+	}
+}
+
+func (s *Server) persistSearchPipelineCatalogR72(ctx context.Context, id string, pl map[string]any) {
+	s.upsertCatalogJSONEntityR72(ctx, "search_pipeline", id, pl)
+}
+
+func (s *Server) deleteSearchPipelineCatalogR72(ctx context.Context, id string) {
+	s.deleteCatalogEntity(ctx, "search_pipeline", id)
+}
+
+func (s *Server) persistISMPolicyCatalogR72(ctx context.Context, id string, recObj map[string]any) {
+	s.upsertCatalogJSONEntityR72(ctx, "ism_policy", id, recObj)
+}
+
+func (s *Server) deleteISMPolicyCatalogR72(ctx context.Context, id string) {
+	s.deleteCatalogEntity(ctx, "ism_policy", id)
+}
+
+func (s *Server) persistISMManagedIndexCatalogR72(ctx context.Context, idxName string, recObj map[string]any) {
+	s.upsertCatalogJSONEntityR72(ctx, "ism_managed_index", idxName, recObj)
+}
+
+func (s *Server) deleteISMManagedIndexCatalogR72(ctx context.Context, idxName string) {
+	s.deleteCatalogEntity(ctx, "ism_managed_index", idxName)
+}
+
+func (s *Server) persistSLMPolicyCatalogR72(ctx context.Context, policyID string, polObj map[string]any) {
+	s.upsertCatalogJSONEntityR72(ctx, "slm_policy", policyID, polObj)
+}
+
+func (s *Server) deleteSLMPolicyCatalogR72(ctx context.Context, policyID string) {
+	s.deleteCatalogEntity(ctx, "slm_policy", policyID)
+}
+
+func (s *Server) persistInferenceEndpointCatalogR72(ctx context.Context, inferenceID string, epObj map[string]any) {
+	s.upsertCatalogJSONEntityR72(ctx, "inference_endpoint", inferenceID, epObj)
+}
+
+func (s *Server) deleteInferenceEndpointCatalogR72(ctx context.Context, inferenceID string) {
+	s.deleteCatalogEntity(ctx, "inference_endpoint", inferenceID)
+}
+
 func (s *Server) deleteCatalogEntity(ctx context.Context, entityType, entityKey string) {
 	s.recordCatalogLocalWriteR71(entityType, entityKey)
 	if cb, ok := s.backend.(CatalogBackend); ok {
@@ -2066,12 +2145,6 @@ func (s *Server) Handler() http.Handler {
 				s.handleHealthz(w, r)
 			case "readyz", "_readyz":
 				s.handleReadyz(w, r)
-			case "_xpack":
-				writeJSON(w, http.StatusOK, map[string]any{
-					"build":    map[string]any{"hash": "doris-es-proxy", "date": "2026-10-25T00:00:00Z"},
-					"license":  map[string]any{"type": "basic", "mode": "basic", "status": "active"},
-					"features": map[string]any{"security": map[string]any{"available": true, "enabled": true}},
-				})
 			case "_transform":
 				s.handleTransform(w, r)
 			case "_dangling":
@@ -2143,6 +2216,8 @@ func (s *Server) Handler() http.Handler {
 				s.handleScriptsAPI(w, r)
 			case segs[0] == "_search" && segs[1] == "template":
 				s.handleSearchTemplate(w, r)
+			case segs[0] == "_search" && segs[1] == "point_in_time":
+				s.handleOpenSearchPITR72(w, r, segs)
 			case segs[0] == "_render" && segs[1] == "template":
 				s.handleRenderSearchTemplate(w, r)
 			case segs[0] == "_msearch" && segs[1] == "template":
@@ -2460,6 +2535,10 @@ func (s *Server) Handler() http.Handler {
 			if segs[1] == "_search" && segs[2] == "template" {
 				r.SetPathValue("index", segs[0])
 				s.handleSearchTemplate(w, r)
+				return
+			}
+			if (segs[0] == "_search" && segs[1] == "point_in_time") || (segs[1] == "_search" && segs[2] == "point_in_time") {
+				s.handleOpenSearchPITR72(w, r, segs)
 				return
 			}
 			if segs[1] == "_msearch" && segs[2] == "template" {
@@ -2951,8 +3030,10 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 	verNum := s.effectiveClusterESVersionNumber(r)
 	if s.ESDistribution() == "opensearch" {
 		luceneVer := "9.10.0"
+		minIdxVer := "7.0.0"
 		if strings.HasPrefix(verNum, "3.") {
 			luceneVer = "10.1.0"
+			minIdxVer = "2.0.0"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"name":         "doris-es-proxy",
@@ -2967,7 +3048,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 				"build_snapshot":                      false,
 				"lucene_version":                      luceneVer,
 				"minimum_wire_compatibility_version":  "7.10.0",
-				"minimum_index_compatibility_version": "7.0.0",
+				"minimum_index_compatibility_version": minIdxVer,
 			},
 			"tagline": "The OpenSearch Project: https://opensearch.org/",
 		})

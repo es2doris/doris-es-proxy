@@ -137,7 +137,7 @@ func (s *Server) extractMatchingTemplateLifecycleLocked(dsName string) map[strin
 	for tplName, tpl := range s.templates {
 		matched := false
 		for _, pat := range tpl.EffectivePatterns() {
-			if matchSimpleWildcard(pat, dsName) {
+			if matchWildcardPattern(pat, dsName) {
 				matched = true
 				break
 			}
@@ -1112,7 +1112,7 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 					if inc && len(incFields) > 0 {
 						matchedInc := false
 						for _, p := range incFields {
-							if matchSimpleWildcard(p, fn) {
+							if matchWildcardPattern(p, fn) {
 								matchedInc = true
 								break
 							}
@@ -1124,7 +1124,7 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 					}
 					if inc {
 						for _, p := range excFields {
-							if matchSimpleWildcard(p, fn) && !isReq {
+							if matchWildcardPattern(p, fn) && !isReq {
 								inc = false
 								reason = "excluded by [analyzed_fields]"
 								break
@@ -1295,8 +1295,20 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			}
 			s.mu.RUnlock()
 
-			// Check destination is empty if it exists
+			// Check destination RBAC, closed/block status, and emptiness if it exists
 			if destIdx != "" {
+				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, destIdx, []string{destIdx}, []string{"create_index", "index", "write", "manage", "all"}); rbacSt != 0 {
+					writeESError(w, rbacSt, rbacET, rbacER)
+					return
+				}
+				if s.isIndexClosed(destIdx) {
+					writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", destIdx))
+					return
+				}
+				if blocked, blockReason := s.isIndexWriteBlocked(destIdx); blocked {
+					writeESError(w, http.StatusForbidden, "cluster_block_exception", blockReason)
+					return
+				}
 				s.mu.RLock()
 				_, destExists := s.indices[destIdx]
 				s.mu.RUnlock()
@@ -1535,6 +1547,9 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", "data_frame_analytics job ["+id+"] already exists")
 			return
 		}
+		if len(s.mlDataFrameAnalytics) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.mlDataFrameAnalytics, maxAdminStoreEntriesR67)
+		}
 		s.mlDataFrameAnalytics[id] = entry
 		clean := stripInternalUnderscoreKeys(entry)
 		s.mu.Unlock()
@@ -1630,7 +1645,7 @@ func (s *Server) handleMLDataFrameEvaluate(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	out, st, et, er := evaluateMLDataFrame(s, body)
+	out, st, et, er := evaluateMLDataFrameWithReq(s, r, body)
 	if et != "" {
 		writeESError(w, st, et, er)
 		return
@@ -1872,6 +1887,9 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 			}
 			nowMS := time.Now().UTC().UnixMilli()
 			assignment := buildDeploymentAssignment(resolvedModelID, depID, allocs, threads, queueCap, priority, cacheSizeStr, nowMS)
+			if len(s.mlModelDeployments) >= maxAdminStoreEntriesR67 {
+				evictFIFOEntriesLockedR67(s.mlModelDeployments, maxAdminStoreEntriesR67)
+			}
 			s.mlModelDeployments[depID] = map[string]any{
 				"deployment_id":             depID,
 				"model_id":                  resolvedModelID,
@@ -2087,6 +2105,19 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 					}
 				}
 			}
+			if s.mlModelAliases == nil {
+				s.mlModelAliases = make(map[string]string)
+			}
+			if _, existed := s.mlModelAliases[alias]; !existed && len(s.mlModelAliases) >= maxAdminStoreEntriesR67 {
+				aliasKeys := make([]string, 0, len(s.mlModelAliases))
+				for k := range s.mlModelAliases {
+					aliasKeys = append(aliasKeys, k)
+				}
+				sort.Strings(aliasKeys)
+				for i := 0; i <= len(s.mlModelAliases)-maxAdminStoreEntriesR67 && i < len(aliasKeys); i++ {
+					delete(s.mlModelAliases, aliasKeys[i])
+				}
+			}
 			s.mlModelAliases[alias] = rawTarget
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -2252,27 +2283,61 @@ func (s *Server) handleMLTrainedModelInfer(w http.ResponseWriter, r *http.Reques
 		dep["inference_count"] = curCnt + int64(len(docsArr))
 		// Cache hit tracking when deployment has non-zero cache_size
 		cacheDisabled := false
+		maxCacheEntries := 4096
 		if csRaw := dep["cache_size"]; csRaw != nil {
-			if cb, err := parseMLByteSize(csRaw); err == nil && cb == 0 {
-				cacheDisabled = true
+			if cb, err := parseMLByteSize(csRaw); err == nil {
+				if cb == 0 {
+					cacheDisabled = true
+				} else {
+					est := int(cb / 256)
+					if est < 1 {
+						est = 1
+					} else if est > 10000 {
+						est = 10000
+					}
+					maxCacheEntries = est
+				}
 			}
 		}
 		if !cacheDisabled {
 			ex := getMLExtra(s)
 			ex.mu.Lock()
+			if len(ex.inferenceCacheHits) >= maxAdminStoreEntriesR67 && ex.inferenceCacheHits[depID] == nil {
+				for k := range ex.inferenceCacheHits {
+					delete(ex.inferenceCacheHits, k)
+					delete(ex.inferenceCacheOrder, k)
+					break
+				}
+			}
 			if ex.inferenceCacheHits[depID] == nil {
 				ex.inferenceCacheHits[depID] = map[string]bool{}
 			}
+			depCache := ex.inferenceCacheHits[depID]
+			order := ex.inferenceCacheOrder[depID]
 			hitsDelta := int64(0)
 			for _, dAny := range docsArr {
 				keyB, _ := json.Marshal(dAny)
-				key := string(keyB)
-				if ex.inferenceCacheHits[depID][key] {
+				sum := sha256.Sum256(keyB)
+				key := hex.EncodeToString(sum[:])
+				if depCache[key] {
 					hitsDelta++
 				} else {
-					ex.inferenceCacheHits[depID][key] = true
+					for len(depCache) >= maxCacheEntries && len(order) > 0 {
+						oldest := order[0]
+						order = order[1:]
+						delete(depCache, oldest)
+					}
+					if len(depCache) >= maxCacheEntries {
+						for k := range depCache {
+							delete(depCache, k)
+							break
+						}
+					}
+					depCache[key] = true
+					order = append(order, key)
 				}
 			}
+			ex.inferenceCacheOrder[depID] = order
 			ex.mu.Unlock()
 			prevHits, _ := toInt64(dep["inference_cache_hit_count"])
 			dep["inference_cache_hit_count"] = prevHits + hitsDelta
@@ -4881,6 +4946,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 	var colOrder []string
 	colTypes := make(map[string]string)
 	var fromSummary esqlIndexFieldSummaryRound63
+	var pushedWhereStages map[int]bool
 	limit := 1000
 	hasExplicitLimit := false
 
@@ -4958,13 +5024,15 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				idxTarget = sp[0]
 			}
 			idxTarget = unquoteESQLIdent(idxTarget)
-			queryObj := any(map[string]any{"match_all": map[string]any{}})
-			if body["filter"] != nil {
-				queryObj = body["filter"]
-			}
+			fromSummary = inspectESQLFromTargetSchemasRound63(s, r.Context(), idxTarget)
+			pushPlan := buildESQLSearchPushdownR72(stages, body, paramCursor, fromSummary, metaCols)
+			pushedWhereStages = pushPlan.pushedWhereStages
 			searchPayload := map[string]any{
-				"size":  1000,
-				"query": queryObj,
+				"size":  pushPlan.size,
+				"query": pushPlan.query,
+			}
+			if len(pushPlan.sort) > 0 {
+				searchPayload["sort"] = pushPlan.sort
 			}
 			searchBody, _ := json.Marshal(searchPayload)
 			r2 := r.Clone(r.Context())
@@ -4990,7 +5058,6 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			dec.UseNumber()
 			_ = dec.Decode(&sr)
 
-			fromSummary = inspectESQLFromTargetSchemasRound63(s, r.Context(), idxTarget)
 			for ck, ct := range fromSummary.colTypes {
 				colTypes[ck] = ct
 			}
@@ -5133,14 +5200,16 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: "+cntMsg)
 				return
 			}
-			filtered := make([]map[string]any, 0, len(rows))
-			for _, row := range rows {
-				evalRow := esqlRowWithRawAmbiguousForExprR64(cond, row, fromSummary.ambiguousError)
-				if evalESQLCond(cond, evalRow) {
-					filtered = append(filtered, row)
+			if !pushedWhereStages[idx] {
+				filtered := make([]map[string]any, 0, len(rows))
+				for _, row := range rows {
+					evalRow := esqlRowWithRawAmbiguousForExprR64(cond, row, fromSummary.ambiguousError)
+					if evalESQLCond(cond, evalRow) {
+						filtered = append(filtered, row)
+					}
 				}
+				rows = filtered
 			}
-			rows = filtered
 
 		case esqlStageHasKeyword(upper, "EVAL") && len(st) > 4:
 			assigns := splitESQLTopLevel(strings.TrimSpace(st[4:]), ',')
@@ -5379,7 +5448,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				}
 				if strings.ContainsAny(pat, "*?") {
 					for _, existing := range colOrder {
-						if matchSimpleWildcard(pat, existing) && !seenKeep[existing] {
+						if matchWildcardPattern(pat, existing) && !seenKeep[existing] {
 							seenKeep[existing] = true
 							nextCols = append(nextCols, existing)
 						}
@@ -5406,7 +5475,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			}
 			shouldDrop := func(c string) bool {
 				for _, pat := range patterns {
-					if matchSimpleWildcard(pat, c) {
+					if matchWildcardPattern(pat, c) {
 						return true
 					}
 				}

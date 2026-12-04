@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound66_EvalClearBitSetListTemporalBranches(t *testing.T) {
+	t.Parallel()
 	// 1. Update scripts exercising ctx._source.clear(), relPath clear(), BitSet clear/set ranges, List.set(), and compound assign
 	srcJSON := json.RawMessage(`{
 		"sub": {"k": "v"},
@@ -168,6 +169,7 @@ func TestRound66_EvalClearBitSetListTemporalBranches(t *testing.T) {
 }
 
 func TestRound66_Round60FieldValLambdasDecayVectorBranches(t *testing.T) {
+	t.Parallel()
 	// 1. Lambdas: apply, accept, applyAsInt, applyAsLong, applyAsDouble, test
 	lamRes, err := Eval(nil, `
 		def f = x -> x + '!';
@@ -293,6 +295,7 @@ func TestRound66_Round60FieldValLambdasDecayVectorBranches(t *testing.T) {
 }
 
 func TestRound66_Round54TimeZoneClockOptionalURIAndCollectionsBranches(t *testing.T) {
+	t.Parallel()
 	// 1. ZoneOffset / ZoneId / Clock / OffsetTime / Optional / URI / Collections / SummaryStatistics
 	res, err := Eval(nil, `
 		def zo1 = ZoneOffset.ofHours(-5);
@@ -391,6 +394,7 @@ func TestRound66_Round54TimeZoneClockOptionalURIAndCollectionsBranches(t *testin
 }
 
 func TestRound66_EvalMapSplitExponentReduceTemporalAndLambdas(t *testing.T) {
+	t.Parallel()
 	// 1. Expression-level .clear() NPE & safe-nav on ctx._source + map/list .values()/.entrySet()/.getKey()/.getValue()/.length()
 	docClear := map[string]any{"tags": []any{"a", "b"}}
 	if _, err := Eval(docClear, `return ctx._source.missing.clear();`, map[string]any{}); err == nil {
@@ -592,6 +596,7 @@ func TestRound66_EvalMapSplitExponentReduceTemporalAndLambdas(t *testing.T) {
 }
 
 func TestRound66_SwitchURLOptionalClockReplaceAll(t *testing.T) {
+	t.Parallel()
 	// 1. Switch expressions (arrow single, arrow block+yield, colon fallthrough+break/yield, null NPE, throw)
 	swRes, err := Eval(nil, `
 		def a = switch (2) { case 1 -> 10; case 2 -> { yield 20; } default -> 30; };
@@ -670,6 +675,7 @@ func TestRound66_SwitchURLOptionalClockReplaceAll(t *testing.T) {
 }
 
 func TestRound66_EvalPeriodDurationTemporalAddAllBigDecimal(t *testing.T) {
+	t.Parallel()
 	// 1. Period & Duration zero-arg accessors + BigDecimal/BigInteger .abs()/.divideAndRemainder() + SummaryStatistics.toString()
 	res, err := Eval(map[string]any{"x": int64(42)}, `
 		def per = Period.parse('P1Y15M2D');
@@ -848,6 +854,7 @@ func TestRound66_EvalPeriodDurationTemporalAddAllBigDecimal(t *testing.T) {
 }
 
 func TestRound66_EvalRegexClassCloneFormatNavigable(t *testing.T) {
+	t.Parallel()
 	// 1. Update expression-level clear, putIfAbsent (existing + missing nested map), inline remove/set, sort
 	updOut, _, err := ApplyUpdateWithResult(json.RawMessage(`{"tags":["x","y"],"sub":{"a":1},"nums":[3,1,2]}`), &UpdateRequest{
 		Script: &ScriptSpec{Source: `
@@ -935,6 +942,7 @@ func TestRound66_EvalRegexClassCloneFormatNavigable(t *testing.T) {
 }
 
 func TestRound66_OffsetTimeListReplaceAllTemporalAccessors(t *testing.T) {
+	t.Parallel()
 	// 1. List.replaceAll on ctx._source.nums & local list + ctx.forEach
 	updOut, _, err := ApplyUpdateWithResult(json.RawMessage(`{"nums":[1,2,3]}`), &UpdateRequest{
 		Script: &ScriptSpec{Source: `

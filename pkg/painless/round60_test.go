@@ -31,6 +31,7 @@ import (
 // ============================================================================
 
 func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
+	t.Parallel()
 	t.Run("SelfReferentialMapEvalAndValidate", func(t *testing.T) {
 		val, err := Eval(map[string]any{}, "Map m = [:]; m.put('self', m); return m;", nil)
 		if err != nil {
@@ -131,6 +132,7 @@ func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
 // ============================================================================
 
 func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
+	t.Parallel()
 	t.Run("CompileValidatePositionAndDiagnostics", func(t *testing.T) {
 		// Exact ES 25-char context window check (`17_update_error.yml`: offset 13, start 0, end 38)
 		src38 := "ctx._source.a $$$ invalid painless end"
@@ -255,6 +257,7 @@ func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
 // ============================================================================
 
 func TestRound60F22DocValuesFieldsAPIAndLambdas(t *testing.T) {
+	t.Parallel()
 	t.Run("NormalizeDocValuesSortAndDedup", func(t *testing.T) {
 		rawDoc := map[string]any{
 			"nums":   []any{3, 1, 3},
@@ -428,6 +431,7 @@ func TestRound60F22DocValuesFieldsAPIAndLambdas(t *testing.T) {
 // ============================================================================
 
 func TestRound60F23ScriptScoreBuiltinsAndVectors(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"num":       float64(10),
 		"dt":        "2023-06-15T00:00:00Z",
@@ -508,6 +512,7 @@ func TestRound60F23ScriptScoreBuiltinsAndVectors(t *testing.T) {
 // ============================================================================
 
 func TestRound60F24MixedFloatArithmeticAndEmitContexts(t *testing.T) {
+	t.Parallel()
 	got, err := Eval(nil, "return [100.0 / 1000.0, 4 / 5.0, 4.0 / 5, 4 / 5];", nil)
 	if err != nil {
 		t.Fatalf("mixed arithmetic failed: %v", err)
@@ -556,6 +561,7 @@ func TestRound60F24MixedFloatArithmeticAndEmitContexts(t *testing.T) {
 // ============================================================================
 
 func TestRound60F25MovingFunctions(t *testing.T) {
+	t.Parallel()
 	emptyParams := map[string]any{"values": []any{}}
 	sumEmpty, err := Eval(nil, "return MovingFunctions.sum(values);", emptyParams)
 	if err != nil || sumEmpty != float64(0.0) {
@@ -617,6 +623,7 @@ func TestRound60F25MovingFunctions(t *testing.T) {
 // ============================================================================
 
 func TestRound60F29IngestProcessorsAndMetadata(t *testing.T) {
+	t.Parallel()
 	source := map[string]any{
 		"raw_size": "2kb",
 		"msg":      "  Hello_World  ",

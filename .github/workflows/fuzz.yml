@@ -1,0 +1,74 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Scheduled Fuzzing
+
+on:
+  schedule:
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Per-target fuzz duration (e.g. 10s)"
+        required: false
+        default: "10s"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Mutation Fuzz (${{ matrix.pkg }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg:
+          - ./pkg/analysis
+          - ./pkg/spatial
+          - ./pkg/saferegex
+          - ./pkg/painless
+          - ./pkg/schema
+          - ./pkg/esast
+          - ./pkg/transpiler
+          - ./pkg/proxy
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+
+      - name: Run mutation fuzz targets
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '10s' }}
+          CONFORMANCE_CACHE_DIR: /nonexistent
+        run: |
+          TARGETS=$(go test -list='^Fuzz' "${{ matrix.pkg }}" | grep '^Fuzz' || true)
+          for target in $TARGETS; do
+            echo "=== Running $target in ${{ matrix.pkg }} ($FUZZTIME) ==="
+            go test -run='^$' -fuzz="^${target}$" -fuzztime="$FUZZTIME" "${{ matrix.pkg }}"
+          done

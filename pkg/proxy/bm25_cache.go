@@ -65,6 +65,7 @@ type bm25CorpusCacheR67 struct {
 	overCapTTL    time.Duration
 	entries       map[string]bm25CacheEntryR67
 	overCap       map[string]bm25OverRowCapEntryR67
+	underCap      map[string]bm25OverRowCapEntryR67
 	sf            sfGroupR67
 	forcePrecount atomic.Bool
 }
@@ -75,6 +76,7 @@ func newBM25CorpusCacheR67() *bm25CorpusCacheR67 {
 		overCapTTL: defaultBM25OverRowCapTTL,
 		entries:    make(map[string]bm25CacheEntryR67),
 		overCap:    make(map[string]bm25OverRowCapEntryR67),
+		underCap:   make(map[string]bm25OverRowCapEntryR67),
 	}
 }
 
@@ -182,6 +184,9 @@ func (c *bm25CorpusCacheR67) invalidateAll() {
 	if len(c.overCap) > 0 {
 		c.overCap = make(map[string]bm25OverRowCapEntryR67)
 	}
+	if len(c.underCap) > 0 {
+		c.underCap = make(map[string]bm25OverRowCapEntryR67)
+	}
 	c.mu.Unlock()
 }
 
@@ -198,6 +203,11 @@ func (c *bm25CorpusCacheR67) invalidateTableWithOptions(db, table string, resetO
 	for k := range c.entries {
 		if (prefix != "" && strings.HasPrefix(k, prefix)) || strings.Contains(k, mid) {
 			delete(c.entries, k)
+		}
+	}
+	for k := range c.underCap {
+		if (prefix != "" && strings.HasPrefix(k, prefix)) || strings.Contains(k, mid) {
+			delete(c.underCap, k)
 		}
 	}
 	if resetOverCap {
@@ -282,6 +292,38 @@ func (c *bm25CorpusCacheR67) markOverRowCap(tableFilterKey string, totalRows int
 		c.overCap = make(map[string]bm25OverRowCapEntryR67)
 	}
 	c.overCap[tableFilterKey] = bm25OverRowCapEntryR67{
+		totalRows: totalRows,
+		expiresAt: now.Add(ttl),
+	}
+	c.mu.Unlock()
+}
+
+func (c *bm25CorpusCacheR67) getUnderRowCap(tableFilterKey string, now time.Time) (int64, bool) {
+	if c == nil {
+		return 0, false
+	}
+	c.mu.RLock()
+	ent, ok := c.underCap[tableFilterKey]
+	c.mu.RUnlock()
+	if !ok || !now.Before(ent.expiresAt) {
+		return 0, false
+	}
+	return ent.totalRows, true
+}
+
+func (c *bm25CorpusCacheR67) markUnderRowCap(tableFilterKey string, totalRows int64, now time.Time) {
+	if c == nil {
+		return
+	}
+	ttl := c.ttl
+	if ttl <= 0 {
+		ttl = defaultBM25StatsCacheTTL
+	}
+	c.mu.Lock()
+	if c.underCap == nil || len(c.underCap) >= maxBM25CacheEntriesR67 {
+		c.underCap = make(map[string]bm25OverRowCapEntryR67)
+	}
+	c.underCap[tableFilterKey] = bm25OverRowCapEntryR67{
 		totalRows: totalRows,
 		expiresAt: now.Add(ttl),
 	}
@@ -725,7 +767,13 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		maxRows := s.BM25MaxRows()
 		_, isDorisSQL := rowsBackend.(*DorisSQLBackend)
 		runPrecount := mode == BM25ModeAuto && maxRows > 0 && (isDorisSQL || (s.bm25Cache != nil && s.bm25Cache.forcePrecount.Load()))
-		if runPrecount {
+		skipPrecountUnderCap := false
+		if runPrecount && s.bm25Cache != nil {
+			if _, under := s.bm25Cache.getUnderRowCap(tableFilterKey, time.Now()); under {
+				skipPrecountUnderCap = true
+			}
+		}
+		if runPrecount && !skipPrecountUnderCap {
 			// #nosec G201 -- identifiers are sanitized via escapeDorisDBIdent and sanitizeAndEscapeDorisIdent
 			countSQL := fmt.Sprintf(
 				"SELECT COUNT(*) AS `__bm25_total_rows` FROM `%s`.`%s` WHERE %s",
@@ -754,8 +802,14 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 				s.RecordBM25ScanMetric("over_row_cap")
 				return buildApproxBM25StatsR67(reqs, totalRows), nil
 			}
+			if s.bm25Cache != nil {
+				s.bm25Cache.markUnderRowCap(tableFilterKey, totalRows, time.Now())
+			}
 		}
 
+		// Factor repeated per-field REGEXP_REPLACE normalization passes into a single derived-table scan
+		// so each row evaluates regex normalization once per field regardless of query term count K.
+		baseSelectExprs := make([]string, 0, len(reqs))
 		selectExprs := make([]string, 0, len(reqs)*4+1)
 		selectExprs = append(selectExprs, "COUNT(*) AS `__bm25_total_rows`")
 		edgeAposPat := transpiler.EscapeDorisSQLString(`(^|[^[:alnum:]_])'+|'+([^[:alnum:]_]|$)`)
@@ -768,13 +822,18 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			}
 			stripEdge := fmt.Sprintf("REGEXP_REPLACE(%s, '%s', ' ')", strCol, edgeAposPat)
 			trimOne := fmt.Sprintf("TRIM(REGEXP_REPLACE(%s, '%s', ' '))", stripEdge, delimPat)
-			normDbl := fmt.Sprintf("CONCAT(' ', REPLACE(%s, ' ', '  '), ' ')", trimOne)
+			baseSelectExprs = append(baseSelectExprs,
+				fmt.Sprintf("CASE WHEN %s IS NULL THEN NULL ELSE %s END AS `__bm25_t_%d`", r.ColExpr, trimOne, i),
+			)
+
+			tCol := fmt.Sprintf("`__bm25_t_%d`", i)
+			normDbl := fmt.Sprintf("CONCAT(' ', REPLACE(%s, ' ', '  '), ' ')", tCol)
 			tokCnt := fmt.Sprintf(
 				"CASE WHEN %s IS NULL OR %s = '' THEN NULL ELSE CAST(1 + CHAR_LENGTH(%s) - CHAR_LENGTH(REPLACE(%s, ' ', '')) AS DOUBLE) END",
-				r.ColExpr, trimOne, trimOne, trimOne,
+				tCol, tCol, tCol, tCol,
 			)
 			selectExprs = append(selectExprs,
-				fmt.Sprintf("SUM(CASE WHEN %s IS NOT NULL AND %s != '' THEN 1 ELSE 0 END) AS `__bm25_n_%d`", r.ColExpr, trimOne, i),
+				fmt.Sprintf("SUM(CASE WHEN %s IS NOT NULL AND %s != '' THEN 1 ELSE 0 END) AS `__bm25_n_%d`", tCol, tCol, i),
 				fmt.Sprintf("AVG(%s) AS `__bm25_avgdl_%d`", tokCnt, i),
 			)
 			for j, tk := range r.Terms {
@@ -791,8 +850,9 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 
 		// #nosec G201 -- identifiers are sanitized via escapeDorisDBIdent and sanitizeAndEscapeDorisIdent; patterns are SQL-escaped
 		statsSQL := fmt.Sprintf(
-			"SELECT %s FROM `%s`.`%s` WHERE %s",
+			"SELECT %s FROM (SELECT %s FROM `%s`.`%s` WHERE %s) AS `__bm25_base`",
 			strings.Join(selectExprs, ", "),
+			strings.Join(baseSelectExprs, ", "),
 			safeDB,
 			safeTable,
 			whereExpr,

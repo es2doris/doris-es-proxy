@@ -86,6 +86,7 @@ type catalogParsedDeltaR67 struct {
 	secAPIKey    map[string]any
 	clusterPers  map[string]any
 	clusterTrans map[string]any
+	objMap       map[string]any
 }
 
 type refCountedDDLLockR69 struct {
@@ -725,6 +726,12 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				pd.clusterPers = csPayload.Persistent
 				pd.clusterTrans = csPayload.Transient
 			}
+		case "search_pipeline", "ism_policy", "ism_managed_index", "slm_policy", "inference_endpoint":
+			if !isDeleted {
+				if err := json.Unmarshal([]byte(e.PayloadJSON), &pd.objMap); err != nil || pd.objMap == nil {
+					continue
+				}
+			}
 		default:
 			continue
 		}
@@ -1118,6 +1125,16 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				s.clusterPersistentSettings = nextPers
 				s.clusterTransientSettings = nextTrans
 			}
+		case "search_pipeline":
+			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.searchPipelines, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+		case "ism_policy":
+			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.ismPolicies, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+		case "ism_managed_index":
+			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.ismManagedIndices, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+		case "slm_policy":
+			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.slmPolicies, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+		case "inference_endpoint":
+			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.inferenceEndpoints, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
 		}
 	}
 	s.mu.Unlock()
@@ -1311,4 +1328,32 @@ func appendBoundedInt64MapEntry(outer map[string]map[string]int64, key1, key2 st
 		}
 	}
 	inner[key2] = val
+}
+
+func syncCatalogMapEntityLockedR72(
+	target *map[string]map[string]any,
+	key string,
+	deleted bool,
+	val map[string]any,
+) bool {
+	if deleted {
+		if *target == nil {
+			return false
+		}
+		if _, existed := (*target)[key]; existed {
+			delete(*target, key)
+			return true
+		}
+		return false
+	}
+	if val == nil {
+		return false
+	}
+	if *target == nil {
+		*target = make(map[string]map[string]any)
+	}
+	prev := (*target)[key]
+	changed := prev == nil || !catalogJSONEqualR67(prev, val)
+	(*target)[key] = deepCloneDocMap(val)
+	return changed
 }

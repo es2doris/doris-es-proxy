@@ -26,6 +26,7 @@ import (
 )
 
 func TestRound63_F29_GrokPostExpansionCapAndInputBounds(t *testing.T) {
+	t.Parallel()
 	// 1. Macro-bomb < 4096 bytes (`%{COMBINEDAPACHELOG}` repeated 50 times ~1,050 bytes -> >200 KB expanded)
 	macroBomb := strings.Repeat("%{COMBINEDAPACHELOG} ", 50)
 	if len(macroBomb) >= MaxRegexPatternLen {
@@ -95,6 +96,7 @@ func TestRound63_F29_GrokPostExpansionCapAndInputBounds(t *testing.T) {
 }
 
 func TestRound63_F21_DateSlashFormatDayOfWeekEnum(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		dateStr  string
 		wantDOW  int64
@@ -157,6 +159,7 @@ func TestRound63_F21_DateSlashFormatDayOfWeekEnum(t *testing.T) {
 }
 
 func TestRound63_F21_Float32DocValuesTokenCountConstantKeywordAndVersion(t *testing.T) {
+	t.Parallel()
 	// 1. Float.toString & 50_script_doc_values.yml float accumulation
 	floatCases := []struct {
 		expr string
@@ -254,6 +257,7 @@ func TestRound63_F21_Float32DocValuesTokenCountConstantKeywordAndVersion(t *test
 }
 
 func TestRound63_F21_UnsignedLongScriptValues(t *testing.T) {
+	t.Parallel()
 	params := map[string]any{
 		"__field_types": map[string]string{
 			"ul":       "unsigned_long",
@@ -352,6 +356,7 @@ func TestRound63_F21_UnsignedLongScriptValues(t *testing.T) {
 }
 
 func TestRound63_F21_MetadataAndRoutingGuards(t *testing.T) {
+	t.Parallel()
 	unmarshalDoc := func(raw json.RawMessage) map[string]any {
 		var m map[string]any
 		if len(raw) > 0 {
@@ -455,6 +460,7 @@ func TestRound63_F21_MetadataAndRoutingGuards(t *testing.T) {
 }
 
 func TestRound63_F22_IngestAndUpdateWriteFieldsAPI(t *testing.T) {
+	t.Parallel()
 	// 1. Exact `Write Fields API` pipeline from `190_script_processor.yml:373-460`
 	doc1 := map[string]any{
 		"append":    []any{"one", "again", "another", "again"},
@@ -599,6 +605,7 @@ func TestRound63_F22_IngestAndUpdateWriteFieldsAPI(t *testing.T) {
 }
 
 func TestRound63_SemverVersionAndFieldValCoercionEdges(t *testing.T) {
+	t.Parallel()
 	// Semver comparisons across core, pre-release numeric vs alpha, unequal lengths, and build metadata
 	semverPairs := []struct {
 		a, b string
@@ -713,6 +720,7 @@ func TestRound63_SemverVersionAndFieldValCoercionEdges(t *testing.T) {
 }
 
 func TestRound63_ScriptSpecAndCtxValidationHelpers(t *testing.T) {
+	t.Parallel()
 	var spec ScriptSpec
 	if err := json.Unmarshal([]byte(`"ctx._source.a = 1"`), &spec); err != nil || spec.EffectiveSource() != "ctx._source.a = 1" {
 		t.Fatalf("shorthand UnmarshalJSON failed: (%#v, %v)", spec, err)
@@ -804,6 +812,7 @@ func TestRound63_ScriptSpecAndCtxValidationHelpers(t *testing.T) {
 }
 
 func TestRound63_JavaTimeDurationPeriodMatcherAndMathCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Duration, Period, MonthDay, YearMonth, LocalTime, LocalDateTime, DateTimeFormatter, ChronoField
 	timeScript := `
 		Duration d1 = Duration.parse('PT1H30M45.5S');
@@ -907,6 +916,7 @@ func TestRound63_JavaTimeDurationPeriodMatcherAndMathCoverage(t *testing.T) {
 }
 
 func TestRound63_OptionalMethodRefsStreamCollectorsAndGeoWrappers(t *testing.T) {
+	t.Parallel()
 	// 1. Optional, HexFormat, Objects.*, Comparator + Method References, Collection constructors & instanceof
 	optScript := `
 		List sink = new ArrayList();
@@ -1024,6 +1034,7 @@ func TestRound63_OptionalMethodRefsStreamCollectorsAndGeoWrappers(t *testing.T) 
 }
 
 func TestRound63_ExtendedEngineCoverageSuite(t *testing.T) {
+	t.Parallel()
 	// 1. Stream terminal Optional chaining (`findFirst().filter().map().ifPresent()` / `ifPresentOrElse()` / `or()` / `stream()`)
 	//    + Collectors.toMap with merge lambda, groupingBy, partitioningBy, summarizingLong/Double
 	streamOptScript := `
@@ -1316,6 +1327,7 @@ func TestRound63_ExtendedEngineCoverageSuite(t *testing.T) {
 }
 
 func TestRound63_DeepEngineAndWrapperCoverageSuite(t *testing.T) {
+	t.Parallel()
 	// 1. Exact Math.*, BigInteger bitwise/modular, BitSet traversal/boolean, StringBuilder mutations, String & Character extras
 	deepScript := `
 		long fd = Math.floorDiv(-7L, 3L);
@@ -1481,6 +1493,7 @@ func TestRound63_DeepEngineAndWrapperCoverageSuite(t *testing.T) {
 }
 
 func TestRound63_AdditionalReachableCoverageSuite(t *testing.T) {
+	t.Parallel()
 	// 1. Year arithmetic, RHS map.remove(k, v) & containsAll/removeAll/retainAll, String.join varargs,
 	//    Matcher region with anchoringBoundsDisabled, 2-arg Comparator lambdas, post-call property assignment
 	s1 := `
@@ -1632,6 +1645,7 @@ func TestRound63_AdditionalReachableCoverageSuite(t *testing.T) {
 }
 
 func TestRound63_FinalCoveragePushSuite(t *testing.T) {
+	t.Parallel()
 	// 1. Inline literal collection ops, StringMonth/DOW .getValue(), wrapper constants, Integer/Long bit ops,
 	//    Year.atDay/atMonth/atMonthDay, ZoneId.ofOffset, ZoneOffset, 7-arg URI, Collections.addAll, Arrays.copyOf,
 	//    float32 *, /, %, assignment in condition, post-call ++/--, .clear() paths
@@ -1902,6 +1916,7 @@ func TestRound63_FinalCoveragePushSuite(t *testing.T) {
 }
 
 func TestRound63_JDKAndFieldWrapperEdgeCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. VersionVal, SemVer edge cases, and unsigned_long / FieldVal indexed overloads
 	v := NewVersionVal("1.2.3")
 	if v.String() != "1.2.3" || !v.Equals(NewVersionVal("1.2.3")) || !v.Equals("1.2.3") || v.Equals(42) {

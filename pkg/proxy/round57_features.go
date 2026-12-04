@@ -1638,6 +1638,20 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
 		return
 	}
+	var authTargets []string
+	if fromTarget := strings.TrimSpace(stmt.from); fromTarget != "" {
+		targets := s.resolveTargetIndices(fromTarget)
+		if len(targets) == 0 && !hasExclusionOrWildcard(fromTarget) {
+			targets = []string{s.resolveIndexName(fromTarget)}
+		}
+		var rbacSt int
+		var rbacET, rbacER string
+		authTargets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(r, fromTarget, targets, []string{"read", "manage", "all"})
+		if rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+	}
 	fetchSize := 1000
 	if fs, okF := toInt64(body["fetch_size"]); okF && fs > 0 {
 		fetchSize = int(fs)
@@ -1665,6 +1679,15 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+	if len(authTargets) > 0 && len(mappedFields) > 0 {
+		if flsRules := s.resolveFLSRulesForRequestR70(r, authTargets); len(flsRules) > 0 {
+			for fn := range mappedFields {
+				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
+					delete(mappedFields, fn)
+				}
+			}
+		}
+	}
 	hasAgg := len(stmt.groupBy) > 0
 	var selectFields []any
 	hasStar := false
@@ -1879,7 +1902,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			deniedConcrete = targetTbl
 		} else if strings.ContainsAny(targetTbl, "*?") {
 			for idx, sch := range s.indices {
-				if matchSimpleWildcard(targetTbl, idx) && sch != nil {
+				if matchWildcardPattern(targetTbl, idx) && sch != nil {
 					candidateIndices = append(candidateIndices, idx)
 				}
 			}
@@ -1913,6 +1936,15 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 		}
 		s.mu.RUnlock()
+		if len(authorizedIndices) > 0 && len(fieldTypes) > 0 {
+			if flsRules := s.resolveFLSRulesForRequestR70(r, authorizedIndices); len(flsRules) > 0 {
+				for fn := range fieldTypes {
+					if aggFieldDeniedByFLSRulesR69(fn, authorizedIndices, flsRules) {
+						delete(fieldTypes, fn)
+					}
+				}
+			}
+		}
 		if len(matchedSchemas) == 0 {
 			writeESError(w, http.StatusBadRequest, "verification_exception", fmt.Sprintf("Found 1 problem\nline 1:1: Unknown index [%s]", targetTbl))
 			return
@@ -2049,13 +2081,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			break
 		}
 
-		// Fetch candidate documents via internal search (applying request filter if provided)
-		searchDSL := map[string]any{"size": 10000}
-		if filterMap, okF := body["filter"].(map[string]any); okF && len(filterMap) > 0 {
-			searchDSL["query"] = filterMap
-		} else {
-			searchDSL["query"] = map[string]any{"match_all": map[string]any{}}
+		isGrouped := len(stmt.groupBy) > 0
+		if !isGrouped {
+			for _, it := range stmt.items {
+				if sqlExprHasAggregate(it.expr) {
+					isGrouped = true
+					break
+				}
+			}
 		}
+		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+
+		// Fetch candidate documents via pushed-down internal search (applying request filter if provided)
+		searchDSL := buildSQLSearchPushdownR72(stmt, body, isGrouped, mappedFields)
 		dslBytes, _ := json.Marshal(searchDSL)
 		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/"+url.PathEscape(stmt.from)+"/_search", bytes.NewReader(dslBytes))
 		if reqErr != nil {
@@ -2119,16 +2157,6 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			docs = append(docs, normDoc)
 		}
 
-		isGrouped := len(stmt.groupBy) > 0
-		if !isGrouped {
-			for _, it := range stmt.items {
-				if sqlExprHasAggregate(it.expr) {
-					isGrouped = true
-					break
-				}
-			}
-		}
-
 		// Expand SELECT * if needed
 		expandedItems := stmt.items
 		hasStar := false
@@ -2138,7 +2166,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				break
 			}
 		}
-		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+		if len(mappedFields) > 0 && stmt.from != "" {
+			sqlTargets := s.resolveTargetIndices(stmt.from)
+			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
+				sqlTargets = []string{s.resolveIndexName(stmt.from)}
+			}
+			if flsRules := s.resolveFLSRulesForRequestR70(r, sqlTargets); len(flsRules) > 0 {
+				for fn := range mappedFields {
+					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+						delete(mappedFields, fn)
+					}
+				}
+			}
+		}
 		if hasStar {
 			colSet := make(map[string]bool)
 			for k := range mappedFields {
@@ -5725,7 +5765,7 @@ func (s *Server) restoreSnapshotIndexArtifacts(
 				// Also check prefix wildcards in ignore_index_settings
 				skipWildcard := false
 				for pat := range ignoredSettings {
-					if strings.ContainsAny(pat, "*?") && matchSimpleWildcard(pat, cleanK) {
+					if strings.ContainsAny(pat, "*?") && matchWildcardPattern(pat, cleanK) {
 						skipWildcard = true
 						break
 					}
@@ -8534,11 +8574,11 @@ func evalSecurityDocQueryDSL(doc map[string]any, q map[string]any) (bool, error)
 				for _, dv := range vals {
 					ds := fmt.Sprintf("%v", dv)
 					if ci {
-						if matchSimpleWildcard(strings.ToLower(pat), strings.ToLower(ds)) {
+						if matchWildcardPattern(strings.ToLower(pat), strings.ToLower(ds)) {
 							matched = true
 							break
 						}
-					} else if matchSimpleWildcard(pat, ds) {
+					} else if matchWildcardPattern(pat, ds) {
 						matched = true
 						break
 					}

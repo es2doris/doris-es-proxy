@@ -36,6 +36,146 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
+type subAggDistEntryR72 struct {
+	char     string
+	byParent map[string][]AggRow
+}
+
+// subAggBucketIndexR72 pre-indexes bucketsByAgg once per aggregation response so nested
+// sub-agg attachment resolves exact, child-prefix, scripted_metric, and string_stats
+// distribution rows in O(1) per parent bucket instead of rescanning O(B*S) rows.
+type subAggBucketIndexR72 struct {
+	exact        map[string]map[string][]AggRow
+	children     map[string]map[string][]AggRow
+	scriptedLeft map[string]map[string][]AggRow
+	sstatsDist   map[string][]subAggDistEntryR72
+}
+
+func newSubAggBucketIndexR72(bucketsByAgg map[string][]AggRow) *subAggBucketIndexR72 {
+	idx := &subAggBucketIndexR72{
+		exact:        make(map[string]map[string][]AggRow, len(bucketsByAgg)),
+		children:     make(map[string]map[string][]AggRow, len(bucketsByAgg)),
+		scriptedLeft: make(map[string]map[string][]AggRow),
+		sstatsDist:   make(map[string][]subAggDistEntryR72),
+	}
+	for aggKey, rows := range bucketsByAgg {
+		if len(rows) > 0 {
+			exactMap := make(map[string][]AggRow, len(rows))
+			var childMap map[string][]AggRow
+			var smMap map[string][]AggRow
+			for _, r := range rows {
+				exactMap[r.BucketKey] = append(exactMap[r.BucketKey], r)
+				bk := r.BucketKey
+				for i := 0; i < len(bk); i++ {
+					if bk[i] == '\x1f' {
+						parent := bk[:i]
+						if childMap == nil {
+							childMap = make(map[string][]AggRow)
+						}
+						cp := r
+						cp.BucketKey = bk[i+1:]
+						childMap[parent] = append(childMap[parent], cp)
+					} else if bk[i] == '\\' && i+3 < len(bk) && bk[i+1] == 'x' && bk[i+2] == '1' && bk[i+3] == 'f' {
+						parent := bk[:i]
+						if childMap == nil {
+							childMap = make(map[string][]AggRow)
+						}
+						cp := r
+						cp.BucketKey = bk[i+4:]
+						childMap[parent] = append(childMap[parent], cp)
+					}
+				}
+				if lb, _, _, ok := parseScriptedMetricBucketKey(r.BucketKey); ok {
+					if smMap == nil {
+						smMap = make(map[string][]AggRow)
+					}
+					smMap[lb] = append(smMap[lb], r)
+				}
+			}
+			idx.exact[aggKey] = exactMap
+			if len(childMap) > 0 {
+				idx.children[aggKey] = childMap
+			}
+			if len(smMap) > 0 {
+				idx.scriptedLeft[aggKey] = smMap
+			}
+		}
+		if distIdx := strings.Index(aggKey, "._sstats_dist:"); distIdx >= 0 {
+			baseAgg := aggKey[:distIdx]
+			ch := aggKey[distIdx+len("._sstats_dist:"):]
+			byParent := make(map[string][]AggRow, len(rows))
+			for _, r := range rows {
+				byParent[r.BucketKey] = append(byParent[r.BucketKey], r)
+			}
+			idx.sstatsDist[baseAgg] = append(idx.sstatsDist[baseAgg], subAggDistEntryR72{
+				char:     ch,
+				byParent: byParent,
+			})
+		}
+	}
+	return idx
+}
+
+func (idx *subAggBucketIndexR72) exactRows(aggKey, parentBucketKey string) []AggRow {
+	if idx == nil {
+		return nil
+	}
+	if m := idx.exact[aggKey]; m != nil {
+		return m[parentBucketKey]
+	}
+	return nil
+}
+
+func (idx *subAggBucketIndexR72) childRows(aggKey, parentBucketKey string) []AggRow {
+	if idx == nil {
+		return nil
+	}
+	if m := idx.children[aggKey]; m != nil {
+		return m[parentBucketKey]
+	}
+	return nil
+}
+
+func (idx *subAggBucketIndexR72) scriptedRows(aggKey, parentBucketKey string) []AggRow {
+	if idx == nil {
+		return nil
+	}
+	if m := idx.scriptedLeft[aggKey]; m != nil {
+		return m[parentBucketKey]
+	}
+	return nil
+}
+
+func collectSubAggChildRowsR72(subRows []AggRow, subFullKey, parentBucketKey string, subIdx *subAggBucketIndexR72) []AggRow {
+	if subIdx != nil {
+		return append([]AggRow(nil), subIdx.childRows(subFullKey, parentBucketKey)...)
+	}
+	var matchingRows []AggRow
+	for _, r := range subRows {
+		if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
+			cp := r
+			cp.BucketKey = childKey
+			matchingRows = append(matchingRows, cp)
+		}
+	}
+	return matchingRows
+}
+
+func findSubAggExactRowR72(subRows []AggRow, subFullKey, parentBucketKey string, subIdx *subAggBucketIndexR72) (AggRow, bool) {
+	if subIdx != nil {
+		if rows := subIdx.exactRows(subFullKey, parentBucketKey); len(rows) > 0 {
+			return rows[0], true
+		}
+		return AggRow{}, false
+	}
+	for _, r := range subRows {
+		if r.BucketKey == parentBucketKey {
+			return r, true
+		}
+	}
+	return AggRow{}, false
+}
+
 func buildAggsMapWithSchema(
 	indexName string,
 	prefix string,
@@ -45,8 +185,24 @@ func buildAggsMapWithSchema(
 	docLookup func(string) *HitRow,
 	idxSchema *schema.IndexSchema,
 ) map[string]any {
+	return buildAggsMapIndexedWithSchemaR72(indexName, prefix, aggs, bucketsByAgg, nil, totalHits, docLookup, idxSchema)
+}
+
+func buildAggsMapIndexedWithSchemaR72(
+	indexName string,
+	prefix string,
+	aggs map[string]esast.AggSpec,
+	bucketsByAgg map[string][]AggRow,
+	subIdx *subAggBucketIndexR72,
+	totalHits int64,
+	docLookup func(string) *HitRow,
+	idxSchema *schema.IndexSchema,
+) map[string]any {
 	if prefix == "" {
 		preScaleRateAggRows(aggs, "", nil, bucketsByAgg, idxSchema)
+	}
+	if subIdx == nil {
+		subIdx = newSubAggBucketIndexR72(bucketsByAgg)
 	}
 	aggsOut := make(map[string]any)
 	for aggName, spec := range aggs {
@@ -66,7 +222,7 @@ func buildAggsMapWithSchema(
 			subAggs := spec.SubAggs()
 			var sumOtherDocCount int64
 			if !isSigText {
-				rows, sumOtherDocCount = filterAndSortTermsRowsWithSubAggs(rows, termsSpec, fullKey, "", bucketsByAgg, subAggs, indexName, docLookup, idxSchema)
+				rows, sumOtherDocCount = filterAndSortTermsRowsWithSubAggsIndexedR72(rows, termsSpec, fullKey, "", bucketsByAgg, subIdx, subAggs, indexName, docLookup, idxSchema)
 			}
 			b := make([]map[string]any, 0, len(rows))
 			sigTotal := totalHits
@@ -115,7 +271,7 @@ func buildAggsMapWithSchema(
 					bucketMap["bg_count"] = docCnt
 				}
 				if len(subAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, bucketMap, fullKey, r.BucketKey, subAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, bucketMap, fullKey, r.BucketKey, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(subAggs, bucketMap)
 				}
 				b = append(b, bucketMap)
@@ -161,12 +317,12 @@ func buildAggsMapWithSchema(
 					}
 				}
 				if len(directSubAggs) > 0 {
-					for sk, sv := range buildAggsMapWithSchema(indexName, fullKey, directSubAggs, bucketsByAgg, nestedCnt, docLookup, idxSchema) {
+					for sk, sv := range buildAggsMapIndexedWithSchemaR72(indexName, fullKey, directSubAggs, bucketsByAgg, subIdx, nestedCnt, docLookup, idxSchema) {
 						nestedObj[sk] = sv
 					}
 				}
 				if len(groupedSubAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, nestedObj, fullKey, "_nested_doc_count", groupedSubAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, nestedObj, fullKey, "_nested_doc_count", groupedSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 				}
 				evaluateSiblingPipelineAggs(subAggs, nestedObj)
 				_ = evaluateChildPipelineAggs([]map[string]any{nestedObj}, subAggs)
@@ -212,15 +368,15 @@ func buildAggsMapWithSchema(
 					}
 				}
 				if len(directSub) > 0 {
-					for sk, sv := range buildAggsMapWithSchema(indexName, fullKey, directSub, bucketsByAgg, cnt, docLookup, idxSchema) {
+					for sk, sv := range buildAggsMapIndexedWithSchemaR72(indexName, fullKey, directSub, bucketsByAgg, subIdx, cnt, docLookup, idxSchema) {
 						containerObj[sk] = sv
 					}
 				}
 				if len(groupedNestedSub) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, containerObj, fullKey, "_nested_doc_count", groupedNestedSub, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, containerObj, fullKey, "_nested_doc_count", groupedNestedSub, bucketsByAgg, subIdx, docLookup, idxSchema)
 				}
 				if len(groupedRNSub) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, containerObj, fullKey, "_reverse_nested", groupedRNSub, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, containerObj, fullKey, "_reverse_nested", groupedRNSub, bucketsByAgg, subIdx, docLookup, idxSchema)
 				}
 				evaluateSiblingPipelineAggs(subAggs, containerObj)
 				_ = evaluateChildPipelineAggs([]map[string]any{containerObj}, subAggs)
@@ -233,7 +389,7 @@ func buildAggsMapWithSchema(
 			}
 			filterObj := map[string]any{"doc_count": cnt}
 			if subAggs := spec.SubAggs(); len(subAggs) > 0 {
-				for sk, sv := range buildAggsMapWithSchema(indexName, fullKey, subAggs, bucketsByAgg, cnt, docLookup, idxSchema) {
+				for sk, sv := range buildAggsMapIndexedWithSchemaR72(indexName, fullKey, subAggs, bucketsByAgg, subIdx, cnt, docLookup, idxSchema) {
 					filterObj[sk] = sv
 				}
 				evaluateSiblingPipelineAggs(subAggs, filterObj)
@@ -252,7 +408,7 @@ func buildAggsMapWithSchema(
 					fk := strconv.Itoa(i)
 					bMap := map[string]any{"doc_count": byKey[fk]}
 					if len(subAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, fullKey, fk, subAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, fullKey, fk, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(subAggs, bMap)
 					}
 					ordered = append(ordered, bMap)
@@ -261,7 +417,7 @@ func buildAggsMapWithSchema(
 					otherKey := spec.Filters.EffectiveOtherBucketKey()
 					bMap := map[string]any{"doc_count": byKey[otherKey]}
 					if len(subAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, fullKey, otherKey, subAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, fullKey, otherKey, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(subAggs, bMap)
 					}
 					ordered = append(ordered, bMap)
@@ -277,7 +433,7 @@ func buildAggsMapWithSchema(
 						"doc_count": byKey[fk],
 					}
 					if len(subAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, fullKey, fk, subAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, fullKey, fk, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(subAggs, bMap)
 					}
 					bucketsMap[fk] = bMap
@@ -288,7 +444,7 @@ func buildAggsMapWithSchema(
 						"doc_count": byKey[otherKey],
 					}
 					if len(subAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, fullKey, otherKey, subAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, fullKey, otherKey, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(subAggs, bMap)
 					}
 					bucketsMap[otherKey] = bMap
@@ -593,7 +749,7 @@ func buildAggsMapWithSchema(
 					"doc_count":     r.effectiveCount(),
 				}
 				if len(subAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, bucketMap, fullKey, r.BucketKey, subAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, bucketMap, fullKey, r.BucketKey, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(subAggs, bucketMap)
 				}
 				b = append(b, bucketMap)
@@ -637,7 +793,7 @@ func buildAggsMapWithSchema(
 					bucketMap["key_as_string"] = formatHistogramKeyWithPatternR62Search(numKey, spec.Histogram.Format)
 				}
 				if len(subAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, bucketMap, fullKey, r.BucketKey, subAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, bucketMap, fullKey, r.BucketKey, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(subAggs, bucketMap)
 				}
 				b = append(b, bucketMap)
@@ -759,7 +915,7 @@ func buildAggsMapWithSchema(
 					entry["key"] = fromStr + "-" + toStr
 				}
 				if len(subAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, entry, fullKey, ek, subAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, entry, fullKey, ek, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(subAggs, entry)
 				}
 				b = append(b, entry)
@@ -773,7 +929,7 @@ func buildAggsMapWithSchema(
 		case spec.TopMetrics != nil:
 			aggsOut[aggName] = buildTopMetricsObject(rows, spec.TopMetrics, docLookup)
 		case spec.Composite != nil:
-			aggsOut[aggName] = buildCompositeAggObjectWithSchema(indexName, fullKey, "", spec.Composite, spec.SubAggs(), rows, bucketsByAgg, docLookup, idxSchema)
+			aggsOut[aggName] = buildCompositeAggObjectIndexedWithSchemaR72(indexName, fullKey, "", spec.Composite, spec.SubAggs(), rows, bucketsByAgg, subIdx, docLookup, idxSchema)
 		case spec.IPPrefix != nil:
 			aggsOut[aggName] = buildIPPrefixAggObjectR62Search(indexName, fullKey, "", spec.IPPrefix, spec.SubAggs(), rows, bucketsByAgg, docLookup, idxSchema)
 		case spec.TimeSeries != nil:
@@ -806,6 +962,24 @@ func buildCompositeAggObjectWithSchema(
 	docLookup func(string) *HitRow,
 	idxSchema *schema.IndexSchema,
 ) map[string]any {
+	return buildCompositeAggObjectIndexedWithSchemaR72(indexName, fullKey, parentBucketKey, comp, subAggs, rows, bucketsByAgg, nil, docLookup, idxSchema)
+}
+
+func buildCompositeAggObjectIndexedWithSchemaR72(
+	indexName string,
+	fullKey string,
+	parentBucketKey string,
+	comp *esast.CompositeAggSpec,
+	subAggs map[string]esast.AggSpec,
+	rows []AggRow,
+	bucketsByAgg map[string][]AggRow,
+	subIdx *subAggBucketIndexR72,
+	docLookup func(string) *HitRow,
+	idxSchema *schema.IndexSchema,
+) map[string]any {
+	if len(subAggs) > 0 && subIdx == nil {
+		subIdx = newSubAggBucketIndexR72(bucketsByAgg)
+	}
 	type compSrcMeta struct {
 		name  string
 		entry esast.AggSpec
@@ -976,7 +1150,7 @@ func buildCompositeAggObjectWithSchema(
 			if parentBucketKey != "" {
 				childParentKey = parentBucketKey + "\x1f" + d.row.BucketKey
 			}
-			attachSubAggsToBucketWithSchema(indexName, bucketMap, fullKey, childParentKey, subAggs, bucketsByAgg, docLookup, idxSchema)
+			attachSubAggsToBucketIndexedWithSchemaR72(indexName, bucketMap, fullKey, childParentKey, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 			evaluateSiblingPipelineAggs(subAggs, bucketMap)
 		}
 		buckets = append(buckets, bucketMap)
@@ -1576,6 +1750,21 @@ func filterAndSortTermsRowsWithSubAggs(
 	docLookup func(string) *HitRow,
 	idxSchema *schema.IndexSchema,
 ) ([]AggRow, int64) {
+	return filterAndSortTermsRowsWithSubAggsIndexedR72(rows, spec, fullKey, parentBucketKey, bucketsByAgg, nil, subAggs, indexName, docLookup, idxSchema)
+}
+
+func filterAndSortTermsRowsWithSubAggsIndexedR72(
+	rows []AggRow,
+	spec *esast.TermsAggSpec,
+	fullKey string,
+	parentBucketKey string,
+	bucketsByAgg map[string][]AggRow,
+	subIdx *subAggBucketIndexR72,
+	subAggs map[string]esast.AggSpec,
+	indexName string,
+	docLookup func(string) *HitRow,
+	idxSchema *schema.IndexSchema,
+) ([]AggRow, int64) {
 	if spec == nil {
 		return rows, 0
 	}
@@ -1792,15 +1981,28 @@ func filterAndSortTermsRowsWithSubAggs(
 			}
 			readSubSeries := func(rk string, asCount bool) map[string]float64 {
 				rows := bucketsByAgg[rk]
+				useIndexedChildren := subIdx != nil && parentBucketKey != "" && keyedBucketKey == ""
+				if useIndexedChildren {
+					rows = subIdx.childRows(rk, parentBucketKey)
+				}
 				m := make(map[string]float64, len(rows))
 				for _, sr := range rows {
-					rawBK := sr.BucketKey
-					if nulIdx := strings.IndexByte(rawBK, '\x00'); nulIdx >= 0 {
-						rawBK = rawBK[:nulIdx]
-					}
-					k, ok := trimRowKey(rawBK)
-					if !ok {
-						continue
+					var k string
+					if useIndexedChildren {
+						k = sr.BucketKey
+						if nulIdx := strings.IndexByte(k, '\x00'); nulIdx >= 0 {
+							k = k[:nulIdx]
+						}
+					} else {
+						rawBK := sr.BucketKey
+						if nulIdx := strings.IndexByte(rawBK, '\x00'); nulIdx >= 0 {
+							rawBK = rawBK[:nulIdx]
+						}
+						var ok bool
+						k, ok = trimRowKey(rawBK)
+						if !ok {
+							continue
+						}
 					}
 					if asCount {
 						m[k] = float64(sr.effectiveCount())
@@ -1910,6 +2112,9 @@ func filterAndSortTermsRowsWithSubAggs(
 			}
 			if (len(metricByKey) == 0 || (resolvedTarget && targetIsTopMetrics)) && len(subAggs) > 0 {
 				if lazyTmpBuckets == nil {
+					if subIdx == nil {
+						subIdx = newSubAggBucketIndexR72(bucketsByAgg)
+					}
 					lazyTmpBuckets = make([]map[string]any, 0, len(cpRows))
 					for _, r := range cpRows {
 						tmpB := map[string]any{
@@ -1920,7 +2125,7 @@ func filterAndSortTermsRowsWithSubAggs(
 						if parentBucketKey != "" {
 							childParentKey = parentBucketKey + "\x1f" + r.BucketKey
 						}
-						attachSubAggsToBucketWithSchema(indexName, tmpB, fullKey, childParentKey, subAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, tmpB, fullKey, childParentKey, subAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(subAggs, tmpB)
 						lazyTmpBuckets = append(lazyTmpBuckets, tmpB)
 					}
@@ -5973,6 +6178,20 @@ func attachSubAggsToBucketWithSchema(
 	docLookup func(string) *HitRow,
 	idxSchema *schema.IndexSchema,
 ) {
+	attachSubAggsToBucketIndexedWithSchemaR72(indexName, bucketMap, parentFullKey, parentBucketKey, subAggs, bucketsByAgg, nil, docLookup, idxSchema)
+}
+
+func attachSubAggsToBucketIndexedWithSchemaR72(
+	indexName string,
+	bucketMap map[string]any,
+	parentFullKey string,
+	parentBucketKey string,
+	subAggs map[string]esast.AggSpec,
+	bucketsByAgg map[string][]AggRow,
+	subIdx *subAggBucketIndexR72,
+	docLookup func(string) *HitRow,
+	idxSchema *schema.IndexSchema,
+) {
 	bucketDocCount, _ := toInt64(bucketMap["doc_count"])
 	for subName, subSpec := range subAggs {
 		subFullKey := parentFullKey + "." + subName
@@ -5980,26 +6199,20 @@ func attachSubAggsToBucketWithSchema(
 		switch {
 		case subSpec.Cardinality != nil || subSpec.ValueCount != nil:
 			var cnt int64
-			for _, r := range subRows {
-				if r.BucketKey == parentBucketKey {
-					cnt = r.effectiveCount()
-					break
-				}
+			if r, ok := findSubAggExactRowR72(subRows, subFullKey, parentBucketKey, subIdx); ok {
+				cnt = r.effectiveCount()
 			}
 			bucketMap[subName] = map[string]any{"value": cnt}
 		case subSpec.Avg != nil || subSpec.Sum != nil || subSpec.Min != nil || subSpec.Max != nil || subSpec.Rate != nil:
 			var val float64
 			found := false
 			explicitNull := false
-			for _, r := range subRows {
-				if r.BucketKey == parentBucketKey {
-					if r.Weight >= 0 {
-						val = r.effectiveValue()
-						found = true
-					} else {
-						explicitNull = true
-					}
-					break
+			if r, ok := findSubAggExactRowR72(subRows, subFullKey, parentBucketKey, subIdx); ok {
+				if r.Weight >= 0 {
+					val = r.effectiveValue()
+					found = true
+				} else {
+					explicitNull = true
 				}
 			}
 			if !found && (subSpec.Avg != nil || subSpec.Min != nil || subSpec.Max != nil || (subSpec.Rate != nil && explicitNull)) {
@@ -6034,7 +6247,11 @@ func attachSubAggsToBucketWithSchema(
 		case subSpec.ScriptedMetric != nil:
 			var smVal any
 			foundSM := false
-			for _, r := range subRows {
+			smCandidates := subRows
+			if subIdx != nil {
+				smCandidates = subIdx.scriptedRows(subFullKey, parentBucketKey)
+			}
+			for _, r := range smCandidates {
 				if lb, rv, _, ok := parseScriptedMetricBucketKey(r.BucketKey); ok && lb == parentBucketKey {
 					smVal = rv
 					foundSM = true
@@ -6046,16 +6263,18 @@ func attachSubAggsToBucketWithSchema(
 			}
 			bucketMap[subName] = map[string]any{"value": smVal}
 		case subSpec.EffectiveStats() != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			for _, statKey := range []string{"_stats_count", "_stats_min", "_stats_max", "_stats_avg", "_stats_sum", "_stats_sum_sq", "_stats_std"} {
-				for _, r := range bucketsByAgg[subFullKey+"."+statKey] {
+				statAggKey := subFullKey + "." + statKey
+				if subIdx != nil {
+					for _, r := range subIdx.exactRows(statAggKey, parentBucketKey) {
+						cp := r
+						cp.BucketKey = statKey
+						matchingRows = append(matchingRows, cp)
+					}
+					continue
+				}
+				for _, r := range bucketsByAgg[statAggKey] {
 					if r.BucketKey == parentBucketKey {
 						cp := r
 						cp.BucketKey = statKey
@@ -6065,14 +6284,7 @@ func attachSubAggsToBucketWithSchema(
 			}
 			bucketMap[subName] = buildStatsAggObject(matchingRows, subSpec.ExtendedStats)
 		case subSpec.Percentiles != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			seenPct := make(map[string]bool, len(matchingRows))
 			for _, r := range matchingRows {
 				seenPct[r.BucketKey] = true
@@ -6083,12 +6295,22 @@ func attachSubAggsToBucketWithSchema(
 					pctKey += ".0"
 				}
 				foundPct := seenPct[pctKey]
-				for _, r := range bucketsByAgg[subFullKey+"."+pctKey] {
-					if r.BucketKey == parentBucketKey {
+				pctAggKey := subFullKey + "." + pctKey
+				if subIdx != nil {
+					for _, r := range subIdx.exactRows(pctAggKey, parentBucketKey) {
 						cp := r
 						cp.BucketKey = pctKey
 						matchingRows = append(matchingRows, cp)
 						foundPct = true
+					}
+				} else {
+					for _, r := range bucketsByAgg[pctAggKey] {
+						if r.BucketKey == parentBucketKey {
+							cp := r
+							cp.BucketKey = pctKey
+							matchingRows = append(matchingRows, cp)
+							foundPct = true
+						}
 					}
 				}
 				if !foundPct {
@@ -6121,17 +6343,19 @@ func attachSubAggsToBucketWithSchema(
 				bucketMap[subName] = map[string]any{"values": valuesMap}
 			}
 		case subSpec.Boxplot != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			for _, pct := range []float64{0.0, 25.0, 50.0, 75.0, 100.0} {
 				pctKey := fmt.Sprintf("%.1f", pct)
-				for _, r := range bucketsByAgg[subFullKey+"."+pctKey] {
+				pctAggKey := subFullKey + "." + pctKey
+				if subIdx != nil {
+					for _, r := range subIdx.exactRows(pctAggKey, parentBucketKey) {
+						cp := r
+						cp.BucketKey = pctKey
+						matchingRows = append(matchingRows, cp)
+					}
+					continue
+				}
+				for _, r := range bucketsByAgg[pctAggKey] {
 					if r.BucketKey == parentBucketKey {
 						cp := r
 						cp.BucketKey = pctKey
@@ -6174,14 +6398,7 @@ func attachSubAggsToBucketWithSchema(
 				}
 			}
 		case subSpec.PercentileRanks != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			seenVal := make(map[string]bool, len(matchingRows))
 			for _, r := range matchingRows {
 				seenVal[r.BucketKey] = true
@@ -6192,12 +6409,22 @@ func attachSubAggsToBucketWithSchema(
 					valKey += ".0"
 				}
 				foundVal := seenVal[valKey]
-				for _, r := range bucketsByAgg[subFullKey+"."+valKey] {
-					if r.BucketKey == parentBucketKey {
+				valAggKey := subFullKey + "." + valKey
+				if subIdx != nil {
+					for _, r := range subIdx.exactRows(valAggKey, parentBucketKey) {
 						cp := r
 						cp.BucketKey = valKey
 						matchingRows = append(matchingRows, cp)
 						foundVal = true
+					}
+				} else {
+					for _, r := range bucketsByAgg[valAggKey] {
+						if r.BucketKey == parentBucketKey {
+							cp := r
+							cp.BucketKey = valKey
+							matchingRows = append(matchingRows, cp)
+							foundVal = true
+						}
 					}
 				}
 				if !foundVal {
@@ -6230,16 +6457,18 @@ func attachSubAggsToBucketWithSchema(
 				bucketMap[subName] = map[string]any{"values": valuesMap}
 			}
 		case subSpec.StringStats != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			for _, statKey := range []string{"_stats_count", "_stats_min", "_stats_max", "_stats_avg", "_stats_entropy", "_sstats_count", "_sstats_min", "_sstats_max", "_sstats_avg", "_sstats_entropy", "_sstats_total_chars"} {
-				for _, r := range bucketsByAgg[subFullKey+"."+statKey] {
+				statAggKey := subFullKey + "." + statKey
+				if subIdx != nil {
+					for _, r := range subIdx.exactRows(statAggKey, parentBucketKey) {
+						cp := r
+						cp.BucketKey = statKey
+						matchingRows = append(matchingRows, cp)
+					}
+					continue
+				}
+				for _, r := range bucketsByAgg[statAggKey] {
 					if r.BucketKey == parentBucketKey {
 						cp := r
 						cp.BucketKey = statKey
@@ -6247,14 +6476,22 @@ func attachSubAggsToBucketWithSchema(
 					}
 				}
 			}
-			distPrefix := subFullKey + "._sstats_dist:"
 			charCounts := make(map[string]int64)
-			for k, rs := range bucketsByAgg {
-				if strings.HasPrefix(k, distPrefix) {
-					ch := strings.TrimPrefix(k, distPrefix)
-					for _, r := range rs {
-						if r.BucketKey == parentBucketKey {
-							charCounts[ch] = r.effectiveCount()
+			if subIdx != nil {
+				for _, distEnt := range subIdx.sstatsDist[subFullKey] {
+					for _, r := range distEnt.byParent[parentBucketKey] {
+						charCounts[distEnt.char] = r.effectiveCount()
+					}
+				}
+			} else {
+				distPrefix := subFullKey + "._sstats_dist:"
+				for k, rs := range bucketsByAgg {
+					if strings.HasPrefix(k, distPrefix) {
+						ch := strings.TrimPrefix(k, distPrefix)
+						for _, r := range rs {
+							if r.BucketKey == parentBucketKey {
+								charCounts[ch] = r.effectiveCount()
+							}
 						}
 					}
 				}
@@ -6315,28 +6552,18 @@ func attachSubAggsToBucketWithSchema(
 			}
 		case subSpec.Filter != nil || subSpec.Missing != nil || subSpec.EffectiveSampler() != nil || subSpec.RandomSampler != nil || subSpec.Children != nil || subSpec.Parent != nil || subSpec.ReverseNested != nil || subSpec.Nested != nil:
 			var cnt int64
-			for _, r := range subRows {
-				if r.BucketKey == parentBucketKey {
-					cnt = r.effectiveCount()
-					break
-				}
+			if r, ok := findSubAggExactRowR72(subRows, subFullKey, parentBucketKey, subIdx); ok {
+				cnt = r.effectiveCount()
 			}
 			filterObj := map[string]any{"doc_count": cnt}
 			if grandSubAggs := subSpec.SubAggs(); len(grandSubAggs) > 0 {
-				attachSubAggsToBucketWithSchema(indexName, filterObj, subFullKey, parentBucketKey, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+				attachSubAggsToBucketIndexedWithSchemaR72(indexName, filterObj, subFullKey, parentBucketKey, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 				evaluateSiblingPipelineAggs(grandSubAggs, filterObj)
 				_ = evaluateChildPipelineAggs([]map[string]any{filterObj}, grandSubAggs)
 			}
 			bucketMap[subName] = filterObj
 		case subSpec.DateHistogram != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			subDHEff := resolveDateHistogramWithSchemaFormatR65(subSpec.DateHistogram, idxSchema, docLookup)
 			var subDSOffset bool
 			subDHEff, subDSOffset = resolveDownsampledDateHistogramSpecR66(subDHEff, idxSchema)
@@ -6363,7 +6590,7 @@ func attachSubAggsToBucketWithSchema(
 					"doc_count":     r.effectiveCount(),
 				}
 				if len(grandSubAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, cb, subFullKey, parentBucketKey+"\x1f"+r.BucketKey, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, cb, subFullKey, parentBucketKey+"\x1f"+r.BucketKey, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(grandSubAggs, cb)
 				}
 				childBuckets = append(childBuckets, cb)
@@ -6383,14 +6610,7 @@ func attachSubAggsToBucketWithSchema(
 			}
 			bucketMap[subName] = dhOut
 		case subSpec.Histogram != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			histBudget := histBudgetFromDocLookupR67(docLookup)
 			matchingRows = synthesizeHistogramBucketsWithBudgetR67(matchingRows, subSpec.Histogram, histBudget)
 			if histBudget != nil && histBudget.exceeded {
@@ -6415,7 +6635,7 @@ func attachSubAggsToBucketWithSchema(
 					cb["key_as_string"] = formatHistogramKeyWithPatternR62Search(numKey, subSpec.Histogram.Format)
 				}
 				if len(grandSubAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, cb, subFullKey, parentBucketKey+"\x1f"+r.BucketKey, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, cb, subFullKey, parentBucketKey+"\x1f"+r.BucketKey, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(grandSubAggs, cb)
 				}
 				childBuckets = append(childBuckets, cb)
@@ -6476,10 +6696,8 @@ func attachSubAggsToBucketWithSchema(
 			}
 			nowUTC := time.Now().UTC()
 			byKey := make(map[string]int64)
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					byKey[childKey] = r.effectiveCount()
-				}
+			for _, r := range collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx) {
+				byKey[r.BucketKey] = r.effectiveCount()
 			}
 			childBuckets := make([]map[string]any, 0, len(rngSpec.Ranges))
 			grandSubAggs := subSpec.SubAggs()
@@ -6539,7 +6757,7 @@ func attachSubAggsToBucketWithSchema(
 					entry["key"] = fromStr + "-" + toStr
 				}
 				if len(grandSubAggs) > 0 {
-					attachSubAggsToBucketWithSchema(indexName, entry, subFullKey, parentBucketKey+"\x1f"+ek, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, entry, subFullKey, parentBucketKey+"\x1f"+ek, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(grandSubAggs, entry)
 				}
 				childBuckets = append(childBuckets, entry)
@@ -6550,10 +6768,8 @@ func attachSubAggsToBucketWithSchema(
 			bucketMap[subName] = formatKeyedBuckets(childBuckets, rngSpec.Keyed, "key")
 		case subSpec.Filters != nil:
 			byKey := make(map[string]int64)
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					byKey[childKey] = r.effectiveCount()
-				}
+			for _, r := range collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx) {
+				byKey[r.BucketKey] = r.effectiveCount()
 			}
 			grandSubAggs := subSpec.SubAggs()
 			if subSpec.Filters.IsAnonymous {
@@ -6562,7 +6778,7 @@ func attachSubAggsToBucketWithSchema(
 					fk := strconv.Itoa(i)
 					bMap := map[string]any{"doc_count": byKey[fk]}
 					if len(grandSubAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+fk, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+fk, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(grandSubAggs, bMap)
 					}
 					ordered = append(ordered, bMap)
@@ -6571,7 +6787,7 @@ func attachSubAggsToBucketWithSchema(
 					otherKey := subSpec.Filters.EffectiveOtherBucketKey()
 					bMap := map[string]any{"doc_count": byKey[otherKey]}
 					if len(grandSubAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+otherKey, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+otherKey, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(grandSubAggs, bMap)
 					}
 					ordered = append(ordered, bMap)
@@ -6585,7 +6801,7 @@ func attachSubAggsToBucketWithSchema(
 				for fk := range subSpec.Filters.Filters {
 					bMap := map[string]any{"doc_count": byKey[fk]}
 					if len(grandSubAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+fk, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+fk, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(grandSubAggs, bMap)
 					}
 					bucketsMap[fk] = bMap
@@ -6594,7 +6810,7 @@ func attachSubAggsToBucketWithSchema(
 					otherKey := subSpec.Filters.EffectiveOtherBucketKey()
 					bMap := map[string]any{"doc_count": byKey[otherKey]}
 					if len(grandSubAggs) > 0 {
-						attachSubAggsToBucketWithSchema(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+otherKey, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+						attachSubAggsToBucketIndexedWithSchemaR72(indexName, bMap, subFullKey, parentBucketKey+"\x1f"+otherKey, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 						evaluateSiblingPipelineAggs(grandSubAggs, bMap)
 					}
 					bucketsMap[otherKey] = bMap
@@ -6647,29 +6863,40 @@ func attachSubAggsToBucketWithSchema(
 			isSig := subSpec.IsSignificantTerms()
 			isSigText := subSpec.SignificantText != nil
 			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				} else if parentBucketKey == "" {
-					matchingRows = append(matchingRows, r)
+			if subIdx != nil && parentBucketKey != "" {
+				matchingRows = append([]AggRow(nil), subIdx.childRows(subFullKey, parentBucketKey)...)
+			} else {
+				for _, r := range subRows {
+					if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
+						cp := r
+						cp.BucketKey = childKey
+						matchingRows = append(matchingRows, cp)
+					} else if parentBucketKey == "" {
+						matchingRows = append(matchingRows, r)
+					}
 				}
 			}
 			grandSubAggs := subSpec.SubAggs()
 			var sumOtherDocCount int64
 			if !isSigText {
-				matchingRows, sumOtherDocCount = filterAndSortTermsRowsWithSubAggs(matchingRows, tSpec, subFullKey, parentBucketKey, bucketsByAgg, grandSubAggs, indexName, docLookup, idxSchema)
+				matchingRows, sumOtherDocCount = filterAndSortTermsRowsWithSubAggsIndexedR72(matchingRows, tSpec, subFullKey, parentBucketKey, bucketsByAgg, subIdx, grandSubAggs, indexName, docLookup, idxSchema)
 			}
 			parentCount := bucketDocCount
 			sigBGCount := parentCount
-			bgRows := bucketsByAgg[subFullKey+".__sig_bg"]
+			sigBGKey := subFullKey + ".__sig_bg"
+			bgRows := bucketsByAgg[sigBGKey]
 			hasSigBG := len(bgRows) > 0
 			if hasSigBG {
-				for _, bgR := range bgRows {
-					if parentBucketKey == "" || bgR.BucketKey == parentBucketKey {
-						sigBGCount = bgR.effectiveCount()
-						break
+				if parentBucketKey != "" && subIdx != nil {
+					if exactBG := subIdx.exactRows(sigBGKey, parentBucketKey); len(exactBG) > 0 {
+						sigBGCount = exactBG[0].effectiveCount()
+					}
+				} else {
+					for _, bgR := range bgRows {
+						if parentBucketKey == "" || bgR.BucketKey == parentBucketKey {
+							sigBGCount = bgR.effectiveCount()
+							break
+						}
 					}
 				}
 			}
@@ -6717,7 +6944,7 @@ func attachSubAggsToBucketWithSchema(
 					if parentBucketKey != "" {
 						nextParentKey = parentBucketKey + "\x1f" + r.BucketKey
 					}
-					attachSubAggsToBucketWithSchema(indexName, cb, subFullKey, nextParentKey, grandSubAggs, bucketsByAgg, docLookup, idxSchema)
+					attachSubAggsToBucketIndexedWithSchemaR72(indexName, cb, subFullKey, nextParentKey, grandSubAggs, bucketsByAgg, subIdx, docLookup, idxSchema)
 					evaluateSiblingPipelineAggs(grandSubAggs, cb)
 				}
 				childBuckets = append(childBuckets, cb)
@@ -6739,35 +6966,14 @@ func attachSubAggsToBucketWithSchema(
 				}
 			}
 		case subSpec.TopHits != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if docID, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = docID
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			bucketMap[subName] = buildTopHitsEnvelope(indexName, matchingRows, subSpec.TopHits, bucketDocCount, docLookup)
 		case subSpec.TopMetrics != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if docID, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = docID
-					matchingRows = append(matchingRows, cp)
-				}
-			}
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			bucketMap[subName] = buildTopMetricsObject(matchingRows, subSpec.TopMetrics, docLookup)
 		case subSpec.Composite != nil:
-			var matchingRows []AggRow
-			for _, r := range subRows {
-				if childKey, ok := trimSubAggBucketPrefix(r.BucketKey, parentBucketKey); ok {
-					cp := r
-					cp.BucketKey = childKey
-					matchingRows = append(matchingRows, cp)
-				}
-			}
-			bucketMap[subName] = buildCompositeAggObjectWithSchema(indexName, subFullKey, parentBucketKey, subSpec.Composite, subSpec.SubAggs(), matchingRows, bucketsByAgg, docLookup, idxSchema)
+			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
+			bucketMap[subName] = buildCompositeAggObjectIndexedWithSchemaR72(indexName, subFullKey, parentBucketKey, subSpec.Composite, subSpec.SubAggs(), matchingRows, bucketsByAgg, subIdx, docLookup, idxSchema)
 		case subSpec.IPPrefix != nil:
 			bucketMap[subName] = buildIPPrefixAggObjectR62Search(indexName, subFullKey, parentBucketKey, subSpec.IPPrefix, subSpec.SubAggs(), subRows, bucketsByAgg, docLookup, idxSchema)
 		case subSpec.TimeSeries != nil:

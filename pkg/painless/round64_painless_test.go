@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound64_P0_7_BigDecimalBigIntegerBitSetRepeatAndNaNGuards(t *testing.T) {
+	t.Parallel()
 	t.Run("BigDecimal_HardBounds", func(t *testing.T) {
 		oobScripts := []string{
 			`return new BigDecimal('1e2147483647');`,
@@ -155,6 +156,7 @@ func TestRound64_P0_7_BigDecimalBigIntegerBitSetRepeatAndNaNGuards(t *testing.T)
 }
 
 func TestRound64_F14_GeoShapeDocValuesAndRuntime(t *testing.T) {
+	t.Parallel()
 	// Concave/offset triangle polygon verifying shoelace centroid != bbox midpoint, plus quantized BBox & Mercator extent
 	polyDoc := map[string]any{
 		"geo_shape": map[string]any{
@@ -322,6 +324,7 @@ func TestRound64_F14_GeoShapeDocValuesAndRuntime(t *testing.T) {
 }
 
 func TestRound64_F21_JavaMapFormattingDoubleToStringAndMurmur3(t *testing.T) {
+	t.Parallel()
 	// 1. Java {k=v} Map toString / String.valueOf / runtime_fields emission (top_hits.yml)
 	src := map[string]any{
 		"page": json.Number("1"),

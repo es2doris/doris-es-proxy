@@ -56,8 +56,9 @@ type sfCallR67 struct {
 
 // sfGroupR67 coalesces concurrent duplicate calls by key without external dependencies.
 type sfGroupR67 struct {
-	mu sync.Mutex
-	m  map[string]*sfCallR67
+	mu            sync.Mutex
+	m             map[string]*sfCallR67
+	sharedWaiters atomic.Int64
 }
 
 func (g *sfGroupR67) Do(key string, fn func() (any, error)) (v any, err error, shared bool) {
@@ -71,6 +72,7 @@ func (g *sfGroupR67) Do(key string, fn func() (any, error)) (v any, err error, s
 	}
 	if c, ok := g.m[key]; ok {
 		g.mu.Unlock()
+		g.sharedWaiters.Add(1)
 		c.wg.Wait()
 		return c.val, c.err, true
 	}

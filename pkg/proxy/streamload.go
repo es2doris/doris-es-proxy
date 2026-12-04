@@ -488,7 +488,7 @@ func (c *StreamLoadClient) ProbeFEHealth(ctx context.Context) bool {
 		go func(feBase string) {
 			defer wg.Done()
 			for _, p := range []string{"/api/health", "/api/bootstrap"} {
-				// #nosec G704 -- configured FE health check over SSRF-hardened errHTTPClient transport
+				// #nosec G704 -- feBase is operator-configured and validated by isBlockedStreamLoadHost
 				req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, feBase+p, nil)
 				if reqErr != nil {
 					return
@@ -496,6 +496,7 @@ func (c *StreamLoadClient) ProbeFEHealth(ctx context.Context) bool {
 				if c.cfg.User != "" || c.cfg.Password != "" {
 					req.SetBasicAuth(c.cfg.User, c.cfg.Password)
 				}
+				// #nosec G704 -- configured FE health check over SSRF-hardened errHTTPClient transport
 				resp, doErr := httpCli.Do(req)
 				if doErr != nil {
 					return
@@ -933,31 +934,53 @@ func (c *StreamLoadClient) LoadNDJSONWithOptions(
 		maxBytes = 64 * 1024 * 1024
 	}
 	if len(ndjsonPayload) > maxBytes {
-		lines := bytes.Split(bytes.TrimRight(ndjsonPayload, "\n"), []byte("\n"))
-		if len(lines) > 1 {
-			var chunk bytes.Buffer
-			chunkIdx := 0
+		trimmed := bytes.TrimRight(ndjsonPayload, "\n")
+		if bytes.IndexByte(trimmed, '\n') >= 0 {
+			chunkStart := -1
+			chunkEnd := 0
 			chunkRows := 0
-			for _, line := range lines {
-				if len(bytes.TrimSpace(line)) == 0 {
-					continue
+			chunkIdx := 0
+			pos := 0
+			for pos <= len(trimmed) {
+				nextNL := bytes.IndexByte(trimmed[pos:], '\n')
+				var lineEnd int
+				if nextNL < 0 {
+					lineEnd = len(trimmed)
+				} else {
+					lineEnd = pos + nextNL
 				}
-				if chunk.Len() > 0 && chunk.Len()+len(line)+1 > maxBytes {
-					if err := c.loadSingleNDJSONBatchWithOptions(ctx, table, chunk.Bytes(), syncRefresh, opts); err != nil {
-						return fmt.Errorf("stream load table %q chunk %d (%d bytes, %d rows) failed: %w", table, chunkIdx, chunk.Len(), chunkRows, err)
+				line := trimmed[pos:lineEnd]
+				if len(bytes.TrimSpace(line)) > 0 {
+					// Preserve trailing newline when present so zero-copy slice has identical NDJSON framing.
+					elemEnd := lineEnd
+					if nextNL >= 0 {
+						elemEnd++
 					}
-					chunkIdx++
-					chunkRows = 0
-					chunk.Reset()
+					if chunkStart >= 0 && (chunkEnd-chunkStart)+(elemEnd-pos) > maxBytes {
+						chunkSlice := trimmed[chunkStart:chunkEnd]
+						if err := c.loadSingleNDJSONBatchWithOptions(ctx, table, chunkSlice, syncRefresh, opts); err != nil {
+							return fmt.Errorf("stream load table %q chunk %d (%d bytes, %d rows) failed: %w", table, chunkIdx, len(chunkSlice), chunkRows, err)
+						}
+						chunkIdx++
+						chunkStart = -1
+						chunkRows = 0
+					}
+					if chunkStart < 0 {
+						chunkStart = pos
+					}
+					chunkEnd = elemEnd
+					chunkRows++
 				}
-				chunk.Write(line)
-				chunk.WriteByte('\n')
-				chunkRows++
+				if nextNL < 0 {
+					break
+				}
+				pos = lineEnd + 1
 			}
-			if chunk.Len() > 0 {
-				if err := c.loadSingleNDJSONBatchWithOptions(ctx, table, chunk.Bytes(), syncRefresh, opts); err != nil {
+			if chunkStart >= 0 {
+				chunkSlice := trimmed[chunkStart:chunkEnd]
+				if err := c.loadSingleNDJSONBatchWithOptions(ctx, table, chunkSlice, syncRefresh, opts); err != nil {
 					if chunkIdx > 0 {
-						return fmt.Errorf("stream load table %q chunk %d (%d bytes, %d rows) failed: %w", table, chunkIdx, chunk.Len(), chunkRows, err)
+						return fmt.Errorf("stream load table %q chunk %d (%d bytes, %d rows) failed: %w", table, chunkIdx, len(chunkSlice), chunkRows, err)
 					}
 					return err
 				}
@@ -1238,7 +1261,11 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		feBaseSet[base] = struct{}{}
 	}
 
-	safeDB := url.PathEscape(schema.SanitizeDorisIdentifier(c.cfg.Database))
+	dbClean := strings.TrimSpace(strings.ReplaceAll(c.cfg.Database, "\x00", ""))
+	if dbClean == "" {
+		dbClean = schema.SanitizeDorisIdentifier(c.cfg.Database)
+	}
+	safeDB := url.PathEscape(dbClean)
 	safeTable := url.PathEscape(schema.SanitizeDorisIdentifier(table))
 	isDuplicateModel := strings.EqualFold(strings.TrimSpace(opts.TableKeyModel), "duplicate")
 
@@ -1356,9 +1383,9 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					}
 					return nil
 				}
-				if pollState == "ABORTED" && attempt < maxAttempts {
+				if (pollState == "ABORTED" || pollState == "UNKNOWN") && attempt < maxAttempts {
 					batchLabel = buildStreamLoadBatchLabelR68(table)
-					lastErr = fmt.Errorf("doris stream load aborted after label exists status %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					lastErr = fmt.Errorf("doris stream load aborted after label exists status %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
 					continue
 				}
 				if attempt < maxAttempts {
@@ -1374,9 +1401,9 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					}
 					return nil
 				}
-				if pollState == "ABORTED" && attempt < maxAttempts {
+				if (pollState == "ABORTED" || pollState == "UNKNOWN") && attempt < maxAttempts {
 					batchLabel = buildStreamLoadBatchLabelR68(table)
-					lastErr = fmt.Errorf("doris stream load aborted after prepare label exists %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					lastErr = fmt.Errorf("doris stream load aborted after prepare label exists %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
 					continue
 				}
 				if attempt < maxAttempts {
@@ -1409,9 +1436,9 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				}
 				return nil
 			}
-			if pollState == "ABORTED" && attempt < maxAttempts {
+			if (pollState == "ABORTED" || pollState == "UNKNOWN") && attempt < maxAttempts {
 				batchLabel = buildStreamLoadBatchLabelR68(table)
-				lastErr = fmt.Errorf("doris stream load aborted after publish timeout (status=%s): %s", slResp.Status, slResp.Message)
+				lastErr = fmt.Errorf("doris stream load aborted after publish timeout (status=%s, poll=%s): %s", slResp.Status, pollState, slResp.Message)
 				continue
 			}
 			if attempt < maxAttempts {
@@ -1527,6 +1554,8 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 			return "VISIBLE"
 		case "ABORTED", "CANCELLED", "CANCEL":
 			return "ABORTED"
+		case "UNKNOWN":
+			return "UNKNOWN"
 		}
 	}
 	return ""
@@ -1561,7 +1590,11 @@ func (c *StreamLoadClient) validateErrorDetailURL(parsedErrURL *url.URL) (*url.U
 	if errScheme != "http" && errScheme != "https" {
 		return nil, false
 	}
-	if streamLoadAnyHTTPS(feURLs) && errScheme != "https" {
+	beScheme := c.ConfiguredBEScheme()
+	if beScheme == "" && streamLoadAnyHTTPS(feURLs) && errScheme != "https" {
+		return nil, false
+	}
+	if beScheme != "" && errScheme != beScheme {
 		return nil, false
 	}
 	if !strings.Contains(parsedErrURL.Path, "_load_error") {

@@ -292,9 +292,9 @@ func TestRound68_Observability_ReadyzDrainingContextDecouplingAndQuietAccessLog(
 		defer wg.Done()
 		st2, p2 = srv.readyzCache.check(context.Background(), srv)
 	}()
-	readyzTimer := time.NewTimer(15 * time.Millisecond)
-	<-readyzTimer.C
-	readyzTimer.Stop()
+	waitUntilR69(t, 2*time.Second, "readyz caller 2 joins singleflight", func() bool {
+		return srv.readyzCache.sf.sharedWaiters.Load() > 0
+	})
 	close(slowBE.release)
 	wg.Wait()
 	if st1 != http.StatusOK || st2 != http.StatusOK || p2["status"] != "ready" {
@@ -604,9 +604,9 @@ func TestRound68_BM25Cache_RowCapPrecountOverCapPreservationAndDetachedCtx(t *te
 		defer wg.Done()
 		srv.populateCorpusBM25StatsWithCacheR67(context.Background(), idxSchema, sReq, &o2)
 	}()
-	scanTimer := time.NewTimer(15 * time.Millisecond)
-	<-scanTimer.C
-	scanTimer.Stop()
+	waitUntilR69(t, 2*time.Second, "bm25 caller 2 joins singleflight", func() bool {
+		return srv.bm25Cache.sf.sharedWaiters.Load() > 0
+	})
 	close(releaseScan)
 	wg.Wait()
 	if len(o2.CorpusBM25Stats) == 0 {
@@ -910,9 +910,9 @@ func TestRound68_Coalescer_SerializedFlushOrderingAndIdleShardPruning(t *testing
 	go func() {
 		flushDone <- c.FlushTable(ctx, "ord_tbl")
 	}()
-	flushOrderTimer := time.NewTimer(20 * time.Millisecond)
-	<-flushOrderTimer.C
-	flushOrderTimer.Stop()
+	waitUntilR69(t, 2*time.Second, "FlushTable waits on in-flight b1", func() bool {
+		return c.inflightWaiters.Load() > 0
+	})
 	mu.Lock()
 	beforeRelease := append([]string(nil), events...)
 	mu.Unlock()

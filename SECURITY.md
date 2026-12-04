@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `v0.15.x` / `main` | :white_check_mark: |
-| `< v0.15.0` | :x: |
+| `v0.27.x` / `v0.28.x` / `main` | :white_check_mark: |
+| `< v0.27.0` | :x: |
 
 ## Reporting a Vulnerability
 
@@ -14,5 +14,5 @@ Please report security vulnerabilities privately via [GitHub Security Advisories
 We pay particular attention to:
 - SQL injection or identifier escaping in Query DSL-to-Doris SQL transpilation (`pkg/transpiler`, `pkg/schema`)
 - Authentication header handling across Doris FE/BE redirects (`pkg/proxy/streamload.go`)
-- Inbound HTTP authentication (`Basic` / `ApiKey` / `Bearer`), RBAC, Field-Level Security, and Row-Level Security (`pkg/proxy/features.go`)
+- Inbound HTTP authentication (`Basic` / `ApiKey` / `Bearer`), RBAC, Field-Level Security, and Document-Level Security (`pkg/proxy/security_rbac.go`)
 - Resource exhaustion in `/_bulk` NDJSON streaming, request body size limits (`DefaultMaxRequestBodyBytes`), and Painless script evaluation (`pkg/esast`, `pkg/painless`)

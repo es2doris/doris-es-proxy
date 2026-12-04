@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound70Cov_StaticCalls_BigDecimal_And_BitSet(t *testing.T) {
+	t.Parallel()
 	// Static calls in evalStaticCallPainless
 	staticScripts := []struct {
 		src  string
@@ -153,6 +154,7 @@ func TestRound70Cov_StaticCalls_BigDecimal_And_BitSet(t *testing.T) {
 }
 
 func TestRound70Cov_Temporal_Regex_Containers_And_Arrays(t *testing.T) {
+	t.Parallel()
 	// Temporal methods in evalRHSExprDepth
 	tempScript := `
 		Year y = Year.of(2024);
@@ -261,6 +263,7 @@ func TestRound70Cov_Temporal_Regex_Containers_And_Arrays(t *testing.T) {
 }
 
 func TestRound70Cov_Round59Assign_Streams_And_Round60Wrappers(t *testing.T) {
+	t.Parallel()
 	// Round59 assignment / compound assignment / class inheritance / streams
 	src := map[string]any{"count": int64(5)}
 	params := map[string]any{}
@@ -399,6 +402,7 @@ func TestRound70Cov_Round59Assign_Streams_And_Round60Wrappers(t *testing.T) {
 }
 
 func TestRound70Cov_ErrorPropagation_And_DirectHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. evalStaticCallPainless error propagation & edge cases (1/0 in args)
 	for _, src := range []string{
 		`Double.parseDouble(1/0)`,
@@ -632,6 +636,7 @@ func errDivZeroTest() error {
 }
 
 func TestRound70Cov_Wave2_DeepEval_Round59_Round60(t *testing.T) {
+	t.Parallel()
 	// 1. All Days/Months .getValue() (eval.go L9242-9265) and .plus/.minus with non-numeric arg (L12688-12708)
 	for _, nm := range []string{
 		"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY",
@@ -783,6 +788,7 @@ func TestRound70Cov_Wave2_DeepEval_Round59_Round60(t *testing.T) {
 }
 
 func TestRound70Cov_Wave3_Eval_Round59_Round60(t *testing.T) {
+	t.Parallel()
 	run := func(src string, doc, params map[string]any) (any, error) {
 		return Eval(doc, src, params)
 	}
@@ -938,6 +944,7 @@ func TestRound70Cov_Wave3_Eval_Round59_Round60(t *testing.T) {
 }
 
 func TestRound70Cov_Wave4_Round54_Round61_And_EvalDeep(t *testing.T) {
+	t.Parallel()
 	// 1. round54.go: URI 4-arg/5-arg constructors (incl. URISyntaxException), OptionalInt/Long/Double empty errors, user class toString/hashCode
 	for _, src := range []string{
 		`new URI("https", "example.com", "/path", "frag").toString()`,
@@ -1021,6 +1028,7 @@ func TestRound70Cov_Wave4_Round54_Round61_And_EvalDeep(t *testing.T) {
 }
 
 func TestRound70Cov_Wave5_DirectErrors_And_Methods(t *testing.T) {
+	t.Parallel()
 	// 1. eval.go: Base64 URL unpadded, collections binarySearch comparator error, parallelPrefix lambda error,
 	//    XContent/Debug error propagation, zero-arg methods (.clear(), .lines(), BigInteger.toByteArray/toBigInteger/unscaledValue,
 	//    BitSet.toByteArray/toLongArray/equals/get/flip/intersects/or/xor/and/cardinality), ctx.put errors
@@ -1128,6 +1136,7 @@ func TestRound70Cov_Wave5_DirectErrors_And_Methods(t *testing.T) {
 }
 
 func TestRound70Cov_Wave6_DeepZeroArg_Static_And_Round59(t *testing.T) {
+	t.Parallel()
 	// 1. eval.go: zero-arg fallbacks, temporal Sunday/non-leap/negative-duration, Matcher, Collections/Map.of edge branches
 	for _, src := range []string{
 		`"abc".capacity()`,
@@ -1204,6 +1213,7 @@ func TestRound70Cov_Wave6_DeepZeroArg_Static_And_Round59(t *testing.T) {
 }
 
 func TestRound70Cov_Wave7_StringBuilder_Round54_56_62(t *testing.T) {
+	t.Parallel()
 	// 1. eval.go: StringBuilder mutations, DateTimeFormatter.ISO_OFFSET_TIME, Optional.stream() in flatMap, BigDecimal alignment errors
 	for _, src := range []string{
 		`StringBuilder sb = new StringBuilder("hello"); sb.delete(10, 5); sb.append(" world"); sb.insert(5, "_"); sb.replace(0, 1, "H"); sb.setLength(4); return sb.toString();`,
@@ -1254,6 +1264,7 @@ func TestRound70Cov_Wave7_StringBuilder_Round54_56_62(t *testing.T) {
 }
 
 func TestRound70Cov_Wave8_Round63_Round57_Round54(t *testing.T) {
+	t.Parallel()
 	// 1. round63.go: CompareSemverStringsES, lookupConstantKeywordValueRound63, coerceToBigIntegerRound63
 	for _, pair := range [][2]string{
 		{"1.2.3-alpha.1", "1.2.3-alpha.2"},
@@ -1306,6 +1317,7 @@ func TestRound70Cov_Wave8_Round63_Round57_Round54(t *testing.T) {
 }
 
 func TestRound70Cov_Wave9_Round58_Round61_Round62(t *testing.T) {
+	t.Parallel()
 	// 1. round58.go: painlessRefEqual, valuesEqualRound58, toIEEEFloat64OperandRound58, toFloat32BinaryPromotionRound61, promoteFloatingResultRound58, isKnownStaticClassIdentifierRound58
 	vr1 := &painlessValueRange{minSmallest: 1, maxLargest: 5}
 	vr2 := &painlessValueRange{minSmallest: 1, maxLargest: 5}
@@ -1348,6 +1360,7 @@ func TestRound70Cov_Wave9_Round58_Round61_Round62(t *testing.T) {
 }
 
 func TestRound70Cov_Wave10_Round63_Overflow_And_Meta(t *testing.T) {
+	t.Parallel()
 	for _, pair := range [][2]string{
 		{"1.2.3-1", "1.2.3-2"},
 		{"1.2.3-2", "1.2.3-1"},
@@ -1375,6 +1388,7 @@ func TestRound70Cov_Wave10_Round63_Overflow_And_Meta(t *testing.T) {
 }
 
 func TestRound70Cov_Wave11_Round60_Cycles_And_Round57_Primitives(t *testing.T) {
+	t.Parallel()
 	// 1. round60.go: ValidateAcyclicValue, CloneValueCycleSafe, FormatValueSafe on GeoShape/SummaryStats/nil-containers
 	gs := &GeoShapeDocValues{ShapeType: "POINT", Points: [][2]float64{{1.0, 2.0}}}
 	bd, _ := parsePainlessBigDecimal("12.3")

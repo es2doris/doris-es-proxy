@@ -52,6 +52,7 @@ func r67TPAssertErrScripts(t *testing.T, sourceMap map[string]any, params map[st
 }
 
 func TestRound67TopUpPainless_RHSOperatorsMatcherDateAndErrorPaths(t *testing.T) {
+	t.Parallel()
 	// 1. Recursion depth > 64 guards in evalRHSExprDepth & evalConditionDepthErr
 	if _, err := evalRHSExprDepth(nil, "1", nil, 65); err == nil {
 		t.Fatal("expected recursion depth error in evalRHSExprDepth")
@@ -209,6 +210,7 @@ func TestRound67TopUpPainless_RHSOperatorsMatcherDateAndErrorPaths(t *testing.T)
 }
 
 func TestRound67TopUpPainless_StaticCallsConstructorsAndInstanceOf(t *testing.T) {
+	t.Parallel()
 	bad := `Integer.parseInt("bad")`
 	// 1. Static call error paths + missing-arg fallbacks + edge variants
 	errStatic := []string{
@@ -390,6 +392,7 @@ func TestRound67TopUpPainless_StaticCallsConstructorsAndInstanceOf(t *testing.T)
 }
 
 func TestRound67TopUpPainless_SimpleStatementsAndAssignments(t *testing.T) {
+	t.Parallel()
 	// 1. Null-safe statement methods on missing ctx._source paths + error args + user object method stmt dispatch
 	bad := `Integer.parseInt("bad")`
 	okStmts := []string{
@@ -500,6 +503,7 @@ func TestRound67TopUpPainless_SimpleStatementsAndAssignments(t *testing.T) {
 }
 
 func TestRound67TopUpPainless_NumericBitSetHexNavigableCharAndArrays(t *testing.T) {
+	t.Parallel()
 	bad := `Integer.parseInt("bad")`
 	// 1. BigDecimal & BigInteger methods + bounds/error branches
 	bdBiOK := []string{
@@ -691,6 +695,7 @@ func TestRound67TopUpPainless_NumericBitSetHexNavigableCharAndArrays(t *testing.
 }
 
 func TestRound67TopUpPainless_StreamsCollectorsMapComputeAndWrappers(t *testing.T) {
+	t.Parallel()
 	bad := `Integer.parseInt("bad")`
 	// 1. Stream pipelines, Optional chaining, Collectors, Map compute/merge, forEach, replaceAll
 	streamAndMapScripts := []string{

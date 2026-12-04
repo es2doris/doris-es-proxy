@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound68Topup_Painless_BitSetBigDecBigIntJoinerComparator(t *testing.T) {
+	t.Parallel()
 	// 1. BitSet methods (evalRHSExprDepth + evalNumericBitSetJoinerComparatorMethodPainless).
 	bsRes, err := Eval(nil, `
 		BitSet bs1 = new BitSet();
@@ -172,6 +173,7 @@ func TestRound68Topup_Painless_BitSetBigDecBigIntJoinerComparator(t *testing.T) 
 }
 
 func TestRound68Topup_Painless_StaticCallsMathIntegerUUIDPatternChar(t *testing.T) {
+	t.Parallel()
 	res, err := Eval(nil, `
 		def ge0 = Math.getExponent(0.0);
 		def geNaN = Math.getExponent(Double.NaN);
@@ -344,6 +346,7 @@ func TestRound68Topup_Painless_StaticCallsMathIntegerUUIDPatternChar(t *testing.
 }
 
 func TestRound68Topup_Painless_TemporalCalendarAndFormatting(t *testing.T) {
+	t.Parallel()
 	res, err := Eval(nil, `
 		def yn = Year.now('UTC');
 		def y24 = Year.of(2024);
@@ -456,6 +459,7 @@ func TestRound68Topup_Painless_TemporalCalendarAndFormatting(t *testing.T) {
 }
 
 func TestRound68Topup_Painless_CollectionsMutationsStreamsAndBuilders(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"list":   []any{"a", "b", "c"},
 		"counts": map[string]any{"x": int64(1)},
@@ -575,6 +579,7 @@ func TestRound68Topup_Painless_CollectionsMutationsStreamsAndBuilders(t *testing
 }
 
 func TestRound68Topup_Painless_Round60WrappersProcessorsMovingFnAndVectors(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"geo":    map[string]any{"lat": 37.77, "lon": -122.41},
 		"nums":   []any{int64(10), int64(20), int64(20)},

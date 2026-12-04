@@ -10,6 +10,7 @@ import (
 )
 
 func TestRound66CovPainless_ControlFlowOperatorsAndStatements(t *testing.T) {
+	t.Parallel()
 	// Labeled break / continue, return, switch yield, throw, compound ops, casts, regex literals.
 	src := `
 		int sum = 0;
@@ -71,6 +72,7 @@ func TestRound66CovPainless_ControlFlowOperatorsAndStatements(t *testing.T) {
 }
 
 func TestRound66CovPainless_MathParsingEscapesStreamsAndEmitContext(t *testing.T) {
+	t.Parallel()
 	src := `
 		long a = Math.floorDiv(-7L, 2L);
 		long b = Math.floorMod(-7L, 2L);
@@ -180,6 +182,7 @@ func TestRound66CovPainless_MathParsingEscapesStreamsAndEmitContext(t *testing.T
 }
 
 func TestRound66CovPainless_TemporalsBigDecStreamsAndErrors(t *testing.T) {
+	t.Parallel()
 	// 1. Temporals: DayOfWeek/Month plus/minus/getValue, ChronoUnit.between, ZoneOffset, MonthDay, Year, Instant
 	tSrc := `
 		def z = ZonedDateTime.now();
@@ -383,6 +386,7 @@ func fmtNumR66(v any) string {
 }
 
 func TestRound66CovPainless_MathRegexOptionalsCharactersAndWrappers(t *testing.T) {
+	t.Parallel()
 	// 1. Math static helpers, getExponent, BigInteger, BitSet, BigDecimal bounds
 	okScripts := []string{
 		`Math.floorDiv(7, 3) + Math.floorMod(7, 3) + Math.addExact(1, 2) + Math.subtractExact(5, 2) + Math.multiplyExact(3, 4) + Math.incrementExact(4) + Math.decrementExact(4) + Math.negateExact(-3) + Math.toIntExact(6L)`,
@@ -477,6 +481,7 @@ func TestRound66CovPainless_MathRegexOptionalsCharactersAndWrappers(t *testing.T
 }
 
 func TestRound66CovPainless_TemporalsAdjustersStreamsMapLambdasAndWrappers(t *testing.T) {
+	t.Parallel()
 	// 1. TemporalAdjusters, ZoneOffset, MonthDay, Hex/Base64, URI components, Day/Month .getValue()
 	scripts := []string{
 		`ZoneOffset.ofHours(0) != null && ZoneOffset.ofHours(2) != null && ZoneOffset.ofHours(-3) != null`,
@@ -539,6 +544,7 @@ func TestRound66CovPainless_TemporalsAdjustersStreamsMapLambdasAndWrappers(t *te
 }
 
 func TestRound66CovPainless_FallbackNilAndErrorEdges(t *testing.T) {
+	t.Parallel()
 	// Nil/missing-arg/error fallback branches across Character, Math, BigInteger, BitSet, Arrays, Objects, ZoneOffset, MonthDay, Encoding, Stream, ByteBufferVal
 	nilOrBoolScripts := []string{
 		`!Character.isValidCodePoint("bad") && !Character.isBmpCodePoint("bad") && !Character.isSupplementaryCodePoint("bad")`,
@@ -587,6 +593,7 @@ func TestRound66CovPainless_FallbackNilAndErrorEdges(t *testing.T) {
 }
 
 func TestRound66CovPainless_UpdateMetadataGetSetAndSummaryStats(t *testing.T) {
+	t.Parallel()
 	// 1. UpdateMetadataVal.getField & setField edge cases
 	var nilUM *UpdateMetadataVal
 	if _, ok, _ := nilUM.getField("id"); ok {

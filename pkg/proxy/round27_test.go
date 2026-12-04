@@ -1067,6 +1067,13 @@ func TestRound27_P0_7_IngestProcessorsWriteAliasGuardReindexConflictsAndStoredFi
 		"dept":    "platform",
 		"role":    "staff",
 	})
+	_, _ = doRound27Req(t, srv, http.MethodPut, "/_enrich/policy/r27_users-policy", map[string]any{
+		"match": map[string]any{
+			"indices":       "r27_users",
+			"match_field":   "user_id",
+			"enrich_fields": []any{"dept", "role"},
+		},
+	})
 	code, simEnrich := doRound27Req(t, srv, http.MethodPost, "/_ingest/pipeline/_simulate", map[string]any{
 		"pipeline": map[string]any{
 			"processors": []any{

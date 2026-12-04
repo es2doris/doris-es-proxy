@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound62_Deliverable1_ZonedDateTimeValCompleteDispatchAndDateParse(t *testing.T) {
+	t.Parallel()
 	t.Run("40_date_yml_DocIterationAndSourceParse", func(t *testing.T) {
 		fieldTypes := map[string]string{"timestamp": "date"}
 
@@ -273,6 +274,7 @@ func TestRound62_Deliverable1_ZonedDateTimeValCompleteDispatchAndDateParse(t *te
 }
 
 func TestRound62_Deliverable2_DayOfWeekAndMonthDisplayNameAndLocales(t *testing.T) {
+	t.Parallel()
 	t.Run("10_keyword_yml_BothDocValueAndFromSource", func(t *testing.T) {
 		fieldTypes := map[string]string{"timestamp": "date"}
 		// 1516124494000 == Tuesday 2018-01-16T17:41:34.000Z
@@ -423,6 +425,7 @@ func TestRound62_Deliverable2_DayOfWeekAndMonthDisplayNameAndLocales(t *testing.
 }
 
 func TestRound62_Deliverable3_GrokDissectCompileValidationAndCompositeEmit(t *testing.T) {
+	t.Parallel()
 	t.Run("250_grok_yml_And_110_composite_yml", func(t *testing.T) {
 		fieldTypes := map[string]string{"message": "keyword"}
 
@@ -654,6 +657,7 @@ func TestRound62_Deliverable3_GrokDissectCompileValidationAndCompositeEmit(t *te
 }
 
 func TestRound62_Deliverable4_FieldValFormattingAndDenseVectorDocValue(t *testing.T) {
+	t.Parallel()
 	t.Run("50_script_doc_values_yml_KeywordFloatDateTokenCount", func(t *testing.T) {
 		fieldTypes := map[string]string{
 			"keyword":     "keyword",
@@ -847,6 +851,7 @@ func TestRound62_Deliverable4_FieldValFormattingAndDenseVectorDocValue(t *testin
 }
 
 func TestRound62_LRUCacheEvictionAndConcurrentSafety(t *testing.T) {
+	t.Parallel()
 	// Exercise small bounded LRU cache eviction & move-to-front deterministically
 	small := newExtractorLRUCache[int](3)
 	small.put("a", 1)
@@ -898,6 +903,7 @@ func TestRound62_LRUCacheEvictionAndConcurrentSafety(t *testing.T) {
 }
 
 func TestRound62_ComprehensiveEdgeAndErrorBranches(t *testing.T) {
+	t.Parallel()
 	// 1. Direct Go helper & enum method coverage (30/31-day months, locales, pointer receivers)
 	mJan := newMonthEnumRound62(time.January)
 	mApr := newMonthEnumRound62(time.April)

@@ -26,6 +26,7 @@ import (
 )
 
 func TestRound71Wave4_Cov2TemporalAndYearMonthDay(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		`def y = Year.of(2020); return y.plus(1, ChronoUnit.DECADES).getValue() + y.plus(1, ChronoUnit.CENTURIES).getValue() + y.plus(1, ChronoUnit.MILLENNIA).getValue();`,
 		`def y = Year.of(2024); return y.atDay(60).toString() + ":" + y.atMonth(2).toString() + ":" + y.atMonthDay(MonthDay.of(2, 29)).toString();`,
@@ -81,6 +82,7 @@ func TestRound71Wave4_Cov2TemporalAndYearMonthDay(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2BitSetBigNumContainersAndArrays(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		`def bs = new BitSet(); bs.set(1, true); bs.set(1, false); bs.set(0, 4, true); def bs2 = new BitSet(); bs2.set(6); bs.or(bs2); def sub = bs.get(0, 8); return sub.cardinality() + (bs.get(10000000000L) ? 1 : 0);`,
 		`def sj = new StringJoiner(','); sj.add(null).add('b'); return sj.toString();`,
@@ -137,6 +139,7 @@ func TestRound71Wave4_Cov2BitSetBigNumContainersAndArrays(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2MatcherRegexDocValuesAndEvalEdges(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"_id":      "doc1",
 		"_index":   "idx1",
@@ -211,6 +214,7 @@ func TestRound71Wave4_Cov2MatcherRegexDocValuesAndEvalEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2StringJoinerMutableCollectionsAndOptional(t *testing.T) {
+	t.Parallel()
 	// StringJoiner.merge (non-empty and empty)
 	doc := map[string]any{
 		"arr": []any{"b", "a", "c"},
@@ -264,6 +268,7 @@ func TestRound71Wave4_Cov2StringJoinerMutableCollectionsAndOptional(t *testing.T
 }
 
 func TestRound71Wave4_Cov2MatcherBase64FormatterAndHelpers(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		`def m = /(?<word>[a-z]+)/.matcher('11 abc 22 def'); m.find(2); def g = m.group('word'); def st = m.start('word'); def en = m.end('word'); m.reset('xyz'); m.reset(null); return g + ':' + st + ':' + en;`,
 		`def m = /([0-9]+)/.matcher('xx12yy34zz'); m.region(2, 8); def r1 = m.replaceFirst(mr -> '[' + mr.group(1) + ']'); def r2 = m.replaceAll(mr -> '!'); return r1 + ':' + r2;`,
@@ -347,6 +352,7 @@ func TestRound71Wave4_Cov2MatcherBase64FormatterAndHelpers(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2ZeroArgMethodsAndSimpleStmts(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		`def l = [1, 2]; l.clear(); return l.size();`,
 		`return Optional.empty().isPresent() + ":" + Optional.empty().stream().size() + ":" + Optional.of(5).stream().size() + ":" + Optional.of(5).orElseThrow() + ":" + (5).stream().size() + ":" + [1, 2].stream().size();`,
@@ -407,6 +413,7 @@ func TestRound71Wave4_Cov2ZeroArgMethodsAndSimpleStmts(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2HelpersAndBigNumsAndTemporal(t *testing.T) {
+	t.Parallel()
 	// Temporal & ChronoField helpers
 	_ = evalIsSupportedChronoUnitPainless("Days", "", "INVALID_UNIT")
 	_ = evalIsSupportedChronoUnitPainless("Year", "", "ERAS")
@@ -564,6 +571,7 @@ func TestRound71Wave4_Cov2HelpersAndBigNumsAndTemporal(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2ControlFlowEvalStmtAndConstructors(t *testing.T) {
+	t.Parallel()
 	// Update / EvalPainlessWithOp with ctx meta & version mutations
 	rawDoc := json.RawMessage(`{"a":1,"m":{"k":"v"}}`)
 	_, _, err := ApplyUpdateWithResult(rawDoc, &UpdateRequest{
@@ -631,6 +639,7 @@ func TestRound71Wave4_Cov2ControlFlowEvalStmtAndConstructors(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2MethodsStreamsMatchersAndStatic(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		// Weekday/Month string getValue, plus/minus, Year/MonthDay comparisons, Formatter, ChronoUnit/Period/Duration
 		`return 'MONDAY'.getValue() + 'TUESDAY'.getValue() + 'WEDNESDAY'.getValue() + 'THURSDAY'.getValue() + 'FRIDAY'.getValue() + 'SATURDAY'.getValue() + 'SUNDAY'.getValue() + 'AUGUST'.getValue() + 'SEPTEMBER'.getValue() + 'OCTOBER'.getValue() + 'NOVEMBER'.getValue() + 'DECEMBER'.getValue();`,
@@ -673,6 +682,7 @@ func TestRound71Wave4_Cov2MethodsStreamsMatchersAndStatic(t *testing.T) {
 }
 
 func TestRound71Wave4_Cov2MoreEvalAndStaticAndMethods(t *testing.T) {
+	t.Parallel()
 	// Zero-arg methods, Static calls, Navigable/Deque methods, Collections, Duration/Period, Streams, Character
 	scripts := []string{
 		// Collections static + Arrays.binarySearch + List/Set.of + Base64
@@ -744,6 +754,7 @@ func parsePainlessUserObjectEval(uo *painlessUserObject) string {
 }
 
 func TestRound71Wave4_RemainingEvalEdgePaths(t *testing.T) {
+	t.Parallel()
 	// 1. ChronoField, BigDecimal, BigInteger, TemporalAdjuster edge helpers
 	_, _ = evalGetChronoFieldPainless("2025-01-02T10:20:30+02:00", painlessChronoField("OFFSET_SECONDS"))
 	_, _ = evalGetChronoFieldPainless("2025-01-02T10:20:30Z", painlessChronoField("UNKNOWN_FIELD"))

@@ -127,6 +127,44 @@ func (w *gzipResponseWriter) Close() {
 	}
 }
 
+type bufferedResponseWriter struct {
+	header      http.Header
+	Body        bytes.Buffer
+	Code        int
+	wroteHeader bool
+}
+
+func newBufferedResponseWriter() *bufferedResponseWriter {
+	return &bufferedResponseWriter{
+		header: make(http.Header),
+		Code:   http.StatusOK,
+	}
+}
+
+func (bw *bufferedResponseWriter) Header() http.Header {
+	if bw.header == nil {
+		bw.header = make(http.Header)
+	}
+	return bw.header
+}
+
+func (bw *bufferedResponseWriter) WriteHeader(status int) {
+	if !bw.wroteHeader {
+		bw.wroteHeader = true
+		bw.Code = status
+	}
+}
+
+func (bw *bufferedResponseWriter) Write(b []byte) (int, error) {
+	if !bw.wroteHeader {
+		bw.wroteHeader = true
+		if bw.Code == 0 {
+			bw.Code = http.StatusOK
+		}
+	}
+	return bw.Body.Write(b)
+}
+
 type esResponseFormatOptions struct {
 	pretty      bool
 	errorTrace  bool
@@ -135,13 +173,14 @@ type esResponseFormatOptions struct {
 
 type esFormatResponseWriter struct {
 	http.ResponseWriter
-	opts        esResponseFormatOptions
-	yamlFormat  bool
-	isHead      bool
-	statusCode  int
-	wroteHeader bool
-	passThrough bool
-	yamlBuf     bytes.Buffer
+	opts               esResponseFormatOptions
+	yamlFormat         bool
+	isHead             bool
+	statusCode         int
+	wroteHeader        bool
+	passThrough        bool
+	yamlBuf            bytes.Buffer
+	maxYAMLBufferBytes int
 }
 
 func (fw *esFormatResponseWriter) Unwrap() http.ResponseWriter {
@@ -203,7 +242,11 @@ func (fw *esFormatResponseWriter) Write(b []byte) (int, error) {
 	if fw.isHead {
 		return len(b), nil
 	}
-	if fw.yamlBuf.Len()+len(b) > maxYAMLFormatBufferBytes {
+	capBytes := fw.maxYAMLBufferBytes
+	if capBytes <= 0 {
+		capBytes = maxYAMLFormatBufferBytes
+	}
+	if fw.yamlBuf.Len()+len(b) > capBytes {
 		fw.passThrough = true
 		status := fw.statusCode
 		if status == 0 {
@@ -482,7 +525,7 @@ func setESCompatHeadersWireR64(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Elastic-Product", "Elasticsearch")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, HEAD, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Opaque-Id, X-Request-ID, traceparent, tracestate, X-Elastic-Client-Meta, kbn-xsrf")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Opaque-Id, X-Request-ID, traceparent, tracestate, X-Elastic-Client-Meta, kbn-xsrf, osd-xsrf")
 	w.Header().Set("Access-Control-Expose-Headers", "X-Elastic-Product, Warning, X-Opaque-Id, X-Request-ID, traceparent")
 	if r == nil {
 		return
@@ -5206,14 +5249,32 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			}
 		}
 	}
-	if len(matches) == 0 && !policyExecuted && s != nil && (policyName != "" || len(policyIndices) > 0) {
+	enrichCtx := context.Background()
+	var enrichReq *http.Request
+	if doc != nil {
+		if origMeta, okOrig := doc["__internal_ingest_orig"].(map[string]any); okOrig && origMeta != nil {
+			if sp, okSP := origMeta["_security_principal"].(*securityPrincipalR67); okSP && sp != nil {
+				enrichReq = syntheticRequestWithPrincipalR72(enrichCtx, http.MethodPost, "/_enrich/_search", sp)
+				if enrichReq != nil {
+					enrichCtx = withSearchExecMetaR61Search(enrichCtx, &searchExecMetaR61Search{
+						httpReq: enrichReq,
+						isES8:   true,
+					})
+				}
+			}
+		}
+	}
+	if s != nil && enrichReq == nil && s.hasAuthConfiguredR68() {
+		enrichReq = syntheticRequestWithPrincipalR72(enrichCtx, http.MethodPost, "/_enrich/_search", nil)
+		if enrichReq != nil {
+			enrichCtx = withSearchExecMetaR61Search(enrichCtx, &searchExecMetaR61Search{
+				httpReq: enrichReq,
+				isES8:   true,
+			})
+		}
+	}
+	if len(matches) == 0 && !policyExecuted && s != nil && len(policyIndices) > 0 {
 		candIndices := append([]string(nil), policyIndices...)
-		if srcIdx, _ := specMap["source_index"].(string); srcIdx != "" {
-			candIndices = append(candIndices, srcIdx)
-		}
-		if policyName != "" {
-			candIndices = append(candIndices, policyName, strings.TrimSuffix(policyName, "-policy"), strings.TrimSuffix(policyName, "_policy"))
-		}
 		seenCand := make(map[string]bool, len(candIndices))
 		for _, cIdx := range candIndices {
 			if cIdx == "" || seenCand[cIdx] {
@@ -5224,13 +5285,26 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			if len(targets) == 0 {
 				continue
 			}
+			if enrichReq != nil {
+				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(enrichReq, cIdx, targets, []string{"read", "manage", "all"})
+				if rbacSt != 0 {
+					return false, fmt.Errorf("%s: %s", rbacET, rbacER)
+				}
+				targets = authTargets
+				if len(targets) == 0 {
+					continue
+				}
+			}
 			hadConfiguredSource = true
 			if policyType == "range" || policyType == "geo_match" {
 				scanLimit := 1000
-				resp, _, errType, _ := s.executeSearchRequest(context.Background(), cIdx, &esast.SearchRequest{
+				resp, respSt, errType, errRsn := s.executeSearchRequest(enrichCtx, cIdx, &esast.SearchRequest{
 					Query: policyQuery,
 					Size:  &scanLimit,
 				})
+				if errType != "" && (respSt == http.StatusUnauthorized || respSt == http.StatusForbidden) {
+					return false, fmt.Errorf("%s: %s", errType, errRsn)
+				}
 				if errType == "" {
 					if hitsEnv, ok := resp["hits"].(map[string]any); ok {
 						extractScanHit := func(h map[string]any) {
@@ -5296,10 +5370,13 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			if sz < 10 {
 				sz = 10
 			}
-			resp, _, errType, _ := s.executeSearchRequest(context.Background(), cIdx, &esast.SearchRequest{
+			resp, respSt, errType, errRsn := s.executeSearchRequest(enrichCtx, cIdx, &esast.SearchRequest{
 				Query: q,
 				Size:  &sz,
 			})
+			if errType != "" && (respSt == http.StatusUnauthorized || respSt == http.StatusForbidden) {
+				return false, fmt.Errorf("%s: %s", errType, errRsn)
+			}
 			extractExactHitsFromResp := func(rMap map[string]any) {
 				if hitsEnv, ok := rMap["hits"].(map[string]any); ok {
 					extractHitSource := func(h map[string]any) {

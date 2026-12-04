@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound69CovPainless_JsonAndNormalizeNumbers(t *testing.T) {
+	t.Parallel()
 	// Direct normalizeJSONNumbersPainlessR69 coverage across all types.
 	normIn := map[string]any{
 		"int":   json.Number("42"),
@@ -93,6 +94,7 @@ func TestRound69CovPainless_JsonAndNormalizeNumbers(t *testing.T) {
 }
 
 func TestRound69CovPainless_DayMonthValueHashesAndIterators(t *testing.T) {
+	t.Parallel()
 	// L9242-9265: DayOfWeek / Month .getValue()
 	monthsAndDays := []struct {
 		expr string
@@ -185,6 +187,7 @@ func TestRound69CovPainless_DayMonthValueHashesAndIterators(t *testing.T) {
 }
 
 func TestRound69CovPainless_RegexSplitDayPlusZoneMath(t *testing.T) {
+	t.Parallel()
 	// L12508-12525: split with float limit, raw regex receiver, empty pattern, null arg, bad pattern.
 	gotSplit, err := Eval(nil, `
 		def p = /[,;]/;
@@ -303,6 +306,7 @@ func TestRound69CovPainless_RegexSplitDayPlusZoneMath(t *testing.T) {
 }
 
 func TestRound69CovPainless_UserClassesStreamReduceAndEvalTail(t *testing.T) {
+	t.Parallel()
 	// L8570-8584: super.run() & MyCls.run() zero-arg static/super dispatch in user classes
 	clsSrc := `
 		class BaseR69 {
@@ -375,6 +379,7 @@ func TestRound69CovPainless_UserClassesStreamReduceAndEvalTail(t *testing.T) {
 }
 
 func TestRound69CovPainless_BigDecimalBitSetMatcherFormatter(t *testing.T) {
+	t.Parallel()
 	// L2036-2058, L2247-2267, L1595-1645: BigDecimal divide/toBigIntegerExact bounds
 	bdHugeNegScale := &painlessBigDecimal{unscaled: new(big.Int).Lsh(big.NewInt(1), 40000), scale: -maxBigDecimalScale}
 	bdOne := &painlessBigDecimal{unscaled: big.NewInt(1), scale: 0}
@@ -505,6 +510,7 @@ func TestRound69CovPainless_BigDecimalBitSetMatcherFormatter(t *testing.T) {
 }
 
 func TestRound69CovPainless_MiscEvalAndRound60(t *testing.T) {
+	t.Parallel()
 	// L5640-5654, L5964-5974: ctx.get(...) rewrites & params._source++ rewrites
 	updSrc := `
 		def idx = ctx.get('_index');
@@ -687,6 +693,7 @@ func TestRound69CovPainless_MiscEvalAndRound60(t *testing.T) {
 }
 
 func TestRound69CovPainless_Wave2_ContainersArraysAndRound54To63(t *testing.T) {
+	t.Parallel()
 	// 1. eval.go L10494-10543, L10290-10316, L9760-9775: list.add(idx, v), list.addAll(idx, xs), non-path writeback, user static/super with args, containsKey
 	gotMut, err := Eval(map[string]any{"k": "v"}, `
 		def m = ['xs': [1, 3]];
@@ -928,6 +935,7 @@ func TestRound69CovPainless_Wave2_ContainersArraysAndRound54To63(t *testing.T) {
 }
 
 func TestRound69CovPainless_Wave3_TargetedEvalAndSubPackages(t *testing.T) {
+	t.Parallel()
 	// 1. eval.go L10458-10482: ctx._source.arr.add(idx, val) & ctx._source.arr.add(val) in ApplyUpdateWithResult
 	updRes, opRes, err := ApplyUpdateWithResult(json.RawMessage(`{"arr":["a","c"]}`), &UpdateRequest{
 		Script: &ScriptSpec{Source: `ctx._source.arr.add(1, 'b'); ctx._source.arr.add('d');`},
@@ -1069,6 +1077,7 @@ func TestRound69CovPainless_Wave3_TargetedEvalAndSubPackages(t *testing.T) {
 }
 
 func TestRound69CovPainless_Wave4_EdgeSweep(t *testing.T) {
+	t.Parallel()
 	// 1. round54.go L98-116, L591-606, L1775-1789, L2094-2104, L3390-3414
 	for _, lt := range []string{"10:20:30.", "10:20:30.1234567890", "10:20:30.abc", "10:20:3", "10:20:ab"} {
 		if _, _, _, _, ok := parseLocalTimeComponentsPainless(lt); ok {

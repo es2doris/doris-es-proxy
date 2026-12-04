@@ -29,6 +29,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/analysis"
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
@@ -206,8 +207,24 @@ func (s *Server) populateSparseVectorPruningPartitionsR71(
 		return
 	}
 	// Collect all documents across targets so we know accurate per-token doc frequencies.
+	var httpReq *http.Request
+	if em := searchExecMetaFromCtxR61Search(ctx); em != nil {
+		httpReq = em.httpReq
+	}
+	if httpReq == nil {
+		httpReq = httpRequestFromContextR69(ctx)
+	}
+	dlsFilters := s.applyDynamicDLSFiltersR67(httpReq, targets, nil)
+	const maxGlobalPruningScanDocs = 10000
 	var allDocs []map[string]any
 	for _, idxName := range targets {
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
+		remaining := maxGlobalPruningScanDocs - len(allDocs)
+		if remaining <= 0 {
+			break
+		}
 		sc := rawSchemas[idxName]
 		if sc == nil {
 			sc = s.getOrCompileReadOnlySchema(ctx, idxName)
@@ -215,9 +232,9 @@ func (s *Server) populateSparseVectorPruningPartitionsR71(
 		if sc == nil {
 			continue
 		}
-		zero, limit := 0, 10000
-		gReq := esast.SearchRequest{From: &zero, Size: &limit}
-		tr := transpiler.NewTranspiler(sc, s.effectiveTranspileOptsForIndexR62Search(nil, idxName, sc, nil))
+		zero, limit := 0, remaining
+		gReq := esast.SearchRequest{From: &zero, Size: &limit, Query: dlsFilters[idxName]}
+		tr := transpiler.NewTranspiler(sc, s.effectiveTranspileOptsForIndexR62Search(httpReq, idxName, sc, nil))
 		gPlan, err := tr.BuildSearchPlan(&gReq)
 		if err != nil || gPlan.HitsSQL == "" {
 			continue
@@ -226,8 +243,11 @@ func (s *Server) populateSparseVectorPruningPartitionsR71(
 		if err != nil {
 			continue
 		}
-		rows, _, _ = s.overlayUnrefreshedDocsOnHitsRound60(ctx, idxName, sc, nil, limit, rows, nil, int64(len(rows)))
+		rows, _, _ = s.overlayUnrefreshedDocsOnHitsRound60(ctx, idxName, sc, gReq.Query, limit, rows, nil, int64(len(rows)))
 		for _, hr := range rows {
+			if len(allDocs) >= maxGlobalPruningScanDocs {
+				break
+			}
 			var doc map[string]any
 			src := hr.EffectiveSource()
 			if len(src) > 0 {
@@ -820,20 +840,23 @@ func evalChangePointObjR71(vals []float64) map[string]any {
 			},
 		}
 	}
+	prefSum := make([]float64, n+1)
+	prefSq := make([]float64, n+1)
+	for i, v := range vals {
+		prefSum[i+1] = prefSum[i] + v
+		prefSq[i+1] = prefSq[i] + v*v
+	}
+	totSum := prefSum[n]
+	totSq := prefSq[n]
 	bestT := 0.0
 	bestIdx := -1
 	for k := 3; k <= n-3; k++ {
 		n1 := float64(k)
 		n2 := float64(n - k)
-		var s1, s2, ss1, ss2 float64
-		for i := 0; i < k; i++ {
-			s1 += vals[i]
-			ss1 += vals[i] * vals[i]
-		}
-		for i := k; i < n; i++ {
-			s2 += vals[i]
-			ss2 += vals[i] * vals[i]
-		}
+		s1 := prefSum[k]
+		ss1 := prefSq[k]
+		s2 := totSum - s1
+		ss2 := totSq - ss1
 		m1 := s1 / n1
 		m2 := s2 / n2
 		sse := (ss1 - n1*m1*m1) + (ss2 - n2*m2*m2)
@@ -1081,6 +1104,11 @@ func emitRuntimeCategorizeTextAggRowsR71(
 		return out
 	}
 
+	const maxCatDocs = 10000
+	const maxCatClusters = 1024
+	if len(docs) > maxCatDocs {
+		docs = docs[:maxCatDocs]
+	}
 	var clusters []*ctCluster
 	for _, md := range docs {
 		rawVals := extractPathValuesAnyR71(md.doc, ct.Field)
@@ -1093,6 +1121,10 @@ func emitRuntimeCategorizeTextAggRowsR71(
 			if len(toks) == 0 {
 				continue
 			}
+			tokSet := make(map[string]bool, len(toks))
+			for _, t := range toks {
+				tokSet[t] = true
+			}
 			bestIdx := -1
 			bestScore := 0
 			for ci, cl := range clusters {
@@ -1102,10 +1134,6 @@ func emitRuntimeCategorizeTextAggRowsR71(
 				}
 				// Jaccard similarity percent based on shared tokens.
 				shared := 0
-				tokSet := make(map[string]bool, len(toks))
-				for _, t := range toks {
-					tokSet[t] = true
-				}
 				for _, t := range cl.prefixToks {
 					if tokSet[t] {
 						shared++
@@ -1129,7 +1157,7 @@ func emitRuntimeCategorizeTextAggRowsR71(
 					cl.maxLen = len(v)
 				}
 				cl.docs = append(cl.docs, md)
-			} else {
+			} else if len(clusters) < maxCatClusters {
 				clusters = append(clusters, &ctCluster{
 					prefixToks: append([]string(nil), toks...),
 					allToks:    [][]string{toks},
@@ -1309,6 +1337,16 @@ func emitRuntimeFrequentItemSetsAggRowsR71(
 	if fi == nil || len(docs) == 0 {
 		return
 	}
+	const (
+		maxFISDocs       = 10000
+		maxFISItems      = 512
+		maxFISCandidates = 4096
+		maxFISItemsets   = 16384
+		maxFISLevel      = 16
+	)
+	if len(docs) > maxFISDocs {
+		docs = docs[:maxFISDocs]
+	}
 	totalDocs := len(docs)
 	minSupport := fi.EffectiveMinimumSupport()
 	minSingletonCnt := int(math.Floor(minSupport*float64(totalDocs)+1e-9)) + 1
@@ -1337,10 +1375,10 @@ func emitRuntimeFrequentItemSetsAggRowsR71(
 	for i, f := range fi.Fields {
 		var incRe, excRe *regexp.Regexp
 		if f.IncludePattern != "" {
-			incRe, _ = regexp.Compile("^(?:" + f.IncludePattern + ")$")
+			incRe, _ = saferegex.Compile("^(?:" + f.IncludePattern + ")$")
 		}
 		if f.ExcludePattern != "" {
-			excRe, _ = regexp.Compile("^(?:" + f.ExcludePattern + ")$")
+			excRe, _ = saferegex.Compile("^(?:" + f.ExcludePattern + ")$")
 		}
 		filters[i] = fieldFilter{spec: f, incRe: incRe, excRe: excRe}
 	}
@@ -1379,6 +1417,18 @@ func emitRuntimeFrequentItemSetsAggRowsR71(
 		if cnt >= minSingletonCnt {
 			freqItems = append(freqItems, it)
 		}
+	}
+	sort.Slice(freqItems, func(i, j int) bool {
+		if itemCounts[freqItems[i]] != itemCounts[freqItems[j]] {
+			return itemCounts[freqItems[i]] > itemCounts[freqItems[j]]
+		}
+		if freqItems[i].fieldIdx != freqItems[j].fieldIdx {
+			return freqItems[i].fieldIdx < freqItems[j].fieldIdx
+		}
+		return freqItems[i].val < freqItems[j].val
+	})
+	if len(freqItems) > maxFISItems {
+		freqItems = freqItems[:maxFISItems]
 	}
 	sort.Slice(freqItems, func(i, j int) bool {
 		if freqItems[i].fieldIdx != freqItems[j].fieldIdx {
@@ -1440,7 +1490,7 @@ func emitRuntimeFrequentItemSetsAggRowsR71(
 		prevLevel = append(prevLevel, s)
 		allFreqSets = append(allFreqSets, minedSet{ids: s, count: cnt})
 	}
-	for k := 2; len(prevLevel) > 0 && k <= len(freqItems); k++ {
+	for k := 2; len(prevLevel) > 0 && k <= len(freqItems) && k <= maxFISLevel && len(allFreqSets) < maxFISItemsets; k++ {
 		prevMap := make(map[string]bool, len(prevLevel))
 		for _, p := range prevLevel {
 			parts := make([]string, len(p))
@@ -1451,8 +1501,8 @@ func emitRuntimeFrequentItemSetsAggRowsR71(
 		}
 		var candList [][]int
 		seenCand := make(map[string]bool)
-		for i := 0; i < len(prevLevel); i++ {
-			for j := i + 1; j < len(prevLevel); j++ {
+		for i := 0; i < len(prevLevel) && len(candList) < maxFISCandidates; i++ {
+			for j := i + 1; j < len(prevLevel) && len(candList) < maxFISCandidates; j++ {
 				a, b := prevLevel[i], prevLevel[j]
 				prefixMatch := true
 				for p := 0; p < k-2; p++ {
@@ -1506,6 +1556,9 @@ func emitRuntimeFrequentItemSetsAggRowsR71(
 		}
 		var nextLevel [][]int
 		for _, cand := range candList {
+			if len(allFreqSets) >= maxFISItemsets {
+				break
+			}
 			cnt := 0
 			for _, txn := range prunedTxns {
 				if isSortedSubsetIntR71(cand, txn) {
@@ -1651,7 +1704,11 @@ func (s *Server) applyLTRRescoreWindowR71(
 	}
 	mid := strings.TrimSpace(rs.LearningToRank.ModelID)
 	s.mu.RLock()
-	_, tm, exists := s.resolveTrainedModelLocked(mid)
+	_, tmRaw, exists := s.resolveTrainedModelLocked(mid)
+	var tm map[string]any
+	if exists && tmRaw != nil {
+		tm = deepCloneDocMap(tmRaw)
+	}
 	s.mu.RUnlock()
 	if !exists || tm == nil {
 		return
@@ -1709,7 +1766,11 @@ func (s *Server) applyLTRRescoreWindowR71(
 }
 
 func evaluateTrainedModelTreeOrEnsembleR71(tmDef map[string]any, features map[string]float64) float64 {
-	if tmDef == nil {
+	return evaluateTrainedModelTreeOrEnsembleDepthR71(tmDef, features, 0)
+}
+
+func evaluateTrainedModelTreeOrEnsembleDepthR71(tmDef map[string]any, features map[string]float64, depth int) float64 {
+	if tmDef == nil || depth > 32 {
 		return 0.0
 	}
 	if ens, ok := tmDef["ensemble"].(map[string]any); ok && ens != nil {
@@ -1717,7 +1778,7 @@ func evaluateTrainedModelTreeOrEnsembleR71(tmDef map[string]any, features map[st
 		sum := 0.0
 		for _, rm := range models {
 			if mMap, okM := rm.(map[string]any); okM {
-				sum += evaluateTrainedModelTreeOrEnsembleR71(mMap, features)
+				sum += evaluateTrainedModelTreeOrEnsembleDepthR71(mMap, features, depth+1)
 			}
 		}
 		return sum
