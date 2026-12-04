@@ -5368,7 +5368,7 @@ func (s *Server) validateES8QueryCompatR61CRUD(r *http.Request, req *esast.Searc
 		return st, et, er
 	}
 	for i := range req.Rescore {
-		if checkQ(req.Rescore[i].Query.RescoreQuery) {
+		if req.Rescore[i].Query != nil && checkQ(req.Rescore[i].Query.RescoreQuery) {
 			return st, et, er
 		}
 	}

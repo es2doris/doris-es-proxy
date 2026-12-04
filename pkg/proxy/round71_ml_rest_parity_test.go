@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -236,5 +237,18 @@ func TestRound71EvaluateDataFrameExactEmpiricalAucRoc(t *testing.T) {
 	}
 	if _, hasCurve := clsAUC["curve"]; hasCurve {
 		t.Fatalf("expected omitted auc_roc curve when include_curve=false, got %+v", clsAUC)
+	}
+}
+
+func TestValidateTSDBSearchConstraints_LTRNilQueryRescore(t *testing.T) {
+	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
+	st, et, er := srv.validateTSDBSearchConstraintsR61CRUD(nil, "store", &esast.SearchRequest{
+		Query: &esast.Query{Term: map[string]esast.TermEntry{"product": {Value: "Speaker"}}},
+		Rescore: esast.RescoreSlice{
+			{LearningToRank: &esast.LearningToRankRescoreSpec{ModelID: "ltr-model"}},
+		},
+	})
+	if st != 0 {
+		t.Fatalf("unexpected error status=%d type=%s reason=%s", st, et, er)
 	}
 }

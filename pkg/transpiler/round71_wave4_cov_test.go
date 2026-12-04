@@ -2184,3 +2184,24 @@ func TestRound71Wave4_RemainingTranspilerEdges(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectBM25QueryRequirements_LTRNilQueryRescore(t *testing.T) {
+	sc := &schema.IndexSchema{
+		IndexName:  "store",
+		DorisTable: "store",
+		Fields: map[string]schema.FieldBinding{
+			"title":   {ESType: "text", ColumnName: "title", DorisType: schema.DorisString},
+			"product": {ESType: "keyword", ColumnName: "product", DorisType: schema.DorisString},
+		},
+	}
+	req := &esast.SearchRequest{
+		Query: &esast.Query{Match: map[string]esast.MatchEntry{"title": {Query: "speaker"}}},
+		Rescore: esast.RescoreSlice{
+			{LearningToRank: &esast.LearningToRankRescoreSpec{ModelID: "ltr-model"}},
+		},
+	}
+	reqs := CollectBM25QueryRequirements(req, sc, TranspilerOptions{})
+	if len(reqs) == 0 {
+		t.Fatalf("expected BM25 requirements for title match with LTR rescore, got none")
+	}
+}

@@ -187,7 +187,7 @@ func CollectBM25QueryRequirements(req *esast.SearchRequest, sc *schema.IndexSche
 		_ = tr.CompileQuery(req.Query, true, nil)
 	}
 	for i := range req.Rescore {
-		if req.Rescore[i].Query.RescoreQuery != nil {
+		if req.Rescore[i].Query != nil && req.Rescore[i].Query.RescoreQuery != nil {
 			_ = tr.CompileQuery(req.Rescore[i].Query.RescoreQuery, true, nil)
 		}
 	}
