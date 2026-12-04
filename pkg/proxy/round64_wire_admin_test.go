@@ -534,7 +534,9 @@ func TestRound64_WireProtocolDeflateYAMLCSVOpenSearchAndBoundedContexts(t *testi
 	srv.mu.Lock()
 	srv.ensurePITStoreLocked()
 	for i := 0; i < maxPITEntriesR64+25; i++ {
-		srv.sweepPITStoreLockedR64(now)
+		if i >= maxPITEntriesR64 {
+			srv.sweepPITStoreLockedR64(now)
+		}
 		srv.pits[fmt.Sprintf("pit-%d", i)] = &pitContextEntry{
 			ID:        fmt.Sprintf("pit-%d", i),
 			ExpiresAt: now.Add(time.Duration(i+1) * time.Second),
@@ -547,7 +549,9 @@ func TestRound64_WireProtocolDeflateYAMLCSVOpenSearchAndBoundedContexts(t *testi
 		srv.scrollContexts = make(map[string]*scrollContextEntry)
 	}
 	for i := 0; i < maxScrollContextEntriesR64+25; i++ {
-		srv.sweepScrollStoreLockedR62Admin(now)
+		if i >= maxScrollContextEntriesR64 {
+			srv.sweepScrollStoreLockedR62Admin(now)
+		}
 		srv.scrollContexts[fmt.Sprintf("scr-%d", i)] = &scrollContextEntry{
 			Token:     fmt.Sprintf("scr-%d", i),
 			ExpiresAt: now.Add(time.Duration(i+1) * time.Second),

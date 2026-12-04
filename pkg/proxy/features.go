@@ -127,6 +127,44 @@ func (w *gzipResponseWriter) Close() {
 	}
 }
 
+type bufferedResponseWriter struct {
+	header      http.Header
+	Body        bytes.Buffer
+	Code        int
+	wroteHeader bool
+}
+
+func newBufferedResponseWriter() *bufferedResponseWriter {
+	return &bufferedResponseWriter{
+		header: make(http.Header),
+		Code:   http.StatusOK,
+	}
+}
+
+func (bw *bufferedResponseWriter) Header() http.Header {
+	if bw.header == nil {
+		bw.header = make(http.Header)
+	}
+	return bw.header
+}
+
+func (bw *bufferedResponseWriter) WriteHeader(status int) {
+	if !bw.wroteHeader {
+		bw.wroteHeader = true
+		bw.Code = status
+	}
+}
+
+func (bw *bufferedResponseWriter) Write(b []byte) (int, error) {
+	if !bw.wroteHeader {
+		bw.wroteHeader = true
+		if bw.Code == 0 {
+			bw.Code = http.StatusOK
+		}
+	}
+	return bw.Body.Write(b)
+}
+
 type esResponseFormatOptions struct {
 	pretty      bool
 	errorTrace  bool
@@ -135,13 +173,14 @@ type esResponseFormatOptions struct {
 
 type esFormatResponseWriter struct {
 	http.ResponseWriter
-	opts        esResponseFormatOptions
-	yamlFormat  bool
-	isHead      bool
-	statusCode  int
-	wroteHeader bool
-	passThrough bool
-	yamlBuf     bytes.Buffer
+	opts               esResponseFormatOptions
+	yamlFormat         bool
+	isHead             bool
+	statusCode         int
+	wroteHeader        bool
+	passThrough        bool
+	yamlBuf            bytes.Buffer
+	maxYAMLBufferBytes int
 }
 
 func (fw *esFormatResponseWriter) Unwrap() http.ResponseWriter {
@@ -203,7 +242,11 @@ func (fw *esFormatResponseWriter) Write(b []byte) (int, error) {
 	if fw.isHead {
 		return len(b), nil
 	}
-	if fw.yamlBuf.Len()+len(b) > maxYAMLFormatBufferBytes {
+	capBytes := fw.maxYAMLBufferBytes
+	if capBytes <= 0 {
+		capBytes = maxYAMLFormatBufferBytes
+	}
+	if fw.yamlBuf.Len()+len(b) > capBytes {
 		fw.passThrough = true
 		status := fw.statusCode
 		if status == 0 {

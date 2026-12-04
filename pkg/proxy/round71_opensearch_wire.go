@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"sort"
 	"strconv"
 	"strings"
@@ -147,7 +146,7 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 	rSub.Body = io.NopCloser(bytes.NewReader(reqBody))
 	rSub.ContentLength = int64(len(reqBody))
 
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleSearch(rec, rSub)
 
 	copyRecorderHeadersSetR63(w, rec.Header())
@@ -390,7 +389,7 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleSQLQueryRound57(rec, r, body)
 	copyRecorderHeadersSetR63(w, rec.Header())
 	if rec.Code >= 400 {

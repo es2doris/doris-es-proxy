@@ -366,10 +366,10 @@ func TestRound36_F11_F12_F14_MultiIndexMetricNullAndStringStatsAndMinDocCount(t 
 func TestRound36_F13_CoalescerPropagatesInflightErrorsOnFlushTableAndFlushAll(t *testing.T) {
 	expectedErr := errors.New("simulated stream load failure")
 	started := make(chan struct{})
+	release := make(chan struct{})
 	coal := newStreamLoadCoalescer(func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
 		close(started)
-		timer := time.NewTimer(25 * time.Millisecond)
-		<-timer.C
+		<-release
 		return expectedErr
 	})
 	coal.Configure(5*time.Millisecond, 1024*1024)
@@ -380,7 +380,15 @@ func TestRound36_F13_CoalescerPropagatesInflightErrorsOnFlushTableAndFlushAll(t 
 		errCh <- coal.Submit(context.Background(), "tbl_a", []byte(`{"_id":"1"}`), false)
 	}()
 	<-started // batch is now deterministically in-flight
-	if flushErr := coal.FlushTable(context.Background(), "tbl_a"); !errors.Is(flushErr, expectedErr) {
+	flushErrCh := make(chan error, 1)
+	go func() {
+		flushErrCh <- coal.FlushTable(context.Background(), "tbl_a")
+	}()
+	waitUntilR69(t, 2*time.Second, "FlushTable waits on inflight batch", func() bool {
+		return coal.inflightWaiters.Load() > 0
+	})
+	close(release)
+	if flushErr := <-flushErrCh; !errors.Is(flushErr, expectedErr) {
 		t.Fatalf("expected FlushTable to propagate in-flight error %v, got %v", expectedErr, flushErr)
 	}
 	if addErr := <-errCh; !errors.Is(addErr, expectedErr) {

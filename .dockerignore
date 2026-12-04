@@ -23,3 +23,10 @@ SECURITY.md
 CONTRIBUTING.md
 AGENTS.md
 e2e
+.cache
+graphify-out
+openwiki
+docs
+deploy
+examples
+scripts

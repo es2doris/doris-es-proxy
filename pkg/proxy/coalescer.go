@@ -97,6 +97,7 @@ type StreamLoadCoalescer struct {
 	loadFn            func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error
 	coalescedRequests int64
 	coalescedFlushes  int64
+	inflightWaiters   atomic.Int64
 }
 
 // Enabled reports whether background micro-batch coalescing is currently active.
@@ -482,6 +483,9 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 		sh.mu.Unlock()
 
 		// Wait for prior in-flight flushes on this table first so batches never commit out-of-order.
+		if len(waitBatches) > 0 {
+			c.inflightWaiters.Add(int64(len(waitBatches)))
+		}
 		for i, ib := range waitBatches {
 			select {
 			case <-ib.done:
@@ -547,6 +551,9 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 		}
 	}
 
+	if len(waitBatches) > 0 {
+		c.inflightWaiters.Add(int64(len(waitBatches)))
+	}
 	for _, ib := range waitBatches {
 		if ib == nil {
 			continue
@@ -682,6 +689,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 		wg.Wait()
 	}
 
+	if len(waitBatches) > 0 {
+		c.inflightWaiters.Add(int64(len(waitBatches)))
+	}
 	for _, ib := range waitBatches {
 		select {
 		case <-ib.done:

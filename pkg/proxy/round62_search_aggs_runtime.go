@@ -27,7 +27,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"regexp"
 	"sort"
@@ -1048,7 +1047,7 @@ func (s *Server) handleGetIndexR62Search(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) handleIndexStatsR62Search(w http.ResponseWriter, r *http.Request) {
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleIndexStatsRound60(rec, r)
 	copyRecorderHeadersSetR63(w, rec.Header())
 	if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
@@ -1237,7 +1236,7 @@ func (s *Server) handleClusterHealthR62Search(w http.ResponseWriter, r *http.Req
 		}
 		s.mu.RUnlock()
 		if hasAnyDSBacking && allReplicaIndicesAreDataStreamBacking {
-			rec := httptest.NewRecorder()
+			rec := newBufferedResponseWriter()
 			rCopy := r.Clone(r.Context())
 			q := rCopy.URL.Query()
 			q.Set("wait_for_status", "yellow")
@@ -1899,7 +1898,7 @@ func (s *Server) handleGetAliasesR62Search(w http.ResponseWriter, r *http.Reques
 		s.handleGetAliasesR61CRUD(w, r)
 		return
 	}
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleGetAliasesR61CRUD(rec, r)
 	copyRecorderHeadersSetR63(w, rec.Header())
 	// Augment GET /_alias response with data-stream alias entries (`data_stream/140_data_stream_aliases.yml`)!
@@ -6813,12 +6812,10 @@ func (s *Server) handlePutMappingNormalizedR62Search(w http.ResponseWriter, r *h
 			}
 		}
 	}
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handlePutMappingR61CRUD(rec, r)
-	res := rec.Result()
-	defer func() { _ = res.Body.Close() }()
 	respBytes := rec.Body.Bytes()
-	if res.StatusCode >= 200 && res.StatusCode < 300 && r != nil {
+	if rec.Code >= 200 && rec.Code < 300 && r != nil {
 		rawTarget := strings.TrimSpace(r.PathValue("index"))
 		if rawTarget == "" {
 			rawTarget = "_all"
@@ -6836,8 +6833,8 @@ func (s *Server) handlePutMappingNormalizedR62Search(w http.ResponseWriter, r *h
 			s.mu.Unlock()
 		}
 	}
-	copyRecorderHeadersSetR63(w, res.Header)
-	w.WriteHeader(res.StatusCode)
+	copyRecorderHeadersSetR63(w, rec.Header())
+	w.WriteHeader(rec.Code)
 	// #nosec G705 -- JSON response proxied from internal mapping handler with nosniff/JSON Content-Type
 	_, _ = w.Write(respBytes)
 }

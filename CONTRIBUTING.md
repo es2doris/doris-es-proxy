@@ -7,8 +7,8 @@ Thank you for contributing to `doris-es-proxy`!
 This repository uses a Nix flake (`flake.nix`) for reproducible tooling (`go`, `golangci-lint`, `lefthook`, `govulncheck`, `gosec`, `gitleaks`).
 
 ```bash
-# Run tests inside the Nix dev shell
-nix develop -c go test -race -count=1 ./... -v
+# Run offline unit & race tests inside the Nix dev shell
+CONFORMANCE_CACHE_DIR=/nonexistent nix develop -c go test -race -count=1 ./...
 
 # Run linters
 nix develop -c golangci-lint run ./...
@@ -16,8 +16,8 @@ nix develop -c golangci-lint run ./...
 # Run full verification suite (gofmt, vet, race tests, SAST)
 nix develop -c make check
 
-# Run live Apache Doris 4.x E2E test suite (requires Docker + DORIS_DSN / DORIS_HTTP)
-DORIS_DSN="root:@tcp(127.0.0.1:9030)/?interpolateParams=true" DORIS_HTTP="http://127.0.0.1:8030" \
+# Run live Apache Doris 4.x E2E test suite (requires Docker + DORIS_E2E_DSN / DORIS_E2E_HTTP)
+DORIS_E2E_DSN="root:@tcp(127.0.0.1:9030)/?interpolateParams=true" DORIS_E2E_HTTP="http://127.0.0.1:8030" \
   nix develop -c go test -v -race ./e2e/...
 ```
 

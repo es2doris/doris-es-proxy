@@ -417,18 +417,18 @@ func TestRound65_Wire_MiddlewareYAMLHeadAndAcceptQ0(t *testing.T) {
 	}
 
 	bigRec := httptest.NewRecorder()
-	bigFW := &esFormatResponseWriter{ResponseWriter: bigRec, yamlFormat: true}
+	bigFW := &esFormatResponseWriter{ResponseWriter: bigRec, yamlFormat: true, maxYAMLBufferBytes: 64 * 1024}
 	bigFW.ResponseWriter.Header().Set("Content-Type", "application/json")
 	bigFW.WriteHeader(http.StatusOK)
-	chunk := bytes.Repeat([]byte("a"), 1024*1024)
+	chunk := bytes.Repeat([]byte("a"), 1024)
 	for i := 0; i < 65; i++ {
 		if _, err := bigFW.Write(chunk); err != nil {
 			t.Fatalf("write chunk %d failed: %v", i, err)
 		}
 	}
 	bigFW.Finalize()
-	if bigRec.Body.Len() != 65*1024*1024 {
-		t.Fatalf("expected 65MB raw passthrough on YAML buffer cap, got %d bytes", bigRec.Body.Len())
+	if bigRec.Body.Len() != 65*1024 {
+		t.Fatalf("expected 65KB raw passthrough on YAML buffer cap, got %d bytes", bigRec.Body.Len())
 	}
 
 	// 5. writeYAMLValueWireR64 depth limit, []map[string]any, special keys, scalars.

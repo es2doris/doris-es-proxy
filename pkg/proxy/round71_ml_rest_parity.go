@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"sort"
 	"strconv"
 	"strings"
@@ -775,11 +774,12 @@ func ensureMLAnomaliesIndexAndAlias(s *Server, jobID, resultsIndex string) {
 	if !idxExists {
 		bodyBytes, err := json.Marshal(defaultMLAnomaliesIndexCreateBody())
 		if err == nil {
-			req := httptest.NewRequest(http.MethodPut, "/"+resultsIndex, bytes.NewReader(bodyBytes))
-			req.Header.Set("Content-Type", "application/json")
-			req.SetPathValue("index", resultsIndex)
-			rec := httptest.NewRecorder()
-			s.handleCreateIndex(rec, req)
+			if req, errReq := http.NewRequestWithContext(context.Background(), http.MethodPut, "/"+resultsIndex, bytes.NewReader(bodyBytes)); errReq == nil {
+				req.Header.Set("Content-Type", "application/json")
+				req.SetPathValue("index", resultsIndex)
+				rec := newBufferedResponseWriter()
+				s.handleCreateIndex(rec, req)
+			}
 		}
 	}
 

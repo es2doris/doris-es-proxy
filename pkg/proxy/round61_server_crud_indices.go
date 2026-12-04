@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"sort"
 	"strconv"
 	"strings"
@@ -1230,12 +1229,10 @@ func (s *Server) interceptIndexTemplateTypesR61CRUD(w http.ResponseWriter, r *ht
 		rClone.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		rClone.ContentLength = int64(len(bodyBytes))
 
-		rec := httptest.NewRecorder()
+		rec := newBufferedResponseWriter()
 		s.handleComposableOrLegacyTemplateRound58(rec, rClone, name)
-		res := rec.Result()
-		defer func() { _ = res.Body.Close() }()
-		respBytes, _ := io.ReadAll(res.Body)
-		if res.StatusCode >= 200 && res.StatusCode < 300 && name != "" {
+		respBytes := rec.Body.Bytes()
+		if rec.Code >= 200 && rec.Code < 300 && name != "" {
 			st.mu.Lock()
 			st.legacyTemplateHasMappings[name] = hasMappings
 			if recordedType != "" {
@@ -1245,7 +1242,7 @@ func (s *Server) interceptIndexTemplateTypesR61CRUD(w http.ResponseWriter, r *ht
 			}
 			st.mu.Unlock()
 		}
-		for hk, hvs := range res.Header {
+		for hk, hvs := range rec.Header() {
 			if strings.EqualFold(hk, "Warning") {
 				for _, hv := range hvs {
 					w.Header().Add("Warning", hv)
@@ -1256,7 +1253,7 @@ func (s *Server) interceptIndexTemplateTypesR61CRUD(w http.ResponseWriter, r *ht
 				w.Header().Set(hk, hv)
 			}
 		}
-		w.WriteHeader(res.StatusCode)
+		w.WriteHeader(rec.Code)
 		// #nosec G705 -- JSON response proxied from internal template handler with nosniff/JSON Content-Type
 		_, _ = w.Write(respBytes)
 		return true
@@ -1265,12 +1262,10 @@ func (s *Server) interceptIndexTemplateTypesR61CRUD(w http.ResponseWriter, r *ht
 		if !hasIncParam || !incType {
 			return false
 		}
-		rec := httptest.NewRecorder()
+		rec := newBufferedResponseWriter()
 		s.handleComposableOrLegacyTemplateRound58(rec, r, name)
-		res := rec.Result()
-		defer func() { _ = res.Body.Close() }()
-		respBytes, _ := io.ReadAll(res.Body)
-		if res.StatusCode == http.StatusOK {
+		respBytes := rec.Body.Bytes()
+		if rec.Code == http.StatusOK {
 			var outMap map[string]any
 			if json.Unmarshal(respBytes, &outMap) == nil && outMap != nil {
 				st.mu.RLock()
@@ -1294,8 +1289,8 @@ func (s *Server) interceptIndexTemplateTypesR61CRUD(w http.ResponseWriter, r *ht
 				return true
 			}
 		}
-		copyRecorderHeadersSetR63(w, res.Header)
-		w.WriteHeader(res.StatusCode)
+		copyRecorderHeadersSetR63(w, rec.Header())
+		w.WriteHeader(rec.Code)
 		// #nosec G705 -- JSON error response proxied from internal template handler
 		_, _ = w.Write(respBytes)
 		return true

@@ -66,6 +66,7 @@ type taskEntry struct {
 	versionConflicts int
 	noops            int
 	throttledMillis  int64
+	waitingOnTimer   bool
 	response         map[string]any
 	errObj           map[string]any
 	slices           []any
@@ -419,9 +420,18 @@ func applyTaskThrottleAndProgressRound60(ctx context.Context, batchDocs int, rps
 		}
 		waitStart := time.Now()
 		timer := time.NewTimer(waitDur)
+		entry.mu.Lock()
+		entry.waitingOnTimer = true
+		entry.mu.Unlock()
+		clearWait := func() {
+			entry.mu.Lock()
+			entry.waitingOnTimer = false
+			entry.mu.Unlock()
+		}
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			clearWait()
 			slept := time.Since(waitStart)
 			entry.mu.Lock()
 			entry.throttledMillis += slept.Milliseconds()
@@ -429,6 +439,7 @@ func applyTaskThrottleAndProgressRound60(ctx context.Context, batchDocs int, rps
 			return ctx.Err()
 		case <-rethrottleCh:
 			timer.Stop()
+			clearWait()
 			slept := time.Since(waitStart)
 			alreadySlept += slept
 			entry.mu.Lock()
@@ -441,6 +452,7 @@ func applyTaskThrottleAndProgressRound60(ctx context.Context, batchDocs int, rps
 			// Recompute remaining sleep under updated requests_per_second.
 			continue
 		case <-timer.C:
+			clearWait()
 			entry.mu.Lock()
 			entry.throttledMillis += waitDur.Milliseconds()
 			entry.mu.Unlock()

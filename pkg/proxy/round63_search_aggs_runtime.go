@@ -29,7 +29,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"sort"
 	"strconv"
@@ -189,7 +188,7 @@ func resolveLookupRuntimeSpecForFieldR63Search(
 	return lookupRuntimeSpecR63Search{}, false
 }
 
-// copyRecorderHeadersSetR63 copies headers from an internal `httptest.ResponseRecorder`
+// copyRecorderHeadersSetR63 copies headers from an internal `bufferedResponseWriter`
 // using `Set` replacement semantics (`w.Header()[k] = append([]string(nil), vals...)`) so
 // middleware headers like `X-Opaque-Id`, `X-Elastic-Product`, and `Content-Type` are never duplicated,
 // while preserving distinct `Warning` header values.
@@ -1175,7 +1174,7 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 				rSub.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 				rSub.ContentLength = int64(len(bodyBytes))
 			}
-			rec := httptest.NewRecorder()
+			rec := newBufferedResponseWriter()
 			s.handleDataStreamLifecycle(rec, rSub, dsName)
 			if rec.Code >= 400 {
 				copyRecorderHeadersSetR63(w, rec.Header())
@@ -1193,7 +1192,7 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 		hasGlobalRet := false
 		for _, dsName := range matched {
 			rSub := r.Clone(r.Context())
-			rec := httptest.NewRecorder()
+			rec := newBufferedResponseWriter()
 			s.handleDataStreamLifecycle(rec, rSub, dsName)
 			if rec.Code == http.StatusOK {
 				var subMap map[string]any
@@ -1230,7 +1229,7 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleExplainDataLifecycleR63(w http.ResponseWriter, r *http.Request, rawIndex string) {
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleExplainDataLifecycle(rec, r, rawIndex)
 	copyRecorderHeadersSetR63(w, rec.Header())
 	if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
@@ -1286,7 +1285,7 @@ func (s *Server) handleExplainDataLifecycleR63(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleIndexTemplateR63(w http.ResponseWriter, r *http.Request) {
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleIndexTemplate(rec, r)
 	copyRecorderHeadersSetR63(w, rec.Header())
 	body := rec.Body.Bytes()
@@ -3910,7 +3909,7 @@ func rewriteTranspilerMaxRegexLengthErrorR63(errMsg string) string {
 }
 
 func (s *Server) handleCacheClearR63(w http.ResponseWriter, r *http.Request) {
-	rec := httptest.NewRecorder()
+	rec := newBufferedResponseWriter()
 	s.handleCacheClear(rec, r)
 	copyRecorderHeadersSetR63(w, rec.Header())
 	if rec.Code == http.StatusOK && r != nil {

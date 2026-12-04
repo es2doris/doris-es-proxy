@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"sort"
@@ -540,12 +539,15 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 		if enc := qVals.Encode(); enc != "" {
 			subURL += "?" + enc
 		}
-		subReq := httptest.NewRequest(http.MethodPost, subURL, bytes.NewReader(subBodyBytes))
-		subReq = subReq.WithContext(r.Context())
+		subReq, errReq := http.NewRequestWithContext(r.Context(), http.MethodPost, subURL, bytes.NewReader(subBodyBytes))
+		if errReq != nil {
+			responses = append(responses, buildInlineESErrorItemRound59(http.StatusBadRequest, "illegal_argument_exception", errReq.Error()))
+			continue
+		}
 		subReq.SetPathValue("index", targetIndex)
 		subReq.Header.Set("Content-Type", "application/json")
 
-		rec := httptest.NewRecorder()
+		rec := newBufferedResponseWriter()
 		if _, _, okT := s.resolveValidatedReadTargets(rec, subReq, targetIndex); okT {
 			s.handleSearch(rec, subReq)
 		}

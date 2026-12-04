@@ -740,9 +740,9 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	go func() {
 		flushAllErr <- c.FlushAll(context.Background())
 	}()
-	waitFlushAll := time.NewTimer(3 * time.Millisecond)
-	<-waitFlushAll.C
-	waitFlushAll.Stop()
+	waitUntilR69(t, 2*time.Second, "FlushAll waits on inflight batch", func() bool {
+		return c.inflightWaiters.Load() > 0
+	})
 	close(releaseFlush)
 	if err := <-flushAllErr; err != nil {
 		t.Fatalf("FlushAll failed: %v", err)
@@ -790,10 +790,16 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	// Test applyTaskThrottleAndProgressRound60 rethrottle & cancel
 	entry := srv.getTaskRegistry().register("test:action", "desc", 1.0, nil, func() {})
 	tCtx, tCancel := context.WithCancel(context.WithValue(context.Background(), taskEntryContextKey{}, entry))
+	waitEntryTimer := func() {
+		waitUntilR69(t, 2*time.Second, "throttle enters timer wait", func() bool {
+			entry.mu.Lock()
+			waiting := entry.waitingOnTimer
+			entry.mu.Unlock()
+			return waiting
+		})
+	}
 	go func() {
-		tt := time.NewTimer(10 * time.Millisecond)
-		<-tt.C
-		tt.Stop()
+		waitEntryTimer()
 		entry.notifyRethrottle(-1) // unthrottle immediately
 	}()
 	if err := applyTaskThrottleAndProgressRound60(tCtx, 5, 1.0); err != nil {
@@ -801,9 +807,7 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	}
 	entry.notifyRethrottle(0.5)
 	go func() {
-		tt := time.NewTimer(10 * time.Millisecond)
-		<-tt.C
-		tt.Stop()
+		waitEntryTimer()
 		tCancel()
 	}()
 	if err := applyTaskThrottleAndProgressRound60(tCtx, 5, 0.5); !errors.Is(err, context.Canceled) {
