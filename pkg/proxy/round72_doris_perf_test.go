@@ -47,6 +47,26 @@ func mustParseURLR72(tb testing.TB, raw string) *url.URL {
 	return u
 }
 
+func TestRound72_IsDorisMissingTableErrorR72_Doris41(t *testing.T) {
+	t.Parallel()
+
+	if !isDorisMissingTableErrorR72(errors.New("Error 1105 (HY000): errCode = 2, detailMessage = Table [test_1] does not exist in database [es_yaml_e2e_1796422974].(line 1, pos 91)")) {
+		t.Fatal("expected Doris 4.1 Error 1105 Table does not exist to be classified as missing table")
+	}
+	if !isDorisMissingTableErrorR72(errors.New("Error 1049: Unknown database 'es_yaml_e2e'")) {
+		t.Fatal("expected Unknown database to be classified as missing table")
+	}
+	if !isDorisMissingTableErrorR72(errors.New("Database [es_db] does not exist")) {
+		t.Fatal("expected Database does not exist to be classified as missing table")
+	}
+	if isDorisMissingTableErrorR72(errors.New("dial tcp 127.0.0.1:9030: connect: connection refused")) {
+		t.Fatal("expected connection refused not to be classified as missing table")
+	}
+	if isDorisMissingTableErrorR72(context.DeadlineExceeded) {
+		t.Fatal("expected context deadline exceeded not to be classified as missing table")
+	}
+}
+
 func TestRound72_RewriteDorisArrayExists_LargeIntAndFloat(t *testing.T) {
 	t.Parallel()
 

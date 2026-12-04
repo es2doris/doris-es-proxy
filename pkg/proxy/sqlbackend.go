@@ -1705,7 +1705,8 @@ func isDorisMissingTableErrorR72(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "error 1146") ||
 		strings.Contains(msg, "(1146)") ||
-		(strings.Contains(msg, "table") && strings.Contains(msg, "doesn't exist")) ||
+		(strings.Contains(msg, "table") && (strings.Contains(msg, "doesn't exist") || strings.Contains(msg, "does not exist") || strings.Contains(msg, "not found"))) ||
+		(strings.Contains(msg, "database") && (strings.Contains(msg, "doesn't exist") || strings.Contains(msg, "does not exist"))) ||
 		strings.Contains(msg, "unknown table") ||
 		strings.Contains(msg, "unknown database")
 }
