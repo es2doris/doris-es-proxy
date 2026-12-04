@@ -742,13 +742,13 @@ func TestRound65_Track123_MonitoringRoutesHistogramULAndAdminCoverage(t *testing
 	}
 
 	// 3. F6-L5b: unsigned_long histogram large interval (9223372036854775807) exact bucket preservation
-	ulRows := synthesizeHistogramBuckets([]AggRow{
+	ulRows := synthesizeHistogramBucketsWithBudgetR67([]AggRow{
 		{BucketKey: "0", DocCount: 1},
 		{BucketKey: "18446744073709551614", DocCount: 2},
 	}, &esast.HistogramAggSpec{
 		Field:    "uid",
 		Interval: 9223372036854775807,
-	})
+	}, nil)
 	if len(ulRows) != 3 {
 		t.Fatalf("expected 3 buckets (0, 9223372036854775807, 18446744073709551614), got %d: %+v", len(ulRows), ulRows)
 	}

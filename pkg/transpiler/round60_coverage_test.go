@@ -930,22 +930,7 @@ func TestRound60Coverage_LuceneAutomatonAndTranspilerHelpers(t *testing.T) {
 		t.Fatalf("expected parenthesized/quoted/backticked BETWEEN not to trigger unclosed top-level")
 	}
 
-	// 3. parseUnsignedLongRawBound & normalizeUnsignedLongRangeBounds
-	for _, bnd := range []any{
-		uint64(10), int(5), int(-3), int64(9), int64(-2),
-		float64(4.0), float64(4.5), float64(-1.2), math.Inf(1),
-		json.Number("18446744073709551615"), json.Number("-5"), json.Number("12.7"), json.Number("1e30"),
-		"42", "-7", "9.5", "1e30",
-	} {
-		if _, _, _, _, _, ok := parseUnsignedLongRawBound(bnd); !ok {
-			t.Fatalf("expected parseUnsignedLongRawBound(%T=%v) to succeed", bnd, bnd)
-		}
-	}
-	for _, bad := range []any{math.NaN(), json.Number("bad"), "", "bad", struct{}{}} {
-		if _, _, _, _, _, ok := parseUnsignedLongRawBound(bad); ok {
-			t.Fatalf("expected parseUnsignedLongRawBound(%v) to fail", bad)
-		}
-	}
+	// 3. normalizeUnsignedLongRangeBounds
 	if _, _, _, _, ok := normalizeUnsignedLongRangeBounds(1.5, -2, 100.7, uint64(90)); !ok {
 		t.Fatalf("expected normalizeUnsignedLongRangeBounds valid bounds to succeed")
 	}

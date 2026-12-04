@@ -927,43 +927,6 @@ func validateRuntimeSearchScriptsOnHitsRound60(idxSchema *schema.IndexSchema, re
 	return nil
 }
 
-// evalMovingFnWindowNullableRound60 evaluates Elasticsearch `moving_fn` window scripts (`F25`),
-// supporting empty windows (`shift: 0` on first bucket -> `MovingFunctions.sum` = 0.0,
-// `max`/`min`/`unweightedAvg`/`linearWeightedAvg`/`ewma`/`stdDev` = null).
-func evalMovingFnWindowNullableRound60(slice []float64, maSpec *esast.MovingAvgAggSpec) (float64, bool) {
-	if maSpec == nil {
-		return 0, false
-	}
-	if src, scriptParams := extractScriptSourceAndParams(maSpec.Script); strings.TrimSpace(src) != "" {
-		valsAny := make([]any, len(slice))
-		for i, v := range slice {
-			valsAny[i] = v
-		}
-		p := make(map[string]any, len(scriptParams)+1)
-		for k, v := range scriptParams {
-			p[k] = v
-		}
-		p["values"] = valsAny
-		res, err := painless.Eval(map[string]any{}, src, p)
-		if err != nil || res == nil {
-			return 0, false
-		}
-		fv, ok := toFloat64(res)
-		if !ok || math.IsNaN(fv) || math.IsInf(fv, 0) {
-			return 0, false
-		}
-		return fv, true
-	}
-	if len(slice) == 0 {
-		return 0, false
-	}
-	v := evalMovingWindow(slice, maSpec)
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, false
-	}
-	return v, true
-}
-
 func runtimeFieldTypeToEmitContextRound60(esType string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(esType)) {
 	case "boolean":

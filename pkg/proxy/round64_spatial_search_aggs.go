@@ -1824,32 +1824,6 @@ func minDistanceMetersFromGeomR64(g parsedGeomR64, qLat, qLon float64) float64 {
 // Grid Cell Enumeration (geohex_grid, geotile_grid, geohash_grid)
 // ============================================================================
 
-func decodeGeotileBoundsR64(tileStr string) (topLat, leftLon, botLat, rightLon float64, zoom, x, y int, ok bool) {
-	parts := strings.Split(strings.TrimSpace(tileStr), "/")
-	if len(parts) != 3 {
-		return 0, 0, 0, 0, 0, 0, 0, false
-	}
-	z, errZ := strconv.Atoi(parts[0])
-	tx, errX := strconv.Atoi(parts[1])
-	ty, errY := strconv.Atoi(parts[2])
-	if errZ != nil || errX != nil || errY != nil || z < 0 || z > 29 {
-		return 0, 0, 0, 0, 0, 0, 0, false
-	}
-	maxTile := int(1 << uint(z))
-	if z >= 30 || tx < 0 || ty < 0 || tx >= maxTile || ty >= maxTile {
-		return 0, 0, 0, 0, 0, 0, 0, false
-	}
-	n := math.Pow(2.0, float64(z))
-	leftLon = float64(tx)/n*360.0 - 180.0
-	rightLon = float64(tx+1)/n*360.0 - 180.0
-	latFromY := func(yf float64) float64 {
-		return math.Atan(math.Sinh(math.Pi*(1.0-2.0*yf/n))) * 180.0 / math.Pi
-	}
-	topLat = latFromY(float64(ty))
-	botLat = latFromY(float64(ty + 1))
-	return topLat, leftLon, botLat, rightLon, z, tx, ty, true
-}
-
 func geotileCoordsForLatLonR64(lat, lon float64, zoom int) (int, int) {
 	if zoom < 0 {
 		zoom = 0
@@ -1932,7 +1906,7 @@ func enumerateGeotileCellsForGeomR64(g parsedGeomR64, zoom int, hasBounds bool, 
 		tx, ty := geotileCoordsForLatLonR64(g.pt[0], g.pt[1], zoom)
 		tile := fmt.Sprintf("%d/%d/%d", zoom, tx, ty)
 		if hasBounds {
-			cTop, cLeft, cBot, cRight, _, _, _, ok := decodeGeotileBoundsR64(tile)
+			cTop, cLeft, cBot, cRight, _, _, _, ok := spatial.DecodeGeotileBounds(tile)
 			if !ok || !geoBoxIntersectsBoxR64(cTop, cLeft, cBot, cRight, bTop, bLeft, bBot, bRight) {
 				return nil
 			}
@@ -1978,7 +1952,7 @@ func enumerateGeotileCellsForGeomR64(g parsedGeomR64, zoom int, hasBounds bool, 
 			tx, ty := geotileCoordsForLatLonR64(v[0], v[1], zoom)
 			k := fmt.Sprintf("%d/%d/%d", zoom, tx, ty)
 			if hasBounds {
-				cTop, cLeft, cBot, cRight, _, _, _, ok := decodeGeotileBoundsR64(k)
+				cTop, cLeft, cBot, cRight, _, _, _, ok := spatial.DecodeGeotileBounds(k)
 				if !ok || !geoBoxIntersectsBoxR64(cTop, cLeft, cBot, cRight, bTop, bLeft, bBot, bRight) {
 					continue
 				}
@@ -2026,7 +2000,7 @@ func enumerateGeohashCellsForGeomR64(g parsedGeomR64, prec int, hasBounds bool, 
 			return nil
 		}
 		if hasBounds {
-			cBot, cTop, cLeft, cRight, okB := decodeGeohashBBoxR61Search(h)
+			cBot, cTop, cLeft, cRight, okB := spatial.DecodeGeohashBBox(h)
 			if !okB || !geoBoxIntersectsBoxR64(cTop, cLeft, cBot, cRight, bTop, bLeft, bBot, bRight) {
 				return nil
 			}
@@ -2051,9 +2025,9 @@ func enumerateGeohashCellsForGeomR64(g parsedGeomR64, prec int, hasBounds bool, 
 		}
 	}
 	// Determine cell dimensions from sample cell
-	_, _, _, _, okSample := decodeGeohashBBoxR61Search(encodeGeohash(0.5*(gTop+gBot), 0.5*(gLeft+gRight), prec))
+	_, _, _, _, okSample := spatial.DecodeGeohashBBox(encodeGeohash(0.5*(gTop+gBot), 0.5*(gLeft+gRight), prec))
 	_ = okSample
-	latMinC, latMaxC, lonMinC, lonMaxC, okC := decodeGeohashBBoxR61Search(encodeGeohash(gBot, gLeft, prec))
+	latMinC, latMaxC, lonMinC, lonMaxC, okC := spatial.DecodeGeohashBBox(encodeGeohash(gBot, gLeft, prec))
 	dLat, dLon := 0.05, 0.05
 	if okC {
 		dLat = math.Max(1e-6, latMaxC-latMinC)
@@ -2068,7 +2042,7 @@ func enumerateGeohashCellsForGeomR64(g parsedGeomR64, prec int, hasBounds bool, 
 			return
 		}
 		seen[h] = true
-		cBot, cTop, cLeft, cRight, okB := decodeGeohashBBoxR61Search(h)
+		cBot, cTop, cLeft, cRight, okB := spatial.DecodeGeohashBBox(h)
 		if !okB {
 			return
 		}
@@ -2941,7 +2915,7 @@ func evalDocGeoGridQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, g
 	}
 	switch gg.GridType() {
 	case "geohash":
-		bBot, bTop, bLeft, bRight, ok := decodeGeohashBBoxR61Search(gg.Geohash)
+		bBot, bTop, bLeft, bRight, ok := spatial.DecodeGeohashBBox(gg.Geohash)
 		if !ok {
 			return false
 		}
@@ -2951,7 +2925,7 @@ func evalDocGeoGridQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, g
 			}
 		}
 	case "geotile":
-		bTop, bLeft, bBot, bRight, _, _, _, ok := decodeGeotileBoundsR64(gg.Geotile)
+		bTop, bLeft, bBot, bRight, _, _, _, ok := spatial.DecodeGeotileBounds(gg.Geotile)
 		if !ok {
 			return false
 		}

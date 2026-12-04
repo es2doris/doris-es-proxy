@@ -10541,28 +10541,6 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		}
 
 	case "_query":
-		if len(segs) == 3 && segs[2] == "api_key" {
-			callerP := securityPrincipalFromRequestR67(r)
-			s.mu.RLock()
-			canManageAll := callerP == nil || callerP.isStaticAdmin || s.callerCanManageAllAPIKeysLockedR68(callerP)
-			hits := make([]any, 0, len(s.securityAPIKeys))
-			for _, kObj := range s.securityAPIKeys {
-				if !canManageAll && callerP != nil {
-					owner, _ := kObj["username"].(string)
-					if owner != callerP.username {
-						continue
-					}
-				}
-				hits = append(hits, cloneSanitizedSecurityAPIKeyR66(kObj))
-			}
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{
-				"total":    len(hits),
-				"count":    len(hits),
-				"api_keys": hits,
-			})
-			return
-		}
 		writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
 
 	case "_clear_api_key_cache":

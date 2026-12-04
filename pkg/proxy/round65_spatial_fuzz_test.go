@@ -100,7 +100,7 @@ func FuzzSpatialWKTGeoJSONAndGrid(f *testing.F) {
 			_, _ = parseSingleWKTEnvelopeOrShapeToGeoJSONR64(rawShape, quantize)
 		}
 		_, _ = formatGeoShapeSingleWKTR64(rawShape)
-		_, _, _, _, _, _, _, _ = decodeGeotileBoundsR64(rawShape)
+		_, _, _, _, _, _, _, _ = spatial.DecodeGeotileBounds(rawShape)
 
 		// 2. Float slice / [][]float64 non-finite coordinate rejection invariant.
 		if !isFiniteCoordR64(lat) || !isFiniteCoordR64(lon) {

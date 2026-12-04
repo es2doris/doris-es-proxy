@@ -1269,29 +1269,6 @@ func TestRound70Cov_AdminOps_CRUDAndIndices(t *testing.T) {
 func TestRound70Cov_AdminOps_TasksReindexAndBulk(t *testing.T) {
 	s, h := newAdminOpsTestServerR70(t)
 
-	// 1. validateBulkDeprecatedParamsRound61
-	s.SetTargetESVersion("7.17.0")
-	if st, _, _ := s.validateBulkDeprecatedParamsRound61(httptest.NewRequest(http.MethodPost, "/idx/mytype/_bulk", nil), []byte("")); st != 0 {
-		t.Fatalf("expected 0 in ES7 mode, got %d", st)
-	}
-	s.SetTargetESVersion("8.15.0")
-	if st, _, _ := s.validateBulkDeprecatedParamsRound61(httptest.NewRequest(http.MethodPost, "/idx/mytype/_bulk", nil), []byte("")); st != 400 {
-		t.Fatalf("expected 400 for /{idx}/{type}/_bulk in ES8, got %d", st)
-	}
-	if st, _, _ := s.validateBulkDeprecatedParamsRound61(httptest.NewRequest(http.MethodPost, "/_bulk?type=_doc", nil), []byte("")); st != 400 {
-		t.Fatalf("expected 400 for ?type= in ES8, got %d", st)
-	}
-	if st, _, _ := s.validateBulkDeprecatedParamsRound61(httptest.NewRequest(http.MethodPost, "/_bulk", nil), []byte("{\"index\":{\"retry_on_conflict\":2}}\n{\"a\":1}\n")); st != 400 {
-		t.Fatalf("expected 400 for retry_on_conflict on index op, got %d", st)
-	}
-	if st, _, _ := s.validateBulkDeprecatedParamsRound61(httptest.NewRequest(http.MethodPost, "/_bulk", nil), []byte("{\"index\":{\"bad_key\":1}}\n{\"a\":1}\n")); st != 400 {
-		t.Fatalf("expected 400 for unknown action key, got %d", st)
-	}
-	validBulk := "{\"delete\":{\"_index\":\"i\",\"_id\":\"1\"}}\n\n{not-json\n{\"update\":{\"_index\":\"i\",\"_id\":\"2\",\"retry_on_conflict\":3}}\n\n{\"doc\":{\"a\":1}}\n"
-	if st, _, _ := s.validateBulkDeprecatedParamsRound61(httptest.NewRequest(http.MethodPost, "/_bulk", nil), []byte(validBulk)); st != 0 {
-		t.Fatalf("expected 0 for valid bulk lines, got %d", st)
-	}
-
 	// 2. validateReindexPreflightRound61
 	preflightCases := []struct {
 		query string
@@ -2922,9 +2899,6 @@ func TestRound70Cov_AdminOps_ExtraHighYieldBranches(t *testing.T) {
 	if et, _ := classifyInvalidRenderedTemplateJSONRound61([]byte(`{"query":`)); et != "x_content_e_o_f_exception" {
 		t.Fatalf("expected x_content_e_o_f_exception, got %s", et)
 	}
-	if stU, _, msgU := validateUpdateRequestUnknownFieldsRound61([]byte(`{"docs":{"a":1}}`)); stU != 400 || !strings.Contains(msgU, "did you mean") {
-		t.Fatalf("expected 400 suggestion for 'docs', got %d %s", stU, msgU)
-	}
 }
 
 // ============================================================================
@@ -2981,7 +2955,7 @@ func TestRound70Cov_AdminOps_AnalyzeHealthCatSynonymsAndBounds(t *testing.T) {
 	}
 	s.SetTargetESVersion("8.15.0")
 
-	// 3. round61_admin_cat_stats.go: buildHealthReportResponseRound61 & expandSearchBodySynonymsRound61
+	// 3. round61_admin_cat_stats.go: buildHealthReportResponseRound61
 	s.mu.Lock()
 	s.indices["r70_hr_red"] = schema.CompileIndexSchema(s.dorisDB, "r70_hr_red", nil)
 	s.indexCustomSettings["r70_hr_red"] = map[string]any{
@@ -3010,12 +2984,6 @@ func TestRound70Cov_AdminOps_AnalyzeHealthCatSynonymsAndBounds(t *testing.T) {
 		}},
 		"mappings":{"properties":{"msg":{"type":"text","analyzer":"my_syn_an"}}}
 	}`, nil)
-	rewritten := expandSearchBodySynonymsRound61(s, []string{"r70_syn_idx"}, []byte(`{
-		"query":{"bool":{"must":[{"match":{"msg":"quick fox"}},{"match_phrase":{"msg":"big dog"}}]}}
-	}`))
-	if !strings.Contains(string(rewritten), "fast fox") || !strings.Contains(string(rewritten), "large dog") {
-		t.Fatalf("expected expanded synonyms in query, got %s", string(rewritten))
-	}
 
 	// 4. round58_features.go: writeCatResponseWithHelpCols
 	catRows := []map[string]any{

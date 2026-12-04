@@ -439,9 +439,9 @@ func TestRound66CovSearchAggs_TermsOrderingSubAggsInnerHitsAndTZ(t *testing.T) {
 		}
 	}`, http.StatusOK)
 
-	// 4. Direct helper unit calls: synthesizeFixedTZDateHistogramBucketsR66 & sqlRowValToInt64R66 / sqlRowValToFloat64R66
+	// 4. Direct helper unit calls: synthesizeFixedTZDateHistogramBucketsWithBudgetR67 & sqlRowValToInt64R66 / sqlRowValToFloat64R66
 	locNY, _ := time.LoadLocation("America/New_York")
-	synthRows := synthesizeFixedTZDateHistogramBucketsR66(
+	synthRows := synthesizeFixedTZDateHistogramBucketsWithBudgetR67(
 		[]AggRow{{BucketKey: "1767243600000", DocCount: 2, Value: 2}},
 		&esast.DateHistogramAggSpec{
 			CalendarInterval: "day",
@@ -450,6 +450,7 @@ func TestRound66CovSearchAggs_TermsOrderingSubAggsInnerHitsAndTZ(t *testing.T) {
 			ExtendedBounds:   &esast.HistogramBoundsSpec{Min: "2025-12-31T00:00:00Z", Max: "2026-01-04T00:00:00Z"},
 		},
 		locNY,
+		nil,
 	)
 	if len(synthRows) < 2 {
 		t.Fatalf("expected synthesized TZ buckets, got %v", synthRows)

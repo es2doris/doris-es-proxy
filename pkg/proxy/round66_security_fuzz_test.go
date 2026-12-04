@@ -125,7 +125,7 @@ func FuzzHistogramBoundsAndSQL(f *testing.F) {
 			MinDocCount: &minDocCount,
 		}
 		if !math.IsNaN(v1) && !math.IsInf(v1, 0) && !math.IsNaN(v2) && !math.IsInf(v2, 0) {
-			_ = synthesizeHistogramBuckets([]AggRow{{BucketKey: "0", DocCount: 1}}, hSpec)
+			_ = synthesizeHistogramBucketsWithBudgetR67([]AggRow{{BucketKey: "0", DocCount: 1}}, hSpec, nil)
 		}
 		zero := 0
 		plan, err := transpiler.NewTranspiler(histSchema, transpiler.TranspilerOptions{}).BuildSearchPlan(&esast.SearchRequest{

@@ -525,32 +525,6 @@ func probeDorisStartupVersion(ctx context.Context, sqlDB *sql.DB, sqlBackend *pr
 	return ver, nil
 }
 
-func startLazyDorisVersionProbe(
-	ctx context.Context,
-	interval time.Duration,
-	sqlDB *sql.DB,
-	sqlBackend *proxy.DorisSQLBackend,
-	srv *proxy.Server,
-	requestedVectorANN string,
-	baseDDLOpts schema.DorisDDLOptions,
-	logger *slog.Logger,
-) (context.CancelFunc, <-chan struct{}) {
-	return startLazyDorisBootstrapAndProbe(
-		ctx,
-		interval,
-		sqlDB,
-		sqlBackend,
-		srv,
-		"",
-		false,
-		false,
-		true,
-		requestedVectorANN,
-		baseDDLOpts,
-		logger,
-	)
-}
-
 func startLazyDorisBootstrapAndProbe(
 	ctx context.Context,
 	interval time.Duration,

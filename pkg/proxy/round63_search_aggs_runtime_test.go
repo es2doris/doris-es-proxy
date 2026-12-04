@@ -977,10 +977,6 @@ func TestRound63SearchHighlightSortAndAggUnitCoverage(t *testing.T) {
 	}, map[string]any{
 		"by_m": map[string]any{"buckets": []map[string]any{{"key": 10, "doc_count": 1, "s": map[string]any{"value": 12.5}}}},
 	})
-	orderedMQ := orderMatchedQueriesByRawSourceR63([]byte(`{"a":{"_name":"first"},"b":{"_name":"second"}}`), []any{"second", "first"})
-	if len(orderedMQ) != 2 || orderedMQ[0] != "first" {
-		t.Fatalf("expected source order [first, second], got %v", orderedMQ)
-	}
 	if sum := sumDocCountFieldForMatchedDocsR63([]runtimeMatchedDoc{{doc: map[string]any{"_doc_count": 5}}, {doc: map[string]any{}}}); sum != 6 {
 		t.Fatalf("expected _doc_count sum 6, got %d", sum)
 	}

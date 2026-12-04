@@ -2053,45 +2053,6 @@ func bitMix64R62Search(z uint64) uint64 {
 	return z ^ (z >> 32)
 }
 
-func murmur3X86_32Seed0R62Search(data []byte) int32 {
-	const c1 uint32 = 0xcc9e2d51
-	const c2 uint32 = 0x1b873593
-	var h1 uint32
-	nblocks := len(data) / 4
-	for i := 0; i < nblocks; i++ {
-		k1 := binary.LittleEndian.Uint32(data[i*4 : i*4+4])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-		h1 = (h1 << 13) | (h1 >> 19)
-		h1 = h1*5 + 0xe6546b64
-	}
-	tail := data[nblocks*4:]
-	var k1 uint32
-	switch len(tail) {
-	case 3:
-		k1 ^= uint32(tail[2]) << 16
-		fallthrough
-	case 2:
-		k1 ^= uint32(tail[1]) << 8
-		fallthrough
-	case 1:
-		k1 ^= uint32(tail[0])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-	}
-	h1 ^= uint32(len(data)) // #nosec G115 -- bounded byte slice length
-	h1 ^= h1 >> 16
-	h1 *= 0x85ebca6b
-	h1 ^= h1 >> 13
-	h1 *= 0xc2b2ae35
-	h1 ^= h1 >> 16
-	return int32(h1) // #nosec G115 -- intentional signed 32-bit hash matching Lucene StringHelper
-}
-
 // docMatchesScrollSliceR62Search implements Elasticsearch's deterministic slice partitioning:
 //   - When `sliceField == ""` (or `"_id"`) and `s != nil` with `numShards >= sliceMax`:
 //     assigns shard `esMurmur3Shard(routingOrID, numShards, routingShards)` to slice `shard % sliceMax`
@@ -2125,13 +2086,13 @@ func docMatchesScrollSliceR62Search(s *Server, indexName, docID, routing, sliceF
 					mixed := int64(bitMix64R62Search(uint64(iv)) & 0x7fffffff) // #nosec G115 -- masked positive 31-bit integer
 					return int(mixed)%sliceMax == sliceID
 				}
-				h := murmur3X86_32Seed0R62Search([]byte(fmt.Sprintf("%v", v)))
+				h := transpiler.LuceneMurmurHash3X8632([]byte(fmt.Sprintf("%v", v)), 0)
 				return esFloorMod(int(h), sliceMax) == sliceID
 			}
 			return false
 		}
 	}
-	h := murmur3X86_32Seed0R62Search([]byte(docID))
+	h := transpiler.LuceneMurmurHash3X8632([]byte(docID), 0)
 	return esFloorMod(int(h), sliceMax) == sliceID
 }
 
@@ -7302,45 +7263,6 @@ func ipInCIDRMaskOrBoundsR62Search(rawIP string, rng esast.RangeAggBucket) bool 
 	return true
 }
 
-// murmurHash3X8632R62Search implements Apache Lucene `StringHelper.murmurhash3_x86_32(byte[], 0, len, seed)`.
-func murmurHash3X8632R62Search(data []byte, seed uint32) int32 {
-	const c1 uint32 = 0xcc9e2d51
-	const c2 uint32 = 0x1b873593
-	h1 := seed
-	roundedEnd := len(data) & ^0x3
-	for i := 0; i < roundedEnd; i += 4 {
-		k1 := binary.LittleEndian.Uint32(data[i : i+4])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-		h1 = (h1 << 13) | (h1 >> 19)
-		h1 = h1*5 + 0xe6546b64
-	}
-	var k1 uint32
-	switch len(data) & 0x03 {
-	case 3:
-		k1 = uint32(data[roundedEnd+2]) << 16
-		fallthrough
-	case 2:
-		k1 |= uint32(data[roundedEnd+1]) << 8
-		fallthrough
-	case 1:
-		k1 |= uint32(data[roundedEnd])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-	}
-	h1 ^= uint32(len(data)) // #nosec G115 -- intentional 32-bit MurmurHash3 length mix matching Lucene StringHelper
-	h1 ^= h1 >> 16
-	h1 *= 0x85ebca6b
-	h1 ^= h1 >> 13
-	h1 *= 0xc2b2ae35
-	h1 ^= h1 >> 16
-	return int32(h1) // #nosec G115 -- intentional signed 32-bit two's-complement hash matching Java int
-}
-
 // bitMixerMix64R62Search implements CarrotSearch HPPC `BitMixer.mix64(long)` used by ES `IncludeExclude`.
 func bitMixerMix64R62Search(z int64) int64 {
 	u := uint64(z) // #nosec G115 -- intentional two's-complement bit reinterpretation matching HPPC BitMixer.mix64
@@ -7397,7 +7319,7 @@ func matchesTermsPartitionR62Search(key string, fv map[string]any, fieldType str
 		}
 	}
 	seedU32 := uint32(uint64(seed) & 0xffffffff) // #nosec G115 -- intentional low-32-bit Java `(int) seed` narrowing
-	mh := murmurHash3X8632R62Search([]byte(key), seedU32)
+	mh := transpiler.LuceneMurmurHash3X8632([]byte(key), seedU32)
 	mixed := bitMixerMix32R62Search(mh)
 	return javaFloorMod64R62Search(int64(mixed), numPart) == part
 }

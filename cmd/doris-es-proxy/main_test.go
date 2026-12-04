@@ -1436,12 +1436,16 @@ func TestRound68_LazyDorisVersionReprobe(t *testing.T) {
 	}
 	srv.SetDorisDDLOptions(baseOpts)
 
-	probeCancel, probeDone := startLazyDorisVersionProbe(
+	probeCancel, probeDone := startLazyDorisBootstrapAndProbe(
 		context.Background(),
 		2*time.Millisecond,
 		sqlDB,
 		sqlBackend,
 		srv,
+		"",
+		false,
+		false,
+		true,
 		"auto",
 		baseOpts,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),

@@ -48,38 +48,6 @@ func r70CovBasicHdr(user, pass string) map[string]string {
 func TestRound70Cov_SearchAggs_MovingFnAndDateAndSpatialHelpers(t *testing.T) {
 	t.Parallel()
 
-	// 1. evalMovingFnWindowNullableRound60 (round60_search_painless.go)
-	if v, ok := evalMovingFnWindowNullableRound60([]float64{1, 2}, nil); ok || v != 0 {
-		t.Fatalf("expected (0,false) for nil spec, got (%v,%v)", v, ok)
-	}
-	if v, ok := evalMovingFnWindowNullableRound60([]float64{3, 4}, &esast.MovingAvgAggSpec{
-		Script: map[string]any{
-			"source": "return values.length > 0 ? values[0] * params.mult : null;",
-			"params": map[string]any{"mult": 2.5},
-		},
-	}); !ok || v != 7.5 {
-		t.Fatalf("expected (7.5,true), got (%v,%v)", v, ok)
-	}
-	if v, ok := evalMovingFnWindowNullableRound60([]float64{}, &esast.MovingAvgAggSpec{
-		Script: map[string]any{"source": "return null;"},
-	}); ok || v != 0 {
-		t.Fatalf("expected (0,false) for null script result, got (%v,%v)", v, ok)
-	}
-	if v, ok := evalMovingFnWindowNullableRound60([]float64{math.NaN()}, &esast.MovingAvgAggSpec{
-		Script: map[string]any{"source": "return values[0];"},
-	}); ok || v != 0 {
-		t.Fatalf("expected (0,false) for NaN script result, got (%v,%v)", v, ok)
-	}
-	if v, ok := evalMovingFnWindowNullableRound60(nil, &esast.MovingAvgAggSpec{Model: "simple"}); ok || v != 0 {
-		t.Fatalf("expected (0,false) for empty slice without script, got (%v,%v)", v, ok)
-	}
-	if v, ok := evalMovingFnWindowNullableRound60([]float64{2, 4}, &esast.MovingAvgAggSpec{Model: "simple"}); !ok || v != 3 {
-		t.Fatalf("expected (3,true) for simple model, got (%v,%v)", v, ok)
-	}
-	if v, ok := evalMovingFnWindowNullableRound60([]float64{math.NaN()}, &esast.MovingAvgAggSpec{Model: "simple"}); ok || v != 0 {
-		t.Fatalf("expected (0,false) for NaN simple model, got (%v,%v)", v, ok)
-	}
-
 	// 2. formatTSDBTimestampISOForConflictR63 (round63_search_aggs_runtime.go)
 	if got := formatTSDBTimestampISOForConflictR63(json.RawMessage(`{bad`)); got != "" {
 		t.Fatalf("expected empty for invalid json, got %q", got)

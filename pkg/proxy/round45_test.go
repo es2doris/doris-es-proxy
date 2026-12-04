@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -634,74 +633,6 @@ func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
 }
 
 func TestRound45HelperAndTypedKeysPrefixCoverage(t *testing.T) {
-	cases := []struct {
-		raw  string
-		want string
-	}{
-		{`{"significant_text":{"field":"f"}}`, "significant_text"},
-		{`{"significant_terms":{"field":"f"}}`, "sterms"},
-		{`{"terms":{"field":"f"}}`, "sterms"},
-		{`{"date_histogram":{"field":"f"}}`, "date_histogram"},
-		{`{"histogram":{"field":"f","interval":10}}`, "histogram"},
-		{`{"date_range":{"field":"f"}}`, "date_range"},
-		{`{"ip_range":{"field":"f"}}`, "ip_range"},
-		{`{"range":{"field":"f"}}`, "range"},
-		{`{"filters":{"filters":{"a":{"match_all":{}}}}}`, "filters"},
-		{`{"filter":{"match_all":{}}}`, "filter"},
-		{`{"missing":{"field":"f"}}`, "missing"},
-		{`{"nested":{"path":"p"}}`, "nested"},
-		{`{"reverse_nested":{}}`, "reverse_nested"},
-		{`{"global":{}}`, "global"},
-		{`{"diversified_sampler":{"field":"f"}}`, "diversified_sampler"},
-		{`{"sampler":{}}`, "sampler"},
-		{`{"composite":{"sources":[{"s":{"terms":{"field":"f"}}}]}}`, "composite"},
-		{`{"avg":{"field":"f"}}`, "avg"},
-		{`{"sum":{"field":"f"}}`, "sum"},
-		{`{"min":{"field":"f"}}`, "min"},
-		{`{"max":{"field":"f"}}`, "max"},
-		{`{"value_count":{"field":"f"}}`, "value_count"},
-		{`{"cardinality":{"field":"f"}}`, "cardinality"},
-		{`{"extended_stats":{"field":"f"}}`, "extended_stats"},
-		{`{"stats":{"field":"f"}}`, "stats"},
-		{`{"string_stats":{"field":"f"}}`, "string_stats"},
-		{`{"percentiles":{"field":"f"}}`, "tdigest_percentiles"},
-		{`{"percentile_ranks":{"field":"f","values":[10]}}`, "tdigest_percentile_ranks"},
-		{`{"boxplot":{"field":"f"}}`, "boxplot"},
-		{`{"top_hits":{}}`, "top_hits"},
-		{`{"top_metrics":{"metrics":[{"field":"f"}],"sort":[{"f":"desc"}]}}`, "top_metrics"},
-		{`{"scripted_metric":{"map_script":"1"}}`, "scripted_metric"},
-		{`{"rate":{"field":"f"}}`, "rate"},
-		{`{"avg_bucket":{"buckets_path":"p"}}`, "avg_bucket"},
-		{`{"sum_bucket":{"buckets_path":"p"}}`, "sum_bucket"},
-		{`{"min_bucket":{"buckets_path":"p"}}`, "min_bucket"},
-		{`{"max_bucket":{"buckets_path":"p"}}`, "max_bucket"},
-		{`{"stats_bucket":{"buckets_path":"p"}}`, "stats_bucket"},
-		{`{"extended_stats_bucket":{"buckets_path":"p"}}`, "extended_stats_bucket"},
-		{`{"percentiles_bucket":{"buckets_path":"p"}}`, "percentiles_bucket"},
-		{`{"derivative":{"buckets_path":"p"}}`, "derivative"},
-		{`{"cumulative_cardinality":{"buckets_path":"p"}}`, "cumulative_cardinality"},
-		{`{"cumulative_sum":{"buckets_path":"p"}}`, "cumulative_sum"},
-		{`{"moving_avg":{"buckets_path":"p"}}`, "moving_avg"},
-		{`{"moving_fn":{"buckets_path":"p","window":5,"script":"1"}}`, "moving_fn"},
-		{`{"serial_diff":{"buckets_path":"p"}}`, "serial_diff"},
-		{`{"normalize":{"buckets_path":"p","method":" rescale_0_1"}}`, "normalize"},
-		{`{"bucket_script":{"buckets_path":{"a":"p"},"script":"params.a"}}`, "bucket_script"},
-		{`{"bucket_sort":{}}`, "bucket_sort"},
-		{`{"bucket_selector":{"buckets_path":{"a":"p"},"script":"params.a > 0"}}`, "bucket_selector"},
-	}
-	for _, tc := range cases {
-		var spec esast.AggSpec
-		if err := json.Unmarshal([]byte(tc.raw), &spec); err != nil {
-			t.Fatalf("unmarshal %s failed: %v", tc.raw, err)
-		}
-		if got := aggTypePrefix(spec); got != tc.want {
-			t.Fatalf("aggTypePrefix(%s) = %q, want %q", tc.raw, got, tc.want)
-		}
-	}
-	if got := aggTypePrefix(esast.AggSpec{}); got != "agg" {
-		t.Fatalf("aggTypePrefix(empty) = %q, want agg", got)
-	}
-
 	if isTableNotFoundError(nil) || !isTableNotFoundError(fmt.Errorf("Unknown table 'foo'")) {
 		t.Fatalf("unexpected isTableNotFoundError result")
 	}

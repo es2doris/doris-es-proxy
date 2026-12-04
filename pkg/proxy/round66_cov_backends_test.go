@@ -1137,9 +1137,6 @@ func TestRound66CovBackends_UnitAggsSpatialSettingsHalfFloatAndShredderEdges(t *
 		if err := json.Unmarshal([]byte(j), &sp); err != nil {
 			t.Fatalf("AggSpec %s unmarshal failed: %v", j, err)
 		}
-		if pref := aggTypePrefix(sp); pref == "" {
-			t.Fatalf("empty aggTypePrefix for %s", j)
-		}
 		_ = typedKeyPrefixForAggSpecR65(sp)
 		k := fmt.Sprintf("a%d", i)
 		rollupSpecs[k] = sp

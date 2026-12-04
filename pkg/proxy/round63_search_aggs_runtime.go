@@ -3909,27 +3909,6 @@ func rewriteTranspilerMaxRegexLengthErrorR63(errMsg string) string {
 	return errMsg[:pIdx] + fmt.Sprintf("The length of regex [%d] used in the Regexp Query request has exceeded the allowed maximum of [%s]", uLen, maxStr) + tail
 }
 
-func orderMatchedQueriesByRawSourceR63(rawSrc []byte, names []any) []any {
-	if len(rawSrc) == 0 || len(names) <= 1 {
-		return names
-	}
-	out := append([]any(nil), names...)
-	sort.SliceStable(out, func(i, j int) bool {
-		si, oki := out[i].(string)
-		sj, okj := out[j].(string)
-		if !oki || !okj {
-			return false
-		}
-		pi := bytes.Index(rawSrc, []byte(`"`+si+`"`))
-		pj := bytes.Index(rawSrc, []byte(`"`+sj+`"`))
-		if pi >= 0 && pj >= 0 && pi != pj {
-			return pi < pj
-		}
-		return false
-	})
-	return out
-}
-
 func (s *Server) handleCacheClearR63(w http.ResponseWriter, r *http.Request) {
 	rec := httptest.NewRecorder()
 	s.handleCacheClear(rec, r)

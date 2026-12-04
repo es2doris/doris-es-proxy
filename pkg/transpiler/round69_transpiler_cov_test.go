@@ -1161,15 +1161,7 @@ func TestRound69CovTranspiler_Wave4_PredicatesAndValidators(t *testing.T) {
 		_ = tr.compileWildcardPredicate("items.name", "val*", ci, inItemsLam)
 	}
 
-	// 2. transpiler.go L16041-16195: parseUnsignedLongRawBound, validateHistogramBoundsSpec, validateDateHistogramSpec
-	for _, ub := range []any{
-		uint64(10), int(-1), int(5), int64(-2), int64(7),
-		math.NaN(), float64(-1.5), float64(1e25), float64(3.0), float64(3.5),
-		json.Number("10"), json.Number("-3"), json.Number("1e25"), json.Number("2.0"), json.Number("2.5"), json.Number("bad"),
-		"", "10", "-3", "1e25", "2.0", "2.5", "bad", struct{}{},
-	} {
-		_, _, _, _, _, _ = parseUnsignedLongRawBound(ub)
-	}
+	// 2. transpiler.go: validateHistogramBoundsSpec, validateDateHistogramSpec
 	for _, hb := range []*esast.HistogramBoundsSpec{
 		{Min: "bad"},
 		{Max: "bad"},

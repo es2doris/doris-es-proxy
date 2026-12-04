@@ -6523,7 +6523,7 @@ func ApplyGeoGridProcessorR64(doc map[string]any, cfg map[string]any) error {
 
 	switch tileType {
 	case "geotile":
-		_, leftLon, _, rightLon, zoom, x, y, ok := decodeGeotileBoundsR64(cellStr)
+		_, leftLon, _, rightLon, zoom, x, y, ok := spatial.DecodeGeotileBounds(cellStr)
 		if !ok {
 			return fmt.Errorf("illegal_argument_exception: invalid geotile [%s]", cellStr)
 		}
@@ -6559,7 +6559,7 @@ func ApplyGeoGridProcessorR64(doc map[string]any, cfg map[string]any) error {
 		}
 
 	case "geohash":
-		latMin, latMax, lonMin, lonMax, ok := decodeGeohashBBoxR61Search(cellStr)
+		latMin, latMax, lonMin, lonMax, ok := spatial.DecodeGeohashBBox(cellStr)
 		if !ok {
 			return fmt.Errorf("illegal_argument_exception: invalid geohash [%s]", cellStr)
 		}

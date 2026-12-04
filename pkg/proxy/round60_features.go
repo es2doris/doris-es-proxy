@@ -28,7 +28,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/bits"
 	"net/http"
 	"runtime"
 	"sort"
@@ -40,6 +39,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
+	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
 func catIndexUUID22(indexName string) string {
@@ -851,45 +851,7 @@ func esMurmur3HashUTF16LE(routing string) int32 {
 		buf[i*2] = byte(cu) // #nosec G115 -- intentional UTF-16LE low byte
 		buf[i*2+1] = byte(cu >> 8)
 	}
-	const (
-		c1 uint32 = 0xcc9e2d51
-		c2 uint32 = 0x1b873593
-	)
-	var h1 uint32
-	nblocks := byteLen / 4
-	for i := 0; i < nblocks; i++ {
-		off := i * 4
-		k1 := uint32(buf[off]) | uint32(buf[off+1])<<8 | uint32(buf[off+2])<<16 | uint32(buf[off+3])<<24
-		k1 *= c1
-		k1 = bits.RotateLeft32(k1, 15)
-		k1 *= c2
-		h1 ^= k1
-		h1 = bits.RotateLeft32(h1, 13)
-		h1 = h1*5 + 0xe6546b64
-	}
-	tail := buf[nblocks*4:]
-	var k1 uint32
-	switch len(tail) {
-	case 3:
-		k1 ^= uint32(tail[2]) << 16
-		fallthrough
-	case 2:
-		k1 ^= uint32(tail[1]) << 8
-		fallthrough
-	case 1:
-		k1 ^= uint32(tail[0])
-		k1 *= c1
-		k1 = bits.RotateLeft32(k1, 15)
-		k1 *= c2
-		h1 ^= k1
-	}
-	h1 ^= uint32(byteLen) // #nosec G115 -- MurmurHash3_x86_32 length mix
-	h1 ^= h1 >> 16
-	h1 *= 0x85ebca6b
-	h1 ^= h1 >> 13
-	h1 *= 0xc2b2ae35
-	h1 ^= h1 >> 16
-	return int32(h1) // #nosec G115 -- Java signed 32-bit hash
+	return transpiler.LuceneMurmurHash3X8632(buf, 0)
 }
 
 func esFloorMod(x, y int) int {

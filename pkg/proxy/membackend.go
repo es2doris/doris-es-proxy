@@ -30,7 +30,6 @@ import (
 	"log"
 	"math"
 	"math/big"
-	"math/bits"
 	"math/rand"
 	"net"
 	"net/netip"
@@ -46,6 +45,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
+	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
 // MemoryBackend is a stateful in-process Apache Doris storage & SQL execution emulator
@@ -887,9 +887,7 @@ var (
 	reAggSubPercentileRankWgt   = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\(COALESCE\\(100\\.0 \\* SUM\\(CASE WHEN (.+?) <= ([0-9.eE+-]+) THEN (.+?) ELSE 0\\.0 END\\) / NULLIF\\(SUM\\((.+?)\\), 0\\), 0\\) AS DOUBLE\\) AS `_doc_count` FROM (.+) WHERE (.+?) GROUP BY `_bucket_key`$")
 	reAggFilter                 = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '(_filter|_global|_reverse_nested|_sampler|_children|_parent)' AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+))?$")
 	reAggMissing                = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '_missing' AS `_bucket_key`, CAST\\(COUNT\\(\\*\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` WHERE (?:\\((.+)\\) AND )?NOT \\((.+)\\)$")
-	reAggCardArray              = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '_metric' AS `_bucket_key`, CAST\\(COUNT\\(DISTINCT `_elem`\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(`([^`]+)`\\) `_t` AS `_elem` WHERE (?:\\((.+)\\) AND )?`_elem` IS NOT NULL$")
 	reAggCardScalar             = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '_metric' AS `_bucket_key`, CAST\\(COUNT\\(DISTINCT (.+?)\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+))?$")
-	reAggValueCountArray        = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '_metric' AS `_bucket_key`, CAST\\(COUNT\\(`_elem`\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(`([^`]+)`\\) `_t` AS `_elem` WHERE (?:\\((.+)\\) AND )?`_elem` IS NOT NULL$")
 	reAggValueCountScalar       = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '_metric' AS `_bucket_key`, CAST\\(COUNT\\((.+?)\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+))?$")
 	reAggMetric                 = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '(_metric|_avg_weight|_stats_[a-z_]+)' AS `_bucket_key`, CAST\\(COALESCE\\((AVG|SUM|MIN|MAX|COUNT|STDDEV_POP)\\((.+?)\\), 0\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+))?$")
 	reAggPercentile             = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '([^']+)' AS `_bucket_key`, CAST\\(COALESCE\\(PERCENTILE_APPROX\\((.+?), ([0-9.]+)\\), 0\\) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched`(?: LATERAL VIEW EXPLODE\\(.+?\\) `_(?:nt|t)` AS `_(?:nel|elem)`)?)(?: WHERE (.+))?$")
@@ -1600,23 +1598,6 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		return []AggRow{{AggName: aggName, BucketKey: "_missing", DocCount: cnt, Value: float64(cnt)}}
 	}
 
-	if m := reAggCardArray.FindStringSubmatch(branch); m != nil {
-		aggName, arrCol, extraWhere := m[1], m[2], m[3]
-		seen := make(map[string]bool)
-		for _, row := range baseRows {
-			if extraWhere != "" && !evalWhereExpr(row, extraWhere) {
-				continue
-			}
-			for _, elem := range toStringSlice(row[arrCol]) {
-				if elem != "" {
-					seen[elem] = true
-				}
-			}
-		}
-		cnt := int64(len(seen))
-		return []AggRow{{AggName: aggName, BucketKey: "_metric", DocCount: cnt, Value: float64(cnt)}}
-	}
-
 	if m := reAggCardScalar.FindStringSubmatch(branch); m != nil {
 		aggName, colExpr, extraWhere := m[1], m[2], m[3]
 		seen := make(map[string]bool)
@@ -1629,22 +1610,6 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 			}
 		}
 		cnt := int64(len(seen))
-		return []AggRow{{AggName: aggName, BucketKey: "_metric", DocCount: cnt, Value: float64(cnt)}}
-	}
-
-	if m := reAggValueCountArray.FindStringSubmatch(branch); m != nil {
-		aggName, arrCol, extraWhere := m[1], m[2], m[3]
-		var cnt int64
-		for _, row := range baseRows {
-			if extraWhere != "" && !evalWhereExpr(row, extraWhere) {
-				continue
-			}
-			for _, elem := range toStringSlice(row[arrCol]) {
-				if elem != "" {
-					cnt++
-				}
-			}
-		}
 		return []AggRow{{AggName: aggName, BucketKey: "_metric", DocCount: cnt, Value: float64(cnt)}}
 	}
 
@@ -8344,52 +8309,8 @@ func evalColumnFuncR62Mem(row map[string]any, colExpr string) (any, bool) {
 			}
 			buf = append(buf, []byte(fmt.Sprintf("%v", av))...)
 		}
-		return int64(murmurHash3x8632R62Mem(buf, 104729)), true
+		return int64(transpiler.LuceneMurmurHash3X8632(buf, 104729)), true
 	}
 
 	return nil, false
-}
-
-// murmurHash3x8632R62Mem emulates Doris's `MURMUR_HASH3_32(...)` function (`MURMUR_SEED = 104729`).
-func murmurHash3x8632R62Mem(data []byte, seed uint32) int32 {
-	const (
-		c1 uint32 = 0xcc9e2d51
-		c2 uint32 = 0x1b873593
-	)
-	h1 := seed
-	nblocks := len(data) / 4
-	for i := 0; i < nblocks; i++ {
-		k1 := binary.LittleEndian.Uint32(data[i*4 : (i+1)*4])
-		k1 *= c1
-		k1 = bits.RotateLeft32(k1, 15)
-		k1 *= c2
-		h1 ^= k1
-		h1 = bits.RotateLeft32(h1, 13)
-		h1 = h1*5 + 0xe6546b64
-	}
-	tail := data[nblocks*4:]
-	var k1 uint32
-	switch len(tail) {
-	case 3:
-		k1 ^= uint32(tail[2]) << 16
-		fallthrough
-	case 2:
-		k1 ^= uint32(tail[1]) << 8
-		fallthrough
-	case 1:
-		k1 ^= uint32(tail[0])
-		k1 *= c1
-		k1 = bits.RotateLeft32(k1, 15)
-		k1 *= c2
-		h1 ^= k1
-	}
-	// #nosec G115 -- MurmurHash3 32-bit length finalizer
-	h1 ^= uint32(len(data))
-	h1 ^= h1 >> 16
-	h1 *= 0x85ebca6b
-	h1 ^= h1 >> 13
-	h1 *= 0xc2b2ae35
-	h1 ^= h1 >> 16
-	// #nosec G115 -- Doris MURMUR_HASH3_32 returns signed 32-bit INT
-	return int32(h1)
 }
