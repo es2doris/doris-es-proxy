@@ -279,7 +279,7 @@ func TestRound60CoverageTasksEndpointsAndLifecycle(t *testing.T) {
 	}
 	for _, bq := range byQueryErrors {
 		req := httptest.NewRequest(http.MethodPost, bq.path, nil)
-		if _, _, _, st, _, _ := validateByQueryPreflightRound60(req, []byte(bq.body), bq.isDel); st != http.StatusBadRequest {
+		if _, _, _, _, st, _, _ := srv.validateByQueryPreflightWithWarningsRound61(httptest.NewRecorder(), req, []byte(bq.body), bq.isDel); st != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s %s, got %d", bq.path, bq.body, st)
 		}
 	}
@@ -653,14 +653,6 @@ func TestRound60CoverageSearchPainlessAndExplain(t *testing.T) {
 		t.Fatal("expected false for text emit context")
 	}
 
-	// evalMovingFnWindowNullableRound60 empty & non-empty windows
-	if v, ok := evalMovingFnWindowNullableRound60(nil, &esast.MovingAvgAggSpec{Script: "return MovingFunctions.sum(values);"}); !ok || v != 0 {
-		t.Fatalf("expected 0.0 for empty MovingFunctions.sum, got %v %v", v, ok)
-	}
-	if _, ok := evalMovingFnWindowNullableRound60(nil, &esast.MovingAvgAggSpec{Script: "return MovingFunctions.max(values);"}); ok {
-		t.Fatal("expected null (ok=false) for empty MovingFunctions.max")
-	}
-
 	// extractExplainTopBoostRound60 across all query variants
 	boostQueries := []string{
 		`{"query":{"match_all":{"boost":2.5}}}`,
@@ -936,10 +928,6 @@ func TestRound60CoverageTranspilerHooksMappingsTypedKeysHDRMaxBuckets(t *testing
 
 	// 3. Direct helper edge branches in round60_transpiler_hooks.go
 	idxSch := srv.resolvePrimarySchemaForTypedKeysRound60(context.Background(), "r60-hooks")
-	for _, v := range []any{nil, float64(1.5), math.NaN(), float32(2.5), int(3), int64(4), uint64(5), json.Number("6.5"), true, false, "7.25", "2024-05-01T00:00:00Z", "not-num"} {
-		_, _ = coerceHDRFloatRound60(v, idxSch, "dt")
-	}
-
 	for _, dt := range []schema.DorisScalarType{schema.DorisLargeInt, schema.DorisBigInt, schema.DorisDouble, schema.DorisBoolean} {
 		customSch := &schema.IndexSchema{
 			Fields: map[string]schema.FieldBinding{

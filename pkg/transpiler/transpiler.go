@@ -187,7 +187,7 @@ func CollectBM25QueryRequirements(req *esast.SearchRequest, sc *schema.IndexSche
 		_ = tr.CompileQuery(req.Query, true, nil)
 	}
 	for i := range req.Rescore {
-		if req.Rescore[i].Query.RescoreQuery != nil {
+		if req.Rescore[i].Query != nil && req.Rescore[i].Query.RescoreQuery != nil {
 			_ = tr.CompileQuery(req.Rescore[i].Query.RescoreQuery, true, nil)
 		}
 	}
@@ -710,6 +710,7 @@ func (t *Transpiler) validateAggsDocValuesDepthWithParent(aggs map[string]esast.
 		if spec.Missing != nil {
 			checkFieldForAgg(spec.Missing.Field, "missing", false, nctx)
 		}
+		t.validateMLAggsDepthR71(name, spec, nctx)
 		if spec.Nested != nil && spec.Nested.Path != "" {
 			t.validateAggsDocValuesDepthWithParent(spec.SubAggs(), &nestedCtx{nestedPath: spec.Nested.Path}, depth+1, depth == 0 || onlyNestedAncestors)
 		} else if spec.Filter != nil || spec.Global != nil || spec.EffectiveSampler() != nil {
@@ -1008,7 +1009,9 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		if req.Collapse != nil && req.Collapse.Field != "" {
 			bCollapse := t.Schema.ResolveEffectiveField(req.Collapse.Field, true)
 			collapseCol := t.sqlColumnRef(req.Collapse.Field, true, nil)
-			if bCollapse.Kind == schema.StoragePromotedArray || bCollapse.Kind == schema.StorageNestedSubfield {
+			if t.isAutoPartitionDateField(bCollapse) {
+				collapseCol = t.autoPartitionEpochMillisSQLExpr(req.Collapse.Field, bCollapse)
+			} else if bCollapse.Kind == schema.StoragePromotedArray || bCollapse.Kind == schema.StorageNestedSubfield {
 				if arrCol := bCollapse.EffectiveArrayColumn(true); arrCol != "" {
 					collapseCol = fmt.Sprintf("element_at(`%s`, 1)", arrCol)
 				}
@@ -1512,7 +1515,7 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 					if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 						elemExpr = "CAST(_x AS STRING)"
 					}
-					arrPred := fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND %s REGEXP %s, %s)", elemExpr, quoteStr(pat), arrColExpr)
+					arrPred := fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND %s REGEXP %s, %s)", elemExpr, quoteStr(pat), typedArrayExistsArg(b, arrColExpr))
 					return arrPred, arrPred, false
 				}
 				col := t.sqlColumnRef(field, true, nctx)
@@ -1547,7 +1550,7 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 				if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 					elemExpr = "CAST(_x AS STRING)"
 				}
-				arrPred := fmt.Sprintf("array_exists(_x -> %s, %s)", compiledRE.ArrayElemSQL(elemExpr), arrColExpr)
+				arrPred := fmt.Sprintf("array_exists(_x -> %s, %s)", compiledRE.ArrayElemSQL(elemExpr), typedArrayExistsArg(b, arrColExpr))
 				return arrPred, arrPred, false
 			}
 			col := t.sqlColumnRef(field, true, nctx)
@@ -5855,12 +5858,17 @@ func (t *Transpiler) compileDecayFunction(decayType string, df *esast.DecayFunct
 		if isArrayField {
 			arrCol := fmt.Sprintf("`%s`", b.EffectiveArrayColumn(true))
 			notNullCond = fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) > 0)", arrCol, arrCol)
+			elemExpr := fmt.Sprintf("TRY_CAST(element_at(%s, 1) AS DOUBLE)", arrCol)
+			mapValExpr := "TRY_CAST(_x AS DOUBLE)"
+			if b.ESType == "date_nanos" {
+				elemExpr = fmt.Sprintf("(TRY_CAST(element_at(%s, 1) AS DOUBLE) / 1000000.0)", arrCol)
+				mapValExpr = "(TRY_CAST(_x AS DOUBLE) / 1000000.0)"
+			}
 			if isInLambdaCtxR67(nctx) {
-				elemExpr := fmt.Sprintf("TRY_CAST(element_at(%s, 1) AS DOUBLE)", arrCol)
 				distExpr = fmt.Sprintf("ABS(COALESCE(%s, %.4f) - %.4f)", elemExpr, float64(originMs), float64(originMs))
 			} else {
 				arrFn := resolveDecayArrayFn(df.MultiValueMode)
-				distExpr = fmt.Sprintf("COALESCE(%s(array_map(_x -> ABS(TRY_CAST(_x AS DOUBLE) - %.4f), %s)), 0.0)", arrFn, float64(originMs), arrCol)
+				distExpr = fmt.Sprintf("COALESCE(%s(array_map(_x -> ABS(%s - %.4f), %s)), 0.0)", arrFn, mapValExpr, float64(originMs), arrCol)
 			}
 		} else {
 			col := t.sqlNumericColumnRef(df.Field, nctx)
@@ -8355,7 +8363,9 @@ func (t *Transpiler) appendAggBranches(
 				}
 			} else {
 				col := t.sqlColumnRef(effField, true, nil)
-				if b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effField != "" {
+				if effField != "" && t.isAutoPartitionDateField(b) {
+					col = t.autoPartitionEpochMillisSQLExpr(effField, b)
+				} else if b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effField != "" {
 					col = t.sqlTypedColumnRef(effField, uint64(math.MaxUint64), true, nil)
 				}
 				rawCol := col
@@ -9094,7 +9104,7 @@ func (t *Transpiler) appendAggBranches(
 				if spec.Cardinality.Missing != nil {
 					missLit := quoteStr(formatMissingScalar(spec.Cardinality.Missing))
 					valExpr = fmt.Sprintf("COALESCE(`_elem`, %s)", missLit)
-					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 					wClause = ""
 					if extraWhere != "" {
 						wClause = " WHERE " + extraWhere
@@ -9112,6 +9122,9 @@ func (t *Transpiler) appendAggBranches(
 				))
 			} else {
 				col := t.sqlColumnRef(effCardField, true, nil)
+				if effCardField != "" && t.isAutoPartitionDateField(b) {
+					col = t.autoPartitionEpochMillisSQLExpr(effCardField, b)
+				}
 				if spec.Cardinality.Missing != nil && effCardField != "" {
 					col = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", col, quoteStr(formatMissingScalar(spec.Cardinality.Missing)))
 				}
@@ -9294,7 +9307,7 @@ func (t *Transpiler) appendAggBranches(
 				if spec.StringStats.Missing != nil {
 					missLit := quoteStr(formatMissingScalar(spec.StringStats.Missing))
 					valExpr = fmt.Sprintf("COALESCE(CAST(`_nel` AS STRING), %s)", missLit)
-					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+					explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 					wCond = ""
 					if extraWhere != "" {
 						wCond = " WHERE " + extraWhere
@@ -9395,7 +9408,7 @@ func (t *Transpiler) appendAggBranches(
 					if spec.Boxplot.Missing != nil {
 						if mf, ok := resolveHistogramMissingFloat(spec.Boxplot.Missing); ok {
 							valExpr = fmt.Sprintf("COALESCE(TRY_CAST(`_nel` AS DOUBLE), %s)", strconv.FormatFloat(mf, 'f', -1, 64))
-							explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+							explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 							wCond = ""
 							if extraWhere != "" {
 								wCond = " WHERE " + extraWhere
@@ -10521,7 +10534,7 @@ func (t *Transpiler) appendAggBranches(
 				wCond := "`_elem` IS NOT NULL"
 				if spec.RareTerms.Missing != nil {
 					missingLit := quoteStr(formatMissingScalar(spec.RareTerms.Missing))
-					rtFrom = fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END) `_t` AS `_elem`", arrCol, arrCol, arrCol)
+					rtFrom = fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END) `_t` AS `_elem`", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 					bucketKeyExpr = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", elemValExpr, missingLit)
 					wCond = "1=1"
 				}
@@ -10872,7 +10885,7 @@ func (t *Transpiler) appendValueCountAggBranchWithMissingAndScript(branches *[]s
 		if missing != nil {
 			missLit := quoteStr(formatMissingScalar(missing))
 			valExpr = fmt.Sprintf("COALESCE(`_elem`, %s)", missLit)
-			explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+			explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 			wClause = ""
 			if extraWhere != "" {
 				wClause = " WHERE " + extraWhere
@@ -14153,7 +14166,7 @@ func (t *Transpiler) appendMetricAggBranchWithMissingAndScript(branches *[]strin
 		if missing != nil {
 			if mf, ok := resolveHistogramMissingFloat(missing); ok {
 				valExpr = fmt.Sprintf("COALESCE(%s, %s)", valExpr, strconv.FormatFloat(mf, 'f', -1, 64))
-				explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [NULL] ELSE `%s` END", arrCol, arrCol, arrCol)
+				explodeExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, nullSingletonArraySQL(b), arrCol)
 				wClause = ""
 				if extraWhere != "" {
 					wClause = " WHERE " + extraWhere
@@ -16068,6 +16081,13 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 
 	switch b.Kind {
 	case schema.StoragePromotedScalar:
+		if t.isAutoPartitionDateField(b) {
+			msExpr := t.autoPartitionEpochMillisSQLExpr(field, b)
+			if castType != "" && castType != "BIGINT" {
+				return fmt.Sprintf("TRY_CAST(%s AS %s)", msExpr, castType)
+			}
+			return msExpr
+		}
 		if b.ESType == "unsigned_long" && b.DorisType != schema.DorisLargeInt && (castType == "LARGEINT" || castType == "DOUBLE") && effField != "" {
 			break
 		}
@@ -16232,95 +16252,24 @@ func quoteValue(v any) string {
 	}
 }
 
+func typedArrayExistsArg(b schema.FieldBinding, arrExpr string) string {
+	if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
+		return fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<LARGEINT>))", arrExpr)
+	}
+	if b.DorisType == schema.DorisFloatArray {
+		return fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<FLOAT>))", arrExpr)
+	}
+	return arrExpr
+}
+
 func nullSingletonArraySQL(b schema.FieldBinding) string {
 	if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 		return "CAST([NULL] AS ARRAY<LARGEINT>)"
 	}
-	return "[NULL]"
-}
-
-func parseUnsignedLongRawBound(v any) (uVal uint64, fVal float64, isExactUint, isNeg, isAboveMax, ok bool) {
-	switch nv := v.(type) {
-	case uint64:
-		return nv, float64(nv), true, false, false, true
-	case int:
-		if nv < 0 {
-			return 0, float64(nv), false, true, false, true
-		}
-		return uint64(nv), float64(nv), true, false, false, true
-	case int64:
-		if nv < 0 {
-			return 0, float64(nv), false, true, false, true
-		}
-		return uint64(nv), float64(nv), true, false, false, true
-	case float64:
-		if math.IsNaN(nv) {
-			return 0, 0, false, false, false, false
-		}
-		if nv < 0 {
-			return 0, nv, false, true, false, true
-		}
-		if nv >= 18446744073709551616.0 || math.IsInf(nv, 1) {
-			return 0, nv, false, false, true, true
-		}
-		if nv == math.Trunc(nv) {
-			return uint64(nv), nv, true, false, false, true
-		}
-		return 0, nv, false, false, false, true
-	case json.Number:
-		s := strings.TrimSpace(nv.String())
-		if u, err := strconv.ParseUint(s, 10, 64); err == nil {
-			return u, float64(u), true, false, false, true
-		}
-		if iv, err := nv.Int64(); err == nil {
-			if iv < 0 {
-				return 0, float64(iv), false, true, false, true
-			}
-			return uint64(iv), float64(iv), true, false, false, true
-		}
-		if f, err := nv.Float64(); err == nil && !math.IsNaN(f) {
-			if f < 0 {
-				return 0, f, false, true, false, true
-			}
-			if f >= 18446744073709551616.0 || math.IsInf(f, 1) {
-				return 0, f, false, false, true, true
-			}
-			if f == math.Trunc(f) {
-				return uint64(f), f, true, false, false, true
-			}
-			return 0, f, false, false, false, true
-		}
-		return 0, 0, false, false, false, false
-	case string:
-		trimmed := strings.TrimSpace(nv)
-		if trimmed == "" {
-			return 0, 0, false, false, false, false
-		}
-		if u, err := strconv.ParseUint(trimmed, 10, 64); err == nil {
-			return u, float64(u), true, false, false, true
-		}
-		if iv, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
-			if iv < 0 {
-				return 0, float64(iv), false, true, false, true
-			}
-			return uint64(iv), float64(iv), true, false, false, true
-		}
-		if f, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(f) {
-			if f < 0 {
-				return 0, f, false, true, false, true
-			}
-			if f >= 18446744073709551616.0 || math.IsInf(f, 1) {
-				return 0, f, false, false, true, true
-			}
-			if f == math.Trunc(f) {
-				return uint64(f), f, true, false, false, true
-			}
-			return 0, f, false, false, false, true
-		}
-		return 0, 0, false, false, false, false
-	default:
-		return 0, 0, false, false, false, false
+	if b.DorisType == schema.DorisFloatArray {
+		return "CAST([NULL] AS ARRAY<FLOAT>)"
 	}
+	return "CAST([NULL] AS ARRAY<STRING>)"
 }
 
 func normalizeUnsignedLongRangeBounds(gt, gte, lt, lte any) (outGT, outGTE, outLT, outLTE any, ok bool) {
@@ -19297,102 +19246,7 @@ func (t *Transpiler) compileRuleQuery(rq *esast.RuleQuerySpec, inScoring bool, n
 }
 
 func (t *Transpiler) compileSparseVectorQuery(sv *esast.SparseVectorQuerySpec, inScoring bool, nctx *nestedCtx) CompiledQuery {
-	if sv == nil || strings.TrimSpace(sv.Field) == "" {
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	resolvedField, b := t.resolveFieldInNestedCtx(sv.Field, false, nctx)
-	if !t.checkFieldSearchable(resolvedField, b) {
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	if t.Schema != nil && len(t.Schema.Fields) > 0 && b.ESType != "" && b.ESType != "sparse_vector" && b.ESType != "rank_features" {
-		if t.searchErr == nil {
-			t.searchErr = fmt.Errorf("query_shard_exception: cannot execute [sparse_vector] query on [%s] of type [%s]; must be [sparse_vector] or [rank_features]", resolvedField, b.ESType)
-		}
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	weights := make(map[string]float64)
-	if effToks := sv.EffectiveTokens(); len(effToks) > 0 {
-		for k, w := range effToks {
-			if tk := strings.TrimSpace(k); tk != "" && w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0) {
-				weights[tk] = w
-			}
-		}
-	} else if qt := strings.TrimSpace(sv.EffectiveQueryText()); qt != "" {
-		for _, tok := range strings.Fields(strings.ToLower(qt)) {
-			weights[tok] += 1.0
-		}
-	}
-	if len(weights) == 0 {
-		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
-	}
-	toks := sortedMapKeys(weights)
-	var retrieveConds []string
-	var allConds []string
-	var scoreTerms []string
-	var prunedScoreTerms []string
-	var weightThreshold float64
-	hasThreshold := false
-	onlyScorePruned := false
-	if sv.Prune != nil && *sv.Prune && sv.PruningConfig != nil {
-		if twt, ok := parseFiniteFloatValue(sv.PruningConfig["tokens_weight_threshold"]); ok {
-			weightThreshold = twt
-			hasThreshold = true
-		}
-		if osp, ok := normalizeBooleanQueryValue(sv.PruningConfig["only_score_pruned_tokens"]); ok {
-			onlyScorePruned = osp
-		}
-	}
-	for _, tok := range toks {
-		w := weights[tok]
-		col := t.buildSparseVectorTokenMaxWeightExprR63(resolvedField, tok, nctx)
-		cond := fmt.Sprintf("(%s IS NOT NULL AND %s > 0)", col, col)
-		allConds = append(allConds, cond)
-		sTerm := fmt.Sprintf("(GREATEST(COALESCE(TRY_CAST(%s AS DOUBLE), 0.0), 0.0) * %g)", col, w)
-		scoreTerms = append(scoreTerms, sTerm)
-		if !hasThreshold || w >= weightThreshold {
-			if !hasThreshold || !onlyScorePruned {
-				retrieveConds = append(retrieveConds, cond)
-			}
-			prunedScoreTerms = append(prunedScoreTerms, sTerm)
-		}
-	}
-	if len(retrieveConds) == 0 {
-		retrieveConds = allConds
-	}
-	if len(prunedScoreTerms) == 0 {
-		prunedScoreTerms = scoreTerms
-	}
-	whereSQL := retrieveConds[0]
-	if len(retrieveConds) > 1 {
-		whereSQL = "(" + strings.Join(retrieveConds, " OR ") + ")"
-	}
-	if sv.Filter != nil {
-		fc := t.CompileQuery(sv.Filter, false, nctx)
-		whereSQL = fmt.Sprintf("(%s AND (%s))", whereSQL, fc.WhereSQL)
-	}
-	scoreSQL := "0.0"
-	if inScoring {
-		boost := 1.0
-		if sv.Boost != nil {
-			boost = *sv.Boost
-		}
-		if boost != 0 {
-			effTerms := scoreTerms
-			if hasThreshold && onlyScorePruned {
-				effTerms = prunedScoreTerms
-			}
-			sumExpr := effTerms[0]
-			if len(effTerms) > 1 {
-				sumExpr = "(" + strings.Join(effTerms, " + ") + ")"
-			}
-			if boost != 1.0 {
-				scoreSQL = fmt.Sprintf("(%g * %s)", boost, sumExpr)
-			} else {
-				scoreSQL = sumExpr
-			}
-		}
-	}
-	return CompiledQuery{WhereSQL: whereSQL, SafeWhereSQL: whereSQL, ScoreSQL: scoreSQL}
+	return t.compileSparseVectorQueryR71(sv, inScoring, nctx)
 }
 
 // hasASCIIFoldPrefixAt reports whether s[idx:] starts with upperPrefix (pure ASCII uppercase/spaces)

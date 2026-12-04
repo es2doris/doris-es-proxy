@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"runtime/metrics"
 	"sort"
 	"strconv"
 	"strings"
@@ -156,7 +157,7 @@ func (h *promHistogramR67) writePrometheus(sb *strings.Builder, name, help strin
 	}
 	_, _ = fmt.Fprintf(sb, "%s_bucket{le=\"+Inf\"} %d\n", name, cumulative)
 	_, _ = fmt.Fprintf(sb, "%s_sum %.6f\n", name, math.Float64frombits(h.sumBits.Load()))
-	_, _ = fmt.Fprintf(sb, "%s_count %d\n", name, h.count.Load())
+	_, _ = fmt.Fprintf(sb, "%s_count %d\n", name, cumulative)
 }
 
 type httpRouteMetricKeyR67 struct {
@@ -527,16 +528,16 @@ func normalizePromRouteLabelR67(path string) string {
 		return "/" + segs[0]
 	case len(segs) == 1:
 		return "/{index}"
-	case len(segs) >= 3 && strings.HasPrefix(segs[2], "_"):
-		if _, ok := allowedTypeUnderscoreRoutesR68[segs[2]]; ok {
-			return "/{index}/_type/" + segs[2]
-		}
-		return "/{index}/_type/_other"
 	case strings.HasPrefix(segs[1], "_"):
 		if _, ok := allowedIndexUnderscoreRoutesR68[segs[1]]; ok {
 			return "/{index}/" + segs[1]
 		}
 		return "/{index}/_other"
+	case len(segs) >= 3 && strings.HasPrefix(segs[2], "_"):
+		if _, ok := allowedTypeUnderscoreRoutesR68[segs[2]]; ok {
+			return "/{index}/_type/" + segs[2]
+		}
+		return "/{index}/_type/_other"
 	default:
 		return "/{index}/{resource}"
 	}
@@ -778,13 +779,11 @@ func (m *ProxyMetricsR67) WritePrometheusMetrics(sb *strings.Builder, dbStats *s
 	}
 
 	if dbStats != nil {
-		sb.WriteString("# HELP doris_es_proxy_db_pool_connections Database connection pool metrics by state.\n")
+		sb.WriteString("# HELP doris_es_proxy_db_pool_connections Database connection pool gauge metrics by state.\n")
 		sb.WriteString("# TYPE doris_es_proxy_db_pool_connections gauge\n")
 		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"open\"} %d\n", dbStats.OpenConnections)
 		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"in_use\"} %d\n", dbStats.InUse)
 		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"idle\"} %d\n", dbStats.Idle)
-		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"wait_count\"} %d\n", dbStats.WaitCount)
-		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_connections{state=\"wait_duration_seconds\"} %.6f\n", dbStats.WaitDuration.Seconds())
 
 		sb.WriteString("# HELP doris_es_proxy_db_pool_max_open_connections Maximum number of open connections to the database.\n")
 		sb.WriteString("# TYPE doris_es_proxy_db_pool_max_open_connections gauge\n")
@@ -799,19 +798,60 @@ func (m *ProxyMetricsR67) WritePrometheusMetrics(sb *strings.Builder, dbStats *s
 		_, _ = fmt.Fprintf(sb, "doris_es_proxy_db_pool_wait_duration_seconds_total %.6f\n", dbStats.WaitDuration.Seconds())
 	}
 
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
+	heapAlloc, heapInuse, sysBytes, gcPauseSec := readRuntimeMemStatsLockFreeR71()
+	_ = heapAlloc
+	_ = sysBytes
 	sb.WriteString("# HELP doris_es_proxy_go_goroutines Number of goroutines that currently exist.\n")
 	sb.WriteString("# TYPE doris_es_proxy_go_goroutines gauge\n")
 	_, _ = fmt.Fprintf(sb, "doris_es_proxy_go_goroutines %d\n", runtime.NumGoroutine())
 
 	sb.WriteString("# HELP doris_es_proxy_go_mem_heap_inuse_bytes Bytes in in-use spans.\n")
 	sb.WriteString("# TYPE doris_es_proxy_go_mem_heap_inuse_bytes gauge\n")
-	_, _ = fmt.Fprintf(sb, "doris_es_proxy_go_mem_heap_inuse_bytes %d\n", ms.HeapInuse)
+	_, _ = fmt.Fprintf(sb, "doris_es_proxy_go_mem_heap_inuse_bytes %d\n", heapInuse)
 
 	sb.WriteString("# HELP doris_es_proxy_go_gc_pause_total_seconds Total GC stop-the-world pause duration in seconds.\n")
 	sb.WriteString("# TYPE doris_es_proxy_go_gc_pause_total_seconds counter\n")
-	_, _ = fmt.Fprintf(sb, "doris_es_proxy_go_gc_pause_total_seconds %.6f\n", float64(ms.PauseTotalNs)/1e9)
+	_, _ = fmt.Fprintf(sb, "doris_es_proxy_go_gc_pause_total_seconds %.6f\n", gcPauseSec)
+}
+
+func readRuntimeMemStatsLockFreeR71() (heapAlloc, heapInuse, sysBytes uint64, gcPauseSec float64) {
+	samples := [4]metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/memory/classes/heap/unused:bytes"},
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/gc/pauses:seconds"},
+	}
+	metrics.Read(samples[:])
+	var heapUnused uint64
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		heapAlloc = samples[0].Value.Uint64()
+	}
+	if samples[1].Value.Kind() == metrics.KindUint64 {
+		heapUnused = samples[1].Value.Uint64()
+	}
+	heapInuse = heapAlloc + heapUnused
+	if samples[2].Value.Kind() == metrics.KindUint64 {
+		sysBytes = samples[2].Value.Uint64()
+	}
+	if samples[3].Value.Kind() == metrics.KindFloat64Histogram {
+		if hist := samples[3].Value.Float64Histogram(); hist != nil {
+			for i, cnt := range hist.Counts {
+				if cnt == 0 || i+1 >= len(hist.Buckets) {
+					continue
+				}
+				lo := hist.Buckets[i]
+				hi := hist.Buckets[i+1]
+				if math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+					if !math.IsInf(lo, 0) && lo > 0 {
+						gcPauseSec += lo * float64(cnt)
+					}
+					continue
+				}
+				gcPauseSec += ((lo + hi) * 0.5) * float64(cnt)
+			}
+		}
+	}
+	return heapAlloc, heapInuse, sysBytes, gcPauseSec
 }
 
 type readyzSnapshotR67 struct {
@@ -1053,14 +1093,19 @@ func requestQueryValuesR67(r *http.Request) url.Values {
 	return url.Values{}
 }
 
-var requestIDCounterR67 atomic.Uint64
+var (
+	requestIDCounterR67 atomic.Uint64
+	bootRandPrefixR71   = func() string {
+		var b [4]byte
+		if _, err := rand.Read(b[:]); err == nil {
+			return hex.EncodeToString(b[:])
+		}
+		return "00000000"
+	}()
+)
 
 func generateRequestIDR67() string {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err == nil {
-		return "req-" + hex.EncodeToString(b[:])
-	}
-	return "req-" + strconv.FormatUint(requestIDCounterR67.Add(1), 16)
+	return "req-" + bootRandPrefixR71 + "-" + strconv.FormatUint(requestIDCounterR67.Add(1), 16)
 }
 
 func sanitizeRequestIDR67(raw string) string {
@@ -1161,11 +1206,36 @@ func (s *Server) logAccess(r *http.Request, status int, dur time.Duration, reqID
 
 type statusCaptureWriterR67 struct {
 	http.ResponseWriter
-	status int
+	status                 int
+	suppressElasticProduct bool
+}
+
+func (w *statusCaptureWriterR67) stripElasticProductHeader() {
+	if !w.suppressElasticProduct {
+		return
+	}
+	hdr := w.Header()
+	hdr.Del("X-Elastic-Product")
+	if expose := hdr.Get("Access-Control-Expose-Headers"); expose != "" && strings.Contains(expose, "X-Elastic-Product") {
+		parts := strings.Split(expose, ",")
+		kept := make([]string, 0, len(parts))
+		for _, p := range parts {
+			tp := strings.TrimSpace(p)
+			if tp != "" && !strings.EqualFold(tp, "X-Elastic-Product") {
+				kept = append(kept, tp)
+			}
+		}
+		if len(kept) > 0 {
+			hdr.Set("Access-Control-Expose-Headers", strings.Join(kept, ", "))
+		} else {
+			hdr.Del("Access-Control-Expose-Headers")
+		}
+	}
 }
 
 func (w *statusCaptureWriterR67) WriteHeader(code int) {
 	w.status = code
+	w.stripElasticProductHeader()
 	w.ResponseWriter.WriteHeader(code)
 }
 

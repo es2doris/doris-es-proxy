@@ -553,6 +553,9 @@ func TestRound70CovTopup_Features_AdminMLSnapshotRollupConnector(t *testing.T) {
 	s.mu.Lock()
 	s.mlDataFrameAnalytics = nil
 	s.mu.Unlock()
+	if st, _, _, raw := doR70TopFeatHTTP(t, h, http.MethodPost, "/r70_rollup_src/_doc/dfa_seed?refresh=true", `{"v":1,"val":2}`); st != http.StatusCreated && st != http.StatusOK {
+		t.Fatalf("seed r70_rollup_src failed: %d %s", st, raw)
+	}
 	if st, _, _, raw := doR70TopFeatHTTP(t, h, http.MethodPut, "/_ml/data_frame/analytics/df1", `{"source":{"index":["r70_rollup_src"]},"dest":{"index":"df1_dest","results_field":"custom_ml"},"analysis":{"outlier_detection":{}}}`); st != http.StatusOK {
 		t.Fatalf("PUT data_frame/df1 failed: %d %s", st, raw)
 	}

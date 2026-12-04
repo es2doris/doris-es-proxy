@@ -639,7 +639,7 @@ func TestRound66CovServer_FieldCapsSynonymsMappingsPITTemplatesAndCat(t *testing
 
 	// 5. Templates (composable + legacy): create=true, component missing, wildcard GET/DELETE, include_type_name
 	mustR66CovHTTP(t, h, http.MethodPut, "/_index_template/tpl_cov_missing_comp", `{"index_patterns":["x-*"],"composed_of":["missing_comp"]}`, http.StatusBadRequest)
-	mustR66CovHTTP(t, h, http.MethodPut, "/_index_template/tpl_cov_1", `{"index_patterns":["tpl1-*"],"template":{"mappings":{"properties":{"a":{"type":"keyword"}}},"lifecycle":{"data_retention":"7d"}}}`, http.StatusOK)
+	mustR66CovHTTP(t, h, http.MethodPut, "/_index_template/tpl_cov_1", `{"index_patterns":["tpl1-*"],"data_stream":{},"template":{"mappings":{"properties":{"a":{"type":"keyword"}}},"lifecycle":{"data_retention":"7d"}}}`, http.StatusOK)
 	mustR66CovHTTP(t, h, http.MethodPut, "/_index_template/tpl_cov_1?create=true", `{"index_patterns":["tpl1-*"]}`, http.StatusBadRequest)
 	mustR66CovHTTP(t, h, http.MethodGet, "/_index_template/tpl_cov_*?flat_settings=true", "", http.StatusOK)
 	mustR66CovHTTP(t, h, http.MethodGet, "/_index_template/no_such_tpl", "", http.StatusNotFound)

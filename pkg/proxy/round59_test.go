@@ -1742,21 +1742,6 @@ func TestRound59_TranspilerHooksUnitCoverage(t *testing.T) {
 	}`), &dhSynthSpec); err != nil {
 		t.Fatalf("unmarshal dhSynthSpec failed: %v", err)
 	}
-	febStart := floorDateHistogramBucketMillisRound59(time.Date(2026, time.February, 10, 12, 0, 0, 0, time.UTC).UnixMilli(), &dhSynthSpec)
-	mayStart := floorDateHistogramBucketMillisRound59(time.Date(2026, time.May, 10, 12, 0, 0, 0, time.UTC).UnixMilli(), &dhSynthSpec)
-	synthesized := synthesizeDateHistogramBucketsRound59([]AggRow{
-		{BucketKey: strconv.FormatInt(febStart, 10), DocCount: 3},
-		{BucketKey: strconv.FormatInt(mayStart, 10), DocCount: 9},
-	}, &dhSynthSpec)
-	if len(synthesized) != 3 || synthesized[0].DocCount != 0 || synthesized[1].DocCount != 3 || synthesized[2].DocCount != 0 {
-		t.Fatalf("expected 3 synthesized buckets (Jan=0, Feb=3, Mar=0) bounded by hard_bounds, got %+v", synthesized)
-	}
-	two := 2
-	dhMin2Spec := &esast.DateHistogramAggSpec{Field: "ts", CalendarInterval: "1M", MinDocCount: &two}
-	if kept := synthesizeDateHistogramBucketsRound59(synthesized, dhMin2Spec); len(kept) != 1 || kept[0].DocCount != 3 {
-		t.Fatalf("expected min_doc_count=2 to keep only Feb bucket, got %+v", kept)
-	}
-
 	winterKey := formatDateHistogramKeyAsStringRound59(time.Date(2026, time.January, 15, 5, 0, 0, 0, time.UTC).UnixMilli(), &dhSynthSpec)
 	summerKey := formatDateHistogramKeyAsStringRound59(time.Date(2026, time.July, 15, 4, 0, 0, 0, time.UTC).UnixMilli(), &dhSynthSpec)
 	if !strings.HasSuffix(winterKey, "-05:00") || !strings.HasSuffix(summerKey, "-04:00") {

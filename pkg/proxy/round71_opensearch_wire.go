@@ -1,0 +1,706 @@
+package proxy
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) > 3 {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown search pipeline path")
+		return
+	}
+	rawID := ""
+	if len(segs) == 3 {
+		rawID = strings.TrimSpace(segs[2])
+	}
+
+	switch r.Method {
+	case http.MethodPut, http.MethodPost:
+		if rawID == "" || rawID == "*" || rawID == "_all" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: id is missing;")
+			return
+		}
+		body, ok := parseJSONBody(w, r)
+		if !ok {
+			return
+		}
+		if body == nil {
+			body = map[string]any{}
+		}
+		s.mu.Lock()
+		if s.searchPipelines == nil {
+			s.searchPipelines = make(map[string]map[string]any)
+		}
+		s.searchPipelines[rawID] = deepCloneDocMap(body)
+		s.mu.Unlock()
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
+
+	case http.MethodGet, http.MethodHead:
+		s.mu.RLock()
+		if rawID != "" && rawID != "*" && rawID != "_all" && !strings.ContainsAny(rawID, "*?,") {
+			pl, exists := s.searchPipelines[rawID]
+			if !exists || pl == nil {
+				s.mu.RUnlock()
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", rawID))
+				return
+			}
+			out := map[string]any{rawID: deepCloneDocMap(pl)}
+			s.mu.RUnlock()
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			writeJSONWithRequest(w, r, http.StatusOK, out)
+			return
+		}
+
+		var names []string
+		for k := range s.searchPipelines {
+			if rawID == "" || rawID == "*" || rawID == "_all" || matchMultiWildcardWithExclusions(rawID, k) {
+				names = append(names, k)
+			}
+		}
+		sort.Strings(names)
+		out := make(map[string]any, len(names))
+		for _, k := range names {
+			out[k] = deepCloneDocMap(s.searchPipelines[k])
+		}
+		s.mu.RUnlock()
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		writeJSONWithRequest(w, r, http.StatusOK, out)
+
+	case http.MethodDelete:
+		if rawID == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: id is missing;")
+			return
+		}
+		s.mu.Lock()
+		deleted := false
+		if rawID == "*" || rawID == "_all" || strings.ContainsAny(rawID, "*?,") {
+			for k := range s.searchPipelines {
+				if rawID == "*" || rawID == "_all" || matchMultiWildcardWithExclusions(rawID, k) {
+					delete(s.searchPipelines, k)
+					deleted = true
+				}
+			}
+		} else if _, exists := s.searchPipelines[rawID]; exists {
+			delete(s.searchPipelines, rawID)
+			deleted = true
+		}
+		s.mu.Unlock()
+		if !deleted {
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", rawID))
+			return
+		}
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
+
+	default:
+		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+	}
+}
+
+func (s *Server) getSearchPipelineCopyR71(id string) map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.searchPipelines == nil {
+		return nil
+	}
+	pl, ok := s.searchPipelines[id]
+	if !ok || pl == nil {
+		return nil
+	}
+	return deepCloneDocMap(pl)
+}
+
+func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.Request, spID string, bodyBytes []byte) bool {
+	pl := s.getSearchPipelineCopyR71(spID)
+	if pl == nil {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", spID))
+		return true
+	}
+
+	reqBody := applySearchPipelineRequestProcessorsR71(pl, bodyBytes)
+	rSub := r.Clone(r.Context())
+	if rSub.URL != nil {
+		uCopy := *rSub.URL
+		q := uCopy.Query()
+		q.Del("search_pipeline")
+		uCopy.RawQuery = q.Encode()
+		rSub.URL = &uCopy
+	}
+	rSub.Body = io.NopCloser(bytes.NewReader(reqBody))
+	rSub.ContentLength = int64(len(reqBody))
+
+	rec := httptest.NewRecorder()
+	s.handleSearch(rec, rSub)
+
+	copyRecorderHeadersSetR63(w, rec.Header())
+	respBytes := rec.Body.Bytes()
+	if rec.Code == http.StatusOK {
+		if rawProcs, hasProcs := pl["response_processors"].([]any); hasProcs && len(rawProcs) > 0 {
+			var respMap map[string]any
+			if json.Unmarshal(respBytes, &respMap) == nil && respMap != nil {
+				applySearchPipelineResponseProcessorsR71(rawProcs, respMap)
+				writeJSONWithRequest(w, rSub, http.StatusOK, respMap)
+				return true
+			}
+		}
+	}
+	w.WriteHeader(rec.Code)
+	// #nosec G705 -- internal handler JSON response proxied verbatim with nosniff
+	_, _ = w.Write(respBytes)
+	return true
+}
+
+func unwrapSearchProcessorConfigR71(raw any, expectedKey string) (map[string]any, bool) {
+	m, ok := raw.(map[string]any)
+	if !ok || m == nil {
+		return nil, false
+	}
+	if sub, exists := m[expectedKey].(map[string]any); exists && sub != nil {
+		return sub, true
+	}
+	return nil, false
+}
+
+func applySearchPipelineRequestProcessorsR71(pl map[string]any, bodyBytes []byte) []byte {
+	procs, ok := pl["request_processors"].([]any)
+	if !ok || len(procs) == 0 {
+		return bodyBytes
+	}
+	bodyMap := make(map[string]any)
+	if len(bytes.TrimSpace(bodyBytes)) > 0 {
+		if err := json.Unmarshal(bodyBytes, &bodyMap); err != nil {
+			return bodyBytes
+		}
+	}
+	for _, rawProc := range procs {
+		if fqCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "filter_query"); ok {
+			filterClause := fqCfg["query"]
+			if filterClause == nil {
+				filterClause = deepCloneDocMap(fqCfg)
+			}
+			existing := bodyMap["query"]
+			if existing == nil {
+				bodyMap["query"] = map[string]any{
+					"bool": map[string]any{
+						"filter": filterClause,
+					},
+				}
+			} else {
+				bodyMap["query"] = map[string]any{
+					"bool": map[string]any{
+						"must":   existing,
+						"filter": filterClause,
+					},
+				}
+			}
+		}
+		if rnCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "rename_field"); ok {
+			oldF, _ := rnCfg["field"].(string)
+			newF, _ := rnCfg["target_field"].(string)
+			if oldF != "" && newF != "" && oldF != newF {
+				renameSearchRequestFieldR71(bodyMap, oldF, newF)
+			}
+		}
+	}
+	rewritten, err := json.Marshal(bodyMap)
+	if err != nil {
+		return bodyBytes
+	}
+	return rewritten
+}
+
+func renameSearchRequestFieldR71(m map[string]any, oldF, newF string) {
+	if q, ok := m["query"].(map[string]any); ok {
+		renameQueryMapFieldR71(q, oldF, newF)
+	}
+	if src, ok := m["_source"].([]any); ok {
+		for i, v := range src {
+			if s, okS := v.(string); okS && s == oldF {
+				src[i] = newF
+			}
+		}
+	}
+}
+
+func renameQueryMapFieldR71(node any, oldF, newF string) {
+	switch t := node.(type) {
+	case map[string]any:
+		if val, exists := t[oldF]; exists {
+			if _, conflict := t[newF]; !conflict {
+				t[newF] = val
+				delete(t, oldF)
+			}
+		}
+		if fStr, ok := t["field"].(string); ok && fStr == oldF {
+			t["field"] = newF
+		}
+		for _, child := range t {
+			renameQueryMapFieldR71(child, oldF, newF)
+		}
+	case []any:
+		for _, child := range t {
+			renameQueryMapFieldR71(child, oldF, newF)
+		}
+	}
+}
+
+func applySearchPipelineResponseProcessorsR71(procs []any, respMap map[string]any) {
+	hitsWrapper, _ := respMap["hits"].(map[string]any)
+	if hitsWrapper == nil {
+		return
+	}
+	hitsList, _ := hitsWrapper["hits"].([]any)
+	for _, rawProc := range procs {
+		if rnCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "rename_field"); ok {
+			oldF, _ := rnCfg["field"].(string)
+			newF, _ := rnCfg["target_field"].(string)
+			if oldF != "" && newF != "" && oldF != newF {
+				for _, rawHit := range hitsList {
+					hit, _ := rawHit.(map[string]any)
+					if hit == nil {
+						continue
+					}
+					if src, okS := hit["_source"].(map[string]any); okS {
+						if val, exists := src[oldF]; exists {
+							src[newF] = val
+							delete(src, oldF)
+						}
+					}
+					if flds, okF := hit["fields"].(map[string]any); okF {
+						if val, exists := flds[oldF]; exists {
+							flds[newF] = val
+							delete(flds, oldF)
+						}
+					}
+				}
+			}
+		}
+		if _, ok := unwrapSearchProcessorConfigR71(rawProc, "normalization-processor"); ok {
+			normalizeSearchHitScoresR71(hitsWrapper, hitsList)
+		}
+	}
+}
+
+func normalizeSearchHitScoresR71(hitsWrapper map[string]any, hitsList []any) {
+	if len(hitsList) == 0 {
+		return
+	}
+	minScore := math.Inf(1)
+	maxScore := math.Inf(-1)
+	scores := make([]float64, len(hitsList))
+	hasScore := make([]bool, len(hitsList))
+	for i, rawHit := range hitsList {
+		hit, _ := rawHit.(map[string]any)
+		if hit == nil {
+			continue
+		}
+		sc, ok := hit["_score"].(float64)
+		if !ok {
+			if n, okN := hit["_score"].(json.Number); okN {
+				if v, err := n.Float64(); err == nil {
+					sc = v
+					ok = true
+				}
+			} else if i, okI := hit["_score"].(int); okI {
+				sc = float64(i)
+				ok = true
+			}
+		}
+		if ok && !math.IsNaN(sc) && !math.IsInf(sc, 0) {
+			scores[i] = sc
+			hasScore[i] = true
+			if sc < minScore {
+				minScore = sc
+			}
+			if sc > maxScore {
+				maxScore = sc
+			}
+		}
+	}
+	if math.IsInf(maxScore, -1) {
+		return
+	}
+	topNorm := 0.0
+	for i, rawHit := range hitsList {
+		if !hasScore[i] {
+			continue
+		}
+		hit, _ := rawHit.(map[string]any)
+		norm := 1.0
+		if maxScore > minScore {
+			norm = (scores[i] - minScore) / (maxScore - minScore)
+		}
+		hit["_score"] = norm
+		if norm > topNorm {
+			topNorm = norm
+		}
+	}
+	if hitsWrapper["max_score"] != nil {
+		hitsWrapper["max_score"] = topNorm
+	}
+}
+
+func (s *Server) handleOpenSearchPluginsR71(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) < 2 {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown plugins endpoint")
+		return
+	}
+	switch segs[1] {
+	case "_sql":
+		s.handleOpenSearchSQLR71(w, r, segs)
+	case "_ism":
+		s.handleOpenSearchISMR71(w, r, segs)
+	default:
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown plugins endpoint ["+segs[1]+"]")
+	}
+}
+
+func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) == 3 && (segs[2] == "_explain" || segs[2] == "explain") {
+		s.handleSQLTranslateRound57(w, r)
+		return
+	}
+	if len(segs) != 2 {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_sql endpoint")
+		return
+	}
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+		return
+	}
+	body, ok := parseJSONBody(w, r)
+	if !ok {
+		return
+	}
+	rec := httptest.NewRecorder()
+	s.handleSQLQueryRound57(rec, r, body)
+	copyRecorderHeadersSetR63(w, rec.Header())
+	if rec.Code >= 400 {
+		w.WriteHeader(rec.Code)
+		// #nosec G705 -- SQL error JSON response proxied verbatim with nosniff
+		_, _ = w.Write(rec.Body.Bytes())
+		return
+	}
+	var esSQL map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &esSQL); err != nil || esSQL == nil {
+		w.WriteHeader(rec.Code)
+		// #nosec G705 -- SQL JSON response proxied verbatim with nosniff
+		_, _ = w.Write(rec.Body.Bytes())
+		return
+	}
+	cols, _ := esSQL["columns"].([]any)
+	if cols == nil {
+		cols = []any{}
+	}
+	rows, _ := esSQL["rows"].([]any)
+	if rows == nil {
+		rows = []any{}
+	}
+	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+		"schema":   cols,
+		"datarows": rows,
+		"total":    len(rows),
+		"size":     len(rows),
+		"status":   200,
+	})
+}
+
+func (s *Server) handleOpenSearchISMR71(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) < 3 {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_ism endpoint")
+		return
+	}
+	switch segs[2] {
+	case "policies":
+		s.handleISMPoliciesR71(w, r, segs)
+	case "add":
+		s.handleISMAddRemoveR71(w, r, segs, true)
+	case "remove":
+		s.handleISMAddRemoveR71(w, r, segs, false)
+	case "explain":
+		s.handleISMExplainR71(w, r, segs)
+	default:
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_ism action ["+segs[2]+"]")
+	}
+}
+
+func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) > 4 {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown ISM policies path")
+		return
+	}
+	id := ""
+	if len(segs) == 4 {
+		id = strings.TrimSpace(segs[3])
+	}
+
+	switch r.Method {
+	case http.MethodPut, http.MethodPost:
+		if id == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "policy id is required")
+			return
+		}
+		body, ok := parseJSONBody(w, r)
+		if !ok {
+			return
+		}
+		policyObj := deepCloneDocMap(body)
+		if wrapped, okW := policyObj["policy"].(map[string]any); okW && wrapped != nil {
+			policyObj = deepCloneDocMap(wrapped)
+		}
+		policyObj["policy_id"] = id
+
+		ifSeqStr := strings.TrimSpace(r.URL.Query().Get("if_seq_no"))
+		ifTermStr := strings.TrimSpace(r.URL.Query().Get("if_primary_term"))
+
+		s.mu.Lock()
+		if s.ismPolicies == nil {
+			s.ismPolicies = make(map[string]map[string]any)
+		}
+		existing, exists := s.ismPolicies[id]
+		var curSeq int64 = -1
+		var curTerm int64 = 1
+		var curVer int64
+		if exists && existing != nil {
+			if sn, okS := toInt64(existing["_seq_no"]); okS {
+				curSeq = sn
+			}
+			if pt, okT := toInt64(existing["_primary_term"]); okT {
+				curTerm = pt
+			}
+			if v, okV := toInt64(existing["_version"]); okV {
+				curVer = v
+			}
+		}
+		if ifSeqStr != "" || ifTermStr != "" {
+			if !exists {
+				s.mu.Unlock()
+				writeESError(w, http.StatusConflict, "version_conflict_engine_exception",
+					fmt.Sprintf("version conflict, policy [%s] does not exist", id))
+				return
+			}
+			if ifSeqStr != "" {
+				wantSeq, err := strconv.ParseInt(ifSeqStr, 10, 64)
+				if err != nil || wantSeq != curSeq {
+					s.mu.Unlock()
+					writeESError(w, http.StatusConflict, "version_conflict_engine_exception",
+						fmt.Sprintf("[%s]: version conflict, required seqNo [%d], primary term [%d]. current document has seqNo [%d] and primary term [%d]",
+							id, wantSeq, curTerm, curSeq, curTerm))
+					return
+				}
+			}
+			if ifTermStr != "" {
+				wantTerm, err := strconv.ParseInt(ifTermStr, 10, 64)
+				if err != nil || wantTerm != curTerm {
+					s.mu.Unlock()
+					writeESError(w, http.StatusConflict, "version_conflict_engine_exception",
+						fmt.Sprintf("[%s]: version conflict, current primary term [%d] differs from [%d]", id, curTerm, wantTerm))
+					return
+				}
+			}
+		}
+		nextSeq := curSeq + 1
+		if !exists {
+			nextSeq = 0
+		}
+		nextVer := curVer + 1
+		recObj := map[string]any{
+			"_id":           id,
+			"_version":      nextVer,
+			"_seq_no":       nextSeq,
+			"_primary_term": int64(1),
+			"policy":        policyObj,
+		}
+		s.ismPolicies[id] = deepCloneDocMap(recObj)
+		s.mu.Unlock()
+		status := http.StatusOK
+		if !exists {
+			status = http.StatusCreated
+		}
+		writeJSONWithRequest(w, r, status, recObj)
+
+	case http.MethodGet:
+		s.mu.RLock()
+		if id != "" {
+			recObj, exists := s.ismPolicies[id]
+			if !exists || recObj == nil {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Policy not found")
+				return
+			}
+			out := deepCloneDocMap(recObj)
+			s.mu.RUnlock()
+			writeJSONWithRequest(w, r, http.StatusOK, out)
+			return
+		}
+		keys := make([]string, 0, len(s.ismPolicies))
+		for k := range s.ismPolicies {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		list := make([]any, 0, len(keys))
+		for _, k := range keys {
+			list = append(list, deepCloneDocMap(s.ismPolicies[k]))
+		}
+		s.mu.RUnlock()
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"policies":       list,
+			"total_policies": len(list),
+		})
+
+	case http.MethodDelete:
+		if id == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "policy id is required")
+			return
+		}
+		s.mu.Lock()
+		recObj, exists := s.ismPolicies[id]
+		if !exists || recObj == nil {
+			s.mu.Unlock()
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Policy not found")
+			return
+		}
+		curSeq, _ := toInt64(recObj["_seq_no"])
+		curVer, _ := toInt64(recObj["_version"])
+		delete(s.ismPolicies, id)
+		s.mu.Unlock()
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"_id":           id,
+			"_version":      curVer + 1,
+			"_seq_no":       curSeq + 1,
+			"_primary_term": int64(1),
+			"result":        "deleted",
+		})
+
+	default:
+		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+	}
+}
+
+func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, segs []string, isAdd bool) {
+	if r.Method != http.MethodPost {
+		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+		return
+	}
+	if len(segs) != 4 || strings.TrimSpace(segs[3]) == "" {
+		writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "index target is required")
+		return
+	}
+	target := strings.TrimSpace(segs[3])
+	var policyID string
+	if isAdd {
+		body, ok := parseJSONBody(w, r)
+		if !ok {
+			return
+		}
+		policyID, _ = body["policy_id"].(string)
+		policyID = strings.TrimSpace(policyID)
+		if policyID == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "policy_id is required")
+			return
+		}
+	}
+	_ = s.syncCatalogFromBackend(r.Context())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if isAdd {
+		if _, exists := s.ismPolicies[policyID]; !exists {
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Policy [%s] not found", policyID))
+			return
+		}
+	}
+	if s.ismManagedIndices == nil {
+		s.ismManagedIndices = make(map[string]map[string]any)
+	}
+	var targets []string
+	for idxName := range s.indices {
+		if target == "*" || target == "_all" || matchMultiWildcardWithExclusions(target, idxName) {
+			targets = append(targets, idxName)
+		}
+	}
+	sort.Strings(targets)
+	updated := 0
+	for _, idxName := range targets {
+		if isAdd {
+			s.ismManagedIndices[idxName] = map[string]any{
+				"index":     idxName,
+				"policy_id": policyID,
+				"enabled":   true,
+				"state":     map[string]any{"name": "default"},
+			}
+			updated++
+		} else if _, had := s.ismManagedIndices[idxName]; had {
+			delete(s.ismManagedIndices, idxName)
+			updated++
+		}
+	}
+	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+		"updated_indices": updated,
+		"failures":        false,
+		"failed_indices":  []any{},
+	})
+}
+
+func (s *Server) handleISMExplainR71(w http.ResponseWriter, r *http.Request, segs []string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+		return
+	}
+	target := "*"
+	if len(segs) >= 4 && strings.TrimSpace(segs[3]) != "" {
+		target = strings.TrimSpace(segs[3])
+	}
+	_ = s.syncCatalogFromBackend(r.Context())
+	s.mu.RLock()
+	var targets []string
+	for idxName := range s.indices {
+		if target == "*" || target == "_all" || matchMultiWildcardWithExclusions(target, idxName) {
+			targets = append(targets, idxName)
+		}
+	}
+	sort.Strings(targets)
+	if len(targets) == 0 && !strings.ContainsAny(target, "*?,") && target != "*" && target != "_all" {
+		s.mu.RUnlock()
+		writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", target))
+		return
+	}
+	out := make(map[string]any, len(targets)+1)
+	managedCount := 0
+	for _, idxName := range targets {
+		if info, managed := s.ismManagedIndices[idxName]; managed && info != nil {
+			pid, _ := info["policy_id"].(string)
+			entry := deepCloneDocMap(info)
+			entry["index.plugins.index_state_management.policy_id"] = pid
+			out[idxName] = entry
+			managedCount++
+		} else {
+			out[idxName] = map[string]any{
+				"index.plugins.index_state_management.policy_id": nil,
+				"index":     idxName,
+				"policy_id": nil,
+				"enabled":   false,
+			}
+		}
+	}
+	s.mu.RUnlock()
+	out["total_managed_indices"] = managedCount
+	writeJSONWithRequest(w, r, http.StatusOK, out)
+}

@@ -23,6 +23,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
@@ -323,7 +324,7 @@ func TestRound59_TranspilerHooksHelpers(t *testing.T) {
 		t.Fatalf("F18 expected negative script_score to return error")
 	}
 
-	// F19: synthesizeDateHistogramBucketsRound59 & formatDateHistogramKeyAsStringRound59 across DST
+	// F19: formatDateHistogramKeyAsStringRound59 across DST
 	zero := 0
 	dhSpec := &esast.DateHistogramAggSpec{
 		Field:            "ts",
@@ -335,20 +336,11 @@ func TestRound59_TranspilerHooksHelpers(t *testing.T) {
 			Max: "2026-04-15",
 		},
 	}
-	synth := synthesizeDateHistogramBucketsRound59(nil, dhSpec)
-	if len(synth) != 4 {
-		t.Fatalf("F19 expected 4 monthly buckets Jan..Apr 2026, got %d: %+v", len(synth), synth)
-	}
-	janKey, _ := parseInt64TestHelper(synth[0].BucketKey)
-	aprKey, _ := parseInt64TestHelper(synth[3].BucketKey)
+	janKey := time.Date(2026, time.January, 1, 5, 0, 0, 0, time.UTC).UnixMilli()
+	aprKey := time.Date(2026, time.April, 1, 4, 0, 0, 0, time.UTC).UnixMilli()
 	janStr := formatDateHistogramKeyAsStringRound59(janKey, dhSpec)
 	aprStr := formatDateHistogramKeyAsStringRound59(aprKey, dhSpec)
 	if !strings.HasSuffix(janStr, "-05:00") || !strings.HasSuffix(aprStr, "-04:00") {
 		t.Fatalf("F19 expected winter -05:00 (%s) and summer -04:00 (%s) offsets", janStr, aprStr)
 	}
-}
-
-func parseInt64TestHelper(s string) (int64, bool) {
-	v, ok := toInt64(s)
-	return v, ok
 }

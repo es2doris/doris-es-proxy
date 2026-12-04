@@ -625,7 +625,7 @@ func TestRound8_DateMathRoundingAndEmptyHistogramHardBounds(t *testing.T) {
 		t.Fatalf("expected 3 synthesized date_histogram buckets from hard_bounds on empty result set, got %d", len(dhRows))
 	}
 
-	hRows := synthesizeHistogramBuckets(nil, &esast.HistogramAggSpec{
+	hRows := synthesizeHistogramBucketsWithBudgetR67(nil, &esast.HistogramAggSpec{
 		Field:       "latency",
 		Interval:    10,
 		MinDocCount: &zero,
@@ -633,7 +633,7 @@ func TestRound8_DateMathRoundingAndEmptyHistogramHardBounds(t *testing.T) {
 			Min: 0,
 			Max: 20,
 		},
-	})
+	}, nil)
 	if len(hRows) != 3 {
 		t.Fatalf("expected 3 synthesized histogram buckets from hard_bounds on empty result set, got %d", len(hRows))
 	}

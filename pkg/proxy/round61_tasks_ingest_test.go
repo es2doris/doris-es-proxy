@@ -823,15 +823,7 @@ func TestRound61TasksIngest_IngestPainlessMustacheHelpers(t *testing.T) {
 		t.Fatalf("expected value_count#c with ?typed_keys=true on _msearch/template, got %d: %#v (%s)", rec.Code, mstResp, rec.Body.String())
 	}
 
-	// Wave-2 helpers: validateBulkDeprecatedParamsRound61, validateUpdateRequestUnknownFieldsRound61, validateByQueryPreflightWithWarningsRound61
-	bulkReq := httptest.NewRequest(http.MethodPost, "/_bulk", nil)
-	bulkReq.Header.Set("Accept", "application/vnd.elasticsearch+json; compatible-with=8")
-	if st, _, reason := srv.validateBulkDeprecatedParamsRound61(bulkReq, []byte("{\"index\":{\"_index\":\"idx\",\"_id\":\"1\",\"retry_on_conflict\":3}}\n{\"a\":1}\n")); st != http.StatusBadRequest || !strings.Contains(reason, "retry_on_conflict") {
-		t.Fatalf("expected 400 on retry_on_conflict inside index action in _bulk, got %d %q", st, reason)
-	}
-	if st, _, reason := validateUpdateRequestUnknownFieldsRound61([]byte(`{"doc":{"a":1},"scripted_upser":true}`)); st != http.StatusBadRequest || !strings.Contains(reason, "did you mean [scripted_upsert]?") {
-		t.Fatalf("expected UpdateRequest did-you-mean suggestion, got %d %q", st, reason)
-	}
+	// Wave-2 helper: validateByQueryPreflightWithWarningsRound61
 	ubqReq := httptest.NewRequest(http.MethodPost, "/nonexistent/_update_by_query?requests_per_second=0", strings.NewReader(`{}`))
 	ubqRec := httptest.NewRecorder()
 	if _, _, _, _, ubqSt, _, _ := srv.validateByQueryPreflightWithWarningsRound61(ubqRec, ubqReq, []byte(`{}`), false); ubqSt != http.StatusBadRequest {

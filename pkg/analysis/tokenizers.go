@@ -38,6 +38,7 @@ func IsBuiltInTokenizer(typeName string) bool {
 		"classic", "keyword", "noop", "ngram", "edge_ngram", "edgengram",
 		"pattern", "simple_pattern", "simple_pattern_split",
 		"char_group", "path_hierarchy", "pathhierarchy", "thai",
+		"ml_classic", "ml_standard",
 		"icu_tokenizer", "kuromoji_tokenizer", "nori_tokenizer", "smartcn_tokenizer", "smartcn_sentence":
 		return true
 	default:
@@ -85,6 +86,22 @@ func buildTokenizerWithOpts(displayName string, typeName string, def map[string]
 			name: displayName,
 			tokenize: func(cs charStream, startPos int, budget *tokenStreamBudget) ([]Token, error) {
 				return tokenizeClassic(cs, startPos, maxLen, budget)
+			},
+		}, nil
+
+	case "ml_classic":
+		return &compiledTokenizer{
+			name: displayName,
+			tokenize: func(cs charStream, startPos int, budget *tokenStreamBudget) ([]Token, error) {
+				return tokenizeML(cs, startPos, false, budget)
+			},
+		}, nil
+
+	case "ml_standard":
+		return &compiledTokenizer{
+			name: displayName,
+			tokenize: func(cs charStream, startPos int, budget *tokenStreamBudget) ([]Token, error) {
+				return tokenizeML(cs, startPos, true, budget)
 			},
 		}, nil
 

@@ -41,10 +41,15 @@ spec:
           {{- $dorisHTTP := .Values.doris.httpEndpoint | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") .Values.doris.feHost (int .Values.doris.httpPort)) }}
           args:
             - "--listen=:{{ .Values.service.port }}"
-            - "--doris-dsn={{ .Values.doris.user }}@tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"
             - "--doris-http={{ $dorisHTTP }}"
             - "--doris-db={{ .Values.doris.database }}"
             - "--doris-user={{ .Values.doris.user }}"
+            {{- if .Values.shutdownTimeout }}
+            - "--shutdown-timeout={{ .Values.shutdownTimeout }}"
+            {{- end }}
+            {{- if .Values.shutdownDrainGrace }}
+            - "--shutdown-drain-grace={{ .Values.shutdownDrainGrace }}"
+            {{- end }}
             - "--bm25-mode={{ .Values.bm25.mode }}"
             - "--bm25-max-rows={{ int .Values.bm25.maxRows }}"
             - "--doris-replication-num={{ int .Values.doris.replicationNum }}"
@@ -57,7 +62,9 @@ spec:
             {{- if .Values.doris.bucketsAuto }}
             - "--doris-buckets-auto=true"
             {{- end }}
+            {{- if not (kindIs "invalid" .Values.doris.storeRowColumn) }}
             - "--doris-store-row-column={{ .Values.doris.storeRowColumn }}"
+            {{- end }}
             - "--doris-vector-ann={{ .Values.doris.vectorANN }}"
             {{- if .Values.doris.vectorANNIVFNList }}
             - "--doris-vector-ann-ivf-nlist={{ int .Values.doris.vectorANNIVFNList }}"
@@ -122,6 +129,8 @@ spec:
             - "--tls-key={{ .Values.tls.keyFile }}"
             {{- end }}
           env:
+            - name: DORIS_DSN
+              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}"tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"{{ end }}
             - name: DORIS_PASSWORD
               valueFrom:
                 secretKeyRef:

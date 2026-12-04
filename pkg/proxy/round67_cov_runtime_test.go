@@ -1665,7 +1665,6 @@ func TestRound67Cov_Runtime_R63SearchAggsHelpers(t *testing.T) {
 
 	termAggs := mustUnmarshalR67CovRT[map[string]esast.AggSpec](t, `{"by_p":{"terms":{"field":"price"}}}`)
 	_ = detectCrossIndexTermsValueTypeShardFailureMapR65([]string{"r63_sa_idx", "other_sort_idx"}, map[string]*schema.IndexSchema{"r63_sa_idx": sc, "other_sort_idx": scOther}, termAggs)
-	_ = orderMatchedQueriesByRawSourceR63([]byte(`{"query":{"bool":{"must":[{"term":{"a":{"value":1,"_name":"q2"}}},{"term":{"b":{"value":2,"_name":"q1"}}}]}}}`), []any{"q1", "q2"})
 	_, _ = extractTopHitsSourceMetricR63(map[string]any{"hits": map[string]any{"hits": []any{map[string]any{"_source": map[string]any{"price": float64(7.5)}}}}}, []string{"price"})
 
 	sfReqR63 := mustUnmarshalR67CovRT[esast.SearchRequest](t, `{"script_fields":{"x":{"script":"doc['price'].value + 1"}}}`)

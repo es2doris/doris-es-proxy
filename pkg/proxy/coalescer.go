@@ -20,6 +20,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -92,6 +93,7 @@ type StreamLoadCoalescer struct {
 	windowNs          atomic.Int64
 	maxBytesAtom      atomic.Int64
 	closedFlag        atomic.Bool
+	bgWg              sync.WaitGroup
 	loadFn            func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error
 	coalescedRequests int64
 	coalescedFlushes  int64
@@ -279,6 +281,12 @@ func deriveCoalescerFlushContext(ctx context.Context) (context.Context, context.
 // `loadFn` directly. When coalescing is enabled, concurrent callers within `window` share a single
 // Doris Stream Load transaction and receive the shared commit result without blocking other tables.
 func (c *StreamLoadCoalescer) Submit(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
+	return c.SubmitWithDocIDs(ctx, table, ndjson, nil, syncRefresh)
+}
+
+// SubmitWithDocIDs behaves like Submit while reusing pre-extracted docIDs (bypassing NDJSON parsing)
+// when coalescing is active.
+func (c *StreamLoadCoalescer) SubmitWithDocIDs(ctx context.Context, table string, ndjson []byte, docIDs []string, syncRefresh bool) error {
 	if len(bytes.TrimSpace(ndjson)) == 0 {
 		return nil
 	}
@@ -294,7 +302,9 @@ func (c *StreamLoadCoalescer) Submit(ctx context.Context, table string, ndjson [
 		return c.loadFn(ctx, table, ndjson, syncRefresh)
 	}
 
-	docIDs := extractDocIDsFromNDJSON(ndjson)
+	if docIDs == nil {
+		docIDs = extractDocIDsFromNDJSON(ndjson)
+	}
 	entryBytes := make([]byte, len(ndjson), len(ndjson)+1)
 	copy(entryBytes, ndjson)
 	if entryBytes[len(entryBytes)-1] != '\n' {
@@ -634,10 +644,12 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 					if w.batch.timer != nil {
 						w.batch.timer.Stop()
 					}
-					// Hand off already-detached inflight batch to background execution;
+					// Hand off already-detached inflight batch to tracked background execution;
 					// executeBatch owns inflight cleanup upon completion.
 					detachedParent := context.WithoutCancel(ctx)
+					c.bgWg.Add(1)
 					go func(parent context.Context, work pendingFlushWork) {
+						defer c.bgWg.Done()
 						bgCtx, bgCancel := context.WithTimeout(parent, 30*time.Second)
 						defer bgCancel()
 						c.executeBatch(bgCtx, work.shard, work.table, work.batch, true)
@@ -691,7 +703,24 @@ func (c *StreamLoadCoalescer) Close(ctx context.Context) error {
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
-	return c.FlushAll(ctx)
+	err := c.FlushAll(ctx)
+	waitCh := make(chan struct{})
+	go func() {
+		c.bgWg.Wait()
+		close(waitCh)
+	}()
+	if ctx == nil {
+		<-waitCh
+		return err
+	}
+	select {
+	case <-waitCh:
+	case <-ctx.Done():
+		if err == nil {
+			err = ctx.Err()
+		}
+	}
+	return err
 }
 
 func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string, target *coalesceBatch) {
@@ -722,6 +751,17 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 }
 
 func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesceShard, table string, b *coalesceBatch, syncRefresh bool) {
+	defer func() {
+		if sh != nil {
+			sh.mu.Lock()
+			delete(sh.inflight, b)
+			sh.mu.Unlock()
+		} else if c != nil {
+			c.mu.Lock()
+			delete(c.inflight, b)
+			c.mu.Unlock()
+		}
+	}()
 	if sh != nil {
 		sh.flushMu.Lock()
 		defer sh.flushMu.Unlock()
@@ -762,16 +802,17 @@ func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesc
 type queryCacheEntry struct {
 	raw             []byte
 	unindexedFields []string
+	targets         []string
 	expiresAt       time.Time
 }
 
 // QueryResultCache caches compiled Elasticsearch `/_search` responses for a configurable TTL
-// and automatically invalidates all cached entries whenever any write or DDL operation occurs.
+// and automatically invalidates cached entries when writes or DDL operations occur.
 type QueryResultCache struct {
 	mu              sync.RWMutex
 	ttl             time.Duration
 	maxEntries      int
-	entries         map[string]queryCacheEntry
+	entries         map[[32]byte]queryCacheEntry
 	hits            int64
 	misses          int64
 	securityEpochFn func() uint64
@@ -780,7 +821,7 @@ type QueryResultCache struct {
 func newQueryResultCache() *QueryResultCache {
 	return &QueryResultCache{
 		maxEntries: DefaultQueryCacheMaxEntries,
-		entries:    make(map[string]queryCacheEntry),
+		entries:    make(map[[32]byte]queryCacheEntry),
 	}
 }
 
@@ -818,7 +859,7 @@ func (qc *QueryResultCache) Configure(ttl time.Duration, maxEntries int) {
 	}
 	qc.maxEntries = maxEntries
 	if ttl <= 0 {
-		qc.entries = make(map[string]queryCacheEntry)
+		qc.entries = make(map[[32]byte]queryCacheEntry)
 	}
 }
 
@@ -838,7 +879,33 @@ func (qc *QueryResultCache) Stats() (hits, misses int64) {
 func (qc *QueryResultCache) InvalidateAll() {
 	qc.mu.Lock()
 	if len(qc.entries) > 0 {
-		qc.entries = make(map[string]queryCacheEntry)
+		qc.entries = make(map[[32]byte]queryCacheEntry)
+	}
+	qc.mu.Unlock()
+}
+
+// InvalidateIndices removes cached query entries associated with any of the given index names.
+func (qc *QueryResultCache) InvalidateIndices(indices ...string) {
+	if qc == nil || len(indices) == 0 {
+		return
+	}
+	targetSet := make(map[string]struct{}, len(indices))
+	for _, idx := range indices {
+		if idx != "" {
+			targetSet[idx] = struct{}{}
+		}
+	}
+	if len(targetSet) == 0 {
+		return
+	}
+	qc.mu.Lock()
+	for k, e := range qc.entries {
+		for _, t := range e.targets {
+			if _, hit := targetSet[t]; hit {
+				delete(qc.entries, k)
+				break
+			}
+		}
 	}
 	qc.mu.Unlock()
 }
@@ -1284,12 +1351,13 @@ func (qc *QueryResultCache) GetWithMetaForAuthWithParams(targets []string, req *
 	if !ok {
 		return nil, nil, false
 	}
+	digest := sha256.Sum256([]byte(key))
 	qc.mu.RLock()
 	if qc.ttl <= 0 {
 		qc.mu.RUnlock()
 		return nil, nil, false
 	}
-	entry, found := qc.entries[key]
+	entry, found := qc.entries[digest]
 	qc.mu.RUnlock()
 
 	if !found || time.Now().After(entry.expiresAt) {
@@ -1332,11 +1400,13 @@ func (qc *QueryResultCache) PutWithMetaForAuthWithParams(targets []string, req *
 	if !ok {
 		return
 	}
+	digest := sha256.Sum256([]byte(key))
 	raw, err := json.Marshal(resp)
 	if err != nil || len(raw) > DefaultQueryCacheMaxEntryBytes {
 		return
 	}
 	unindexedCopy := append([]string(nil), unindexedFields...)
+	targetsCopy := append([]string(nil), targets...)
 
 	qc.mu.Lock()
 	defer qc.mu.Unlock()
@@ -1357,9 +1427,10 @@ func (qc *QueryResultCache) PutWithMetaForAuthWithParams(targets []string, req *
 			}
 		}
 	}
-	qc.entries[key] = queryCacheEntry{
+	qc.entries[digest] = queryCacheEntry{
 		raw:             raw,
 		unindexedFields: unindexedCopy,
+		targets:         targetsCopy,
 		expiresAt:       now.Add(qc.ttl),
 	}
 }

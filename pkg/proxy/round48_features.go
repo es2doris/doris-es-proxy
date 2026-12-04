@@ -32,6 +32,7 @@ func (s *Server) persistStoredScript(ctx context.Context, id string, scriptObj m
 	activeStoredScriptsServerMu.Lock()
 	activeStoredScriptsServer = s
 	activeStoredScriptsServerMu.Unlock()
+	s.recordCatalogLocalWriteR71("script", id)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(scriptObj); err == nil {
 			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
@@ -1702,6 +1703,21 @@ func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth 
 							}
 						}
 					} else {
+						strOut := out.String()
+						nextPos := afterOpenTag + endIdx + len(endMarker)
+						if strings.HasSuffix(strOut, `"`) && nextPos < n && tpl[nextPos] == '"' {
+							trimmedOut := strOut[:len(strOut)-1]
+							out.Reset()
+							out.WriteString(trimmedOut)
+							if budget != nil {
+								*budget++
+							}
+							if err := writeStr("null"); err != nil {
+								return "", err
+							}
+							i = nextPos + 1
+							continue
+						}
 						if err := writeStr("null"); err != nil {
 							return "", err
 						}
@@ -3483,7 +3499,11 @@ func (s *Server) handleRankEval(w http.ResponseWriter, r *http.Request) {
 			sz := kVal
 			sReq.Size = &sz
 		}
-		resp, _, errType, errReason := s.executeSearchRequest(r.Context(), targetIndex, &sReq)
+		rankCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+			httpReq: r,
+			isES8:   s.isES8Mode(r),
+		})
+		resp, _, errType, errReason := s.executeSearchRequest(rankCtx, targetIndex, &sReq)
 		if errType != "" {
 			failures[item.ID] = map[string]any{"error": errReason}
 			continue

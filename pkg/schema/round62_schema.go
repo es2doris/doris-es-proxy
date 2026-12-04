@@ -942,7 +942,7 @@ func (s *IndexSchema) CloneWithLockedAutoDims(lockedAutoDims map[string]int) (*I
 			existing.VectorDims = dims
 			existing.AutoDims = false
 			if existing.ColumnName == "" && existing.Kind == StoragePromotedVector {
-				existing.ColumnName = "f__" + SanitizeDorisIdentifier(fieldPath)
+				existing.ColumnName = FormatDorisColumnName("f__", fieldPath, "")
 			}
 			cloned.Fields[fieldPath] = existing
 			for i := range cloned.OrderedFields {
@@ -992,7 +992,7 @@ func (s *IndexSchema) CloneWithLockedAutoDims(lockedAutoDims map[string]int) (*I
 		if activeNestedRoot != "" {
 			rootParts := strings.Split(activeNestedRoot, ".")
 			relPath := srcSegs[len(rootParts):]
-			prefilterCol := "n__" + SanitizeDorisIdentifier(fieldPath)
+			prefilterCol := FormatDorisColumnName("n__", fieldPath, "")
 			nb := FieldBinding{
 				ESFieldPath:        fieldPath,
 				SourceJSONPath:     srcSegs,
@@ -1014,7 +1014,7 @@ func (s *IndexSchema) CloneWithLockedAutoDims(lockedAutoDims map[string]int) (*I
 			cloned.OrderedFields = append(cloned.OrderedFields, nb)
 			addedBindings = append(addedBindings, nb)
 		} else {
-			colName := "f__" + SanitizeDorisIdentifier(fieldPath)
+			colName := FormatDorisColumnName("f__", fieldPath, "")
 			nb := FieldBinding{
 				ESFieldPath:        fieldPath,
 				SourceJSONPath:     srcSegs,

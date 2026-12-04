@@ -905,8 +905,13 @@ func TestRound67TopUp2Proxy_AdminMLSecurityConnectorILM(t *testing.T) {
 	mustR67T2PHTTP(t, srv, http.MethodHead, "/_ml/anomaly_detectors/job_r67/model_snapshots/missing_snap/_upgrade/_stats", "", http.StatusNotFound)
 	mustR67T2PHTTP(t, srv, http.MethodHead, "/_ml/anomaly_detectors/job_r67/model_snapshots/snap1/_upgrade/_stats", "", http.StatusOK)
 	upStats := mustR67T2PHTTP(t, srv, http.MethodGet, "/_ml/anomaly_detectors/job_r67/model_snapshots/snap1/_upgrade/_stats", "", http.StatusOK)
-	if count, _ := toInt64(upStats["count"]); count != 1 {
-		t.Fatalf("expected count=1, got %+v", upStats)
+	if count, _ := toInt64(upStats["count"]); count != 0 {
+		t.Fatalf("expected count=0 before snapshot upgrade, got %+v", upStats)
+	}
+	mustR67T2PHTTP(t, srv, http.MethodPost, "/_ml/anomaly_detectors/job_r67/model_snapshots/snap1/_upgrade", `{}`, http.StatusOK)
+	upStatsAfter := mustR67T2PHTTP(t, srv, http.MethodGet, "/_ml/anomaly_detectors/job_r67/model_snapshots/snap1/_upgrade/_stats", "", http.StatusOK)
+	if count, _ := toInt64(upStatsAfter["count"]); count != 1 {
+		t.Fatalf("expected count=1 after snapshot upgrade, got %+v", upStatsAfter)
 	}
 
 	// 2. Security profile normalize & _has_privileges (round56_features.go L2880-2965)

@@ -39,6 +39,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
 	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
+	"github.com/es2doris/doris-es-proxy/pkg/spatial"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -6534,43 +6535,8 @@ func encodeGeohashR61Search(lat, lon float64, precision int) string {
 	return out.String()
 }
 
-func decodeGeohashBBoxR61Search(hash string) (latMin, latMax, lonMin, lonMax float64, ok bool) {
-	hash = strings.ToLower(strings.TrimSpace(hash))
-	if hash == "" {
-		return 0, 0, 0, 0, false
-	}
-	latMin, latMax = -90.0, 90.0
-	lonMin, lonMax = -180.0, 180.0
-	isEven := true
-	for i := 0; i < len(hash); i++ {
-		idx := strings.IndexByte(geohashBase32AlphabetR61Search, hash[i])
-		if idx < 0 {
-			return 0, 0, 0, 0, false
-		}
-		for mask := 16; mask > 0; mask >>= 1 {
-			if isEven {
-				mid := (lonMin + lonMax) / 2.0
-				if idx&mask != 0 {
-					lonMin = mid
-				} else {
-					lonMax = mid
-				}
-			} else {
-				mid := (latMin + latMax) / 2.0
-				if idx&mask != 0 {
-					latMin = mid
-				} else {
-					latMax = mid
-				}
-			}
-			isEven = !isEven
-		}
-	}
-	return latMin, latMax, lonMin, lonMax, true
-}
-
 func geohashCenterAndEightNeighboursR61Search(hash string) []string {
-	latMin, latMax, lonMin, lonMax, ok := decodeGeohashBBoxR61Search(hash)
+	latMin, latMax, lonMin, lonMax, ok := spatial.DecodeGeohashBBox(hash)
 	if !ok {
 		return []string{hash}
 	}
@@ -6711,7 +6677,7 @@ func parseCompletionGeoContextHashR61Search(raw any, precision int) (string, boo
 		st := strings.TrimSpace(s)
 		// Could be a raw geohash like `"u09tun"` (no comma/space/WKT) or `"lat,lon"`!
 		if st != "" && !strings.ContainsAny(st, ", ()") {
-			if _, _, _, _, validHash := decodeGeohashBBoxR61Search(st); validHash {
+			if _, _, _, _, validHash := spatial.DecodeGeohashBBox(st); validHash {
 				if len(st) > precision {
 					return strings.ToLower(st[:precision]), true
 				}
@@ -8167,33 +8133,6 @@ func profileAggFactoryTypeR61Search(spec esast.AggSpec) string {
 	}
 }
 
-// formatMatchedQueriesWithScoresR61Search returns `[]string` (sorted) when `includeScores == false`,
-// and `map[string]float64` (`name -> clauseScore`) when `includeScores == true` (`?include_named_queries_score=true`, `410_named_queries.yml`).
-func formatMatchedQueriesWithScoresR61Search(
-	doc map[string]any,
-	idxSchema *schema.IndexSchema,
-	q *esast.Query,
-	includeScores bool,
-) any {
-	if q == nil {
-		return nil
-	}
-	scoresByName := make(map[string]float64)
-	collectNamedQueryScoresR61Search(idxSchema, doc, q, true, scoresByName)
-	if len(scoresByName) == 0 {
-		return nil
-	}
-	if includeScores {
-		return scoresByName
-	}
-	names := make([]string, 0, len(scoresByName))
-	for name := range scoresByName {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
 func collectNamedQueryScoresR61Search(
 	curSchema *schema.IndexSchema,
 	curDoc map[string]any,
@@ -9228,6 +9167,10 @@ type searchExecMetaR61Search struct {
 	isES8                    bool
 	forceSyntheticSource     bool
 	includeNamedQueriesScore bool
+	skipTargetRBAC           bool
+	allowRawCacheJSON        bool
+	precomputedAuthDigest    string
+	cachedRawJSON            []byte
 	rawBody                  []byte
 	errPayload               map[string]any
 }

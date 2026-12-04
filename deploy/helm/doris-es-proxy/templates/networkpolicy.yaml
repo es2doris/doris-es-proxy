@@ -36,5 +36,9 @@ spec:
           port: {{ .Values.doris.httpPort }}
         - protocol: TCP
           port: {{ .Values.doris.beHttpPort | default 8040 }}
+        {{- if .Values.shadow.esURL }}
+        - protocol: TCP
+          port: {{ .Values.shadow.port | default 9200 }}
+        {{- end }}
     {{- end }}
 {{- end }}

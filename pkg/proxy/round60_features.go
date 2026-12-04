@@ -28,7 +28,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/bits"
 	"net/http"
 	"runtime"
 	"sort"
@@ -40,6 +39,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
+	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
 func catIndexUUID22(indexName string) string {
@@ -176,21 +176,66 @@ func (s *Server) isES8Mode(r *http.Request) bool {
 		}
 		if !s.hasExplicitTargetESVersion() {
 			clientMeta := r.Header.Get("X-Elastic-Client-Meta")
-			if strings.HasPrefix(clientMeta, "es=8.") || strings.Contains(clientMeta, ",es=8.") {
+			if strings.HasPrefix(clientMeta, "es=9.") || strings.Contains(clientMeta, ",es=9.") ||
+				strings.HasPrefix(clientMeta, "es=8.") || strings.Contains(clientMeta, ",es=8.") {
 				return true
 			}
 			if strings.HasPrefix(clientMeta, "es=7.") || strings.Contains(clientMeta, ",es=7.") {
 				return false
 			}
 			if ua := r.Header.Get("User-Agent"); strings.HasPrefix(ua, "go-elasticsearch/8.") ||
+				strings.HasPrefix(ua, "go-elasticsearch/9.") ||
 				strings.Contains(ua, "elasticsearch-py/8.") ||
+				strings.Contains(ua, "elasticsearch-py/9.") ||
 				strings.Contains(ua, "elasticsearch-java/8.") ||
-				strings.Contains(ua, "elasticsearch-js/8.") {
+				strings.Contains(ua, "elasticsearch-java/9.") ||
+				strings.Contains(ua, "elasticsearch-js/8.") ||
+				strings.Contains(ua, "elasticsearch-js/9.") {
 				return true
 			}
 		}
 	}
-	return strings.HasPrefix(s.getTargetESVersion(), "8.")
+	ver := s.getTargetESVersion()
+	return strings.HasPrefix(ver, "8.") || strings.HasPrefix(ver, "9.")
+}
+
+func (s *Server) isES9Mode(r *http.Request) bool {
+	if s.ESDistribution() == "opensearch" {
+		return false
+	}
+	ver := s.getTargetESVersion()
+	if r != nil {
+		if accCompat, hasAccCompat := negotiateAcceptESCompatRound65(r.Header.Values("Accept")); hasAccCompat {
+			return accCompat == "9"
+		}
+		for _, rawCT := range r.Header.Values("Content-Type") {
+			if ctCompat, hasCTCompat := extractCompatibleWithParam(rawCT); hasCTCompat {
+				if ctCompat == "9" {
+					return true
+				}
+				if ctCompat == "8" || ctCompat == "7" {
+					return false
+				}
+			}
+		}
+		if !s.hasExplicitTargetESVersion() {
+			clientMeta := r.Header.Get("X-Elastic-Client-Meta")
+			if strings.HasPrefix(clientMeta, "es=9.") || strings.Contains(clientMeta, ",es=9.") {
+				return true
+			}
+			if strings.HasPrefix(clientMeta, "es=8.") || strings.Contains(clientMeta, ",es=8.") ||
+				strings.HasPrefix(clientMeta, "es=7.") || strings.Contains(clientMeta, ",es=7.") {
+				return false
+			}
+			if ua := r.Header.Get("User-Agent"); strings.HasPrefix(ua, "go-elasticsearch/9.") ||
+				strings.Contains(ua, "elasticsearch-py/9.") ||
+				strings.Contains(ua, "elasticsearch-java/9.") ||
+				strings.Contains(ua, "elasticsearch-js/9.") {
+				return true
+			}
+		}
+	}
+	return strings.HasPrefix(ver, "9.")
 }
 
 func (s *Server) effectiveClusterESVersionNumber(r *http.Request) string {
@@ -203,6 +248,12 @@ func (s *Server) effectiveClusterESVersionNumber(r *http.Request) string {
 			return ver
 		}
 		return "2.15.0"
+	}
+	if s.isES9Mode(r) {
+		if strings.HasPrefix(ver, "9.") {
+			return ver
+		}
+		return "9.0.0"
 	}
 	if s.isES8Mode(r) {
 		if strings.HasPrefix(ver, "8.") || (s.hasExplicitTargetESVersion() && strings.HasPrefix(ver, "9.")) {
@@ -281,7 +332,7 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 			if hasCTCompat && ctCompat != "2" && ctCompat != "1" && ctCompat != "3" {
 				w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 				writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-					fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 2", ctCompat))
+					fmt.Sprintf("Content-Type compatible-with version [%s] is not supported; must be 1, 2, or 3", ctCompat))
 				return false
 			}
 		case hasCTCompat && ctCompat != "7" && ctCompat != "8" && ctCompat != "9":
@@ -322,7 +373,7 @@ func (s *Server) validateWireAcceptAndCompatHeadersRound60(w http.ResponseWriter
 				if hasPartCompat && partCompat != "2" && partCompat != "1" && partCompat != "3" && q > 0 {
 					w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 					writeESError(w, http.StatusNotAcceptable, "not_acceptable_exception",
-						fmt.Sprintf("Compatible-with version [%s] is not supported; must be 2", partCompat))
+						fmt.Sprintf("Compatible-with version [%s] is not supported; must be 1, 2, or 3", partCompat))
 					return false
 				}
 			} else if hasPartCompat && partCompat != "7" && partCompat != "8" && partCompat != "9" && q > 0 {
@@ -563,6 +614,7 @@ func (s *Server) persistIndexSeqState(ctx context.Context, indexName string, nex
 	if s == nil || indexName == "" {
 		return
 	}
+	s.recordCatalogLocalWriteR71("index_seq_state", indexName)
 	s.seqStateMu.Lock()
 	flushInterval := s.seqFlushInterval
 	closed := s.seqFlushClosed
@@ -590,12 +642,51 @@ func (s *Server) writeIndexSeqStateImmediate(ctx context.Context, indexName stri
 	}
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(persistedIndexSeqState{NextSeqNo: nextSeq}); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
+			if upErr := cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
 				EntityType:     "index_seq_state",
 				EntityKey:      indexName,
 				PayloadJSON:    string(raw),
 				UpdatedEpochMs: s.allocVersion(0),
-			})
+			}); upErr == nil {
+				s.seqStateMu.Lock()
+				if s.lastFlushedSeqs == nil {
+					s.lastFlushedSeqs = make(map[string]int64)
+				}
+				if nextSeq > s.lastFlushedSeqs[indexName] {
+					s.lastFlushedSeqs[indexName] = nextSeq
+				}
+				s.seqStateMu.Unlock()
+			}
+		}
+	}
+}
+
+type bulkMetaBatchEntryR71 struct {
+	indexName  string
+	docID      string
+	ver        int64
+	seqNo      int64
+	deleted    bool
+	isExternal bool
+}
+
+func (s *Server) applyBulkMetaBatchR71(pendingRouting map[string]map[string]string, ops []bulkMetaBatchEntryR71) {
+	if s == nil || (len(pendingRouting) == 0 && len(ops) == 0) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for idxName, docMap := range pendingRouting {
+		for docID, rVal := range docMap {
+			s.setDocRoutingLockedR71(idxName, docID, rVal)
+		}
+	}
+	for i := range ops {
+		mo := ops[i]
+		if mo.deleted {
+			s.recordDocDeleteMetaLockedR71(mo.indexName, mo.docID, mo.ver, mo.seqNo, mo.isExternal)
+		} else {
+			s.recordDocWriteMetaLockedR71(mo.indexName, mo.docID, mo.ver, mo.seqNo)
 		}
 	}
 }
@@ -605,6 +696,14 @@ func (s *Server) recordDocWriteMetaRound60(indexName, docID string, ver, seqNo i
 		return
 	}
 	s.mu.Lock()
+	s.recordDocWriteMetaLockedR71(indexName, docID, ver, seqNo)
+	s.mu.Unlock()
+}
+
+func (s *Server) recordDocWriteMetaLockedR71(indexName, docID string, ver, seqNo int64) {
+	if indexName == "" || docID == "" {
+		return
+	}
 	if s.docVersions == nil {
 		s.docVersions = make(map[string]map[string]int64)
 	}
@@ -632,7 +731,6 @@ func (s *Server) recordDocWriteMetaRound60(indexName, docID string, ver, seqNo i
 	if s.docExtTombstones != nil && s.docExtTombstones[indexName] != nil {
 		delete(s.docExtTombstones[indexName], docID)
 	}
-	s.mu.Unlock()
 }
 
 func (s *Server) recordDocDeleteMetaRound60(indexName, docID string, delVer, seqNo int64, isExternal bool) {
@@ -640,6 +738,14 @@ func (s *Server) recordDocDeleteMetaRound60(indexName, docID string, delVer, seq
 		return
 	}
 	s.mu.Lock()
+	s.recordDocDeleteMetaLockedR71(indexName, docID, delVer, seqNo, isExternal)
+	s.mu.Unlock()
+}
+
+func (s *Server) recordDocDeleteMetaLockedR71(indexName, docID string, delVer, seqNo int64, isExternal bool) {
+	if indexName == "" || docID == "" {
+		return
+	}
 	if s.docVersions != nil && s.docVersions[indexName] != nil {
 		delete(s.docVersions[indexName], docID)
 	}
@@ -673,7 +779,6 @@ func (s *Server) recordDocDeleteMetaRound60(indexName, docID string, delVer, seq
 	} else if s.docExtTombstones != nil && s.docExtTombstones[indexName] != nil {
 		delete(s.docExtTombstones[indexName], docID)
 	}
-	s.mu.Unlock()
 }
 
 func (s *Server) wasDocDeletedRound60(indexName, docID string) bool {
@@ -746,45 +851,7 @@ func esMurmur3HashUTF16LE(routing string) int32 {
 		buf[i*2] = byte(cu) // #nosec G115 -- intentional UTF-16LE low byte
 		buf[i*2+1] = byte(cu >> 8)
 	}
-	const (
-		c1 uint32 = 0xcc9e2d51
-		c2 uint32 = 0x1b873593
-	)
-	var h1 uint32
-	nblocks := byteLen / 4
-	for i := 0; i < nblocks; i++ {
-		off := i * 4
-		k1 := uint32(buf[off]) | uint32(buf[off+1])<<8 | uint32(buf[off+2])<<16 | uint32(buf[off+3])<<24
-		k1 *= c1
-		k1 = bits.RotateLeft32(k1, 15)
-		k1 *= c2
-		h1 ^= k1
-		h1 = bits.RotateLeft32(h1, 13)
-		h1 = h1*5 + 0xe6546b64
-	}
-	tail := buf[nblocks*4:]
-	var k1 uint32
-	switch len(tail) {
-	case 3:
-		k1 ^= uint32(tail[2]) << 16
-		fallthrough
-	case 2:
-		k1 ^= uint32(tail[1]) << 8
-		fallthrough
-	case 1:
-		k1 ^= uint32(tail[0])
-		k1 *= c1
-		k1 = bits.RotateLeft32(k1, 15)
-		k1 *= c2
-		h1 ^= k1
-	}
-	h1 ^= uint32(byteLen) // #nosec G115 -- MurmurHash3_x86_32 length mix
-	h1 ^= h1 >> 16
-	h1 *= 0x85ebca6b
-	h1 ^= h1 >> 13
-	h1 *= 0xc2b2ae35
-	h1 ^= h1 >> 16
-	return int32(h1) // #nosec G115 -- Java signed 32-bit hash
+	return transpiler.LuceneMurmurHash3X8632(buf, 0)
 }
 
 func esFloorMod(x, y int) int {
@@ -2252,7 +2319,11 @@ func (s *Server) handleIndexStatsRound60(w http.ResponseWriter, r *http.Request)
 		var cnt, delCnt, estBytes int64
 		if af := aliasFilters[name]; af != nil && !closed {
 			zero := 0
-			if resp, _, errType, _ := s.executeSearchRequest(r.Context(), name, &esast.SearchRequest{
+			statsCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+				httpReq: r,
+				isES8:   s.isES8Mode(r),
+			})
+			if resp, _, errType, _ := s.executeSearchRequest(statsCtx, name, &esast.SearchRequest{
 				Size:           &zero,
 				TrackTotalHits: true,
 				Query:          af,
@@ -3001,13 +3072,20 @@ func (s *Server) serveNodesStatsRound60(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
+	heapAlloc, heapInuse, sysBytes, _ := readRuntimeMemStatsLockFreeR71()
 	heapMax := uint64(1073741824)
-	if mem.Sys > heapMax {
-		heapMax = mem.Sys
+	if sysBytes > heapMax {
+		heapMax = sysBytes
 	}
-	pctU := (mem.HeapAlloc * 100) / heapMax
+	freeMemBytes := uint64(0)
+	if sysBytes > heapAlloc {
+		freeMemBytes = sysBytes - heapAlloc
+	}
+	nonHeapUsedBytes := uint64(0)
+	if sysBytes > heapInuse {
+		nonHeapUsedBytes = sysBytes - heapInuse
+	}
+	pctU := (heapAlloc * 100) / heapMax
 	if pctU > 100 {
 		pctU = 100
 	}
@@ -3045,9 +3123,9 @@ func (s *Server) serveNodesStatsRound60(w http.ResponseWriter, r *http.Request, 
 				"timestamp": nowMS,
 				"cpu":       map[string]any{"percent": 1, "load_average": map[string]any{"1m": 0.1, "5m": 0.1, "15m": 0.1}},
 				"mem": map[string]any{
-					"total_in_bytes": mem.Sys,
-					"free_in_bytes":  mem.Sys - mem.Alloc,
-					"used_in_bytes":  mem.Alloc,
+					"total_in_bytes": sysBytes,
+					"free_in_bytes":  freeMemBytes,
+					"used_in_bytes":  heapAlloc,
 					"free_percent":   100 - heapPct,
 					"used_percent":   heapPct,
 				},
@@ -3060,7 +3138,7 @@ func (s *Server) serveNodesStatsRound60(w http.ResponseWriter, r *http.Request, 
 				"open_file_descriptors": 64,
 				"max_file_descriptors":  65536,
 				"cpu":                   map[string]any{"percent": 1, "total_in_millis": 100},
-				"mem":                   map[string]any{"total_virtual_in_bytes": mem.Sys},
+				"mem":                   map[string]any{"total_virtual_in_bytes": sysBytes},
 			}
 		}
 		if selected["jvm"] {
@@ -3068,15 +3146,15 @@ func (s *Server) serveNodesStatsRound60(w http.ResponseWriter, r *http.Request, 
 				"timestamp":        nowMS,
 				"uptime_in_millis": 3600000,
 				"mem": map[string]any{
-					"heap_used_in_bytes":          mem.HeapAlloc,
+					"heap_used_in_bytes":          heapAlloc,
 					"heap_used_percent":           heapPct,
-					"heap_committed_in_bytes":     mem.HeapSys,
+					"heap_committed_in_bytes":     heapInuse,
 					"heap_max_in_bytes":           heapMax,
-					"non_heap_used_in_bytes":      mem.StackInuse,
-					"non_heap_committed_in_bytes": mem.StackSys,
+					"non_heap_used_in_bytes":      nonHeapUsedBytes,
+					"non_heap_committed_in_bytes": nonHeapUsedBytes,
 					"pools": map[string]any{
-						"young": map[string]any{"used_in_bytes": mem.HeapAlloc / 2, "max_in_bytes": heapMax / 2, "peak_used_in_bytes": mem.HeapAlloc / 2, "peak_max_in_bytes": heapMax / 2},
-						"old":   map[string]any{"used_in_bytes": mem.HeapAlloc / 2, "max_in_bytes": heapMax / 2, "peak_used_in_bytes": mem.HeapAlloc / 2, "peak_max_in_bytes": heapMax / 2},
+						"young": map[string]any{"used_in_bytes": heapAlloc / 2, "max_in_bytes": heapMax / 2, "peak_used_in_bytes": heapAlloc / 2, "peak_max_in_bytes": heapMax / 2},
+						"old":   map[string]any{"used_in_bytes": heapAlloc / 2, "max_in_bytes": heapMax / 2, "peak_used_in_bytes": heapAlloc / 2, "peak_max_in_bytes": heapMax / 2},
 					},
 				},
 				"threads": map[string]any{"count": runtime.NumGoroutine(), "peak_count": runtime.NumGoroutine()},
@@ -3809,8 +3887,7 @@ func (s *Server) handleClusterStatsRound60(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
+	_, _, _, _ = readRuntimeMemStatsLockFreeR71()
 	esVer := s.effectiveClusterESVersionNumber(r)
 
 	nodeCnt := 1
@@ -3865,6 +3942,11 @@ func (s *Server) handleClusterStatsRound60(w http.ResponseWriter, r *http.Reques
 			"file_sizes":                    map[string]any{},
 		},
 	}
+	heapAlloc, _, sysBytes, _ := readRuntimeMemStatsLockFreeR71()
+	freeMemBytes := uint64(0)
+	if sysBytes > heapAlloc {
+		freeMemBytes = sysBytes - heapAlloc
+	}
 	nodesStatsMap := map[string]any{
 		"count": map[string]any{
 			"total":                 nodeCnt,
@@ -3880,7 +3962,7 @@ func (s *Server) handleClusterStatsRound60(w http.ResponseWriter, r *http.Reques
 			"available_processors": runtime.NumCPU(),
 			"allocated_processors": runtime.NumCPU(),
 			"names":                []any{map[string]any{"name": runtime.GOOS, "count": nodeCnt}},
-			"mem":                  map[string]any{"total_in_bytes": mem.Sys, "free_in_bytes": mem.Sys - mem.Alloc, "used_in_bytes": mem.Alloc, "free_percent": 50, "used_percent": 50},
+			"mem":                  map[string]any{"total_in_bytes": sysBytes, "free_in_bytes": freeMemBytes, "used_in_bytes": heapAlloc, "free_percent": 50, "used_percent": 50},
 		},
 		"process": map[string]any{
 			"cpu":                   map[string]any{"percent": 1},
@@ -3889,7 +3971,7 @@ func (s *Server) handleClusterStatsRound60(w http.ResponseWriter, r *http.Reques
 		"jvm": map[string]any{
 			"max_uptime_in_millis": 3600000,
 			"versions":             []any{map[string]any{"version": "21.0.1", "vm_name": "Go Runtime", "vm_version": runtime.Version(), "vm_vendor": "Go", "bundled_jdk": true, "using_bundled_jdk": true, "count": nodeCnt}},
-			"mem":                  map[string]any{"heap_used_in_bytes": mem.HeapAlloc, "heap_max_in_bytes": 1073741824},
+			"mem":                  map[string]any{"heap_used_in_bytes": heapAlloc, "heap_max_in_bytes": 1073741824},
 			"threads":              runtime.NumGoroutine(),
 		},
 		"fs": map[string]any{

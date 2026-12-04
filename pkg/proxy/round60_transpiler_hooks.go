@@ -19,9 +19,7 @@ package proxy
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -333,51 +331,6 @@ func aggsHaveHDRPercentilesRound60(aggs map[string]esast.AggSpec) bool {
 		}
 	}
 	return false
-}
-
-func coerceHDRFloatRound60(v any, idxSchema *schema.IndexSchema, field string) (float64, bool) {
-	if v == nil {
-		return 0, false
-	}
-	switch tv := v.(type) {
-	case float64:
-		if !math.IsNaN(tv) && !math.IsInf(tv, 0) {
-			return tv, true
-		}
-	case float32:
-		f := float64(tv)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return f, true
-		}
-	case int:
-		return float64(tv), true
-	case int64:
-		return float64(tv), true
-	case uint64:
-		return float64(tv), true
-	case json.Number:
-		if f, err := tv.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return f, true
-		}
-	case bool:
-		if tv {
-			return 1, true
-		}
-		return 0, true
-	case string:
-		s := strings.TrimSpace(tv)
-		if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return f, true
-		}
-		var fmtHint string
-		if idxSchema != nil && field != "" {
-			fmtHint = idxSchema.ResolveField(field).Format
-		}
-		if ms, ok := schema.ParseESDateWithFormatToEpochMillis(s, fmtHint, time.Now().UTC()); ok {
-			return float64(ms), true
-		}
-	}
-	return 0, false
 }
 
 func (s *Server) effectiveSearchMaxBucketsRound60() int {

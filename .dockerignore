@@ -5,7 +5,6 @@
 .editorconfig
 .envrc
 .golangci.yml
-.goreleaser.yml
 .pre-commit-config.yaml
 .coderabbit.yaml
 bin

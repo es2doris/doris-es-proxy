@@ -1014,28 +1014,6 @@ func TestR61Search_F19_PITCollapseProfileMatchedQueriesPercolateRankEval(t *test
 		t.Fatalf("expected empty debug.stored_fields when stored_fields=_none_, got %+v", sfDbg)
 	}
 
-	// 4. `formatMatchedQueriesWithScoresR61Search`
-	nqSchema := mustCompileSchemaR61Search(t, "nq_idx", `{"properties":{"tag":{"type":"keyword"}}}`)
-	nqReq := mustParseSearchReqR61Search(t, `{
-		"query": {
-			"bool": {
-				"should": [
-					{"term": {"tag": {"value": "go", "_name": "q_go", "boost": 2.5}}},
-					{"term": {"tag": {"value": "rust", "_name": "q_rust", "boost": 4.0}}}
-				]
-			}
-		}
-	}`)
-	nqDoc := mustDecodeJSONDocR61Search(t, `{"tag":"go"}`)
-	namesOnly := formatMatchedQueriesWithScoresR61Search(nqDoc, nqSchema, nqReq.Query, false)
-	if !reflect.DeepEqual(namesOnly, []string{"q_go"}) {
-		t.Fatalf("expected []string{q_go}, got %+v", namesOnly)
-	}
-	namesScored := formatMatchedQueriesWithScoresR61Search(nqDoc, nqSchema, nqReq.Query, true).(map[string]float64)
-	if namesScored["q_go"] <= 0 {
-		t.Fatalf("expected positive score map for q_go, got %+v", namesScored)
-	}
-
 	// 5. `evalMultiDocPercolateR61Search`
 	percSchema := mustCompileSchemaR61Search(t, "perc_idx", `{
 		"properties": {

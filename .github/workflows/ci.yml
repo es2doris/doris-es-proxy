@@ -35,6 +35,9 @@ jobs:
     name: Build & Test
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      GOMAXPROCS: "2"
+      GOMEMLIMIT: 6GiB
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,12 +56,9 @@ jobs:
         run: go vet ./...
 
       - name: Test with race detector
-        run: go test -race -count=1 ./... -v
+        run: CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 ./...
 
-      - name: Fuzz seed regression
-        run: go test -run='^Fuzz' ./...
-
-      - name: Merged coverage gate (>= 90.5%)
+      - name: Merged coverage gate (>= 91.5%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -67,7 +67,7 @@ jobs:
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 90.5) { printf "Coverage %.1f%% is below 90.5%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 91.5) { printf "Coverage %.1f%% is below 91.5%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -166,7 +166,8 @@ jobs:
         run: |
           jq empty deploy/grafana/doris-es-proxy-dashboard.json
           docker build -t es2doris/doris-es-proxy:ci .
-          docker run --rm es2doris/doris-es-proxy:ci version | grep -q "v0.26.0"
+          EXPECTED_VER=$(awk -F= '/^ARG VERSION=/{print $2}' Dockerfile)
+          docker run --rm es2doris/doris-es-proxy:ci version | grep -qF "$EXPECTED_VER"
 
   elastic-conformance:
     name: Upstream Elastic Conformance & Go SDK v8
@@ -199,7 +200,7 @@ jobs:
         run: |
           CONFORMANCE_REQUIRE_UPSTREAM=1 \
           CONFORMANCE_MIN_V7_PASSED=1995 \
-          CONFORMANCE_MIN_V8_PASSED=5420 \
+          CONFORMANCE_MIN_V8_PASSED=6013 \
           CONFORMANCE_SUMMARY_MD="$GITHUB_STEP_SUMMARY" \
           CONFORMANCE_OUT_JSON="/tmp/conformance-scorecard.json" \
             go test -race -count=1 -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'

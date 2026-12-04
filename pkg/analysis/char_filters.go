@@ -286,6 +286,12 @@ func buildCharFilter(displayName string, typeName string, def map[string]any, op
 	case "kuromoji_iteration_mark", "japanese_iteration_mark":
 		return buildKuromojiIterationMarkCharFilter(displayName, def)
 
+	case "first_line_with_letters":
+		return &compiledCharFilter{
+			name:  displayName,
+			apply: applyFirstLineWithLettersCharFilter,
+		}, nil
+
 	default:
 		return nil, newIllegalArgError(fmt.Sprintf("Unknown char_filter type [%s] for [%s]", typeName, displayName))
 	}

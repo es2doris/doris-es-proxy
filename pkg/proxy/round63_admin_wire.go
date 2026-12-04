@@ -1291,7 +1291,7 @@ func (s *Server) tryHandleAdminWireR63(w http.ResponseWriter, r *http.Request, n
 						s.templates[tplName] = savedTpl
 					}
 				}
-				if bodyLifecycle != nil {
+				if bodyLifecycle != nil && s.templateLifecycles[tplName] == nil {
 					if s.templateLifecycles == nil {
 						s.templateLifecycles = make(map[string]map[string]any)
 					}

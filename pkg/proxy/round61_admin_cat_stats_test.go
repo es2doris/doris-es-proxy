@@ -673,11 +673,6 @@ func TestRound61AdminCatStats_F8_F11_F12_SynonymsSnapshotsRetrieverAndFieldCaps(
 	if code != http.StatusOK || len(m["reload_details"].([]any)) != 1 {
 		t.Fatalf("expected reload_details on _reload_search_analyzers, got %d %s", code, raw)
 	}
-	expanded := expandSearchBodySynonymsRound61(srv8, []string{"syn_search_idx"}, []byte(`{"query":{"match":{"headline":"quick"}}}`))
-	if !bytes.Contains(expanded, []byte(`"rapid"`)) || !bytes.Contains(expanded, []byte(`"fast"`)) {
-		t.Fatalf("expected query-time synonym expansion to include rapid & fast, got %s", string(expanded))
-	}
-
 	// ---- F8: Snapshots ----
 	doRound61AdminReq(t, h8, http.MethodPut, "/_snapshot/repo1", `{"type":"fs","settings":{"location":"/tmp/repo1"}}`, nil)
 	// Default wait_for_completion=false returns `{"accepted": true}` WITHOUT `"snapshot"`

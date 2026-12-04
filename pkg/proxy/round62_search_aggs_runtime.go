@@ -1457,7 +1457,7 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 				return
 			}
 			for _, tName := range targets {
-				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"manage"}) {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
 					return
@@ -1568,7 +1568,7 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 			}
 			targets := expandTargetsFromSet(rawIndices, simulatedTargets)
 			for _, tName := range targets {
-				if !s.checkItemRBACLockedR70(r, tName, []string{"write", "index", "create_doc", "manage"}) {
+				if !s.checkItemRBACLockedR70(r, tName, []string{"manage"}) {
 					s.mu.Unlock()
 					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/aliases] is unauthorized for index [%s]", tName))
 					return
@@ -2053,45 +2053,6 @@ func bitMix64R62Search(z uint64) uint64 {
 	return z ^ (z >> 32)
 }
 
-func murmur3X86_32Seed0R62Search(data []byte) int32 {
-	const c1 uint32 = 0xcc9e2d51
-	const c2 uint32 = 0x1b873593
-	var h1 uint32
-	nblocks := len(data) / 4
-	for i := 0; i < nblocks; i++ {
-		k1 := binary.LittleEndian.Uint32(data[i*4 : i*4+4])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-		h1 = (h1 << 13) | (h1 >> 19)
-		h1 = h1*5 + 0xe6546b64
-	}
-	tail := data[nblocks*4:]
-	var k1 uint32
-	switch len(tail) {
-	case 3:
-		k1 ^= uint32(tail[2]) << 16
-		fallthrough
-	case 2:
-		k1 ^= uint32(tail[1]) << 8
-		fallthrough
-	case 1:
-		k1 ^= uint32(tail[0])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-	}
-	h1 ^= uint32(len(data)) // #nosec G115 -- bounded byte slice length
-	h1 ^= h1 >> 16
-	h1 *= 0x85ebca6b
-	h1 ^= h1 >> 13
-	h1 *= 0xc2b2ae35
-	h1 ^= h1 >> 16
-	return int32(h1) // #nosec G115 -- intentional signed 32-bit hash matching Lucene StringHelper
-}
-
 // docMatchesScrollSliceR62Search implements Elasticsearch's deterministic slice partitioning:
 //   - When `sliceField == ""` (or `"_id"`) and `s != nil` with `numShards >= sliceMax`:
 //     assigns shard `esMurmur3Shard(routingOrID, numShards, routingShards)` to slice `shard % sliceMax`
@@ -2125,13 +2086,13 @@ func docMatchesScrollSliceR62Search(s *Server, indexName, docID, routing, sliceF
 					mixed := int64(bitMix64R62Search(uint64(iv)) & 0x7fffffff) // #nosec G115 -- masked positive 31-bit integer
 					return int(mixed)%sliceMax == sliceID
 				}
-				h := murmur3X86_32Seed0R62Search([]byte(fmt.Sprintf("%v", v)))
+				h := transpiler.LuceneMurmurHash3X8632([]byte(fmt.Sprintf("%v", v)), 0)
 				return esFloorMod(int(h), sliceMax) == sliceID
 			}
 			return false
 		}
 	}
-	h := murmur3X86_32Seed0R62Search([]byte(docID))
+	h := transpiler.LuceneMurmurHash3X8632([]byte(docID), 0)
 	return esFloorMod(int(h), sliceMax) == sliceID
 }
 
@@ -4639,6 +4600,19 @@ func (s *Server) shredDocumentCopyOnWriteAutoDimsR62Search(
 	isDelete bool,
 	docPayload json.RawMessage,
 ) ([]byte, *schema.IndexSchema, error) {
+	return s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(ctx, indexName, idxSchema, docID, nextVer, isDelete, docPayload, "")
+}
+
+func (s *Server) shredDocumentCopyOnWriteAutoDimsWithRoutingR71(
+	ctx context.Context,
+	indexName string,
+	idxSchema *schema.IndexSchema,
+	docID string,
+	nextVer int64,
+	isDelete bool,
+	docPayload json.RawMessage,
+	routing string,
+) ([]byte, *schema.IndexSchema, error) {
 	if !isDelete && len(docPayload) > 0 && idxSchema != nil {
 		updated, err := s.applyCopyOnWriteAutoDimsR62Search(ctx, indexName, idxSchema, [][]byte{docPayload})
 		if err != nil {
@@ -4646,7 +4620,7 @@ func (s *Server) shredDocumentCopyOnWriteAutoDimsR62Search(
 		}
 		idxSchema = updated
 	}
-	shredded, err := schema.ShredDocument(idxSchema, docID, nextVer, isDelete, docPayload)
+	shredded, err := schema.ShredDocumentWithOptions(idxSchema, docID, nextVer, isDelete, docPayload, time.Time{}, routing)
 	if err != nil {
 		return nil, idxSchema, err
 	}
@@ -4869,8 +4843,8 @@ func hasMappedPropertyScriptsR62Search(props map[string]esast.FieldProperty) boo
 	return false
 }
 
-func shredDocumentWithActiveSchemaR62Search(s *schema.IndexSchema, id string, version int64, deleted bool, rawSource []byte) ([]byte, error) {
-	return schema.ShredDocument(s, id, version, deleted, rawSource)
+func shredDocumentWithActiveSchemaAndRoutingR71(s *schema.IndexSchema, id string, version int64, deleted bool, rawSource []byte, routing string) ([]byte, error) {
+	return schema.ShredDocumentWithOptions(s, id, version, deleted, rawSource, time.Time{}, routing)
 }
 
 func collectMappedScriptPropsR62Search(props map[string]esast.FieldProperty, prefix string, out map[string]esast.FieldProperty) {
@@ -5459,6 +5433,17 @@ func collectAggFieldRefsR62Search(aggs map[string]esast.AggSpec, rtCandidates ma
 		}
 		if spec.Missing != nil {
 			addField(spec.Missing.Field)
+		}
+		if spec.CategorizeText != nil {
+			addField(spec.CategorizeText.Field)
+		}
+		if spec.FrequentItemSets != nil {
+			for _, f := range spec.FrequentItemSets.Fields {
+				addField(f.Field)
+			}
+			if spec.FrequentItemSets.Filter != nil {
+				collectQueryFieldRefsR62Search(spec.FrequentItemSets.Filter, rtCandidates, addField)
+			}
 		}
 		if spec.Composite != nil {
 			for _, srcMap := range spec.Composite.Sources {
@@ -7278,45 +7263,6 @@ func ipInCIDRMaskOrBoundsR62Search(rawIP string, rng esast.RangeAggBucket) bool 
 	return true
 }
 
-// murmurHash3X8632R62Search implements Apache Lucene `StringHelper.murmurhash3_x86_32(byte[], 0, len, seed)`.
-func murmurHash3X8632R62Search(data []byte, seed uint32) int32 {
-	const c1 uint32 = 0xcc9e2d51
-	const c2 uint32 = 0x1b873593
-	h1 := seed
-	roundedEnd := len(data) & ^0x3
-	for i := 0; i < roundedEnd; i += 4 {
-		k1 := binary.LittleEndian.Uint32(data[i : i+4])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-		h1 = (h1 << 13) | (h1 >> 19)
-		h1 = h1*5 + 0xe6546b64
-	}
-	var k1 uint32
-	switch len(data) & 0x03 {
-	case 3:
-		k1 = uint32(data[roundedEnd+2]) << 16
-		fallthrough
-	case 2:
-		k1 |= uint32(data[roundedEnd+1]) << 8
-		fallthrough
-	case 1:
-		k1 |= uint32(data[roundedEnd])
-		k1 *= c1
-		k1 = (k1 << 15) | (k1 >> 17)
-		k1 *= c2
-		h1 ^= k1
-	}
-	h1 ^= uint32(len(data)) // #nosec G115 -- intentional 32-bit MurmurHash3 length mix matching Lucene StringHelper
-	h1 ^= h1 >> 16
-	h1 *= 0x85ebca6b
-	h1 ^= h1 >> 13
-	h1 *= 0xc2b2ae35
-	h1 ^= h1 >> 16
-	return int32(h1) // #nosec G115 -- intentional signed 32-bit two's-complement hash matching Java int
-}
-
 // bitMixerMix64R62Search implements CarrotSearch HPPC `BitMixer.mix64(long)` used by ES `IncludeExclude`.
 func bitMixerMix64R62Search(z int64) int64 {
 	u := uint64(z) // #nosec G115 -- intentional two's-complement bit reinterpretation matching HPPC BitMixer.mix64
@@ -7373,7 +7319,7 @@ func matchesTermsPartitionR62Search(key string, fv map[string]any, fieldType str
 		}
 	}
 	seedU32 := uint32(uint64(seed) & 0xffffffff) // #nosec G115 -- intentional low-32-bit Java `(int) seed` narrowing
-	mh := murmurHash3X8632R62Search([]byte(key), seedU32)
+	mh := transpiler.LuceneMurmurHash3X8632([]byte(key), seedU32)
 	mixed := bitMixerMix32R62Search(mh)
 	return javaFloorMod64R62Search(int64(mixed), numPart) == part
 }
@@ -7802,7 +7748,8 @@ func emitRuntimeAutoDateHistogramAggRowsR62Search(
 
 func aggsHaveAutoDateOrSignificantTextR62Search(aggs map[string]esast.AggSpec) bool {
 	for _, spec := range aggs {
-		if spec.AutoDateHistogram != nil || spec.SignificantText != nil || (spec.IsSignificantTerms() && spec.EffectiveTerms() != nil && spec.EffectiveTerms().BackgroundFilter != nil) {
+		if spec.AutoDateHistogram != nil || spec.SignificantText != nil || spec.CategorizeText != nil || spec.FrequentItemSets != nil ||
+			(spec.IsSignificantTerms() && spec.EffectiveTerms() != nil && (spec.EffectiveTerms().BackgroundFilter != nil || spec.EffectiveTerms().PValue != nil)) {
 			return true
 		}
 		if spec.Composite != nil {
@@ -7926,7 +7873,7 @@ func rewriteSignificantHeuristicParseErrorR62Search(rawBody []byte, errMsg strin
 		return "", "", false
 	}
 	hk := rest[:end]
-	knownHeuristics := []string{"jlh", "mutual_information", "chi_square", "gnd", "percentage", "script_heuristic"}
+	knownHeuristics := []string{"jlh", "mutual_information", "chi_square", "gnd", "percentage", "script_heuristic", "p_value"}
 	levDist := func(a, b string) int {
 		dp := make([]int, len(b)+1)
 		for j := range dp {
@@ -8115,6 +8062,8 @@ func computeSignificantScoreWithSupersetR62Search(heur sigHeuristicSpecR62Search
 		}
 		diff := float64(fgCount) - exp
 		return (diff * diff) / exp
+	case "p_value":
+		return computePValueSignificanceScoreR71(fgCount, fgTotal, bgCount, bgTotal, bgIsSuperset)
 	default:
 		// Default JLH score: `(fgFreq - bgFreq) * (fgFreq / bgFreq)`
 		if fgFreq <= bgFreq {
@@ -8433,6 +8382,12 @@ func emitRuntimeSignificantTextAggRowsR62Search(
 	}
 
 	heur := extractSigHeuristicForAggFromRawR63(scopeRawBodyR63(scope), fullAggName)
+	if tSpec != nil && tSpec.PValue != nil {
+		heur.kind = "p_value"
+		if pm, ok := tSpec.PValue.(map[string]any); ok {
+			heur.params = pm
+		}
+	}
 	includeNeg, _ := heur.params["include_negatives"].(bool)
 	bgIsSuperset := bgFilter == nil
 	type sigCand struct {
@@ -10934,6 +10889,10 @@ func (s *Server) executeRRFSearchR62Search(
 	}
 	if rrfCfg.WindowSize != nil && *rrfCfg.WindowSize > 0 {
 		windowSize = *rrfCfg.WindowSize
+		if windowSize > 10000 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[rank] requires [rank_window_size] to be <= 10000"
+		}
 	}
 	if windowSize < size {
 		return nil, http.StatusBadRequest, "illegal_argument_exception",
@@ -10944,6 +10903,8 @@ func (s *Server) executeRRFSearchR62Search(
 		rankConstant = *rrfCfg.RankConstant
 	}
 
+	const maxRetrieverDepthR71 = 16
+	const maxRetrieverFanoutR71 = 64
 	var subs []rrfSubRetrieverSpecR62Search
 	var globalFilter *esast.Query
 	if rrfCfg.Filter != nil {
@@ -10951,6 +10912,31 @@ func (s *Server) executeRRFSearchR62Search(
 		globalFilter = &cpF
 	}
 	if rrfRet := unwrapRRFRetrieverR62Search(req.Retriever); rrfRet != nil {
+		combineFilter := func(base, extra *esast.Query) *esast.Query {
+			if base == nil {
+				return extra
+			}
+			if extra == nil {
+				return base
+			}
+			return &esast.Query{
+				Bool: &esast.BoolQuery{
+					Must:   esast.QuerySlice{*base},
+					Filter: esast.QuerySlice{*extra},
+				},
+			}
+		}
+		sliceToFilter := func(qs esast.QuerySlice) *esast.Query {
+			if len(qs) == 0 {
+				return nil
+			}
+			if len(qs) == 1 {
+				f0 := qs[0]
+				return &f0
+			}
+			cp := append([]esast.Query(nil), qs...)
+			return &esast.Query{Bool: &esast.BoolQuery{Filter: esast.QuerySlice(cp)}}
+		}
 		if len(rrfRet.Filter) == 1 {
 			f0 := rrfRet.Filter[0]
 			globalFilter = &f0
@@ -10958,10 +10944,16 @@ func (s *Server) executeRRFSearchR62Search(
 			cpSlice := append([]esast.Query(nil), rrfRet.Filter...)
 			globalFilter = &esast.Query{Bool: &esast.BoolQuery{Filter: esast.QuerySlice(cpSlice)}}
 		}
-		var collectRet func(node *esast.RetrieverSpec)
-		collectRet = func(node *esast.RetrieverSpec) {
+		var collectRet func(node *esast.RetrieverSpec, activeFilter *esast.Query, depth int) error
+		collectRet = func(node *esast.RetrieverSpec, activeFilter *esast.Query, depth int) error {
 			if node == nil {
-				return
+				return nil
+			}
+			if depth > maxRetrieverDepthR71 {
+				return fmt.Errorf("retriever nesting depth exceeds maximum allowed [%d]", maxRetrieverDepthR71)
+			}
+			if len(subs) >= maxRetrieverFanoutR71 {
+				return fmt.Errorf("retriever sub-retriever count exceeds maximum allowed [%d]", maxRetrieverFanoutR71)
 			}
 			switch {
 			case node.Standard != nil:
@@ -10985,7 +10977,7 @@ func (s *Server) executeRRFSearchR62Search(
 				}
 				subs = append(subs, rrfSubRetrieverSpecR62Search{
 					isTopKNN: false,
-					query:    applyRRFFilterToQueryR62Search(q, globalFilter),
+					query:    applyRRFFilterToQueryR62Search(q, activeFilter),
 					name:     extractSubRetrieverQueryNameR62Search(std.Query),
 				})
 			case node.KNN != nil:
@@ -11006,8 +10998,8 @@ func (s *Server) executeRRFSearchR62Search(
 					InnerHits:          k.InnerHits,
 					Name:               k.Name,
 				}
-				if globalFilter != nil {
-					knnSpec.Filter = append(knnSpec.Filter, *globalFilter)
+				if activeFilter != nil {
+					knnSpec.Filter = append(knnSpec.Filter, *activeFilter)
 				}
 				subs = append(subs, rrfSubRetrieverSpecR62Search{
 					isTopKNN: true,
@@ -11015,17 +11007,28 @@ func (s *Server) executeRRFSearchR62Search(
 					name:     strings.TrimSpace(k.Name),
 				})
 			case node.RRF != nil:
+				nextFilter := combineFilter(activeFilter, sliceToFilter(node.RRF.Filter))
 				for i := range node.RRF.Retrievers {
-					collectRet(&node.RRF.Retrievers[i])
+					if err := collectRet(&node.RRF.Retrievers[i], nextFilter, depth+1); err != nil {
+						return err
+					}
 				}
 			case node.Rule != nil:
-				collectRet(node.Rule.Retriever)
+				if err := collectRet(node.Rule.Retriever, activeFilter, depth+1); err != nil {
+					return err
+				}
 			case node.TextSimilarityReranker != nil:
-				collectRet(node.TextSimilarityReranker.Retriever)
+				nextFilter := combineFilter(activeFilter, sliceToFilter(node.TextSimilarityReranker.Filter))
+				if err := collectRet(node.TextSimilarityReranker.Retriever, nextFilter, depth+1); err != nil {
+					return err
+				}
 			}
+			return nil
 		}
 		for i := range rrfRet.Retrievers {
-			collectRet(&rrfRet.Retrievers[i])
+			if err := collectRet(&rrfRet.Retrievers[i], globalFilter, 1); err != nil {
+				return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+			}
 		}
 	} else if len(req.SubSearches) > 0 {
 		for _, ss := range req.SubSearches {
@@ -11616,6 +11619,33 @@ func extractRerankTextFromHitR70(hit map[string]any, field string) string {
 	return ""
 }
 
+func validateRetrieverDepthAndFanoutR71(ret *esast.RetrieverSpec, depth int) error {
+	if ret == nil {
+		return nil
+	}
+	const maxDepth = 16
+	const maxChildren = 64
+	if depth > maxDepth {
+		return fmt.Errorf("retriever nesting depth exceeds maximum allowed [%d]", maxDepth)
+	}
+	switch {
+	case ret.RRF != nil:
+		if len(ret.RRF.Retrievers) > maxChildren {
+			return fmt.Errorf("retriever sub-retriever count exceeds maximum allowed [%d]", maxChildren)
+		}
+		for i := range ret.RRF.Retrievers {
+			if err := validateRetrieverDepthAndFanoutR71(&ret.RRF.Retrievers[i], depth+1); err != nil {
+				return err
+			}
+		}
+	case ret.Rule != nil:
+		return validateRetrieverDepthAndFanoutR71(ret.Rule.Retriever, depth+1)
+	case ret.TextSimilarityReranker != nil:
+		return validateRetrieverDepthAndFanoutR71(ret.TextSimilarityReranker.Retriever, depth+1)
+	}
+	return nil
+}
+
 func minExplicitRRFRankWindowR70(ret *esast.RetrieverSpec) int {
 	if ret == nil {
 		return 0
@@ -11682,6 +11712,10 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	windowSize := 100
 	if tsr.RankWindowSize != nil && *tsr.RankWindowSize > 0 {
 		windowSize = *tsr.RankWindowSize
+		if windowSize > 10000 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[text_similarity_reranker] [rank_window_size] must be <= 10000"
+		}
 	} else {
 		if minRRF := minExplicitRRFRankWindowR70(tsr.Retriever); minRRF > 0 && minRRF < windowSize {
 			windowSize = minRRF
@@ -11690,9 +11724,15 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 			windowSize = size
 		}
 	}
+	if err := validateRetrieverDepthAndFanoutR71(tsr.Retriever, 1); err != nil {
+		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+	}
 	fetchSize := windowSize
 	if from+size > fetchSize {
 		fetchSize = from + size
+	}
+	if fetchSize > 10000 {
+		fetchSize = 10000
 	}
 	if tsr.MinScore != nil && size > fetchSize {
 		fetchSize = size

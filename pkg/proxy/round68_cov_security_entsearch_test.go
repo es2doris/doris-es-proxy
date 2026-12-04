@@ -747,7 +747,7 @@ func TestRound68Cov_FeaturesRBACIntersectionAndFLS(t *testing.T) {
 		t.Fatalf("expected 403 plain_reader GET /_all/_search, got %d", c)
 	}
 
-	// 6. FLS & DLS helpers: applyDynamicFLSOnResponseWithSortR68, applyDynamicFLSOnHitMapR68, applyFLSToRawDocBytesR68, enforceDLSOnQueryR68
+	// 6. FLS & DLS helpers: applyDynamicFLSOnResponseWithSortAndAggsR69, applyDynamicFLSOnHitMapR68, applyFLSToRawDocBytesR68
 	s.mu.Lock()
 	s.securityRoles["fls_dls_role"] = map[string]any{
 		"indices": []any{
@@ -778,9 +778,6 @@ func TestRound68Cov_FeaturesRBACIntersectionAndFLS(t *testing.T) {
 	rawBytes := s.applyFLSToRawDocBytesR68(flsReq, "logs-2026-01", []byte(`{"pub_a":1,"secret_x":"hidden","nested":{"ok":"y","nope":"z"}}`))
 	if strings.Contains(string(rawBytes), "hidden") || strings.Contains(string(rawBytes), `"nope"`) || !strings.Contains(string(rawBytes), `"ok"`) {
 		t.Fatalf("unexpected applyFLSToRawDocBytesR68 output: %s", string(rawBytes))
-	}
-	if gotNil := s.enforceDLSOnQueryR68(flsReq, "logs-2026-01", nil); gotNil == nil || len(gotNil.Term) == 0 {
-		t.Fatalf("expected DLS query when base query is nil, got %+v", gotNil)
 	}
 	multiDLSReq := httptest.NewRequest(http.MethodPost, "/logs-2026-01/_search", nil)
 	multiDLSReq = multiDLSReq.WithContext(context.WithValue(multiDLSReq.Context(), securityPrincipalCtxKeyR67{}, &securityPrincipalR67{
@@ -832,7 +829,7 @@ func TestRound68Cov_FeaturesRBACIntersectionAndFLS(t *testing.T) {
 			},
 		},
 	}
-	s.applyDynamicFLSOnResponseWithSortR68(flsReq, []string{"logs-2026-01"}, respFLS, []string{"secret_z.keyword", "_score", "pub_x"})
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(flsReq, []string{"logs-2026-01"}, respFLS, []string{"secret_z.keyword", "_score", "pub_x"}, nil)
 	bFLS, _ := json.Marshal(respFLS)
 	sFLS := string(bFLS)
 	for _, leak := range []string{"leak_b", "leak_sort", "leak_agg"} {

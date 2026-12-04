@@ -17,6 +17,8 @@ doris:
   beHttpPort: 8040
   # Optional full comma-separated Doris FE HTTP/HTTPS endpoints (overrides httpScheme/feHost/httpPort), e.g. "https://fe1:8030,https://fe2:8030"
   httpEndpoint: ""
+  # Optional full MySQL DSN override (leave empty to derive from user/feHost/mysqlPort with DORIS_PASSWORD via env)
+  dsn: ""
   # Optional extra MySQL DSN query parameters, e.g. "tls=true"
   dsnParams: ""
   database: "es_compat"
@@ -34,7 +36,7 @@ doris:
   replicationAllocation: ""
   cloudMode: false
   bucketsAuto: false
-  storeRowColumn: true
+  storeRowColumn: null
   vectorANN: "off"
   vectorANNIVFNList: 128
   seqFlushInterval: "2s"
@@ -66,7 +68,7 @@ auth:
   basicAuthPass: ""
   apiKey: ""
   existingSecret: ""
-  existingSecretAuthType: "ApiKey"
+  existingSecretAuthType: ""
   existingSecretBasicAuthUserKey: ""
   existingSecretBasicAuthPassKey: ""
   existingSecretApiKeyKey: ""
@@ -79,10 +81,13 @@ tls:
 
 shadow:
   esURL: ""
+  port: 9200
 
 service:
   type: ClusterIP
   port: 9200
+  sessionAffinity: "None"
+  sessionAffinityConfig: {}
   annotations: {}
 
 resources:
@@ -125,7 +130,9 @@ networkPolicy:
 podAnnotations: {}
 podLabels: {}
 
-terminationGracePeriodSeconds: 30
+terminationGracePeriodSeconds: 60
+shutdownTimeout: "25s"
+shutdownDrainGrace: "5s"
 
 lifecycle:
   preStopSleepSeconds: 5

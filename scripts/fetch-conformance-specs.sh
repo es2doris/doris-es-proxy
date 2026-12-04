@@ -129,6 +129,7 @@ ES8_EXTRA_MODULE_TEST_PATHS=(
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/dlm"
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/health"
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/license"
+  "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/ml"
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/monitoring"
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/text_structure"
   "x-pack/plugin/src/yamlRestTest/resources/rest-api-spec/test/xpack"

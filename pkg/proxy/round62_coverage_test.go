@@ -666,7 +666,7 @@ func TestRound62_Coverage_Runtime_Lookup_Explain_TSDB_Join_And_DataStreams(t *te
 }
 
 func TestRound62_Coverage_DirectHelpers_MemBackend_DateMath_QueryRefs_And_Painless(t *testing.T) {
-	// 1. Direct `evalColumnFuncR62Mem` + `murmurHash3x8632R62Mem`
+	// 1. Direct `evalColumnFuncR62Mem` + `MURMUR_HASH3_32`
 	hexIPv6 := hex.EncodeToString([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1})
 	b64 := base64.StdEncoding.EncodeToString([]byte("hello"))
 	row := map[string]any{

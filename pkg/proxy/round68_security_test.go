@@ -32,7 +32,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -379,14 +378,7 @@ func TestRound68_SecP0_4_RBACHelpersDLSFLSAndAsyncPrincipal(t *testing.T) {
 		t.Fatalf("unexpected checkItemRBACR68 results")
 	}
 
-	// 3. enforceDLSOnQueryR68
-	baseQ := &esast.Query{MatchAll: map[string]any{}}
-	dlsQ := s.enforceDLSOnQueryR68(req, "logs-1", baseQ)
-	if dlsQ == nil || dlsQ.Bool == nil || len(dlsQ.Bool.Filter) != 1 {
-		t.Fatalf("expected DLS filter injected into query, got %+v", dlsQ)
-	}
-
-	// 4. redactDocumentByFLSR68
+	// 3. redactDocumentByFLSR68
 	redactedDoc := s.redactDocumentByFLSR68(req, "logs-1", map[string]any{
 		"tenant":     "acme",
 		"public_msg": "ok",
@@ -396,7 +388,7 @@ func TestRound68_SecP0_4_RBACHelpersDLSFLSAndAsyncPrincipal(t *testing.T) {
 		t.Fatalf("unexpected redactDocumentByFLSR68 result: %+v", redactedDoc)
 	}
 
-	// 5. applyDynamicFLSOnResponseWithSortR68 redacts []any hits, highlight, fields, inner_hits, sort, and aggregations.top_hits!
+	// 5. applyDynamicFLSOnResponseWithSortAndAggsR69 redacts []any hits, highlight, fields, inner_hits, sort, and aggregations.top_hits!
 	resp := map[string]any{
 		"hits": map[string]any{
 			"hits": []any{
@@ -442,7 +434,7 @@ func TestRound68_SecP0_4_RBACHelpersDLSFLSAndAsyncPrincipal(t *testing.T) {
 			},
 		},
 	}
-	s.applyDynamicFLSOnResponseWithSortR68(req, []string{"logs-1"}, resp, []string{"secret_ssn", "tenant"})
+	s.applyDynamicFLSOnResponseWithSortAndAggsR69(req, []string{"logs-1"}, resp, []string{"secret_ssn", "tenant"}, nil)
 	b, _ := json.Marshal(resp)
 	sResp := string(b)
 	for _, leaked := range []string{"123-45", "<em>123</em>", "inner-secret", "agg-secret"} {

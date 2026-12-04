@@ -917,66 +917,6 @@ func classifyInvalidRenderedTemplateJSONRound61(raw []byte) (string, string) {
 	return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
 }
 
-// validateBulkDeprecatedParamsRound61 validates ES 8 removed action metadata keys
-// (`_type`, `type` URL param, `_parent`, `parent`, `retry_on_conflict` vs `retryOnConflict`)
-// on `/_bulk` for Wave-2 `server.go` wiring (`bulk/60_deprecated.yml`).
-func (s *Server) validateBulkDeprecatedParamsRound61(r *http.Request, rawBulk []byte) (int, string, string) {
-	isES8 := s == nil || s.isES8Mode(r)
-	if !isES8 {
-		return 0, "", ""
-	}
-	if r != nil && r.URL != nil {
-		if r.URL.Path != "" && strings.Count(strings.Trim(r.URL.Path, "/"), "/") >= 2 {
-			// /{index}/{type}/_bulk removed in ES 8
-			segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-			if len(segs) == 3 && segs[2] == "_bulk" {
-				return http.StatusBadRequest, "illegal_argument_exception",
-					"Action/metadata line [1] contains an unknown parameter [_type]"
-			}
-		}
-		if r.URL.Query().Has("type") {
-			return http.StatusBadRequest, "illegal_argument_exception",
-				fmt.Sprintf("request [%s] contains unrecognized parameter: [type]", r.URL.Path)
-		}
-	}
-	rawLines := bytes.Split(rawBulk, []byte{'\n'})
-	lineNo := 0
-	for i := 0; i < len(rawLines); i++ {
-		trimmed := bytes.TrimSpace(rawLines[i])
-		if len(trimmed) == 0 {
-			continue
-		}
-		lineNo++
-		var actionEnv map[string]map[string]any
-		if err := json.Unmarshal(trimmed, &actionEnv); err != nil {
-			continue
-		}
-		for op, meta := range actionEnv {
-			for k := range meta {
-				switch k {
-				case "_index", "_id", "routing", "pipeline", "version", "version_type",
-					"if_seq_no", "if_primary_term", "require_alias", "dynamic_templates":
-				case "retry_on_conflict":
-					if op != "update" {
-						return http.StatusBadRequest, "illegal_argument_exception",
-							fmt.Sprintf("Action/metadata line [%d] contains an unknown parameter [%s]", lineNo, k)
-					}
-				default:
-					return http.StatusBadRequest, "illegal_argument_exception",
-						fmt.Sprintf("Action/metadata line [%d] contains an unknown parameter [%s]", lineNo, k)
-				}
-			}
-			if op != "delete" {
-				i++
-				for i < len(rawLines) && len(bytes.TrimSpace(rawLines[i])) == 0 {
-					i++
-				}
-			}
-		}
-	}
-	return 0, "", ""
-}
-
 var allowedUpdateRequestTopFieldsRound61 = []string{
 	"doc",
 	"doc_as_upsert",
@@ -985,54 +925,6 @@ var allowedUpdateRequestTopFieldsRound61 = []string{
 	"upsert",
 	"detect_noop",
 	"_source",
-}
-
-// validateUpdateRequestUnknownFieldsRound61 validates top-level fields of an ES UpdateRequest
-// body (both `POST /{index}/_update/{id}` and `_bulk` `update` payload lines), returning
-// `x_content_parse_exception` with `did you mean [...]?` when a close match exists.
-func validateUpdateRequestUnknownFieldsRound61(rawBody []byte) (int, string, string) {
-	trimmed := bytes.TrimSpace(rawBody)
-	if len(trimmed) == 0 {
-		return 0, "", ""
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	tok, err := dec.Token()
-	if err != nil {
-		return 0, "", ""
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return 0, "", ""
-	}
-	for dec.More() {
-		kt, kErr := dec.Token()
-		if kErr != nil {
-			break
-		}
-		key, ok := kt.(string)
-		if !ok {
-			break
-		}
-		allowed := false
-		for _, a := range allowedUpdateRequestTopFieldsRound61 {
-			if key == a {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			if suggestion := closestFieldSuggestionRound61(key, allowedUpdateRequestTopFieldsRound61); suggestion != "" {
-				return http.StatusBadRequest, "x_content_parse_exception",
-					fmt.Sprintf("[UpdateRequest] unknown field [%s], did you mean [%s]?", key, suggestion)
-			}
-			return http.StatusBadRequest, "x_content_parse_exception",
-				fmt.Sprintf("[UpdateRequest] unknown field [%s]", key)
-		}
-		var skip json.RawMessage
-		if err := dec.Decode(&skip); err != nil {
-			break
-		}
-	}
-	return 0, "", ""
 }
 
 func closestFieldSuggestionRound61(input string, candidates []string) string {
@@ -1501,7 +1393,7 @@ func (s *Server) applyWritePipelinesFullWithPrincipalR70(
 	if dropped {
 		return res, 0, "", ""
 	}
-	if stR, etR, erR := s.finalizeReroutedDestinationRound63(rawTargetIndex, &res); stR != 0 || res.Dropped {
+	if stR, etR, erR := s.finalizeReroutedDestinationWithPrincipalR71(rawTargetIndex, &res, principal); stR != 0 || res.Dropped {
 		return res, stR, etR, erR
 	}
 	if requireAlias && s != nil {

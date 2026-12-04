@@ -2471,7 +2471,20 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 		for dsName, dsSnap := range removeDeletedBackingIndexFromDataStreamsLockedR63(s, indexName) {
 			modifiedDataStreams[dsName] = dsSnap
 		}
+		deletedIdx := s.indices[indexName]
 		delete(s.indices, indexName)
+		if deletedIdx != nil && deletedIdx.DorisTable != "" && s.tableKeyModels != nil {
+			stillUsed := false
+			for _, other := range s.indices {
+				if other != nil && other.DorisTable == deletedIdx.DorisTable {
+					stillUsed = true
+					break
+				}
+			}
+			if !stillUsed {
+				delete(s.tableKeyModels, deletedIdx.DorisTable)
+			}
+		}
 		delete(s.docRouting, indexName)
 		delete(s.docVersions, indexName)
 		delete(s.indexDefaultPipelines, indexName)
@@ -2937,7 +2950,7 @@ func (s *Server) handleIndexAliasByNameR61CRUD(w http.ResponseWriter, r *http.Re
 	}
 	if len(targetIndices) > 0 {
 		var okAuth bool
-		targetIndices, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targetIndices, []string{"write", "index", "create_doc", "manage"})
+		targetIndices, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targetIndices, []string{"manage"})
 		if !okAuth {
 			return
 		}
@@ -4119,6 +4132,173 @@ func mergeCappedDynamicMappingInDocOrderR69(idx *schema.IndexSchema, effES8 bool
 	return cur
 }
 
+func decodeSampleDocMapsR71(sampleDocs []json.RawMessage) []map[string]any {
+	decoded := make([]map[string]any, 0, len(sampleDocs))
+	for _, docBytes := range sampleDocs {
+		if len(bytes.TrimSpace(docBytes)) == 0 {
+			continue
+		}
+		var doc map[string]any
+		dec := json.NewDecoder(bytes.NewReader(docBytes))
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err == nil && doc != nil {
+			decoded = append(decoded, doc)
+		}
+	}
+	return decoded
+}
+
+func rawPropAtPathR71(spec *esast.MappingSpec, path string) (esast.FieldProperty, bool) {
+	if spec == nil || len(spec.Properties) == 0 || path == "" {
+		return esast.FieldProperty{}, false
+	}
+	props := spec.Properties
+	segs := strings.Split(path, ".")
+	for i, seg := range segs {
+		p, ok := props[seg]
+		if !ok {
+			return esast.FieldProperty{}, false
+		}
+		if i == len(segs)-1 {
+			return p, true
+		}
+		props = p.Properties
+	}
+	return esast.FieldProperty{}, false
+}
+
+func isDynamicParentBlockedR71(idx *schema.IndexSchema, dotPath string) bool {
+	if idx == nil {
+		return false
+	}
+	if idx.IsDynamicFalseUnmappedField(dotPath) {
+		return true
+	}
+	if p, ok := rawPropAtPathR71(idx.RawMapping, dotPath); ok {
+		if strings.EqualFold(p.Type, "flattened") {
+			return true
+		}
+		if p.Enabled != nil && !*p.Enabled {
+			return true
+		}
+		if p.Dynamic != nil {
+			if b, isB := p.Dynamic.(bool); isB && !b {
+				return true
+			}
+			if sv, isS := p.Dynamic.(string); isS && (strings.EqualFold(strings.TrimSpace(sv), "false") || strings.EqualFold(strings.TrimSpace(sv), "strict")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func docObjHasUnmappedFieldR71(idx *schema.IndexSchema, prefix string, obj map[string]any, depth int) bool {
+	if depth > 32 || len(obj) == 0 {
+		return false
+	}
+	for k, v := range obj {
+		if k == "" || (prefix == "" && strings.HasPrefix(k, "_")) || v == nil {
+			continue
+		}
+		dotPath := k
+		if prefix != "" {
+			dotPath = prefix + "." + k
+		}
+		if isDynamicParentBlockedR71(idx, dotPath) {
+			continue
+		}
+		switch tv := v.(type) {
+		case map[string]any:
+			if len(tv) == 0 {
+				continue
+			}
+			if p, ok := rawPropAtPathR71(idx.RawMapping, dotPath); ok && p.Subobjects != nil && !*p.Subobjects {
+				// subobjects: false stores dotted subkeys flat rather than nested properties
+				for subK, subV := range tv {
+					if subK == "" || subV == nil {
+						continue
+					}
+					flatPath := dotPath + "." + subK
+					if _, mapped := idx.Fields[flatPath]; !mapped && !isDynamicParentBlockedR71(idx, flatPath) {
+						return true
+					}
+				}
+				continue
+			}
+			if docObjHasUnmappedFieldR71(idx, dotPath, tv, depth+1) {
+				return true
+			}
+		case []any:
+			if len(tv) == 0 {
+				continue
+			}
+			hasMap := false
+			hasNonNilScalar := false
+			for _, elem := range tv {
+				if elem == nil {
+					continue
+				}
+				if em, isMap := elem.(map[string]any); isMap {
+					hasMap = true
+					if docObjHasUnmappedFieldR71(idx, dotPath, em, depth+1) {
+						return true
+					}
+				} else {
+					hasNonNilScalar = true
+				}
+			}
+			if hasNonNilScalar && !hasMap {
+				if _, mapped := idx.Fields[dotPath]; !mapped {
+					return true
+				}
+			}
+		default:
+			if _, mapped := idx.Fields[dotPath]; !mapped {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) needsIndexSchemaEvolutionFastCheckR71(idx *schema.IndexSchema, sampleDocs []json.RawMessage) bool {
+	if idx == nil {
+		return true
+	}
+	if idx.HasUnadoptedConstantKeyword {
+		return true
+	}
+	if idx.AnalysisConfig == nil {
+		s.mu.RLock()
+		hasCS := len(s.indexCustomSettings[idx.IndexName]) > 0
+		s.mu.RUnlock()
+		if hasCS {
+			return true
+		}
+	}
+	if idx.RawMapping != nil {
+		if ds, isS := idx.RawMapping.Dynamic.(string); isS && strings.EqualFold(strings.TrimSpace(ds), "runtime") {
+			if _, added := applyDynamicRuntimeInferenceRound59(sampleDocs, idx.RawMapping); added {
+				return true
+			}
+		}
+	}
+	decodedDocs := decodeSampleDocMapsR71(sampleDocs)
+	if len(decodedDocs) == 0 {
+		return false
+	}
+	dynAllowed := idx.RawMapping == nil || idx.RawMapping.Dynamic == nil || idx.RawMapping.Dynamic == true || idx.RawMapping.Dynamic == "true"
+	if dynAllowed {
+		for _, doc := range decodedDocs {
+			if docObjHasUnmappedFieldR71(idx, "", doc, 0) {
+				return true
+			}
+		}
+	}
+	return detectArrayPromotionsFromDocsR71(idx, decodedDocs) != nil
+}
+
 func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 	ctx context.Context,
 	es8Mode bool,
@@ -4127,6 +4307,12 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 	sampleDocs []json.RawMessage,
 ) (*schema.IndexSchema, error) {
 	if idx == nil || len(sampleDocs) == 0 {
+		return idx, nil
+	}
+	// Lock-free steady-state fast path: when constant keywords are settled, no custom settings
+	// need compilation, no unmapped dynamic fields exist, and no array promotion is triggered,
+	// skip LockIndexDDL, CloneIndexSchema, and schema recompilation completely.
+	if !s.needsIndexSchemaEvolutionFastCheckR71(idx, sampleDocs) {
 		return idx, nil
 	}
 	evolvedIdx, err := func() (*schema.IndexSchema, error) {
@@ -4151,9 +4337,11 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 				restored := idx.CloneIndexSchema()
 				if err := restored.SetAnalysisSettings(normalizeJSONNumbersForAnalysisR65(csCopy)); err == nil && restored.AnalysisConfig != nil {
 					s.mu.Lock()
-					s.indices[indexName] = restored
+					if s.indices[indexName] != nil {
+						s.indices[indexName] = restored
+						idx = restored
+					}
 					s.mu.Unlock()
-					idx = restored
 				}
 			}
 		}
@@ -4165,9 +4353,16 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 			if err := schema.ValidateMappingLimits(cand, nextRaw); err != nil {
 				return nil, err
 			}
+			stillExists := false
 			s.mu.Lock()
-			s.indices[indexName] = cand
+			if s.indices[indexName] != nil {
+				s.indices[indexName] = cand
+				stillExists = true
+			}
 			s.mu.Unlock()
+			if !stillExists {
+				return nil, fmt.Errorf("index_not_found_exception: no such index [%s]", indexName)
+			}
 			s.persistIndex(ctx, indexName, cand)
 			s.queryCache.InvalidateAll()
 			idx = cand
@@ -4205,16 +4400,18 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 				idx = cand
 			}
 		}
-		idxCloneForCK := idx.CloneIndexSchema()
-		if updated, err := adoptConstantKeywordValuesFromDocsRound59(idxCloneForCK, sampleDocs); err != nil {
-			return nil, err
-		} else if updated {
-			s.mu.Lock()
-			s.indices[indexName] = idxCloneForCK
-			s.mu.Unlock()
-			idx = idxCloneForCK
-			s.persistIndex(ctx, indexName, idx)
-			s.queryCache.InvalidateAll()
+		if idx.HasUnadoptedConstantKeyword {
+			idxCloneForCK := idx.CloneIndexSchema()
+			if updated, err := adoptConstantKeywordValuesFromDocsRound59(idxCloneForCK, sampleDocs); err != nil {
+				return nil, err
+			} else if updated {
+				s.mu.Lock()
+				s.indices[indexName] = idxCloneForCK
+				s.mu.Unlock()
+				idx = idxCloneForCK
+				s.persistIndex(ctx, indexName, idx)
+				s.queryCache.InvalidateAll()
+			}
 		}
 		return idx, nil
 	}()
@@ -5171,7 +5368,7 @@ func (s *Server) validateES8QueryCompatR61CRUD(r *http.Request, req *esast.Searc
 		return st, et, er
 	}
 	for i := range req.Rescore {
-		if checkQ(req.Rescore[i].Query.RescoreQuery) {
+		if req.Rescore[i].Query != nil && checkQ(req.Rescore[i].Query.RescoreQuery) {
 			return st, et, er
 		}
 	}

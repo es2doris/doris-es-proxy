@@ -1091,11 +1091,7 @@ func TestRound66CovFeatures_DSBackingAddRemoveSynonymExpandResolveAndCatTasks(t 
 		"text":"write where what box bordeaux pizza the van knight"
 	}`, http.StatusOK)
 
-	// 5. Direct expandSearchBodySynonymsRound61, handleIndexTemplate (/component_template), /_doris/explain, /_sql scalar funcs, /_search/template?source=, community_id, _snapshot restore pipelines/aliases
-	synBody := []byte(`{"query":{"bool":{"must":[{"match":{"msg":{"query":"pc","analyzer":"syn2_an"}}},{"match_phrase":{"msg":"quick brown"}},{"match_phrase":{"msg":{"query":"brown fox"}}}]}}}`)
-	if expOut := expandSearchBodySynonymsRound61(srv, []string{"syn2_idx"}, synBody); len(expOut) == len(synBody) {
-		t.Fatalf("expected expandSearchBodySynonymsRound61 to expand query: %s", string(expOut))
-	}
+	// 5. Direct handleIndexTemplate (/component_template), /_doris/explain, /_sql scalar funcs, /_search/template?source=, community_id, _snapshot restore pipelines/aliases
 
 	// Direct handleIndexTemplate for component_template GET/DELETE/404/405
 	mustR66CovHTTP(t, h, http.MethodPut, "/_component_template/direct_ct_1", `{"template":{"mappings":{"properties":{"a":{"type":"keyword"}}}}}`, http.StatusOK)

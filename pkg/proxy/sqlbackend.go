@@ -321,7 +321,13 @@ func isDorisSchemaChangeRetryableError(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "schema_change") ||
 		strings.Contains(msg, "is not normal") ||
-		strings.Contains(msg, "doing schema change")
+		strings.Contains(msg, "doing schema change") ||
+		strings.Contains(msg, "alter job") ||
+		strings.Contains(msg, "table state is") ||
+		strings.Contains(msg, "not normal") ||
+		strings.Contains(msg, "schema change is running") ||
+		strings.Contains(msg, "unfinished alter") ||
+		strings.Contains(msg, "waiting for")
 }
 
 func (b *DorisSQLBackend) ExecDDL(ctx context.Context, ddl string) error {
@@ -345,8 +351,9 @@ func (b *DorisSQLBackend) execDDLWithOp(ctx context.Context, ddl, op string) err
 		return err
 	}
 	var lastErr error
-	const maxAttempts = 20
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	_, hasDeadline := ctx.Deadline()
+	const fallbackMaxAttempts = 120
+	for attempt := 0; hasDeadline || attempt < fallbackMaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			if lastErr != nil {
 				return logDDLErr(lastErr)
@@ -355,16 +362,16 @@ func (b *DorisSQLBackend) execDDLWithOp(ctx context.Context, ddl, op string) err
 		}
 		_, err := b.db.ExecContext(ctx, ddl)
 		if err == nil {
-			b.clearTableColCaps()
+			b.clearTableColCapsForDDL(ddl)
 			b.recordSQLOp(op, start, nil)
 			return nil
 		}
 		lastErr = err
-		if !isDorisSchemaChangeRetryableError(err) || attempt == maxAttempts-1 {
+		if !isDorisSchemaChangeRetryableError(err) || (!hasDeadline && attempt == fallbackMaxAttempts-1) {
 			return logDDLErr(err)
 		}
-		shift := min(attempt, 4)
-		backoff := min((50*time.Millisecond)<<shift, 500*time.Millisecond)
+		shift := min(attempt, 5)
+		backoff := min((50*time.Millisecond)<<shift, time.Second)
 		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
@@ -759,72 +766,92 @@ func rewriteDorisArrayExists(q string) string {
 	return out.String()
 }
 
-func detectDorisArrayFallbackType(lambdaPart, colPart string) string {
-	upper := strings.ToUpper(strings.TrimSpace(colPart))
-	switch {
-	case strings.HasSuffix(upper, " AS ARRAY<FLOAT>)"):
-		return "ARRAY<FLOAT>"
-	case strings.HasSuffix(upper, " AS ARRAY<BOOLEAN>)"):
-		return "ARRAY<BOOLEAN>"
-	case strings.HasSuffix(upper, " AS ARRAY<DATETIMEV2(3)>)"):
-		return "ARRAY<DATETIMEV2(3)>"
-	case strings.HasSuffix(upper, " AS ARRAY<DATETIMEV2(6)>)"):
-		return "ARRAY<DATETIMEV2(6)>"
-	case strings.HasSuffix(upper, " AS ARRAY<DATETIMEV2>)"):
-		return "ARRAY<DATETIMEV2>"
-	case strings.HasSuffix(upper, " AS ARRAY<DOUBLE>)"):
-		return "ARRAY<DOUBLE>"
-	case strings.HasSuffix(upper, " AS ARRAY<BIGINT>)"):
-		return "ARRAY<BIGINT>"
-	case strings.HasSuffix(upper, " AS ARRAY<LARGEINT>)"):
-		return "ARRAY<LARGEINT>"
-	case strings.HasSuffix(upper, " AS ARRAY<INT>)"):
-		return "ARRAY<INT>"
-	case strings.HasSuffix(upper, " AS ARRAY<STRING>)"), strings.HasSuffix(upper, " AS ARRAY<VARCHAR>)"):
-		return "ARRAY<STRING>"
+func extractDDLDBAndTableR71(ddl string) (string, string, bool) {
+	fields := strings.Fields(ddl)
+	if len(fields) < 3 {
+		return "", "", false
 	}
-	if strings.HasPrefix(upper, "ARRAY_MAP(") {
-		if arrowIdx := strings.Index(upper, "->"); arrowIdx > 0 {
-			afterArrow := upper[arrowIdx+2:]
-			switch {
-			case strings.Contains(afterArrow, " AS FLOAT),"):
-				return "ARRAY<FLOAT>"
-			case strings.Contains(afterArrow, " AS BOOLEAN),"):
-				return "ARRAY<BOOLEAN>"
-			case strings.Contains(afterArrow, " AS DATETIMEV2(3)),"):
-				return "ARRAY<DATETIMEV2(3)>"
-			case strings.Contains(afterArrow, " AS DATETIMEV2(6)),"):
-				return "ARRAY<DATETIMEV2(6)>"
-			case strings.Contains(afterArrow, " AS DATETIMEV2),"):
-				return "ARRAY<DATETIMEV2>"
-			case strings.Contains(afterArrow, " AS DOUBLE),"):
-				return "ARRAY<DOUBLE>"
-			case strings.Contains(afterArrow, " AS BIGINT),"):
-				return "ARRAY<BIGINT>"
-			case strings.Contains(afterArrow, " AS LARGEINT),"):
-				return "ARRAY<LARGEINT>"
-			case strings.Contains(afterArrow, " AS INT),"):
-				return "ARRAY<INT>"
-			case strings.Contains(afterArrow, " AS STRING),"), strings.Contains(afterArrow, " AS VARCHAR),"):
-				return "ARRAY<STRING>"
-			}
+	verb := strings.ToUpper(fields[0])
+	if (verb != "ALTER" && verb != "CREATE" && verb != "DROP" && verb != "TRUNCATE") || strings.ToUpper(fields[1]) != "TABLE" {
+		return "", "", false
+	}
+	idx := 2
+	if idx+1 < len(fields) && strings.EqualFold(fields[idx], "IF") {
+		idx++
+		if idx < len(fields) && strings.EqualFold(fields[idx], "NOT") {
+			idx++
+		}
+		if idx < len(fields) && strings.EqualFold(fields[idx], "EXISTS") {
+			idx++
 		}
 	}
-	if strings.HasPrefix(upper, "CASE WHEN ") {
-		for _, arrType := range []string{
-			"ARRAY<FLOAT>",
-			"ARRAY<BOOLEAN>",
-			"ARRAY<DATETIMEV2(3)>",
-			"ARRAY<DATETIMEV2(6)>",
-			"ARRAY<DATETIMEV2>",
-			"ARRAY<DOUBLE>",
-			"ARRAY<BIGINT>",
-			"ARRAY<LARGEINT>",
-			"ARRAY<INT>",
-			"ARRAY<STRING>",
-		} {
-			if strings.Contains(upper, " AS "+arrType+")") {
-				return arrType
+	if idx >= len(fields) {
+		return "", "", false
+	}
+	ident := strings.TrimRight(fields[idx], "(;")
+	dotIdx := strings.IndexByte(ident, '.')
+	if dotIdx <= 0 || dotIdx >= len(ident)-1 {
+		return "", "", false
+	}
+	stripTick := func(s string) string {
+		s = strings.TrimSpace(s)
+		return strings.Trim(s, "`")
+	}
+	dbName := stripTick(ident[:dotIdx])
+	table := stripTick(ident[dotIdx+1:])
+	if dbName == "" || table == "" {
+		return "", "", false
+	}
+	return dbName, table, true
+}
+
+func detectDorisArrayFallbackType(lambdaPart, colPart string) string {
+	upper := strings.ToUpper(strings.Join(strings.Fields(colPart), " "))
+	knownArrayTypes := []string{
+		"ARRAY<FLOAT>",
+		"ARRAY<BOOLEAN>",
+		"ARRAY<DATETIMEV2(3)>",
+		"ARRAY<DATETIMEV2(6)>",
+		"ARRAY<DATETIMEV2>",
+		"ARRAY<DOUBLE>",
+		"ARRAY<BIGINT>",
+		"ARRAY<LARGEINT>",
+		"ARRAY<INT>",
+		"ARRAY<STRING>",
+	}
+	for _, arrType := range knownArrayTypes {
+		if strings.HasSuffix(upper, " AS "+arrType+")") || strings.Contains(upper, " AS "+arrType+")") {
+			return arrType
+		}
+	}
+	if strings.HasSuffix(upper, " AS ARRAY<VARCHAR>)") || strings.Contains(upper, " AS ARRAY<VARCHAR>)") {
+		return "ARRAY<STRING>"
+	}
+	if strings.HasPrefix(upper, "ARRAY_MAP(") && strings.HasSuffix(upper, ")") {
+		inner := strings.TrimSpace(upper[len("ARRAY_MAP(") : len(upper)-1])
+		if arrowIdx := findTopLevelLambdaArrowR64(inner); arrowIdx > 0 {
+			afterArrow := inner[arrowIdx+2:]
+			for _, pair := range []struct {
+				pat string
+				ret string
+			}{
+				{" AS FLOAT", "ARRAY<FLOAT>"},
+				{" AS BOOLEAN", "ARRAY<BOOLEAN>"},
+				{" AS BOOL", "ARRAY<BOOLEAN>"},
+				{" AS DATETIMEV2(3)", "ARRAY<DATETIMEV2(3)>"},
+				{" AS DATETIMEV2(6)", "ARRAY<DATETIMEV2(6)>"},
+				{" AS DATETIMEV2", "ARRAY<DATETIMEV2>"},
+				{" AS DOUBLE", "ARRAY<DOUBLE>"},
+				{" AS BIGINT", "ARRAY<BIGINT>"},
+				{" AS LARGEINT", "ARRAY<LARGEINT>"},
+				{" AS INT", "ARRAY<INT>"},
+				{" AS INTEGER", "ARRAY<INT>"},
+				{" AS STRING", "ARRAY<STRING>"},
+				{" AS VARCHAR", "ARRAY<STRING>"},
+			} {
+				if strings.Contains(afterArrow, pair.pat+")") || strings.Contains(afterArrow, pair.pat+" )") {
+					return pair.ret
+				}
 			}
 		}
 	}
@@ -1996,6 +2023,60 @@ func (b *DorisSQLBackend) clearTableColCaps() {
 	b.tableColCapsMu.Unlock()
 }
 
+func (b *DorisSQLBackend) clearTableColCapsForDDL(ddl string) {
+	if b == nil {
+		return
+	}
+	if dbName, table, ok := extractDDLDBAndTableR71(ddl); ok {
+		sanitizedTable := schema.SanitizeDorisIdentifier(table)
+		b.tableColCapsMu.Lock()
+		delete(b.tableColCaps, dbName+"\x00"+table)
+		delete(b.tableColCaps, dbName+"\x00"+sanitizedTable)
+		b.tableColCapsMu.Unlock()
+		return
+	}
+	b.clearTableColCaps()
+}
+
+func (b *DorisSQLBackend) buildPointLookupCandidates(ctx context.Context, safeDB, safeTable, whereAndOrderSQL string) []string {
+	skipRawDoc := false
+	if inc, set := rawDocProjectionFromContext(ctx); set && !inc {
+		skipRawDoc = true
+	}
+	// Try non-hidden-column queries ahead of __DORIS_DELETE_SIGN__ (Doris MOW filters tombstones
+	// automatically and rejects __DORIS_DELETE_SIGN__ when show_hidden_columns=false).
+	candidates := make([]string, 0, 8)
+	if !skipRawDoc {
+		candidates = append(candidates,
+			// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+			fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+			// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+			fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+		)
+	}
+	candidates = append(candidates,
+		// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+		// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+	)
+	if !skipRawDoc {
+		candidates = append(candidates,
+			// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+			fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+			// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+			fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+		)
+	}
+	candidates = append(candidates,
+		// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+		// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
+		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` %s", safeDB, safeTable, whereAndOrderSQL),
+	)
+	return b.filterPointCandidatesByCaps(safeDB, safeTable, candidates)
+}
+
 func (b *DorisSQLBackend) filterPointCandidatesByCaps(dbName, table string, candidates []string) []string {
 	if b == nil || len(candidates) <= 1 {
 		return candidates
@@ -2073,18 +2154,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	safeTable := sanitizeAndEscapeDorisIdent(table)
-	// #nosec G201 -- identifiers are strictly sanitized via schema.SanitizeDorisIdentifier
-	candidates := []string{
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source` FROM `%s`.`%s` WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1", safeDB, safeTable),
-	}
-	candidates = b.filterPointCandidatesByCaps(safeDB, safeTable, candidates)
+	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, "WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1")
 	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, id)
 	if err != nil {
 		return nil, false, err
@@ -2177,18 +2247,7 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 		args[i] = id
 	}
 	inClause := strings.Join(placeholders, ",")
-	// #nosec G201 -- identifiers are strictly sanitized/backtick-escaped and values are bound via ? placeholders
-	candidates := []string{
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `__DORIS_DELETE_SIGN__` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, CAST(`_doc` AS STRING) AS `_raw_doc` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source`, `_routing` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-		fmt.Sprintf("SELECT `_id`, `_version`, `_source` FROM `%s`.`%s` WHERE `_id` IN (%s) ORDER BY `_version` ASC", safeDB, safeTable, inClause),
-	}
-	candidates = b.filterPointCandidatesByCaps(safeDB, safeTable, candidates)
+	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, fmt.Sprintf("WHERE `_id` IN (%s) ORDER BY `_version` ASC", inClause))
 	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, args...)
 	if err != nil {
 		return err

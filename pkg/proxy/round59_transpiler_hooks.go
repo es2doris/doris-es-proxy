@@ -645,6 +645,14 @@ func adoptConstantKeywordValuesFromDocsRound59(idxSchema *schema.IndexSchema, do
 			updated = true
 		}
 	}
+	stillUnadopted := false
+	for _, fn := range uninitialized {
+		if b := idxSchema.Fields[fn]; b.ESType == "constant_keyword" && !b.HasConstantValue {
+			stillUnadopted = true
+			break
+		}
+	}
+	idxSchema.HasUnadoptedConstantKeyword = stillUnadopted
 	return updated, nil
 }
 
@@ -1293,131 +1301,6 @@ func floorDateHistogramExtendedBoundMillisRound66(ms int64, spec *esast.DateHist
 	noOffSpec := *spec
 	noOffSpec.Offset = ""
 	return floorDateHistogramBucketMillisRound59(ms, &noOffSpec) + offsetMs
-}
-
-// synthesizeDateHistogramBucketsRound59 filters `hard_bounds`, enforces `min_doc_count`, and
-// synthesizes empty calendar/fixed `date_histogram` buckets across observed and `extended_bounds`
-// ranges when `min_doc_count == 0` (`F19`).
-func synthesizeDateHistogramBucketsRound59(rows []AggRow, spec *esast.DateHistogramAggSpec) []AggRow {
-	if spec == nil {
-		return rows
-	}
-	nowUTC := time.Now().UTC()
-	var hardMin, hardMax int64
-	hasHardMin, hasHardMax := false, false
-	if spec.HardBounds != nil {
-		if spec.HardBounds.Min != nil {
-			if ms, ok := parseDateHistogramBoundMsRound59(spec.HardBounds.Min, spec, nowUTC, false); ok {
-				hardMin = floorDateHistogramBucketMillisRound59(ms, spec)
-				hasHardMin = true
-			}
-		}
-		if spec.HardBounds.Max != nil {
-			if ms, ok := parseDateHistogramBoundMsRound59(spec.HardBounds.Max, spec, nowUTC, true); ok {
-				hardMax = floorDateHistogramBucketMillisRound59(ms, spec)
-				hasHardMax = true
-			}
-		}
-	}
-	if hasHardMin || hasHardMax {
-		filtered := make([]AggRow, 0, len(rows))
-		for _, r := range rows {
-			k, err := strconv.ParseInt(r.BucketKey, 10, 64)
-			if err != nil {
-				continue
-			}
-			if (hasHardMin && k < hardMin) || (hasHardMax && k > hardMax) {
-				continue
-			}
-			filtered = append(filtered, r)
-		}
-		rows = filtered
-	}
-
-	// Elasticsearch `date_histogram` defaults `min_doc_count` to `0`, synthesizing empty buckets
-	// between min and max keys unless `min_doc_count > 0` is explicitly requested.
-	if spec.MinDocCount != nil && *spec.MinDocCount > 0 {
-		minCnt := int64(*spec.MinDocCount)
-		filtered := make([]AggRow, 0, len(rows))
-		for _, r := range rows {
-			if r.effectiveCount() >= minCnt {
-				filtered = append(filtered, r)
-			}
-		}
-		return filtered
-	}
-
-	byKey := make(map[int64]AggRow, len(rows))
-	var minKey, maxKey int64
-	hasMinKey, hasMaxKey := false, false
-	for _, r := range rows {
-		if k, err := strconv.ParseInt(r.BucketKey, 10, 64); err == nil {
-			byKey[k] = r
-			if !hasMinKey || k < minKey {
-				minKey = k
-				hasMinKey = true
-			}
-			if !hasMaxKey || k > maxKey {
-				maxKey = k
-				hasMaxKey = true
-			}
-		}
-	}
-	if spec.ExtendedBounds != nil {
-		if spec.ExtendedBounds.Min != nil {
-			if ms, ok := parseDateHistogramBoundMsRound59(spec.ExtendedBounds.Min, spec, nowUTC, false); ok {
-				extMin := floorDateHistogramExtendedBoundMillisRound66(ms, spec)
-				if !hasMinKey || extMin < minKey {
-					minKey = extMin
-					hasMinKey = true
-				}
-			}
-		}
-		if spec.ExtendedBounds.Max != nil {
-			if ms, ok := parseDateHistogramBoundMsRound59(spec.ExtendedBounds.Max, spec, nowUTC, true); ok {
-				extMax := floorDateHistogramExtendedBoundMillisRound66(ms, spec)
-				if !hasMaxKey || extMax > maxKey {
-					maxKey = extMax
-					hasMaxKey = true
-				}
-			}
-		}
-	}
-	hasObserved := hasMinKey && hasMaxKey
-	if !hasObserved && hasHardMin && hasHardMax {
-		minKey = hardMin
-		maxKey = hardMax
-		hasObserved = true
-	}
-	if hasHardMin && (!hasObserved || minKey < hardMin) {
-		minKey = hardMin
-	}
-	if hasHardMax && (!hasObserved || maxKey > hardMax) {
-		maxKey = hardMax
-	}
-	if !hasObserved || maxKey < minKey {
-		return rows
-	}
-
-	const maxSynthesizedBuckets = 100001
-	var out []AggRow
-	for k := minKey; k <= maxKey && len(out) < maxSynthesizedBuckets; {
-		if existing, ok := byKey[k]; ok {
-			out = append(out, existing)
-		} else {
-			out = append(out, AggRow{
-				BucketKey: strconv.FormatInt(k, 10),
-				DocCount:  0,
-				Value:     0,
-			})
-		}
-		nextK := stepDateHistogramBucketMillisRound59(k, spec)
-		if nextK <= k {
-			break
-		}
-		k = nextK
-	}
-	return out
 }
 
 // formatDateHistogramKeyAsStringRound59 formats `epochMs` using the exact per-instant offset in

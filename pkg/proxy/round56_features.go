@@ -71,7 +71,7 @@ func parsePositiveESDurationMillis(raw string) (int64, bool) {
 func stripInternalUnderscoreKeys(m map[string]any) map[string]any {
 	cp := deepCloneDocMap(m)
 	for k := range cp {
-		if strings.HasPrefix(k, "_") {
+		if strings.HasPrefix(k, "_") && k != "_meta" {
 			delete(cp, k)
 		}
 	}
@@ -248,16 +248,25 @@ func (s *Server) handleDataStreamLifecycle(w http.ResponseWriter, r *http.Reques
 		for _, dsName := range names {
 			ds := s.dataStreams[dsName]
 			lcMap := map[string]any{}
-			if rawLC, ok := ds["lifecycle"].(map[string]any); ok && rawLC != nil {
+			hasLC := false
+			if rawLC, ok := ds["lifecycle"].(map[string]any); ok && len(rawLC) > 0 {
 				lcMap = deepCloneDocMap(rawLC)
+				hasLC = true
 			}
 			entry := map[string]any{
-				"name":      dsName,
-				"lifecycle": lcMap,
+				"name": dsName,
+			}
+			if hasLC || includeDefaults {
+				entry["lifecycle"] = lcMap
 			}
 			if includeDefaults {
 				if _, hasEn := lcMap["enabled"]; !hasEn {
-					lcMap["enabled"] = false
+					lcMap["enabled"] = hasLC
+				}
+				if hasLC {
+					if _, hasRoll := lcMap["rollover"]; !hasRoll {
+						lcMap["rollover"] = map[string]any{"max_age": "30d", "max_primary_shard_size": "50gb"}
+					}
 				}
 				effRet := "infinite"
 				if dr, ok := lcMap["data_retention"].(string); ok && dr != "" {
@@ -722,25 +731,21 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 		if len(segs) == 5 {
 			targetID = strings.TrimSpace(segs[3])
 		}
-		allowNoMatch := isTruthyBoolQueryParam(r, "allow_no_match")
-		s.mu.RLock()
-		if targetID != "_all" && targetID != "*" && !allowNoMatch {
-			for _, part := range strings.Split(targetID, ",") {
-				part = strings.TrimSpace(part)
-				if part == "" || part == "_all" || strings.HasPrefix(part, "-") || strings.ContainsAny(part, "*?") {
-					continue
-				}
-				if _, exists := s.mlDataFrameAnalytics[part]; !exists {
-					s.mu.RUnlock()
-					if r.Method == http.MethodHead {
-						w.WriteHeader(http.StatusNotFound)
-						return
-					}
-					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+part+"]")
-					return
-				}
+		allowNoMatch := true
+		if rawANM := strings.TrimSpace(r.URL.Query().Get("allow_no_match")); rawANM != "" {
+			b, err := parseMLBoolParam(rawANM, true)
+			if err != nil {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+				return
 			}
+			allowNoMatch = b
 		}
+		from, size, _, pagErr := parseMLPagination(r, nil, 100)
+		if pagErr != "" {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", pagErr)
+			return
+		}
+		s.mu.RLock()
 		var ids []string
 		for id := range s.mlDataFrameAnalytics {
 			if targetID == "_all" || targetID == "*" || matchMultiWildcardWithExclusions(targetID, id) {
@@ -748,6 +753,16 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			}
 		}
 		sort.Strings(ids)
+		isConcrete := targetID != "_all" && targetID != "*" && !strings.ContainsAny(targetID, "*?,")
+		if (isConcrete || !allowNoMatch) && targetID != "_all" && targetID != "*" && len(ids) == 0 {
+			s.mu.RUnlock()
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+targetID+"]")
+			return
+		}
 		list := make([]any, 0, len(ids))
 		for _, id := range ids {
 			job := s.mlDataFrameAnalytics[id]
@@ -776,9 +791,11 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		totalStats := len(list)
+		paged := sliceMLPage(list, from, size)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"count":                len(list),
-			"data_frame_analytics": list,
+			"count":                totalStats,
+			"data_frame_analytics": paged,
 		})
 		return
 	}
@@ -789,24 +806,52 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			return
 		}
 		var cfg map[string]any
-		if len(segs) == 5 {
+		var body map[string]any
+		if r.ContentLength != 0 {
+			var ok bool
+			body, ok = parseJSONBody(w, r)
+			if !ok {
+				return
+			}
+		}
+		if len(segs) == 5 && strings.TrimSpace(segs[3]) != "" {
+			if body != nil && (body["config"] != nil || body["source"] != nil || body["analysis"] != nil) {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "Please provide either a job [id] or the config object but not both")
+				return
+			}
 			id := strings.TrimSpace(segs[3])
 			s.mu.RLock()
-			job, exists := s.mlDataFrameAnalytics[id]
-			if exists {
-				cfg = deepCloneDocMap(job)
+			var matched []string
+			for k := range s.mlDataFrameAnalytics {
+				if matchMultiWildcardWithExclusions(id, k) {
+					matched = append(matched, k)
+				}
+			}
+			sort.Strings(matched)
+			if len(matched) > 1 {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("expected only one config but matched [%s]", strings.Join(matched, ", ")))
+				return
+			}
+			if len(matched) == 1 {
+				cfg = deepCloneDocMap(s.mlDataFrameAnalytics[matched[0]])
 			}
 			s.mu.RUnlock()
-			if !exists {
+			if cfg == nil {
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+id+"]")
 				return
 			}
 		} else {
-			body, ok := parseJSONBody(w, r)
-			if !ok {
+			if body == nil || (body["config"] == nil && body["source"] == nil && body["analysis"] == nil) {
+				writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Please provide a job [id] or the config object")
 				return
 			}
-			if subCfg, ok := body["config"].(map[string]any); ok {
+			if rawCfg, hasCfg := body["config"]; hasCfg && rawCfg != nil {
+				subCfg, ok := rawCfg.(map[string]any)
+				if !ok || subCfg == nil {
+					writeESError(w, http.StatusBadRequest, "x_content_parse_exception", "[config] must be an object")
+					return
+				}
 				cfg = subCfg
 			} else {
 				cfg = body
@@ -823,21 +868,115 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				resultsField = strings.TrimSpace(rf)
 			}
 		}
+		if srcIdx == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "[source.index] is required")
+			return
+		}
+		type ngramSpec struct {
+			field         string
+			featurePrefix string
+			length        int
+			ngrams        []int
+		}
+		var ngramSpecs []ngramSpec
+		ngramFieldSet := map[string]bool{}
+		if fpRaw, ok := analysisMap[analysisType].(map[string]any); ok {
+			if fpu, okU := fpRaw["feature_processors"].([]any); okU {
+				for _, item := range fpu {
+					pm, okM := item.(map[string]any)
+					if !okM {
+						continue
+					}
+					var ng map[string]any
+					if m, ok1 := pm["n_gram_encoding"].(map[string]any); ok1 {
+						ng = m
+					} else if m, ok2 := pm["ngram_encoding"].(map[string]any); ok2 {
+						ng = m
+					}
+					if ng == nil {
+						continue
+					}
+					fn := strings.TrimSpace(strVal(ng["field"]))
+					if fn == "" {
+						fn = strings.TrimSpace(strVal(ng["field_name"]))
+					}
+					pref := strings.TrimSpace(strVal(ng["feature_prefix"]))
+					if pref == "" {
+						pref = fn
+					}
+					ngLen, _ := toInt(ng["length"])
+					var ngs []int
+					if arr, okA := ng["n_grams"].([]any); okA {
+						for _, x := range arr {
+							if xi, okI := toInt(x); okI {
+								ngs = append(ngs, xi)
+							}
+						}
+					}
+					if len(ngs) == 0 {
+						ngs = []int{1}
+					}
+					if fn != "" {
+						ngramFieldSet[fn] = true
+						ngramSpecs = append(ngramSpecs, ngramSpec{field: fn, featurePrefix: pref, length: ngLen, ngrams: ngs})
+					}
+				}
+			}
+		}
+		// Check excluded mapping types (e.g., date) for feature_values
+		unsupportedFeatureFields := map[string]bool{}
+		s.mu.RLock()
+		for _, si := range splitMLCommaList(srcIdx) {
+			if idxS := s.indices[si]; idxS != nil {
+				for fname, fb := range idxS.Fields {
+					if fb.ESType == "date" {
+						unsupportedFeatureFields[fname] = true
+					}
+				}
+			}
+		}
+		s.mu.RUnlock()
+
 		previewDocs := []any{}
 		featureValues := []any{}
-		if srcIdx != "" {
-			sz := 10
-			if resp, _, errType, _ := s.executeSearchRequest(r.Context(), srcIdx, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
-				for _, hitItem := range extractSearchResponseHitItems(resp) {
-					if srcDoc := extractHitSourceMap(hitItem); srcDoc != nil {
-						enriched := enrichMLDataFrameSource(srcDoc, analysisType, resultsField)
-						previewDocs = append(previewDocs, enriched)
-						fv := make(map[string]any, len(enriched))
-						for k, v := range enriched {
-							fv[k] = fmt.Sprintf("%v", v)
+		sz := 10
+		dfCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+			httpReq: r,
+			isES8:   s.isES8Mode(r),
+		})
+		if resp, st, errType, errRsn := s.executeSearchRequest(dfCtx, srcIdx, &esast.SearchRequest{Size: &sz}); errType != "" {
+			writeESError(w, st, errType, errRsn)
+			return
+		} else if resp != nil {
+			for _, hitItem := range extractSearchResponseHitItems(resp) {
+				if srcDoc := extractHitSourceMap(hitItem); srcDoc != nil {
+					enriched := enrichMLDataFrameSource(srcDoc, analysisType, resultsField)
+					previewDocs = append(previewDocs, enriched)
+					fv := make(map[string]any, len(srcDoc))
+					for k, v := range srcDoc {
+						if unsupportedFeatureFields[k] || ngramFieldSet[k] {
+							continue
 						}
-						featureValues = append(featureValues, fv)
+						fv[k] = fmt.Sprintf("%v", v)
 					}
+					for _, spec := range ngramSpecs {
+						rawText := strVal(srcDoc[spec.field])
+						runes := []rune(rawText)
+						for _, n := range spec.ngrams {
+							if n <= 0 {
+								continue
+							}
+							limit := spec.length
+							if limit <= 0 || limit > len(runes)-n+1 {
+								limit = len(runes) - n + 1
+							}
+							for pos := 0; pos < limit; pos++ {
+								key := fmt.Sprintf("%s.%d%d", spec.featurePrefix, n, pos)
+								fv[key] = string(runes[pos : pos+n])
+							}
+						}
+					}
+					featureValues = append(featureValues, fv)
 				}
 			}
 		}
@@ -853,26 +992,207 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
-		if len(segs) == 5 {
+		var body map[string]any
+		if r.ContentLength != 0 {
+			var ok bool
+			body, ok = parseJSONBody(w, r)
+			if !ok {
+				return
+			}
+		}
+		var cfg map[string]any
+		if len(segs) == 5 && strings.TrimSpace(segs[3]) != "" {
+			if body != nil && (body["config"] != nil || body["source"] != nil || body["analysis"] != nil) {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "Please provide either a job [id] or the config object but not both")
+				return
+			}
 			id := strings.TrimSpace(segs[3])
 			s.mu.RLock()
-			_, exists := s.mlDataFrameAnalytics[id]
+			var matched []string
+			for k := range s.mlDataFrameAnalytics {
+				if matchMultiWildcardWithExclusions(id, k) {
+					matched = append(matched, k)
+				}
+			}
+			sort.Strings(matched)
+			if len(matched) > 1 {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("expected only one config but matched [%s]", strings.Join(matched, ", ")))
+				return
+			}
+			if len(matched) == 1 {
+				cfg = deepCloneDocMap(s.mlDataFrameAnalytics[matched[0]])
+			}
 			s.mu.RUnlock()
-			if !exists {
+			if cfg == nil {
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+id+"]")
 				return
 			}
 		} else {
-			if _, ok := parseJSONBody(w, r); !ok {
+			if body == nil || (body["config"] == nil && body["source"] == nil && body["analysis"] == nil) {
+				writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Please provide a job [id] or the config object")
+				return
+			}
+			if rawCfg, hasCfg := body["config"]; hasCfg && rawCfg != nil {
+				subCfg, ok := rawCfg.(map[string]any)
+				if !ok || subCfg == nil {
+					writeESError(w, http.StatusBadRequest, "x_content_parse_exception", "[config] must be an object")
+					return
+				}
+				cfg = subCfg
+			} else {
+				cfg = body
+			}
+		}
+
+		srcMap, _ := cfg["source"].(map[string]any)
+		srcIdx := extractMLSourceIndex(srcMap)
+		if srcIdx == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "[source.index] is required")
+			return
+		}
+		analysisMap, _ := cfg["analysis"].(map[string]any)
+		analysisType := extractMLAnalysisType(analysisMap)
+		depVar := ""
+		if subAn, ok := analysisMap[analysisType].(map[string]any); ok && subAn != nil {
+			depVar = strings.TrimSpace(strVal(subAn["dependent_variable"]))
+		}
+		afNorm := normalizeMLDFAAnalyzedFields(cfg["analyzed_fields"])
+		incFields := toStringSlice(afNorm["includes"])
+		excFields := toStringSlice(afNorm["excludes"])
+
+		supportedExplainTypes := map[string]string{
+			"boolean": "categorical", "byte": "numerical", "double": "numerical",
+			"float": "numerical", "half_float": "numerical", "integer": "numerical",
+			"ip": "categorical", "keyword": "categorical", "long": "numerical",
+			"scaled_float": "numerical", "short": "numerical", "text": "categorical",
+			"unsigned_long": "numerical",
+		}
+		idxSel := map[string]any{}
+		var fieldSelection []any
+		var includedNames []string
+		for _, si := range splitMLCommaList(srcIdx) {
+			s.mu.RLock()
+			idxS := s.indices[si]
+			_, exists := s.indices[si]
+			s.mu.RUnlock()
+			if !exists {
+				writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", si))
+				return
+			}
+			idxSel[si] = map[string]any{"included": true}
+			if idxS != nil {
+				var fNames []string
+				for fname := range idxS.Fields {
+					if strings.HasPrefix(fname, "_") {
+						continue
+					}
+					fNames = append(fNames, fname)
+				}
+				sort.Strings(fNames)
+				for _, fn := range fNames {
+					fb := idxS.Fields[fn]
+					est := fb.ESType
+					isReq := depVar != "" && fn == depVar
+					inc := true
+					reason := ""
+					featType := supportedExplainTypes[est]
+					if featType == "" {
+						inc = false
+						reason = "unsupported type; supported types are [boolean, byte, double, float, half_float, integer, ip, keyword, long, scaled_float, short, text, unsigned_long]"
+					} else if est == "text" {
+						if _, hasKW := idxS.Fields[fn+".keyword"]; hasKW {
+							inc = false
+							reason = fmt.Sprintf("[%s.keyword] is preferred because it is aggregatable", fn)
+						}
+					} else if analysisType == "outlier_detection" && featType != "numerical" {
+						inc = false
+						reason = "outlier_detection only supports numerical fields"
+					}
+					if inc && len(incFields) > 0 {
+						matchedInc := false
+						for _, p := range incFields {
+							if matchSimpleWildcard(p, fn) {
+								matchedInc = true
+								break
+							}
+						}
+						if !matchedInc && !isReq {
+							inc = false
+							reason = "excluded by [analyzed_fields]"
+						}
+					}
+					if inc {
+						for _, p := range excFields {
+							if matchSimpleWildcard(p, fn) && !isReq {
+								inc = false
+								reason = "excluded by [analyzed_fields]"
+								break
+							}
+						}
+					}
+					entry := map[string]any{
+						"name":          fn,
+						"mapping_types": []any{est},
+						"is_included":   inc,
+						"is_required":   isReq,
+					}
+					if inc {
+						entry["feature_type"] = featType
+						includedNames = append(includedNames, fn)
+					} else if reason != "" {
+						entry["reason"] = reason
+					}
+					fieldSelection = append(fieldSelection, entry)
+				}
+			}
+		}
+		if fieldSelection == nil {
+			fieldSelection = []any{}
+		}
+		if len(includedNames) > 0 {
+			// Check whether at least one document in source indices contains all included fields
+			sz := 100
+			dfCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+				httpReq: r,
+				isES8:   s.isES8Mode(r),
+			})
+			validDocFound := false
+			if resp, _, errType, _ := s.executeSearchRequest(dfCtx, srcIdx, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
+				for _, hitItem := range extractSearchResponseHitItems(resp) {
+					srcDoc := extractHitSourceMap(hitItem)
+					if srcDoc == nil {
+						continue
+					}
+					hasAll := true
+					for _, reqF := range includedNames {
+						if v, ok := lookupMLNestedField(srcDoc, reqF); !ok || v == nil {
+							hasAll = false
+							break
+						}
+					}
+					if hasAll {
+						validDocFound = true
+						break
+					}
+				}
+			}
+			if !validDocFound {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+					fmt.Sprintf("Unable to estimate memory usage as no documents in the source indices [%s] contained all the fields selected for analysis", srcIdx))
 				return
 			}
 		}
+		memStr := "1mb"
+		if len(includedNames) == 0 {
+			memStr = "0"
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"index_selection_explanation": map[string]any{},
-			"field_selection":             []any{},
+			"index_selection_explanation": idxSel,
+			"field_selection":             fieldSelection,
 			"memory_estimation": map[string]any{
-				"expected_memory_without_disk": "1mb",
-				"expected_memory_with_disk":    "1mb",
+				"expected_memory_without_disk": memStr,
+				"expected_memory_with_disk":    memStr,
 			},
 		})
 		return
@@ -898,6 +1218,11 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+id+"]")
 				return
 			}
+			if strVal(job["_state"]) == "started" {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "status_exception", "Cannot update data_frame_analytics job ["+id+"] while running")
+				return
+			}
 			for _, k := range []string{"description", "model_memory_limit", "max_num_threads", "dest", "allow_lazy_start"} {
 				if v, has := body[k]; has {
 					job[k] = v
@@ -919,6 +1244,20 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
+			var body map[string]any
+			if r.ContentLength != 0 {
+				var ok bool
+				body, ok = parseJSONBody(w, r)
+				if !ok {
+					return
+				}
+			}
+			if body != nil {
+				if bID := strings.TrimSpace(strVal(body["id"])); bID != "" && bID != id {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Inconsistent id; '%s' specified in the body differs from '%s' specified as a URL argument", bID, id))
+					return
+				}
+			}
 			s.mu.RLock()
 			job, exists := s.mlDataFrameAnalytics[id]
 			var cfg map[string]any
@@ -930,44 +1269,183 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+id+"]")
 				return
 			}
+			if strVal(cfg["_state"]) == "started" {
+				writeESError(w, http.StatusConflict, "status_exception", "Data frame analytics job ["+id+"] is already started")
+				return
+			}
 			srcMap, _ := cfg["source"].(map[string]any)
 			destMap, _ := cfg["dest"].(map[string]any)
 			analysisMap, _ := cfg["analysis"].(map[string]any)
 			srcIdx := extractMLSourceIndex(srcMap)
 			destIdx, _ := destMap["index"].(string)
 			destIdx = strings.TrimSpace(destIdx)
+
+			// Verify concrete source indices exist before start
+			s.mu.RLock()
+			for _, si := range splitMLCommaList(srcIdx) {
+				if !strings.ContainsAny(si, "*?") && si != "_all" {
+					if _, okIdx := s.indices[si]; !okIdx {
+						if al, okA := s.aliases[si]; !okA || len(al) == 0 {
+							s.mu.RUnlock()
+							writeESError(w, http.StatusBadRequest, "action_request_validation_exception", fmt.Sprintf("Validation Failed: 1: no such index [%s];", si))
+							return
+						}
+					}
+				}
+			}
+			s.mu.RUnlock()
+
+			// Check destination is empty if it exists
+			if destIdx != "" {
+				s.mu.RLock()
+				_, destExists := s.indices[destIdx]
+				s.mu.RUnlock()
+				if destExists {
+					dDocs, _, _, _ := queryMLResultsDocs(s, destIdx, nil, 1)
+					if len(dDocs) > 0 {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("dest index [%s] must be empty", destIdx))
+						return
+					}
+				}
+			}
+
 			resultsField := "ml"
 			if rf, ok := destMap["results_field"].(string); ok && strings.TrimSpace(rf) != "" {
 				resultsField = strings.TrimSpace(rf)
 			}
 			analysisType := extractMLAnalysisType(analysisMap)
+			depVar := ""
+			if subAn, ok := analysisMap[analysisType].(map[string]any); ok && subAn != nil {
+				depVar = strings.TrimSpace(strVal(subAn["dependent_variable"]))
+			}
+
+			// Validate field inclusion/mappings on source index
+			if srcIdx != "" {
+				s.mu.RLock()
+				hasDepMapping := depVar == ""
+				nonDepIncluded := 0
+				totalMappedFields := 0
+				for _, si := range splitMLCommaList(srcIdx) {
+					if idxS := s.indices[si]; idxS != nil {
+						for fn, fb := range idxS.Fields {
+							if strings.HasPrefix(fn, "_") {
+								continue
+							}
+							totalMappedFields++
+							if depVar != "" && fn == depVar {
+								hasDepMapping = true
+								continue
+							}
+							if analysisType == "outlier_detection" {
+								switch fb.ESType {
+								case "byte", "short", "integer", "long", "float", "double", "half_float", "scaled_float", "unsigned_long":
+									nonDepIncluded++
+								}
+							} else {
+								if fb.ESType != "date" {
+									nonDepIncluded++
+								}
+							}
+						}
+					}
+				}
+				s.mu.RUnlock()
+				if !hasDepMapping {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("no mappings could be found for field [%s]", depVar))
+					return
+				}
+				if nonDepIncluded == 0 && (totalMappedFields > 0 || !strings.ContainsAny(srcIdx, "*?")) {
+					if depVar != "" {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("at least one field must be included in the analysis (excluding fields [%s])", depVar))
+					} else {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "at least one field must be included in the analysis")
+					}
+					return
+				}
+			}
+
 			copiedCount := 0
+			dfCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+				httpReq: r,
+				isES8:   s.isES8Mode(r),
+			})
+			sz := 1000
+			var srcDocs []map[string]any
+			var srcHitItems []map[string]any
+			if srcIdx != "" {
+				var qObj esast.Query
+				if qMap, ok := srcMap["query"].(map[string]any); ok && len(qMap) > 0 {
+					qb, _ := json.Marshal(qMap)
+					_ = json.Unmarshal(qb, &qObj)
+				}
+				searchReq := &esast.SearchRequest{Size: &sz}
+				if srcMap["query"] != nil {
+					searchReq.Query = &qObj
+				}
+				resp, st, errType, errRsn := s.executeSearchRequest(dfCtx, srcIdx, searchReq)
+				if errType != "" {
+					writeESError(w, st, errType, errRsn)
+					return
+				}
+				if resp != nil {
+					for _, hitItem := range extractSearchResponseHitItems(resp) {
+						if sd := extractHitSourceMap(hitItem); sd != nil {
+							srcDocs = append(srcDocs, sd)
+							srcHitItems = append(srcHitItems, hitItem)
+						}
+					}
+				}
+			}
+			if len(srcDocs) == 0 {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Unable to start %s as no documents in the source indices [%s] contained all the fields selected for analysis", id, srcIdx))
+				return
+			}
+			// Check dependent_variable presence for supervised analytics when source has docs
+			if (analysisType == "regression" || analysisType == "classification") && len(srcDocs) > 0 {
+				if depVar != "" {
+					hasDep := false
+					distinctVals := map[string]bool{}
+					for _, sd := range srcDocs {
+						if v, ok := sd[depVar]; ok && v != nil {
+							hasDep = true
+							distinctVals[fmt.Sprintf("%v", v)] = true
+						}
+					}
+					if !hasDep {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("no mappings could be found for field [%s]", depVar))
+						return
+					}
+					if analysisType == "classification" && len(distinctVals) < 2 {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Field [%s] must have at least [2] distinct values but there were [%d]", depVar, len(distinctVals)))
+						return
+					}
+				}
+			}
+
+			_ = body
 			if destIdx != "" {
 				_ = s.ensureIndexSchema(r.Context(), destIdx)
 				s.mu.RLock()
 				destSchema := s.indices[destIdx]
 				s.mu.RUnlock()
-				if srcIdx != "" && destSchema != nil {
-					sz := 1000
-					if resp, _, errType, _ := s.executeSearchRequest(r.Context(), srcIdx, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
-						var buf bytes.Buffer
-						for _, hitItem := range extractSearchResponseHitItems(resp) {
-							srcDoc := extractHitSourceMap(hitItem)
-							docID, _ := hitItem["_id"].(string)
-							if srcDoc != nil {
-								enriched := enrichMLDataFrameSource(srcDoc, analysisType, resultsField)
-								if rawEn, mErr := json.Marshal(enriched); mErr == nil {
-									if shredded, sErr := schema.ShredDocument(destSchema, docID, s.allocVersion(0), false, rawEn); sErr == nil {
-										buf.Write(shredded)
-										buf.WriteByte('\n')
-										copiedCount++
-									}
+				if destSchema != nil && len(srcHitItems) > 0 {
+					var buf bytes.Buffer
+					for _, hitItem := range srcHitItems {
+						srcDoc := extractHitSourceMap(hitItem)
+						docID, _ := hitItem["_id"].(string)
+						if srcDoc != nil {
+							enriched := enrichMLDataFrameSource(srcDoc, analysisType, resultsField)
+							if rawEn, mErr := json.Marshal(enriched); mErr == nil {
+								if shredded, sErr := schema.ShredDocument(destSchema, docID, s.allocVersion(0), false, rawEn); sErr == nil {
+									buf.Write(shredded)
+									buf.WriteByte('\n')
+									copiedCount++
 								}
 							}
 						}
-						if buf.Len() > 0 {
-							_ = s.streamLoad(r.Context(), destSchema.DorisTable, buf.Bytes(), true)
-						}
+					}
+					if buf.Len() > 0 {
+						_ = s.streamLoad(r.Context(), destSchema.DorisTable, buf.Bytes(), true)
 					}
 				}
 			}
@@ -985,7 +1463,29 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
-			allowNoMatch := isTruthyBoolQueryParam(r, "allow_no_match")
+			var body map[string]any
+			if r.ContentLength != 0 {
+				var ok bool
+				body, ok = parseJSONBody(w, r)
+				if !ok {
+					return
+				}
+			}
+			if body != nil {
+				if bID := strings.TrimSpace(strVal(body["id"])); bID != "" && bID != id {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Inconsistent id; '%s' specified in the body differs from '%s' specified as a URL argument", bID, id))
+					return
+				}
+			}
+			allowNoMatch := true
+			if rawANM, has := mlParamString(r, body, "allow_no_match"); has {
+				b, err := parseMLBoolParam(rawANM, true)
+				if err != nil {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+					return
+				}
+				allowNoMatch = b
+			}
 			s.mu.Lock()
 			matched := 0
 			for k, job := range s.mlDataFrameAnalytics {
@@ -995,7 +1495,8 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				}
 			}
 			s.mu.Unlock()
-			if matched == 0 && !allowNoMatch && !strings.ContainsAny(id, "*?") && id != "_all" {
+			isConcrete := id != "_all" && id != "*" && !strings.ContainsAny(id, "*?,")
+			if (isConcrete || !allowNoMatch) && matched == 0 && id != "_all" && id != "*" {
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+id+"]")
 				return
 			}
@@ -1020,19 +1521,9 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 		if !ok {
 			return
 		}
-		srcMap, _ := body["source"].(map[string]any)
-		destMap, _ := body["dest"].(map[string]any)
-		analysisMap, _ := body["analysis"].(map[string]any)
-		if extractMLSourceIndex(srcMap) == "" {
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[source.index] is required")
-			return
-		}
-		if destMap == nil || strings.TrimSpace(fmt.Sprintf("%v", destMap["index"])) == "" || destMap["index"] == nil {
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[dest.index] is required")
-			return
-		}
-		if extractMLAnalysisType(analysisMap) == "" {
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[analysis] must specify one of [outlier_detection, regression, classification]")
+		entry, st, et, er := validateAndBuildMLDFAConfig(s, w, r, id, body)
+		if et != "" {
+			writeESError(w, st, et, er)
 			return
 		}
 		s.mu.Lock()
@@ -1044,46 +1535,28 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", "data_frame_analytics job ["+id+"] already exists")
 			return
 		}
-		entry := deepCloneDocMap(body)
-		entry["id"] = id
-		if _, hasMem := entry["model_memory_limit"]; !hasMem {
-			entry["model_memory_limit"] = "1gb"
-		}
-		if _, hasLazy := entry["allow_lazy_start"]; !hasLazy {
-			entry["allow_lazy_start"] = false
-		}
-		if _, hasThreads := entry["max_num_threads"]; !hasThreads {
-			entry["max_num_threads"] = 1
-		}
-		entry["create_time"] = time.Now().UTC().UnixMilli()
-		entry["version"] = "8.15.0"
-		entry["_state"] = "stopped"
-		entry["_docs_count"] = 0
 		s.mlDataFrameAnalytics[id] = entry
 		clean := stripInternalUnderscoreKeys(entry)
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, clean)
 
 	case http.MethodGet, http.MethodHead:
-		allowNoMatch := isTruthyBoolQueryParam(r, "allow_no_match")
-		s.mu.RLock()
-		if id != "" && id != "_all" && id != "*" && !allowNoMatch {
-			for _, part := range strings.Split(id, ",") {
-				part = strings.TrimSpace(part)
-				if part == "" || part == "_all" || strings.HasPrefix(part, "-") || strings.ContainsAny(part, "*?") {
-					continue
-				}
-				if _, exists := s.mlDataFrameAnalytics[part]; !exists {
-					s.mu.RUnlock()
-					if r.Method == http.MethodHead {
-						w.WriteHeader(http.StatusNotFound)
-						return
-					}
-					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+part+"]")
-					return
-				}
+		allowNoMatch := true
+		if rawANM := strings.TrimSpace(r.URL.Query().Get("allow_no_match")); rawANM != "" {
+			b, err := parseMLBoolParam(rawANM, true)
+			if err != nil {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+				return
 			}
+			allowNoMatch = b
 		}
+		excludeGen := isTruthyBoolQueryParam(r, "exclude_generated")
+		from, size, _, pagErr := parseMLPagination(r, nil, 100)
+		if pagErr != "" {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", pagErr)
+			return
+		}
+		s.mu.RLock()
 		var ids []string
 		for k := range s.mlDataFrameAnalytics {
 			if id == "" || id == "_all" || id == "*" || matchMultiWildcardWithExclusions(id, k) {
@@ -1091,18 +1564,34 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			}
 		}
 		sort.Strings(ids)
+		isConcrete := id != "" && id != "_all" && id != "*" && !strings.ContainsAny(id, "*?,")
+		if (isConcrete || !allowNoMatch) && id != "" && id != "_all" && id != "*" && len(ids) == 0 {
+			s.mu.RUnlock()
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+id+"]")
+			return
+		}
 		list := make([]any, 0, len(ids))
 		for _, k := range ids {
-			list = append(list, stripInternalUnderscoreKeys(s.mlDataFrameAnalytics[k]))
+			if excludeGen {
+				list = append(list, stripMLDFAGeneratedFields(s.mlDataFrameAnalytics[k]))
+			} else {
+				list = append(list, stripInternalUnderscoreKeys(s.mlDataFrameAnalytics[k]))
+			}
 		}
 		s.mu.RUnlock()
 		if r.Method == http.MethodHead {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		totalStats := len(list)
+		paged := sliceMLPage(list, from, size)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"count":                len(list),
-			"data_frame_analytics": list,
+			"count":                totalStats,
+			"data_frame_analytics": paged,
 		})
 
 	case http.MethodDelete:
@@ -1141,177 +1630,12 @@ func (s *Server) handleMLDataFrameEvaluate(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	idxName, _ := body["index"].(string)
-	idxName = strings.TrimSpace(idxName)
-	if idxName == "" {
-		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[index] is required")
+	out, st, et, er := evaluateMLDataFrame(s, body)
+	if et != "" {
+		writeESError(w, st, et, er)
 		return
 	}
-	evalMap, _ := body["evaluation"].(map[string]any)
-	if evalMap == nil {
-		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[evaluation] is required")
-		return
-	}
-	evalType := ""
-	var evalCfg map[string]any
-	for _, t := range []string{"classification", "outlier_detection", "regression", "binary_soft_classification"} {
-		if cfg, ok := evalMap[t].(map[string]any); ok {
-			evalType = t
-			evalCfg = cfg
-			break
-		}
-	}
-	if evalType == "" {
-		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[evaluation] must contain one of [classification, outlier_detection, regression, binary_soft_classification]")
-		return
-	}
-
-	actualField, _ := evalCfg["actual_field"].(string)
-	if actualField == "" {
-		actualField = "actual"
-	}
-	predictedField, _ := evalCfg["predicted_field"].(string)
-	if predictedField == "" {
-		if pp, ok := evalCfg["predicted_probability_field"].(string); ok && pp != "" {
-			predictedField = pp
-		} else {
-			predictedField = "predicted"
-		}
-	}
-
-	var docs []map[string]any
-	sz := 1000
-	if resp, _, errType, _ := s.executeSearchRequest(r.Context(), idxName, &esast.SearchRequest{Size: &sz}); errType == "" && resp != nil {
-		for _, hitItem := range extractSearchResponseHitItems(resp) {
-			if d := extractHitSourceMap(hitItem); d != nil {
-				docs = append(docs, d)
-			}
-		}
-	}
-
-	switch evalType {
-	case "classification":
-		acc := 1.0
-		if len(docs) > 0 {
-			correct := 0
-			total := 0
-			for _, d := range docs {
-				av, okA := getIngestPath(d, actualField)
-				pv, okP := getIngestPath(d, predictedField)
-				if okA && okP && av != nil && pv != nil {
-					total++
-					if fmt.Sprintf("%v", av) == fmt.Sprintf("%v", pv) {
-						correct++
-					}
-				}
-			}
-			if total > 0 {
-				acc = float64(correct) / float64(total)
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"classification": map[string]any{
-				"accuracy":                    acc,
-				"multiclass_confusion_matrix": []any{},
-				"precision":                   map[string]any{"avg": acc},
-				"recall":                      map[string]any{"avg": acc},
-				"f1_score":                    map[string]any{"avg": acc},
-			},
-		})
-
-	case "outlier_detection", "binary_soft_classification":
-		tp, fp, tn, fn := 0, 0, 0, 0
-		for _, d := range docs {
-			av, okA := getIngestPath(d, actualField)
-			pv, okP := getIngestPath(d, predictedField)
-			if !okA || !okP || av == nil || pv == nil {
-				continue
-			}
-			actualPos := false
-			switch v := av.(type) {
-			case bool:
-				actualPos = v
-			default:
-				if fv, okF := toFloat64(v); okF {
-					actualPos = fv > 0
-				}
-			}
-			predScore, _ := toFloat64(pv)
-			predPos := predScore >= 0.5
-			switch {
-			case actualPos && predPos:
-				tp++
-			case !actualPos && predPos:
-				fp++
-			case !actualPos && !predPos:
-				tn++
-			default:
-				fn++
-			}
-		}
-		prec := 1.0
-		if tp+fp > 0 {
-			prec = float64(tp) / float64(tp+fp)
-		}
-		rec := 1.0
-		if tp+fn > 0 {
-			rec = float64(tp) / float64(tp+fn)
-		}
-		metrics := map[string]any{
-			"confusion_matrix": map[string]any{
-				"0.5": map[string]any{"tp": tp, "fp": fp, "tn": tn, "fn": fn},
-			},
-			"roc_auc": 1.0,
-		}
-		if evalType == "outlier_detection" {
-			metrics["precision"] = map[string]any{"0.5": prec}
-			metrics["recall"] = map[string]any{"0.5": rec}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{evalType: metrics})
-
-	case "regression":
-		mse := 0.0
-		r2 := 1.0
-		var pairs [][2]float64
-		for _, d := range docs {
-			av, okA := getIngestPath(d, actualField)
-			pv, okP := getIngestPath(d, predictedField)
-			if okA && okP {
-				af, okAF := toFloat64(av)
-				pf, okPF := toFloat64(pv)
-				if okAF && okPF {
-					pairs = append(pairs, [2]float64{af, pf})
-				}
-			}
-		}
-		if len(pairs) > 0 {
-			sumSq := 0.0
-			sumAct := 0.0
-			for _, p := range pairs {
-				diff := p[0] - p[1]
-				sumSq += diff * diff
-				sumAct += p[0]
-			}
-			mse = sumSq / float64(len(pairs))
-			meanAct := sumAct / float64(len(pairs))
-			ssTot := 0.0
-			for _, p := range pairs {
-				dAct := p[0] - meanAct
-				ssTot += dAct * dAct
-			}
-			if ssTot > 0 {
-				r2 = 1.0 - (sumSq / ssTot)
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"regression": map[string]any{
-				"mse":       map[string]any{"value": mse},
-				"r_squared": map[string]any{"value": r2},
-				"huber":     map[string]any{"value": 0.0},
-				"msle":      map[string]any{"value": 0.0},
-			},
-		})
-	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // ============================================================================
@@ -1339,7 +1663,14 @@ func (s *Server) formatTrainedModelConfigLocked(modelID string, m map[string]any
 		}
 	}
 	sort.Strings(aliases)
-	cp["model_aliases"] = aliases
+	meta, _ := cp["metadata"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+	} else {
+		meta = deepCloneDocMap(meta)
+	}
+	meta["model_aliases"] = aliases
+	cp["metadata"] = meta
 	if cp["tags"] == nil {
 		cp["tags"] = []string{}
 	}
@@ -1365,13 +1696,16 @@ func (s *Server) findDeploymentForModelLocked(target string) (string, map[string
 	return "", nil
 }
 
-func buildDeploymentAssignment(modelID, depID string, allocs, threads, queueCap int64, priority string, startMS int64) map[string]any {
+func buildDeploymentAssignment(modelID, depID string, allocs, threads, queueCap int64, priority, cacheSize string, startMS int64) map[string]any {
+	if strings.TrimSpace(cacheSize) == "" {
+		cacheSize = "1mb"
+	}
 	return map[string]any{
 		"task_parameters": map[string]any{
 			"model_id":               modelID,
 			"deployment_id":          depID,
 			"model_bytes":            int64(1024),
-			"cache_size":             "1mb",
+			"cache_size":             cacheSize,
 			"threads_per_allocation": threads,
 			"number_of_allocations":  allocs,
 			"queue_capacity":         queueCap,
@@ -1412,11 +1746,23 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 				return
 			}
 			s.mu.Lock()
-			resolvedModelID, _, exists := s.resolveTrainedModelLocked(rawTarget)
+			resolvedModelID, model, exists := s.resolveTrainedModelLocked(rawTarget)
 			if !exists {
 				s.mu.Unlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No trained models matched ["+rawTarget+"]")
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No known trained model with model_id ["+rawTarget+"]")
 				return
+			}
+			if strings.HasPrefix(resolvedModelID, ".") && model["definition"] == nil && model["compressed_definition"] == nil && model["_definition_parts"] == nil {
+				s.mu.Unlock()
+				writeESError(w, http.StatusRequestTimeout, "timeout_exception", fmt.Sprintf("Model download task is currently running. Wait for trained model [%s] download task to complete then try again", resolvedModelID))
+				return
+			}
+			if strVal(model["model_type"]) == "pytorch" || model["defer_definition_decompression"] == true {
+				if model["definition"] == nil && model["compressed_definition"] == nil && model["_definition_parts"] == nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_state_exception", fmt.Sprintf("Could not find trained model definition [%s]", resolvedModelID))
+					return
+				}
 			}
 			depID := strings.TrimSpace(r.URL.Query().Get("deployment_id"))
 			if depID == "" {
@@ -1426,28 +1772,56 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 					depID = resolvedModelID
 				}
 			}
+			if depID != resolvedModelID {
+				if _, isOtherModel := s.mlTrainedModels[depID]; isOtherModel {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("Deployment id [%s] is the same as an another model which is not the model being deployed. Deployment id can be the same as the model being deployed but cannot match a different model", depID))
+					return
+				}
+			}
 			if s.mlModelDeployments == nil {
 				s.mlModelDeployments = make(map[string]map[string]any)
 			}
 			if _, depExists := s.mlModelDeployments[depID]; depExists {
 				s.mu.Unlock()
-				writeESError(w, http.StatusConflict, "resource_already_exists_exception", "deployment ["+depID+"] is already started")
+				writeESError(w, http.StatusConflict, "resource_already_exists_exception", fmt.Sprintf("Could not start model deployment because an existing deployment with the same id [%s] exists", depID))
 				return
 			}
 			allocs := int64(1)
 			if q := strings.TrimSpace(r.URL.Query().Get("number_of_allocations")); q != "" {
-				if iv, err := strconv.ParseInt(q, 10, 64); err == nil && iv > 0 {
-					allocs = iv
+				iv, err := strconv.ParseInt(q, 10, 64)
+				if err != nil || iv <= 0 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[number_of_allocations] must be a positive integer")
+					return
 				}
-			} else if iv, okI := toInt64(body["number_of_allocations"]); okI && iv > 0 {
+				allocs = iv
+			} else if rawA, has := body["number_of_allocations"]; has {
+				iv, okI := toInt64(rawA)
+				if !okI || iv <= 0 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[number_of_allocations] must be a positive integer")
+					return
+				}
 				allocs = iv
 			}
 			threads := int64(1)
 			if q := strings.TrimSpace(r.URL.Query().Get("threads_per_allocation")); q != "" {
-				if iv, err := strconv.ParseInt(q, 10, 64); err == nil && iv > 0 {
-					threads = iv
+				iv, err := strconv.ParseInt(q, 10, 64)
+				if err != nil || iv <= 0 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[threads_per_allocation] must be positive")
+					return
 				}
-			} else if iv, okI := toInt64(body["threads_per_allocation"]); okI && iv > 0 {
+				threads = iv
+			} else if rawT, has := body["threads_per_allocation"]; has {
+				iv, okI := toInt64(rawT)
+				if !okI || iv <= 0 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[threads_per_allocation] must be positive")
+					return
+				}
 				threads = iv
 			}
 			queueCap := int64(1024)
@@ -1466,18 +1840,50 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 					priority = "normal"
 				}
 			}
+			if priority == "low" {
+				if allocs != 1 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[number_of_allocations] must be 1 when [priority] is low")
+					return
+				}
+				if threads != 1 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[threads_per_allocation] must be 1 when [priority] is low")
+					return
+				}
+			}
+			cacheSizeStr := "1mb"
+			cacheRaw := body["cache_size"]
+			if qcs := strings.TrimSpace(r.URL.Query().Get("cache_size")); qcs != "" {
+				cacheRaw = qcs
+			}
+			if cacheRaw != nil {
+				cb, err := parseMLByteSize(cacheRaw)
+				if err != nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+					return
+				}
+				if cb == 0 {
+					cacheSizeStr = "0"
+				} else {
+					cacheSizeStr = formatMLByteSizeCompact(cb)
+				}
+			}
 			nowMS := time.Now().UTC().UnixMilli()
-			assignment := buildDeploymentAssignment(resolvedModelID, depID, allocs, threads, queueCap, priority, nowMS)
+			assignment := buildDeploymentAssignment(resolvedModelID, depID, allocs, threads, queueCap, priority, cacheSizeStr, nowMS)
 			s.mlModelDeployments[depID] = map[string]any{
-				"deployment_id":          depID,
-				"model_id":               resolvedModelID,
-				"number_of_allocations":  allocs,
-				"threads_per_allocation": threads,
-				"queue_capacity":         queueCap,
-				"priority":               priority,
-				"start_time":             nowMS,
-				"inference_count":        int64(0),
-				"assignment":             assignment,
+				"deployment_id":             depID,
+				"model_id":                  resolvedModelID,
+				"number_of_allocations":     allocs,
+				"threads_per_allocation":    threads,
+				"queue_capacity":            queueCap,
+				"priority":                  priority,
+				"cache_size":                cacheSizeStr,
+				"start_time":                nowMS,
+				"inference_count":           int64(0),
+				"inference_cache_hit_count": int64(0),
+				"assignment":                assignment,
 			}
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"assignment": assignment})
@@ -1489,8 +1895,12 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 				return
 			}
 			allowNoMatch := isTruthyBoolQueryParam(r, "allow_no_match")
-			if _, ok := parseJSONBody(w, r); !ok {
+			if body, ok := parseJSONBody(w, r); !ok {
 				return
+			} else if rawANM, has := body["allow_no_match"]; has {
+				if b, err := parseMLBoolParam(strVal(rawANM), allowNoMatch); err == nil {
+					allowNoMatch = b
+				}
 			}
 			s.mu.Lock()
 			resolvedID := rawTarget
@@ -1506,10 +1916,14 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 			}
 			for _, depID := range toRemove {
 				delete(s.mlModelDeployments, depID)
+				ex := getMLExtra(s)
+				ex.mu.Lock()
+				delete(ex.inferenceCacheHits, depID)
+				ex.mu.Unlock()
 			}
 			s.mu.Unlock()
 			if len(toRemove) == 0 && !allowNoMatch {
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No deployment matched ["+rawTarget+"]")
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No known model deployment with id ["+rawTarget+"]")
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"stopped": true})
@@ -1532,12 +1946,30 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 				return
 			}
 			allocs, _ := toInt64(dep["number_of_allocations"])
-			if iv, okI := toInt64(body["number_of_allocations"]); okI && iv > 0 {
+			if q := strings.TrimSpace(r.URL.Query().Get("number_of_allocations")); q != "" {
+				iv, err := strconv.ParseInt(q, 10, 64)
+				if err != nil || iv <= 0 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[number_of_allocations] must be a positive integer")
+					return
+				}
+				allocs = iv
+				dep["number_of_allocations"] = allocs
+			} else if rawA, has := body["number_of_allocations"]; has {
+				iv, okI := toInt64(rawA)
+				if !okI || iv <= 0 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[number_of_allocations] must be a positive integer")
+					return
+				}
 				allocs = iv
 				dep["number_of_allocations"] = allocs
 			}
 			priority, _ := dep["priority"].(string)
-			if pStr, okP := body["priority"].(string); okP && strings.TrimSpace(pStr) != "" {
+			if q := strings.TrimSpace(r.URL.Query().Get("priority")); q != "" {
+				priority = q
+				dep["priority"] = priority
+			} else if pStr, okP := body["priority"].(string); okP && strings.TrimSpace(pStr) != "" {
 				priority = strings.TrimSpace(pStr)
 				dep["priority"] = priority
 			}
@@ -1545,13 +1977,15 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 			queueCap, _ := toInt64(dep["queue_capacity"])
 			startMS, _ := toInt64(dep["start_time"])
 			modelID, _ := dep["model_id"].(string)
-			assignment := buildDeploymentAssignment(modelID, depID, allocs, threads, queueCap, priority, startMS)
+			cacheSizeStr := strVal(dep["cache_size"])
+			assignment := buildDeploymentAssignment(modelID, depID, allocs, threads, queueCap, priority, cacheSizeStr, startMS)
 			dep["assignment"] = assignment
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"assignment": assignment})
 			return
 
 		case "_infer":
+			emitESDeprecationWarningRound61(w, s, r, "[POST /_ml/trained_models/{model_id}/deployment/_infer] is deprecated! Use [POST /_ml/trained_models/{model_id}/_infer] instead.")
 			s.handleMLTrainedModelInfer(w, r, rawTarget, true)
 			return
 		}
@@ -1572,9 +2006,9 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 		}
 		s.mu.RLock()
 		_, _, modelExists := s.resolveTrainedModelLocked(rawTarget)
-		_, dep := s.findDeploymentForModelLocked(rawTarget)
+		depID, dep := s.findDeploymentForModelLocked(rawTarget)
 		s.mu.RUnlock()
-		if !modelExists {
+		if !modelExists && dep == nil {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No trained models matched ["+rawTarget+"]")
 			return
 		}
@@ -1582,6 +2016,10 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No deployment matched ["+rawTarget+"]")
 			return
 		}
+		ex := getMLExtra(s)
+		ex.mu.Lock()
+		delete(ex.inferenceCacheHits, depID)
+		ex.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"cleared": true, "acknowledged": true})
 		return
 	}
@@ -1597,9 +2035,20 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 		alias := strings.TrimSpace(segs[4])
 		switch r.Method {
 		case http.MethodPut, http.MethodPost:
+			// Validate alias name: must start with alphanumeric and cannot end with numbers
+			if alias == "" || !isValidMLIdentifier(alias) || (alias[len(alias)-1] >= '0' && alias[len(alias)-1] <= '9') {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("model_alias [%s] must start with alphanumeric and cannot end with numbers", alias))
+				return
+			}
 			reassign := isTruthyBoolQueryParam(r, "reassign")
 			s.mu.Lock()
-			if _, exists := s.mlTrainedModels[rawTarget]; !exists {
+			if _, existingModelSameName := s.mlTrainedModels[alias]; existingModelSameName {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("model_alias [%s] matches an existing model_id", alias))
+				return
+			}
+			newModel, exists := s.mlTrainedModels[rawTarget]
+			if !exists {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No trained models matched ["+rawTarget+"]")
 				return
@@ -1607,11 +2056,36 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 			if s.mlModelAliases == nil {
 				s.mlModelAliases = make(map[string]string)
 			}
-			if curTarget, has := s.mlModelAliases[alias]; has && curTarget != rawTarget && !reassign {
-				s.mu.Unlock()
-				writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
-					fmt.Sprintf("model_alias [%s] already refers to trained model [%s]; set reassign=true to move it", alias, curTarget))
-				return
+			if curTarget, has := s.mlModelAliases[alias]; has && curTarget != rawTarget {
+				if !reassign {
+					s.mu.Unlock()
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("model_alias [%s] already refers to trained model [%s]; set reassign=true to move it", alias, curTarget))
+					return
+				}
+				oldModel := s.mlTrainedModels[curTarget]
+				if oldModel != nil && newModel != nil {
+					oldInf, _ := oldModel["inference_config"].(map[string]any)
+					newInf, _ := newModel["inference_config"].(map[string]any)
+					oldT := getMLInferenceConfigType(oldInf)
+					newT := getMLInferenceConfigType(newInf)
+					if oldT != "" && newT != "" && oldT != newT {
+						s.mu.Unlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+							fmt.Sprintf("cannot reassign model_alias [%s] from [%s] to [%s] with different inference types", alias, curTarget, rawTarget))
+						return
+					}
+					if strVal(oldModel["model_type"]) == "pytorch" || strVal(newModel["model_type"]) == "pytorch" {
+						_, oldDep := s.findDeploymentForModelLocked(curTarget)
+						_, newDep := s.findDeploymentForModelLocked(rawTarget)
+						if oldDep != nil && newDep == nil {
+							s.mu.Unlock()
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+								fmt.Sprintf("cannot reassign model_alias [%s] to model [%s] from model [%s] as it is not yet deployed", alias, rawTarget, curTarget))
+							return
+						}
+					}
+				}
 			}
 			s.mlModelAliases[alias] = rawTarget
 			s.mu.Unlock()
@@ -1625,10 +2099,16 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 		case http.MethodDelete:
 			s.mu.Lock()
 			curTarget, has := s.mlModelAliases[alias]
-			if !has || curTarget != rawTarget {
+			if !has {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception",
-					fmt.Sprintf("model_alias [%s] is not associated with trained model [%s]", alias, rawTarget))
+					fmt.Sprintf("model_alias [%s] does not exist", alias))
+				return
+			}
+			if curTarget != rawTarget {
+				s.mu.Unlock()
+				writeESError(w, http.StatusConflict, "status_exception",
+					fmt.Sprintf("model_alias [%s] is associated with trained model [%s], not [%s]", alias, curTarget, rawTarget))
 				return
 			}
 			delete(s.mlModelAliases, alias)
@@ -1746,9 +2226,10 @@ func (s *Server) handleMLTrainedModelInfer(w http.ResponseWriter, r *http.Reques
 	}
 
 	s.mu.Lock()
+	ensureMLPrepackagedModelsLocked(s)
 	resolvedID, model, exists := s.resolveTrainedModelLocked(rawTarget)
-	_, dep := s.findDeploymentForModelLocked(rawTarget)
-	if !exists && requireDeployment && dep != nil {
+	depID, dep := s.findDeploymentForModelLocked(rawTarget)
+	if !exists && dep != nil {
 		if mid, okM := dep["model_id"].(string); okM && mid != "" {
 			resolvedID, model, exists = s.resolveTrainedModelLocked(mid)
 		}
@@ -1759,7 +2240,7 @@ func (s *Server) handleMLTrainedModelInfer(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if dep == nil {
-		_, dep = s.findDeploymentForModelLocked(resolvedID)
+		depID, dep = s.findDeploymentForModelLocked(resolvedID)
 	}
 	if requireDeployment && dep == nil {
 		s.mu.Unlock()
@@ -1769,6 +2250,33 @@ func (s *Server) handleMLTrainedModelInfer(w http.ResponseWriter, r *http.Reques
 	if dep != nil {
 		curCnt, _ := toInt64(dep["inference_count"])
 		dep["inference_count"] = curCnt + int64(len(docsArr))
+		// Cache hit tracking when deployment has non-zero cache_size
+		cacheDisabled := false
+		if csRaw := dep["cache_size"]; csRaw != nil {
+			if cb, err := parseMLByteSize(csRaw); err == nil && cb == 0 {
+				cacheDisabled = true
+			}
+		}
+		if !cacheDisabled {
+			ex := getMLExtra(s)
+			ex.mu.Lock()
+			if ex.inferenceCacheHits[depID] == nil {
+				ex.inferenceCacheHits[depID] = map[string]bool{}
+			}
+			hitsDelta := int64(0)
+			for _, dAny := range docsArr {
+				keyB, _ := json.Marshal(dAny)
+				key := string(keyB)
+				if ex.inferenceCacheHits[depID][key] {
+					hitsDelta++
+				} else {
+					ex.inferenceCacheHits[depID][key] = true
+				}
+			}
+			ex.mu.Unlock()
+			prevHits, _ := toInt64(dep["inference_cache_hit_count"])
+			dep["inference_cache_hit_count"] = prevHits + hitsDelta
+		}
 	}
 	infCfg, _ := model["inference_config"].(map[string]any)
 	s.mu.Unlock()
@@ -1814,10 +2322,8 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 		if !ok {
 			return true
 		}
-		ac, _ := body["analysis_config"].(map[string]any)
-		dets, _ := ac["detectors"].([]any)
-		if ac == nil || len(dets) == 0 {
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[analysis_config.detectors] must be a non-empty list")
+		if _, st, et, er := validateAndNormalizeMLJobConfig(s, w, r, "", body, true); et != "" {
+			writeESError(w, st, et, er)
 			return true
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
@@ -1832,9 +2338,9 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 		if !ok {
 			return true
 		}
-		fn, _ := body["function"].(string)
-		if strings.TrimSpace(fn) == "" {
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "detector [function] is required")
+		detCopy := deepCloneDocMap(body)
+		if st, et, er := validateAndNormalizeMLDetector(detCopy); et != "" {
+			writeESError(w, st, et, er)
 			return true
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
@@ -1845,10 +2351,16 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return true
 		}
-		if _, ok := parseJSONBody(w, r); !ok {
+		body, ok := parseJSONBody(w, r)
+		if !ok {
 			return true
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"model_memory_estimate": "12mb"})
+		est, st, et, er := estimateMLModelMemory(body)
+		if et != "" {
+			writeESError(w, st, et, er)
+			return true
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"model_memory_estimate": est})
 		return true
 	}
 
@@ -1869,6 +2381,10 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 		job, exists := s.mlJobs[jobID]
 		if !exists || job == nil {
 			s.mu.Unlock()
+			if allowNoForecasts && (fcTarget == "_all" || fcTarget == "*") {
+				writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
+				return true
+			}
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
 			return true
 		}
@@ -1918,96 +2434,12 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 			if !ok {
 				return true
 			}
-			records, err := parseMLAnomalyDataRecords(rawBytes)
-			if err != nil {
-				writeESError(w, http.StatusBadRequest, "parse_exception", err.Error())
+			res, st, et, er := mlProcessPostData(s, r, w, jobID, rawBytes)
+			if et != "" {
+				writeESError(w, st, et, er)
 				return true
 			}
-			s.mu.Lock()
-			job, exists := s.mlJobs[jobID]
-			if !exists || job == nil {
-				s.mu.Unlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
-				return true
-			}
-			if st, _ := job["state"].(string); st != "opened" {
-				s.mu.Unlock()
-				writeESError(w, http.StatusConflict, "status_exception", "Cannot post data to job ["+jobID+"] when state is ["+st+"]")
-				return true
-			}
-			fieldCount := int64(0)
-			for _, rec := range records {
-				fieldCount += int64(len(rec))
-			}
-			prevRecs, _ := toInt64(job["_processed_record_count"])
-			prevFields, _ := toInt64(job["_processed_field_count"])
-			prevBytes, _ := toInt64(job["_input_bytes"])
-			prevBuckets, _ := toInt64(job["_bucket_count"])
-			newRecs := prevRecs + int64(len(records))
-			newFields := prevFields + fieldCount
-			newBytes := prevBytes + int64(len(rawBytes))
-			newBuckets := prevBuckets
-			nowMS := time.Now().UTC().UnixMilli()
-			if len(records) > 0 {
-				if newBuckets == 0 {
-					newBuckets = 1
-				}
-				buckets, _ := job["_buckets"].(map[string]any)
-				if buckets == nil {
-					buckets = make(map[string]any)
-				}
-				buckets["1700000000000"] = map[string]any{
-					"timestamp":             int64(1700000000000),
-					"anomaly_score":         0.0,
-					"initial_anomaly_score": 0.0,
-					"bucket_span":           3600,
-					"bucket_influencers":    []any{},
-					"event_count":           int64(len(records)),
-					"processing_time_ms":    int64(1),
-					"is_interim":            false,
-					"job_id":                jobID,
-					"result_type":           "bucket",
-				}
-				job["_buckets"] = buckets
-				snaps, _ := job["_snapshots"].(map[string]any)
-				if snaps == nil {
-					snaps = make(map[string]any)
-				}
-				if _, hasSnap := snaps["1"]; !hasSnap {
-					snaps["1"] = map[string]any{
-						"snapshot_id":        "1",
-						"job_id":             jobID,
-						"timestamp":          nowMS,
-						"description":        "auto",
-						"retain":             false,
-						"min_version":        "8.0.0",
-						"snapshot_doc_count": int64(len(records)),
-					}
-				}
-				job["_snapshots"] = snaps
-			}
-			job["_processed_record_count"] = newRecs
-			job["_processed_field_count"] = newFields
-			job["_input_bytes"] = newBytes
-			job["_bucket_count"] = newBuckets
-			s.mu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{
-				"job_id":                       jobID,
-				"processed_record_count":       len(records),
-				"processed_field_count":        fieldCount,
-				"input_bytes":                  len(rawBytes),
-				"input_record_count":           len(records),
-				"input_field_count":            fieldCount,
-				"invalid_date_count":           0,
-				"missing_field_count":          0,
-				"out_of_order_timestamp_count": 0,
-				"empty_bucket_count":           0,
-				"sparse_bucket_count":          0,
-				"bucket_count":                 newBuckets,
-				"earliest_record_timestamp":    int64(1700000000000),
-				"latest_record_timestamp":      int64(1700000000000),
-				"last_data_time":               nowMS,
-			})
+			writeJSON(w, st, res)
 			return true
 
 		case "_reset":
@@ -2021,7 +2453,7 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 			}
 			if st, _ := job["state"].(string); st == "opened" && !force {
 				s.mu.Unlock()
-				writeESError(w, http.StatusConflict, "status_exception", "Cannot reset opened job ["+jobID+"] without force=true")
+				writeESError(w, http.StatusConflict, "status_exception", "Can only reset a job when it is closed")
 				return true
 			}
 			delete(job, "_processed_record_count")
@@ -2030,47 +2462,55 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 			delete(job, "_bucket_count")
 			delete(job, "_buckets")
 			delete(job, "_records")
+			delete(job, "_influencers")
 			delete(job, "_forecasts")
 			delete(job, "_snapshots")
+			delete(job, "_earliest_record_timestamp")
+			delete(job, "_latest_record_timestamp")
+			delete(job, "_last_data_time")
+			delete(job, "_invalid_date_count")
+			delete(job, "_out_of_order_timestamp_count")
 			job["state"] = "closed"
+			syncMLJobTaskLocked(s, jobID, false)
 			s.mu.Unlock()
+			ex := getMLExtra(s)
+			ex.mu.Lock()
+			delete(ex.jobForecasts, jobID)
+			delete(ex.jobSkipTime, jobID)
+			delete(ex.jobLastDataTime, jobID)
+			delete(ex.jobSnapshots, jobID)
+			ex.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "reset": true})
 			return true
 
 		case "_forecast":
-			if _, ok := parseJSONBody(w, r); !ok {
+			var body map[string]any
+			if r.ContentLength != 0 {
+				var ok bool
+				body, ok = parseJSONBody(w, r)
+				if !ok {
+					return true
+				}
+			}
+			res, st, et, er := mlForecastJob(s, jobID, r, body)
+			if et != "" {
+				writeESError(w, st, et, er)
 				return true
 			}
-			s.mu.Lock()
-			job, exists := s.mlJobs[jobID]
-			if !exists || job == nil {
-				s.mu.Unlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
-				return true
-			}
-			fcs, _ := job["_forecasts"].(map[string]any)
-			if fcs == nil {
-				fcs = make(map[string]any)
-			}
-			seq, _ := toInt64(job["_forecast_seq"])
-			seq++
-			job["_forecast_seq"] = seq
-			fid := fmt.Sprintf("fc_%d", seq)
-			fcs[fid] = map[string]any{"forecast_id": fid, "created_at": time.Now().UTC().UnixMilli()}
-			job["_forecasts"] = fcs
-			s.mu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "forecast_id": fid})
+			writeJSON(w, st, res)
 			return true
 
 		case "_delete_expired_data":
-			if _, ok := parseJSONBody(w, r); !ok {
-				return true
+			if r.ContentLength != 0 {
+				if _, ok := parseJSONBody(w, r); !ok {
+					return true
+				}
 			}
 			if jobID != "_all" && jobID != "*" && !strings.Contains(jobID, "*") {
 				s.mu.RLock()
-				_, exists := s.mlJobs[jobID]
+				ids, isMiss := findMatchingMLJobsLocked(s, jobID)
 				s.mu.RUnlock()
-				if !exists {
+				if isMiss || len(ids) == 0 {
 					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
 					return true
 				}
@@ -2086,256 +2526,21 @@ func (s *Server) handleMLAnomalySubRoutes(w http.ResponseWriter, r *http.Request
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return true
 		}
-		if r.Method == http.MethodPost {
-			if _, ok := parseJSONBody(w, r); !ok {
+		var body map[string]any
+		if r.Method == http.MethodPost && r.ContentLength != 0 {
+			var ok bool
+			body, ok = parseJSONBody(w, r)
+			if !ok {
 				return true
 			}
 		}
-		allowNoMatch := isTruthyBoolQueryParam(r, "allow_no_match")
-		resKind := strings.TrimSpace(segs[4])
-		s.mu.RLock()
-		job, exists := s.mlJobs[jobID]
-		if !exists && jobID != "_all" && jobID != "*" && !strings.ContainsAny(jobID, "*?,") && !allowNoMatch {
-			s.mu.RUnlock()
-			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
-			return true
-		}
-		switch resKind {
-		case "buckets":
-			bucketsMap, _ := job["_buckets"].(map[string]any)
-			if len(segs) == 6 {
-				ts := strings.TrimSpace(segs[5])
-				bObj, okB := bucketsMap[ts].(map[string]any)
-				if !okB {
-					s.mu.RUnlock()
-					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Bucket ["+ts+"] not found")
-					return true
-				}
-				cp := deepCloneDocMap(bObj)
-				s.mu.RUnlock()
-				writeJSON(w, http.StatusOK, cp)
-				return true
-			}
-			list := []any{}
-			var keys []string
-			for k := range bucketsMap {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				if m, okM := bucketsMap[k].(map[string]any); okM {
-					list = append(list, deepCloneDocMap(m))
-				}
-			}
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{"count": len(list), "buckets": list})
-			return true
-
-		case "overall_buckets":
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{"count": 0, "overall_buckets": []any{}})
-			return true
-
-		case "records":
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{"count": 0, "records": []any{}})
-			return true
-
-		case "categories":
-			s.mu.RUnlock()
-			if len(segs) == 6 {
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Category ["+segs[5]+"] not found")
-				return true
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"count": 0, "categories": []any{}})
-			return true
-
-		case "influencers":
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{"count": 0, "influencers": []any{}})
-			return true
-		}
-		s.mu.RUnlock()
-		writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
+		mlHandleJobResultsRoute(s, w, r, segs, body)
 		return true
 	}
 
 	// Model snapshots: /_ml/anomaly_detectors/{job_id}/model_snapshots[/{snapshot_id}[/_update|_revert|_upgrade[/_stats]]]
 	if len(segs) >= 4 && sub == "model_snapshots" {
-		if len(segs) == 7 && strings.TrimSpace(segs[5]) == "_upgrade" && strings.TrimSpace(segs[6]) == "_stats" {
-			snapID := strings.TrimSpace(segs[4])
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
-				return true
-			}
-			s.mu.RLock()
-			job, exists := s.mlJobs[jobID]
-			if !exists || job == nil {
-				s.mu.RUnlock()
-				if r.Method == http.MethodHead {
-					w.WriteHeader(http.StatusNotFound)
-					return true
-				}
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
-				return true
-			}
-			snaps, _ := job["_snapshots"].(map[string]any)
-			snap, okS := snaps[snapID].(map[string]any)
-			s.mu.RUnlock()
-			if snapID != "_all" && snapID != "*" && (!okS || snap == nil) {
-				if r.Method == http.MethodHead {
-					w.WriteHeader(http.StatusNotFound)
-					return true
-				}
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown snapshot ["+snapID+"]")
-				return true
-			}
-			if r.Method == http.MethodHead {
-				w.WriteHeader(http.StatusOK)
-				return true
-			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"count": 1,
-				"model_snapshot_upgrades": []any{
-					map[string]any{
-						"job_id":                 jobID,
-						"snapshot_id":            snapID,
-						"state":                  "stopped",
-						"assignment_explanation": "",
-						"node": map[string]any{
-							"id":                "doris-fe-1",
-							"name":              "doris-fe-1",
-							"ephemeral_id":      "doris-ephemeral-1",
-							"transport_address": "127.0.0.1:9300",
-							"attributes":        map[string]any{},
-						},
-					},
-				},
-			})
-			return true
-		}
-
-		if len(segs) == 6 {
-			snapID := strings.TrimSpace(segs[4])
-			act := strings.TrimSpace(segs[5])
-			if r.Method != http.MethodPost {
-				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
-				return true
-			}
-			body, ok := parseJSONBody(w, r)
-			if !ok {
-				return true
-			}
-			s.mu.Lock()
-			job, exists := s.mlJobs[jobID]
-			if !exists || job == nil {
-				s.mu.Unlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
-				return true
-			}
-			snaps, _ := job["_snapshots"].(map[string]any)
-			snap, okS := snaps[snapID].(map[string]any)
-			if !okS || snap == nil {
-				s.mu.Unlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown snapshot ["+snapID+"]")
-				return true
-			}
-			switch act {
-			case "_update":
-				if desc, okD := body["description"].(string); okD {
-					snap["description"] = desc
-				}
-				if ret, okR := body["retain"].(bool); okR {
-					snap["retain"] = ret
-				}
-				cp := deepCloneDocMap(snap)
-				s.mu.Unlock()
-				writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "model": cp})
-				return true
-			case "_revert":
-				cp := deepCloneDocMap(snap)
-				s.mu.Unlock()
-				writeJSON(w, http.StatusOK, map[string]any{"model": cp})
-				return true
-			case "_upgrade":
-				snap["upgraded"] = true
-				s.mu.Unlock()
-				writeJSON(w, http.StatusOK, map[string]any{
-					"acknowledged": true,
-					"completed":    true,
-					"node":         "doris-fe-1",
-				})
-				return true
-			}
-			s.mu.Unlock()
-			writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown endpoint: "+r.URL.Path)
-			return true
-		}
-
-		if len(segs) == 5 && r.Method == http.MethodDelete {
-			snapID := strings.TrimSpace(segs[4])
-			s.mu.Lock()
-			job, exists := s.mlJobs[jobID]
-			if !exists || job == nil {
-				s.mu.Unlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
-				return true
-			}
-			snaps, _ := job["_snapshots"].(map[string]any)
-			if _, okS := snaps[snapID]; !okS {
-				s.mu.Unlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown snapshot ["+snapID+"]")
-				return true
-			}
-			delete(snaps, snapID)
-			s.mu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
-			return true
-		}
-
-		if r.Method != http.MethodGet && r.Method != http.MethodPost {
-			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
-			return true
-		}
-		if r.Method == http.MethodPost {
-			if _, ok := parseJSONBody(w, r); !ok {
-				return true
-			}
-		}
-		snapPat := ""
-		if len(segs) == 5 {
-			snapPat = strings.TrimSpace(segs[4])
-		}
-		s.mu.RLock()
-		job, exists := s.mlJobs[jobID]
-		if !exists || job == nil {
-			s.mu.RUnlock()
-			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown job ["+jobID+"]")
-			return true
-		}
-		snaps, _ := job["_snapshots"].(map[string]any)
-		if snapPat != "" && snapPat != "_all" && snapPat != "*" && !strings.ContainsAny(snapPat, "*?,") {
-			if _, okS := snaps[snapPat]; !okS {
-				s.mu.RUnlock()
-				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown snapshot ["+snapPat+"]")
-				return true
-			}
-		}
-		var keys []string
-		for k := range snaps {
-			if snapPat == "" || snapPat == "_all" || snapPat == "*" || matchMultiWildcardWithExclusions(snapPat, k) {
-				keys = append(keys, k)
-			}
-		}
-		sort.Strings(keys)
-		list := make([]any, 0, len(keys))
-		for _, k := range keys {
-			if m, okM := snaps[k].(map[string]any); okM {
-				list = append(list, deepCloneDocMap(m))
-			}
-		}
-		s.mu.RUnlock()
-		writeJSON(w, http.StatusOK, map[string]any{"count": len(list), "model_snapshots": list})
+		mlHandleModelSnapshotsRoute(s, w, r, segs)
 		return true
 	}
 
@@ -2901,7 +3106,9 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					"invalidated":      false,
 					"__secret_pbkdf2":  hashSecuritySecretPBKDF2R67(secret),
 				}
+				persistedKey := deepCloneDocMap(s.securityAPIKeys[id])
 				s.mu.Unlock()
+				s.persistSecurityAPIKeyCatalogR71(r.Context(), id, persistedKey)
 				s.bumpSecurityEpoch()
 				writeJSON(w, http.StatusOK, map[string]any{
 					"id":         id,
@@ -2962,7 +3169,14 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					keyObj["expiration"] = time.Now().UTC().UnixMilli() + durMS
 					updated = true
 				}
+				var persistedUpdated map[string]any
+				if updated {
+					persistedUpdated = deepCloneDocMap(keyObj)
+				}
 				s.mu.Unlock()
+				if persistedUpdated != nil {
+					s.persistSecurityAPIKeyCatalogR71(r.Context(), keyID, persistedUpdated)
+				}
 				if updated {
 					s.bumpSecurityEpoch()
 				}

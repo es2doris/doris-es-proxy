@@ -42,6 +42,11 @@ services:
         condition: service_healthy
     ports:
       - "9200:9200"
+    healthcheck:
+      test: ["CMD", "/doris-es-proxy", "probe", "http://127.0.0.1:9200/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     command:
       - "--listen=:9200"
       - "--doris-dsn=root:@tcp(doris-fe-be:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s"

@@ -127,7 +127,7 @@ func ShredDocument(
 	deleted bool,
 	rawSource json.RawMessage,
 ) ([]byte, error) {
-	return ShredDocumentWithNow(s, id, version, deleted, rawSource, time.Time{})
+	return ShredDocumentWithOptions(s, id, version, deleted, rawSource, time.Time{}, "")
 }
 
 // ShredDocumentWithNow transforms an Elasticsearch document (`rawSource`) into a flat Doris Stream Load
@@ -140,6 +140,20 @@ func ShredDocumentWithNow(
 	rawSource json.RawMessage,
 	now time.Time,
 ) ([]byte, error) {
+	return ShredDocumentWithOptions(s, id, version, deleted, rawSource, now, "")
+}
+
+// ShredDocumentWithOptions transforms an Elasticsearch document (`rawSource`) into a flat Doris Stream Load
+// JSON row using an explicit `now` timestamp and optional `_routing` value.
+func ShredDocumentWithOptions(
+	s *IndexSchema,
+	id string,
+	version int64,
+	deleted bool,
+	rawSource json.RawMessage,
+	now time.Time,
+	routing string,
+) ([]byte, error) {
 	if version <= 0 {
 		version = 1
 	}
@@ -149,6 +163,9 @@ func ShredDocumentWithNow(
 			"_version": version,
 			"_source":  "{}",
 			"_doc":     map[string]any{},
+		}
+		if routing != "" {
+			tombstone["_routing"] = routing
 		}
 		if s == nil || !strings.EqualFold(strings.TrimSpace(s.TableKeyModel), "duplicate") {
 			tombstone["__DORIS_DELETE_SIGN__"] = 1
@@ -1006,186 +1023,274 @@ func ShredDocumentWithNow(
 		}
 	}
 
-	// Propagate `copy_to` field values to target bindings (supporting transitive A -> B -> C chains)
-	copyToFields := fieldsToVisit
-	if s != nil && len(s.Fields) > 0 {
-		var extraCopyToKeys []string
-		if s.extraCopyToKeys != nil && len(s.OrderedFields) > 0 {
-			extraCopyToKeys = s.extraCopyToKeys
-		} else {
-			visitedPaths := make(map[string]bool, len(fieldsToVisit))
-			for _, b := range fieldsToVisit {
-				visitedPaths[b.ESFieldPath] = true
-			}
-			for k, b := range s.Fields {
-				if !visitedPaths[k] && b.AliasTarget == "" && !b.EnabledFalse && len(b.CopyTo) > 0 {
-					extraCopyToKeys = append(extraCopyToKeys, k)
+	// Propagate `copy_to` field values to target bindings (supporting transitive A -> B -> C chains).
+	// Fast-skip allocations whenever precomputed flags confirm no field declares `copy_to`.
+	if !s.hasPrecomputedFlags || s.HasCopyTo {
+		copyToFields := fieldsToVisit
+		if s != nil && len(s.Fields) > 0 {
+			var extraCopyToKeys []string
+			if s.extraCopyToKeys != nil && len(s.OrderedFields) > 0 {
+				extraCopyToKeys = s.extraCopyToKeys
+			} else {
+				visitedPaths := make(map[string]bool, len(fieldsToVisit))
+				for _, b := range fieldsToVisit {
+					visitedPaths[b.ESFieldPath] = true
+				}
+				for k, b := range s.Fields {
+					if !visitedPaths[k] && b.AliasTarget == "" && !b.EnabledFalse && len(b.CopyTo) > 0 {
+						extraCopyToKeys = append(extraCopyToKeys, k)
+					}
+				}
+				if len(extraCopyToKeys) > 0 {
+					sort.Strings(extraCopyToKeys)
 				}
 			}
 			if len(extraCopyToKeys) > 0 {
-				sort.Strings(extraCopyToKeys)
-			}
-		}
-		if len(extraCopyToKeys) > 0 {
-			copyToFields = make([]FieldBinding, 0, len(fieldsToVisit)+len(extraCopyToKeys))
-			copyToFields = append(copyToFields, fieldsToVisit...)
-			for _, k := range extraCopyToKeys {
-				copyToFields = append(copyToFields, s.Fields[k])
-			}
-		}
-	}
-	copiedRawVals := make(map[string][]any)
-	for _, b := range copyToFields {
-		if len(b.CopyTo) > 0 {
-			basePath := strings.TrimSuffix(b.ESFieldPath, ".keyword")
-			srcDot := strings.Join(b.SourceJSONPath, ".")
-			if ignoredSeen[b.ESFieldPath] || ignoredSeen[basePath] || (srcDot != "" && ignoredSeen[srcDot]) {
-				continue
-			}
-			var vals []any
-			if b.ESType == "flattened" {
-				vals = extractFlattenedLeafValues(parsedDoc, b.SourceJSONPath)
-			} else {
-				vals = extractRawLeafValuesWithNull(parsedDoc, b.SourceJSONPath, b.NullValue)
-			}
-			if b.IgnoreAbove > 0 && len(vals) > 0 {
-				filtered := make([]any, 0, len(vals))
-				for _, v := range vals {
-					if len([]rune(fmt.Sprintf("%v", v))) <= b.IgnoreAbove {
-						filtered = append(filtered, v)
-					}
+				copyToFields = make([]FieldBinding, 0, len(fieldsToVisit)+len(extraCopyToKeys))
+				copyToFields = append(copyToFields, fieldsToVisit...)
+				for _, k := range extraCopyToKeys {
+					copyToFields = append(copyToFields, s.Fields[k])
 				}
-				vals = filtered
-			}
-			if len(vals) > 0 {
-				copiedRawVals[b.ESFieldPath] = append(copiedRawVals[b.ESFieldPath], vals...)
 			}
 		}
-	}
-	forwardedCount := make(map[string]int)
-	for pass := 0; pass < 4; pass++ {
-		progressed := false
+		copiedRawVals := make(map[string][]any)
 		for _, b := range copyToFields {
-			if len(b.CopyTo) == 0 {
-				continue
-			}
-			allSrc := copiedRawVals[b.ESFieldPath]
-			if len(allSrc) == 0 {
-				continue
-			}
-			for _, targetField := range b.CopyTo {
-				if targetField == b.ESFieldPath {
+			if len(b.CopyTo) > 0 {
+				basePath := strings.TrimSuffix(b.ESFieldPath, ".keyword")
+				srcDot := strings.Join(b.SourceJSONPath, ".")
+				if ignoredSeen[b.ESFieldPath] || ignoredSeen[basePath] || (srcDot != "" && ignoredSeen[srcDot]) {
 					continue
 				}
-				edgeKey := b.ESFieldPath + "\x00" + targetField
-				already := forwardedCount[edgeKey]
-				if already >= len(allSrc) {
-					continue
+				var vals []any
+				if b.ESType == "flattened" {
+					vals = extractFlattenedLeafValues(parsedDoc, b.SourceJSONPath)
+				} else {
+					vals = extractRawLeafValuesWithNull(parsedDoc, b.SourceJSONPath, b.NullValue)
 				}
-				srcVals := allSrc[already:]
-				forwardedCount[edgeKey] = len(allSrc)
-				progressed = true
-
-				tb, ok := s.Fields[targetField]
-				if !ok && b.NestedPath != "" {
-					if rtb, rOK := s.Fields[b.NestedPath+"."+targetField]; rOK {
-						targetField = b.NestedPath + "." + targetField
-						tb = rtb
-						ok = true
-					}
-				}
-				if ok && tb.AliasTarget != "" {
-					if resolvedTB, rOK := s.Fields[tb.AliasTarget]; rOK {
-						targetField = tb.AliasTarget
-						tb = resolvedTB
-					}
-				}
-				if ok {
-					tb = s.withEffectiveDefaults(tb)
-				}
-				if ok && tb.EnabledFalse {
-					continue
-				}
-				chainSrcVals := srcVals
-				if ok && tb.IgnoreAbove > 0 {
-					chainSrcVals = make([]any, 0, len(srcVals))
-					for _, rv := range srcVals {
-						if len([]rune(fmt.Sprintf("%v", rv))) <= tb.IgnoreAbove {
-							chainSrcVals = append(chainSrcVals, rv)
+				if b.IgnoreAbove > 0 && len(vals) > 0 {
+					filtered := make([]any, 0, len(vals))
+					for _, v := range vals {
+						if len([]rune(fmt.Sprintf("%v", v))) <= b.IgnoreAbove {
+							filtered = append(filtered, v)
 						}
 					}
+					vals = filtered
 				}
-				if len(chainSrcVals) > 0 {
-					copiedRawVals[targetField] = append(copiedRawVals[targetField], chainSrcVals...)
+				if len(vals) > 0 {
+					copiedRawVals[b.ESFieldPath] = append(copiedRawVals[b.ESFieldPath], vals...)
 				}
-				if !ok {
+			}
+		}
+		forwardedCount := make(map[string]int)
+		for pass := 0; pass < 4; pass++ {
+			progressed := false
+			for _, b := range copyToFields {
+				if len(b.CopyTo) == 0 {
 					continue
 				}
-				srcStrs := make([]string, 0, len(srcVals))
-				for _, rv := range srcVals {
-					srcStrs = append(srcStrs, fmt.Sprintf("%v", rv))
+				allSrc := copiedRawVals[b.ESFieldPath]
+				if len(allSrc) == 0 {
+					continue
 				}
-				switch tb.Kind {
-				case StoragePromotedScalar:
-					if isTypedNonStringBinding(tb) {
+				for _, targetField := range b.CopyTo {
+					if targetField == b.ESFieldPath {
+						continue
+					}
+					edgeKey := b.ESFieldPath + "\x00" + targetField
+					already := forwardedCount[edgeKey]
+					if already >= len(allSrc) {
+						continue
+					}
+					srcVals := allSrc[already:]
+					forwardedCount[edgeKey] = len(allSrc)
+					progressed = true
+
+					tb, ok := s.Fields[targetField]
+					if !ok && b.NestedPath != "" {
+						if rtb, rOK := s.Fields[b.NestedPath+"."+targetField]; rOK {
+							targetField = b.NestedPath + "." + targetField
+							tb = rtb
+							ok = true
+						}
+					}
+					if ok && tb.AliasTarget != "" {
+						if resolvedTB, rOK := s.Fields[tb.AliasTarget]; rOK {
+							targetField = tb.AliasTarget
+							tb = resolvedTB
+						}
+					}
+					if ok {
+						tb = s.withEffectiveDefaults(tb)
+					}
+					if ok && tb.EnabledFalse {
+						continue
+					}
+					chainSrcVals := srcVals
+					if ok && tb.IgnoreAbove > 0 {
+						chainSrcVals = make([]any, 0, len(srcVals))
 						for _, rv := range srcVals {
-							if rv == nil {
-								continue
+							if len([]rune(fmt.Sprintf("%v", rv))) <= tb.IgnoreAbove {
+								chainSrcVals = append(chainSrcVals, rv)
 							}
-							if tb.IgnoreAbove > 0 && len([]rune(fmt.Sprintf("%v", rv))) > tb.IgnoreAbove {
-								continue
-							}
-							if strVal, isStr := rv.(string); isStr && strings.TrimSpace(strVal) == "" && tb.ESType != "version" && (tb.Coerce == nil || *tb.Coerce) {
-								continue
-							}
-							coerced := coerceScalarBindingForDorisWithSchema(s, rv, tb, getNow())
-							if coerced == nil {
-								if tb.IgnoreMalformed != nil && *tb.IgnoreMalformed {
-									recordIgnored(targetField)
+						}
+					}
+					if len(chainSrcVals) > 0 {
+						copiedRawVals[targetField] = append(copiedRawVals[targetField], chainSrcVals...)
+					}
+					if !ok {
+						continue
+					}
+					srcStrs := make([]string, 0, len(srcVals))
+					for _, rv := range srcVals {
+						srcStrs = append(srcStrs, fmt.Sprintf("%v", rv))
+					}
+					switch tb.Kind {
+					case StoragePromotedScalar:
+						if isTypedNonStringBinding(tb) {
+							for _, rv := range srcVals {
+								if rv == nil {
 									continue
 								}
-								return nil, fmt.Errorf("mapper_parsing_exception: failed to parse field [%s] of type [%s]", targetField, tb.ESType)
-							}
-							if existing, exists := row[tb.ColumnName]; !exists || existing == nil {
-								row[tb.ColumnName] = coerced
-							}
-						}
-					} else {
-						filteredSrc := srcStrs
-						if tb.IgnoreAbove > 0 {
-							filteredSrc = make([]string, 0, len(srcStrs))
-							for _, sv := range srcStrs {
-								if len([]rune(sv)) <= tb.IgnoreAbove {
-									filteredSrc = append(filteredSrc, sv)
+								if tb.IgnoreAbove > 0 && len([]rune(fmt.Sprintf("%v", rv))) > tb.IgnoreAbove {
+									continue
 								}
-							}
-						}
-						if len(filteredSrc) > 0 {
-							joined := strings.Join(filteredSrc, " ")
-							coerced := coerceScalarBindingForDorisWithSchema(s, joined, tb, getNow())
-							if coerced != nil {
-								if existing, exists := row[tb.ColumnName]; exists && existing != nil {
-									if tb.DorisType == DorisString || tb.DorisType == DorisVarchar {
-										row[tb.ColumnName] = fmt.Sprintf("%v %v", existing, coerced)
+								if strVal, isStr := rv.(string); isStr && strings.TrimSpace(strVal) == "" && tb.ESType != "version" && (tb.Coerce == nil || *tb.Coerce) {
+									continue
+								}
+								coerced := coerceScalarBindingForDorisWithSchema(s, rv, tb, getNow())
+								if coerced == nil {
+									if tb.IgnoreMalformed != nil && *tb.IgnoreMalformed {
+										recordIgnored(targetField)
+										continue
 									}
-								} else {
+									return nil, fmt.Errorf("mapper_parsing_exception: failed to parse field [%s] of type [%s]", targetField, tb.ESType)
+								}
+								if existing, exists := row[tb.ColumnName]; !exists || existing == nil {
 									row[tb.ColumnName] = coerced
 								}
 							}
+						} else {
+							filteredSrc := srcStrs
+							if tb.IgnoreAbove > 0 {
+								filteredSrc = make([]string, 0, len(srcStrs))
+								for _, sv := range srcStrs {
+									if len([]rune(sv)) <= tb.IgnoreAbove {
+										filteredSrc = append(filteredSrc, sv)
+									}
+								}
+							}
+							if len(filteredSrc) > 0 {
+								joined := strings.Join(filteredSrc, " ")
+								coerced := coerceScalarBindingForDorisWithSchema(s, joined, tb, getNow())
+								if coerced != nil {
+									if existing, exists := row[tb.ColumnName]; exists && existing != nil {
+										if tb.DorisType == DorisString || tb.DorisType == DorisVarchar {
+											row[tb.ColumnName] = fmt.Sprintf("%v %v", existing, coerced)
+										}
+									} else {
+										row[tb.ColumnName] = coerced
+									}
+								}
+							}
 						}
-					}
-					if tb.KeywordCompanion != "" {
-						kwB, hasKw := s.Fields[targetField+".keyword"]
-						if hasKw {
-							kwB = s.withEffectiveDefaults(kwB)
+						if tb.KeywordCompanion != "" {
+							kwB, hasKw := s.Fields[targetField+".keyword"]
+							if hasKw {
+								kwB = s.withEffectiveDefaults(kwB)
+							}
+							if hasKw && kwB.Kind == StoragePromotedArray {
+								var curKw []string
+								if existing, ok := row[tb.KeywordCompanion].([]string); ok {
+									curKw = append(curKw, existing...)
+								}
+								for _, sv := range srcStrs {
+									if kwB.NormalizerName != "" || kwB.LowercaseNormalizer {
+										sv = normalizeValueForBinding(sv, kwB, s)
+									} else if tb.KeywordNormalizer {
+										sv = strings.ToLower(sv)
+									}
+									if kwB.IgnoreAbove > 0 && len([]rune(sv)) > kwB.IgnoreAbove {
+										continue
+									}
+									curKw = append(curKw, sv)
+								}
+								if len(curKw) > 0 {
+									row[tb.KeywordCompanion] = curKw
+								}
+							} else {
+								var filteredKw []string
+								for _, sv := range srcStrs {
+									if hasKw && (kwB.NormalizerName != "" || kwB.LowercaseNormalizer) {
+										sv = normalizeValueForBinding(sv, kwB, s)
+									} else if tb.KeywordNormalizer {
+										sv = strings.ToLower(sv)
+									}
+									if hasKw && kwB.IgnoreAbove > 0 && len([]rune(sv)) > kwB.IgnoreAbove {
+										continue
+									}
+									filteredKw = append(filteredKw, sv)
+								}
+								if len(filteredKw) > 0 {
+									kwVal := strings.Join(filteredKw, " ")
+									if existing, exists := row[tb.KeywordCompanion]; exists && existing != nil {
+										row[tb.KeywordCompanion] = fmt.Sprintf("%v %s", existing, kwVal)
+									} else {
+										row[tb.KeywordCompanion] = kwVal
+									}
+								}
+							}
 						}
-						if hasKw && kwB.Kind == StoragePromotedArray {
+						if err := propagateCopyToCustomMultiFields(s, row, targetField, srcVals, getNow, recordIgnored); err != nil {
+							return nil, err
+						}
+					case StoragePromotedArray, StorageNestedSubfield:
+						var cur []string
+						if existing, ok := row[tb.ColumnName].([]string); ok {
+							cur = append(cur, existing...)
+						}
+						for _, rv := range srcVals {
+							sv := fmt.Sprintf("%v", rv)
+							if tb.IgnoreAbove > 0 && len([]rune(sv)) > tb.IgnoreAbove {
+								continue
+							}
+							if isTypedNonStringBinding(tb) {
+								if strVal, isStr := rv.(string); isStr && strings.TrimSpace(strVal) == "" && tb.ESType != "version" && (tb.Coerce == nil || *tb.Coerce) {
+									continue
+								}
+								coerced := coerceScalarBindingForDorisWithSchema(s, rv, tb, getNow())
+								if coerced == nil {
+									if tb.IgnoreMalformed != nil && *tb.IgnoreMalformed {
+										recordIgnored(targetField)
+										continue
+									}
+									return nil, fmt.Errorf("mapper_parsing_exception: failed to parse field [%s] of type [%s]", targetField, tb.ESType)
+								}
+								if tb.ESType == "unsigned_long" {
+									if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
+										cur = append(cur, strconv.FormatUint(u, 10))
+										continue
+									}
+								}
+								sv = formatCoercedArrayElement(coerced)
+							} else if tb.NormalizerName != "" || tb.LowercaseNormalizer {
+								sv = normalizeValueForBinding(sv, tb, s)
+							}
+							cur = append(cur, sv)
+						}
+						if len(cur) > 0 {
+							row[tb.ColumnName] = cur
+						}
+						if tb.KeywordCompanion != "" {
+							kwB, hasKw := s.Fields[targetField+".keyword"]
+							if hasKw {
+								kwB = s.withEffectiveDefaults(kwB)
+							}
 							var curKw []string
 							if existing, ok := row[tb.KeywordCompanion].([]string); ok {
 								curKw = append(curKw, existing...)
 							}
 							for _, sv := range srcStrs {
-								if kwB.NormalizerName != "" || kwB.LowercaseNormalizer {
+								if hasKw && (kwB.NormalizerName != "" || kwB.LowercaseNormalizer) {
 									sv = normalizeValueForBinding(sv, kwB, s)
 								} else if tb.KeywordNormalizer {
 									sv = strings.ToLower(sv)
@@ -1198,101 +1303,16 @@ func ShredDocumentWithNow(
 							if len(curKw) > 0 {
 								row[tb.KeywordCompanion] = curKw
 							}
-						} else {
-							var filteredKw []string
-							for _, sv := range srcStrs {
-								if hasKw && (kwB.NormalizerName != "" || kwB.LowercaseNormalizer) {
-									sv = normalizeValueForBinding(sv, kwB, s)
-								} else if tb.KeywordNormalizer {
-									sv = strings.ToLower(sv)
-								}
-								if hasKw && kwB.IgnoreAbove > 0 && len([]rune(sv)) > kwB.IgnoreAbove {
-									continue
-								}
-								filteredKw = append(filteredKw, sv)
-							}
-							if len(filteredKw) > 0 {
-								kwVal := strings.Join(filteredKw, " ")
-								if existing, exists := row[tb.KeywordCompanion]; exists && existing != nil {
-									row[tb.KeywordCompanion] = fmt.Sprintf("%v %s", existing, kwVal)
-								} else {
-									row[tb.KeywordCompanion] = kwVal
-								}
-							}
 						}
-					}
-					if err := propagateCopyToCustomMultiFields(s, row, targetField, srcVals, getNow, recordIgnored); err != nil {
-						return nil, err
-					}
-				case StoragePromotedArray, StorageNestedSubfield:
-					var cur []string
-					if existing, ok := row[tb.ColumnName].([]string); ok {
-						cur = append(cur, existing...)
-					}
-					for _, rv := range srcVals {
-						sv := fmt.Sprintf("%v", rv)
-						if tb.IgnoreAbove > 0 && len([]rune(sv)) > tb.IgnoreAbove {
-							continue
+						if err := propagateCopyToCustomMultiFields(s, row, targetField, srcVals, getNow, recordIgnored); err != nil {
+							return nil, err
 						}
-						if isTypedNonStringBinding(tb) {
-							if strVal, isStr := rv.(string); isStr && strings.TrimSpace(strVal) == "" && tb.ESType != "version" && (tb.Coerce == nil || *tb.Coerce) {
-								continue
-							}
-							coerced := coerceScalarBindingForDorisWithSchema(s, rv, tb, getNow())
-							if coerced == nil {
-								if tb.IgnoreMalformed != nil && *tb.IgnoreMalformed {
-									recordIgnored(targetField)
-									continue
-								}
-								return nil, fmt.Errorf("mapper_parsing_exception: failed to parse field [%s] of type [%s]", targetField, tb.ESType)
-							}
-							if tb.ESType == "unsigned_long" {
-								if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
-									cur = append(cur, strconv.FormatUint(u, 10))
-									continue
-								}
-							}
-							sv = formatCoercedArrayElement(coerced)
-						} else if tb.NormalizerName != "" || tb.LowercaseNormalizer {
-							sv = normalizeValueForBinding(sv, tb, s)
-						}
-						cur = append(cur, sv)
-					}
-					if len(cur) > 0 {
-						row[tb.ColumnName] = cur
-					}
-					if tb.KeywordCompanion != "" {
-						kwB, hasKw := s.Fields[targetField+".keyword"]
-						if hasKw {
-							kwB = s.withEffectiveDefaults(kwB)
-						}
-						var curKw []string
-						if existing, ok := row[tb.KeywordCompanion].([]string); ok {
-							curKw = append(curKw, existing...)
-						}
-						for _, sv := range srcStrs {
-							if hasKw && (kwB.NormalizerName != "" || kwB.LowercaseNormalizer) {
-								sv = normalizeValueForBinding(sv, kwB, s)
-							} else if tb.KeywordNormalizer {
-								sv = strings.ToLower(sv)
-							}
-							if kwB.IgnoreAbove > 0 && len([]rune(sv)) > kwB.IgnoreAbove {
-								continue
-							}
-							curKw = append(curKw, sv)
-						}
-						if len(curKw) > 0 {
-							row[tb.KeywordCompanion] = curKw
-						}
-					}
-					if err := propagateCopyToCustomMultiFields(s, row, targetField, srcVals, getNow, recordIgnored); err != nil {
-						return nil, err
 					}
 				}
 			}
-		}
-		if !progressed {
-			break
+			if !progressed {
+				break
+			}
 		}
 	}
 
@@ -1410,6 +1430,9 @@ func ShredDocumentWithNow(
 		}
 	}
 
+	if routing != "" {
+		row["_routing"] = routing
+	}
 	applyAutoPartitionDateTimeFormatting(s, row)
 	return json.Marshal(row)
 }
@@ -1468,6 +1491,15 @@ func isGeoNumericElem(v any) bool {
 
 func isGeoLonLatPair(arr []any) bool {
 	return len(arr) == 2 && isGeoJSONNumberElem(arr[0]) && isGeoNumericElem(arr[1])
+}
+
+// IsGeoPointLonLatArray returns true when v is a 2-element [lon, lat] JSON coordinate pair.
+func IsGeoPointLonLatArray(v any) bool {
+	arr, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	return isGeoLonLatPair(arr)
 }
 
 func normalizeGeoLon(lo float64) float64 {
