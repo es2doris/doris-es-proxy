@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound65_F2b_F12_F18b_F19b_Regressions(t *testing.T) {
+	t.Parallel()
 	// F12: Invalid ctx.op spacing
 	if err := ValidateUpdateCtxOp("create"); err == nil || !strings.Contains(err.Error(), "Invalid ctx.op [create]; must be one of [index, noop, none, delete]") {
 		t.Fatalf("unexpected ValidateUpdateCtxOp('create') error: %v", err)
@@ -238,6 +239,7 @@ func TestRound65_F2b_F12_F18b_F19b_Regressions(t *testing.T) {
 }
 
 func TestRound65_F27b_BigDecimalBigIntegerBoundsAndBitSet(t *testing.T) {
+	t.Parallel()
 	// 1. extractInt64BoundArgPainless
 	maxBI := newPainlessBigInteger(new(big.Int).Lsh(big.NewInt(1), 70))
 	boundCases := []struct {
@@ -434,6 +436,7 @@ func TestRound65_F27b_BigDecimalBigIntegerBoundsAndBitSet(t *testing.T) {
 }
 
 func TestRound65_F27b_EvalFilterSwitchDoWhileAndLambdas(t *testing.T) {
+	t.Parallel()
 	// 1. EvalFilter
 	filterCases := []struct {
 		src    map[string]any
@@ -564,6 +567,7 @@ func TestRound65_F27b_EvalFilterSwitchDoWhileAndLambdas(t *testing.T) {
 }
 
 func TestRound65_F27b_URI_URL_OffsetTime_Optional_ValueRange_ZoneClock_Collections(t *testing.T) {
+	t.Parallel()
 	// 1. Direct URI / URL / OffsetTime / ValueRange / Optional / UUID helpers
 	u1, err := newPainlessURIFromString("https://user@example.com:8443/a/../b?q=1#frag")
 	if err != nil {
@@ -660,6 +664,7 @@ func TestRound65_F27b_URI_URL_OffsetTime_Optional_ValueRange_ZoneClock_Collectio
 }
 
 func TestRound65_F27b_GeoShapeDocValues_AllShapesAndRelations(t *testing.T) {
+	t.Parallel()
 	// 1. ParseGeoShapeDocValuesWithOpts across all WKT, GeoJSON, Go wrapper inputs, and error branches
 	geoInputs := []struct {
 		raw      any
@@ -783,6 +788,7 @@ func TestRound65_F27b_GeoShapeDocValues_AllShapesAndRelations(t *testing.T) {
 }
 
 func TestRound65_F27b_EvalHotspots_Arrays_Temporals_Equality_Math(t *testing.T) {
+	t.Parallel()
 	// 1. Direct comparePainlessValues / isIntegerValuePainless / painlessValuesEqual coverage (eval.go:8001-8215)
 	ip1, _ := ParseIPAddressVal("10.0.0.1")
 	ip2, _ := ParseIPAddressVal("10.0.0.2")
@@ -844,6 +850,7 @@ func TestRound65_F27b_EvalHotspots_Arrays_Temporals_Equality_Math(t *testing.T) 
 }
 
 func TestRound65_F27b_CollectionsDequeSummaryAndCompileValidate(t *testing.T) {
+	t.Parallel()
 	// 1. Deque/Queue/NavigableSet methods (eval.go:23300-23450)
 	// 2. SummaryStatistics accept/combine & Collectors.summarizing* + super.method/staticMethod (round54)
 	// 3. CompileValidate error paths & hex/binary/regex tokens (round60)
@@ -876,6 +883,7 @@ func TestRound65_F27b_CollectionsDequeSummaryAndCompileValidate(t *testing.T) {
 }
 
 func TestRound65_F27b_MoreCoverageMargin_Mutators_Matcher_Streams_Time(t *testing.T) {
+	t.Parallel()
 	// 1. Round54 Optional.flatMap, Clock.withZone, OffsetTime with/plus/minus, 5-arg & 7-arg URI constructors, super/static calls
 	r54More := []string{
 		`return [Optional.of("a").flatMap(x -> Optional.of(x + "b")).get(), Optional.of("a").flatMap(x -> Optional.empty()).isEmpty()];`,
@@ -951,6 +959,7 @@ func TestRound65_F27b_MoreCoverageMargin_Mutators_Matcher_Streams_Time(t *testin
 }
 
 func TestRound65_F27b_StringsBase64NumericNavigableAndMapOps(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		`return [Base64.getEncoder().encodeToString("hi!"), Base64.getUrlEncoder().encodeToString("a+b/"), Base64.getDecoder().decode("aGkh"), Base64.getUrlDecoder().decode("YStiLw=="), Base64.getMimeDecoder().decode("aG\r\nkh"), Encoding.encodeBase64("ok"), Encoding.decodeBase64("b2s="), Encoding.encodeHex("AB"), Encoding.decodeHex("4142"), "hi".getBytes().length];`,
 		`return [Integer.toHexString(-1), Integer.toBinaryString(10), Integer.toOctalString(8), Long.toHexString(255L), Long.toBinaryString(5L), Long.toOctalString(9L), Integer.toUnsignedString(-1, 16), Long.toUnsignedString(100L, 8), Integer.compareUnsigned(-1, 1), Long.compareUnsigned(1L, -1L), Integer.divideUnsigned(-2, 2), Long.divideUnsigned(-2L, 2L), Boolean.toString(true), Double.toString(1.5), Float.toString(2.5f), Integer.toString(15, 16), String.join("-", "x", "y", "z")];`,
@@ -1008,6 +1017,7 @@ func TestRound65_F27b_StringsBase64NumericNavigableAndMapOps(t *testing.T) {
 }
 
 func TestRound65_F27b_CoveragePushOver1200(t *testing.T) {
+	t.Parallel()
 	// 1. MovingFunctions suite (round60.go:4501-4648)
 	mfScripts := []string{
 		`def v = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]; return [MovingFunctions.linearWeightedAvg(v), MovingFunctions.ewma(v, 0.4), MovingFunctions.holt(v, 0.3, 0.1), MovingFunctions.holtWinters(v, 0.3, 0.1, 0.1, 2, false), MovingFunctions.holtWinters(v, 0.3, 0.1, 0.1, 2, true), MovingFunctions.stdDev(v), MovingFunctions.stdDev(v, 3.5), MovingFunctions.stdDev(v, 3.5, 2.0, 'upper'), MovingFunctions.stdDev(v, 3.5, 2.0, 'lower')];`,
@@ -1104,6 +1114,7 @@ func TestRound65_F27b_CoveragePushOver1200(t *testing.T) {
 }
 
 func TestRound65_F27b_ExactMarginBooster(t *testing.T) {
+	t.Parallel()
 	// 1. GeoShapeDocValues property accessors on doc['geo_shape'].get(0).* (round60.go:7088-7122)
 	geoDoc := map[string]any{
 		"geo_shape": map[string]any{"type": "Polygon", "coordinates": []any{[]any{[]any{0.0, 0.0}, []any{2.0, 0.0}, []any{2.0, 2.0}, []any{0.0, 2.0}, []any{0.0, 0.0}}}},
@@ -1203,6 +1214,7 @@ func TestRound65_F27b_ExactMarginBooster(t *testing.T) {
 }
 
 func TestRound65_F27b_CharacterArraysDecayBooster(t *testing.T) {
+	t.Parallel()
 	// 1. Character static methods + Unicode category branches (eval.go:25290-25755)
 	charScript := `
 		def out = [];
@@ -1326,6 +1338,7 @@ func TestRound65_F27b_CharacterArraysDecayBooster(t *testing.T) {
 }
 
 func TestRound65_F27b_ProcessorsHexMapTimeBooster(t *testing.T) {
+	t.Parallel()
 	// 1. Processors.* scalar & mutating forms + byte sizes + convert + communityId + uriParts (round60.go:4816-5500)
 	procDoc := map[string]any{
 		"sz": "2kb", "low": "AbC", "up": "xy", "tr": "  hi  ", "gs": "a12b",
@@ -1523,6 +1536,7 @@ func TestRound65_F27b_ProcessorsHexMapTimeBooster(t *testing.T) {
 }
 
 func TestRound65_F27b_ExactStretchBooster(t *testing.T) {
+	t.Parallel()
 	// 1. ApplyUpdateWithResult + metadata mutation/version/UBQ/DetectNoop (eval.go:3235-3440)
 	if out, op, err := ApplyUpdateWithResult(json.RawMessage(`{"a":1}`), &UpdateRequest{
 		Doc: map[string]any{"a": json.Number("1")},
@@ -1738,6 +1752,7 @@ func TestRound65_F27b_ExactStretchBooster(t *testing.T) {
 }
 
 func TestRound65_F27b_CoverageCrossGoal(t *testing.T) {
+	t.Parallel()
 	// 1. ChronoField .with(...) + Year/MonthDay/DayOfWeek/Month/Period arithmetic (eval.go:820-920, 12580-12685)
 	chronoScript := `
 		def zdt = ZonedDateTime.parse('2024-03-15T10:20:30Z');
@@ -1884,6 +1899,7 @@ func TestRound65_F27b_CoverageCrossGoal(t *testing.T) {
 }
 
 func TestRound65_F27b_FinalCoveragePush(t *testing.T) {
+	t.Parallel()
 	pushScript := `
 		def hfU = HexFormat.of().withUpperCase();
 		def hfL = hfU.withLowerCase();
@@ -1987,6 +2003,7 @@ func TestRound65_F27b_FinalCoveragePush(t *testing.T) {
 }
 
 func TestRound65_F27b_BigDecStreamCollectorsPush(t *testing.T) {
+	t.Parallel()
 	sc := `
 		def g = Stream.generate(() -> 1).limit(3).collect(Collectors.toList());
 		def it = Stream.iterate(1, x -> x < 5, x -> x + 1).collect(Collectors.toList());
@@ -2039,6 +2056,7 @@ func TestRound65_F27b_BigDecStreamCollectorsPush(t *testing.T) {
 }
 
 func TestRound65_F27b_CrossOver1200Booster(t *testing.T) {
+	t.Parallel()
 	sc := `
 		class Foo {}
 		def bs1 = new BitSet();
@@ -2139,6 +2157,7 @@ func TestRound65_F27b_CrossOver1200Booster(t *testing.T) {
 }
 
 func TestRound65_F27b_EmitEnumMathReplacePush(t *testing.T) {
+	t.Parallel()
 	// 1. EvalEmitContext across all ES 8 field contexts + error paths (round60.go:4199-4410)
 	emitCases := []struct {
 		ctx string
@@ -2283,6 +2302,7 @@ func TestRound65_F27b_EmitEnumMathReplacePush(t *testing.T) {
 }
 
 func TestRound65_F27b_Reach1250Plus(t *testing.T) {
+	t.Parallel()
 	// 1. Strict Duration/Period/Year/YearMonth/MonthDay parsing + formatted parsing (round56.go:664-775, 1052-1160)
 	// 2. Method references arity 0/1/2 + BitSet flip/next/previous/intersects + StringJoiner.setEmptyValue + Comparator.thenComparing*
 	sc := `
@@ -2403,6 +2423,7 @@ func TestRound65_F27b_Reach1250Plus(t *testing.T) {
 }
 
 func TestRound65_F27b_Over1200Finish(t *testing.T) {
+	t.Parallel()
 	// 1. Primitive casts on float/non-numeric/json.Number/float32 (round57.go:680-810)
 	for _, dv := range []any{json.Number("42"), json.Number("3.5"), float32(7.5), "A", true} {
 		_, _, _ = extractExactIntOrFloatForNarrowRound57(dv)
@@ -2460,6 +2481,7 @@ func TestRound65_F27b_Over1200Finish(t *testing.T) {
 }
 
 func TestRound65_F27b_CrossFinishLine(t *testing.T) {
+	t.Parallel()
 	sc := `
 		def bits = [
 			true | false, true ^ false, true & false,

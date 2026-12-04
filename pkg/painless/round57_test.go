@@ -59,6 +59,7 @@ func assertRound57EvalErr(t *testing.T, script string, params map[string]any, wa
 }
 
 func TestRound57_F20_BitwiseShiftsAndExact64BitOps(t *testing.T) {
+	t.Parallel()
 	t.Run("Int32ShiftMaskingAndUnsignedRightShift", func(t *testing.T) {
 		got := evalRound57Out(t, `
 			ctx._source.out = [
@@ -214,6 +215,7 @@ func TestRound57_F20_BitwiseShiftsAndExact64BitOps(t *testing.T) {
 }
 
 func TestRound57_F21_PrimitiveNarrowingCastsAndTypedLocalVars(t *testing.T) {
+	t.Parallel()
 	t.Run("ExactIntegerAndJLS513FloatNarrowingCasts", func(t *testing.T) {
 		got := evalRound57Out(t, `
 			ctx._source.out = [
@@ -387,6 +389,7 @@ func TestRound57_F21_PrimitiveNarrowingCastsAndTypedLocalVars(t *testing.T) {
 }
 
 func TestRound57_F22_MathAndStrictMathExactAndFloorDivMod(t *testing.T) {
+	t.Parallel()
 	t.Run("IntAndLongExactSuccessPaths", func(t *testing.T) {
 		got := evalRound57Out(t, `
 			ctx._source.out = [
@@ -492,6 +495,7 @@ func TestRound57_F22_MathAndStrictMathExactAndFloorDivMod(t *testing.T) {
 }
 
 func TestRound57_F23_BigDecimalExactDivideAndScaleStrictEquals(t *testing.T) {
+	t.Parallel()
 	t.Run("ExactDivideAndMathContextUnlimited", func(t *testing.T) {
 		got := evalRound57Out(t, `
 			BigDecimal q1 = new BigDecimal("1").divide(new BigDecimal("8"));
@@ -623,6 +627,7 @@ func TestRound57_F23_BigDecimalExactDivideAndScaleStrictEquals(t *testing.T) {
 }
 
 func TestRound57_F24_RegexSplitAndReplacementSemantics(t *testing.T) {
+	t.Parallel()
 	t.Run("Java8StringAndPatternSplit", func(t *testing.T) {
 		got := evalRound57Out(t, `
 			Pattern pComma = Pattern.compile(",");
@@ -734,6 +739,7 @@ func TestRound57_F24_RegexSplitAndReplacementSemantics(t *testing.T) {
 }
 
 func TestRound57_F25_TryCatchFinallyHierarchyAbruptFlowAndClassInit(t *testing.T) {
+	t.Parallel()
 	t.Run("StrictJavaExceptionHierarchyAndUserExceptions", func(t *testing.T) {
 		got := evalRound57Out(t, `
 			class AppException extends RuntimeException {
@@ -941,6 +947,7 @@ func TestRound57_F25_TryCatchFinallyHierarchyAbruptFlowAndClassInit(t *testing.T
 }
 
 func TestRound57_F26_MapComputeMergeAndGroupingByContracts(t *testing.T) {
+	t.Parallel()
 	t.Run("MapComputeAndMergeNPEAndNullKeyTypedKeyContracts", func(t *testing.T) {
 		assertRound57EvalErr(t, `Map m = ['a': 1]; return m.computeIfAbsent('a', null);`, nil, "NullPointerException")
 		assertRound57EvalErr(t, `Map m = [:]; return m.computeIfPresent('a', null);`, nil, "NullPointerException")
@@ -1017,6 +1024,7 @@ func TestRound57_F26_MapComputeMergeAndGroupingByContracts(t *testing.T) {
 }
 
 func TestRound57_HelperBranchCoverage(t *testing.T) {
+	t.Parallel()
 	t.Run("ExtractExactIntegralAndNarrowBranches", func(t *testing.T) {
 		if _, ok := extractExactIntegralPainless(nil, true); ok {
 			t.Fatal("expected nil to return false")

@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound68_Painless_EvalEntrySwitchAndLoopScope(t *testing.T) {
+	t.Parallel()
 	// 1. Eval tail expressions: implicit condition tail, explicit return, exception recovery, ctx metadata latching.
 	cases := []struct {
 		name    string
@@ -184,6 +185,7 @@ func TestRound68_Painless_EvalEntrySwitchAndLoopScope(t *testing.T) {
 }
 
 func TestRound68_Painless_ExecSimpleStmtAndAssignRound59(t *testing.T) {
+	t.Parallel()
 	// 1. entrySet().setValue, compound assignments on local/ctx/metadata, null-safe collection ops.
 	doc := map[string]any{
 		"counts": map[string]any{"a": int64(10), "b": int64(20)},
@@ -298,6 +300,7 @@ func TestRound68_Painless_ExecSimpleStmtAndAssignRound59(t *testing.T) {
 }
 
 func TestRound68_Painless_UserClassesURIURLAndStringHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. User class inheritance, super.method(), static fields & methods, toString/equals/hashCode.
 	clsScript := `
 		class Base {
@@ -392,6 +395,7 @@ func TestRound68_Painless_UserClassesURIURLAndStringHelpers(t *testing.T) {
 }
 
 func TestRound68_Painless_StaticMathTimeCharComparatorAdjusters(t *testing.T) {
+	t.Parallel()
 	// 1. Math.getExponent, Math.*Exact / floorDiv / floorMod, ZoneOffset.ofHours, MonthDay.of, Year.of, Base64 URL decoder, Arrays.sort range.
 	res, err := Eval(nil, `
 		def list = [5, 1, 4, 2, 3];
@@ -539,6 +543,7 @@ func TestRound68_Painless_StaticMathTimeCharComparatorAdjusters(t *testing.T) {
 }
 
 func TestRound68_Painless_BigNumbersBitSetHexJoinerAndNavigable(t *testing.T) {
+	t.Parallel()
 	// 1. BigDecimal & BigInteger arithmetic + MathContext + exact conversions + BitSet + StringJoiner + HexFormat + NavigableMap/Set.
 	res, err := Eval(nil, `
 		MathContext mc = MathContext.DECIMAL32;
@@ -659,6 +664,7 @@ func TestRound68_Painless_BigNumbersBitSetHexJoinerAndNavigable(t *testing.T) {
 }
 
 func TestRound68_Painless_StreamsCollectorsMapComputeAndForEach(t *testing.T) {
+	t.Parallel()
 	// 1. IntStream.range, Stream.concat, Stream.generate, Stream.iterate, lazy intermediates, Collectors.
 	streamRes, err := Eval(nil, `
 		def r = IntStream.range(1, 5).asDoubleStream().boxed().collect(Collectors.toList());
@@ -745,6 +751,7 @@ func TestRound68_Painless_StreamsCollectorsMapComputeAndForEach(t *testing.T) {
 }
 
 func TestRound68_Painless_StringsRegexDatesArraysAndDocFields(t *testing.T) {
+	t.Parallel()
 	// 1. String indexOf/lastIndexOf with fromIndex, regex Pattern.split / raw /pat/.split / splitOnToken, Matcher appendReplacement/appendTail/region/zero-width.
 	strRes, err := Eval(nil, `
 		String s = 'abracadabra';
@@ -979,6 +986,7 @@ func TestRound68_Painless_StringsRegexDatesArraysAndDocFields(t *testing.T) {
 }
 
 func TestRound68_Painless_Round56TemporalParsingAndExtraCollections(t *testing.T) {
+	t.Parallel()
 	// 1. Strict temporal parsing, ISO8601 Duration/Period, DateTimeFormatter bracket zones.
 	tpRes, err := Eval(nil, `
 		def ldt = LocalDateTime.parse('2024-03-15T10:20:30.123');

@@ -8044,7 +8044,7 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 		}
 		if len(segs) == 4 {
 			nodeFilter := strings.TrimSpace(segs[1])
-			if nodeFilter != "" && nodeFilter != "_all" && nodeFilter != "*" && nodeFilter != "_local" && !matchSimpleWildcard(nodeFilter, "doris-fe-1") {
+			if nodeFilter != "" && nodeFilter != "_all" && nodeFilter != "*" && nodeFilter != "_local" && !matchWildcardPattern(nodeFilter, "doris-fe-1") {
 				nodesOut = map[string]any{}
 			}
 		}
@@ -11160,7 +11160,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					}
 					if strings.ContainsAny(pat, "*?") {
 						for k, v := range s.securityRoleMappings {
-							if matchSimpleWildcard(pat, k) {
+							if matchWildcardPattern(pat, k) {
 								out[k] = deepCloneDocMap(v)
 							}
 						}
@@ -11397,17 +11397,6 @@ func parseJSONBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool
 	return body, true
 }
 
-func matchSimpleWildcard(pattern, target string) bool {
-	return matchWildcardPattern(pattern, target)
-}
-
-func renderMustacheTemplate(tmplStr string, params map[string]any) string {
-	if params == nil {
-		params = map[string]any{}
-	}
-	return evalMustacheBlock(tmplStr, params, params)
-}
-
 var validInferenceTaskTypes = map[string]bool{
 	"completion":       true,
 	"text_embedding":   true,
@@ -11569,10 +11558,10 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		endpoints := make([]any, 0, len(ids))
 		for _, id := range ids {
 			ep := s.inferenceEndpoints[id]
-			if inferenceID != "" && !matchSimpleWildcard(inferenceID, id) {
+			if inferenceID != "" && !matchWildcardPattern(inferenceID, id) {
 				continue
 			}
-			if taskType != "" && taskType != "_all" && !matchSimpleWildcard(taskType, fmt.Sprintf("%v", ep["task_type"])) {
+			if taskType != "" && taskType != "_all" && !matchWildcardPattern(taskType, fmt.Sprintf("%v", ep["task_type"])) {
 				continue
 			}
 			endpoints = append(endpoints, redactInferenceEndpointCopyR67(ep))
@@ -13123,7 +13112,7 @@ func renderSearchApplicationMustache(tmplStr string, params map[string]any) stri
 	if params == nil {
 		params = map[string]any{}
 	}
-	return renderMustacheTemplate(tmplStr, params)
+	return evalMustacheBlock(tmplStr, params, params)
 }
 
 // handleApplicationAPI implements `/_application/search_application/*` and `/_application/analytics/*` (Round 54 F4).
@@ -16063,13 +16052,13 @@ func (s *Server) resolveMaintenanceTargetIndices(w http.ResponseWriter, rawIndex
 		}
 		if strings.ContainsAny(pat, "*?") {
 			for idx := range s.indices {
-				if matchSimpleWildcard(pat, idx) && !seen[idx] {
+				if matchWildcardPattern(pat, idx) && !seen[idx] {
 					seen[idx] = true
 					matched = append(matched, idx)
 				}
 			}
 			for dsName, ds := range s.dataStreams {
-				if matchSimpleWildcard(pat, dsName) && ds != nil {
+				if matchWildcardPattern(pat, dsName) && ds != nil {
 					for _, bi := range extractDataStreamBackingIndexNames(ds) {
 						if !seen[bi] {
 							seen[bi] = true
@@ -16394,7 +16383,7 @@ func (s *Server) handleMLAPI(w http.ResponseWriter, r *http.Request, segs []stri
 		includeNode := true
 		if len(segs) == 4 && segs[1] == "memory" {
 			nf := strings.TrimSpace(segs[2])
-			if nf != "" && nf != "_all" && nf != "*" && nf != "_local" && !matchSimpleWildcard(nf, "doris-fe-1") {
+			if nf != "" && nf != "_all" && nf != "*" && nf != "_local" && !matchWildcardPattern(nf, "doris-fe-1") {
 				includeNode = false
 			}
 		}
@@ -17231,7 +17220,7 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 			var matchedIndices []string
 			for _, pat := range indices {
 				for idxName := range s.indices {
-					if pat == "_all" || matchSimpleWildcard(pat, idxName) {
+					if pat == "_all" || matchWildcardPattern(pat, idxName) {
 						matchedIndices = append(matchedIndices, idxName)
 					}
 				}
@@ -19201,7 +19190,7 @@ func (s *Server) handleCatComponentTemplates(w http.ResponseWriter, r *http.Requ
 	s.mu.RLock()
 	var names []string
 	for k := range s.componentTemplates {
-		if namePat != "" && namePat != "_all" && namePat != "*" && !matchSimpleWildcard(namePat, k) {
+		if namePat != "" && namePat != "_all" && namePat != "*" && !matchWildcardPattern(namePat, k) {
 			continue
 		}
 		names = append(names, k)

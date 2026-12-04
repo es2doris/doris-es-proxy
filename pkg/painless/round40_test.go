@@ -7,6 +7,7 @@ import (
 )
 
 func TestRound40_F21_InternalSentinelKeysFilteredFromCtxSourceMapMethods(t *testing.T) {
+	t.Parallel()
 	script := `
 		def x = 42;
 		ctx._source.sz = ctx._source.size();
@@ -66,6 +67,7 @@ func TestRound40_F21_InternalSentinelKeysFilteredFromCtxSourceMapMethods(t *test
 }
 
 func TestRound40_F22_LambdaParameterDoesNotClobberOuterLocal(t *testing.T) {
+	t.Parallel()
 	script := `
 		def x = 100;
 		ctx._source.arr.removeIf(x -> x < 2);
@@ -82,6 +84,7 @@ func TestRound40_F22_LambdaParameterDoesNotClobberOuterLocal(t *testing.T) {
 }
 
 func TestRound40_F23_F26_CtxRoutingInLoopAndMetaOp(t *testing.T) {
+	t.Parallel()
 	req := &UpdateRequest{
 		Script: &ScriptSpec{
 			Source: `
@@ -109,6 +112,7 @@ func TestRound40_F23_F26_CtxRoutingInLoopAndMetaOp(t *testing.T) {
 }
 
 func TestRound40_F27_F30_SourceBracketAccessAndListRemoveInUpdate(t *testing.T) {
+	t.Parallel()
 	script := `
 		def k = 'tags';
 		_source[k].remove(1);

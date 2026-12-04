@@ -36,6 +36,7 @@ func r68Top2PainlessAssertErr(t *testing.T, doc map[string]any, src string, para
 }
 
 func TestRound68Top2_Painless_EvalCtxUpdateAndBrackets(t *testing.T) {
+	t.Parallel()
 	// 1. Eval tail branches: explicit return(expr), condition tails, stickyErr, nil elvis, exception recovery.
 	cases := []struct {
 		name    string
@@ -297,6 +298,7 @@ func TestRound68Top2_Painless_EvalCtxUpdateAndBrackets(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_UserClassesZeroArgAndRound54Methods(t *testing.T) {
+	t.Parallel()
 	// 1. User classes: super zero-arg method, static zero-arg & parameterized method, custom isEmpty/equals/toString/hashCode.
 	clsScript := `
 		class Base {
@@ -537,6 +539,7 @@ func TestRound68Top2_Painless_UserClassesZeroArgAndRound54Methods(t *testing.T) 
 }
 
 func TestRound68Top2_Painless_MutatorsStringsBuildersAndDates(t *testing.T) {
+	t.Parallel()
 	// 1. Immutable container guards & preWriteBack & safe-navigation in execSimpleStmt & evalRHSExprDepth.
 	unmodList := []any{int64(1), int64(2), int64(3)}
 	unmodMap := map[string]any{"k": int64(1), "k2": int64(2)}
@@ -786,6 +789,7 @@ func TestRound68Top2_Painless_MutatorsStringsBuildersAndDates(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_StaticCallsConstructorsHexChar(t *testing.T) {
+	t.Parallel()
 	// 1. Static calls across Math, Integer/Long/Short/Byte/Double/Float/Boolean, BigDecimal, RoundingMode, Arrays, List/Set/Map, Collections, Time, UUID, Pattern, Character.
 	stRes, err := Eval(nil, `
 		def a = [3, 1, 2];
@@ -969,6 +973,7 @@ func TestRound68Top2_Painless_StaticCallsConstructorsHexChar(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_NumericBitSetStreamsAndCollectors(t *testing.T) {
+	t.Parallel()
 	// 1. BigDecimal, BigInteger, BitSet, StringJoiner, Comparator edge methods.
 	numRes, err := Eval(nil, `
 		BigDecimal bd1 = new BigDecimal('10.00');
@@ -1125,6 +1130,7 @@ func TestRound68Top2_Painless_NumericBitSetStreamsAndCollectors(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_AssignLoopsEqualMapComputeAndMisc(t *testing.T) {
+	t.Parallel()
 	// 1. evalAssignExprRound59Painless branches: post-call UpdateMetadataVal, post-call map compound assign, _source without rawSrc, super compound, static compound, outOfScope/inUserFunc errors.
 	umv := &UpdateMetadataVal{
 		Params:    map[string]any{"_ctx_op": "index", "_ctx_id": "id1", "_ctx_index": "idx1"},
@@ -1332,6 +1338,7 @@ func TestRound68Top2_Painless_AssignLoopsEqualMapComputeAndMisc(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_EvalHelpersAndDirectTargets(t *testing.T) {
+	t.Parallel()
 	// 1. Direct evalRHSExprDepth targets bypassed by wrappers in full Eval:
 	// DayOfWeek/Month string .getValue() and .plus()/.minus()
 	dowMonths := []string{
@@ -1599,6 +1606,7 @@ func TestRound68Top2_Painless_EvalHelpersAndDirectTargets(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_Round54To59Helpers(t *testing.T) {
+	t.Parallel()
 	// 1. round54.go: Optional, SummaryStatistics, ZoneOffset, Clock, Year.range, URI
 	_, _ = coerceOptionalPrimitivePainless("", nil)
 	_, _ = coerceOptionalPrimitivePainless("OptionalInt", newPainlessOptional("OptionalInt", false, nil))
@@ -1710,6 +1718,7 @@ func TestRound68Top2_Painless_Round54To59Helpers(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_Round60To63AndScript(t *testing.T) {
+	t.Parallel()
 	// 1. round60.go: normalizeSingleFieldDocValuesWithOptsRound61, receiver/fieldval/builtin methods, syncMetadata, compileTok
 	_ = normalizeSingleFieldDocValuesWithOptsRound61(nil, "keyword", false, false, "", false)
 	_ = normalizeSingleFieldDocValuesWithOptsRound61([]any{"10.0", int64(5)}, "unsigned_long", false, false, "", false)
@@ -1780,6 +1789,7 @@ func TestRound68Top2_Painless_Round60To63AndScript(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_Wave2ErrorPropagations(t *testing.T) {
+	t.Parallel()
 	badInt := "Integer.parseInt('bad')"
 
 	// 1. evalNumericBitSetJoinerComparatorMethodPainless: error propagation + nil + edge cases
@@ -2171,6 +2181,7 @@ func TestRound68Top2_Painless_Wave2ErrorPropagations(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_Wave2CoreBranches(t *testing.T) {
+	t.Parallel()
 	// 1. evalRHSExprDepth non-error branches: missing nested map put/putIfAbsent, ++/-- on user object & params, bd/bi/sj add edge, Arrays/Collections in evalRHSExprDepth
 	nestedDoc := map[string]any{"sub": map[string]any{"n": int64(1)}}
 	if v, err := Eval(nestedDoc, `
@@ -2296,6 +2307,7 @@ func r68Top2PainlessParams() map[string]any {
 }
 
 func TestRound68Top2_Painless_Wave3EvalAndNumeric(t *testing.T) {
+	t.Parallel()
 	p := r68Top2PainlessParams()
 	src := map[string]any{"a": 1}
 
@@ -2543,6 +2555,7 @@ func TestRound68Top2_Painless_Wave3EvalAndNumeric(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_Wave3StatementsAndLambdas(t *testing.T) {
+	t.Parallel()
 	p := r68Top2PainlessParams()
 	src := map[string]any{"s": "abc", "n": int64(2), "list": []any{int64(1), int64(2)}, "m": map[string]any{"k": int64(1)}}
 
@@ -2735,6 +2748,7 @@ func TestRound68Top2_Painless_Wave3StatementsAndLambdas(t *testing.T) {
 }
 
 func TestRound68Top2_Painless_Wave3Round54To63AndExprs(t *testing.T) {
+	t.Parallel()
 	p := r68Top2PainlessParams()
 	src := map[string]any{
 		"s":     "a-b-c",

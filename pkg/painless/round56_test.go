@@ -48,6 +48,7 @@ func assertRound56EvalErr(t *testing.T, script string, params map[string]any, wa
 }
 
 func TestRound56_F20_IEEE754NaNAndInfinity(t *testing.T) {
+	t.Parallel()
 	t.Run("EqualityAndRelationalOperators", func(t *testing.T) {
 		got := evalRound56Out(t, `
 			double nan = Double.NaN;
@@ -392,6 +393,7 @@ func TestRound56_F20_IEEE754NaNAndInfinity(t *testing.T) {
 }
 
 func TestRound56_F21_IntegralParsingAndDecoding(t *testing.T) {
+	t.Parallel()
 	t.Run("SignedAndUnsignedParseAndValueOf", func(t *testing.T) {
 		got := evalRound56Out(t, `
 			int iMax = Integer.parseInt("2147483647");
@@ -537,6 +539,7 @@ func TestRound56_F21_IntegralParsingAndDecoding(t *testing.T) {
 }
 
 func TestRound56_F22_BigDecimalJSR13CanonicalScientificNotation(t *testing.T) {
+	t.Parallel()
 	got := evalRound56Out(t, `
 		BigDecimal bdPlain1 = new BigDecimal("123.45");
 		BigDecimal bdPlainEdge = new BigDecimal("0.000001");     // scale=6, adjusted=-6 -> plain
@@ -598,6 +601,7 @@ func TestRound56_F22_BigDecimalJSR13CanonicalScientificNotation(t *testing.T) {
 }
 
 func TestRound56_F23_LocalDateTimeZoneLessAndTemporalWithChronoField(t *testing.T) {
+	t.Parallel()
 	t.Run("LocalDateTimeZoneLessPreservationAndZonedDateTimeBracketPreservation", func(t *testing.T) {
 		got := evalRound56Out(t, `
 			LocalDateTime ldt = LocalDateTime.parse("2026-03-15T10:20:30.123");
@@ -720,6 +724,7 @@ func TestRound56_F23_LocalDateTimeZoneLessAndTemporalWithChronoField(t *testing.
 }
 
 func TestRound56_F24_NegativeDurationFormattingAndJavaTimeParseExceptions(t *testing.T) {
+	t.Parallel()
 	t.Run("NegativeMultiPartDurationISO8601AndStringConversions", func(t *testing.T) {
 		got := evalRound56Out(t, `
 			Duration dNeg90m = Duration.ofMinutes(-90);
@@ -817,6 +822,7 @@ func TestRound56_F24_NegativeDurationFormattingAndJavaTimeParseExceptions(t *tes
 }
 
 func TestRound56_F25_UserDefinedClassCollectionAndMapStatementDispatch(t *testing.T) {
+	t.Parallel()
 	got := evalRound56Out(t, `
 		class BaseContainer {
 			List log = new ArrayList();
@@ -882,6 +888,7 @@ func TestRound56_F25_UserDefinedClassCollectionAndMapStatementDispatch(t *testin
 }
 
 func TestRound56_F26_UnmodifiableCollectionsAndMaps(t *testing.T) {
+	t.Parallel()
 	t.Run("NullRejectionDuplicateKeyChecksAndRegressionGuards", func(t *testing.T) {
 		got := evalRound56Out(t, `
 			// Regression guards: Set.copyOf deduplicates, Arrays.asList & Stream.of allow null
@@ -1052,6 +1059,7 @@ func TestRound56_F26_UnmodifiableCollectionsAndMaps(t *testing.T) {
 }
 
 func TestRound56_AdditionalNumericAndTemporalFormatterBranches(t *testing.T) {
+	t.Parallel()
 	params := map[string]any{
 		"f32":    float32(2.5),
 		"f32NaN": float32(math.NaN()),

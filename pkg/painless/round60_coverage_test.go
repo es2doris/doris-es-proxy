@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
+	t.Parallel()
 	t.Run("ContainerNodeKeysAndAcyclicWalk", func(t *testing.T) {
 		var nilMap map[string]any
 		var nilTypedMap map[string]string
@@ -357,6 +358,7 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 }
 
 func TestRound60CoverageCompileValidateAndUpdateCtx(t *testing.T) {
+	t.Parallel()
 	var nilCompErr *ScriptCompileError
 	if nilCompErr.Error() != "" {
 		t.Fatalf("expected empty string on nil ScriptCompileError")
@@ -473,6 +475,7 @@ func TestRound60CoverageCompileValidateAndUpdateCtx(t *testing.T) {
 }
 
 func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {
+	t.Parallel()
 	t.Run("DayOfWeekInstantAndZonedDateTimeMethods", func(t *testing.T) {
 		sunday := newDayOfWeekEnumFromWeekdayRound60(time.Sunday)
 		if sunday.GetValue() != 7 || sunday.Name() != "SUNDAY" || sunday.String() != "SUNDAY" {
@@ -824,6 +827,7 @@ func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {
 }
 
 func TestRound60CoverageScoreEmitMovingAndIngestProcessors(t *testing.T) {
+	t.Parallel()
 	t.Run("ScriptScoreBuiltinsAndUnits", func(t *testing.T) {
 		durCases := []string{"100ns", "100us", "50ms", "2s", "3m", "1h", "2d", "1w", "250"}
 		for _, d := range durCases {
@@ -1062,6 +1066,7 @@ func TestRound60CoverageScoreEmitMovingAndIngestProcessors(t *testing.T) {
 }
 
 func TestRound60CoverageWrapperEqualsMatrix(t *testing.T) {
+	t.Parallel()
 	tm := time.Date(2024, 7, 4, 12, 0, 0, 0, time.UTC)
 	dow1 := DayOfWeekEnum{Value: 4, NameStr: "THURSDAY"}
 	dow2 := DayOfWeekEnum{Value: 5, NameStr: "FRIDAY"}
@@ -1159,6 +1164,7 @@ func TestRound60CoverageWrapperEqualsMatrix(t *testing.T) {
 }
 
 func TestRound60CoverageStdlibScripts(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		`return String.format('%s-%04d-%.2f', 'id', 7, 3.14159);`,
 		`Pattern p = Pattern.compile('([a-z]+)-(\\d+)'); Matcher m = p.matcher('abc-42'); return m.find() ? m.group(1) + ':' + m.group(2) : 'none';`,
@@ -1175,6 +1181,7 @@ func TestRound60CoverageStdlibScripts(t *testing.T) {
 }
 
 func TestRound60CoverageImplicitDocWrappersAndProperties(t *testing.T) {
+	t.Parallel()
 	rawDoc := map[string]any{
 		"created_at": []any{"2024-02-01T00:00:00Z", "2024-01-01T00:00:00Z"},
 		"p1":         []any{"20.0,30.0", "10.0,15.0"},

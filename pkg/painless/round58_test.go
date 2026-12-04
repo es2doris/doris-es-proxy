@@ -49,6 +49,7 @@ func assertEvalThrowsRound58(t *testing.T, script string, wantExType string) {
 }
 
 func TestRound58_F20_ReferenceIdentityTypeSafeEqualityOptionalAndElvis(t *testing.T) {
+	t.Parallel()
 	t.Run("ReferenceIdentityOperator", func(t *testing.T) {
 		out := evalRound58Out(t, `
 			class Box {
@@ -233,6 +234,7 @@ func TestRound58_F20_ReferenceIdentityTypeSafeEqualityOptionalAndElvis(t *testin
 }
 
 func TestRound58_F21_IEEE754FloatArithmeticOverflowWholeFloatRetentionAndMath(t *testing.T) {
+	t.Parallel()
 	t.Run("IEEE754DivisionModuloOverflowAndTypeRetention", func(t *testing.T) {
 		resWhole, err := Eval(nil, `return 1.5 + 1.5;`, nil)
 		if err != nil {
@@ -374,6 +376,7 @@ func TestRound58_F21_IEEE754FloatArithmeticOverflowWholeFloatRetentionAndMath(t 
 }
 
 func TestRound58_F22_ConditionExceptionPropagationAndShortCircuiting(t *testing.T) {
+	t.Parallel()
 	t.Run("CaughtConditionExceptionsAndShortCircuiting", func(t *testing.T) {
 		out := evalRound58Out(t, `
 			int nfe = 0;
@@ -441,6 +444,7 @@ func TestRound58_F22_ConditionExceptionPropagationAndShortCircuiting(t *testing.
 }
 
 func TestRound58_F23_NullSafeNavigationLazyShortCircuitNullNPEAndBooleanNull(t *testing.T) {
+	t.Parallel()
 	t.Run("SafeNavShortCircuitsArgsAndReturnsNullForBooleans", func(t *testing.T) {
 		out := evalRound58Out(t, `
 			Map m = null;
@@ -578,6 +582,7 @@ func TestRound58_F23_NullSafeNavigationLazyShortCircuitNullNPEAndBooleanNull(t *
 }
 
 func TestRound58_F24_RegexLiteralFlagsNullNPEAndPatternSyntaxException(t *testing.T) {
+	t.Parallel()
 	out := evalRound58Out(t, `
 		boolean findCaseIns = ("HELLO world" =~ /hello/i);
 		boolean fullCaseIns = ("HELLO" ==~ /hello/i);
@@ -650,6 +655,7 @@ func TestRound58_F24_RegexLiteralFlagsNullNPEAndPatternSyntaxException(t *testin
 }
 
 func TestRound58_F25_JavaTimeRangeValidationAndDateTimeFormatterValidation(t *testing.T) {
+	t.Parallel()
 	out := evalRound58Out(t, `
 		String leapValid = LocalDate.of(2020, 2, 29).toString();
 		String leap2000 = LocalDate.of(2000, 2, 29).toString();
@@ -742,6 +748,7 @@ func TestRound58_F25_JavaTimeRangeValidationAndDateTimeFormatterValidation(t *te
 }
 
 func TestRound58_F26_CollectionStringAndStreamBoundsAndImmutability(t *testing.T) {
+	t.Parallel()
 	out := evalRound58Out(t, `
 		List base = [10, 20, 30, 40];
 		List sub = base.subList(1, 3);
@@ -829,6 +836,7 @@ func TestRound58_F26_CollectionStringAndStreamBoundsAndImmutability(t *testing.T
 }
 
 func TestRound58_ExtendedHelperAndOverloadCoverage(t *testing.T) {
+	t.Parallel()
 	out := evalRound58Out(t, `
 		double mTrig = Math.sin(0.0) + Math.cos(0.0) + Math.tan(0.0) + Math.asin(0.0) + Math.acos(1.0) + Math.atan(0.0) + Math.atan2(0.0, 1.0);
 		double mHyp = Math.sinh(0.0) + Math.cosh(0.0) + Math.tanh(0.0) + Math.cbrt(8.0) + Math.hypot(3.0, 4.0);
@@ -917,6 +925,7 @@ func TestRound58_ExtendedHelperAndOverloadCoverage(t *testing.T) {
 }
 
 func TestRound58_BranchAndErrorPropagationMatrix(t *testing.T) {
+	t.Parallel()
 	// 1. Direct unit coverage of painlessRefEqual and valuesEqualRound58 cross-type branches.
 	optEmpty := &painlessOptional{kind: "Optional", present: false}
 	optIntEmpty := &painlessOptional{kind: "OptionalInt", present: false}

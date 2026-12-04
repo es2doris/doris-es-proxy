@@ -1902,7 +1902,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			deniedConcrete = targetTbl
 		} else if strings.ContainsAny(targetTbl, "*?") {
 			for idx, sch := range s.indices {
-				if matchSimpleWildcard(targetTbl, idx) && sch != nil {
+				if matchWildcardPattern(targetTbl, idx) && sch != nil {
 					candidateIndices = append(candidateIndices, idx)
 				}
 			}
@@ -5765,7 +5765,7 @@ func (s *Server) restoreSnapshotIndexArtifacts(
 				// Also check prefix wildcards in ignore_index_settings
 				skipWildcard := false
 				for pat := range ignoredSettings {
-					if strings.ContainsAny(pat, "*?") && matchSimpleWildcard(pat, cleanK) {
+					if strings.ContainsAny(pat, "*?") && matchWildcardPattern(pat, cleanK) {
 						skipWildcard = true
 						break
 					}
@@ -8574,11 +8574,11 @@ func evalSecurityDocQueryDSL(doc map[string]any, q map[string]any) (bool, error)
 				for _, dv := range vals {
 					ds := fmt.Sprintf("%v", dv)
 					if ci {
-						if matchSimpleWildcard(strings.ToLower(pat), strings.ToLower(ds)) {
+						if matchWildcardPattern(strings.ToLower(pat), strings.ToLower(ds)) {
 							matched = true
 							break
 						}
-					} else if matchSimpleWildcard(pat, ds) {
+					} else if matchWildcardPattern(pat, ds) {
 						matched = true
 						break
 					}

@@ -23,6 +23,7 @@ import (
 )
 
 func TestRound71Wave4_TemporalAndCollectionCoverage(t *testing.T) {
+	t.Parallel()
 	scripts := []string{
 		`def d = DayOfWeek.MONDAY; return d.plus(2).toString() + ":" + d.minus(1).toString();`,
 		`def m = Month.JANUARY; return m.plus(3).toString() + ":" + m.minus(2).toString();`,

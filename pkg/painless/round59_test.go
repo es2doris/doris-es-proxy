@@ -48,6 +48,7 @@ func assertEvalThrowsRound59(t *testing.T, script string, params map[string]any,
 }
 
 func TestRound59_F20_RightAssocAssignmentsAndLeftAssocChaining(t *testing.T) {
+	t.Parallel()
 	t.Run("LeftAssociativeEqualityAndRelationalChaining", func(t *testing.T) {
 		out := evalRound59Out(t, `
 			boolean eq1 = 1 == 1 == true;
@@ -281,6 +282,7 @@ func TestRound59_F20_RightAssocAssignmentsAndLeftAssocChaining(t *testing.T) {
 }
 
 func TestRound59_F21_TypeCasts(t *testing.T) {
+	t.Parallel()
 	t.Run("NullReferenceCastsSucceedAndPrimitiveNullThrowsNPE", func(t *testing.T) {
 		out := evalRound59Out(t, `
 			class Item {}
@@ -443,6 +445,7 @@ func TestRound59_F21_TypeCasts(t *testing.T) {
 }
 
 func TestRound59_F22_SwitchNullNonCoerciveAndBlockScope(t *testing.T) {
+	t.Parallel()
 	t.Run("SwitchNullSelectorThrowsNPE", func(t *testing.T) {
 		assertEvalThrowsRound59(t, `
 			def s = null;
@@ -586,6 +589,7 @@ func TestRound59_F22_SwitchNullNonCoerciveAndBlockScope(t *testing.T) {
 }
 
 func TestRound59_F23_UserFunctionsOverloadingTypesAndScope(t *testing.T) {
+	t.Parallel()
 	t.Run("OverloadingByArityAndStrictArityErrors", func(t *testing.T) {
 		out := evalRound59Out(t, `
 			int compute() { return 10; }
@@ -733,6 +737,7 @@ func TestRound59_F23_UserFunctionsOverloadingTypesAndScope(t *testing.T) {
 }
 
 func TestRound59_F24_ArraysBoundsAndNullNPE(t *testing.T) {
+	t.Parallel()
 	t.Run("NullArrayThrowsNPEWhileNullTolerantMethodsWork", func(t *testing.T) {
 		npeScripts := []string{
 			`int[] a = null; Arrays.sort(a);`,
@@ -891,6 +896,7 @@ func TestRound59_F24_ArraysBoundsAndNullNPE(t *testing.T) {
 }
 
 func TestRound59_F25_ListCollectionMapBoundsAndNullNPE(t *testing.T) {
+	t.Parallel()
 	t.Run("StrictListIndexBoundsAndSetVsListRemoveOverloads", func(t *testing.T) {
 		oobScripts := []string{
 			`List l = [10, 20]; def x = l.get(-1);`,
@@ -993,6 +999,7 @@ func TestRound59_F25_ListCollectionMapBoundsAndNullNPE(t *testing.T) {
 }
 
 func TestRound59_F26_LazyStreamsUnboundedRangeAndFlatMap(t *testing.T) {
+	t.Parallel()
 	t.Run("LazyShortCircuitingStopsUpstreamEvaluationImmediately", func(t *testing.T) {
 		out := evalRound59Out(t, `
 			// findFirst / findAny do not evaluate downstream elements that would divide by zero

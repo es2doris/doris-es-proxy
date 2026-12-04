@@ -137,7 +137,7 @@ func (s *Server) extractMatchingTemplateLifecycleLocked(dsName string) map[strin
 	for tplName, tpl := range s.templates {
 		matched := false
 		for _, pat := range tpl.EffectivePatterns() {
-			if matchSimpleWildcard(pat, dsName) {
+			if matchWildcardPattern(pat, dsName) {
 				matched = true
 				break
 			}
@@ -1112,7 +1112,7 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 					if inc && len(incFields) > 0 {
 						matchedInc := false
 						for _, p := range incFields {
-							if matchSimpleWildcard(p, fn) {
+							if matchWildcardPattern(p, fn) {
 								matchedInc = true
 								break
 							}
@@ -1124,7 +1124,7 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 					}
 					if inc {
 						for _, p := range excFields {
-							if matchSimpleWildcard(p, fn) && !isReq {
+							if matchWildcardPattern(p, fn) && !isReq {
 								inc = false
 								reason = "excluded by [analyzed_fields]"
 								break
@@ -5448,7 +5448,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				}
 				if strings.ContainsAny(pat, "*?") {
 					for _, existing := range colOrder {
-						if matchSimpleWildcard(pat, existing) && !seenKeep[existing] {
+						if matchWildcardPattern(pat, existing) && !seenKeep[existing] {
 							seenKeep[existing] = true
 							nextCols = append(nextCols, existing)
 						}
@@ -5475,7 +5475,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			}
 			shouldDrop := func(c string) bool {
 				for _, pat := range patterns {
-					if matchSimpleWildcard(pat, c) {
+					if matchWildcardPattern(pat, c) {
 						return true
 					}
 				}

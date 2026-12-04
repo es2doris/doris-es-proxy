@@ -26,6 +26,7 @@ import (
 )
 
 func TestEvalPainless_OpenMetadataTagAndSoftDeleteMutations(t *testing.T) {
+	t.Parallel()
 	initial := `{"name":"orders","deleted":false,"updatedAt":1729773296789,"tier":{"tagFQN":"Tier.Tier2"},"tags":[{"tagFQN":"PII.Sensitive"},{"tagFQN":"Legacy"}],"followers":["u1","u2"]}`
 
 	req := &UpdateRequest{
@@ -80,6 +81,7 @@ func TestEvalPainless_OpenMetadataTagAndSoftDeleteMutations(t *testing.T) {
 }
 
 func TestEvalPainless_PutAll_AddAll_CompoundAssign_Loops_And_Upserts(t *testing.T) {
+	t.Parallel()
 	initial := `{"count":10,"score":2.5,"nested":{"a":1,"b":2},"items":["x"]}`
 	req := &UpdateRequest{
 		Doc: map[string]any{
@@ -166,6 +168,7 @@ func TestEvalPainless_PutAll_AddAll_CompoundAssign_Loops_And_Upserts(t *testing.
 }
 
 func TestEvalCondition_PrecedenceAndRelationalOperators(t *testing.T) {
+	t.Parallel()
 	initial := `{"a":true,"b":true,"c":false,"count":15}`
 	req := &UpdateRequest{
 		Script: &ScriptSpec{
@@ -196,6 +199,7 @@ func TestEvalCondition_PrecedenceAndRelationalOperators(t *testing.T) {
 }
 
 func TestEval_LeftAssociativeSubStringConcatParensUpsertAndRemove(t *testing.T) {
+	t.Parallel()
 	initial := `{"a":1,"b":0,"c":0,"tags":["x","y","z"],"temp":"drop_me"}`
 	req := &UpdateRequest{
 		Script: &ScriptSpec{
@@ -260,6 +264,7 @@ func TestEval_LeftAssociativeSubStringConcatParensUpsertAndRemove(t *testing.T) 
 }
 
 func TestEval_BracketAccessParenthesizedRHSAndMultilineElse(t *testing.T) {
+	t.Parallel()
 	initial := `{"count":4,"status":"pending"}`
 	req := &UpdateRequest{
 		Script: &ScriptSpec{
@@ -296,6 +301,7 @@ func TestEval_BracketAccessParenthesizedRHSAndMultilineElse(t *testing.T) {
 }
 
 func TestPainlessRound28ComprehensiveCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Round-28 Fix: removeIf returns boolean (true when removed, false when unchanged)
 	// in standalone return, if-condition, and variable assignment.
 	srcDoc := map[string]any{
@@ -618,6 +624,7 @@ func TestPainlessRound28ComprehensiveCoverage(t *testing.T) {
 }
 
 func TestRound29PainlessShiftCompoundAssignGenericTypesAndNullVarDecl(t *testing.T) {
+	t.Parallel()
 	// 1. Compound shift assignments as final statement and inside scripts
 	out, err := Eval(map[string]any{}, `
 		int a = 4;
@@ -662,6 +669,7 @@ func TestRound29PainlessShiftCompoundAssignGenericTypesAndNullVarDecl(t *testing
 }
 
 func TestRound30PainlessUnaryNotPrecedenceAliasDollarAndPrefixGet(t *testing.T) {
+	t.Parallel()
 	// 1. Unary ! precedence with ==, !=, and instanceof
 	ok1, err := EvalFilter(map[string]any{"flag": false}, `!doc['flag'].value == true && !doc['flag'].value != false && !doc['flag'].value instanceof String && (!doc['flag'].value) instanceof Boolean`, nil)
 	if err != nil || !ok1 {
@@ -724,6 +732,7 @@ func TestRound30PainlessUnaryNotPrecedenceAliasDollarAndPrefixGet(t *testing.T) 
 }
 
 func TestRound31PainlessFixes(t *testing.T) {
+	t.Parallel()
 	// Fix 17: Lambda parameters inside Collections.sort / removeIf with bracket indexing (e.g. a['k'], x[0])
 	updated17, op17, err := ApplyUpdateWithResult(
 		json.RawMessage(`{
@@ -826,6 +835,7 @@ func TestRound31PainlessFixes(t *testing.T) {
 }
 
 func TestRound32PainlessControlFlowStreamsConstantsAndUpdateNoop(t *testing.T) {
+	t.Parallel()
 	// Fix 18: Multi-variable declarations (int a = 1, b = 2; int c, d;) and for-loop variable shadowing
 	res18, _, err := ApplyUpdateWithResult(
 		json.RawMessage(`{}`),
@@ -982,6 +992,7 @@ func TestRound32PainlessControlFlowStreamsConstantsAndUpdateNoop(t *testing.T) {
 }
 
 func TestRound33PainlessHardening(t *testing.T) {
+	t.Parallel()
 	// F17: Postfix ++ / -- on LHS of binary + / - arithmetic (x++ + 10, y-- - 2)
 	// F18: Collection constructors with generics (new ArrayList<>(), new HashMap<String, Object>()) and copy constructors (new ArrayList(list), new HashSet(list), new HashMap(map))
 	// F19: switch / case / default / break statement support (including fallthrough)
@@ -1084,6 +1095,7 @@ func TestRound33PainlessHardening(t *testing.T) {
 }
 
 func TestRound34PainlessAllocationBudgetBitwiseAndNoop(t *testing.T) {
+	t.Parallel()
 	// F21: Slice and string concatenation are bounded at MaxPainlessSliceItems and MaxPainlessStringBytes
 	val, err := Eval(map[string]any{}, `
 		def a = [1, 2];
@@ -1160,6 +1172,7 @@ func TestRound34PainlessAllocationBudgetBitwiseAndNoop(t *testing.T) {
 }
 
 func TestRound41PainlessTokenizerMapVarKeyForLoopPlusAndConvertBoolean(t *testing.T) {
+	t.Parallel()
 	// F21: Escaped backslashes before quote and semicolons inside regex literal
 	val, err := Eval(map[string]any{"msg": "a;b;c"}, `
 		String slash = 'x\\';
@@ -1208,6 +1221,7 @@ func TestRound41PainlessTokenizerMapVarKeyForLoopPlusAndConvertBoolean(t *testin
 }
 
 func TestRound42PainlessParamsIsolationBracketAliasCtxMapMutationsAndSortVoid(t *testing.T) {
+	t.Parallel()
 	// F21: Lambda params and user function params do not leak into or overwrite caller params
 	params := map[string]any{"x": int64(5), "drop_me": "bye"}
 	val, err := Eval(map[string]any{}, `
@@ -1298,6 +1312,7 @@ func TestRound42PainlessParamsIsolationBracketAliasCtxMapMutationsAndSortVoid(t 
 }
 
 func TestRound43MultiLineFluentChainsRemoveAllRetainAllRemoveIfExprMapEmptyAndInvalidCtxOp(t *testing.T) {
+	t.Parallel()
 	// F21: Multi-line fluent stream chain and multi-line binary/bitwise continuation operators
 	docF21 := map[string]any{
 		"nums": []any{int64(1), int64(2), int64(3), int64(4)},
@@ -1368,6 +1383,7 @@ func TestRound43MultiLineFluentChainsRemoveAllRetainAllRemoveIfExprMapEmptyAndIn
 }
 
 func TestRound44PainlessEmptyMapUnderscoreLiteralsDottedKeysDocMetaAndUpdateRouting(t *testing.T) {
+	t.Parallel()
 	// F24: Whitespace empty map literal [ : ] and underscore numeric literals (1_000_000, 1_000.50, 1_000L)
 	docF24 := map[string]any{}
 	if err := EvalPainless(docF24, `
@@ -1432,6 +1448,7 @@ func TestRound44PainlessEmptyMapUnderscoreLiteralsDottedKeysDocMetaAndUpdateRout
 }
 
 func TestRound45PainlessMultiCatchThrowStringSplitAndEmit(t *testing.T) {
+	t.Parallel()
 	// F26: Multiple catch blocks & typed exception matching + throw Statement
 	doc := map[string]any{"x": int64(10)}
 	res, err := Eval(doc, `
@@ -1515,6 +1532,7 @@ func TestRound45PainlessMultiCatchThrowStringSplitAndEmit(t *testing.T) {
 }
 
 func TestRound46PainlessPrecedenceWrappersMapKeysAndDeterministicNow(t *testing.T) {
+	t.Parallel()
 	// F26: Unary `!` precedence over binary `+` and relational/`instanceof` operators
 	docF26 := map[string]any{"active": false}
 	valF26, err := Eval(docF26, `
@@ -1634,6 +1652,7 @@ func TestRound46PainlessPrecedenceWrappersMapKeysAndDeterministicNow(t *testing.
 }
 
 func TestRound47PainlessEvaluatorFindings(t *testing.T) {
+	t.Parallel()
 	// F25: Encoding, Base64, Digest, StrictMath, Arrays.asList, List.of, Set.of, Map.of, Collections.*
 	docF25 := map[string]any{
 		"nums": []any{int64(1), int64(2), int64(3), int64(4)},
@@ -1890,6 +1909,7 @@ func TestRound47PainlessEvaluatorFindings(t *testing.T) {
 }
 
 func TestRound48PainlessTrack5Findings(t *testing.T) {
+	t.Parallel()
 	// F18: Matcher start-anchored (^ / \A) slicing, UTF-8 zero-length advance, & named group start(String) / end(String)
 	valF18, err := Eval(nil, `
 		def mCaret = Pattern.compile("^foo").matcher("foofoo");
@@ -2124,6 +2144,7 @@ func TestRound48PainlessTrack5Findings(t *testing.T) {
 }
 
 func TestRound48PainlessDeepStdlibAndMutationsCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Map & List mutations on ctx, ctx._source, ctx._source.sub, params, and local vars
 	doc := map[string]any{
 		"arr":    []any{10, 20, 30},
@@ -2341,6 +2362,7 @@ func TestRound48PainlessDeepStdlibAndMutationsCoverage(t *testing.T) {
 }
 
 func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
+	t.Parallel()
 	// F23: Chained mutators on method-call receivers (.computeIfAbsent, .compute, .get, .getOrDefault)
 	t.Run("F23_ChainedMutatorsOnMethodReceivers", func(t *testing.T) {
 		doc := map[string]any{
@@ -2677,6 +2699,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 }
 
 func TestRound50PainlessFindings(t *testing.T) {
+	t.Parallel()
 	t.Run("F20_MethodReferencesStreamTakeDropWhileAndOptional", func(t *testing.T) {
 		res, err := Eval(nil, `
 			List<String> raw = ["  Alpha ", null, "BETA", "  gamma "];
@@ -3055,6 +3078,7 @@ func TestRound50PainlessFindings(t *testing.T) {
 }
 
 func TestRound51F20ToF26Features(t *testing.T) {
+	t.Parallel()
 	t.Run("F20_Year_MonthDay_ChronoField", func(t *testing.T) {
 		res, err := Eval(nil, `
 			Year y = Year.of(2024);
@@ -3628,6 +3652,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 }
 
 func TestRound52F20ToF26Features(t *testing.T) {
+	t.Parallel()
 	evalOut := func(t *testing.T, script string, params map[string]any) any {
 		t.Helper()
 		doc := map[string]any{}
@@ -4324,6 +4349,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 }
 
 func TestRound53F20ToF26Features(t *testing.T) {
+	t.Parallel()
 	runDoc := func(t *testing.T, script string, doc map[string]any) any {
 		t.Helper()
 		if doc == nil {
@@ -5005,6 +5031,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 }
 
 func TestRound54F20ToF26Features(t *testing.T) {
+	t.Parallel()
 	evalOut := func(t *testing.T, script string, params map[string]any) any {
 		t.Helper()
 		doc := map[string]any{}
@@ -5742,6 +5769,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 }
 
 func TestRound55_F20_To_F26(t *testing.T) {
+	t.Parallel()
 	evalOut := func(t *testing.T, script string, params map[string]any) any {
 		t.Helper()
 		doc := map[string]any{}

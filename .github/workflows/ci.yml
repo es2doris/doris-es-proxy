@@ -70,7 +70,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 91.5%)
+      - name: Merged coverage gate (>= 92.0%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -79,7 +79,7 @@ jobs:
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 91.5) { printf "Coverage %.1f%% is below 91.5%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 92.0) { printf "Coverage %.1f%% is below 92.0%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint

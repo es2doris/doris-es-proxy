@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound61Painless_F21_ScriptSpecStringShorthandAndCtxGuards(t *testing.T) {
+	t.Parallel()
 	// 1. JSON string shorthand
 	var shorthand ScriptSpec
 	if err := json.Unmarshal([]byte(`"ctx._source.count = 42"`), &shorthand); err != nil {
@@ -91,6 +92,7 @@ func TestRound61Painless_F21_ScriptSpecStringShorthandAndCtxGuards(t *testing.T)
 }
 
 func TestRound61Painless_F24_DocValueGuardsTypedWrappersBooleanDupsAndJoda(t *testing.T) {
+	t.Parallel()
 	rawDoc := map[string]any{
 		"boolean":              []any{true, false, false},
 		"boolean_no_dv":        true,
@@ -227,6 +229,7 @@ func TestRound61Painless_F24_DocValueGuardsTypedWrappersBooleanDupsAndJoda(t *te
 }
 
 func TestRound61Painless_F25_VectorFloat32HexByteBitAndDenseVectorFieldVal(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"fvec": []any{0.1, 0.2, 0.3},
 		"bvec": "02fe09", // [2, -2, 9]
@@ -276,6 +279,7 @@ func TestRound61Painless_F25_VectorFloat32HexByteBitAndDenseVectorFieldVal(t *te
 }
 
 func TestRound61Painless_F26_MutableWriteFieldAPIAndUpdateMetadata(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"count": int64(5),
 		"old":   "remove_me",
@@ -320,6 +324,7 @@ func TestRound61Painless_F26_MutableWriteFieldAPIAndUpdateMetadata(t *testing.T)
 }
 
 func TestRound61Painless_F29_DoSHardeningPinnedCapsAndBoundedRegexCache(t *testing.T) {
+	t.Parallel()
 	// 1. Regex pattern length cap (> 4096 rejected)
 	oversized := strings.Repeat("a", MaxRegexPatternLen+1)
 	if _, err := CompileBoundedRegex(oversized); err == nil {
@@ -385,6 +390,7 @@ func TestRound61Painless_F29_DoSHardeningPinnedCapsAndBoundedRegexCache(t *testi
 }
 
 func TestRound61Painless_CoverageAnalyzersGeoIPTimeAndVectors(t *testing.T) {
+	t.Parallel()
 	// 1. AnalyzeStandardFielddataTokens & CountStandardAnalyzerTokens across nil, []any, []string, numeric, scalar
 	if got := AnalyzeStandardFielddataTokens(nil); len(got) != 0 {
 		t.Fatalf("expected empty tokens for nil, got %v", got)

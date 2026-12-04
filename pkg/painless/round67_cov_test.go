@@ -33,6 +33,7 @@ import (
 // ============================================================================
 
 func TestRound67_P0_6_HoltWintersOverflowAndBounds(t *testing.T) {
+	t.Parallel()
 	vals := []any{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}
 
 	// Extreme overflowing / negative / zero / oversized periods must return nil, nil without panicking.
@@ -94,6 +95,7 @@ func TestRound67_P0_6_HoltWintersOverflowAndBounds(t *testing.T) {
 // ============================================================================
 
 func TestRound67_P1_6_3_BoundedRegexSyntaxGuardAndRawCache(t *testing.T) {
+	t.Parallel()
 	// 1. Direct AST validation rejects RE2 repeat-expansion bombs before regexp.Compile.
 	bombs := []string{
 		`((a{1000}){1000}){100}`,
@@ -192,6 +194,7 @@ func TestRound67_P1_6_3_BoundedRegexSyntaxGuardAndRawCache(t *testing.T) {
 // ============================================================================
 
 func TestRound67Cov_BigDecimalBigIntegerBitSetJoinerAndComparator(t *testing.T) {
+	t.Parallel()
 	// 1. BigDecimal MathContext, rounding modes, divide/remainder/pow/setScale/valueExact & bounds errors.
 	bdSrc := `
 		MathContext mc4 = new MathContext(4, RoundingMode.HALF_UP);
@@ -465,6 +468,7 @@ func TestRound67Cov_BigDecimalBigIntegerBitSetJoinerAndComparator(t *testing.T) 
 }
 
 func TestRound67Cov_StaticCallsConstructorsCharacterAndNavigable(t *testing.T) {
+	t.Parallel()
 	// 1. Static calls across java.lang / java.math / java.util / java.time / Stream / Map.of
 	staticSrc := `
 		int ge0 = java.lang.Math.getExponent(0.0);
@@ -721,6 +725,7 @@ func TestRound67Cov_StaticCallsConstructorsCharacterAndNavigable(t *testing.T) {
 }
 
 func TestRound67Cov_ControlFlowEvalSimpleStmtAndAssign(t *testing.T) {
+	t.Parallel()
 	// 1. Eval edge cases: empty/comment, implicit boolean/empty return, ctx metadata, emit, cyclic guard.
 	if v, err := Eval(nil, "  /* comment */ // line\n ", nil); err != nil || v != nil {
 		t.Fatalf("empty script expected (nil, nil), got (%#v, %v)", v, err)
@@ -895,6 +900,7 @@ func TestRound67Cov_ControlFlowEvalSimpleStmtAndAssign(t *testing.T) {
 }
 
 func TestRound67Cov_RHSExprMethodsRegexTemporalAndStreams(t *testing.T) {
+	t.Parallel()
 	// 1. Matcher, StringBuilder, String, Base64, Map.Entry, Map mutators, doc.containsKey.
 	rhsDoc := map[string]any{
 		"title": "hello world",
@@ -1038,6 +1044,7 @@ func TestRound67Cov_RHSExprMethodsRegexTemporalAndStreams(t *testing.T) {
 }
 
 func TestRound67Cov_Round54AndRound60ProcessorsFieldValAndReceivers(t *testing.T) {
+	t.Parallel()
 	// 1. Round54 equals, ValueRange, Clock, URI, URL, Predicate.
 	r54Src := `
 		class Box {
@@ -1269,6 +1276,7 @@ func TestRound67Cov_Round54AndRound60ProcessorsFieldValAndReceivers(t *testing.T
 }
 
 func TestRound67Cov_Round54URIURLLocaleClockOffsetTimeAndErrors(t *testing.T) {
+	t.Parallel()
 	// User class custom toString/hashCode/equals/static method + instance method paths.
 	userClassSrc := `
 		class Box {
@@ -1464,6 +1472,7 @@ func TestRound67Cov_Round54URIURLLocaleClockOffsetTimeAndErrors(t *testing.T) {
 }
 
 func TestRound67Cov_EvalRHSAndStaticErrorAndEdgeClusters(t *testing.T) {
+	t.Parallel()
 	// Block 1: BigDecimal, BigInteger, BitSet.
 	bdScript := `
 		BigDecimal bd1 = new BigDecimal("12.345");
@@ -1840,6 +1849,7 @@ func TestRound67Cov_EvalRHSAndStaticErrorAndEdgeClusters(t *testing.T) {
 }
 
 func TestRound67Cov_Round59AssignStreamsAndRound60DocValuesAndRound61_62(t *testing.T) {
+	t.Parallel()
 	// Round59 compound assignments via ctx, UpdateMetadataVal, static class fields, and lazy streams.
 	upRaw, _, err := ApplyUpdateWithResult(json.RawMessage(`{"cnt":10,"nested":{"v":2}}`), &UpdateRequest{
 		MetaID:    "id1",
@@ -2121,6 +2131,7 @@ func TestRound67Cov_Round59AssignStreamsAndRound60DocValuesAndRound61_62(t *test
 }
 
 func TestRound67Cov_HighYieldEvalCoreAndStatements(t *testing.T) {
+	t.Parallel()
 	// 1. User-object collection statement dispatch & null-safe collection statements (execSimpleStmt).
 	stmtColSrc := `
 		class UC {
@@ -2468,6 +2479,7 @@ func TestRound67Cov_HighYieldEvalCoreAndStatements(t *testing.T) {
 }
 
 func TestRound67Cov_HighYieldErrorPropagationAndRound54To63Helpers(t *testing.T) {
+	t.Parallel()
 	// Float32 compound assign, BigDecimal RoundingModes, Math.getExponent, strict parse, ClassCastException.
 	okScript := `
 		float f = 10.0f;
@@ -2634,6 +2646,7 @@ func TestRound67Cov_HighYieldErrorPropagationAndRound54To63Helpers(t *testing.T)
 }
 
 func TestRound67Cov_Round3ExactTargetsAndBranches(t *testing.T) {
+	t.Parallel()
 	// 1. round62.go evalEnumReceiverMethodRound62, MergeCompositeEmittedMaps, EvalEmitContext composite_agg, Dissect +append.
 	nilArg := func() ([]any, error) { return []any{nil}, nil }
 	twoStrArgs := func() ([]any, error) { return []any{"FULL", "en"}, nil }
@@ -2919,6 +2932,7 @@ func TestRound67Cov_Round3ExactTargetsAndBranches(t *testing.T) {
 }
 
 func TestRound67Cov_Round4MegaEvalAndRoundHarvest(t *testing.T) {
+	t.Parallel()
 	// 1. OffsetTime / Year / MonthDay / ZonedDateTime ChronoField.with(...) + DateTimeFormatter presets + Streams/Collectors::new + BigDecimal bounds.
 	megaFeatureSrc := `
 		OffsetTime ot = OffsetTime.parse("14:20:30+02:00");
@@ -3196,6 +3210,7 @@ func TestRound67Cov_Round4MegaEvalAndRoundHarvest(t *testing.T) {
 }
 
 func TestRound67Cov_Round5FinalHarvestTarget950Plus(t *testing.T) {
+	t.Parallel()
 	// 1. round59 evalAssignExprRound59Painless direct coverage (ctx._source, ctx.op, params._source, nested map entry, static field, user object field) + execSimpleStmt bracketed compound assign.
 	ctxDoc := map[string]any{"cnt": int64(10), "sub": map[string]any{"x": int64(2)}}
 	ctxParams := map[string]any{"_ctx_op": "index"}
@@ -3404,6 +3419,7 @@ func TestRound67Cov_Round5FinalHarvestTarget950Plus(t *testing.T) {
 }
 
 func TestRound67Cov_Round6CrossOver950Target(t *testing.T) {
+	t.Parallel()
 	// 1. round61 regex cache hit, unbounded repeat syntax, IPv4-mapped IPv6 & arity errors, DenseVector.getVectorValue.
 	if _, err := CompileBoundedRawRegex("abc_hit_test"); err != nil {
 		t.Fatal(err)
@@ -3576,6 +3592,7 @@ func TestRound67Cov_Round6CrossOver950Target(t *testing.T) {
 }
 
 func TestRound67Cov_FinalPushPast950Statements(t *testing.T) {
+	t.Parallel()
 	// 1. Typed-nil wrapper defensive guards in round60.go + round61.go.
 	nilWrappers := []any{
 		(*GeoPointVal)(nil),

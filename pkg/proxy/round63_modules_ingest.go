@@ -6149,7 +6149,7 @@ func patchEQLHitFieldsRound63(hm map[string]any, normDoc map[string]any, reqFiel
 	// Populate requested search-time runtime fields into `hm["fields"]` if missing
 	for _, pat := range requestedNames {
 		for rmName := range rmDefs {
-			if matchSimpleWildcard(pat, rmName) && fieldsMap[rmName] == nil {
+			if matchWildcardPattern(pat, rmName) && fieldsMap[rmName] == nil {
 				if val := normDoc[rmName]; val != nil {
 					if arr, okA := val.([]any); okA {
 						fieldsMap[rmName] = arr

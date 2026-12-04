@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound69Cov2Painless_DayMonthYearAndTemporal(t *testing.T) {
+	t.Parallel()
 	// DayOfWeek & Month .getValue(), .plus(), .minus()
 	dowCases := []struct {
 		expr string
@@ -155,6 +156,7 @@ func TestRound69Cov2Painless_DayMonthYearAndTemporal(t *testing.T) {
 }
 
 func TestRound69Cov2Painless_StaticCallsMathArraysStreams(t *testing.T) {
+	t.Parallel()
 	// Math.getExponent and exact overflow paths
 	expCases := []struct {
 		expr string
@@ -251,6 +253,7 @@ func TestRound69Cov2Painless_StaticCallsMathArraysStreams(t *testing.T) {
 }
 
 func TestRound69Cov2Painless_ExecStmtContainersAndReceivers(t *testing.T) {
+	t.Parallel()
 	// ctx.clear(), ctx['_source'], ctx.get('_index'/'_id'/'_routing'/'_version'/'op'/'_source'), ctx.remove(...)
 	src := map[string]any{"a": int64(1), "b": int64(2)}
 	params := map[string]any{
@@ -412,6 +415,7 @@ func TestRound69Cov2Painless_ExecStmtContainersAndReceivers(t *testing.T) {
 }
 
 func TestRound69Cov2Painless_BitSetBigDecimalBigIntAndErrors(t *testing.T) {
+	t.Parallel()
 	// BigDecimal & BigInteger methods + errors
 	okExprs := []string{
 		`new BigDecimal('10').divide(new BigDecimal('4'))`,
@@ -504,6 +508,7 @@ func TestRound69Cov2Painless_BitSetBigDecimalBigIntAndErrors(t *testing.T) {
 }
 
 func TestRound69Cov2Painless_Round57To62AndEvalDepth(t *testing.T) {
+	t.Parallel()
 	// Inc/dec on ctx._source nested, local typed var, user object field, and immutable nested parent error
 	src := map[string]any{"nested": map[string]any{"n": int64(5)}, "x": "hello"}
 	gotInc, err := Eval(src, `
@@ -613,6 +618,7 @@ func TestRound69Cov2Painless_Round57To62AndEvalDepth(t *testing.T) {
 }
 
 func TestRound69Cov2Painless_ConstructorsProcessorsStreamsAndLoops(t *testing.T) {
+	t.Parallel()
 	// eval.go: painlessValuesEqual nested slice/map & BigInteger equality; execForStatement loops; Stream.iterate/Collectors
 	gotEq, err := Eval(nil, `
 		def a = [[1, 2], ['k': 3]];
