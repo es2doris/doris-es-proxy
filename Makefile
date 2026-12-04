@@ -103,6 +103,8 @@ fuzz:
 	go test -fuzz='^FuzzDynamicRBACMultiTargetAndFLSDLSR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzSemanticTextChunkingAndInferenceBoundsR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzTextSimilarityRerankerAndRetrieverBoundsR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzRound72FrequentItemSetsAndLTRDepthBounds$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzRound72SQLTranslateAndMSearchRBAC$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzDLSTemplateAndAliasRoleIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzSecondaryEndpointsRBACDLSFLSAndRerouteR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzWatcherInProcessPathAndAuthIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy

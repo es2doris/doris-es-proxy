@@ -1638,6 +1638,20 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
 		return
 	}
+	var authTargets []string
+	if fromTarget := strings.TrimSpace(stmt.from); fromTarget != "" {
+		targets := s.resolveTargetIndices(fromTarget)
+		if len(targets) == 0 && !hasExclusionOrWildcard(fromTarget) {
+			targets = []string{s.resolveIndexName(fromTarget)}
+		}
+		var rbacSt int
+		var rbacET, rbacER string
+		authTargets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(r, fromTarget, targets, []string{"read", "manage", "all"})
+		if rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+	}
 	fetchSize := 1000
 	if fs, okF := toInt64(body["fetch_size"]); okF && fs > 0 {
 		fetchSize = int(fs)
@@ -1665,6 +1679,15 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+	if len(authTargets) > 0 && len(mappedFields) > 0 {
+		if flsRules := s.resolveFLSRulesForRequestR70(r, authTargets); len(flsRules) > 0 {
+			for fn := range mappedFields {
+				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
+					delete(mappedFields, fn)
+				}
+			}
+		}
+	}
 	hasAgg := len(stmt.groupBy) > 0
 	var selectFields []any
 	hasStar := false
@@ -1913,6 +1936,15 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 		}
 		s.mu.RUnlock()
+		if len(authorizedIndices) > 0 && len(fieldTypes) > 0 {
+			if flsRules := s.resolveFLSRulesForRequestR70(r, authorizedIndices); len(flsRules) > 0 {
+				for fn := range fieldTypes {
+					if aggFieldDeniedByFLSRulesR69(fn, authorizedIndices, flsRules) {
+						delete(fieldTypes, fn)
+					}
+				}
+			}
+		}
 		if len(matchedSchemas) == 0 {
 			writeESError(w, http.StatusBadRequest, "verification_exception", fmt.Sprintf("Found 1 problem\nline 1:1: Unknown index [%s]", targetTbl))
 			return
@@ -2139,6 +2171,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 		}
 		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+		if len(mappedFields) > 0 && stmt.from != "" {
+			sqlTargets := s.resolveTargetIndices(stmt.from)
+			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
+				sqlTargets = []string{s.resolveIndexName(stmt.from)}
+			}
+			if flsRules := s.resolveFLSRulesForRequestR70(r, sqlTargets); len(flsRules) > 0 {
+				for fn := range mappedFields {
+					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+						delete(mappedFields, fn)
+					}
+				}
+			}
+		}
 		if hasStar {
 			colSet := make(map[string]bool)
 			for k := range mappedFields {

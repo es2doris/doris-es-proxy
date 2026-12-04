@@ -15356,6 +15356,7 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		ensureMLPrepackagedModelsSafe(s)
 		s.mu.RLock()
 		watchCount := len(s.watches)
 		ilmCount := len(s.ilmPolicies)
@@ -15427,6 +15428,20 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 				}
 			}
 		}
+		mlTotalJobs := len(s.mlJobs)
+		closedJobsCnt := 0
+		openedJobsCnt := 0
+		for _, job := range s.mlJobs {
+			if strVal(job["state"]) == "opened" {
+				openedJobsCnt++
+			} else {
+				closedJobsCnt++
+			}
+		}
+		mlResultsClosed := isMLResultsIndexClosedLocked(s, ".ml-anomalies-shared")
+		mlDatafeedsCount := len(s.mlDatafeeds)
+		mlDFACount := len(s.mlDataFrameAnalytics)
+		mlTrainedModelsCount := len(s.mlTrainedModels)
 		s.mu.RUnlock()
 
 		var dlmMin, dlmMax, dlmAvg int64
@@ -15538,16 +15553,6 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 			"policy_count": ilmCount,
 			"policy_stats": []any{},
 		}
-		ensureMLPrepackagedModelsLocked(s)
-		closedJobsCnt := 0
-		openedJobsCnt := 0
-		for _, job := range s.mlJobs {
-			if strVal(job["state"]) == "opened" {
-				openedJobsCnt++
-			} else {
-				closedJobsCnt++
-			}
-		}
 		mkMLJobUsageEntry := func(cnt int) map[string]any {
 			return map[string]any{
 				"count":      cnt,
@@ -15558,22 +15563,22 @@ func (s *Server) handleXPackAPI(w http.ResponseWriter, r *http.Request, segs []s
 			}
 		}
 		mlJobsUsage := map[string]any{
-			"_all": mkMLJobUsageEntry(len(s.mlJobs)),
+			"_all": mkMLJobUsageEntry(mlTotalJobs),
 		}
-		if len(s.mlJobs) > 0 && !isMLResultsIndexClosedLocked(s, ".ml-anomalies-shared") {
+		if mlTotalJobs > 0 && !mlResultsClosed {
 			mlJobsUsage["closed"] = mkMLJobUsageEntry(closedJobsCnt)
 			mlJobsUsage["opened"] = mkMLJobUsageEntry(openedJobsCnt)
 		}
 		usage["ml"] = map[string]any{
 			"available":                 true,
 			"enabled":                   true,
-			"datafeeds":                 map[string]any{"_all": map[string]any{"count": len(s.mlDatafeeds)}},
+			"datafeeds":                 map[string]any{"_all": map[string]any{"count": mlDatafeedsCount}},
 			"jobs":                      mlJobsUsage,
 			"node_count":                1,
-			"data_frame_analytics_jobs": map[string]any{"_all": map[string]any{"count": len(s.mlDataFrameAnalytics)}},
+			"data_frame_analytics_jobs": map[string]any{"_all": map[string]any{"count": mlDFACount}},
 			"inference": map[string]any{
 				"ingest_processors": map[string]any{},
-				"trained_models":    map[string]any{"_all": map[string]any{"count": len(s.mlTrainedModels)}},
+				"trained_models":    map[string]any{"_all": map[string]any{"count": mlTrainedModelsCount}},
 			},
 		}
 		usage["monitoring"] = map[string]any{
@@ -18365,6 +18370,9 @@ func (s *Server) handleMLCalendars(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", fmt.Sprintf("A calendar with id [%s] already exists", calID))
 			return
 		}
+		if len(s.mlCalendars) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.mlCalendars, maxAdminStoreEntriesR67)
+		}
 		s.mlCalendars[calID] = entry
 		cp := mlCalendarPublicView(entry)
 		s.mu.Unlock()
@@ -18572,6 +18580,9 @@ func (s *Server) handleMLFilters(w http.ResponseWriter, r *http.Request, segs []
 			s.mu.Unlock()
 			writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", fmt.Sprintf("A filter with id [%s] already exists", filterID))
 			return
+		}
+		if len(s.mlFilters) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.mlFilters, maxAdminStoreEntriesR67)
 		}
 		s.mlFilters[filterID] = entry
 		cp := mlFilterPublicView(entry)

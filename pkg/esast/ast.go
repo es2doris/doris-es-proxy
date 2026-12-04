@@ -26,12 +26,13 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 var autoIDCounter uint64
@@ -10135,7 +10136,7 @@ func (fs *FrequentItemSetsFieldSpec) UnmarshalJSON(data []byte) error {
 			if err := json.Unmarshal(t, &pat); err != nil {
 				return nil, "", err
 			}
-			if _, err := regexp.Compile(pat); err != nil {
+			if _, err := saferegex.Compile(pat); err != nil {
 				return nil, "", fmt.Errorf("illegal_argument_exception: [frequent_item_sets] invalid regex pattern [%s]: %w", pat, err)
 			}
 			return nil, pat, nil

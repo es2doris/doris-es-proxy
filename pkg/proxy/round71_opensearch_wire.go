@@ -39,6 +39,9 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 		if s.searchPipelines == nil {
 			s.searchPipelines = make(map[string]map[string]any)
 		}
+		if _, existed := s.searchPipelines[rawID]; !existed && len(s.searchPipelines) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.searchPipelines, maxAdminStoreEntriesR67)
+		}
 		s.searchPipelines[rawID] = deepCloneDocMap(body)
 		s.mu.Unlock()
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
@@ -528,6 +531,9 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 			"_primary_term": int64(1),
 			"policy":        policyObj,
 		}
+		if !exists && len(s.ismPolicies) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.ismPolicies, maxAdminStoreEntriesR67)
+		}
 		s.ismPolicies[id] = deepCloneDocMap(recObj)
 		s.mu.Unlock()
 		status := http.StatusOK
@@ -639,6 +645,9 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 	updated := 0
 	for _, idxName := range targets {
 		if isAdd {
+			if _, existed := s.ismManagedIndices[idxName]; !existed && len(s.ismManagedIndices) >= maxAdminStoreEntriesR67 {
+				evictFIFOEntriesLockedR67(s.ismManagedIndices, maxAdminStoreEntriesR67)
+			}
 			s.ismManagedIndices[idxName] = map[string]any{
 				"index":     idxName,
 				"policy_id": policyID,

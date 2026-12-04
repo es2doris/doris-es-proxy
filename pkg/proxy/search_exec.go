@@ -456,7 +456,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	s.applyDocTypeToSearchResponseRound60(resp, r)
 	if r.URL.Query().Get("doris_explain") == "true" || r.URL.Query().Get("doris_explain") == "1" ||
 		r.URL.Query().Get("_doris_explain") == "true" || r.URL.Query().Get("_doris_explain") == "1" {
-		resp["_doris_explain"] = s.buildDorisExplainObject(r.Context(), rawIndex, &req)
+		resp["_doris_explain"] = s.buildDorisExplainObject(withHTTPRequestCtxR69(r.Context(), r), rawIndex, &req)
 	}
 	if isTruthyBoolQueryParam(r, "typed_keys") {
 		if aggsMap, ok := resp["aggregations"].(map[string]any); ok {
@@ -694,7 +694,16 @@ func (s *Server) handleDorisExplain(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, s.buildDorisExplainObject(r.Context(), r.PathValue("index"), &req))
+	explainObj := s.buildDorisExplainObject(withHTTPRequestCtxR69(r.Context(), r), r.PathValue("index"), &req)
+	if errObj, hasErr := explainObj["error"].(map[string]any); hasErr {
+		st := http.StatusForbidden
+		if rawSt, ok := explainObj["status"].(int); ok && rawSt >= 400 {
+			st = rawSt
+		}
+		writeESError(w, st, strVal(errObj["type"]), strVal(errObj["reason"]))
+		return
+	}
+	writeJSON(w, http.StatusOK, explainObj)
 }
 
 func (s *Server) handleDorisDDL(w http.ResponseWriter, r *http.Request) {
@@ -727,6 +736,32 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 	if len(targets) == 0 && !hasExclusionOrWildcard(rawIndexPattern) {
 		targets = []string{s.resolveIndexName(rawIndexPattern)}
 	}
+	r := httpRequestFromContextR69(ctx)
+	if r != nil {
+		authTargets, statusCode, errType, errReason := s.filterAuthorizedTargetsStatusR68(r, rawIndexPattern, targets, []string{"read", "manage", "all"})
+		if statusCode != 0 {
+			return map[string]any{
+				"status": statusCode,
+				"error": map[string]any{
+					"type":   errType,
+					"reason": errReason,
+				},
+			}
+		}
+		targets = authTargets
+		if len(aliasFilters) > 0 {
+			allowedSet := make(map[string]struct{}, len(targets))
+			for _, t := range targets {
+				allowedSet[t] = struct{}{}
+			}
+			for k := range aliasFilters {
+				if _, ok := allowedSet[k]; !ok {
+					delete(aliasFilters, k)
+				}
+			}
+		}
+		aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+	}
 	if req != nil {
 		s.resolveStoredScriptsInSearchRequest(req)
 		if hasTermsLookupInSearchRequest(req) {
@@ -745,7 +780,7 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 			reqRT = req.RuntimeMappings
 		}
 		subReq := applyIndexAliasFilter(req, aliasFilters[indexName])
-		trOpts := s.effectiveTranspileOptsForIndexR62Search(nil, indexName, idxSchema, reqRT)
+		trOpts := s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, reqRT)
 		s.populateCorpusBM25StatsIfNeededR66(ctx, idxSchema, subReq, &trOpts)
 		tr := transpiler.NewTranspiler(idxSchema, trOpts)
 		plan, err := tr.BuildSearchPlan(subReq)
@@ -995,7 +1030,23 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			targetIdx = pitIdx
+			pitTargets := s.resolveTargetIndices(targetIdx)
+			if len(pitTargets) == 0 && targetIdx != "" && !hasExclusionOrWildcard(targetIdx) {
+				pitTargets = []string{s.resolveIndexName(targetIdx)}
+			}
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, pitTargets, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+				responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
+				continue
+			}
 		} else {
+			earlyTargets := s.resolveTargetIndices(targetIdx)
+			if len(earlyTargets) == 0 && targetIdx != "" && !hasExclusionOrWildcard(targetIdx) {
+				earlyTargets = []string{s.resolveIndexName(targetIdx)}
+			}
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, earlyTargets, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+				responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
+				continue
+			}
 			var ignOverride *bool
 			if b, okB := parseOptionalBoolAny(hdr.IgnoreUnavailable); okB {
 				ignOverride = &b

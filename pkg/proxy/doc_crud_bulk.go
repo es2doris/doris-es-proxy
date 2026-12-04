@@ -632,7 +632,8 @@ func (s *Server) handleHeadDoc(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		hit, found = s.applyUnrefreshedSnapshotToReadDocR61CRUD(indexName, docID, hit, found, realtime)
 	}
-	if err != nil || !found || !docMatchesLegacyReadTypeR61CRUD(s, r, idxSchema, "") || !s.docMatchesRequestRouting(indexName, docID, effRouting) || (hit != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, hit.EffectiveSource(), aliasFilter)) {
+	headDLSFilter := combineQueryWithAliasFilter(aliasFilter, s.applyDynamicDLSFiltersR67(r, []string{indexName}, nil)[indexName])
+	if err != nil || !found || !docMatchesLegacyReadTypeR61CRUD(s, r, idxSchema, "") || !s.docMatchesRequestRouting(indexName, docID, effRouting) || (hit != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, hit.EffectiveSource(), headDLSFilter)) {
 		if st := s.getOrCreateIndexLiveStats(indexName); st != nil {
 			st.getTotal.Add(1)
 			st.getMissingTotal.Add(1)
@@ -1107,7 +1108,7 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 		if readErr != nil {
 			continue
 		}
-		if !s.checkItemRBACR68(r, idxName, []string{"read", "view_index_metadata", "manage", "all"}) {
+		if !s.checkItemRBACR68(r, idxName, []string{"read", "manage", "all"}) {
 			continue
 		}
 		idsByIndex[idxName] = append(idsByIndex[idxName], spec.ID)
@@ -1215,7 +1216,7 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 			docsOut = append(docsOut, errItem)
 			continue
 		}
-		if !s.checkItemRBACR68(r, idxName, []string{"read", "view_index_metadata", "manage", "all"}) {
+		if !s.checkItemRBACR68(r, idxName, []string{"read", "manage", "all"}) {
 			secReason := fmt.Sprintf("action [indices:data/read/mget] is unauthorized for index [%s]", idxName)
 			errItem := map[string]any{
 				"_index": idxName,
@@ -1493,9 +1494,11 @@ func (s *Server) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	delDLSFilter := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{indexName}, nil, []string{"delete", "write", "manage", "all", "read"})[indexName]
 	docFound := found && existingHit != nil &&
 		s.docMatchesRequestRouting(indexName, docID, effRouting) &&
-		(aliasFilter == nil || s.docMatchesAliasFilter(r.Context(), indexName, docID, existingHit.EffectiveSource(), aliasFilter))
+		(aliasFilter == nil || s.docMatchesAliasFilter(r.Context(), indexName, docID, existingHit.EffectiveSource(), aliasFilter)) &&
+		(delDLSFilter == nil || s.docMatchesAliasFilter(r.Context(), indexName, docID, existingHit.EffectiveSource(), delDLSFilter))
 	var curVer int64
 	var curSeqNo int64
 	occFound := docFound
@@ -1507,7 +1510,8 @@ func (s *Server) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
 			occFound = true
 			curVer = extTomb
 			curSeqNo = s.getDocSeqNo(indexName, docID, extTomb)
-		} else if existingHit != nil && existingHit.Version > 0 && existingHit.Version < 1_000_000_000_000 {
+		} else if existingHit != nil && existingHit.Version > 0 && existingHit.Version < 1_000_000_000_000 &&
+			(delDLSFilter == nil || s.docMatchesAliasFilter(r.Context(), indexName, docID, existingHit.EffectiveSource(), delDLSFilter)) {
 			occFound = true
 			curVer = existingHit.Version
 			curSeqNo = s.getDocSeqNo(indexName, docID, existingHit.Version)
@@ -1757,6 +1761,14 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusNotFound, "document_missing_exception", fmt.Sprintf("[%s]: document missing", docID))
 		return
 	}
+	if updDLSFilter := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{indexName}, nil, []string{"write", "index", "manage", "all", "read"})[indexName]; found && updDLSFilter != nil && (existingHit == nil || !s.docMatchesAliasFilter(r.Context(), indexName, docID, existingHit.Source, updDLSFilter)) {
+		if hasUpsert {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/update] is unauthorized for document [%s]", docID))
+			return
+		}
+		writeESError(w, http.StatusNotFound, "document_missing_exception", fmt.Sprintf("[%s]: document missing", docID))
+		return
+	}
 	if !found && !hasUpsert {
 		writeESError(w, http.StatusNotFound, "document_missing_exception", fmt.Sprintf("[%s]: document missing", docID))
 		return
@@ -1937,7 +1949,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				if found && existingHit != nil {
 					dropSrc = existingHit.Source
 				}
-				if getObj := s.buildUpdateGetResultRound59(r.Context(), indexName, docID, effRouting, dropVer, dropSrc, found && len(dropSrc) > 0, effUpdateSF, updFieldSpecs); getObj != nil {
+				if getObj := s.buildUpdateGetResultRound59(withHTTPRequestCtxR69(r.Context(), r), indexName, docID, effRouting, dropVer, dropSrc, found && len(dropSrc) > 0, effUpdateSF, updFieldSpecs); getObj != nil {
 					dropResp["get"] = getObj
 				}
 				writeJSON(w, http.StatusOK, dropResp)
@@ -2175,7 +2187,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	if opResult != "deleted" {
 		hasDoc := (found || opResult == "created" || opResult == "updated") && len(mutatedSource) > 0
 		if hasDoc || (!found && opResult == "noop") {
-			if getObj := s.buildUpdateGetResultRound59(r.Context(), indexName, docID, effRouting, reportedVer, mutatedSource, hasDoc, effUpdateSF, updFieldSpecs); getObj != nil {
+			if getObj := s.buildUpdateGetResultRound59(withHTTPRequestCtxR69(r.Context(), r), indexName, docID, effRouting, reportedVer, mutatedSource, hasDoc, effUpdateSF, updFieldSpecs); getObj != nil {
 				s.applyDocTypeFieldRound60(getObj, r, "")
 				if found || opResult == "created" || opResult == "updated" {
 					getObj["_seq_no"] = reportedSeq
@@ -4478,7 +4490,20 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		docFoundForOCC := wasExistingBeforeOp && (opAliasFilter == nil || s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingBeforeOp.Source, opAliasFilter))
+		opReq := r
+		if op.Index != "" {
+			opReq = r.WithContext(withRequestedTargetCtxR71(r.Context(), op.Index))
+		}
+		var opDLSFilter *esast.Query
+		switch op.Action {
+		case "delete":
+			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"delete", "write", "manage", "all", "read"})[targetIndex]
+		case "update":
+			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "manage", "all", "read"})[targetIndex]
+		}
+		docFoundForOCC := wasExistingBeforeOp &&
+			(opAliasFilter == nil || s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingBeforeOp.Source, opAliasFilter)) &&
+			(opDLSFilter == nil || s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingBeforeOp.Source, opDLSFilter))
 		var curVerForOCC int64
 		var curSeqForOCC int64
 		if docFoundForOCC {
@@ -4526,7 +4551,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if found && !docMatchesBulkRouting(targetIndex, op.ID, effRouting) {
 				found = false
 			}
-			if !found || (opAliasFilter != nil && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingHit.Source, opAliasFilter)) {
+			if !found ||
+				(opAliasFilter != nil && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingHit.Source, opAliasFilter)) ||
+				(opDLSFilter != nil && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingHit.Source, opDLSFilter)) {
 				nfVer := int64(1)
 				nfSeq := int64(0)
 				if hasAssignedVer {
@@ -4632,6 +4659,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if found && opAliasFilter != nil && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingHit.Source, opAliasFilter) {
 				if upd.DocAsUpsert || upd.Upsert != nil || upd.ScriptedUpsert {
 					appendBulkErrItem(targetIndex, op.ID, http.StatusConflict, "version_conflict_engine_exception", fmt.Sprintf("[%s]: version conflict, document belongs to another alias partition", op.ID))
+					continue
+				}
+				appendBulkErrItem(targetIndex, op.ID, http.StatusNotFound, "document_missing_exception", fmt.Sprintf("[%s]: document missing", op.ID))
+				continue
+			}
+			if found && opDLSFilter != nil && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingHit.Source, opDLSFilter) {
+				if upd.DocAsUpsert || upd.Upsert != nil || upd.ScriptedUpsert {
+					appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/update] is unauthorized for document [%s]", op.ID))
 					continue
 				}
 				appendBulkErrItem(targetIndex, op.ID, http.StatusNotFound, "document_missing_exception", fmt.Sprintf("[%s]: document missing", op.ID))
@@ -4774,7 +4809,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				if bulkUpdateSF != nil && !bulkUpdateSF.Disabled {
 					if found && len(merged) > 0 {
 						noopGet := map[string]any{"found": true}
-						if filteredSrc, ok := filterDocumentSourceRound59(merged, roSchema, bulkUpdateSF); ok {
+						redactedMerged := s.applyFLSToRawDocBytesR68(opReq, targetIndex, merged)
+						if filteredSrc, ok := filterDocumentSourceRound59(redactedMerged, roSchema, bulkUpdateSF); ok {
 							noopGet["_source"] = filteredSrc
 						}
 						noopEntry["get"] = noopGet
@@ -4846,7 +4882,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 						if bulkUpdateSF != nil && !bulkUpdateSF.Disabled {
 							if found && len(existingHit.Source) > 0 {
 								dropGet := map[string]any{"found": true}
-								if filteredSrc, ok := filterDocumentSourceRound59(existingHit.Source, roSchema, bulkUpdateSF); ok {
+								redactedDrop := s.applyFLSToRawDocBytesR68(opReq, targetIndex, existingHit.Source)
+								if filteredSrc, ok := filterDocumentSourceRound59(redactedDrop, roSchema, bulkUpdateSF); ok {
 									dropGet["_source"] = filteredSrc
 								}
 								dropEntry["get"] = dropGet
@@ -5207,7 +5244,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 		if op.Action == "update" && bulkUpdateSF != nil && !bulkUpdateSF.Disabled && !deleted && len(sourceToShred) > 0 {
 			updGet := map[string]any{"found": true}
-			if filteredSrc, ok := filterDocumentSourceRound59(sourceToShred, idxSchema, bulkUpdateSF); ok {
+			redactedUpd := s.applyFLSToRawDocBytesR68(opReq, targetIndex, sourceToShred)
+			if filteredSrc, ok := filterDocumentSourceRound59(redactedUpd, idxSchema, bulkUpdateSF); ok {
 				updGet["_source"] = filteredSrc
 			}
 			itemMap["get"] = updGet

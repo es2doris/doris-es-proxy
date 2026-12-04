@@ -31,6 +31,7 @@ type mlServerExtra struct {
 	jobSnapshots        map[string][]map[string]any
 	jobSnapshotUpgrades map[string]map[string]any
 	inferenceCacheHits  map[string]map[string]bool
+	inferenceCacheOrder map[string][]string
 	jobModelBytes       map[string]int64
 	calEventSeq         int64
 }
@@ -60,7 +61,25 @@ func newMLExtra() *mlServerExtra {
 		jobSnapshots:        make(map[string][]map[string]any),
 		jobSnapshotUpgrades: make(map[string]map[string]any),
 		inferenceCacheHits:  make(map[string]map[string]bool),
+		inferenceCacheOrder: make(map[string][]string),
 		jobModelBytes:       make(map[string]int64),
+	}
+}
+
+const maxMLJobStateEntries = 10000
+
+func trimMLStateMapLocked(m map[string]any, limit int) {
+	if m == nil || limit <= 0 || len(m) <= limit {
+		return
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	excess := len(m) - limit
+	for i := 0; i < excess && i < len(keys); i++ {
+		delete(m, keys[i])
 	}
 }
 
@@ -880,8 +899,21 @@ func indexMLDocument(s *Server, indexName, docID string, doc map[string]any) err
 }
 
 func queryMLResultsDocs(s *Server, targetIndex string, query map[string]any, size int) ([]map[string]any, int, string, string) {
+	return queryMLResultsDocsWithReq(s, nil, targetIndex, query, size)
+}
+
+func queryMLResultsDocsWithReq(s *Server, r *http.Request, targetIndex string, query map[string]any, size int) ([]map[string]any, int, string, string) {
 	if s == nil {
 		return nil, http.StatusOK, "", ""
+	}
+	if r != nil {
+		targets := s.resolveTargetIndices(targetIndex)
+		if len(targets) == 0 && !hasExclusionOrWildcard(targetIndex) {
+			targets = []string{s.resolveIndexName(targetIndex)}
+		}
+		if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIndex, targets, []string{"read", "manage", "all"}); rbacSt != 0 {
+			return nil, rbacSt, rbacET, rbacER
+		}
 	}
 	s.mu.RLock()
 	if isMLResultsIndexClosedLocked(s, targetIndex) {
@@ -909,7 +941,16 @@ func queryMLResultsDocs(s *Server, targetIndex string, query map[string]any, siz
 			}
 		}
 	}
-	ctx := withSearchExecMetaR61Search(context.Background(), &searchExecMetaR61Search{isES8: true})
+	baseCtx := context.Background()
+	isES8 := true
+	if r != nil {
+		baseCtx = r.Context()
+		isES8 = s.isES8Mode(r)
+	}
+	ctx := withSearchExecMetaR61Search(baseCtx, &searchExecMetaR61Search{
+		httpReq: r,
+		isES8:   isES8,
+	})
 	resp, status, errType, errRsn := s.executeSearchRequest(ctx, targetIndex, req)
 	if errType != "" {
 		return nil, status, errType, errRsn
@@ -1552,6 +1593,15 @@ func stripMLJobGeneratedFields(job map[string]any) map[string]any {
 // Trained Model prepackaged seeding & alias/deployment validation
 // ============================================================================
 
+func ensureMLPrepackagedModelsSafe(s *Server) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	ensureMLPrepackagedModelsLocked(s)
+	s.mu.Unlock()
+}
+
 func ensureMLPrepackagedModelsLocked(s *Server) {
 	if s == nil {
 		return
@@ -1603,6 +1653,10 @@ func mlEvaluateToFloat32(v float64, useFloat32 bool) float64 {
 // evaluateMLDataFrame implements POST /_ml/data_frame/_evaluate with full
 // ES validation and metric calculation for outlier_detection, classification, regression.
 func evaluateMLDataFrame(s *Server, body map[string]any) (map[string]any, int, string, string) {
+	return evaluateMLDataFrameWithReq(s, nil, body)
+}
+
+func evaluateMLDataFrameWithReq(s *Server, r *http.Request, body map[string]any) (map[string]any, int, string, string) {
 	idxName := strings.TrimSpace(strVal(body["index"]))
 	if idxName == "" {
 		return nil, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: Required [index];"
@@ -1610,6 +1664,16 @@ func evaluateMLDataFrame(s *Server, body map[string]any) (map[string]any, int, s
 	evalMap, ok := body["evaluation"].(map[string]any)
 	if !ok || evalMap == nil {
 		return nil, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: Required [evaluation];"
+	}
+
+	if r != nil {
+		targets := s.resolveTargetIndices(idxName)
+		if len(targets) == 0 && !hasExclusionOrWildcard(idxName) {
+			targets = []string{s.resolveIndexName(idxName)}
+		}
+		if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, idxName, targets, []string{"read", "manage", "all"}); rbacSt != 0 {
+			return nil, rbacSt, rbacET, rbacER
+		}
 	}
 
 	s.mu.RLock()
@@ -1657,7 +1721,7 @@ func evaluateMLDataFrame(s *Server, body map[string]any) (map[string]any, int, s
 	if q, ok := body["query"].(map[string]any); ok && len(q) > 0 {
 		searchQuery = q
 	}
-	docs, st, et, er := queryMLResultsDocs(s, idxName, searchQuery, 10000)
+	docs, st, et, er := queryMLResultsDocsWithReq(s, r, idxName, searchQuery, 10000)
 	if et != "" {
 		return nil, st, et, er
 	}
@@ -2482,6 +2546,12 @@ func cleanupDeletedMLJobLocked(s *Server, jobID string, force bool) (int, string
 	delete(ex.jobLastDataTime, jobID)
 	delete(ex.jobSnapshots, jobID)
 	delete(ex.jobModelBytes, jobID)
+	prefix := jobID + ":"
+	for k := range ex.jobSnapshotUpgrades {
+		if strings.HasPrefix(k, prefix) {
+			delete(ex.jobSnapshotUpgrades, k)
+		}
+	}
 	ex.mu.Unlock()
 	return 0, "", ""
 }
@@ -2691,6 +2761,7 @@ func mergeMLJobStatsFromResultsIndex(s *Server, jobID string, job map[string]any
 	closed := isMLResultsIndexClosedLocked(s, resIdx)
 	aliasName := ".ml-anomalies-" + jobID
 	hasAlias := s.aliases != nil && len(s.aliases[aliasName]) > 0
+	hasResIdx := s.indices != nil && s.indices[resIdx] != nil
 	s.mu.RUnlock()
 	if closed {
 		return nil, http.StatusForbidden, "cluster_block_exception", fmt.Sprintf("index [%s] blocked by: [FORBIDDEN/4/index closed];", resIdx)
@@ -2716,7 +2787,7 @@ func mergeMLJobStatsFromResultsIndex(s *Server, jobID string, job map[string]any
 
 	var docModelStats map[string]any
 	var docDataCounts map[string]any
-	if hasAlias || (s.indices != nil && s.indices[resIdx] != nil) {
+	if hasAlias || hasResIdx {
 		target := aliasName
 		if !hasAlias {
 			target = resIdx
@@ -3529,7 +3600,7 @@ func mlProcessPostData(s *Server, r *http.Request, w http.ResponseWriter, jobID 
 		docsToIndex = append(docsToIndex, struct {
 			id  string
 			doc map[string]any
-		}{id: fmt.Sprintf("%s_%d_%d", jobID, bTS, bucketSpanSec), doc: bDoc})
+		}{id: fmt.Sprintf("%s_%d_%d", jobID, bTS, bucketSpanSec), doc: deepCloneDocMap(bDoc)})
 
 		for dIdx, dm := range dets {
 			rDoc := map[string]any{
@@ -3658,6 +3729,10 @@ func mlProcessPostData(s *Server, r *http.Request, w http.ResponseWriter, jobID 
 		}
 	}
 
+	trimMLStateMapLocked(pendingBuckets, maxMLJobStateEntries)
+	trimMLStateMapLocked(buckets, maxMLJobStateEntries)
+	trimMLStateMapLocked(recordsMap, maxMLJobStateEntries)
+	trimMLStateMapLocked(influencersMap, maxMLJobStateEntries)
 	job["_pending_buckets"] = pendingBuckets
 	job["_buckets"] = buckets
 	job["_records"] = recordsMap
@@ -3684,7 +3759,7 @@ func mlProcessPostData(s *Server, r *http.Request, w http.ResponseWriter, jobID 
 			docsToIndex = append(docsToIndex, struct {
 				id  string
 				doc map[string]any
-			}{id: fmt.Sprintf("%s_model_snapshot_1", jobID), doc: sDoc})
+			}{id: fmt.Sprintf("%s_model_snapshot_1", jobID), doc: deepCloneDocMap(sDoc)})
 		}
 		job["_snapshots"] = snaps
 	}
@@ -3914,6 +3989,7 @@ func mlForecastJob(s *Server, jobID string, r *http.Request, body map[string]any
 	job["_forecast_seq"] = seq
 	fid := fmt.Sprintf("fc_%d", seq)
 	fcs[fid] = map[string]any{"forecast_id": fid, "created_at": time.Now().UTC().UnixMilli()}
+	trimMLStateMapLocked(fcs, maxAdminStoreEntriesR67)
 	job["_forecasts"] = fcs
 	s.mu.Unlock()
 	return map[string]any{"acknowledged": true, "forecast_id": fid}, http.StatusOK, "", ""
@@ -4750,6 +4826,9 @@ func mlHandleModelSnapshotsRoute(s *Server, w http.ResponseWriter, r *http.Reque
 		case "_upgrade":
 			ex := getMLExtra(s)
 			ex.mu.Lock()
+			if len(ex.jobSnapshotUpgrades) >= maxAdminStoreEntriesR67 {
+				evictFIFOEntriesLockedR67(ex.jobSnapshotUpgrades, maxAdminStoreEntriesR67)
+			}
 			if _, hasRealState := matched["quantiles"]; hasRealState || strVal(matched["description"]) == "auto" {
 				ex.jobSnapshotUpgrades[jobID+":"+snapID] = map[string]any{"state": "stopped"}
 			} else {

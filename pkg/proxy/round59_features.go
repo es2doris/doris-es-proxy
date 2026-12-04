@@ -261,6 +261,9 @@ func (s *Server) buildUpdateGetResultRound59(
 	if !foundDoc || len(src) == 0 {
 		return map[string]any{"found": false}
 	}
+	if r := httpRequestFromContextR69(ctx); r != nil {
+		src = s.applyFLSToRawDocBytesR68(r, indexName, src)
+	}
 	getObj := map[string]any{
 		"found": true,
 	}

@@ -5249,14 +5249,32 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			}
 		}
 	}
-	if len(matches) == 0 && !policyExecuted && s != nil && (policyName != "" || len(policyIndices) > 0) {
+	enrichCtx := context.Background()
+	var enrichReq *http.Request
+	if doc != nil {
+		if origMeta, okOrig := doc["__internal_ingest_orig"].(map[string]any); okOrig && origMeta != nil {
+			if sp, okSP := origMeta["_security_principal"].(*securityPrincipalR67); okSP && sp != nil {
+				enrichReq = syntheticRequestWithPrincipalR72(enrichCtx, http.MethodPost, "/_enrich/_search", sp)
+				if enrichReq != nil {
+					enrichCtx = withSearchExecMetaR61Search(enrichCtx, &searchExecMetaR61Search{
+						httpReq: enrichReq,
+						isES8:   true,
+					})
+				}
+			}
+		}
+	}
+	if s != nil && enrichReq == nil && s.hasAuthConfiguredR68() {
+		enrichReq = syntheticRequestWithPrincipalR72(enrichCtx, http.MethodPost, "/_enrich/_search", nil)
+		if enrichReq != nil {
+			enrichCtx = withSearchExecMetaR61Search(enrichCtx, &searchExecMetaR61Search{
+				httpReq: enrichReq,
+				isES8:   true,
+			})
+		}
+	}
+	if len(matches) == 0 && !policyExecuted && s != nil && len(policyIndices) > 0 {
 		candIndices := append([]string(nil), policyIndices...)
-		if srcIdx, _ := specMap["source_index"].(string); srcIdx != "" {
-			candIndices = append(candIndices, srcIdx)
-		}
-		if policyName != "" {
-			candIndices = append(candIndices, policyName, strings.TrimSuffix(policyName, "-policy"), strings.TrimSuffix(policyName, "_policy"))
-		}
 		seenCand := make(map[string]bool, len(candIndices))
 		for _, cIdx := range candIndices {
 			if cIdx == "" || seenCand[cIdx] {
@@ -5267,13 +5285,26 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			if len(targets) == 0 {
 				continue
 			}
+			if enrichReq != nil {
+				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(enrichReq, cIdx, targets, []string{"read", "manage", "all"})
+				if rbacSt != 0 {
+					return false, fmt.Errorf("%s: %s", rbacET, rbacER)
+				}
+				targets = authTargets
+				if len(targets) == 0 {
+					continue
+				}
+			}
 			hadConfiguredSource = true
 			if policyType == "range" || policyType == "geo_match" {
 				scanLimit := 1000
-				resp, _, errType, _ := s.executeSearchRequest(context.Background(), cIdx, &esast.SearchRequest{
+				resp, respSt, errType, errRsn := s.executeSearchRequest(enrichCtx, cIdx, &esast.SearchRequest{
 					Query: policyQuery,
 					Size:  &scanLimit,
 				})
+				if errType != "" && (respSt == http.StatusUnauthorized || respSt == http.StatusForbidden) {
+					return false, fmt.Errorf("%s: %s", errType, errRsn)
+				}
 				if errType == "" {
 					if hitsEnv, ok := resp["hits"].(map[string]any); ok {
 						extractScanHit := func(h map[string]any) {
@@ -5339,10 +5370,13 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			if sz < 10 {
 				sz = 10
 			}
-			resp, _, errType, _ := s.executeSearchRequest(context.Background(), cIdx, &esast.SearchRequest{
+			resp, respSt, errType, errRsn := s.executeSearchRequest(enrichCtx, cIdx, &esast.SearchRequest{
 				Query: q,
 				Size:  &sz,
 			})
+			if errType != "" && (respSt == http.StatusUnauthorized || respSt == http.StatusForbidden) {
+				return false, fmt.Errorf("%s: %s", errType, errRsn)
+			}
 			extractExactHitsFromResp := func(rMap map[string]any) {
 				if hitsEnv, ok := rMap["hits"].(map[string]any); ok {
 					extractHitSource := func(h map[string]any) {
