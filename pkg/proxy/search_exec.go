@@ -1554,6 +1554,12 @@ func (s *Server) executeSearchRequest(
 	if req != nil && req.Retriever != nil && req.Retriever.TextSimilarityReranker != nil {
 		return s.executeTextSimilarityRerankerSearchR70(ctx, httpReq, rawIndexPattern, targets, req, start)
 	}
+	if req != nil && req.Retriever != nil && req.Retriever.Linear != nil {
+		return s.executeLinearRetrieverSearchR72(ctx, httpReq, rawIndexPattern, targets, req, start)
+	}
+	if req != nil && req.Query != nil && req.Query.Hybrid != nil {
+		return s.executeHybridQuerySearchR72(ctx, httpReq, rawIndexPattern, targets, req, start)
+	}
 	if req != nil && req.Rank != nil && req.Rank.RRF != nil {
 		return s.executeRRFSearchR62Search(ctx, httpReq, rawIndexPattern, targets, req, start)
 	}

@@ -2145,12 +2145,6 @@ func (s *Server) Handler() http.Handler {
 				s.handleHealthz(w, r)
 			case "readyz", "_readyz":
 				s.handleReadyz(w, r)
-			case "_xpack":
-				writeJSON(w, http.StatusOK, map[string]any{
-					"build":    map[string]any{"hash": "doris-es-proxy", "date": "2026-10-25T00:00:00Z"},
-					"license":  map[string]any{"type": "basic", "mode": "basic", "status": "active"},
-					"features": map[string]any{"security": map[string]any{"available": true, "enabled": true}},
-				})
 			case "_transform":
 				s.handleTransform(w, r)
 			case "_dangling":
@@ -2222,6 +2216,8 @@ func (s *Server) Handler() http.Handler {
 				s.handleScriptsAPI(w, r)
 			case segs[0] == "_search" && segs[1] == "template":
 				s.handleSearchTemplate(w, r)
+			case segs[0] == "_search" && segs[1] == "point_in_time":
+				s.handleOpenSearchPITR72(w, r, segs)
 			case segs[0] == "_render" && segs[1] == "template":
 				s.handleRenderSearchTemplate(w, r)
 			case segs[0] == "_msearch" && segs[1] == "template":
@@ -2539,6 +2535,10 @@ func (s *Server) Handler() http.Handler {
 			if segs[1] == "_search" && segs[2] == "template" {
 				r.SetPathValue("index", segs[0])
 				s.handleSearchTemplate(w, r)
+				return
+			}
+			if (segs[0] == "_search" && segs[1] == "point_in_time") || (segs[1] == "_search" && segs[2] == "point_in_time") {
+				s.handleOpenSearchPITR72(w, r, segs)
 				return
 			}
 			if segs[1] == "_msearch" && segs[2] == "template" {
@@ -3030,8 +3030,10 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 	verNum := s.effectiveClusterESVersionNumber(r)
 	if s.ESDistribution() == "opensearch" {
 		luceneVer := "9.10.0"
+		minIdxVer := "7.0.0"
 		if strings.HasPrefix(verNum, "3.") {
 			luceneVer = "10.1.0"
+			minIdxVer = "2.0.0"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"name":         "doris-es-proxy",
@@ -3046,7 +3048,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 				"build_snapshot":                      false,
 				"lucene_version":                      luceneVer,
 				"minimum_wire_compatibility_version":  "7.10.0",
-				"minimum_index_compatibility_version": "7.0.0",
+				"minimum_index_compatibility_version": minIdxVer,
 			},
 			"tagline": "The OpenSearch Project: https://opensearch.org/",
 		})

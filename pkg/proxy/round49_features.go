@@ -14236,6 +14236,8 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		}
 		if r.Method == http.MethodDelete {
 			s.mu.Lock()
+			nowMS := time.Now().UnixMilli()
+			pruneExpiredAsyncSearchesLockedR72(s.asyncSearches, nowMS)
 			entry, exists := s.asyncSearches[asyncID]
 			if !exists {
 				s.mu.Unlock()
@@ -14252,15 +14254,32 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 			return
 		}
-		s.mu.RLock()
+		var extendTTL time.Duration
+		hasExtendTTL := false
+		if r.URL != nil && r.URL.Query().Has("keep_alive") {
+			rawKA := strings.TrimSpace(r.URL.Query().Get("keep_alive"))
+			dur, err := parseESPositiveDuration(rawKA)
+			if err != nil {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", rawKA, err))
+				return
+			}
+			extendTTL = dur
+			hasExtendTTL = true
+		}
+		s.mu.Lock()
+		nowMS := time.Now().UnixMilli()
+		pruneExpiredAsyncSearchesLockedR72(s.asyncSearches, nowMS)
 		entry, exists := s.asyncSearches[asyncID]
 		var entryCopy map[string]any
 		var owner string
 		if exists && entry != nil {
 			owner, _ = entry["__owner_username"].(string)
+			if hasExtendTTL && (owner == "" || callerIsAdmin || caller == owner) {
+				entry["expiration_time_in_millis"] = nowMS + extendTTL.Milliseconds()
+			}
 			entryCopy = deepCloneDocMap(entry)
 		}
-		s.mu.RUnlock()
+		s.mu.Unlock()
 		if !exists {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
 			return
@@ -14359,6 +14378,22 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		waitTimeoutStr = strings.TrimSpace(r.URL.Query().Get("wait_for_completion_timeout"))
 	}
 	isZeroWait := waitTimeoutStr == "0" || waitTimeoutStr == "0s" || waitTimeoutStr == "0ms" || waitTimeoutStr == "0nanos"
+	keepAliveTTL := 24 * time.Hour
+	keepAliveRaw := ""
+	if ka, okKA := peekBody["keep_alive"].(string); okKA && strings.TrimSpace(ka) != "" {
+		keepAliveRaw = strings.TrimSpace(ka)
+	}
+	if r.URL != nil && r.URL.Query().Has("keep_alive") {
+		keepAliveRaw = strings.TrimSpace(r.URL.Query().Get("keep_alive"))
+	}
+	if keepAliveRaw != "" {
+		parsedKA, errKA := parseESPositiveDuration(keepAliveRaw)
+		if errKA != nil {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", keepAliveRaw, errKA))
+			return
+		}
+		keepAliveTTL = parsedKA
+	}
 
 	// Strip async-only body options before delegating to handleSearch
 	searchBytes := rawBodyBytes
@@ -14382,9 +14417,10 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		}
 	}
 	subReq := r.Clone(r.Context())
-	if subReq.URL != nil && subReq.URL.Query().Has("typed_keys") {
+	if subReq.URL != nil && (subReq.URL.Query().Has("typed_keys") || subReq.URL.Query().Has("keep_alive")) {
 		q := subReq.URL.Query()
 		q.Del("typed_keys")
+		q.Del("keep_alive")
 		subReq.URL.RawQuery = q.Encode()
 	}
 	subReq.Body = io.NopCloser(bytes.NewReader(searchBytes))
@@ -14437,7 +14473,7 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		"is_partial":                false,
 		"is_running":                false,
 		"start_time_in_millis":      nowMS,
-		"expiration_time_in_millis": nowMS + 86400000,
+		"expiration_time_in_millis": nowMS + keepAliveTTL.Milliseconds(),
 		"completion_time_in_millis": nowMS,
 		"response":                  searchResp,
 	}
@@ -14446,6 +14482,7 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 		if s.asyncSearches == nil {
 			s.asyncSearches = make(map[string]map[string]any)
 		}
+		pruneExpiredAsyncSearchesLockedR72(s.asyncSearches, nowMS)
 		evictBoundedAsyncRegistryLockedR62Admin(s.asyncSearches)
 		asyncID := nextAsyncSearchIDR62Admin()
 		outEnvelope["id"] = asyncID

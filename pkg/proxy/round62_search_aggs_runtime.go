@@ -11635,6 +11635,15 @@ func validateRetrieverDepthAndFanoutR71(ret *esast.RetrieverSpec, depth int) err
 				return err
 			}
 		}
+	case ret.Linear != nil:
+		if len(ret.Linear.Retrievers) > maxChildren {
+			return fmt.Errorf("retriever sub-retriever count exceeds maximum allowed [%d]", maxChildren)
+		}
+		for i := range ret.Linear.Retrievers {
+			if err := validateRetrieverDepthAndFanoutR71(ret.Linear.Retrievers[i].Retriever, depth+1); err != nil {
+				return err
+			}
+		}
 	case ret.Rule != nil:
 		return validateRetrieverDepthAndFanoutR71(ret.Rule.Retriever, depth+1)
 	case ret.TextSimilarityReranker != nil:

@@ -184,8 +184,6 @@ var unsupportedEndpointCapabilitiesR61Admin = map[string]bool{
 	"lazy_rollover_failure_store":   true,
 	"project_routing":               true,
 	"serverless":                    true,
-	"esql_lookup_join":              true,
-	"retriever_text_similarity":     true,
 	"searchable_snapshots_shared":   true,
 	"cross_cluster_replication_ilm": true,
 }

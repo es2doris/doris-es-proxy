@@ -221,8 +221,22 @@ type RetrieverSpec struct {
 	Standard               *StandardRetrieverSpec               `json:"standard,omitempty"`
 	KNN                    *KNNRetrieverSpec                    `json:"knn,omitempty"`
 	RRF                    *RRFRetrieverSpec                    `json:"rrf,omitempty"`
+	Linear                 *LinearRetrieverSpec                 `json:"linear,omitempty"`
 	Rule                   *RuleRetrieverSpec                   `json:"rule,omitempty"`
 	TextSimilarityReranker *TextSimilarityRerankerRetrieverSpec `json:"text_similarity_reranker,omitempty"`
+}
+
+type LinearSubRetrieverSpec struct {
+	Retriever  *RetrieverSpec `json:"retriever"`
+	Weight     *float64       `json:"weight,omitempty"`
+	Normalizer string         `json:"normalizer,omitempty"`
+}
+
+type LinearRetrieverSpec struct {
+	Retrievers     []LinearSubRetrieverSpec `json:"retrievers"`
+	RankWindowSize *int                     `json:"rank_window_size,omitempty"`
+	MinScore       *float64                 `json:"min_score,omitempty"`
+	Filter         QuerySlice               `json:"filter,omitempty"`
 }
 
 type StandardRetrieverSpec struct {
@@ -499,6 +513,45 @@ func (r *RetrieverSpec) UnmarshalJSON(data []byte) error {
 				return fmt.Errorf("illegal_argument_exception: [text_similarity_reranker] [min_score] must be a finite non-negative number")
 			}
 			r.TextSimilarityReranker = &tsr
+		case "linear":
+			var subMap map[string]json.RawMessage
+			if err := json.Unmarshal(v, &subMap); err != nil {
+				return fmt.Errorf("parsing_exception: [linear] retriever must be an object: %w", err)
+			}
+			for sk := range subMap {
+				switch sk {
+				case "retrievers", "rank_window_size", "min_score", "filter":
+				default:
+					return fmt.Errorf("parsing_exception: [linear] retriever unknown field [%s]", sk)
+				}
+			}
+			var lin LinearRetrieverSpec
+			if err := json.Unmarshal(v, &lin); err != nil {
+				return err
+			}
+			if len(lin.Retrievers) == 0 {
+				return fmt.Errorf("parsing_exception: [linear] retriever requires non-empty [retrievers]")
+			}
+			for i, sr := range lin.Retrievers {
+				if sr.Retriever == nil {
+					return fmt.Errorf("parsing_exception: [linear] retriever entry [%d] requires [retriever]", i)
+				}
+				if sr.Weight != nil && (*sr.Weight < 0 || math.IsNaN(*sr.Weight) || math.IsInf(*sr.Weight, 0)) {
+					return fmt.Errorf("illegal_argument_exception: [linear] retriever [weight] must be a finite non-negative number")
+				}
+				switch strings.ToLower(strings.TrimSpace(sr.Normalizer)) {
+				case "", "none", "minmax", "min_max", "l2":
+				default:
+					return fmt.Errorf("illegal_argument_exception: [linear] retriever unknown [normalizer] [%s]", sr.Normalizer)
+				}
+			}
+			if lin.RankWindowSize != nil && (*lin.RankWindowSize <= 0 || *lin.RankWindowSize > 10000) {
+				return fmt.Errorf("illegal_argument_exception: [linear] retriever [rank_window_size] must be between 1 and 10000")
+			}
+			if lin.MinScore != nil && (*lin.MinScore < 0 || math.IsNaN(*lin.MinScore) || math.IsInf(*lin.MinScore, 0)) {
+				return fmt.Errorf("illegal_argument_exception: [linear] retriever [min_score] must be a finite non-negative number")
+			}
+			r.Linear = &lin
 		default:
 			return fmt.Errorf("parsing_exception: unknown retriever [%s]", k)
 		}
@@ -637,6 +690,20 @@ func lowerRetrieverNode(ret *RetrieverSpec, req *SearchRequest) {
 				req.Query = combineFiltersAsQuery(ret.TextSimilarityReranker.Filter)
 			} else {
 				req.Query = &Query{Bool: &BoolQuery{Must: QuerySlice{*req.Query}, Filter: ret.TextSimilarityReranker.Filter}}
+			}
+		}
+	case ret.Linear != nil:
+		if len(ret.Linear.Retrievers) > 0 && ret.Linear.Retrievers[0].Retriever != nil {
+			lowerRetrieverNode(ret.Linear.Retrievers[0].Retriever, req)
+		}
+		if ret.Linear.MinScore != nil && req.MinScore == nil {
+			req.MinScore = ret.Linear.MinScore
+		}
+		if len(ret.Linear.Filter) > 0 {
+			if req.Query == nil {
+				req.Query = combineFiltersAsQuery(ret.Linear.Filter)
+			} else {
+				req.Query = &Query{Bool: &BoolQuery{Must: QuerySlice{*req.Query}, Filter: ret.Linear.Filter}}
 			}
 		}
 	}
@@ -2973,8 +3040,18 @@ type Query struct {
 	Percolate         *PercolateQuery             `json:"percolate,omitempty"`
 	Rule              *RuleQuerySpec              `json:"rule,omitempty"`
 	SparseVector      *SparseVectorQuerySpec      `json:"sparse_vector,omitempty"`
+	Hybrid            *HybridQuerySpec            `json:"hybrid,omitempty"`
 	Type              *TypeQuerySpec              `json:"type,omitempty"`
 	Name              string                      `json:"_name,omitempty"`
+}
+
+// HybridQuerySpec models the OpenSearch 2.x/3.x `hybrid` multi-clause query.
+type HybridQuerySpec struct {
+	Queries         QuerySlice `json:"queries,omitempty"`
+	PaginationDepth *int       `json:"pagination_depth,omitempty"`
+	Filter          *Query     `json:"filter,omitempty"`
+	Boost           *float64   `json:"boost,omitempty"`
+	Name            string     `json:"_name,omitempty"`
 }
 
 // TypeQuerySpec models the legacy ES `type` query (`{"type": {"value": "_doc"}}`).
@@ -3362,6 +3439,7 @@ var knownQueryClauses = map[string]bool{
 	"sparse_vector":       true,
 	"text_expansion":      true,
 	"weighted_tokens":     true,
+	"hybrid":              true,
 	"type":                true,
 	"_name":               true,
 	"boost":               true,
@@ -3589,6 +3667,14 @@ func (q *Query) UnmarshalJSON(data []byte) error {
 	if alias.SparseVector != nil && svKind != "" {
 		alias.SparseVector.QueryKind = svKind
 	}
+	if alias.Hybrid != nil {
+		if len(alias.Hybrid.Queries) == 0 {
+			return fmt.Errorf("parsing_exception: [hybrid] query requires non-empty [queries]")
+		}
+		if alias.Hybrid.PaginationDepth != nil && *alias.Hybrid.PaginationDepth <= 0 {
+			return fmt.Errorf("illegal_argument_exception: [hybrid] query [pagination_depth] must be > 0")
+		}
+	}
 	if alias.MatchAll != nil {
 		if rawMB, ok := alias.MatchAll["boost"]; ok && rawMB != nil {
 			mbBytes, _ := json.Marshal(rawMB)
@@ -3601,6 +3687,12 @@ func (q *Query) UnmarshalJSON(data []byte) error {
 		func() *float64 {
 			if alias.Bool != nil {
 				return alias.Bool.Boost
+			}
+			return nil
+		}(),
+		func() *float64 {
+			if alias.Hybrid != nil {
+				return alias.Hybrid.Boost
 			}
 			return nil
 		}(),

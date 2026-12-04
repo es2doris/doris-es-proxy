@@ -2081,13 +2081,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			break
 		}
 
-		// Fetch candidate documents via internal search (applying request filter if provided)
-		searchDSL := map[string]any{"size": 10000}
-		if filterMap, okF := body["filter"].(map[string]any); okF && len(filterMap) > 0 {
-			searchDSL["query"] = filterMap
-		} else {
-			searchDSL["query"] = map[string]any{"match_all": map[string]any{}}
+		isGrouped := len(stmt.groupBy) > 0
+		if !isGrouped {
+			for _, it := range stmt.items {
+				if sqlExprHasAggregate(it.expr) {
+					isGrouped = true
+					break
+				}
+			}
 		}
+		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+
+		// Fetch candidate documents via pushed-down internal search (applying request filter if provided)
+		searchDSL := buildSQLSearchPushdownR72(stmt, body, isGrouped, mappedFields)
 		dslBytes, _ := json.Marshal(searchDSL)
 		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/"+url.PathEscape(stmt.from)+"/_search", bytes.NewReader(dslBytes))
 		if reqErr != nil {
@@ -2151,16 +2157,6 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			docs = append(docs, normDoc)
 		}
 
-		isGrouped := len(stmt.groupBy) > 0
-		if !isGrouped {
-			for _, it := range stmt.items {
-				if sqlExprHasAggregate(it.expr) {
-					isGrouped = true
-					break
-				}
-			}
-		}
-
 		// Expand SELECT * if needed
 		expandedItems := stmt.items
 		hasStar := false
@@ -2170,7 +2166,6 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				break
 			}
 		}
-		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
 		if len(mappedFields) > 0 && stmt.from != "" {
 			sqlTargets := s.resolveTargetIndices(stmt.from)
 			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {

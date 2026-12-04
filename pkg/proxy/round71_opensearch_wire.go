@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -143,7 +144,7 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 	}
 
 	reqBody := applySearchPipelineRequestProcessorsR71(pl, bodyBytes)
-	rSub := r.Clone(r.Context())
+	rSub := r.Clone(context.WithValue(r.Context(), searchPipelineCtxKeyR72{}, spID))
 	if rSub.URL != nil {
 		uCopy := *rSub.URL
 		q := uCopy.Query()
@@ -163,9 +164,20 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 		if rawProcs, hasProcs := pl["response_processors"].([]any); hasProcs && len(rawProcs) > 0 {
 			var respMap map[string]any
 			if json.Unmarshal(respBytes, &respMap) == nil && respMap != nil {
-				applySearchPipelineResponseProcessorsR71(rawProcs, respMap)
-				writeJSONWithRequest(w, rSub, http.StatusOK, respMap)
-				return true
+				filteredProcs := rawProcs
+				if bytes.Contains(reqBody, []byte(`"hybrid"`)) {
+					filteredProcs = make([]any, 0, len(rawProcs))
+					for _, rp := range rawProcs {
+						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); !isNorm {
+							filteredProcs = append(filteredProcs, rp)
+						}
+					}
+				}
+				if len(filteredProcs) > 0 {
+					applySearchPipelineResponseProcessorsR71(filteredProcs, respMap)
+					writeJSONWithRequest(w, rSub, http.StatusOK, respMap)
+					return true
+				}
 			}
 		}
 	}
@@ -375,6 +387,12 @@ func (s *Server) handleOpenSearchPluginsR71(w http.ResponseWriter, r *http.Reque
 		s.handleOpenSearchSQLR71(w, r, segs)
 	case "_ism":
 		s.handleOpenSearchISMR71(w, r, segs)
+	case "_security":
+		s.handleOpenSearchSecurityPluginR72(w, r, segs)
+	case "_ppl":
+		s.handleOpenSearchPPLPluginR72(w, r, segs)
+	case "_asynchronous_search":
+		s.handleOpenSearchAsyncPluginR72(w, r, segs)
 	default:
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown plugins endpoint ["+segs[1]+"]")
 	}
@@ -383,6 +401,14 @@ func (s *Server) handleOpenSearchPluginsR71(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, segs []string) {
 	if len(segs) == 3 && (segs[2] == "_explain" || segs[2] == "explain") {
 		s.handleSQLTranslateRound57(w, r)
+		return
+	}
+	if len(segs) == 3 && segs[2] == "close" {
+		if r.Method != http.MethodPost {
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+			return
+		}
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"succeeded": true})
 		return
 	}
 	if len(segs) != 2 {
@@ -444,6 +470,10 @@ func (s *Server) handleOpenSearchISMR71(w http.ResponseWriter, r *http.Request, 
 		s.handleISMAddRemoveR71(w, r, segs, false)
 	case "explain":
 		s.handleISMExplainR71(w, r, segs)
+	case "change_policy":
+		s.handleOpenSearchISMActionR72(w, r, segs, "change_policy")
+	case "retry":
+		s.handleOpenSearchISMActionR72(w, r, segs, "retry")
 	default:
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_ism action ["+segs[2]+"]")
 	}

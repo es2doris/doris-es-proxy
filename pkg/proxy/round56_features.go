@@ -4946,6 +4946,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 	var colOrder []string
 	colTypes := make(map[string]string)
 	var fromSummary esqlIndexFieldSummaryRound63
+	var pushedWhereStages map[int]bool
 	limit := 1000
 	hasExplicitLimit := false
 
@@ -5023,13 +5024,15 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				idxTarget = sp[0]
 			}
 			idxTarget = unquoteESQLIdent(idxTarget)
-			queryObj := any(map[string]any{"match_all": map[string]any{}})
-			if body["filter"] != nil {
-				queryObj = body["filter"]
-			}
+			fromSummary = inspectESQLFromTargetSchemasRound63(s, r.Context(), idxTarget)
+			pushPlan := buildESQLSearchPushdownR72(stages, body, paramCursor, fromSummary, metaCols)
+			pushedWhereStages = pushPlan.pushedWhereStages
 			searchPayload := map[string]any{
-				"size":  1000,
-				"query": queryObj,
+				"size":  pushPlan.size,
+				"query": pushPlan.query,
+			}
+			if len(pushPlan.sort) > 0 {
+				searchPayload["sort"] = pushPlan.sort
 			}
 			searchBody, _ := json.Marshal(searchPayload)
 			r2 := r.Clone(r.Context())
@@ -5055,7 +5058,6 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			dec.UseNumber()
 			_ = dec.Decode(&sr)
 
-			fromSummary = inspectESQLFromTargetSchemasRound63(s, r.Context(), idxTarget)
 			for ck, ct := range fromSummary.colTypes {
 				colTypes[ck] = ct
 			}
@@ -5198,14 +5200,16 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: "+cntMsg)
 				return
 			}
-			filtered := make([]map[string]any, 0, len(rows))
-			for _, row := range rows {
-				evalRow := esqlRowWithRawAmbiguousForExprR64(cond, row, fromSummary.ambiguousError)
-				if evalESQLCond(cond, evalRow) {
-					filtered = append(filtered, row)
+			if !pushedWhereStages[idx] {
+				filtered := make([]map[string]any, 0, len(rows))
+				for _, row := range rows {
+					evalRow := esqlRowWithRawAmbiguousForExprR64(cond, row, fromSummary.ambiguousError)
+					if evalESQLCond(cond, evalRow) {
+						filtered = append(filtered, row)
+					}
 				}
+				rows = filtered
 			}
-			rows = filtered
 
 		case esqlStageHasKeyword(upper, "EVAL") && len(st) > 4:
 			assigns := splitESQLTopLevel(strings.TrimSpace(st[4:]), ',')
