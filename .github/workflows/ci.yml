@@ -34,7 +34,10 @@ jobs:
   build-and-test:
     name: Build & Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      GOMEMLIMIT: 4GiB
+      GOGC: "50"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,15 +53,18 @@ jobs:
         run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o doris-es-proxy ./cmd/doris-es-proxy
 
       - name: Vet
-        run: go vet ./...
+        run: go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
       - name: Test with race detector
-        run: CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -race -count=1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+        run: CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
   coverage:
     name: Coverage Gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      GOMEMLIMIT: 4GiB
+      GOGC: "50"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,7 +80,7 @@ jobs:
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
-          CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -cover -coverpkg=./... -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./... -args -test.gocoverdir=/tmp/covdata
+          CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -cover -coverpkg=./... -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./... -args -test.gocoverdir=/tmp/covdata
           go tool covdata textfmt -i=/tmp/covdata -o=coverage.out
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
@@ -84,7 +90,10 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      GOMEMLIMIT: 4GiB
+      GOGC: "50"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,7 +106,7 @@ jobs:
           go-version: stable
 
       - name: Vet
-        run: go vet ./...
+        run: go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
       - name: Check gofmt
         run: |
@@ -178,8 +187,13 @@ jobs:
         run: |
           helm lint deploy/helm/doris-es-proxy
           helm template test deploy/helm/doris-es-proxy >/dev/null
-          helm template test-cloud deploy/helm/doris-es-proxy --set doris.cloud=true --set doris.vectorANN=auto --set doris.tableKeyModel=duplicate --set bm25.mode=exact-corpus-scan --set auth.basic.username=elastic --set auth.basic.password=changeme >/dev/null
-          helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.existingSecret=proxy-tls --set metrics.serviceMonitor.enabled=true >/dev/null
+          CLOUD_OUT="$(helm template test-cloud deploy/helm/doris-es-proxy --set doris.cloudMode=true --set doris.vectorANN=auto --set doris.tableKeyModel=duplicate --set bm25.mode=exact-corpus-scan --set auth.basicAuthUser=elastic --set auth.basicAuthPass=changeme)"
+          printf '%s\n' "$CLOUD_OUT" | grep -q -- '--doris-cloud=true'
+          printf '%s\n' "$CLOUD_OUT" | grep -q -- 'BASIC_AUTH_USER'
+          OS_OUT="$(helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.enabled=true --set tls.existingSecret=proxy-tls --set serviceMonitor.enabled=true)"
+          printf '%s\n' "$OS_OUT" | grep -q -- 'kind: ServiceMonitor'
+          printf '%s\n' "$OS_OUT" | grep -q -- 'scheme: HTTPS'
+          printf '%s\n' "$OS_OUT" | grep -q -- '--es-distribution=opensearch'
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

@@ -40,80 +40,80 @@ bench:
 FUZZTIME ?= 5s
 
 fuzz:
-	go test -fuzz='^FuzzAnalyze$$' -fuzztime=$(FUZZTIME) ./pkg/analysis
-	go test -fuzz='^FuzzSpatialH3PolyfillAndGridDisk$$' -fuzztime=$(FUZZTIME) ./pkg/spatial
-	go test -fuzz='^FuzzSafeRegexCompileAndMatch$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
-	go test -fuzz='^FuzzSafeRegexUnicodeNFABounds$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
-	go test -fuzz='^FuzzEvalPainless$$' -fuzztime=$(FUZZTIME) ./pkg/painless
-	go test -fuzz='^FuzzPainlessEval$$' -fuzztime=$(FUZZTIME) ./pkg/painless
-	go test -fuzz='^FuzzPainlessBuiltinsAndRegexBombs$$' -fuzztime=$(FUZZTIME) ./pkg/painless
-	go test -fuzz='^FuzzParseESDateMath$$' -fuzztime=$(FUZZTIME) ./pkg/schema
-	go test -fuzz='^FuzzInferAndShredDocument$$' -fuzztime=$(FUZZTIME) ./pkg/schema
-	go test -fuzz='^FuzzValidateTSDBSettingsAndMappings$$' -fuzztime=$(FUZZTIME) ./pkg/schema
-	go test -fuzz='^FuzzShredVariantAndHistogram$$' -fuzztime=$(FUZZTIME) ./pkg/schema
-	go test -fuzz='^FuzzShredDocument$$' -fuzztime=$(FUZZTIME) ./pkg/schema
-	go test -fuzz='^FuzzVectorAndFlattenedShredder$$' -fuzztime=$(FUZZTIME) ./pkg/schema
-	go test -fuzz='^FuzzBulkNDJSONInvariants$$' -fuzztime=$(FUZZTIME) ./pkg/esast
-	go test -fuzz='^FuzzUnmarshalSearchRequest$$' -fuzztime=$(FUZZTIME) ./pkg/esast
-	go test -fuzz='^FuzzParseBulkNDJSON$$' -fuzztime=$(FUZZTIME) ./pkg/esast
-	go test -fuzz='^FuzzLuceneQueryStringBalancedSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzBuildSearchPlanBalancedSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzParseLuceneQueryString$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzBuildSearchPlan$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzNormalizeDorisSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzJSONPathAndNestedSQLSafety$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzDeepESASTTranspileDepthAndSQLCap$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzAutoPartitionAndANNTranspilerSQLSafetyR71$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
-	go test -fuzz='^FuzzCompileGrokAndDissect$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRenderMustacheTemplate$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzDecompressRequestBody$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzNormalizeDorisSQL$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzStreamLoadRedirect$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzExtractIngestAttachment$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzESQLAndEQL$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzSpatialWKTGeoJSONAndGrid$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzTermsEnumDLSFLS$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzWireMiddlewareYAMLHead$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRepositoryURLValidator$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzExpandIngestTemplate$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzStrictNereidsSQLGuards$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzHistogramBoundsAndSQL$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzMonitoringBulkNDJSON$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzAutoscalingByteSize$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzSQLAndFullESQLEQLEval$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzHistogramGapFillAndTimeZones$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzQueryAndShardCacheKeyIsolation$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzStreamLoadChunkingHeadersAndErrorURL$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRound66SecurityConnectorInferenceHandlers$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzFilterPathGlobAndSourceQueryParam$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzDynamicAuthRBACDLSFLSAndPBKDF2$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzInternalClusterRoutesParsers$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRemoteReindexSSRFDialerAndWhitelist$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzBM25WhereExtractorAndCacheKey$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzCatalogSyncerDeltaParser$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzObservabilityPromAndSQLCommentSanitizers$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzDDLAndSQLBackendRewriters$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzWildcardPatternSubsumptionAndAPIKeyScope$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRouterVsRBACPathEquivalence$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzFLSNestedArraysExceptAndAggRedaction$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzCrossEndpointRBACDLSFLSMatrix$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzEntSearchConnectorsAndAPIKeyRestrictions$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzCoalescerAndScrollRaceSafety$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzWatcherMustacheAndSecretRestoreR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzDynamicRBACMultiTargetAndFLSDLSR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzSemanticTextChunkingAndInferenceBoundsR70$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzTextSimilarityRerankerAndRetrieverBoundsR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRound72FrequentItemSetsAndLTRDepthBounds$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRound72SQLTranslateAndMSearchRBAC$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzDLSTemplateAndAliasRoleIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzSecondaryEndpointsRBACDLSFLSAndRerouteR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzWatcherInProcessPathAndAuthIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRound73ESQLParamsParserAndMLResultsIndex$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
-	go test -fuzz='^FuzzRound73HybridLinearDepthAndPPLCommands$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzAnalyze$$' -fuzztime=$(FUZZTIME) ./pkg/analysis
+	go test -run='^$$' -fuzz='^FuzzSpatialH3PolyfillAndGridDisk$$' -fuzztime=$(FUZZTIME) ./pkg/spatial
+	go test -run='^$$' -fuzz='^FuzzSafeRegexCompileAndMatch$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
+	go test -run='^$$' -fuzz='^FuzzSafeRegexUnicodeNFABounds$$' -fuzztime=$(FUZZTIME) ./pkg/saferegex
+	go test -run='^$$' -fuzz='^FuzzEvalPainless$$' -fuzztime=$(FUZZTIME) ./pkg/painless
+	go test -run='^$$' -fuzz='^FuzzPainlessEval$$' -fuzztime=$(FUZZTIME) ./pkg/painless
+	go test -run='^$$' -fuzz='^FuzzPainlessBuiltinsAndRegexBombs$$' -fuzztime=$(FUZZTIME) ./pkg/painless
+	go test -run='^$$' -fuzz='^FuzzParseESDateMath$$' -fuzztime=$(FUZZTIME) ./pkg/schema
+	go test -run='^$$' -fuzz='^FuzzInferAndShredDocument$$' -fuzztime=$(FUZZTIME) ./pkg/schema
+	go test -run='^$$' -fuzz='^FuzzValidateTSDBSettingsAndMappings$$' -fuzztime=$(FUZZTIME) ./pkg/schema
+	go test -run='^$$' -fuzz='^FuzzShredVariantAndHistogram$$' -fuzztime=$(FUZZTIME) ./pkg/schema
+	go test -run='^$$' -fuzz='^FuzzShredDocument$$' -fuzztime=$(FUZZTIME) ./pkg/schema
+	go test -run='^$$' -fuzz='^FuzzVectorAndFlattenedShredder$$' -fuzztime=$(FUZZTIME) ./pkg/schema
+	go test -run='^$$' -fuzz='^FuzzBulkNDJSONInvariants$$' -fuzztime=$(FUZZTIME) ./pkg/esast
+	go test -run='^$$' -fuzz='^FuzzUnmarshalSearchRequest$$' -fuzztime=$(FUZZTIME) ./pkg/esast
+	go test -run='^$$' -fuzz='^FuzzParseBulkNDJSON$$' -fuzztime=$(FUZZTIME) ./pkg/esast
+	go test -run='^$$' -fuzz='^FuzzLuceneQueryStringBalancedSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzBuildSearchPlanBalancedSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzParseLuceneQueryString$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzBuildSearchPlan$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzNormalizeDorisSQL$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzJSONPathAndNestedSQLSafety$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzDeepESASTTranspileDepthAndSQLCap$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzAutoPartitionAndANNTranspilerSQLSafetyR71$$' -fuzztime=$(FUZZTIME) ./pkg/transpiler
+	go test -run='^$$' -fuzz='^FuzzCompileGrokAndDissect$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRenderMustacheTemplate$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzDecompressRequestBody$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzNormalizeDorisSQL$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzStreamLoadRedirect$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzExtractIngestAttachment$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzESQLAndEQL$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzSpatialWKTGeoJSONAndGrid$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzTermsEnumDLSFLS$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzWireMiddlewareYAMLHead$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRepositoryURLValidator$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzExpandIngestTemplate$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzStrictNereidsSQLGuards$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzHistogramBoundsAndSQL$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzMonitoringBulkNDJSON$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzAutoscalingByteSize$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzSQLAndFullESQLEQLEval$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzHistogramGapFillAndTimeZones$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzQueryAndShardCacheKeyIsolation$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzStreamLoadChunkingHeadersAndErrorURL$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound66SecurityConnectorInferenceHandlers$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzFilterPathGlobAndSourceQueryParam$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzDynamicAuthRBACDLSFLSAndPBKDF2$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzInternalClusterRoutesParsers$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRemoteReindexSSRFDialerAndWhitelist$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzBM25WhereExtractorAndCacheKey$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzCatalogSyncerDeltaParser$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzObservabilityPromAndSQLCommentSanitizers$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzDDLAndSQLBackendRewriters$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzWildcardPatternSubsumptionAndAPIKeyScope$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRouterVsRBACPathEquivalence$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzFLSNestedArraysExceptAndAggRedaction$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzCrossEndpointRBACDLSFLSMatrix$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzEntSearchConnectorsAndAPIKeyRestrictions$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzCoalescerAndScrollRaceSafety$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzWatcherMustacheAndSecretRestoreR70$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzDynamicRBACMultiTargetAndFLSDLSR70$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzSemanticTextChunkingAndInferenceBoundsR70$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzTextSimilarityRerankerAndRetrieverBoundsR71$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound72FrequentItemSetsAndLTRDepthBounds$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound72SQLTranslateAndMSearchRBAC$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzDLSTemplateAndAliasRoleIsolationR71$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzSecondaryEndpointsRBACDLSFLSAndRerouteR71$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzWatcherInProcessPathAndAuthIsolationR71$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound73ESQLParamsParserAndMLResultsIndex$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound73HybridLinearDepthAndPPLCommands$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
 
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \
-	CONFORMANCE_CACHE_DIR=/nonexistent go test -cover -coverpkg=./... ./... -args -test.gocoverdir="$$COVDIR" && \
+	CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -cover -coverpkg=./... -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./... -args -test.gocoverdir="$$COVDIR" && \
 	go tool covdata textfmt -i="$$COVDIR" -o=coverage.out && \
 	go tool cover -func=coverage.out | tail -1
 
@@ -121,7 +121,7 @@ helm-lint:
 	helm lint deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null
 
 test-e2e:
-	DORIS_E2E_DSN="$(DORIS_E2E_DSN)" DORIS_E2E_HTTP="$(DORIS_E2E_HTTP)" go test -race -count=1 -v ./e2e -run TestLiveApacheDoris_E2E
+	DORIS_E2E_DSN="$(DORIS_E2E_DSN)" DORIS_E2E_HTTP="$(DORIS_E2E_HTTP)" go test -race -count=1 -timeout 20m -v ./e2e -run TestLiveApacheDoris_E2E
 
 conformance-fetch:
 	bash scripts/fetch-conformance-specs.sh
@@ -136,7 +136,7 @@ test-conformance:
 
 lint:
 	gofmt -s -w .
-	go vet ./...
+	go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 	golangci-lint run ./...
 
 check: lint test
