@@ -49,12 +49,7 @@ const (
 	forceSynSourceMarkerKeyR62Admin  = "__force_synthetic_source_r62"
 )
 
-var (
-	asyncSearchSeqR62Admin        atomic.Uint64
-	esqlAsyncSeqR62Admin          atomic.Uint64
-	eqlSearchSeqR62Admin          atomic.Uint64
-	scrollSessionNonceSeqR62Admin atomic.Uint64
-)
+var scrollSessionNonceSeqR62Admin atomic.Uint64
 
 // ============================================================================
 // F28: Global Registry Cleanup, Atomic Async IDs, Scroll Caps & State Bounds
@@ -76,18 +71,15 @@ func CleanupAdminAndCRUDRegistriesOnCloseR62Admin(s *Server) {
 }
 
 func nextAsyncSearchIDR62Admin() string {
-	seq := asyncSearchSeqR62Admin.Add(1)
-	return fmt.Sprintf("async-search-%d", seq)
+	return nextCryptoAsyncIDR73("async-search-")
 }
 
 func nextESQLAsyncQueryIDR62Admin() string {
-	seq := esqlAsyncSeqR62Admin.Add(1)
-	return fmt.Sprintf("esql-query-%d", seq)
+	return nextCryptoAsyncIDR73("esql-query-")
 }
 
 func nextEQLSearchIDR62Admin() string {
-	seq := eqlSearchSeqR62Admin.Add(1)
-	return fmt.Sprintf("eql_%d", seq)
+	return nextCryptoAsyncIDR73("eql_")
 }
 
 func evictBoundedAsyncRegistryLockedR62Admin(m map[string]map[string]any) {

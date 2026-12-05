@@ -243,8 +243,20 @@ func convertKQLToLuceneQueryR72(kql string) string {
 type esqlPushdownParserR72 struct {
 	toks      []esqlTok
 	pos       int
+	depth     int
 	summary   esqlIndexFieldSummaryRound63
 	metaScore bool
+}
+
+func (p *esqlPushdownParserR72) enterDepthR73() bool {
+	p.depth++
+	return p.depth <= maxESQLWhereParserDepthR73
+}
+
+func (p *esqlPushdownParserR72) leaveDepthR73() {
+	if p.depth > 0 {
+		p.depth--
+	}
 }
 
 func (p *esqlPushdownParserR72) peek() esqlTok {
@@ -275,6 +287,9 @@ func (p *esqlPushdownParserR72) columnPushable(col string) bool {
 	if col == "" || strings.HasPrefix(col, "@") || col == "_score" || col == "_ignored" || col == "_source" {
 		return false
 	}
+	if !p.summary.allowsFieldR73(col) {
+		return false
+	}
 	if p.summary.ambiguousError[col] != "" {
 		return false
 	}
@@ -288,6 +303,11 @@ func (p *esqlPushdownParserR72) columnPushable(col string) bool {
 }
 
 func (p *esqlPushdownParserR72) parseScalarLiteral() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	if p.peek().kind == esqlTokOp && p.peek().str == "-" {
 		p.next()
 		lit, ok := p.parseScalarLiteral()
@@ -352,6 +372,11 @@ func (p *esqlPushdownParserR72) parseWhereExpr() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parseOr() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	left, ok := p.parseAnd()
 	if !ok {
 		return nil, false
@@ -379,6 +404,11 @@ func (p *esqlPushdownParserR72) parseOr() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parseAnd() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	left, ok := p.parseNot()
 	if !ok {
 		return nil, false
@@ -405,6 +435,11 @@ func (p *esqlPushdownParserR72) parseAnd() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parseNot() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	if p.matchIdentCI("NOT") {
 		sub, ok := p.parseNot()
 		if !ok {
@@ -420,6 +455,11 @@ func (p *esqlPushdownParserR72) parseNot() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	if p.peek().kind == esqlTokLParen {
 		saved := p.pos
 		p.next()
@@ -553,7 +593,7 @@ func (p *esqlPushdownParserR72) parseFullTextCall(fnName string) (any, bool) {
 
 	switch fnName {
 	case "KQL":
-		if len(args) != 1 {
+		if p.summary.hasFLS || len(args) != 1 {
 			return nil, false
 		}
 		qStr, ok := args[0].(string)
@@ -562,7 +602,7 @@ func (p *esqlPushdownParserR72) parseFullTextCall(fnName string) (any, bool) {
 		}
 		return map[string]any{"query_string": map[string]any{"query": convertKQLToLuceneQueryR72(qStr)}}, true
 	case "QSTR":
-		if len(args) != 1 {
+		if p.summary.hasFLS || len(args) != 1 {
 			return nil, false
 		}
 		qStr, ok := args[0].(string)
@@ -572,6 +612,9 @@ func (p *esqlPushdownParserR72) parseFullTextCall(fnName string) (any, bool) {
 		return map[string]any{"query_string": map[string]any{"query": qStr}}, true
 	case "MATCH":
 		if len(args) == 1 {
+			if p.summary.hasFLS {
+				return nil, false
+			}
 			qStr, ok := args[0].(string)
 			if !ok {
 				return nil, false
@@ -821,6 +864,9 @@ func buildESQLSortPushdownR72(clauseStr string, summary esqlIndexFieldSummaryRou
 		}
 		col := unquoteESQLIdent(toks[0])
 		if strings.HasPrefix(col, "@") || summary.ambiguousError[col] != "" {
+			return nil, false
+		}
+		if col != "_score" && !summary.allowsFieldR73(col) {
 			return nil, false
 		}
 		if _, isConst := summary.constVals[col]; isConst {

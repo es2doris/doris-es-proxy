@@ -14252,6 +14252,10 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", rawKA, err))
 				return
 			}
+			if kaErr := validateKeepAliveAgainstClusterLimitR73(s, dur, rawKA, "async_search"); kaErr != nil {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", kaErr.Error())
+				return
+			}
 			extendTTL = dur
 			hasExtendTTL = true
 		}
@@ -14381,6 +14385,10 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", keepAliveRaw, errKA))
 			return
 		}
+		if kaErr := validateKeepAliveAgainstClusterLimitR73(s, parsedKA, keepAliveRaw, "async_search"); kaErr != nil {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", kaErr.Error())
+			return
+		}
 		keepAliveTTL = parsedKA
 	}
 
@@ -14472,6 +14480,19 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			s.asyncSearches = make(map[string]map[string]any)
 		}
 		pruneExpiredAsyncSearchesLockedR72(s.asyncSearches, nowMS)
+		if caller != "" && !callerIsAdmin {
+			ownedCount := 0
+			for _, existing := range s.asyncSearches {
+				if existing != nil && strVal(existing["__owner_username"]) == caller {
+					ownedCount++
+				}
+			}
+			if qSt, qET, qER := checkPrincipalSessionQuotaLockedR73(caller, callerIsAdmin, ownedCount, "async_search"); qSt != 0 {
+				s.mu.Unlock()
+				writeESError(w, qSt, qET, qER)
+				return
+			}
+		}
 		evictBoundedAsyncRegistryLockedR62Admin(s.asyncSearches)
 		asyncID := nextAsyncSearchIDR62Admin()
 		outEnvelope["id"] = asyncID
@@ -16560,7 +16581,7 @@ func (s *Server) handleMLAnomalyDetectors(w http.ResponseWriter, r *http.Request
 		}
 		var statsList []any
 		for _, id := range ids {
-			stObj, status, errType, errRsn := mergeMLJobStatsFromResultsIndex(s, id, jobSnapshots[id])
+			stObj, status, errType, errRsn := mergeMLJobStatsFromResultsIndex(s, r, id, jobSnapshots[id])
 			if errType != "" {
 				writeESError(w, status, errType, errRsn)
 				return

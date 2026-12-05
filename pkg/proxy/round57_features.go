@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -2091,9 +2092,33 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 		}
 		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+		hasActiveSQLFLS := false
+		if stmt.from != "" {
+			sqlTargets := s.resolveTargetIndices(stmt.from)
+			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
+				sqlTargets = []string{s.resolveIndexName(stmt.from)}
+			}
+			if flsRules := s.resolveFLSRulesForRequestR70(r, sqlTargets); len(flsRules) > 0 {
+				hasActiveSQLFLS = true
+				for fn := range mappedFields {
+					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+						delete(mappedFields, fn)
+					}
+				}
+			}
+		}
 
-		// Fetch candidate documents via pushed-down internal search (applying request filter if provided)
-		searchDSL := buildSQLSearchPushdownR72(stmt, body, isGrouped, mappedFields)
+		// Fetch candidate documents via pushed-down internal search (applying request filter if provided).
+		// When FLS is active, skip pushing SQL WHERE/ORDER BY/LIMIT predicates down to handleSearch so
+		// FLS-denied fields cannot be queried prior to hit redaction.
+		stmtForPush := stmt
+		if hasActiveSQLFLS {
+			stmtCopy := *stmt
+			stmtCopy.where = nil
+			stmtCopy.orderBy = nil
+			stmtForPush = &stmtCopy
+		}
+		searchDSL := buildSQLSearchPushdownR72(stmtForPush, body, isGrouped, mappedFields)
 		dslBytes, _ := json.Marshal(searchDSL)
 		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/"+url.PathEscape(stmt.from)+"/_search", bytes.NewReader(dslBytes))
 		if reqErr != nil {
@@ -3766,7 +3791,22 @@ func (s *Server) executeESQLExtraStageWithBody(
 			srcIndices = append(srcIndices, iv...)
 		}
 
-		enrichSummary := inspectESQLFromTargetSchemasRound63(s, r.Context(), strings.Join(srcIndices, ","))
+		if len(srcIndices) > 0 && r != nil {
+			enrichJoined := strings.Join(srcIndices, ",")
+			enrichTargets := s.resolveTargetIndices(enrichJoined)
+			if len(enrichTargets) == 0 && !hasExclusionOrWildcard(enrichJoined) {
+				for _, si := range srcIndices {
+					if !hasExclusionOrWildcard(si) {
+						enrichTargets = append(enrichTargets, s.resolveIndexName(si))
+					}
+				}
+			}
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, enrichJoined, enrichTargets, []string{"read"}); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return nil, nil, nil, true, false
+			}
+		}
+		enrichSummary := inspectESQLFromTargetSchemasForReqR73(s, r.Context(), r, strings.Join(srcIndices, ","))
 		isIPPolicyField := enrichSummary.colTypes[policyMatchField] == "ip"
 		if !isIPPolicyField {
 			s.mu.RLock()
@@ -3821,16 +3861,34 @@ func (s *Server) executeESQLExtraStageWithBody(
 		}
 		// Also check cached _docs on policy if `_execute` captured them
 		if cachedDocs, okCD := polCopy["_docs"].([]any); okCD {
+			firstEnrichIdx := ""
+			if len(srcIndices) > 0 {
+				firstEnrichIdx = s.resolveIndexName(srcIndices[0])
+			}
 			for _, dAny := range cachedDocs {
 				if dm, okM := dAny.(map[string]any); okM {
-					addEnrichDoc(dm)
+					redacted := dm
+					if firstEnrichIdx != "" && r != nil {
+						redacted = s.redactDocumentByFLSR68(r, firstEnrichIdx, deepCloneDocMap(dm))
+					}
+					addEnrichDoc(redacted)
 				}
 			}
 		}
 		if len(srcIndices) > 0 {
 			dslBytes := []byte(`{"size":10000,"query":{"match_all":{}}}`)
-			r2, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/_search", bytes.NewReader(dslBytes))
-			if reqErr == nil {
+			var r2 *http.Request
+			if r != nil {
+				r2 = r.Clone(r.Context())
+				r2.Method = http.MethodPost
+				r2.URL.RawQuery = ""
+				r2.URL.Path = "/_search"
+				r2.Body = io.NopCloser(bytes.NewReader(dslBytes))
+				r2.ContentLength = int64(len(dslBytes))
+			} else {
+				r2, _ = http.NewRequestWithContext(context.Background(), http.MethodPost, "/_search", bytes.NewReader(dslBytes))
+			}
+			if r2 != nil {
 				r2.SetPathValue("index", strings.Join(srcIndices, ","))
 				rec := &asyncCaptureResponseWriter{}
 				s.handleSearch(rec, r2)
@@ -5524,10 +5582,51 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 		hasExplicitKeepFalse = !keepOnCompletion
 	}
 	hasWaitTimeout := body["wait_for_completion_timeout"] != nil || r.URL.Query().Has("wait_for_completion_timeout")
+	eqlKeepAliveTTL := defaultMaxSearchKeepAliveTTLR73
+	eqlKeepAliveRaw := ""
+	if ka, okKA := body["keep_alive"].(string); okKA && strings.TrimSpace(ka) != "" {
+		eqlKeepAliveRaw = strings.TrimSpace(ka)
+	}
+	if r.URL != nil && r.URL.Query().Has("keep_alive") {
+		eqlKeepAliveRaw = strings.TrimSpace(r.URL.Query().Get("keep_alive"))
+	}
+	if eqlKeepAliveRaw != "" {
+		parsedKA, errKA := parseESPositiveDuration(eqlKeepAliveRaw)
+		if errKA != nil {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", eqlKeepAliveRaw, errKA))
+			return
+		}
+		if kaErr := validateKeepAliveAgainstClusterLimitR73(s, parsedKA, eqlKeepAliveRaw, "eql"); kaErr != nil {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", kaErr.Error())
+			return
+		}
+		eqlKeepAliveTTL = parsedKA
+	}
 
+	nowMS := time.Now().UTC().UnixMilli()
 	s.mu.Lock()
 	if s.eqlSearches == nil {
 		s.eqlSearches = make(map[string]map[string]any)
+	}
+	for ek, ev := range s.eqlSearches {
+		if ev != nil {
+			if expMs, okE := toInt64(ev["__expiration_ms"]); okE && expMs > 0 && nowMS > expMs {
+				delete(s.eqlSearches, ek)
+			}
+		}
+	}
+	if (keepOnCompletion || hasWaitTimeout) && caller != "" && !callerIsAdmin {
+		ownedCount := 0
+		for _, ev := range s.eqlSearches {
+			if ev != nil && strVal(ev["__owner_username"]) == caller {
+				ownedCount++
+			}
+		}
+		if qSt, qET, qER := checkPrincipalSessionQuotaLockedR73(caller, callerIsAdmin, ownedCount, "eql_async"); qSt != 0 {
+			s.mu.Unlock()
+			writeESError(w, qSt, qET, qER)
+			return
+		}
 	}
 	eqlID := nextEQLSearchIDR62Admin()
 	resp := map[string]any{
@@ -5548,7 +5647,7 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 	if keepOnCompletion || hasWaitTimeout {
 		evictBoundedAsyncRegistryLockedR62Admin(s.eqlSearches)
 		stored := deepCloneDocMap(resp)
-		stored["__expiration_ms"] = time.Now().UTC().UnixMilli() + 86400000
+		stored["__expiration_ms"] = nowMS + eqlKeepAliveTTL.Milliseconds()
 		if caller != "" {
 			stored["__owner_username"] = caller
 		}

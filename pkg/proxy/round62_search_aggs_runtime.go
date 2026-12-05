@@ -11142,7 +11142,8 @@ func (s *Server) executeRRFSearchR62Search(
 			subReq.KNN = nil
 		}
 
-		subResp, st, eType, eReason := s.executeSearchRequest(ctx, rawIndexPattern, &subReq)
+		subCtx := withSubSearchMetaR73(ctx)
+		subResp, st, eType, eReason := s.executeSearchRequest(subCtx, rawIndexPattern, &subReq)
 		if st != http.StatusOK {
 			return subResp, st, eType, eReason
 		}
@@ -11354,7 +11355,7 @@ func (s *Server) executeRRFSearchR62Search(
 		} else {
 			aggReq.Query = &esast.Query{Ids: &esast.IdsQuery{Values: allIDs}}
 		}
-		aggResp, st, eType, eReason := s.executeSearchRequest(ctx, rawIndexPattern, &aggReq)
+		aggResp, st, eType, eReason := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, &aggReq)
 		if st != http.StatusOK {
 			return aggResp, st, eType, eReason
 		}
@@ -11512,6 +11513,10 @@ func cloneRetrieverWithFilterR70(ret *esast.RetrieverSpec, extraFilters esast.Qu
 		rrf := *cp.RRF
 		rrf.Filter = append(append(esast.QuerySlice(nil), rrf.Filter...), extraFilters...)
 		cp.RRF = &rrf
+	case cp.Linear != nil:
+		lin := *cp.Linear
+		lin.Filter = append(append(esast.QuerySlice(nil), lin.Filter...), extraFilters...)
+		cp.Linear = &lin
 	case cp.Rule != nil:
 		rule := *cp.Rule
 		rule.Retriever = cloneRetrieverWithFilterR70(rule.Retriever, extraFilters)
@@ -11618,6 +11623,11 @@ func extractRerankTextFromHitR70(hit map[string]any, field string) string {
 }
 
 func validateRetrieverDepthAndFanoutR71(ret *esast.RetrieverSpec, depth int) error {
+	totalNodes := 0
+	return validateRetrieverDepthAndFanoutBoundedR73(ret, depth, &totalNodes)
+}
+
+func validateRetrieverDepthAndFanoutBoundedR73(ret *esast.RetrieverSpec, depth int, totalNodes *int) error {
 	if ret == nil {
 		return nil
 	}
@@ -11626,13 +11636,17 @@ func validateRetrieverDepthAndFanoutR71(ret *esast.RetrieverSpec, depth int) err
 	if depth > maxDepth {
 		return fmt.Errorf("retriever nesting depth exceeds maximum allowed [%d]", maxDepth)
 	}
+	*totalNodes++
+	if *totalNodes > maxRetrieverTotalNodesR73 {
+		return fmt.Errorf("retriever total node count exceeds maximum allowed [%d]", maxRetrieverTotalNodesR73)
+	}
 	switch {
 	case ret.RRF != nil:
 		if len(ret.RRF.Retrievers) > maxChildren {
 			return fmt.Errorf("retriever sub-retriever count exceeds maximum allowed [%d]", maxChildren)
 		}
 		for i := range ret.RRF.Retrievers {
-			if err := validateRetrieverDepthAndFanoutR71(&ret.RRF.Retrievers[i], depth+1); err != nil {
+			if err := validateRetrieverDepthAndFanoutBoundedR73(&ret.RRF.Retrievers[i], depth+1, totalNodes); err != nil {
 				return err
 			}
 		}
@@ -11641,14 +11655,14 @@ func validateRetrieverDepthAndFanoutR71(ret *esast.RetrieverSpec, depth int) err
 			return fmt.Errorf("retriever sub-retriever count exceeds maximum allowed [%d]", maxChildren)
 		}
 		for i := range ret.Linear.Retrievers {
-			if err := validateRetrieverDepthAndFanoutR71(ret.Linear.Retrievers[i].Retriever, depth+1); err != nil {
+			if err := validateRetrieverDepthAndFanoutBoundedR73(ret.Linear.Retrievers[i].Retriever, depth+1, totalNodes); err != nil {
 				return err
 			}
 		}
 	case ret.Rule != nil:
-		return validateRetrieverDepthAndFanoutR71(ret.Rule.Retriever, depth+1)
+		return validateRetrieverDepthAndFanoutBoundedR73(ret.Rule.Retriever, depth+1, totalNodes)
 	case ret.TextSimilarityReranker != nil:
-		return validateRetrieverDepthAndFanoutR71(ret.TextSimilarityReranker.Retriever, depth+1)
+		return validateRetrieverDepthAndFanoutBoundedR73(ret.TextSimilarityReranker.Retriever, depth+1, totalNodes)
 	}
 	return nil
 }
@@ -11764,7 +11778,7 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		}
 	}
 
-	resp, st, et, er := s.executeSearchRequest(ctx, rawIndexPattern, subReq)
+	resp, st, et, er := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, subReq)
 	if st != http.StatusOK || resp == nil {
 		return resp, st, et, er
 	}

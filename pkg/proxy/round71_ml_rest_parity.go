@@ -947,10 +947,10 @@ func queryMLResultsDocsWithReq(s *Server, r *http.Request, targetIndex string, q
 		baseCtx = r.Context()
 		isES8 = s.isES8Mode(r)
 	}
-	ctx := withSearchExecMetaR61Search(baseCtx, &searchExecMetaR61Search{
+	ctx := withSubSearchMetaR73(withSearchExecMetaR61Search(baseCtx, &searchExecMetaR61Search{
 		httpReq: r,
 		isES8:   isES8,
-	})
+	}))
 	resp, status, errType, errRsn := s.executeSearchRequest(ctx, targetIndex, req)
 	if errType != "" {
 		return nil, status, errType, errRsn
@@ -1229,6 +1229,16 @@ func validateAndNormalizeMLJobConfig(s *Server, w http.ResponseWriter, r *http.R
 			if err := validateMLJobID(strVal(bodyJobID)); err != nil {
 				return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
 			}
+		}
+	}
+
+	if rawResIdx, hasRI := body["results_index_name"]; hasRI && rawResIdx != nil {
+		resIdxStr, okStr := rawResIdx.(string)
+		if !okStr {
+			return nil, http.StatusBadRequest, "illegal_argument_exception", "[results_index_name] must be a string"
+		}
+		if err := validateMLResultsIndexNameR73(resIdxStr); err != nil {
+			return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
 		}
 	}
 

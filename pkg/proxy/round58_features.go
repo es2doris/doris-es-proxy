@@ -515,6 +515,10 @@ func (s *Server) handlePITRound58(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [keep_alive] with value [%s] as a time value: %v", rawKeepAlive, err))
 		return
 	}
+	if kaErr := validateKeepAliveAgainstClusterLimitR73(s, ttl, rawKeepAlive, "pit"); kaErr != nil {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", kaErr.Error())
+		return
+	}
 	if closedIdx := s.findClosedTargetIndex(r, rawIndex); closedIdx != "" {
 		writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx))
 		return
@@ -565,11 +569,24 @@ func (s *Server) handlePITRound58(w http.ResponseWriter, r *http.Request) {
 	if len(aliasFilters) == 0 && len(targets) > 0 {
 		pitPattern = strings.Join(targets, ",")
 	}
-	ownerPrincipal, _ := s.requestPrincipalIdentityR67(r)
+	ownerPrincipal, ownerIsAdmin := s.requestPrincipalIdentityR67(r)
 	now = time.Now()
 	s.mu.Lock()
 	s.ensurePITStoreLocked()
 	s.sweepPITStoreLockedR64(now)
+	if ownerPrincipal != "" && !ownerIsAdmin {
+		ownedCount := 0
+		for _, pe := range s.pits {
+			if pe != nil && pe.OwnerPrincipal == ownerPrincipal {
+				ownedCount++
+			}
+		}
+		if qSt, qET, qER := checkPrincipalSessionQuotaLockedR73(ownerPrincipal, ownerIsAdmin, ownedCount, "pit"); qSt != 0 {
+			s.mu.Unlock()
+			writeESError(w, qSt, qET, qER)
+			return
+		}
+	}
 	snapDocs := make(map[string]map[string]struct{}, len(targets))
 	for _, t := range targets {
 		set := make(map[string]struct{})
@@ -613,6 +630,9 @@ func (s *Server) validateAndResolvePITRequestWithReqR69(r *http.Request, rawInde
 		ttl, err := parseESPositiveDuration(rawKA)
 		if err != nil {
 			return "", http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse [pit.keep_alive] value [%s]: %v", rawKA, err)
+		}
+		if kaErr := validateKeepAliveAgainstClusterLimitR73(s, ttl, rawKA, "pit"); kaErr != nil {
+			return "", http.StatusBadRequest, "illegal_argument_exception", kaErr.Error()
 		}
 		extendTTL = ttl
 	}

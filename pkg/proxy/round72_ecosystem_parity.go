@@ -267,6 +267,9 @@ func (s *Server) executeHybridQuerySearchR72(
 	start time.Time,
 ) (map[string]any, int, string, string) {
 	hyb := req.Query.Hybrid
+	if err := validateHybridQueryDepthAndFanoutR73(req.Query); err != nil {
+		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+	}
 	if len(hyb.Queries) == 0 {
 		return nil, http.StatusBadRequest, "parsing_exception", "[hybrid] query requires at least one sub-query"
 	}
@@ -333,7 +336,8 @@ func (s *Server) executeHybridQuerySearchR72(
 		subReq.From = &zero
 		subReq.Size = &windowSize
 
-		subResp, st, eType, eReason := s.executeSearchRequest(ctx, rawIndexPattern, &subReq)
+		subCtx := withSubSearchMetaR73(ctx)
+		subResp, st, eType, eReason := s.executeSearchRequest(subCtx, rawIndexPattern, &subReq)
 		if st != http.StatusOK {
 			return subResp, st, eType, eReason
 		}
@@ -445,7 +449,15 @@ func (s *Server) executeLinearRetrieverSearchR72(
 	if size > windowSize {
 		windowSize = size
 	}
-	if lin.RankWindowSize != nil && *lin.RankWindowSize > 0 {
+	if lin.RankWindowSize != nil {
+		if *lin.RankWindowSize <= 0 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				fmt.Sprintf("[linear] retriever [rank_window_size] must be > 0, got [%d]", *lin.RankWindowSize)
+		}
+		if *lin.RankWindowSize > 10000 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[linear] retriever requires [rank_window_size] to be <= 10000"
+		}
 		windowSize = *lin.RankWindowSize
 	}
 	if windowSize < size {
@@ -475,7 +487,8 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		subReq.From = &zero
 		subReq.Size = &windowSize
 
-		subResp, st, eType, eReason := s.executeSearchRequest(ctx, rawIndexPattern, subReq)
+		subCtx := withSubSearchMetaR73(ctx)
+		subResp, st, eType, eReason := s.executeSearchRequest(subCtx, rawIndexPattern, subReq)
 		if st != http.StatusOK {
 			return subResp, st, eType, eReason
 		}
@@ -609,7 +622,7 @@ func (s *Server) executeMergedAggsForMatchedIDsR72(ctx context.Context, rawIndex
 	} else {
 		aggReq.Query = &esast.Query{Ids: &esast.IdsQuery{Values: allIDs}}
 	}
-	aggResp, st, eType, eReason := s.executeSearchRequest(ctx, rawIndexPattern, &aggReq)
+	aggResp, st, eType, eReason := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, &aggReq)
 	if st != http.StatusOK {
 		return nil, aggResp, st, eType, eReason
 	}
@@ -772,7 +785,13 @@ func (s *Server) handleOpenSearchSecurityPluginR72(w http.ResponseWriter, r *htt
 			return
 		}
 		rec := newBufferedResponseWriter()
-		s.handleSecurityAuthenticate(rec, r)
+		authReq := r
+		if r.Method == http.MethodPost {
+			cloned := r.Clone(r.Context())
+			cloned.Method = http.MethodGet
+			authReq = cloned
+		}
+		s.handleSecurityAuthenticate(rec, authReq)
 		copyRecorderHeadersSetR63(w, rec.Header())
 		if rec.Code >= 400 {
 			w.WriteHeader(rec.Code)
@@ -882,8 +901,14 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			}
 		case strings.HasPrefix(upper, "STATS "):
 			outStages = append(outStages, "STATS"+st[5:])
-		default:
+		case strings.HasPrefix(upper, "EVAL "), strings.HasPrefix(upper, "RENAME "), strings.HasPrefix(upper, "DEDUP "):
 			outStages = append(outStages, st)
+		default:
+			cmdTok := st
+			if fields := strings.Fields(st); len(fields) > 0 {
+				cmdTok = fields[0]
+			}
+			return "", fmt.Errorf("unsupported PPL command [%s]", cmdTok)
 		}
 	}
 	return strings.Join(outStages, " | "), nil

@@ -649,12 +649,100 @@ func extractOuterWherePredicateR67(sqlStr string) string {
 		return ""
 	}
 	pred := strings.TrimSpace(sqlStr[whereStart:whereEnd])
-	// Strip the redundant delete sign prefix so we cleanly compose it once in statsSQL.
-	const delPrefix = "(`__DORIS_DELETE_SIGN__` = 0)"
-	if pred == delPrefix {
+	return stripRedundantBM25WhereTermsR73(pred)
+}
+
+func isRedundantBM25WhereSegmentR73(seg string) bool {
+	s := strings.TrimSpace(seg)
+	for len(s) >= 2 && s[0] == '(' && s[len(s)-1] == ')' {
+		inner := strings.TrimSpace(s[1 : len(s)-1])
+		// Only unwrap matching outer parens when depth stays >= 0
+		bal := 0
+		wrapped := true
+		for i := 0; i < len(inner); i++ {
+			if inner[i] == '(' {
+				bal++
+			} else if inner[i] == ')' {
+				bal--
+				if bal < 0 {
+					wrapped = false
+					break
+				}
+			}
+		}
+		if !wrapped || bal != 0 {
+			break
+		}
+		s = inner
+	}
+	up := strings.ToUpper(strings.Join(strings.Fields(s), " "))
+	switch up {
+	case "", "TRUE", "1=1", "1 = 1", "`__DORIS_DELETE_SIGN__` = 0", "`__DORIS_DELETE_SIGN__`=0":
+		return true
+	}
+	return false
+}
+
+func stripRedundantBM25WhereTermsR73(pred string) string {
+	if isRedundantBM25WhereSegmentR73(pred) {
 		return ""
 	}
-	return pred
+	upper := strings.ToUpper(pred)
+	var kept []string
+	inSingle := false
+	inBacktick := false
+	depth := 0
+	segStart := 0
+	for i := 0; i < len(pred); i++ {
+		ch := pred[i]
+		if inSingle {
+			if ch == '\\' && i+1 < len(pred) {
+				i++
+			} else if ch == '\'' {
+				if i+1 < len(pred) && pred[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inBacktick {
+			if ch == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && matchesSQLKeywordAtR67(upper, i, "AND") {
+				seg := strings.TrimSpace(pred[segStart:i])
+				if !isRedundantBM25WhereSegmentR73(seg) {
+					kept = append(kept, seg)
+				}
+				i += len("AND") - 1
+				segStart = i + 1
+			}
+		}
+	}
+	lastSeg := strings.TrimSpace(pred[segStart:])
+	if !isRedundantBM25WhereSegmentR73(lastSeg) {
+		kept = append(kept, lastSeg)
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	return strings.Join(kept, " AND ")
 }
 
 func buildApproxBM25StatsR67(reqs []transpiler.BM25QueryRequirement, totalRows int64) map[string]*transpiler.BM25FieldTermStats {
@@ -738,6 +826,11 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		dbName = s.dorisDB
 	}
 	aliasWhere := extractAliasWherePredicateR67(idxSchema, req, *opts)
+	if req != nil && req.AliasFilter != nil && req.AliasFilter.MatchAll == nil && aliasWhere == "" {
+		// Fail-closed: if DLS/alias filter could not be translated to SQL, skip
+		// corpus pre-scan rather than computing stats over an unfiltered table.
+		return
+	}
 	tableFilterKey := bm25TablePrefixR67(dbName, idxSchema.DorisTable) + aliasWhere
 	cacheKey := buildBM25CacheKeyR67(dbName, idxSchema.DorisTable, aliasWhere, reqs)
 

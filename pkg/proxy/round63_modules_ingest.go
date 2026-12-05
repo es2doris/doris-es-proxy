@@ -2749,11 +2749,32 @@ type esqlIndexFieldSummaryRound63 struct {
 	nonIndexedNoDV map[string]bool
 	ambiguousError map[string]string
 	ambiguousTypes map[string][]string
+	flsRules       map[string]flsRuleR68
 	hasMappings    bool
 	dynamicFalse   bool
+	hasFLS         bool
+}
+
+func (sum esqlIndexFieldSummaryRound63) allowsFieldR73(field string) bool {
+	if !sum.hasFLS || len(sum.flsRules) == 0 {
+		return true
+	}
+	if field == "" {
+		return false
+	}
+	for _, rule := range sum.flsRules {
+		if !fieldOrBaseAllowedByFLSR68(field, rule.grants, rule.excepts) {
+			return false
+		}
+	}
+	return true
 }
 
 func inspectESQLFromTargetSchemasRound63(s *Server, ctx context.Context, idxTarget string) esqlIndexFieldSummaryRound63 {
+	return inspectESQLFromTargetSchemasForReqR73(s, ctx, nil, idxTarget)
+}
+
+func inspectESQLFromTargetSchemasForReqR73(s *Server, ctx context.Context, r *http.Request, idxTarget string) esqlIndexFieldSummaryRound63 {
 	sum := esqlIndexFieldSummaryRound63{
 		colTypes:       make(map[string]string),
 		rawTypes:       make(map[string]string),
@@ -2773,6 +2794,17 @@ func inspectESQLFromTargetSchemasRound63(s *Server, ctx context.Context, idxTarg
 	targets := s.resolveTargetIndices(idxTarget)
 	if len(targets) == 0 && !strings.ContainsAny(idxTarget, "*?,") {
 		targets = []string{s.resolveIndexName(idxTarget)}
+	}
+	if r != nil {
+		allowedTargets, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, idxTarget, targets, []string{"read"})
+		if rbacSt != 0 || len(allowedTargets) == 0 {
+			return sum
+		}
+		targets = allowedTargets
+		if flsRules := s.effectiveFLSRulesForTargetsR73(r, targets, idxTarget); len(flsRules) > 0 {
+			sum.hasFLS = true
+			sum.flsRules = flsRules
+		}
 	}
 	sort.Strings(targets)
 
@@ -2829,6 +2861,9 @@ func inspectESQLFromTargetSchemasRound63(s *Server, ctx context.Context, idxTarg
 					}
 					rawTypeLower := strings.ToLower(strings.TrimSpace(fp.Type))
 					if rawTypeLower == "alias" && fp.Path != "" {
+						if !sum.allowsFieldR73(full) || !sum.allowsFieldR73(fp.Path) {
+							continue
+						}
 						sum.aliasTargets[full] = fp.Path
 						if perFieldTypes[full] == nil {
 							perFieldTypes[full] = make(map[string][]string)
@@ -2838,6 +2873,9 @@ func inspectESQLFromTargetSchemasRound63(s *Server, ctx context.Context, idxTarg
 					}
 					if len(fp.Properties) > 0 && (rawTypeLower == "" || rawTypeLower == "object") {
 						walkProps(full, fp.Properties)
+						continue
+					}
+					if !sum.allowsFieldR73(full) {
 						continue
 					}
 					if rawTypeLower == "nested" {
@@ -2890,6 +2928,9 @@ func inspectESQLFromTargetSchemasRound63(s *Server, ctx context.Context, idxTarg
 					}
 					for subName, subFP := range fp.Fields {
 						subFull := full + "." + subName
+						if !sum.allowsFieldR73(subFull) {
+							continue
+						}
 						sum.aliasTargets[subFull] = full
 						subRawLower := strings.ToLower(strings.TrimSpace(subFP.Type))
 						subT := esFieldTypeToESQLTypeRound63(subRawLower)
@@ -2918,6 +2959,9 @@ func inspectESQLFromTargetSchemasRound63(s *Server, ctx context.Context, idxTarg
 		} else if len(sch.Fields) > 0 {
 			sum.hasMappings = true
 			for fname, fmeta := range sch.Fields {
+				if !sum.allowsFieldR73(fname) {
+					continue
+				}
 				if strings.HasSuffix(fname, ".keyword") {
 					sum.colTypes[fname] = "keyword"
 					continue
@@ -3686,13 +3730,23 @@ func executeESQLLookupJoinStageWithBodyRound63(
 		lookupColTypes = inlineTypes
 		lookupCols = inlineCols
 	} else {
-		lookupSummary := inspectESQLFromTargetSchemasRound63(s, r.Context(), lookupIdx)
+		lookupSummary := inspectESQLFromTargetSchemasForReqR73(s, r.Context(), r, lookupIdx)
 		lookupColTypes = lookupSummary.colTypes
 		lookupCols = lookupSummary.cols
 		dslBytes := []byte(`{"size":10000,"query":{"match_all":{}}}`)
-		r2, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/_search", bytes.NewReader(dslBytes))
-		if reqErr != nil {
-			writeESError(w, http.StatusInternalServerError, "internal_server_error", reqErr.Error())
+		var r2 *http.Request
+		if r != nil {
+			r2 = r.Clone(r.Context())
+			r2.Method = http.MethodPost
+			r2.URL.RawQuery = ""
+			r2.URL.Path = "/_search"
+			r2.Body = io.NopCloser(bytes.NewReader(dslBytes))
+			r2.ContentLength = int64(len(dslBytes))
+		} else {
+			r2, _ = http.NewRequestWithContext(context.Background(), http.MethodPost, "/_search", bytes.NewReader(dslBytes))
+		}
+		if r2 == nil {
+			writeESError(w, http.StatusInternalServerError, "internal_server_error", "failed to construct lookup search request")
 			return nil, nil, nil, false
 		}
 		r2.SetPathValue("index", lookupIdx)

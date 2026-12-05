@@ -1313,7 +1313,11 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				_, destExists := s.indices[destIdx]
 				s.mu.RUnlock()
 				if destExists {
-					dDocs, _, _, _ := queryMLResultsDocs(s, destIdx, nil, 1)
+					dDocs, dSt, dET, dER := queryMLResultsDocsWithReq(s, r, destIdx, nil, 1)
+					if dET != "" {
+						writeESError(w, dSt, dET, dER)
+						return
+					}
 					if len(dDocs) > 0 {
 						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("dest index [%s] must be empty", destIdx))
 						return
@@ -3831,8 +3835,28 @@ func formatESQLBoundLiteral(val any) string {
 			return strconv.FormatFloat(f64, 'f', -1, 32)
 		}
 		return strconv.FormatFloat(f64, 'g', -1, 32)
+	case int:
+		return strconv.Itoa(v)
+	case int8:
+		return strconv.FormatInt(int64(v), 10)
+	case int16:
+		return strconv.FormatInt(int64(v), 10)
+	case int32:
+		return strconv.FormatInt(int64(v), 10)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case uint:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint8:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint16:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint32:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint64:
+		return strconv.FormatUint(v, 10)
 	default:
-		return fmt.Sprintf("%v", v)
+		return sanitizeESQLBoundScalarFallbackR73(v)
 	}
 }
 
@@ -4939,8 +4963,17 @@ func computeESQLAggregateWithSummaryR64(fn, arg string, grpRows []map[string]any
 
 func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, body map[string]any, queryStr string) {
 	params, _ := body["params"].([]any)
+	if err := validateESQLParamsR73(params); err != nil {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
+		return
+	}
 	paramCursor := 0
 	stages := splitESQLStages(queryStr)
+	if len(stages) > maxESQLStagesR73 {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+			fmt.Sprintf("ES|QL query stage count [%d] exceeds maximum allowed [%d]", len(stages), maxESQLStagesR73))
+		return
+	}
 
 	var rows []map[string]any
 	var colOrder []string
@@ -5024,7 +5057,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				idxTarget = sp[0]
 			}
 			idxTarget = unquoteESQLIdent(idxTarget)
-			fromSummary = inspectESQLFromTargetSchemasRound63(s, r.Context(), idxTarget)
+			fromSummary = inspectESQLFromTargetSchemasForReqR73(s, r.Context(), r, idxTarget)
 			pushPlan := buildESQLSearchPushdownR72(stages, body, paramCursor, fromSummary, metaCols)
 			pushedWhereStages = pushPlan.pushedWhereStages
 			searchPayload := map[string]any{
@@ -5131,6 +5164,9 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 								}
 							} else if !fromSummary.dynamicFalse {
 								for k, v := range srcMap {
+									if !fromSummary.allowsFieldR73(k) {
+										continue
+									}
 									nv := normalizeESQLNumber(v)
 									if arr, okA := nv.([]any); okA && len(arr) == 1 {
 										nv = arr[0]
