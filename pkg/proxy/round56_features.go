@@ -4980,6 +4980,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 	colTypes := make(map[string]string)
 	var fromSummary esqlIndexFieldSummaryRound63
 	var pushedWhereStages map[int]bool
+	pushedStatsStageIdx := -1
 	limit := 1000
 	hasExplicitLimit := false
 
@@ -4995,10 +4996,15 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 		case idx == 0 && esqlStageHasKeyword(upper, "SHOW"):
 			if f := strings.Fields(upper); len(f) == 2 && f[0] == "SHOW" && f[1] == "INFO" {
 				rows, colOrder, colTypes = executeESQLShowInfo()
+			} else if len(f) >= 2 && f[0] == "SHOW" && f[1] == "FUNCTIONS" {
+				rows, colOrder, colTypes = executeESQLShowFunctionsR73()
 			} else {
 				writeESError(w, http.StatusBadRequest, "verification_exception", fmt.Sprintf("Found 1 problem\nline 1:1: Unknown command [%s]", st))
 				return
 			}
+
+		case idx == 0 && esqlStageHasKeyword(upper, "DESCRIBE") && len(st) > 8:
+			rows, colOrder, colTypes = executeESQLDescribeR73(s, r, strings.TrimSpace(st[8:]))
 
 		case idx == 0 && esqlStageHasKeyword(upper, "ROW"):
 			rest := ""
@@ -5043,21 +5049,27 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 
 		case idx == 0 && esqlStageHasKeyword(upper, "FROM") && len(st) > 4:
 			rest := strings.TrimSpace(st[4:])
-			idxTarget := rest
-			var metaCols []string
-			if upIdx := strings.Index(strings.ToUpper(rest), " METADATA "); upIdx >= 0 {
-				idxTarget = strings.TrimSpace(rest[:upIdx])
-				for _, mc := range strings.Split(rest[upIdx+10:], ",") {
-					mc = strings.TrimSpace(mc)
-					if mc != "" {
-						metaCols = append(metaCols, mc)
-					}
-				}
-			} else if sp := strings.Fields(idxTarget); len(sp) > 0 {
-				idxTarget = sp[0]
-			}
+			idxTarget, metaCols := splitESQLFromMetadataClauseR73(rest)
 			idxTarget = unquoteESQLIdent(idxTarget)
 			fromSummary = inspectESQLFromTargetSchemasForReqR73(s, r.Context(), r, idxTarget)
+			if statsPlan := buildESQLStatsPushdownR73(stages, body, paramCursor, fromSummary, metaCols); statsPlan.ok {
+				sr, code, hdr, rawErr := executeCompositeSearchPagesR73(s, r, idxTarget, statsPlan.searchDSL)
+				if code >= 400 {
+					for k, vals := range hdr {
+						for _, v := range vals {
+							w.Header().Add(k, v)
+						}
+					}
+					w.WriteHeader(code)
+					_, _ = w.Write(rawErr)
+					return
+				}
+				rows, colOrder, colTypes = materializeESQLStatsPushdownRowsR73(statsPlan, sr, fromSummary)
+				pushedWhereStages = statsPlan.pushedWhereStages
+				pushedStatsStageIdx = statsPlan.statsStageIdx
+				fromSummary.ambiguousError = make(map[string]string)
+				continue
+			}
 			pushPlan := buildESQLSearchPushdownR72(stages, body, paramCursor, fromSummary, metaCols)
 			pushedWhereStages = pushPlan.pushedWhereStages
 			searchPayload := map[string]any{
@@ -5206,6 +5218,8 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				switch mc {
 				case "_version":
 					colTypes[mc] = "long"
+				case "_score":
+					colTypes[mc] = "double"
 				case "_source":
 					colTypes[mc] = "_source"
 				default:
@@ -5305,6 +5319,10 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			}
 
 		case esqlStageHasKeyword(upper, "STATS"):
+			if idx == pushedStatsStageIdx {
+				fromSummary.ambiguousError = make(map[string]string)
+				continue
+			}
 			statsRest := ""
 			if len(st) > 5 {
 				statsRest = strings.TrimSpace(st[5:])

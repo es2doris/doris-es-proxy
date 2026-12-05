@@ -2018,7 +2018,7 @@ func (s *Server) Handler() http.Handler {
 		case segs[0] == "_search" && len(segs) >= 2 && segs[1] == "pipeline":
 			s.handleSearchPipelineR71(w, r, segs)
 			return
-		case segs[0] == "_plugins":
+		case segs[0] == "_plugins", segs[0] == "_opendistro":
 			s.handleOpenSearchPluginsR71(w, r, segs)
 			return
 		case segs[0] == "_fleet" || (len(segs) == 3 && segs[1] == "_fleet"):
@@ -3029,7 +3029,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 			luceneVer = "10.1.0"
 			minIdxVer = "2.0.0"
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 			"name":         "doris-es-proxy",
 			"cluster_name": "apache-doris-search-cluster",
 			"cluster_uuid": "doris-es-0000-0000-0000-000000000001",
@@ -3059,7 +3059,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 		minWire = "7.17.0"
 		minIdx = "7.0.0"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 		"name":         "doris-es-proxy",
 		"cluster_name": "apache-doris-search-cluster",
 		"cluster_uuid": "doris-es-0000-0000-0000-000000000001",

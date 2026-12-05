@@ -51,9 +51,15 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if spID := strings.TrimSpace(r.URL.Query().Get("search_pipeline")); spID != "" && spID != "_none" {
-		if s.interceptSearchWithPipelineR71(w, r, spID, bodyBytes) {
-			return
+	if r.Context().Value(searchPipelineCtxKeyR72{}) == nil {
+		var spTargets []string
+		if rawIdx := strings.TrimSpace(r.PathValue("index")); rawIdx != "" {
+			spTargets = s.resolveTargetIndices(rawIdx)
+		}
+		if spID, explicitNone := s.resolveEffectiveSearchPipelineIDR73(r, spTargets); !explicitNone && spID != "" {
+			if s.interceptSearchWithPipelineR71(w, r, spID, bodyBytes) {
+				return
+			}
 		}
 	}
 	origRawSearchBody := append([]byte(nil), bodyBytes...)
@@ -1583,8 +1589,23 @@ func (s *Server) executeSearchRequest(
 	if req != nil && req.Retriever != nil && req.Retriever.Linear != nil {
 		return s.executeLinearRetrieverSearchR72(ctx, httpReq, rawIndexPattern, targets, req, start)
 	}
-	if req != nil && req.Query != nil && req.Query.Hybrid != nil {
-		return s.executeHybridQuerySearchR72(ctx, httpReq, rawIndexPattern, targets, req, start)
+	if hyb, extraFilter, hasHyb := extractHybridFromQueryR73(req.Query); hasHyb {
+		reqCopy := *req
+		hybCopy := *hyb
+		if extraFilter != nil {
+			if hybCopy.Filter != nil {
+				combined := esast.Query{
+					Bool: &esast.BoolQuery{
+						Filter: esast.QuerySlice{*hybCopy.Filter, *extraFilter},
+					},
+				}
+				hybCopy.Filter = &combined
+			} else {
+				hybCopy.Filter = extraFilter
+			}
+		}
+		reqCopy.Query = &esast.Query{Hybrid: &hybCopy}
+		return s.executeHybridQuerySearchR72(ctx, httpReq, rawIndexPattern, targets, &reqCopy, start)
 	}
 	if req != nil && req.Rank != nil && req.Rank.RRF != nil {
 		return s.executeRRFSearchR62Search(ctx, httpReq, rawIndexPattern, targets, req, start)

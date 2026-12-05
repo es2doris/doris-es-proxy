@@ -2118,7 +2118,14 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			stmtCopy.orderBy = nil
 			stmtForPush = &stmtCopy
 		}
+		var groupedPush *sqlGroupedPushdownPlanR73
+		if isGrouped && !hasActiveSQLFLS {
+			groupedPush = buildSQLGroupedPushdownR73(stmtForPush, body, mappedFields, mappedFields)
+		}
 		searchDSL := buildSQLSearchPushdownR72(stmtForPush, body, isGrouped, mappedFields)
+		if groupedPush != nil {
+			searchDSL = groupedPush.searchDSL
+		}
 		dslBytes, _ := json.Marshal(searchDSL)
 		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/"+url.PathEscape(stmt.from)+"/_search", bytes.NewReader(dslBytes))
 		if reqErr != nil {
@@ -2145,18 +2152,31 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				"missing authentication credentials for REST request ["+subReq.URL.Path+"]")
 			return
 		}
-		capW := &asyncCaptureResponseWriter{}
-		s.handleSearch(capW, subReq)
-		if capW.code >= 400 {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(capW.code)
-			_, _ = w.Write(capW.body.Bytes())
-			return
-		}
 		var searchResp map[string]any
-		dec := json.NewDecoder(bytes.NewReader(capW.body.Bytes()))
-		dec.UseNumber()
-		_ = dec.Decode(&searchResp)
+		var pushedBuckets []sqlPushedGroupBucketR73
+		if groupedPush != nil {
+			sr, code, _, rawErr := executeCompositeSearchPagesR73(s, subReq, stmt.from, groupedPush.searchDSL)
+			if code >= 400 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(code)
+				_, _ = w.Write(rawErr)
+				return
+			}
+			searchResp = sr
+			pushedBuckets = materializeSQLGroupedBucketsR73(groupedPush, searchResp)
+		} else {
+			capW := &asyncCaptureResponseWriter{}
+			s.handleSearch(capW, subReq)
+			if capW.code >= 400 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(capW.code)
+				_, _ = w.Write(capW.body.Bytes())
+				return
+			}
+			dec := json.NewDecoder(bytes.NewReader(capW.body.Bytes()))
+			dec.UseNumber()
+			_ = dec.Decode(&searchResp)
+		}
 		hitsWrapper, _ := searchResp["hits"].(map[string]any)
 		rawHits, _ := hitsWrapper["hits"].([]any)
 		docs := make([]map[string]any, 0, len(rawHits))
@@ -2239,7 +2259,35 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		}
 		var records []evalRecord
 
-		if isGrouped {
+		if isGrouped && groupedPush != nil {
+			for _, pb := range pushedBuckets {
+				if stmt.having != nil {
+					hv := evalSQLPushedAggExprR73(stmt.having, pb.rep, pb.metricVals)
+					if hb, okB := toSQLBool(hv); !okB || !hb {
+						continue
+					}
+				}
+				cells := make([]any, len(expandedItems))
+				rowWithAliases := make(map[string]any, len(pb.rep)+len(pb.metricVals)+len(expandedItems))
+				for k, v := range pb.rep {
+					rowWithAliases[k] = v
+				}
+				for ci, it := range expandedItems {
+					val := evalSQLPushedAggExprR73(it.expr, pb.rep, pb.metricVals)
+					cells[ci] = val
+					if it.alias != "" {
+						rowWithAliases[it.alias] = val
+					}
+					rowWithAliases[it.expr.sqlExprLabel()] = val
+				}
+				for k, v := range pb.metricVals {
+					if _, exists := rowWithAliases[k]; !exists {
+						rowWithAliases[k] = v
+					}
+				}
+				records = append(records, evalRecord{cells: cells, baseRow: rowWithAliases})
+			}
+		} else if isGrouped {
 			type grpBucket struct {
 				rep  map[string]any
 				rows []map[string]any
@@ -2336,8 +2384,17 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		if len(stmt.orderBy) > 0 {
 			sort.SliceStable(records, func(i, j int) bool {
 				for _, ord := range stmt.orderBy {
-					vi := evalSQLExprOnRow(ord.expr, records[i].baseRow, records[i].grpRows)
-					vj := evalSQLExprOnRow(ord.expr, records[j].baseRow, records[j].grpRows)
+					evalExpr := ord.expr
+					var vi, vj any
+					if groupedPush != nil {
+						riMap := records[i].baseRow
+						rjMap := records[j].baseRow
+						vi = evalSQLPushedAggExprR73(evalExpr, riMap, riMap)
+						vj = evalSQLPushedAggExprR73(evalExpr, rjMap, rjMap)
+					} else {
+						vi = evalSQLExprOnRow(evalExpr, records[i].baseRow, records[i].grpRows)
+						vj = evalSQLExprOnRow(evalExpr, records[j].baseRow, records[j].grpRows)
+					}
 					if vi == nil && vj == nil {
 						continue
 					}

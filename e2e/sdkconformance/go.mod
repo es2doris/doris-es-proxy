@@ -5,6 +5,7 @@ go 1.25.0
 require (
 	github.com/elastic/go-elasticsearch/v8 v8.19.7
 	github.com/es2doris/doris-es-proxy v0.0.0
+	github.com/klauspost/compress v1.20.5
 )
 
 require (

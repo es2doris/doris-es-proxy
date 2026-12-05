@@ -2676,7 +2676,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
-		case "_plugins":
+		case "_plugins", "_opendistro":
 			if len(segs) >= 2 && (segs[1] == "_sql" || segs[1] == "_ppl") {
 				for _, rm := range roleMaps {
 					if roleHasClusterPrivilegeR67(rm, []string{"read", "manage"}) ||
@@ -2687,7 +2687,9 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				}
 				return denyRBAC()
 			}
-			if len(segs) >= 3 && segs[1] == "_security" && segs[2] == "authinfo" {
+			if len(segs) >= 3 && segs[1] == "_security" &&
+				(segs[2] == "authinfo" || segs[2] == "account" || segs[2] == "tenantinfo" ||
+					(len(segs) >= 4 && segs[2] == "api" && segs[3] == "account")) {
 				s.mu.RUnlock()
 				return true
 			}

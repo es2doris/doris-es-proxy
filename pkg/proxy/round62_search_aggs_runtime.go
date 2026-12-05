@@ -11022,6 +11022,13 @@ func (s *Server) executeRRFSearchR62Search(
 						return err
 					}
 				}
+			case node.Linear != nil:
+				nextFilter := combineFilter(activeFilter, sliceToFilter(node.Linear.Filter))
+				for i := range node.Linear.Retrievers {
+					if err := collectRet(node.Linear.Retrievers[i].Retriever, nextFilter, depth+1); err != nil {
+						return err
+					}
+				}
 			case node.Rule != nil:
 				if err := collectRet(node.Rule.Retriever, activeFilter, depth+1); err != nil {
 					return err
