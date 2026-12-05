@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-04
+
+### Security
+- **FLS Pushdown, Hybrid/Linear DoS, Shard Cache & Cryptographic Session Hardening:** Fixed Field-Level Security (`except`/`grant`) pushdown bypasses and cross-tenant schema leakage in ES|QL/SQL/PPL fast paths, enforced depth/node/fanout and `rank_window_size` limits across `hybrid`/`linear`/`rrf` retrievers and `cloneRetrieverWithFilterR70`, isolated shard request cache raw JSON bypass per sub-search (`cloneSearchExecMetaWithoutRawCacheR73`), validated scalar ES|QL parameters against injection, bounded `esqlPushdownParserR72` recursion, hardened `_plugins`/`_opendistro` security/PPL/async/PIT RBAC + `keep_alive` TTL caps + per-principal session quotas + cryptographic IDs (`randomCryptoTokenB64R67`), fixed ML `results_index_name` / nil-req RBAC oracles, and fail-closed `bm25_cache.go` DLS fallback scans.
+
+### Added
+- **ES|QL `STATS` / SQL `GROUP BY` Pushdown & OpenSearch 3.x / ES 9.x Parity:** Added ES|QL `STATS ... BY ...` and SQL `GROUP BY` pushdown onto Doris `size:0` `composite` + metric aggregations (with `value_count` zero-sum safety and `after_key` pagination), `@timestamp` & `KEEP`/`DROP` before `SORT`/`LIMIT` pushdown, ES|QL `SHOW FUNCTIONS` / `DESCRIBE` / `METADATA`, `hybrid`/`linear` sub-query isolation + `harmonic_mean`/`geometric_mean` presence renormalization + `bool`-wrapped `hybrid` filter merging + nested `retriever.linear` inside `rrf`/`rule` + `?search_pipeline=_none` + `score-ranker-processor` RRF, token-aware PPL & `/_plugins/_ppl/_explain`, OpenSearch PIT delete arrays & `?pit_id=`, `neural`/`neural_sparse`/OpenSearch `knn` keys, `_opendistro/_security/*` & `api/account`/`tenantinfo`, `GET /?filter_path=`, `Content-Encoding: zstd` (`klauspost/compress/zstd`), and Live Apache Doris 4.1.3 E2E + SDK conformance coverage.
+
+### Fixed & Performance
+- **Apache Doris 4.1.x Production Fixes & Hot Paths:** Fixed `ShowDataTelemetry` database selection + singleflight `2s` cache, `GetDocByID` `_source:false` tombstone precedence, `QueryHits` `tableColCaps`, safe scalar DDL widening (`canSafeWidenDorisScalarTypeR73`), `AUTO PARTITION` `date_nanos` scaling & year clamping, Stream Load pod salt / `errors.Is` / `NumberFilteredRows` checks, ES|QL `seenLimit` ordering, `observability.go` route telemetry + implicit `200` status capture, `QueryResultCache.InvalidateIndices` `\x00af:` prefix stripping + eliminated duplicate `GetWithMetaForAuth` miss accounting, asynchronous `scheduleAutoPromoteFieldR73` with `Server.Close` drain, batched `GetDocsByIDs` in `top_hits`/`top_metrics`/`ENRICH`, `aggs_response` `subIdx` pre-initialization, and `_es_catalog` persistence/targeted invalidation.
+- **Modularity, Dead-Code Pruning & CI Ratchet (`>= 92.5%`):** Fixed Helm `values.schema.json` drift, `doris-es-proxy.yaml` resource requests, and `mlExtrasMap`/`CatalogSyncer.localWriteByKey` leaks; pruned `supersededRouteHandlersR62Search` and `4` legacy superseded handlers; split `round49_features.go` and `round62_search_aggs_runtime.go` into `8` cohesive ASF-licensed modules; parallelized stateless unit tests across `pkg/transpiler`, `pkg/esast`, `pkg/analysis`, and `pkg/spatial`; held `100.00%` upstream conformance (`v7.10.2` `2,002 / 2,002`, `v8.15.5` `6,018 / 6,018`, `e2e/sdkconformance` PASS); and ratcheted CI offline statement coverage gate from `92.0%` to **`92.5%`** (`93.5%` measured offline).
+
 ## [0.28.0] - 2026-12-04
 
 ### Security
