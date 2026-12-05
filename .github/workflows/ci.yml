@@ -116,6 +116,11 @@ jobs:
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
+      - name: Verify go.mod and go.sum tidiness
+        run: |
+          go mod tidy -diff
+          go -C e2e/sdkconformance mod tidy -diff
+
   security:
     name: Security (govulncheck, gosec, gitleaks)
     runs-on: ubuntu-24.04
@@ -173,6 +178,8 @@ jobs:
         run: |
           helm lint deploy/helm/doris-es-proxy
           helm template test deploy/helm/doris-es-proxy >/dev/null
+          helm template test-cloud deploy/helm/doris-es-proxy --set doris.cloud=true --set doris.vectorANN=auto --set doris.tableKeyModel=duplicate --set bm25.mode=exact-corpus-scan --set auth.basic.username=elastic --set auth.basic.password=changeme >/dev/null
+          helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.existingSecret=proxy-tls --set metrics.serviceMonitor.enabled=true >/dev/null
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

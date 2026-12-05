@@ -65,6 +65,7 @@ func (s *Server) cleanupGlobalServerRegistriesR62Search() {
 	serverIngestStatsRegistryRound61.Delete(s)
 	serverRemoteReindexTransportsRound61.Delete(s)
 	serverRemoteReindexSecurityConfigRound62.Delete(s)
+	mlExtrasMap.Delete(s)
 }
 
 // ============================================================================

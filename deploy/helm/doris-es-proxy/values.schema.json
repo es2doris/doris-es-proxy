@@ -11,17 +11,17 @@
         "mysqlPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "httpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "beHttpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "vectorANN": { "type": "string", "enum": ["off", "hnsw", "ivf"] },
-        "tableKeyModel": { "type": "string", "enum": ["", "unique", "duplicate", "duplicate_auto_partition"] },
-        "autoPartitionInterval": { "type": "string", "enum": ["", "hour", "day", "week", "month", "year"] },
+        "vectorANN": { "type": "string", "enum": ["off", "auto", "hnsw", "ivf"] },
+        "tableKeyModel": { "type": "string", "enum": ["", "unique", "duplicate"] },
+        "autoPartitionInterval": { "type": "string", "enum": ["", "hour", "day", "month", "year"] },
         "esDistribution": { "type": "string", "enum": ["elasticsearch", "opensearch"] }
       }
     },
     "bm25": {
       "type": "object",
       "properties": {
-        "mode": { "type": "string", "enum": ["off", "auto", "always"] },
-        "maxRows": { "type": "integer", "minimum": 0 }
+        "mode": { "type": "string", "enum": ["auto", "doris-score", "exact-corpus-scan", "approx"] },
+        "maxRows": { "type": "integer", "minimum": 1 }
       }
     },
     "logging": {

@@ -482,6 +482,11 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			}
 			staleAbsentKeys = append(staleAbsentKeys, dk)
 		}
+		for dk, seq := range cs.localWriteByKey {
+			if seq <= sweepStartWriteSeq {
+				delete(cs.localWriteByKey, dk)
+			}
+		}
 		cs.localWriteMu.Unlock()
 	}
 

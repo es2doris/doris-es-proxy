@@ -122,8 +122,8 @@ spec:
                 command: ["/doris-es-proxy", "sleep", "5s"]
           resources:
             requests:
-              cpu: 100m
-              memory: 64Mi
+              cpu: 250m
+              memory: 256Mi
             limits:
               cpu: 1000m
               memory: 1Gi

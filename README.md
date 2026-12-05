@@ -282,6 +282,7 @@ Run `nix develop -c make bench` (`go test -bench=. -benchmem ./...`) to reproduc
 | `--path-repo` | `DORIS_ES_PATH_REPO` | `""` | Static comma-separated root directories for snapshot `path.repo` |
 | `--repositories-url-allowed-urls` | `DORIS_ES_REPOSITORIES_URL_ALLOWED_URLS` | `""` | Static comma-separated URL patterns for snapshot `repositories.url.allowed_urls` |
 | `--es-version` | `ES_TARGET_VERSION` | `""` | Optional explicit Elasticsearch compatibility version (e.g. `8.15.5` or `7.10.2`) |
+| `--es-distribution` | `ES_DISTRIBUTION` | `elasticsearch` | Root wire distribution identity (`elasticsearch\|opensearch`) |
 | `--bm25-mode` | `BM25_MODE` | `auto` | BM25 corpus stats mode (`auto\|doris-score\|exact-corpus-scan\|approx`) |
 | `--bm25-max-rows` | `BM25_MAX_ROWS` | `50000` | Row-count threshold above which `--bm25-mode=auto` skips full-table BM25 scans |
 | `--doris-replication-num` | `DORIS_REPLICATION_NUM` | `1` | Default Apache Doris table `replication_num` property |
@@ -289,7 +290,12 @@ Run `nix develop -c make bench` (`go test -bench=. -benchmem ./...`) to reproduc
 | `--doris-cloud` | `DORIS_CLOUD` | `false` | Omit replication properties for Apache Doris Cloud / storage-compute separation |
 | `--doris-buckets-auto` | `DORIS_BUCKETS_AUTO` | `false` | Emit `DISTRIBUTED BY HASH(\`_id\`) BUCKETS AUTO` when explicit shards/buckets are unset |
 | `--doris-store-row-column` | `DORIS_STORE_ROW_COLUMN` | `true` | Set Apache Doris `store_row_column` table property for point lookups |
+| `--doris-be-scheme` | `DORIS_BE_SCHEME` | `""` | Optional Apache Doris BE HTTP scheme override (`http\|https`, defaults to FE scheme) |
+| `--doris-table-key-model` | `DORIS_TABLE_KEY_MODEL` | `""` | Apache Doris table key model (`unique\|duplicate`) |
+| `--doris-auto-partition-interval` | `DORIS_AUTO_PARTITION_INTERVAL` | `""` | Apache Doris `AUTO PARTITION` interval (`hour\|day\|month\|year`) |
+| `--doris-auto-partition-column` | `DORIS_AUTO_PARTITION_COLUMN` | `""` | Apache Doris `AUTO PARTITION` target field/column |
 | `--doris-vector-ann` | `DORIS_VECTOR_ANN` | `off` | Vector ANN index/pushdown mode (`off\|auto\|hnsw\|ivf`) |
+| `--doris-vector-ann-ivf-nlist` | `DORIS_VECTOR_ANN_IVF_NLIST` | `128` | Default Apache Doris IVF ANN index `nlist` count (`> 0`) |
 | `--catalog-sync-interval` | `CATALOG_SYNC_INTERVAL` | `5s` | Periodic `_es_catalog` sync interval across proxy replicas (`0s` disables) |
 | `--doris-max-open-conns` | `DORIS_MAX_OPEN_CONNS` | `50` | Maximum open Doris MySQL connections in pool (`> 0`) |
 | `--doris-max-idle-conns` | `DORIS_MAX_IDLE_CONNS` | `10` | Maximum idle Doris MySQL connections in pool |
