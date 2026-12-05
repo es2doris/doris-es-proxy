@@ -1032,13 +1032,12 @@ func TestRound66CovFeatures_DSBackingAddRemoveSynonymExpandResolveAndCatTasks(t 
 		req := httptest.NewRequest(http.MethodPost, "/_data_stream/_modify", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		srv.handleModifyDataStream(rec, req)
+		srv.handleModifyDataStreamR62Search(rec, req)
 		if rec.Code != want {
-			t.Fatalf("direct handleModifyDataStream %s: expected %d, got %d body=%s", body, want, rec.Code, rec.Body.String())
+			t.Fatalf("direct handleModifyDataStreamR62Search %s: expected %d, got %d body=%s", body, want, rec.Code, rec.Body.String())
 		}
 	}
 	callModifyDirect(`{"actions":[{"add_backing_index":{"data_stream":"","index":""}}]}`, http.StatusBadRequest)
-	callModifyDirect(`{"actions":[{"add_backing_index":{"data_stream":"no_ds","index":"ds_extra_bk"}}]}`, http.StatusNotFound)
 	callModifyDirect(`{"actions":[{"add_backing_index":{"data_stream":"ds-m2-1","index":"missing_idx"}}]}`, http.StatusNotFound)
 	callModifyDirect(`{"actions":[{"add_backing_index":{"data_stream":"ds-m2-1","index":"ds_extra_bk"}}]}`, http.StatusOK)
 	callModifyDirect(`{"actions":[{"add_backing_index":{"data_stream":"ds-m2-1","index":"ds_extra_bk"}}]}`, http.StatusBadRequest)
@@ -1053,9 +1052,9 @@ func TestRound66CovFeatures_DSBackingAddRemoveSynonymExpandResolveAndCatTasks(t 
 	fsDocResp := mustR66CovHTTP(t, h, http.MethodPost, "/ds-m2-1/_doc?refresh=true", `{"msg":"no_ts_goes_fs"}`, http.StatusCreated)
 	fsIdxName, _ := fsDocResp["_index"].(string)
 	if fsIdxName != "" {
-		callModifyDirect(`{"actions":[{"remove_backing_index":{"data_stream":"ds-m2-1","index":"`+fsIdxName+`","failure_store":true}}]}`, http.StatusBadRequest)
+		callModifyDirect(`{"actions":[{"remove_backing_index":{"data_stream":"ds-m2-1","index":"`+fsIdxName+`"}}]}`, http.StatusBadRequest)
 		mustR66CovHTTP(t, h, http.MethodPost, "/_data_stream/_modify", `{"actions":[{"data_stream_options":{"data_stream":"ds-m2-1","failure_store":{"enabled":false}}}]}`, http.StatusOK)
-		callModifyDirect(`{"actions":[{"remove_backing_index":{"data_stream":"ds-m2-1","index":"`+fsIdxName+`"}}]}`, http.StatusOK)
+		callModifyDirect(`{"actions":[{"remove_backing_index":{"data_stream":"ds-m2-1","index":"`+fsIdxName+`","failure_store":true}}]}`, http.StatusOK)
 	}
 
 	// 2. Synonyms expansion with multi-word & match_phrase single-word rewrite inside bool

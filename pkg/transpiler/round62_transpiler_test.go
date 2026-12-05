@@ -47,6 +47,7 @@ func mustUnmarshalSearchReqR62(t *testing.T, raw string) *esast.SearchRequest {
 }
 
 func TestRound62_F10_RawValuesKNNAndRangeHistogramFixes(t *testing.T) {
+	t.Parallel()
 	// 1. Raw value collection 50k guard, CHAR(31) separation, and ParseCollectedFloatValues
 	topRaw := sqlCollectRawValuesBranch("p1", "`f__val`", "`base_matched`", "`f__val` IS NOT NULL")
 	if !strings.Contains(topRaw, "COUNT(`f__val`) <= 50000") || !strings.Contains(topRaw, "':OVERFLOW:'") {
@@ -215,6 +216,7 @@ func TestRound62_F10_RawValuesKNNAndRangeHistogramFixes(t *testing.T) {
 }
 
 func TestRound62_F12_DocCountAndIgnoredAggs(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"k": {"type": "keyword"},
@@ -272,6 +274,7 @@ func TestRound62_F12_DocCountAndIgnoredAggs(t *testing.T) {
 }
 
 func TestRound62_F13_IPPrefixAggregation(t *testing.T) {
+	t.Parallel()
 	if IPv4PrefixNetmask(0) != "0.0.0.0" || IPv4PrefixNetmask(24) != "255.255.255.0" || IPv4PrefixNetmask(32) != "255.255.255.255" {
 		t.Fatalf("unexpected IPv4PrefixNetmask values")
 	}
@@ -376,6 +379,7 @@ func TestRound62_F13_IPPrefixAggregation(t *testing.T) {
 }
 
 func TestRound62_F14_RandomAndDiversifiedSamplers(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"author": {"type": "keyword"},
@@ -438,6 +442,7 @@ func TestRound62_F14_RandomAndDiversifiedSamplers(t *testing.T) {
 }
 
 func TestRound62_F15_TimeSeriesAndTSID(t *testing.T) {
+	t.Parallel()
 	tsidA := base64.RawURLEncoding.EncodeToString([]byte{0x00, 0x01, 0xff})
 	tsidB := base64.RawURLEncoding.EncodeToString([]byte{0x80, 0x00, 0x01})
 	if DecodeTSIDRawHex(tsidA) >= DecodeTSIDRawHex(tsidB) {
@@ -520,6 +525,7 @@ func TestRound62_F15_TimeSeriesAndTSID(t *testing.T) {
 }
 
 func TestRound62_F18_ParentJoinAggsAndDisallowExpensiveQueries(t *testing.T) {
+	t.Parallel()
 	schJoin := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"my_join": {
@@ -650,6 +656,7 @@ func TestRound62_F18_ParentJoinAggsAndDisallowExpensiveQueries(t *testing.T) {
 }
 
 func TestRound62_F17_MapperExtrasAndF22RuntimeFields(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"runtime": {
 			"rt_long": {"type": "long"},
@@ -793,6 +800,7 @@ func TestRound62_F17_MapperExtrasAndF22RuntimeFields(t *testing.T) {
 }
 
 func TestRound62_F20_F19_CustomAnalysisValidateExplainAndSearchTail(t *testing.T) {
+	t.Parallel()
 	cfg, err := analysis.ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
 			"filter": map[string]any{
@@ -915,6 +923,7 @@ func TestRound62_F20_F19_CustomAnalysisValidateExplainAndSearchTail(t *testing.T
 }
 
 func TestRound62_AdditionalBranchCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Range bounds clamping variants (extended_bounds only, unbounded, string bounds)
 	schRange := mustCompileTestSchemaR62(t, `{
 		"properties": {

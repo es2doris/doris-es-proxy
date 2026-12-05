@@ -74,6 +74,7 @@ func buildRound61TestSchema(t *testing.T) *schema.IndexSchema {
 }
 
 func TestRound61_F19_SQLiEscapingAndDeterministicWildcard(t *testing.T) {
+	t.Parallel()
 	got := EscapeDorisSQLString("foo\x00\\' OR 1=1--")
 	want := `foo\\'' OR 1=1--`
 	if got != want {
@@ -143,6 +144,7 @@ func TestRound61_F19_SQLiEscapingAndDeterministicWildcard(t *testing.T) {
 }
 
 func TestRound61_F10_F11_KNNTopKAndVectorScoring(t *testing.T) {
+	t.Parallel()
 	idx := buildRound61TestSchema(t)
 	tr := NewTranspiler(idx, TranspilerOptions{ES8Compat: true})
 
@@ -245,6 +247,7 @@ func TestRound61_F10_F11_KNNTopKAndVectorScoring(t *testing.T) {
 }
 
 func TestRound61_F12_F13_F14_DocValuesIgnoredAndTSDB(t *testing.T) {
+	t.Parallel()
 	idx := buildRound61TestSchema(t)
 
 	// ES7 mode rejects index: false term query; ES8Compat allows doc-values-backed types!
@@ -307,6 +310,7 @@ func TestRound61_F12_F13_F14_DocValuesIgnoredAndTSDB(t *testing.T) {
 }
 
 func TestRound61_F15_F16_AggsQuantilesGeotileAndMurmur3(t *testing.T) {
+	t.Parallel()
 	// 1. Lucene MurmurHash3_x86_32 & partition coverage: every term belongs to exactly 1 partition in [0, N)
 	for _, term := range []string{"alpha", "beta", "gamma", "delta", "12345", ""} {
 		matched := 0
@@ -389,6 +393,7 @@ func TestRound61_F15_F16_AggsQuantilesGeotileAndMurmur3(t *testing.T) {
 }
 
 func TestRound61_F17_F19_RangeOutOfBoundsDateUUUUIntervalsAndMLT(t *testing.T) {
+	t.Parallel()
 	idx := buildRound61TestSchema(t)
 	tr := NewTranspiler(idx, TranspilerOptions{ES8Compat: true})
 
@@ -499,6 +504,7 @@ func TestRound61_F17_F19_RangeOutOfBoundsDateUUUUIntervalsAndMLT(t *testing.T) {
 }
 
 func TestRound61_CoverageJSONNumQuantilesPartitionsVectorsIntervalsAndMLT(t *testing.T) {
+	t.Parallel()
 	// 1. IsSafeJSONNumberLiteral
 	for _, valid := range []string{"0", "-42", "3.14159", "-0.5e+10", "1E-5", "1234567890"} {
 		if !IsSafeJSONNumberLiteral(valid) {

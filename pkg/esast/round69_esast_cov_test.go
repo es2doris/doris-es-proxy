@@ -23,6 +23,7 @@ import (
 )
 
 func TestRound69Cov2ESAST_SortSpecAndElementEdges(t *testing.T) {
+	t.Parallel()
 	// Valid SortSpec variants: string, _score, _script with outer/inner fields & nested, _geo_distance with sibling opts & nested
 	validSorts := []string{
 		`"price"`,
@@ -121,6 +122,7 @@ func TestRound69Cov2ESAST_SortSpecAndElementEdges(t *testing.T) {
 }
 
 func TestRound69Cov2ESAST_UnmarshalNullInvalidAndEdges(t *testing.T) {
+	t.Parallel()
 	// Exercise null, empty, and non-object JSON across many AST types to cover UnmarshalJSON entry guards
 	nullOKTargets := []func() json.Unmarshaler{
 		func() json.Unmarshaler { return &SubSearchSpec{} },
@@ -286,6 +288,7 @@ func TestRound69Cov2ESAST_UnmarshalNullInvalidAndEdges(t *testing.T) {
 }
 
 func TestRound69Cov2ESAST_SpecificQueriesAggsAndHelpers(t *testing.T) {
+	t.Parallel()
 	// Query.UnmarshalJSON edges: multiple clauses, top boost invalid, rule_query alias, negative boost
 	for _, raw := range []string{
 		`{"term": {"a": "b"}, "match": {"c": "d"}}`,
@@ -487,6 +490,7 @@ func TestRound69Cov2ESAST_SpecificQueriesAggsAndHelpers(t *testing.T) {
 }
 
 func TestRound69Cov2ESAST_MoreAggsQueriesAndWKT(t *testing.T) {
+	t.Parallel()
 	// Query.UnmarshalJSON error branches for inner query clauses (L3631, L3780-3804)
 	for _, raw := range []string{
 		`{"bool": "bad"}`,

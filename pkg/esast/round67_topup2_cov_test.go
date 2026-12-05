@@ -38,6 +38,7 @@ func r67T2EMustUnmarshalOK(t *testing.T, name string, target any, raw string) {
 }
 
 func TestRound67TopUp2ESAST_SearchRequestAndHelpers(t *testing.T) {
+	t.Parallel()
 	// SearchRequest: pre_filter_shard_size, batched_reduce_size, min_score, track_total_hits, search_after
 	var sr SearchRequest
 	r67T2EMustUnmarshalOK(t, "sr_valid_pf", &sr, `{"pre_filter_shard_size": 4, "batched_reduce_size": 2, "min_score": 0.5, "track_total_hits": true}`)
@@ -122,6 +123,7 @@ func TestRound67TopUp2ESAST_SearchRequestAndHelpers(t *testing.T) {
 }
 
 func TestRound67TopUp2ESAST_GeoAndSpatialQueries(t *testing.T) {
+	t.Parallel()
 	// GeoShapeQuery null/empty/errors
 	var gs GeoShapeQuery
 	if err := gs.UnmarshalJSON([]byte(`null`)); err != nil {
@@ -201,6 +203,7 @@ func TestRound67TopUp2ESAST_GeoAndSpatialQueries(t *testing.T) {
 }
 
 func TestRound67TopUp2ESAST_QueriesAndValidation(t *testing.T) {
+	t.Parallel()
 	// QueryStringQuery flexible bool error paths and unknown type
 	for _, tc := range []struct {
 		name string
@@ -405,6 +408,7 @@ func TestRound67TopUp2ESAST_QueriesAndValidation(t *testing.T) {
 }
 
 func TestRound67TopUp2ESAST_AggsSortHighlightAndSuggest(t *testing.T) {
+	t.Parallel()
 	// RandomSamplerAggSpec, RareTermsAggSpec, AutoDateHistogramAggSpec, VariableWidthHistogramAggSpec
 	var rs RandomSamplerAggSpec
 	if err := rs.UnmarshalJSON([]byte(`null`)); err != nil {

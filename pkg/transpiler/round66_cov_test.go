@@ -43,6 +43,7 @@ func buildR66CovSchema() *schema.IndexSchema {
 }
 
 func TestRound66CovTranspiler_QueriesSpansSparseVectorAndScriptConds(t *testing.T) {
+	t.Parallel()
 	sch := buildR66CovSchema()
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 
@@ -99,6 +100,7 @@ func TestRound66CovTranspiler_QueriesSpansSparseVectorAndScriptConds(t *testing.
 }
 
 func TestRound66CovTranspiler_SearchAfterGeoUnitsSubAggsAndDistanceFeature(t *testing.T) {
+	t.Parallel()
 	sch := buildR66CovSchema()
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 
@@ -218,6 +220,7 @@ func TestRound66CovTranspiler_SearchAfterGeoUnitsSubAggsAndDistanceFeature(t *te
 }
 
 func TestRound66CovTranspiler_MoreQueriesAggsAndLucene(t *testing.T) {
+	t.Parallel()
 	sch := buildR66CovSchema()
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 
@@ -333,6 +336,7 @@ func TestRound66CovTranspiler_MoreQueriesAggsAndLucene(t *testing.T) {
 }
 
 func TestRound66CovTranspiler_AggBranchesNumericRangesTermEdgeAndLucene(t *testing.T) {
+	t.Parallel()
 	sch := buildR66CovSchema()
 	sch.ES8Mode = true
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
@@ -425,6 +429,7 @@ func TestRound66CovTranspiler_AggBranchesNumericRangesTermEdgeAndLucene(t *testi
 }
 
 func TestRound66CovTranspiler_IntervalsMLTKNNBitByteAndGroupedNestedMAD(t *testing.T) {
+	t.Parallel()
 	sch := schema.CompileIndexSchema("es", "cov3", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"title":   {Type: "text"},
@@ -501,6 +506,7 @@ func TestRound66CovTranspiler_IntervalsMLTKNNBitByteAndGroupedNestedMAD(t *testi
 }
 
 func TestRound66CovTranspiler_MatchBoolPrefixAndLuceneRegex(t *testing.T) {
+	t.Parallel()
 	sch := schema.CompileIndexSchema("es", "cov4", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"en_txt": {Type: "text", Analyzer: "english"},
@@ -526,6 +532,7 @@ func TestRound66CovTranspiler_MatchBoolPrefixAndLuceneRegex(t *testing.T) {
 }
 
 func TestRound66CovTranspiler_MatchBoolPrefixSynonymMultiToken(t *testing.T) {
+	t.Parallel()
 	rawMapping := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"syn_txt": {Type: "text", Analyzer: "syn_an"},

@@ -121,6 +121,7 @@ func r67T2TUnmarshalReq(t *testing.T, raw string) *esast.SearchRequest {
 }
 
 func TestRound67TopUp2Tr_SQLStringAndFromClauseHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. appendLateralViewToFromClause with quotes, escaped quotes, parens, and JOIN
 	fromWithQuotes := "(SELECT 'it\\'s ''ok''' AS a, \"col\\\"x\" AS b, `tbl``1` AS c FROM t) INNER JOIN u ON t.id = u.id"
 	got := appendLateralViewToFromClause(fromWithQuotes, "LATERAL VIEW EXPLODE(arr) _t AS _e")
@@ -202,6 +203,7 @@ func TestRound67TopUp2Tr_SQLStringAndFromClauseHelpers(t *testing.T) {
 }
 
 func TestRound67TopUp2Tr_MatchBoolPrefixCommonAndExpensive(t *testing.T) {
+	t.Parallel()
 	sch := r67T2TRichSchema(t)
 
 	// 1. compileMatchBoolPrefixRound62Opts with DisableSynonymsPhraseQuery: true & multi-word alt in non-last AND last position + broken custom analyzer
@@ -297,6 +299,7 @@ func TestRound67TopUp2Tr_MatchBoolPrefixCommonAndExpensive(t *testing.T) {
 }
 
 func TestRound67TopUp2Tr_PredicatesGeoSortAndScripts(t *testing.T) {
+	t.Parallel()
 	sch := r67T2TRichSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	lambdaCtx := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}
@@ -527,6 +530,7 @@ func TestRound67TopUp2Tr_PredicatesGeoSortAndScripts(t *testing.T) {
 }
 
 func TestRound67TopUp2Tr_AggsLuceneAndIntervals(t *testing.T) {
+	t.Parallel()
 	sch := r67T2TRichSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 

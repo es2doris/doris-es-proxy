@@ -26,6 +26,7 @@ import (
 )
 
 func TestTokenFiltersNormalizationAndStemming(t *testing.T) {
+	t.Parallel()
 	for _, fn := range []string{
 		"lowercase", "uppercase", "asciifolding", "decimal_digit",
 		"cjk_width", "cjk_bigram", "arabic_normalization", "bengali_normalization",
@@ -229,6 +230,7 @@ func TestTokenFiltersNormalizationAndStemming(t *testing.T) {
 }
 
 func TestFilteringPositionCompoundAndSynonymGraphFilters(t *testing.T) {
+	t.Parallel()
 	// 1. unique ES 8.15 position correction
 	rUniq, err := Analyze(AnalyzeRequest{
 		Text:      []string{"los angeles leadership academy"},
@@ -573,6 +575,7 @@ func TestFilteringPositionCompoundAndSynonymGraphFilters(t *testing.T) {
 }
 
 func TestScriptingNormalizersLimitsQueryGraphAndClusterStats(t *testing.T) {
+	t.Parallel()
 	// 1. 60_analysis_scripting.yml: condition & predicate_token_filter (built-in evaluator + custom callback)
 	rCond, err := Analyze(AnalyzeRequest{
 		Text:      []string{"Vorsprung Durch Technik"},

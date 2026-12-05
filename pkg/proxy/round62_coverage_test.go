@@ -598,26 +598,26 @@ func TestRound62_Coverage_Runtime_Lookup_Explain_TSDB_Join_And_DataStreams(t *te
 	_ = callDirect(srv.handleResolveIndexRound58, http.MethodPost, "/_resolve/index/*", nil, "")
 	_ = callDirect(srv.handleResolveIndexRound58, http.MethodGet, "/_resolve/index/*?expand_wildcards=invalid", nil, "")
 
-	if code := callDirect(srv.handleDataStreamsStats, http.MethodGet, "/_data_stream/_stats", nil, ""); code != http.StatusOK {
-		t.Fatalf("handleDataStreamsStats failed: %d", code)
+	if code := callDirect(srv.handleDataStreamsStatsR62Search, http.MethodGet, "/_data_stream/_stats", nil, ""); code != http.StatusOK {
+		t.Fatalf("handleDataStreamsStatsR62Search failed: %d", code)
 	}
-	if code := callDirect(srv.handleMigrateToDataStream, http.MethodPost, "/_data_stream/_migrate/r62_mig_alias", map[string]string{"name": "r62_mig_alias"}, ""); code != http.StatusOK {
-		t.Fatalf("handleMigrateToDataStream failed: %d", code)
+	if code := callDirect(srv.handleMigrateToDataStreamR62Search, http.MethodPost, "/_data_stream/_migrate/r62_mig_alias", map[string]string{"name": "r62_mig_alias"}, ""); code != http.StatusOK {
+		t.Fatalf("handleMigrateToDataStreamR62Search failed: %d", code)
 	}
-	_ = callDirect(srv.handleMigrateToDataStream, http.MethodPost, "/_data_stream/_migrate/r62_users", map[string]string{"name": "r62_users"}, "")
-	_ = callDirect(srv.handleMigrateToDataStream, http.MethodPost, "/_data_stream/_migrate/r62-ds-logs", map[string]string{"name": "r62-ds-logs"}, "")
-	_ = callDirect(srv.handleMigrateToDataStream, http.MethodPost, "/_data_stream/_migrate/missing_al", map[string]string{"name": "missing_al"}, "")
+	_ = callDirect(srv.handleMigrateToDataStreamR62Search, http.MethodPost, "/_data_stream/_migrate/r62_users", map[string]string{"name": "r62_users"}, "")
+	_ = callDirect(srv.handleMigrateToDataStreamR62Search, http.MethodPost, "/_data_stream/_migrate/r62-ds-logs", map[string]string{"name": "r62-ds-logs"}, "")
+	_ = callDirect(srv.handleMigrateToDataStreamR62Search, http.MethodPost, "/_data_stream/_migrate/missing_al", map[string]string{"name": "missing_al"}, "")
 
-	if code := callDirect(srv.handleModifyDataStream, http.MethodPost, "/_data_stream/_modify", nil,
+	if code := callDirect(srv.handleModifyDataStreamR62Search, http.MethodPost, "/_data_stream/_modify", nil,
 		`{"actions":[{"add_backing_index":{"data_stream":"r62-ds-logs","index":"r62_extra_backing"}}]}`); code != http.StatusOK {
-		t.Fatalf("handleModifyDataStream add_backing_index failed: %d", code)
+		t.Fatalf("handleModifyDataStreamR62Search add_backing_index failed: %d", code)
 	}
-	if code := callDirect(srv.handleModifyDataStream, http.MethodPost, "/_data_stream/_modify", nil,
+	if code := callDirect(srv.handleModifyDataStreamR62Search, http.MethodPost, "/_data_stream/_modify", nil,
 		`{"actions":[{"remove_backing_index":{"data_stream":"r62-ds-logs","index":"r62_extra_backing"}}]}`); code != http.StatusOK {
-		t.Fatalf("handleModifyDataStream remove_backing_index failed: %d", code)
+		t.Fatalf("handleModifyDataStreamR62Search remove_backing_index failed: %d", code)
 	}
-	_ = callDirect(srv.handleModifyDataStream, http.MethodPost, "/_data_stream/_modify", nil, `{"actions":[]}`)
-	_ = callDirect(srv.handleModifyDataStream, http.MethodPost, "/_data_stream/_modify", nil,
+	_ = callDirect(srv.handleModifyDataStreamR62Search, http.MethodPost, "/_data_stream/_modify", nil, `{"actions":[]}`)
+	_ = callDirect(srv.handleModifyDataStreamR62Search, http.MethodPost, "/_data_stream/_modify", nil,
 		`{"actions":[{"add_backing_index":{"data_stream":"missing","index":"r62_extra_backing"}}]}`)
 
 	// Analyze endpoint (`explain: true`, `attributes`, field target on alias/normalizer/SAYT, query params)

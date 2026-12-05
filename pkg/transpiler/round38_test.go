@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound38_F7_F8_LuceneWildcardFieldExpansionAndDoris4SearchGuard(t *testing.T) {
+	t.Parallel()
 	var mapping esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -87,6 +88,7 @@ func TestRound38_F7_F8_LuceneWildcardFieldExpansionAndDoris4SearchGuard(t *testi
 }
 
 func TestRound38_F9_F10_NestedRangeAggMultiLevelSortAndScaledFloatSearchAfter(t *testing.T) {
+	t.Parallel()
 	var mapping esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {

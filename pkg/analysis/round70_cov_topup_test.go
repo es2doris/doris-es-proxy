@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound70CovTopup_StemmersAndNormalizers(t *testing.T) {
+	t.Parallel()
 	// Stemmer branches: Czech palatalisation, Portuguese/French/Spanish accents, Indonesian vowel-count early exits,
 	// Galician/Irish/Danish/Turkish/Hungarian branches.
 	for _, tc := range []struct {
@@ -119,6 +120,7 @@ func TestRound70CovTopup_StemmersAndNormalizers(t *testing.T) {
 }
 
 func TestRound70CovTopup_PhoneticAndPlugins(t *testing.T) {
+	t.Parallel()
 	// Phonetic encoders: Double Metaphone, Metaphone, Cologne, Beider-Morse
 	dmWords := []string{
 		"WRIGHT", "WHITE", "WATER", "ACQUIRE", "EDGAR", "DGD", "GHIA", "GHOST", "AGNOSTIC", "GNOME",
@@ -220,6 +222,7 @@ func TestRound70CovTopup_PhoneticAndPlugins(t *testing.T) {
 }
 
 func TestRound70CovTopup_TokenizersCharFiltersAndConfig(t *testing.T) {
+	t.Parallel()
 	// Path hierarchy single delimiter & skip edge cases
 	for _, tc := range []struct {
 		opts map[string]any

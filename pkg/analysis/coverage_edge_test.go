@@ -26,6 +26,7 @@ import (
 )
 
 func TestDeepStemmerAndUnicodeNormalizationBranches(t *testing.T) {
+	t.Parallel()
 	// Exercise Porter 1980 Steps 1-5, KStem, Light/Minimal English, Possessive English,
 	// French, Dutch, Czech palatalisation, Greek, Irish, Turkish consonant devoicing, etc.
 	stemCases := []struct {
@@ -97,6 +98,7 @@ func TestDeepStemmerAndUnicodeNormalizationBranches(t *testing.T) {
 }
 
 func TestStandardClassicThaiPathHierarchyAndCharFilterEdgeCases(t *testing.T) {
+	t.Parallel()
 	// Standard tokenizer with apostrophes, decimals, commas, underscores, Katakana, Hangul, Southeast Asian, Emoji ZWJ
 	rStd, err := Analyze(AnalyzeRequest{
 		Text:      []string{"don't l'avion a.b 3.14 1,000.50 _var カタカナー 한국어 ภาษา 👨‍👩‍👧"},
@@ -222,6 +224,7 @@ func TestStandardClassicThaiPathHierarchyAndCharFilterEdgeCases(t *testing.T) {
 }
 
 func TestScriptEvaluatorCompoundFiltersAndResourcePathHooks(t *testing.T) {
+	t.Parallel()
 	// 1. Exercise DefaultEvalPredicateScript operators, methods, assignments, and error handling
 	tok := &TokenContext{
 		Term:              "HelloWorld",
@@ -509,6 +512,7 @@ func TestScriptEvaluatorCompoundFiltersAndResourcePathHooks(t *testing.T) {
 }
 
 func TestValidationErrorsAndSynonymModes(t *testing.T) {
+	t.Parallel()
 	// Synonym modes: custom analyzer on synonym filter, lenient: true, flat multi-word lhs => rhs
 	cfg, err := ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{

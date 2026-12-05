@@ -10,6 +10,7 @@ import (
 )
 
 func TestRound39_F1_TranspilerRejectsIndexFalseAndReturnsFalseOnEnabledFalse(t *testing.T) {
+	t.Parallel()
 	f := false
 	s := schema.CompileIndexSchema("es_db", "idx_r39_f1", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -44,6 +45,7 @@ func TestRound39_F1_TranspilerRejectsIndexFalseAndReturnsFalseOnEnabledFalse(t *
 }
 
 func TestRound39_F4_BulkNDJSONNumericIDAndUnderscoreMetadata(t *testing.T) {
+	t.Parallel()
 	ndjson := `{"index":{"_index":"test","_id":12345,"_routing":"r1","_version":7,"_version_type":"external"}}` + "\n" +
 		`{"title":"doc1"}` + "\n" +
 		`{"delete":{"_index":"test","_id":99,"_routing":"r2","_version":8,"_version_type":"external_gte"}}` + "\n"
@@ -63,6 +65,7 @@ func TestRound39_F4_BulkNDJSONNumericIDAndUnderscoreMetadata(t *testing.T) {
 }
 
 func TestRound39_F5_F6_BoostAndTermsCaretAndGeoDistanceSortOptions(t *testing.T) {
+	t.Parallel()
 	s := schema.CompileIndexSchema("es_db", "idx_r39_f5", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"status":   {Type: "keyword"},
@@ -121,6 +124,7 @@ func TestRound39_F5_F6_BoostAndTermsCaretAndGeoDistanceSortOptions(t *testing.T)
 }
 
 func TestRound39_F7_F8_F10_F13_Doris4SearchAndFiltersOtherBucketAndScriptPushdownAndZeroBoost(t *testing.T) {
+	t.Parallel()
 	s := schema.CompileIndexSchema("es_db", "idx_r39_f7", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"title":  {Type: "text"},

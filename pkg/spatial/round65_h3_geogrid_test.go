@@ -6,6 +6,7 @@ import (
 )
 
 func TestRound65CellNonChildren(t *testing.T) {
+	t.Parallel()
 	h, err := StringToCell("811fbffffffffff")
 	if err != nil {
 		t.Fatalf("StringToCell failed: %v", err)

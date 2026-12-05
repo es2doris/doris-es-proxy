@@ -36,6 +36,7 @@ func compileRound68Schema(t *testing.T, mappingJSON string) *schema.IndexSchema 
 }
 
 func TestRound68_QueryBranchesRegexpGeoMatchRange(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	inOtherLam := &nestedCtx{nestedPath: "other", elemVar: "_el", inLambda: true}
@@ -194,6 +195,7 @@ func TestRound68_QueryBranchesRegexpGeoMatchRange(t *testing.T) {
 }
 
 func TestRound68_AggBranchesAndGroupedSubAggs(t *testing.T) {
+	t.Parallel()
 	sch := compileRound68Schema(t, `{
 		"properties": {
 			"status": {"type": "keyword"},
@@ -471,6 +473,7 @@ func TestRound68_AggBranchesAndGroupedSubAggs(t *testing.T) {
 }
 
 func TestRound68_PinnedMLTIntervalsSpanRuleSparseVector(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	sch.IndexName = "r68_idx"
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
@@ -713,6 +716,7 @@ func TestRound68_PinnedMLTIntervalsSpanRuleSparseVector(t *testing.T) {
 }
 
 func TestRound68_MatchBoolPrefixAndLucene(t *testing.T) {
+	t.Parallel()
 	// Multi-word synonym graph to exercise multi-token alternatives in compileMatchBoolPrefixRound62Opts (round62_transpiler.go:2955-3189).
 	sch := compileRound68Schema(t, `{
 		"settings": {

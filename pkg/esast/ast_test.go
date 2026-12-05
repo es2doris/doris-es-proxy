@@ -24,6 +24,7 @@ import (
 )
 
 func TestSearchRequestUnmarshal_OpenMetadataPayload(t *testing.T) {
+	t.Parallel()
 	payload := `{
 		"from": 0,
 		"size": 20,
@@ -97,6 +98,7 @@ func TestSearchRequestUnmarshal_OpenMetadataPayload(t *testing.T) {
 }
 
 func TestParseBulkNDJSON(t *testing.T) {
+	t.Parallel()
 	ndjson := strings.Join([]string{
 		`{"index":{"_index":"table_search_index","_id":"doc-1"}}`,
 		`{"name":"orders","deleted":false,"tags":[{"tagFQN":"PII.Sensitive"}]}`,
@@ -120,6 +122,7 @@ func TestParseBulkNDJSON(t *testing.T) {
 }
 
 func TestASTQueryAndAggVariants(t *testing.T) {
+	t.Parallel()
 	id1 := NextAutoID()
 	id2 := NextAutoID()
 	if id1 == "" || id1 == id2 || !strings.HasPrefix(id1, "auto-") {
@@ -268,6 +271,7 @@ func TestASTQueryAndAggVariants(t *testing.T) {
 }
 
 func TestASTRound28ComprehensiveCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. SearchRequest helpers: EffectiveFieldSpecs, HasStoredFieldsNone, ShouldTrackTotalHits, StoredFieldsSlice
 	var nilReq *SearchRequest
 	if nilReq.HasStoredFieldsNone() || nilReq.EffectiveFieldSpecs() != nil || !nilReq.ShouldTrackTotalHits() {
@@ -534,6 +538,7 @@ func TestASTRound28ComprehensiveCoverage(t *testing.T) {
 }
 
 func TestRound29ASTIdsQueryNumericScalarBoostPhraseFuzzinessAndAggSpecs(t *testing.T) {
+	t.Parallel()
 	// 1. IdsQuery with numeric array, scalar value, and boost
 	var iqArr, iqScalar IdsQuery
 	if err := json.Unmarshal([]byte(`{"values":[101, 202, "303"],"boost":2.5}`), &iqArr); err != nil {
@@ -602,6 +607,7 @@ func TestRound29ASTIdsQueryNumericScalarBoostPhraseFuzzinessAndAggSpecs(t *testi
 }
 
 func TestRound30PrefixWildcardRegexpFuzzySortAndPipelineHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. PrefixEntry: "prefix" key, scalar number/bool, and explicit "boost": 0
 	var pfxKey, pfxNum, pfxBool PrefixEntry
 	if err := json.Unmarshal([]byte(`{"prefix":"err_","case_insensitive":true,"boost":0}`), &pfxKey); err != nil {
@@ -690,6 +696,7 @@ func TestRound30PrefixWildcardRegexpFuzzySortAndPipelineHelpers(t *testing.T) {
 }
 
 func TestRound31IndexTemplatePriorityAndEffectiveHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. Legacy template using "order" and top-level "aliases"
 	var legacyTpl IndexTemplateRequest
 	if err := json.Unmarshal([]byte(`{
@@ -728,6 +735,7 @@ func TestRound31IndexTemplatePriorityAndEffectiveHelpers(t *testing.T) {
 }
 
 func TestRound32QueryStringAndFieldPropertyOptions(t *testing.T) {
+	t.Parallel()
 	var q Query
 	if err := json.Unmarshal([]byte(`{
 		"query_string": {
@@ -786,6 +794,7 @@ func TestRound32QueryStringAndFieldPropertyOptions(t *testing.T) {
 }
 
 func TestRound33QueryStringOperatorAndSuggestRequest(t *testing.T) {
+	t.Parallel()
 	var sr SearchRequest
 	if err := json.Unmarshal([]byte(`{
 		"query": {
@@ -829,6 +838,7 @@ func TestRound33QueryStringOperatorAndSuggestRequest(t *testing.T) {
 }
 
 func TestRound34SortSpecTermsCaseInsensitiveAndKNN(t *testing.T) {
+	t.Parallel()
 	// F3: SortSpec with flat "type" and reserved field names ("mode", "format")
 	var sr SearchRequest
 	if err := json.Unmarshal([]byte(`{
@@ -878,6 +888,7 @@ func TestRound34SortSpecTermsCaseInsensitiveAndKNN(t *testing.T) {
 }
 
 func TestRound41FunctionScoreCompositeAndMultiLevelNestedSort(t *testing.T) {
+	t.Parallel()
 	// F1a: FunctionScoreSpec rejects invalid inner query
 	var badFS SearchRequest
 	if err := json.Unmarshal([]byte(`{
@@ -944,6 +955,7 @@ func TestRound41FunctionScoreCompositeAndMultiLevelNestedSort(t *testing.T) {
 }
 
 func TestRound42BoolQueryUnknownKeyAndClauseSliceParsingException(t *testing.T) {
+	t.Parallel()
 	// F5a: BoolQuery rejects unknown keys inside "bool"
 	var badBool SearchRequest
 	if err := json.Unmarshal([]byte(`{
@@ -971,6 +983,7 @@ func TestRound42BoolQueryUnknownKeyAndClauseSliceParsingException(t *testing.T) 
 }
 
 func TestRound43ScriptSortNestedModeStringScriptShorthandsAndTermsBoostValidation(t *testing.T) {
+	t.Parallel()
 	// F1: _script sort parses mode, nested, and legacy nested_path / nested_filter
 	var sr SearchRequest
 	if err := json.Unmarshal([]byte(`{
@@ -1061,6 +1074,7 @@ func TestRound43ScriptSortNestedModeStringScriptShorthandsAndTermsBoostValidatio
 }
 
 func TestRound44ASTBoostValidationAggSpecAndLeafUnknownKeys(t *testing.T) {
+	t.Parallel()
 	// F1: Negative boost rejected across all query types, map-level boost, and BoostingQuery.NegativeBoost
 	for _, badBoostJSON := range []string{
 		`{"query": {"term": {"status": "ok", "boost": -1.0}}}`,
@@ -1161,6 +1175,7 @@ func TestRound44ASTBoostValidationAggSpecAndLeafUnknownKeys(t *testing.T) {
 }
 
 func TestRound45ASTValidationSortSuggestAndRuntimeAggs(t *testing.T) {
+	t.Parallel()
 	// F1: Query-DSL leaf validation rejects unknown keys & invalid values
 	for _, badLeaf := range []string{
 		`{"query": {"multi_match": {"query": "hi", "fields": ["title"], "bogus": 1}}}`,
@@ -1243,6 +1258,7 @@ func TestRound45ASTValidationSortSuggestAndRuntimeAggs(t *testing.T) {
 }
 
 func TestRound46GeoQueriesBoolMatchDisMaxAndBulkMeta(t *testing.T) {
+	t.Parallel()
 	// F1: geo_distance query parsing (map, array [lon,lat], string "lat,lon", WKT, geohash) and error validation
 	for _, validGD := range []string{
 		`{"query": {"geo_distance": {"distance": "15km", "loc": {"lat": 40.7128, "lon": -74.0060}}}}`,
@@ -1387,6 +1403,7 @@ func TestRound46GeoQueriesBoolMatchDisMaxAndBulkMeta(t *testing.T) {
 }
 
 func TestRound47ASTSpecCompliance(t *testing.T) {
+	t.Parallel()
 	// F5: RangeCond.Relation parsing and validation
 	for _, rel := range []string{"intersects", "CONTAINS", "Within"} {
 		var q Query
@@ -1545,6 +1562,7 @@ func TestRound47ASTSpecCompliance(t *testing.T) {
 }
 
 func TestRound48ASTSpecCompliance(t *testing.T) {
+	t.Parallel()
 	// F29: SearchRequest.Slice
 	var req SearchRequest
 	if err := json.Unmarshal([]byte(`{"slice": {"id": 1, "max": 4, "field": "uid"}, "query": {"match_all": {"_name": "all_q"}}}`), &req); err != nil {
@@ -1611,6 +1629,7 @@ func TestRound48ASTSpecCompliance(t *testing.T) {
 }
 
 func TestRound49ASTSpecCompliance(t *testing.T) {
+	t.Parallel()
 	// F5-AST & F7-AST: PercolateQuery ignore_unmapped and name alias; IdsQuery transient fields
 	var percQ Query
 	if err := json.Unmarshal([]byte(`{"percolate": {"field": "query", "document": {"title": "hello"}, "ignore_unmapped": true, "name": "perc_alias"}}`), &percQ); err != nil {
@@ -1684,6 +1703,7 @@ func TestRound49ASTSpecCompliance(t *testing.T) {
 }
 
 func TestRound50ASTBoostingSpanPITSortAndSliceValidation(t *testing.T) {
+	t.Parallel()
 	// F10: BoostingQuery _name support, unknown key rejection, and required positive/negative/negative_boost
 	var validBoostQ Query
 	if err := json.Unmarshal([]byte(`{"boosting":{"positive":{"term":{"a":"1"}},"negative":{"term":{"b":"2"}},"negative_boost":0.5,"_name":"boost_q"}}`), &validBoostQ); err != nil {
@@ -1800,6 +1820,7 @@ func TestRound50ASTBoostingSpanPITSortAndSliceValidation(t *testing.T) {
 }
 
 func TestRound51ASTValidationF10ToF19(t *testing.T) {
+	t.Parallel()
 	// F10: rank_feature mutual exclusivity & parameter validation
 	for _, validRF := range []string{
 		`{"rank_feature":{"field":"pagerank"}}`,
@@ -1999,6 +2020,7 @@ func TestRound51ASTValidationF10ToF19(t *testing.T) {
 }
 
 func TestRound52ASTValidationF10ToF14(t *testing.T) {
+	t.Parallel()
 	// F10: PinnedQuery & MoreLikeThisQuery
 	for _, validQ := range []string{
 		`{"pinned":{"ids":["1","2"],"organic":{"match_all":{}}}}`,
@@ -2148,6 +2170,7 @@ func TestRound52ASTValidationF10ToF14(t *testing.T) {
 }
 
 func TestRound53_F10_F11_F12_F13_F14_F19_ASTValidation(t *testing.T) {
+	t.Parallel()
 	// Valid cases across F10-F14 and F19
 	for _, validReq := range []string{
 		// F10: MetricAggSpec, NestedAggSpec, ReverseNested, Global, FiltersAggSpec, GeoCentroid
@@ -2370,6 +2393,7 @@ func TestRound53_F10_F11_F12_F13_F14_F19_ASTValidation(t *testing.T) {
 }
 
 func TestRound54ESASTF10F11F15F16F18F19(t *testing.T) {
+	t.Parallel()
 	// Valid F10, F11, F15, F16, F18, F19 cases
 	validReqs := []string{
 		`{"sub_searches":[{"query":{"match_all":{}},"_name":"s1"},{"query":{"term":{"status":"ok"}}}],"rank":{"rrf":{"window_size":50,"rank_constant":20}},"size":10}`,
@@ -2466,6 +2490,7 @@ func TestRound54ESASTF10F11F15F16F18F19(t *testing.T) {
 }
 
 func TestRound55ASTF10AndF11Validations(t *testing.T) {
+	t.Parallel()
 	// Valid F10 & F11 cases
 	validReqs := []string{
 		`{"query":{"match":{"title":{"query":"hello","fuzziness":"AUTO:3,6","prefix_length":2,"max_expansions":50}}}}`,
@@ -2529,6 +2554,7 @@ func TestRound55ASTF10AndF11Validations(t *testing.T) {
 }
 
 func TestRound56ASTValidationF10F11F19(t *testing.T) {
+	t.Parallel()
 	validReqs := []string{
 		// F10: script_score, intervals.filter.script, auto_date_histogram, sampler, percentile_ranks
 		`{"query":{"script_score":{"query":{"match_all":{}},"script":{"source":"_score * 2"}}}}`,
@@ -2642,6 +2668,7 @@ func TestRound56ASTValidationF10F11F19(t *testing.T) {
 }
 
 func TestRound57ASTValidation(t *testing.T) {
+	t.Parallel()
 	validReqs := []string{
 		// F10: fixed_interval SI/fixed units + deprecated interval calendar/fixed + composite unique sources & matching after
 		`{"size":0,"aggs":{"dh":{"date_histogram":{"field":"ts","fixed_interval":"500ms"}}}}`,
@@ -2737,6 +2764,7 @@ func TestRound57ASTValidation(t *testing.T) {
 }
 
 func TestRound58ASTCompliance_F14ToF18(t *testing.T) {
+	t.Parallel()
 	// F14 & F15: FieldProperty PositiveScoreImpact, MaxShingleSize, DepthLimit
 	var ms MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -2864,6 +2892,7 @@ func TestRound58ASTCompliance_F14ToF18(t *testing.T) {
 }
 
 func TestRound59_ASTValidationAndHelpers(t *testing.T) {
+	t.Parallel()
 	// F14: ExpandHexBitVector & hex query_vector on KNNQuery / KNNRetrieverSpec + FieldProperty.ElementType
 	bits, err := ExpandHexBitVector("800f")
 	if err != nil || len(bits) != 16 {

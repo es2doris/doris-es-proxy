@@ -1204,7 +1204,7 @@ func (s *Server) handleDorisShadowStats(w http.ResponseWriter, _ *http.Request) 
 	})
 }
 
-// handleResolveIndex implements `GET /_resolve/index/{name}` for Kibana 8.x Data Views & Grafana 10+.
+// matchMultiWildcardWithExclusions evaluates comma-delimited positive and negative wildcard patterns.
 func matchMultiWildcardWithExclusions(rawPattern, candidate string) bool {
 	if rawPattern == "" || rawPattern == "*" || rawPattern == "_all" {
 		return true
@@ -1229,10 +1229,6 @@ func matchMultiWildcardWithExclusions(rawPattern, candidate string) bool {
 		}
 	}
 	return matchedPos && !excluded
-}
-
-func (s *Server) handleResolveIndex(w http.ResponseWriter, r *http.Request) {
-	s.serveResolveIndexR63Admin(w, r)
 }
 
 func extractDataStreamBackingIndexNames(ds map[string]any) []string {

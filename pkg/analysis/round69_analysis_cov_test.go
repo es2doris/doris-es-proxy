@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound69Cov2Analysis_SynonymCompileAndApply(t *testing.T) {
+	t.Parallel()
 	// compileSynonymEntries edge cases: duplicate targets, self-mapping, lenient errors, too many terms, too many mappings, empty analysis
 	idAnalyzer := func(s string) ([]string, error) {
 		s = strings.TrimSpace(s)
@@ -122,6 +123,7 @@ func TestRound69Cov2Analysis_SynonymCompileAndApply(t *testing.T) {
 }
 
 func TestRound69Cov2Analysis_TokenizersAndTightBudgets(t *testing.T) {
+	t.Parallel()
 	// PathHierarchy edge cases: empty input, trailing delim, no delim, skip >= len(spans), reverse skip >= len, over MaxTokenTermBytes, tight budget
 	if res, err := tokenizePathHierarchy(newCharStream("", 0), 0, '/', '/', false, 0, newTokenStreamBudget(10)); err != nil || res != nil {
 		t.Fatalf("empty pathHierarchy = %v, %v", res, err)
@@ -181,6 +183,7 @@ func TestRound69Cov2Analysis_TokenizersAndTightBudgets(t *testing.T) {
 }
 
 func TestRound69Cov2Analysis_PluginsKuromojiNoriSmartCNICUAndPhonetic(t *testing.T) {
+	t.Parallel()
 	bctx := filterBuildContext{
 		opts: Options{
 			ResolveResourcePath: func(key, path string) ([]string, error) {
@@ -295,6 +298,7 @@ func TestRound69Cov2Analysis_PluginsKuromojiNoriSmartCNICUAndPhonetic(t *testing
 }
 
 func TestRound69Cov2Analysis_FiltersCharFiltersNormalizersStemmersConfig(t *testing.T) {
+	t.Parallel()
 	// WordDelimiter, CommonGrams, Decompounder, NGram, Shingle tight budgets & edge paths
 	wd, err := buildTokenFilter("wd", "word_delimiter", map[string]any{
 		"preserve_original":    true,
@@ -458,6 +462,7 @@ func TestRound69Cov2Analysis_FiltersCharFiltersNormalizersStemmersConfig(t *test
 }
 
 func TestRound69Cov2Analysis_MoreFiltersPhoneticHTMLStripAndPlugins(t *testing.T) {
+	t.Parallel()
 	// pattern_replace token filter: zero-length match, $0 expansion overflow, work limit, escape replacement
 	prZero, _ := buildTokenFilter("pr0", "pattern_replace", map[string]any{"pattern": "a*", "replacement": `\z$0`}, false, filterBuildContext{})
 	if res, err := prZero.apply([]Token{{Term: "bab"}}, newTokenStreamBudget(10)); err != nil || len(res) != 1 {

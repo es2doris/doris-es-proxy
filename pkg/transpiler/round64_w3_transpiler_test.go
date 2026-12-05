@@ -23,6 +23,7 @@ import (
 )
 
 func TestRound64W3CommonTermsCutoffFrequencySplit(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"body": {"type": "text"}

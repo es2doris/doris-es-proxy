@@ -181,6 +181,7 @@ func buildRound65CovSchema(t *testing.T) *schema.IndexSchema {
 }
 
 func TestRound65_ProjectionSafeTextMatchSQL(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65CovSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{})
 
@@ -226,6 +227,7 @@ func TestRound65_ProjectionSafeTextMatchSQL(t *testing.T) {
 }
 
 func TestRound65_CombinedFieldsAndDecayFunction(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65CovSchema(t)
 
 	// 1. compileCombinedFields: nil & empty fields (with matching schema, non-text schema, nil schema, conflicting schema)
@@ -353,6 +355,7 @@ func TestRound65_CombinedFieldsAndDecayFunction(t *testing.T) {
 }
 
 func TestRound65_GeoPointLatLonCountedTermsAndSortEpoch(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65CovSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{})
 
@@ -491,6 +494,7 @@ func TestRound65_GeoPointLatLonCountedTermsAndSortEpoch(t *testing.T) {
 }
 
 func TestRound65_LuceneAutoNodeAndQueryStringDoris4(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65CovSchema(t)
 
 	// 1. asSubRE2, renderLuceneAutoNodeSQL, renderLuceneAutoNodeTokenSQL
@@ -573,6 +577,7 @@ func TestRound65_LuceneAutoNodeAndQueryStringDoris4(t *testing.T) {
 }
 
 func TestRound65_F3_F4a_Regressions(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65CovSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{})
 
@@ -690,6 +695,7 @@ func TestRound65_F3_F4a_Regressions(t *testing.T) {
 }
 
 func TestRound65_L3_L5a_L6_L7_And_C_Regressions(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65CovSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{})
 
@@ -914,6 +920,7 @@ func TestRound65_L3_L5a_L6_L7_And_C_Regressions(t *testing.T) {
 }
 
 func TestRound65_AdditionalBranchCoverage(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65CovSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{MaxRegexLength: 64})
 

@@ -117,6 +117,7 @@ func buildRound67RichSchemaR67(t *testing.T) *schema.IndexSchema {
 }
 
 func TestRound67_RedTeamSafetyAndANNFixes(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 
 	// P0-5: nestedRelativeJSONPath must safely quote every segment including injection payloads.
@@ -384,6 +385,7 @@ func TestRound67_RedTeamSafetyAndANNFixes(t *testing.T) {
 }
 
 func TestRound67_CovFlatNestedAndMatchBoolPrefix(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 
@@ -442,6 +444,7 @@ func TestRound67_CovFlatNestedAndMatchBoolPrefix(t *testing.T) {
 }
 
 func TestRound67_CovTermsAndRangeSingleField(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	inLam := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}
@@ -511,6 +514,7 @@ func TestRound67_CovTermsAndRangeSingleField(t *testing.T) {
 }
 
 func TestRound67_CovGeoShapeLuceneSpanCommon(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 

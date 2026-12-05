@@ -138,6 +138,7 @@ func r67TTrUnmarshalQuery(t *testing.T, raw string) *esast.Query {
 }
 
 func TestRound67TopUpTranspiler_MatchBoolPrefixAndCommonTerms(t *testing.T) {
+	t.Parallel()
 	sch := r67TTrRichSchema(t)
 
 	// 1. round62_transpiler.go: L3039-3071 (multi-token graph alternative with DisableSynonymsPhraseQuery=true,
@@ -235,6 +236,7 @@ func TestRound67TopUpTranspiler_MatchBoolPrefixAndCommonTerms(t *testing.T) {
 }
 
 func TestRound67TopUpTranspiler_RegexpTermTermsRangeAndSort(t *testing.T) {
+	t.Parallel()
 	sch := r67TTrRichSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	lambdaCtx := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}
@@ -393,6 +395,7 @@ func TestRound67TopUpTranspiler_RegexpTermTermsRangeAndSort(t *testing.T) {
 }
 
 func TestRound67TopUpTranspiler_AggsGeoNestedAndSQL(t *testing.T) {
+	t.Parallel()
 	sch := r67TTrRichSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	lambdaCtx := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}

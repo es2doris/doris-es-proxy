@@ -136,6 +136,7 @@ func newR70AnalysisConfig() *analysis.IndexAnalysisConfig {
 }
 
 func TestRound70Cov_FormatAutoPartitionDateLiteral_And_Range_And_Term(t *testing.T) {
+	t.Parallel()
 	// formatAutoPartitionDateLiteral branches
 	bMillis := schema.FieldBinding{ESType: "date"}
 	bNanos := schema.FieldBinding{ESType: "date_nanos"}
@@ -245,6 +246,7 @@ func TestRound70Cov_FormatAutoPartitionDateLiteral_And_Range_And_Term(t *testing
 }
 
 func TestRound70Cov_AggBranches_And_GroupedSubAggs(t *testing.T) {
+	t.Parallel()
 	idx := newR70TranspilerSchema()
 	tr := NewTranspiler(idx, TranspilerOptions{AnalysisConfig: newR70AnalysisConfig()})
 
@@ -345,6 +347,7 @@ func TestRound70Cov_AggBranches_And_GroupedSubAggs(t *testing.T) {
 }
 
 func TestRound70Cov_MatchBoolPrefix_CommonTerms_And_Lucene(t *testing.T) {
+	t.Parallel()
 	idx := newR70TranspilerSchema()
 	tr := NewTranspiler(idx, TranspilerOptions{
 		AnalysisConfig: newR70AnalysisConfig(),
@@ -452,6 +455,7 @@ func TestRound70Cov_MatchBoolPrefix_CommonTerms_And_Lucene(t *testing.T) {
 }
 
 func TestRound70Cov_GeoShape_Threshold_Sort_RareTerms_And_TimeSeries(t *testing.T) {
+	t.Parallel()
 	idx := newR70TranspilerSchema()
 	idx.Fields["msg_eng"] = schema.FieldBinding{ESFieldPath: "msg_eng", ESType: "text", Analyzer: "english", ColumnName: "f__msg_eng", DorisType: schema.DorisString}
 	idx.Fields["loc"] = schema.FieldBinding{ESFieldPath: "loc", ESType: "geo_point", ColumnName: "f__loc", DorisType: schema.DorisString}
@@ -625,6 +629,7 @@ func TestRound70Cov_GeoShape_Threshold_Sort_RareTerms_And_TimeSeries(t *testing.
 }
 
 func TestRound70Cov_Wave2_Phrase_AutoPart_Round62_Lucene(t *testing.T) {
+	t.Parallel()
 	idx := newR70TranspilerSchema()
 	idx.Fields["msg_eng"] = schema.FieldBinding{ESFieldPath: "msg_eng", ESType: "text", Analyzer: "english", ColumnName: "f__msg_eng", DorisType: schema.DorisString}
 	idx.Fields["ap_dbl"] = schema.FieldBinding{ESFieldPath: "ap_dbl", ESType: "date", ColumnName: "f__ap_dbl", DorisType: schema.DorisDouble}
@@ -710,6 +715,7 @@ func TestRound70Cov_Wave2_Phrase_AutoPart_Round62_Lucene(t *testing.T) {
 }
 
 func TestRound70Cov_Wave3_Aggs_Range_Queries_And_Lucene(t *testing.T) {
+	t.Parallel()
 	sc := newR70TranspilerSchema()
 	cfg := newR70AnalysisConfig()
 	tr := NewTranspiler(sc, TranspilerOptions{
@@ -834,6 +840,7 @@ func TestRound70Cov_Wave3_Aggs_Range_Queries_And_Lucene(t *testing.T) {
 }
 
 func TestRound70Cov_Wave4_Math_RangeFolding_KNN_MLT(t *testing.T) {
+	t.Parallel()
 	// 1. round61_transpiler.go: MAD, VectorScore, foldNumericRangeBoundsOutOfBounds
 	_ = ComputeESMedianAbsoluteDeviationWithVersion(nil, 100, true)
 	_ = ComputeESMedianAbsoluteDeviationWithVersion([]float64{1, 2, 3, 4, 10}, 100, false)
@@ -916,6 +923,7 @@ func TestRound70Cov_Wave4_Math_RangeFolding_KNN_MLT(t *testing.T) {
 }
 
 func TestRound70Cov_Wave5_DeepPredicates_Scripts_KNN_Intervals(t *testing.T) {
+	t.Parallel()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"msg":      {Type: "text", Analyzer: "standard"},
@@ -1033,6 +1041,7 @@ func TestRound70Cov_Wave5_DeepPredicates_Scripts_KNN_Intervals(t *testing.T) {
 }
 
 func TestRound70Cov_Wave6_CompositeScripts_RangeLambda_And_BoolPrefix(t *testing.T) {
+	t.Parallel()
 	cfg := newR70AnalysisConfig()
 	cfg.AnalyzerDefs["custom_std"] = map[string]any{
 		"type":      "custom",
@@ -1122,6 +1131,7 @@ func TestRound70Cov_Wave6_CompositeScripts_RangeLambda_And_BoolPrefix(t *testing
 }
 
 func TestRound70Cov_Wave7_Doris4Search_And_NestedScriptAggs(t *testing.T) {
+	t.Parallel()
 	cfg := newR70AnalysisConfig()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -1195,6 +1205,7 @@ func TestRound70Cov_Wave7_Doris4Search_And_NestedScriptAggs(t *testing.T) {
 }
 
 func TestRound70Cov_Wave8_Round60_Round63_Helpers(t *testing.T) {
+	t.Parallel()
 	// 1. round60_transpiler.go: TypedAggKeyPrefix, FormatESDateWithNamedOrJavaPattern, newHDRDoubleHistogram, validateCollapseRequest
 	_ = TypedAggKeyPrefix(&esast.AggSpec{TimeSeries: &esast.TimeSeriesAggSpec{}}, nil)
 	_ = TypedAggKeyPrefix(&esast.AggSpec{Children: &esast.ChildrenAggSpec{Type: "c"}}, nil)
@@ -1238,6 +1249,7 @@ func TestRound70Cov_Wave8_Round60_Round63_Helpers(t *testing.T) {
 }
 
 func TestRound70Cov_Wave9_Round61_Round63_BoostAndHash(t *testing.T) {
+	t.Parallel()
 	// 1. round61_transpiler.go: LuceneMurmurHash3X8632 tail cases, PassesESVectorSimilarity bit metric, ParseCollectedFloatValues, ComputeESBoxplotWithVersion
 	_ = LuceneMurmurHash3X8632([]byte{1, 2, 3}, 0)
 	_ = LuceneMurmurHash3X8632([]byte{1, 2}, 0)
@@ -1258,6 +1270,7 @@ func TestRound70Cov_Wave9_Round61_Round63_BoostAndHash(t *testing.T) {
 }
 
 func TestRound70Cov_Wave10_HDR_Collapse_DatePatterns(t *testing.T) {
+	t.Parallel()
 	if h, err := newHDRDoubleHistogram(1, []float64{0.0, 1e200}); err == nil && h != nil {
 		_ = h.bucketShift(0)
 		_ = h.percentileAtOrBelow(1e200)
@@ -1280,6 +1293,7 @@ func TestRound70Cov_Wave10_HDR_Collapse_DatePatterns(t *testing.T) {
 }
 
 func TestRound70Cov_Wave11_BM25_Round63(t *testing.T) {
+	t.Parallel()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"msg": {Type: "text"},

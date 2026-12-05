@@ -185,6 +185,7 @@ func findRawNumericFieldCastR66(sql string) string {
 }
 
 func TestRound66_PropertyNoRawNumericCastSQL(t *testing.T) {
+	t.Parallel()
 	sch, anCfg := buildRound66Schema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{
 		AnalysisConfig: anCfg,
@@ -279,6 +280,7 @@ func TestRound66_PropertyNoRawNumericCastSQL(t *testing.T) {
 }
 
 func TestRound66_Task1_LargeIntBoundsAndRangeClamp(t *testing.T) {
+	t.Parallel()
 	// 1. 128-bit Doris LARGEINT bounds [-2^127, 2^127-1]
 	valid := []string{
 		"0", "1", "-5", "+42", "9223372036854775807",
@@ -337,6 +339,7 @@ func TestRound66_Task1_LargeIntBoundsAndRangeClamp(t *testing.T) {
 }
 
 func TestRound66_Task2_BM25CorpusStatsAndVariantExists(t *testing.T) {
+	t.Parallel()
 	sch, anCfg := buildRound66Schema(t)
 
 	// 1. CollectBM25QueryRequirements collects match / multi_match / phrase / rescore terms
@@ -420,6 +423,7 @@ func TestRound66_Task2_BM25CorpusStatsAndVariantExists(t *testing.T) {
 }
 
 func TestRound66_Clusters5_6_9_11_13_15(t *testing.T) {
+	t.Parallel()
 	sch, anCfg := buildRound66Schema(t)
 
 	// Cluster 5: fixed_interval + non-fixed IANA timezone uses CONVERT_TZ back to UTC on floored local time

@@ -97,6 +97,7 @@ func newR71W4Schema() *schema.IndexSchema {
 }
 
 func TestRound71Wave4_RangeTermTermsAndAutoPartition(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.AutoPartitionInterval = "day"
 	idx.AutoPartitionColumn = "dt"
@@ -200,6 +201,7 @@ func TestRound71Wave4_RangeTermTermsAndAutoPartition(t *testing.T) {
 }
 
 func TestRound71Wave4_MatchPhraseFuzzyRegexpDistanceAndGeoGrid(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	tr := NewTranspiler(idx, TranspilerOptions{})
 
@@ -291,6 +293,7 @@ func TestRound71Wave4_MatchPhraseFuzzyRegexpDistanceAndGeoGrid(t *testing.T) {
 }
 
 func TestRound71Wave4_RangesScriptsSortRefsAndSubAggs(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	tr := NewTranspiler(idx, TranspilerOptions{})
 
@@ -420,6 +423,7 @@ func TestRound71Wave4_RangesScriptsSortRefsAndSubAggs(t *testing.T) {
 }
 
 func TestRound71Wave4_AggsSearchAfterAndNestedEdges(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.Fields["flat_root"] = schema.FieldBinding{
 		ESFieldPath:    "flat_root",
@@ -576,6 +580,7 @@ func TestRound71Wave4_AggsSearchAfterAndNestedEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_MatchAnalyzersFlatNestedAndTermCoercions(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.Fields["items.sub"] = schema.FieldBinding{
 		ESFieldPath: "items.sub",
@@ -701,6 +706,7 @@ func TestRound71Wave4_MatchAnalyzersFlatNestedAndTermCoercions(t *testing.T) {
 }
 
 func TestRound71Wave4_QueryStringDisMaxBoostingFuncScoreAndScripts(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.Fields["metric_agg"] = schema.FieldBinding{
 		ESFieldPath: "metric_agg",
@@ -915,6 +921,7 @@ func TestRound71Wave4_QueryStringDisMaxBoostingFuncScoreAndScripts(t *testing.T)
 }
 
 func TestRound71Wave4_GeoShapeDistanceFeatureJoinAndSpans(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.Fields["rf"] = schema.FieldBinding{
 		ESFieldPath:         "rf",
@@ -1082,6 +1089,7 @@ func TestRound71Wave4_GeoShapeDistanceFeatureJoinAndSpans(t *testing.T) {
 }
 
 func TestRound71Wave4_RangeSemverAutoPartAggsAndSorting(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.AutoPartitionInterval = "day"
 	idx.AutoPartitionColumn = "dt"
@@ -1202,6 +1210,7 @@ func TestRound71Wave4_RangeSemverAutoPartAggsAndSorting(t *testing.T) {
 }
 
 func TestRound71Wave4_PipelineAggsSubAggsAndTranspilerHelpers(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.Fields["items.flag"] = schema.FieldBinding{
 		ESFieldPath: "items.flag",
@@ -1340,6 +1349,7 @@ func TestRound71Wave4_PipelineAggsSubAggsAndTranspilerHelpers(t *testing.T) {
 }
 
 func TestRound71Wave4_AggBranchesScriptsAndCoercions2(t *testing.T) {
+	t.Parallel()
 	idx := newR71W4Schema()
 	idx.Fields["vec"] = schema.FieldBinding{
 		ESFieldPath: "vec",
@@ -1493,6 +1503,7 @@ func TestRound71Wave4_AggBranchesScriptsAndCoercions2(t *testing.T) {
 }
 
 func TestRound71Wave4_RemainingTranspilerEdges(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 	idx := &schema.IndexSchema{
 		IndexName:        "cov_idx",
@@ -2186,6 +2197,7 @@ func TestRound71Wave4_RemainingTranspilerEdges(t *testing.T) {
 }
 
 func TestCollectBM25QueryRequirements_LTRNilQueryRescore(t *testing.T) {
+	t.Parallel()
 	sc := &schema.IndexSchema{
 		IndexName:  "store",
 		DorisTable: "store",

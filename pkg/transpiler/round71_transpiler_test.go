@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound71_AutoPartitionEpochMillisInTermsCollapseCardinalityAndDecay(t *testing.T) {
+	t.Parallel()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"@timestamp": {Type: "date"},
@@ -73,6 +74,7 @@ func TestRound71_AutoPartitionEpochMillisInTermsCollapseCardinalityAndDecay(t *t
 }
 
 func TestRound71_TypedArrayNullSingletonAndArrayExistsFallbacks(t *testing.T) {
+	t.Parallel()
 	sc := schema.CompileIndexSchema("es_db", "r71_arr", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"tags_text": {Type: "text"},

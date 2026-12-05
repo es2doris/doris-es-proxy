@@ -1564,8 +1564,7 @@ func (s *Server) executeSearchRequest(
 				execMeta.cachedRawJSON = cachedRaw
 				return nil, http.StatusOK, "", ""
 			}
-		}
-		if cachedResp, cachedUnindexed, hit := s.queryCache.GetWithMetaForAuth(cacheTargets, req, queryCacheAuthScope); hit {
+		} else if cachedResp, cachedUnindexed, hit := s.queryCache.GetWithMetaForAuth(cacheTargets, req, queryCacheAuthScope); hit {
 			cachedResp["took"] = int64(1)
 			if len(cachedUnindexed) > 0 && len(targets) > 0 {
 				threshold := s.getAutoPromoteThreshold()

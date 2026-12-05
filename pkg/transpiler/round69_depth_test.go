@@ -43,6 +43,7 @@ func buildDeepNestedBoolQueryR69(depth int) *esast.Query {
 }
 
 func TestRound69QueryDepthAndSQLBudgetAndCosineANN(t *testing.T) {
+	t.Parallel()
 	sc := schema.CompileIndexSchema("es_db", "r69_tr_idx", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"status": {Type: "keyword"},

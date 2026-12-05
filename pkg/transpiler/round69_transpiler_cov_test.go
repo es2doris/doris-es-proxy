@@ -38,6 +38,7 @@ func compileRound69Schema(t *testing.T, mappingJSON string) *schema.IndexSchema 
 }
 
 func TestRound69CovTranspiler_RangeHistogramAndNested(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	inLam := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}
@@ -155,6 +156,7 @@ func TestRound69CovTranspiler_RangeHistogramAndNested(t *testing.T) {
 }
 
 func TestRound69CovTranspiler_AggsSubAggsSortAndComposite(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 
@@ -262,6 +264,7 @@ func TestRound69CovTranspiler_AggsSubAggsSortAndComposite(t *testing.T) {
 }
 
 func TestRound69CovTranspiler_GeoShapeSpanRankFeatureFuzzyTermMatch(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 
@@ -435,6 +438,7 @@ func TestRound69CovTranspiler_GeoShapeSpanRankFeatureFuzzyTermMatch(t *testing.T
 }
 
 func TestRound69CovTranspiler_Round62AndLucene(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	// Schema with custom synonym analyzer + stem filter + search_as_you_type for Round62 match_bool_prefix tests.
@@ -677,6 +681,7 @@ func TestRound69CovTranspiler_Round62AndLucene(t *testing.T) {
 }
 
 func TestRound69CovTranspiler_Wave2_DeepBranches(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 	inLam := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}
@@ -914,6 +919,7 @@ func TestRound69CovTranspiler_Wave2_DeepBranches(t *testing.T) {
 }
 
 func TestRound69CovTranspiler_Wave3_AnalysisAndAggs(t *testing.T) {
+	t.Parallel()
 	// 1. Proper AnalysisConfig with multi-word synonym_graph to hit round62_transpiler.go L3039-3071 & L3118-3131 & L2977-2989
 	cfg, err := analysis.ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
@@ -1105,6 +1111,7 @@ func TestRound69CovTranspiler_Wave3_AnalysisAndAggs(t *testing.T) {
 }
 
 func TestRound69CovTranspiler_Wave4_PredicatesAndValidators(t *testing.T) {
+	t.Parallel()
 	sch := compileRound69Schema(t, `{
 		"properties": {
 			"kw": {"type": "keyword"},

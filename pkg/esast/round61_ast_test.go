@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound61SearchStatsAndSliceStrings(t *testing.T) {
+	t.Parallel()
 	var req SearchRequest
 	if err := json.Unmarshal([]byte(`{
 		"stats": ["g1", "g2"],
@@ -53,6 +54,7 @@ func TestRound61SearchStatsAndSliceStrings(t *testing.T) {
 }
 
 func TestRound61StandardAndKNNRetriever(t *testing.T) {
+	t.Parallel()
 	var req SearchRequest
 	if err := json.Unmarshal([]byte(`{
 		"retriever": {
@@ -91,6 +93,7 @@ func TestRound61StandardAndKNNRetriever(t *testing.T) {
 }
 
 func TestRound61DecodeHexSignedByteVectorAndQueryStringDepth(t *testing.T) {
+	t.Parallel()
 	vec, err := DecodeHexSignedByteVector("01ff807f")
 	if err != nil {
 		t.Fatalf("unexpected DecodeHexSignedByteVector error: %v", err)
@@ -117,6 +120,7 @@ func TestRound61DecodeHexSignedByteVectorAndQueryStringDepth(t *testing.T) {
 }
 
 func TestRound61AggParsingAndFieldPropertyStrict(t *testing.T) {
+	t.Parallel()
 	var req SearchRequest
 	if err := json.Unmarshal([]byte(`{
 		"aggs": {

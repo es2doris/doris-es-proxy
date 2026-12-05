@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound67UnwrapAndAngleHelpers(t *testing.T) {
+	t.Parallel()
 	if got := unwrapDegLon(math.NaN(), 0); !math.IsNaN(got) {
 		t.Fatalf("expected NaN for NaN lon, got %v", got)
 	}
@@ -64,6 +65,7 @@ func TestRound67UnwrapAndAngleHelpers(t *testing.T) {
 }
 
 func TestRound67GeoAzDistanceAndGreatCircle(t *testing.T) {
+	t.Parallel()
 	origin := latLng{lat: 0, lng: 0}
 	if same := geoAzDistanceRads(origin, 0.5, 1e-18); same != origin {
 		t.Fatalf("expected tiny distance < h3Epsilon to return origin, got %+v", same)
@@ -105,6 +107,7 @@ func TestRound67GeoAzDistanceAndGreatCircle(t *testing.T) {
 }
 
 func TestRound67ValidationDiskAndHierarchyEdgeCases(t *testing.T) {
+	t.Parallel()
 	if isBaseCellPentagon(-1) || isBaseCellPentagon(numBaseCells) {
 		t.Fatalf("expected out-of-range base cells not to be pentagons")
 	}
@@ -207,6 +210,7 @@ func TestRound67ValidationDiskAndHierarchyEdgeCases(t *testing.T) {
 }
 
 func TestRound67LoopSegmentAndPolygonEdgeCases(t *testing.T) {
+	t.Parallel()
 	if loop := loopToRads(nil); loop != nil {
 		t.Fatalf("expected nil for empty loopToRads")
 	}

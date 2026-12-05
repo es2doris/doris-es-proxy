@@ -501,11 +501,11 @@ func TestRound67Cov_Features_EnrichReindexRolloverCloneExplainTermsEnum(t *testi
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/_resolve/cluster", "", http.StatusMethodNotAllowed)
 
 	reqResIdx := httptest.NewRequest(http.MethodGet, "/_resolve/index/expl*,reidx*", nil)
-	reqResIdx.SetPathValue("index", "expl*,reidx*")
+	reqResIdx.SetPathValue("name", "expl*,reidx*")
 	recResIdx := httptest.NewRecorder()
-	srv.handleResolveIndex(recResIdx, reqResIdx)
+	srv.handleResolveIndexR62Search(recResIdx, reqResIdx)
 	if recResIdx.Code != http.StatusOK {
-		t.Fatalf("handleResolveIndex status=%d body=%s", recResIdx.Code, recResIdx.Body.String())
+		t.Fatalf("handleResolveIndexR62Search status=%d body=%s", recResIdx.Code, recResIdx.Body.String())
 	}
 
 	mustR67CovFeatHTTP(t, srv, http.MethodPost, "/expl_idx/_validate/query?explain=true&rewrite=true",
