@@ -494,7 +494,9 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 				}
 			case <-ctx.Done():
 				if b != nil {
+					c.bgWg.Add(1)
 					go func(parentCtx context.Context, pendingBatch *coalesceBatch) {
+						defer c.bgWg.Done()
 						bgCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), 30*time.Second)
 						c.executeBatch(bgCtx, sh, table, pendingBatch, true)
 						cancel()
@@ -911,9 +913,19 @@ func (qc *QueryResultCache) InvalidateIndices(indices ...string) {
 	qc.mu.Lock()
 	for k, e := range qc.entries {
 		for _, t := range e.targets {
+			baseTarget := t
+			if cut := strings.IndexByte(t, 0); cut >= 0 {
+				baseTarget = t[:cut]
+			}
 			if _, hit := targetSet[t]; hit {
 				delete(qc.entries, k)
 				break
+			}
+			if baseTarget != t {
+				if _, hit := targetSet[baseTarget]; hit {
+					delete(qc.entries, k)
+					break
+				}
 			}
 		}
 	}
@@ -1350,6 +1362,33 @@ func (qc *QueryResultCache) GetWithMeta(targets []string, req *esast.SearchReque
 // GetWithMetaForAuth looks up a cached search response isolated by resolved auth scope.
 func (qc *QueryResultCache) GetWithMetaForAuth(targets []string, req *esast.SearchRequest, authScope string) (map[string]any, []string, bool) {
 	return qc.GetWithMetaForAuthWithParams(targets, req, authScope, nil)
+}
+
+// GetRawWithMetaForAuth looks up raw cached response bytes and unindexed fields
+// without JSON decode/re-encode overhead.
+func (qc *QueryResultCache) GetRawWithMetaForAuth(targets []string, req *esast.SearchRequest, authScope string) ([]byte, []string, bool) {
+	if !qc.Enabled() {
+		return nil, nil, false
+	}
+	key, ok := buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, qc.currentSecurityEpoch(), nil)
+	if !ok {
+		return nil, nil, false
+	}
+	digest := sha256.Sum256([]byte(key))
+	qc.mu.RLock()
+	if qc.ttl <= 0 {
+		qc.mu.RUnlock()
+		return nil, nil, false
+	}
+	entry, found := qc.entries[digest]
+	qc.mu.RUnlock()
+
+	if !found || time.Now().After(entry.expiresAt) {
+		atomic.AddInt64(&qc.misses, 1)
+		return nil, nil, false
+	}
+	atomic.AddInt64(&qc.hits, 1)
+	return append([]byte(nil), entry.raw...), append([]string(nil), entry.unindexedFields...), true
 }
 
 // GetWithMetaForAuthWithParams looks up a cached search response isolated by auth scope, security epoch, and response-shaping URL parameters.

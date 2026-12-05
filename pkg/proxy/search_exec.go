@@ -1262,10 +1262,18 @@ func (s *Server) executeSearchRequest(
 	rawSchemasForVal := make([]*schema.IndexSchema, 0, len(targets))
 	rawSchemaTargetsR66 := make([]string, 0, len(targets))
 	customSettingsByIdx := make(map[string]map[string]any, len(targets))
+	routingSnapByIdx := make(map[string]map[string]string, len(targets))
 	s.mu.RLock()
 	for _, tName := range targets {
 		if cs := s.indexCustomSettings[tName]; len(cs) > 0 {
 			customSettingsByIdx[tName] = deepCloneDocMap(cs)
+		}
+		if rm := s.docRouting[tName]; len(rm) > 0 {
+			rmCopy := make(map[string]string, len(rm))
+			for docID, rVal := range rm {
+				rmCopy[docID] = rVal
+			}
+			routingSnapByIdx[tName] = rmCopy
 		}
 	}
 	s.mu.RUnlock()
@@ -1513,7 +1521,7 @@ func (s *Server) executeSearchRequest(
 					UnindexedVariantFields: cachedUnindexed,
 				}, threshold)
 				for _, fieldToPromote := range toPromote {
-					_, _ = s.promoteFieldInternal(ctx, targets[0], fieldToPromote, "keyword")
+					s.scheduleAutoPromoteFieldR73(targets[0], fieldToPromote)
 				}
 			}
 			if execMeta != nil && execMeta.allowRawCacheJSON && (req == nil || req.PIT == nil) {
@@ -1533,6 +1541,24 @@ func (s *Server) executeSearchRequest(
 		if queryCacheAuthScope == "" {
 			queryCacheAuthScope = s.buildQueryCacheAuthScopeR66(httpReq)
 		}
+		if execMeta != nil && execMeta.allowRawCacheJSON && (req == nil || req.PIT == nil) {
+			if cachedRaw, cachedUnindexed, hit := s.queryCache.GetRawWithMetaForAuth(cacheTargets, req, queryCacheAuthScope); hit {
+				if len(cachedUnindexed) > 0 && len(targets) > 0 {
+					threshold := s.getAutoPromoteThreshold()
+					toPromote := s.slowTracker.recordWithThreshold(SlowQueryEntry{
+						Timestamp:              time.Now().UTC().Format(time.RFC3339),
+						Index:                  targets[0],
+						TookMs:                 1,
+						UnindexedVariantFields: cachedUnindexed,
+					}, threshold)
+					for _, fieldToPromote := range toPromote {
+						s.scheduleAutoPromoteFieldR73(targets[0], fieldToPromote)
+					}
+				}
+				execMeta.cachedRawJSON = cachedRaw
+				return nil, http.StatusOK, "", ""
+			}
+		}
 		if cachedResp, cachedUnindexed, hit := s.queryCache.GetWithMetaForAuth(cacheTargets, req, queryCacheAuthScope); hit {
 			cachedResp["took"] = int64(1)
 			if len(cachedUnindexed) > 0 && len(targets) > 0 {
@@ -1544,7 +1570,7 @@ func (s *Server) executeSearchRequest(
 					UnindexedVariantFields: cachedUnindexed,
 				}, threshold)
 				for _, fieldToPromote := range toPromote {
-					_, _ = s.promoteFieldInternal(ctx, targets[0], fieldToPromote, "keyword")
+					s.scheduleAutoPromoteFieldR73(targets[0], fieldToPromote)
 				}
 			}
 			return cachedResp, http.StatusOK, "", ""
@@ -1981,7 +2007,7 @@ func (s *Server) executeSearchRequest(
 		var idxTotal int64
 		for i := range hits {
 			hits[i].Index = indexName
-			if rt := s.getDocRouting(indexName, hits[i].ID); rt != "" {
+			if rt := routingSnapByIdx[indexName][hits[i].ID]; rt != "" {
 				hits[i].Routing = rt
 			}
 			hits[i].SeqNo = s.getDocSeqNo(indexName, hits[i].ID, hits[i].Version)
@@ -2059,7 +2085,7 @@ func (s *Server) executeSearchRequest(
 					if gRows, qErr := s.backend.QueryHits(hitsCtx, gPlan.HitsSQL); qErr == nil {
 						for i := range gRows {
 							gRows[i].Index = indexName
-							if rt := s.getDocRouting(indexName, gRows[i].ID); rt != "" {
+							if rt := routingSnapByIdx[indexName][gRows[i].ID]; rt != "" {
 								gRows[i].Routing = rt
 							}
 							gRows[i].SearchScope = searchScope
@@ -2539,7 +2565,7 @@ func (s *Server) executeSearchRequest(
 		if res.hasSlowEntry {
 			toPromote := s.slowTracker.recordWithThreshold(res.slowEntry, threshold)
 			for _, fieldToPromote := range toPromote {
-				_, _ = s.promoteFieldInternal(ctx, res.indexName, fieldToPromote, "keyword")
+				s.scheduleAutoPromoteFieldR73(res.indexName, fieldToPromote)
 			}
 		}
 		totalHitsSum += res.idxTotal
@@ -2764,12 +2790,111 @@ func (s *Server) executeSearchRequest(
 			h.Query = req.Query
 		}
 		if h.Routing == "" && h.Index != "" && h.ID != "" {
-			h.Routing = s.getDocRouting(h.Index, h.ID)
+			h.Routing = routingSnapByIdx[h.Index][h.ID]
 		}
 		if h.SearchScope == nil {
 			h.SearchScope = searchScope
 		}
 		return h
+	}
+	preloadedAggDocs := make(map[string]*HitRow)
+	if len(allAggRows) > 0 && s.backend != nil && req != nil {
+		effAggsForBatch := req.EffectiveAggs()
+		haveHits := make(map[string]bool, len(allHits)+len(allFetchedHits))
+		for i := range allHits {
+			haveHits[allHits[i].Index+"\x00"+allHits[i].ID] = true
+		}
+		for i := range allFetchedHits {
+			haveHits[allFetchedHits[i].Index+"\x00"+allFetchedHits[i].ID] = true
+		}
+		missingAggIDsByIdx := make(map[string][]string)
+		seenMissingAggID := make(map[string]bool)
+		for i := range allAggRows {
+			r := &allAggRows[i]
+			if r.BucketKey == "" || r.AggName == "__meta_total" || r.AggName == "__meta_query_total" {
+				continue
+			}
+			spec := resolveAggSpecByPath(effAggsForBatch, r.AggName)
+			if spec.TopHits == nil && spec.TopMetrics == nil {
+				continue
+			}
+			keyTail := r.BucketKey
+			if sep := strings.LastIndex(keyTail, "\x1f"); sep >= 0 {
+				keyTail = keyTail[sep+1:]
+			} else if sep := strings.LastIndex(keyTail, "\\x1f"); sep >= 0 {
+				keyTail = keyTail[sep+4:]
+			}
+			tIdx, dID := "", keyTail
+			if nul := strings.IndexByte(keyTail, '\x00'); nul > 0 {
+				tIdx, dID = keyTail[:nul], keyTail[nul+1:]
+			} else if nul == 0 {
+				dID = keyTail[1:]
+			}
+			if dID == "" {
+				continue
+			}
+			if tIdx != "" {
+				fullKey := tIdx + "\x00" + dID
+				if !haveHits[fullKey] && !seenMissingAggID[fullKey] {
+					seenMissingAggID[fullKey] = true
+					missingAggIDsByIdx[tIdx] = append(missingAggIDsByIdx[tIdx], dID)
+				}
+			} else {
+				for _, tName := range targets {
+					fullKey := tName + "\x00" + dID
+					if !haveHits[fullKey] && !seenMissingAggID[fullKey] {
+						seenMissingAggID[fullKey] = true
+						missingAggIDsByIdx[tName] = append(missingAggIDsByIdx[tName], dID)
+					}
+				}
+			}
+		}
+		for tName, batchIDs := range missingAggIDsByIdx {
+			tSchema := schemasByIndex[tName]
+			if tSchema == nil {
+				tSchema = s.getOrCompileReadOnlySchema(ctx, tName)
+			}
+			if tSchema == nil || len(batchIDs) == 0 {
+				continue
+			}
+			batchDocs, bErr := s.backend.GetDocsByIDs(ctx, tSchema.DorisDB, tSchema.DorisTable, batchIDs)
+			if bErr != nil {
+				continue
+			}
+			for id, h := range batchDocs {
+				cp := h
+				preloadedAggDocs[tName+"\x00"+id] = &cp
+			}
+		}
+	}
+	scoreAggDocLookupHit := func(tName string, tSchema *schema.IndexSchema, h *HitRow) *HitRow {
+		if af := aliasFilters[tName]; af != nil && !s.docMatchesAliasFilter(ctx, tName, h.ID, h.Source, af) {
+			return nil
+		}
+		if req != nil && req.Query != nil {
+			var docMap map[string]any
+			dec := json.NewDecoder(bytes.NewReader(h.Source))
+			dec.UseNumber()
+			_ = dec.Decode(&docMap)
+			if docMap == nil {
+				docMap = make(map[string]any)
+			}
+			docMap["__meta_id"] = h.ID
+			if queryHasRuntimeScript(req.Query) || queryHasNestedScoring(req.Query) || req.Query.FunctionScore != nil {
+				baseScore := s.scoreNonScriptDocWithCorpusR66(ctx, tName, tSchema, docMap, req.Query, httpReq, req.RuntimeMappings)
+				h.Score = evalQueryScriptScoreOnDocWithSchema(tSchema, docMap, req.Query, baseScore)
+			} else {
+				h.Score = s.scoreNonScriptDocWithCorpusR66(ctx, tName, tSchema, docMap, req.Query, httpReq, req.RuntimeMappings)
+			}
+		} else {
+			h.Score = 1.0
+		}
+		h.Index = tName
+		h.Schema = tSchema
+		if rt := routingSnapByIdx[tName][h.ID]; rt != "" {
+			h.Routing = rt
+		}
+		return enrichHitRow(h)
 	}
 	docLookup := func(id string) *HitRow {
 		if id == r63DocLookupScopeSentinel {
@@ -2796,35 +2921,19 @@ func (s *Server) executeSearchRequest(
 				continue
 			}
 			tSchema := s.getOrCompileReadOnlySchema(ctx, tName)
-			if tSchema != nil {
-				if h, found, err := s.backend.GetDocByID(ctx, tSchema.DorisDB, tSchema.DorisTable, docID); err == nil && found && h != nil {
-					if af := aliasFilters[tName]; af != nil && !s.docMatchesAliasFilter(ctx, tName, docID, h.Source, af) {
-						continue
-					}
-					if req != nil && req.Query != nil {
-						var docMap map[string]any
-						dec := json.NewDecoder(bytes.NewReader(h.Source))
-						dec.UseNumber()
-						_ = dec.Decode(&docMap)
-						if docMap == nil {
-							docMap = make(map[string]any)
-						}
-						docMap["__meta_id"] = h.ID
-						if queryHasRuntimeScript(req.Query) || queryHasNestedScoring(req.Query) || req.Query.FunctionScore != nil {
-							baseScore := s.scoreNonScriptDocWithCorpusR66(ctx, tName, tSchema, docMap, req.Query, httpReq, req.RuntimeMappings)
-							h.Score = evalQueryScriptScoreOnDocWithSchema(tSchema, docMap, req.Query, baseScore)
-						} else {
-							h.Score = s.scoreNonScriptDocWithCorpusR66(ctx, tName, tSchema, docMap, req.Query, httpReq, req.RuntimeMappings)
-						}
-					} else {
-						h.Score = 1.0
-					}
-					h.Index = tName
-					h.Schema = tSchema
-					if rt := s.getDocRouting(tName, h.ID); rt != "" {
-						h.Routing = rt
-					}
-					return enrichHitRow(h)
+			if tSchema == nil {
+				continue
+			}
+			if h, ok := preloadedAggDocs[tName+"\x00"+docID]; ok && h != nil {
+				cp := *h
+				if scored := scoreAggDocLookupHit(tName, tSchema, &cp); scored != nil {
+					return scored
+				}
+				continue
+			}
+			if h, found, err := s.backend.GetDocByID(ctx, tSchema.DorisDB, tSchema.DorisTable, docID); err == nil && found && h != nil {
+				if scored := scoreAggDocLookupHit(tName, tSchema, h); scored != nil {
+					return scored
 				}
 			}
 		}

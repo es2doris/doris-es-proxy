@@ -793,6 +793,7 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 	}
 
 	allPriorPushed := true
+	seenLimit := false
 	for i := 1; i < len(stages); i++ {
 		st := strings.TrimSpace(stages[i])
 		if st == "" {
@@ -805,6 +806,10 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 		upper := strings.ToUpper(st)
 		switch {
 		case esqlStageHasKeyword(upper, "WHERE") && len(st) > 5:
+			if seenLimit {
+				allPriorPushed = false
+				break
+			}
 			cond := rewriteESQLDoubleColonCastsRound63(strings.TrimSpace(st[5:]))
 			if esqlCheckAmbiguousExprR64(cond, summary) != "" || esqlFindBareCounterColumnR64(cond, summary.colTypes) != "" {
 				allPriorPushed = false
@@ -824,6 +829,10 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 			plan.pushedWhereStages[i] = true
 
 		case esqlStageHasKeyword(upper, "SORT") && len(st) > 4:
+			if seenLimit {
+				allPriorPushed = false
+				break
+			}
 			sortSpec, okS := buildESQLSortPushdownR72(strings.TrimSpace(st[4:]), summary)
 			if !okS {
 				allPriorPushed = false
@@ -841,6 +850,7 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 				plan.size = n
 			}
 			plan.hasSize = true
+			seenLimit = true
 
 		default:
 			allPriorPushed = false

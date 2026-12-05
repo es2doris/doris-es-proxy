@@ -6073,7 +6073,9 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			evictFIFOSliceEntriesLockedR69(s.synonymSets, maxAdminStoreEntriesR67)
 			reloadDetails := s.buildSynonymReloadPayloadRound61Locked(setID)
 			s.adjustSynonymReloadShardsLockedRound63(setID, reloadDetails)
+			rulesSnap := append([]map[string]any(nil), s.synonymSets[setID]...)
 			s.mu.Unlock()
+			s.persistSynonymSetCatalogR73(r.Context(), setID, rulesSnap)
 			resStr := "created"
 			if existed {
 				resStr = "updated"
@@ -6139,6 +6141,7 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			}
 			delete(s.synonymSets, setID)
 			s.mu.Unlock()
+			s.deleteSynonymSetCatalogR73(r.Context(), setID)
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
 		default:
@@ -6231,7 +6234,9 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			s.synonymSets[setID] = rules
 			reloadDetails := s.buildSynonymReloadPayloadRound61Locked(setID)
 			s.adjustSynonymReloadShardsLockedRound63(setID, reloadDetails)
+			rulesSnap := append([]map[string]any(nil), rules...)
 			s.mu.Unlock()
+			s.persistSynonymSetCatalogR73(r.Context(), setID, rulesSnap)
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 				"result":                   resStr,
 				"reload_analyzers_details": reloadDetails,
@@ -6295,10 +6300,13 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("synonym rule [%s] not found in synonyms set [%s]", ruleID, setID))
 				return
 			}
-			s.synonymSets[setID] = append(rules[:foundIdx], rules[foundIdx+1:]...)
+			updatedRules := append(rules[:foundIdx], rules[foundIdx+1:]...)
+			s.synonymSets[setID] = updatedRules
 			reloadDetails := s.buildSynonymReloadPayloadRound61Locked(setID)
 			s.adjustSynonymReloadShardsLockedRound63(setID, reloadDetails)
+			rulesSnap := append([]map[string]any(nil), updatedRules...)
 			s.mu.Unlock()
+			s.persistSynonymSetCatalogR73(r.Context(), setID, rulesSnap)
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 				"result":                   "deleted",
 				"reload_analyzers_details": reloadDetails,
@@ -6592,7 +6600,9 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 			_, existed := s.queryRulesets[rulesetID]
 			s.queryRulesets[rulesetID] = rules
 			evictFIFOSliceEntriesLockedR69(s.queryRulesets, maxAdminStoreEntriesR67)
+			rulesSnap := append([]map[string]any(nil), s.queryRulesets[rulesetID]...)
 			s.mu.Unlock()
+			s.persistQueryRulesetCatalogR73(r.Context(), rulesetID, rulesSnap)
 			if existed {
 				writeJSON(w, http.StatusOK, map[string]any{"result": "updated"})
 			} else {
@@ -6634,6 +6644,7 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 			}
 			delete(s.queryRulesets, rulesetID)
 			s.mu.Unlock()
+			s.deleteQueryRulesetCatalogR73(r.Context(), rulesetID)
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
 		default:
@@ -6739,13 +6750,17 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 				rules[foundIdx] = cloned
 				sortQueryRulesByPriorityR68(rules)
 				s.queryRulesets[rulesetID] = rules
+				rulesSnap := append([]map[string]any(nil), rules...)
 				s.mu.Unlock()
+				s.persistQueryRulesetCatalogR73(r.Context(), rulesetID, rulesSnap)
 				writeJSON(w, http.StatusOK, map[string]any{"result": "updated"})
 			} else {
 				rules = append(rules, cloned)
 				sortQueryRulesByPriorityR68(rules)
 				s.queryRulesets[rulesetID] = rules
+				rulesSnap := append([]map[string]any(nil), rules...)
 				s.mu.Unlock()
+				s.persistQueryRulesetCatalogR73(r.Context(), rulesetID, rulesSnap)
 				writeJSON(w, http.StatusCreated, map[string]any{"result": "created"})
 			}
 
@@ -6797,12 +6812,20 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 				return
 			}
 			remaining := append(rules[:foundIdx], rules[foundIdx+1:]...)
-			if len(remaining) == 0 {
+			var rulesSnap []map[string]any
+			deletedRuleset := len(remaining) == 0
+			if deletedRuleset {
 				delete(s.queryRulesets, rulesetID)
 			} else {
 				s.queryRulesets[rulesetID] = remaining
+				rulesSnap = append([]map[string]any(nil), remaining...)
 			}
 			s.mu.Unlock()
+			if deletedRuleset {
+				s.deleteQueryRulesetCatalogR73(r.Context(), rulesetID)
+			} else {
+				s.persistQueryRulesetCatalogR73(r.Context(), rulesetID, rulesSnap)
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"result": "deleted", "acknowledged": true})
 
 		default:
@@ -9950,7 +9973,19 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 				out[appName] = appRes
 			}
+			appSnapshots := make(map[string]map[string]map[string]any, len(out))
+			for appName := range out {
+				appPrivs := s.securityPrivileges[appName]
+				appCopy := make(map[string]map[string]any, len(appPrivs))
+				for k, v := range appPrivs {
+					appCopy[k] = deepCloneDocMap(v)
+				}
+				appSnapshots[appName] = appCopy
+			}
 			s.mu.Unlock()
+			for appName, appSnap := range appSnapshots {
+				s.persistSecurityPrivilegeAppCatalogR73(r.Context(), appName, appSnap)
+			}
 			s.bumpSecurityEpoch()
 			writeJSON(w, http.StatusOK, out)
 
@@ -10026,8 +10061,20 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 				appRes[privName] = map[string]any{"found": found}
 			}
+			var appSnap map[string]map[string]any
+			if anyFound {
+				if len(s.securityPrivileges[appName]) == 0 {
+					delete(s.securityPrivileges, appName)
+				} else {
+					appSnap = make(map[string]map[string]any, len(s.securityPrivileges[appName]))
+					for k, v := range s.securityPrivileges[appName] {
+						appSnap[k] = deepCloneDocMap(v)
+					}
+				}
+			}
 			s.mu.Unlock()
 			if anyFound {
+				s.persistSecurityPrivilegeAppCatalogR73(r.Context(), appName, appSnap)
 				s.bumpSecurityEpoch()
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -10988,13 +11035,16 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "service token store limit reached")
 					return
 				}
-				s.securityServiceTokens[fullKey] = map[string]any{
+				tokRec := map[string]any{
 					"name":               tokenName,
 					"created_at":         nowISO,
 					"__token_pbkdf2":     tokHash,
 					"__token_sha256_idx": tokIdxSHA,
 				}
+				s.securityServiceTokens[fullKey] = tokRec
+				tokSnap := deepCloneDocMap(tokRec)
 				s.mu.Unlock()
+				s.persistSecurityServiceTokenCatalogR73(r.Context(), fullKey, tokSnap)
 				s.bumpSecurityEpoch()
 				writeJSON(w, http.StatusOK, map[string]any{
 					"created": true,
@@ -11031,6 +11081,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				delete(s.securityServiceTokens, key)
 				s.mu.Unlock()
 				if existed {
+					s.deleteSecurityServiceTokenCatalogR73(r.Context(), key)
 					s.bumpSecurityEpoch()
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"found": existed})
@@ -11139,8 +11190,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "role_mapping store limit reached")
 				return
 			}
-			s.securityRoleMappings[mappingName] = deepCloneDocMap(entry)
+			mappingSnap := deepCloneDocMap(entry)
+			s.securityRoleMappings[mappingName] = mappingSnap
 			s.mu.Unlock()
+			s.persistSecurityRoleMappingCatalogR73(r.Context(), mappingName, deepCloneDocMap(mappingSnap))
 			s.bumpSecurityEpoch()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"role_mapping": map[string]any{"created": !existed},
@@ -11191,6 +11244,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 			s.mu.Unlock()
 			if exists {
+				s.deleteSecurityRoleMappingCatalogR73(r.Context(), mappingName)
 				s.bumpSecurityEpoch()
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"found": exists})

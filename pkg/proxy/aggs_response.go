@@ -340,14 +340,22 @@ func buildAggsMapIndexedWithSchemaR72(
 					subFull := fullKey + "." + k
 					hasNestedPrefix := false
 					hasRNPrefix := false
-					for _, sr := range bucketsByAgg[subFull] {
-						if sr.BucketKey == "_nested_doc_count" || strings.HasPrefix(sr.BucketKey, "_nested_doc_count\x1f") {
+					if subIdx != nil {
+						if len(subIdx.exact[subFull]["_nested_doc_count"]) > 0 || len(subIdx.children[subFull]["_nested_doc_count"]) > 0 {
 							hasNestedPrefix = true
-							break
-						}
-						if sr.BucketKey == "_reverse_nested" || strings.HasPrefix(sr.BucketKey, "_reverse_nested\x1f") {
+						} else if len(subIdx.exact[subFull]["_reverse_nested"]) > 0 || len(subIdx.children[subFull]["_reverse_nested"]) > 0 {
 							hasRNPrefix = true
-							break
+						}
+					} else {
+						for _, sr := range bucketsByAgg[subFull] {
+							if sr.BucketKey == "_nested_doc_count" || strings.HasPrefix(sr.BucketKey, "_nested_doc_count\x1f") {
+								hasNestedPrefix = true
+								break
+							}
+							if sr.BucketKey == "_reverse_nested" || strings.HasPrefix(sr.BucketKey, "_reverse_nested\x1f") {
+								hasRNPrefix = true
+								break
+							}
 						}
 					}
 					if hasNestedPrefix {
@@ -6193,6 +6201,9 @@ func attachSubAggsToBucketIndexedWithSchemaR72(
 	idxSchema *schema.IndexSchema,
 ) {
 	bucketDocCount, _ := toInt64(bucketMap["doc_count"])
+	if subIdx == nil && len(subAggs) > 0 {
+		subIdx = newSubAggBucketIndexR72(bucketsByAgg)
+	}
 	for subName, subSpec := range subAggs {
 		subFullKey := parentFullKey + "." + subName
 		subRows := bucketsByAgg[subFullKey]

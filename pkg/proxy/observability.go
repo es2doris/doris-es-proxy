@@ -277,6 +277,12 @@ var allowedTopLevelUnderscoreRoutesR68 = map[string]struct{}{
 	"_mpercolate":         {},
 	"_all":                {},
 	"_resolve":            {},
+	"_plugins":            {},
+	"_ml":                 {},
+	"_query":              {},
+	"_eql":                {},
+	"_async_search":       {},
+	"_opendistro":         {},
 }
 
 var allowedSubRoutesByTopPrefixR68 = map[string]map[string]struct{}{
@@ -378,6 +384,7 @@ var allowedSubRoutesByTopPrefixR68 = map[string]map[string]struct{}{
 	"_search": {
 		"template": {},
 		"scroll":   {},
+		"pipeline": {},
 	},
 	"_msearch": {
 		"template": {},
@@ -1243,7 +1250,7 @@ func (w *statusCaptureWriterR67) WriteHeader(code int) {
 
 func (w *statusCaptureWriterR67) Write(p []byte) (int, error) {
 	if w.status == 0 {
-		w.status = http.StatusOK
+		w.WriteHeader(http.StatusOK)
 	}
 	return w.ResponseWriter.Write(p)
 }

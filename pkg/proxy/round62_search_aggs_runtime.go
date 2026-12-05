@@ -8563,17 +8563,28 @@ func (s *Server) resolveLookupRuntimeFieldFetchR62Search(
 		var hits []HitRow
 		if targetField == "_id" {
 			seenIDs := make(map[string]bool, len(inputVals))
+			batchIDs := make([]string, 0, len(inputVals))
 			for _, iv := range inputVals {
 				idStr := strings.TrimSpace(fmt.Sprintf("%v", iv))
 				if idStr == "" || seenIDs[idStr] {
 					continue
 				}
 				seenIDs[idStr] = true
-				if h, found, gErr := s.backend.GetDocByID(ctx, tSchema.DorisDB, tSchema.DorisTable, idStr); gErr == nil && found && h != nil {
-					if af := aliasFilters[tName]; af != nil && !s.docMatchesAliasFilter(ctx, tName, idStr, h.Source, af) {
-						continue
+				batchIDs = append(batchIDs, idStr)
+			}
+			if len(batchIDs) > 0 {
+				if docsByID, gErr := s.backend.GetDocsByIDs(ctx, tSchema.DorisDB, tSchema.DorisTable, batchIDs); gErr == nil {
+					af := aliasFilters[tName]
+					for _, idStr := range batchIDs {
+						h, ok := docsByID[idStr]
+						if !ok {
+							continue
+						}
+						if af != nil && !s.docMatchesAliasFilter(ctx, tName, idStr, h.Source, af) {
+							continue
+						}
+						hits = append(hits, h)
 					}
-					hits = append(hits, *h)
 				}
 			}
 		} else {

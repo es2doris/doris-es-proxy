@@ -477,7 +477,7 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 		if existingCols[strings.ToLower(b.ColumnName)] {
 			if oldSchema != nil {
 				if oldB, hadOld := oldSchema.Fields[k]; hadOld {
-					if oldB.DorisType == DorisVarchar && b.DorisType == DorisString {
+					if canSafeWidenDorisScalarTypeR73(oldB.DorisType, b.DorisType) {
 						if !oldB.NotIndexed {
 							stmts = append(stmts, fmt.Sprintf(
 								"ALTER TABLE `%s`.`%s` DROP INDEX `%s`;",
@@ -557,6 +557,33 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 	}
 
 	return partitionAlterDDLColumnsBeforeIndexes(stmts)
+}
+
+func canSafeWidenDorisScalarTypeR73(oldT, newT DorisScalarType) bool {
+	if oldT == newT {
+		return false
+	}
+	if oldT == DorisVarchar && newT == DorisString {
+		return true
+	}
+	oldU := strings.ToUpper(strings.TrimSpace(string(oldT)))
+	newU := strings.ToUpper(strings.TrimSpace(string(newT)))
+	intRank := map[string]int{
+		"TINYINT":  1,
+		"SMALLINT": 2,
+		"INT":      3,
+		"BIGINT":   4,
+		"LARGEINT": 5,
+	}
+	if ro, okO := intRank[oldU]; okO {
+		if rn, okN := intRank[newU]; okN {
+			return rn > ro
+		}
+		if newU == "DOUBLE" {
+			return ro <= 4 // TINYINT..BIGINT -> DOUBLE
+		}
+	}
+	return oldU == "FLOAT" && newU == "DOUBLE"
 }
 
 // partitionAlterDDLColumnsBeforeIndexes orders DROP INDEX / MODIFY COLUMN / ADD COLUMN
