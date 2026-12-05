@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound68Topup_AggBranchesAndGroupedSubAggs(t *testing.T) {
+	t.Parallel()
 	sch := buildRound67RichSchemaR67(t)
 	tr := NewTranspiler(sch, TranspilerOptions{ES8Compat: true})
 
@@ -221,6 +222,7 @@ func TestRound68Topup_AggBranchesAndGroupedSubAggs(t *testing.T) {
 }
 
 func TestRound68Topup_RangePredicateAllBranches(t *testing.T) {
+	t.Parallel()
 	sch := compileRound68Schema(t, `{
 		"runtime": {
 			"rt_long": {"type": "long"},
@@ -336,6 +338,7 @@ func TestRound68Topup_RangePredicateAllBranches(t *testing.T) {
 }
 
 func TestRound68Topup_MatchBoolPrefixCommonMLTGeoAndTermPredicates(t *testing.T) {
+	t.Parallel()
 	sch := compileRound68Schema(t, `{
 		"settings": {
 			"analysis": {

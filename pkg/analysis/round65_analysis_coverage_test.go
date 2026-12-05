@@ -22,6 +22,7 @@ import (
 )
 
 func TestRound65_OfflineCoverage_Analysis_W4(t *testing.T) {
+	t.Parallel()
 	// 1. katakanaToHiragana (`plugins_analysis.go:1616`)
 	if got := katakanaToHiragana("カタカナabcーァヶ"); got != "かたかなabcーぁゖ" {
 		t.Fatalf("unexpected katakanaToHiragana: %q", got)

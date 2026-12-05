@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound67CovEsast_SearchRequestAndHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. parseStrictSearchIntJSON
 	for _, tc := range []struct {
 		name    string
@@ -291,6 +292,7 @@ func TestRound67CovEsast_SearchRequestAndHelpers(t *testing.T) {
 }
 
 func TestRound67CovEsast_RetrieverHighlightRescoreSuggestSource(t *testing.T) {
+	t.Parallel()
 	// 1. RetrieverSpec + LowerRetrieverToSearchRequest
 	reqBody := `{
 		"retriever": {
@@ -536,6 +538,7 @@ func TestRound67CovEsast_RetrieverHighlightRescoreSuggestSource(t *testing.T) {
 }
 
 func TestRound67CovEsast_QueriesIntervalsSpanGeoFunctions(t *testing.T) {
+	t.Parallel()
 	// 1. Valid Intervals & Span queries through Query.UnmarshalJSON
 	validQueries := []string{
 		`{"intervals":{"body":{"match":{"query":"quick fox","max_gaps":2},"boost":1.5,"_name":"iv1"}}}`,
@@ -825,6 +828,7 @@ func TestRound67CovEsast_QueriesIntervalsSpanGeoFunctions(t *testing.T) {
 }
 
 func TestRound67CovEsast_AggregationsAndPipelineAggs(t *testing.T) {
+	t.Parallel()
 	// 1. Valid advanced metric/bucket/pipeline aggs
 	validAggs := map[string]string{
 		"cat": `{
@@ -1060,6 +1064,7 @@ func TestRound67CovEsast_AggregationsAndPipelineAggs(t *testing.T) {
 }
 
 func TestRound67CovEsast_SortTimeZoneAndRound61To63Helpers(t *testing.T) {
+	t.Parallel()
 	// 1. SortSpec / SortSlice / unmarshalSortElement
 	validSorts := []string{
 		`null`,

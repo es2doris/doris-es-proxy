@@ -26,6 +26,7 @@ import (
 )
 
 func TestRound71Wave4_FrequentItemSetsAndPipelineAggs(t *testing.T) {
+	t.Parallel()
 	// FrequentItemSetsFieldSpec null/empty, regex patterns, list, invalid
 	var fs FrequentItemSetsFieldSpec
 	if err := fs.UnmarshalJSON([]byte("null")); err != nil {
@@ -178,6 +179,7 @@ func TestRound71Wave4_FrequentItemSetsAndPipelineAggs(t *testing.T) {
 }
 
 func TestRound71Wave4_AggSpecAndValidationHelpers(t *testing.T) {
+	t.Parallel()
 	// AggSpec edges: moving_fn invalid script, extended_stats_bucket negative sigma,
 	// cardinality invalid execution_hint, cumulative_sum/cardinality validation, frequent_items, meta:null
 	for _, bad := range []string{
@@ -301,6 +303,7 @@ func TestRound71Wave4_AggSpecAndValidationHelpers(t *testing.T) {
 }
 
 func TestRound71Wave4_QueriesAndGeoAndSortAndSource(t *testing.T) {
+	t.Parallel()
 	// LearningToRankRescoreSpec
 	var ltr LearningToRankRescoreSpec
 	if err := ltr.UnmarshalJSON([]byte("null")); err != nil {
@@ -514,6 +517,7 @@ func TestRound71Wave4_QueriesAndGeoAndSortAndSource(t *testing.T) {
 }
 
 func TestRound71Wave4_RetrieversHighlightsAndSearchRequestEdges(t *testing.T) {
+	t.Parallel()
 	// RetrieverSpec invalid & valid cases
 	for _, badRet := range []string{
 		`{"standard":{"unknown":1}}`,
@@ -697,6 +701,7 @@ func TestRound71Wave4_RetrieversHighlightsAndSearchRequestEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_AstQueriesAndRetrieversEdges(t *testing.T) {
+	t.Parallel()
 	// Retrievers & lowering with filters + existing query
 	var ret RetrieverSpec
 	if err := json.Unmarshal([]byte(`{"rrf":{"retrievers":[{"standard":{"query":{"match_all":{}}}}],"filter":[{"term":{"a":1}}],"rank_window_size":10,"rank_constant":60}}`), &ret); err != nil {
@@ -852,6 +857,7 @@ func TestRound71Wave4_AstQueriesAndRetrieversEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_AstAggSpecsSortAndHelpers(t *testing.T) {
+	t.Parallel()
 	// Invalid JSON & edge cases across AggSpec types
 	var nilAgg *AggSpec
 	_ = nilAgg.EffectiveCumulativeSum()
@@ -935,6 +941,7 @@ func TestRound71Wave4_AstAggSpecsSortAndHelpers(t *testing.T) {
 }
 
 func TestRound71Wave4_AstRemainingUnmarshalEdges(t *testing.T) {
+	t.Parallel()
 	// SearchRequest edges
 	for _, reqJSON := range []string{
 		`{"pit":{"id":"x"}}`,
@@ -1045,6 +1052,7 @@ func TestRound71Wave4_AstRemainingUnmarshalEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_RemainingASTUnmarshalPaths(t *testing.T) {
+	t.Parallel()
 	// Direct UnmarshalJSON malformed-JSON error branches across all remaining spec types.
 	unmarshalers := []json.Unmarshaler{
 		new(SubSearchSpec), new(RankSpec), new(RRFSpec), new(RetrieverSpec),

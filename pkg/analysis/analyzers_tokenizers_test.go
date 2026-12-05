@@ -33,6 +33,7 @@ func extractTerms(resp *AnalyzeResponse) []string {
 }
 
 func TestBuiltInAndLanguageAnalyzers(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		analyzer string
 		text     string
@@ -139,6 +140,7 @@ func TestBuiltInAndLanguageAnalyzers(t *testing.T) {
 }
 
 func TestAnalyzerCustomSettingsAndSnowballLanguages(t *testing.T) {
+	t.Parallel()
 	cfg, err := NewRegistry(map[string]any{
 		"analysis": map[string]any{
 			"analyzer": map[string]any{
@@ -229,6 +231,7 @@ func TestAnalyzerCustomSettingsAndSnowballLanguages(t *testing.T) {
 }
 
 func TestTokenizersCatalog(t *testing.T) {
+	t.Parallel()
 	for _, tk := range []string{
 		"standard", "uax_url_email", "letter", "lowercase", "whitespace",
 		"classic", "keyword", "ngram", "edge_ngram", "pattern",
@@ -429,6 +432,7 @@ func TestTokenizersCatalog(t *testing.T) {
 }
 
 func TestCharFiltersAndOffsetMapping(t *testing.T) {
+	t.Parallel()
 	// 1. html_strip with escaped_tags, scripts, comments, CDATA, and entities
 	rHTML, err := Analyze(AnalyzeRequest{
 		Text:      []string{"<html>test<yyy>foo</yyy></html>"},

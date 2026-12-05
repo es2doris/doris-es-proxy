@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound63_HighlightFieldsObjectAndOrderedArray(t *testing.T) {
+	t.Parallel()
 	// 1. JSON array form (`30_ngram_highligthing.yml`)
 	var srArr SearchRequest
 	err := json.Unmarshal([]byte(`{
@@ -92,6 +93,7 @@ func TestRound63_HighlightFieldsObjectAndOrderedArray(t *testing.T) {
 }
 
 func TestRound63_IPRangeSingleMapAndArrayRanges(t *testing.T) {
+	t.Parallel()
 	// 1. Single-map `ranges` (`{"to": "10.0.0.5"}` -> 1-element slice, Keyed=false)
 	var srSingle SearchRequest
 	err := json.Unmarshal([]byte(`{
@@ -156,6 +158,7 @@ func TestRound63_IPRangeSingleMapAndArrayRanges(t *testing.T) {
 }
 
 func TestRound63_LookupRuntimeFieldsSizeMetaAggregateMetricsAndUint64NullValue(t *testing.T) {
+	t.Parallel()
 	// 1. Lookup runtime field with object-array & string-array fetch_fields + _size + aggregate_metric_double + uint64 null_value + counted_terms
 	var ms MappingSpec
 	err := json.Unmarshal([]byte(`{
@@ -245,6 +248,7 @@ func TestRound63_LookupRuntimeFieldsSizeMetaAggregateMetricsAndUint64NullValue(t
 }
 
 func TestRound63_ASTHelperAndSerializationCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. MarshalJSON round-trip for FuzzyEntry, PrefixEntry, WildcardEntry, RegexpEntry, MatchEntry, PhraseEntry
 	tBool := true
 	entries := []any{

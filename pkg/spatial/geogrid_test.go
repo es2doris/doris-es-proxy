@@ -23,6 +23,7 @@ import (
 )
 
 func TestDecodeGeohashBBox(t *testing.T) {
+	t.Parallel()
 	latMin, latMax, lonMin, lonMax, ok := DecodeGeohashBBox(" u09tun ")
 	if !ok {
 		t.Fatal("expected valid geohash decode")
@@ -50,6 +51,7 @@ func TestDecodeGeohashBBox(t *testing.T) {
 }
 
 func TestDecodeGeotileBounds(t *testing.T) {
+	t.Parallel()
 	top, left, bot, right, z, x, y, ok := DecodeGeotileBounds("0/0/0")
 	if !ok || z != 0 || x != 0 || y != 0 {
 		t.Fatalf("expected valid zoom-0 tile, got z=%d x=%d y=%d ok=%v", z, x, y, ok)

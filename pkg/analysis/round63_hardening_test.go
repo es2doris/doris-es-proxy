@@ -30,6 +30,7 @@ import (
 // ============================================================================
 
 func TestRound63_C01_CycleAndDepthGuards(t *testing.T) {
+	t.Parallel()
 	// 1. condition filter cycle (c1 -> c2 -> c1)
 	_, err := ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
@@ -141,6 +142,7 @@ func TestRound63_C01_CycleAndDepthGuards(t *testing.T) {
 // ============================================================================
 
 func TestRound63_C02_C09_SettingCapsAndInLoopStreamBudgets(t *testing.T) {
+	t.Parallel()
 	// 1. Index & filter parameter caps
 	badConfigs := []map[string]any{
 		{"index.analyze.max_token_count": 100001},
@@ -307,6 +309,7 @@ func TestRound63_C02_C09_SettingCapsAndInLoopStreamBudgets(t *testing.T) {
 // ============================================================================
 
 func TestRound63_C03_C04_C10_SparseGraphBoundedDFSAndLinearScans(t *testing.T) {
+	t.Parallel()
 	// 1. C-03: Multi-valued text with position_increment_gap = 1,000,000 through flatten_graph & shingle
 	sparseCfg, err := ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
@@ -460,6 +463,7 @@ func TestRound63_C03_C04_C10_SparseGraphBoundedDFSAndLinearScans(t *testing.T) {
 // ============================================================================
 
 func TestRound63_F20_StandardUnderscorePayloadsAndDefaultHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. V7-5: UAX #29 word-internal underscore stays a single <ALPHANUM> token
 	rStd, err := Analyze(AnalyzeRequest{
 		Text:      []string{"value1_foo foo_bar __init ___"},
@@ -529,6 +533,7 @@ func TestRound63_F20_StandardUnderscorePayloadsAndDefaultHelpers(t *testing.T) {
 }
 
 func TestRound63_F1_PhoneticPluginSuite(t *testing.T) {
+	t.Parallel()
 	// Exact upstream YAML tests: 10_metaphone, 20_double_metaphone, 30_beider_morse, 40_search, 50_daitch_mokotoff
 	cfg, err := ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
@@ -621,6 +626,7 @@ func TestRound63_F1_PhoneticPluginSuite(t *testing.T) {
 }
 
 func TestRound63_F1_ICU_Kuromoji_Nori_SmartCN_Stempel_UkrainianSuites(t *testing.T) {
+	t.Parallel()
 	// 1. analysis-icu (10_basic.yml & 20_search.yml, including ES 7 unicodeSetFilter alias)
 	rICUTok, err := Analyze(AnalyzeRequest{Text: []string{"Foo Bar ภาษาไทย"}, Tokenizer: "icu_tokenizer"})
 	if err != nil || !reflect.DeepEqual(extractTerms(rICUTok), []string{"Foo", "Bar", "ภาษา", "ไทย"}) {
@@ -806,6 +812,7 @@ func TestRound63_F1_ICU_Kuromoji_Nori_SmartCN_Stempel_UkrainianSuites(t *testing
 }
 
 func TestRound63_PluginEncodersAndOptionsCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Phonetic encoders: exercise all consonant/vowel branches across double_metaphone, metaphone, caverphone, nysiis, cologne, koelner, haase, beider_morse, daitch_mokotoff
 	phoneticVocab := "knack gnat wrack phone xavier dumb sugar cia machiavelli schmidt mcgowan jose otto bell cab rogier wright judge dodge ghost laugh thumb vicious queen czar czech tough cough"
 	for _, enc := range []string{

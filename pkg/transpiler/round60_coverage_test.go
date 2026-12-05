@@ -92,6 +92,7 @@ func buildRound60CovSchema(t *testing.T, disableSource bool) *schema.IndexSchema
 }
 
 func TestRound60Coverage_LimitsAndCollapseValidation(t *testing.T) {
+	t.Parallel()
 	idx := buildRound60CovSchema(t, false)
 
 	// 1. Default limits, Schema limits, and Opts limits
@@ -294,6 +295,7 @@ func TestRound60Coverage_LimitsAndCollapseValidation(t *testing.T) {
 }
 
 func TestRound60Coverage_TypedAggKeyPrefix(t *testing.T) {
+	t.Parallel()
 	idx := buildRound60CovSchema(t, false)
 
 	if got := TypedAggKeyPrefix(nil, idx); got != "unknown" {
@@ -400,6 +402,7 @@ func TestRound60Coverage_TypedAggKeyPrefix(t *testing.T) {
 }
 
 func TestRound60Coverage_PartitionHashingAndCoercion(t *testing.T) {
+	t.Parallel()
 	// MurmurHash3X86_32 tail lengths 0, 1, 2, 3, 4, 5, 6, 7
 	for _, s := range []string{"", "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg", "abcdefgh"} {
 		_ = MurmurHash3X86_32([]byte(s), 0)
@@ -493,6 +496,7 @@ func TestRound60Coverage_PartitionHashingAndCoercion(t *testing.T) {
 }
 
 func TestRound60Coverage_FormatESDateWithNamedOrJavaPattern(t *testing.T) {
+	t.Parallel()
 	ist := time.FixedZone("IST", 5*3600+30*60)
 	est := time.FixedZone("EST", -5*3600)
 	anonUTC := time.FixedZone("", 0)
@@ -563,6 +567,7 @@ func TestRound60Coverage_FormatESDateWithNamedOrJavaPattern(t *testing.T) {
 }
 
 func TestRound60Coverage_PercentilesAndHDR(t *testing.T) {
+	t.Parallel()
 	badLow := -1
 	badHigh := 6
 	sig2 := 2
@@ -655,6 +660,7 @@ func TestRound60Coverage_PercentilesAndHDR(t *testing.T) {
 }
 
 func TestRound60Coverage_AnalyzersAndMetadataExists(t *testing.T) {
+	t.Parallel()
 	if TokenizeByAnalyzer("", "keyword") != nil {
 		t.Fatalf("expected nil for empty keyword")
 	}
@@ -729,6 +735,7 @@ func TestRound60Coverage_AnalyzersAndMetadataExists(t *testing.T) {
 }
 
 func TestRound60Coverage_IntervalsEvaluationAndScriptDetection(t *testing.T) {
+	t.Parallel()
 	sc := &esast.ScriptSpec{Source: "interval.gaps == 0"}
 	scriptFilter := &esast.IntervalsFilter{Script: sc}
 	leafWithScript := &esast.IntervalsRule{Match: &esast.IntervalsMatch{Query: "fox", Filter: scriptFilter}}
@@ -865,6 +872,7 @@ func TestRound60Coverage_IntervalsEvaluationAndScriptDetection(t *testing.T) {
 }
 
 func TestRound60Coverage_LuceneAutomatonAndTranspilerHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. CompileLuceneRegexpToSQLPredicates & ScalarSQL (both scalar & tokenized text)
 	validRegexps := []struct {
 		pat   string

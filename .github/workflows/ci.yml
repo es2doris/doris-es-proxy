@@ -70,7 +70,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 92.0%)
+      - name: Merged coverage gate (>= 92.5%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -79,7 +79,7 @@ jobs:
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 92.0) { printf "Coverage %.1f%% is below 92.0%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 92.5) { printf "Coverage %.1f%% is below 92.5%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -115,6 +115,11 @@ jobs:
 
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: Verify go.mod and go.sum tidiness
+        run: |
+          go mod tidy -diff
+          go -C e2e/sdkconformance mod tidy -diff
 
   security:
     name: Security (govulncheck, gosec, gitleaks)
@@ -173,6 +178,8 @@ jobs:
         run: |
           helm lint deploy/helm/doris-es-proxy
           helm template test deploy/helm/doris-es-proxy >/dev/null
+          helm template test-cloud deploy/helm/doris-es-proxy --set doris.cloud=true --set doris.vectorANN=auto --set doris.tableKeyModel=duplicate --set bm25.mode=exact-corpus-scan --set auth.basic.username=elastic --set auth.basic.password=changeme >/dev/null
+          helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.existingSecret=proxy-tls --set metrics.serviceMonitor.enabled=true >/dev/null
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

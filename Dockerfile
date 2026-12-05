@@ -16,7 +16,7 @@
 # under the License.
 
 FROM golang:1.27-alpine AS builder
-ARG VERSION=v0.28.0
+ARG VERSION=v0.29.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

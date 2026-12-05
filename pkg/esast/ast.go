@@ -262,6 +262,8 @@ type KNNRetrieverSpec struct {
 	HasNumCandidates   bool           `json:"-"`
 	Filter             QuerySlice     `json:"filter,omitempty"`
 	Similarity         *float64       `json:"similarity,omitempty"`
+	MinScore           *float64       `json:"min_score,omitempty"`
+	MaxDistance        *float64       `json:"max_distance,omitempty"`
 	Boost              *float64       `json:"boost,omitempty"`
 	InnerHits          *InnerHitsSpec `json:"inner_hits,omitempty"`
 	Name               string         `json:"_name,omitempty"`
@@ -1891,6 +1893,8 @@ type KNNQuery struct {
 	NumCandidates      int            `json:"num_candidates,omitempty"`
 	HasNumCandidates   bool           `json:"-"`
 	Similarity         *float64       `json:"similarity,omitempty"`
+	MinScore           *float64       `json:"min_score,omitempty"`
+	MaxDistance        *float64       `json:"max_distance,omitempty"`
 	Boost              *float64       `json:"boost,omitempty"`
 	Filter             QuerySlice     `json:"filter,omitempty"`
 	InnerHits          *InnerHitsSpec `json:"inner_hits,omitempty"`
@@ -2016,7 +2020,7 @@ func (kq *KNNQuery) UnmarshalJSON(data []byte) error {
 		}
 		for k := range specMap {
 			switch k {
-			case "vector", "query_vector", "query_vector_builder", "k", "num_candidates", "similarity", "boost", "filter", "inner_hits", "_name":
+			case "vector", "query_vector", "query_vector_builder", "k", "num_candidates", "similarity", "min_score", "max_distance", "rescore", "method_parameters", "expand_nested_docs", "boost", "filter", "inner_hits", "_name":
 			default:
 				return fmt.Errorf("parsing_exception: [knn] unknown field [%s]", k)
 			}
@@ -2028,6 +2032,8 @@ func (kq *KNNQuery) UnmarshalJSON(data []byte) error {
 			K                  int             `json:"k"`
 			NumCandidates      int             `json:"num_candidates"`
 			Similarity         *float64        `json:"similarity"`
+			MinScore           *float64        `json:"min_score"`
+			MaxDistance        *float64        `json:"max_distance"`
 			Boost              json.RawMessage `json:"boost"`
 			Filter             QuerySlice      `json:"filter"`
 			InnerHits          *InnerHitsSpec  `json:"inner_hits"`
@@ -2055,6 +2061,11 @@ func (kq *KNNQuery) UnmarshalJSON(data []byte) error {
 		kq.NumCandidates = spec.NumCandidates
 		kq.HasNumCandidates = okNC
 		kq.Similarity = spec.Similarity
+		kq.MinScore = spec.MinScore
+		kq.MaxDistance = spec.MaxDistance
+		if kq.Similarity == nil && spec.MinScore != nil {
+			kq.Similarity = spec.MinScore
+		}
 		kq.InnerHits = spec.InnerHits
 		if len(spec.Boost) > 0 {
 			b, err := parseOptionalNonNegativeBoost(spec.Boost)
@@ -3228,8 +3239,8 @@ func (sv *SparseVectorQuerySpec) UnmarshalJSON(data []byte) error {
 	knownFlatKeys := map[string]bool{
 		"field": true, "inference_id": true, "model_id": true,
 		"query": true, "query_text": true, "model_text": true,
-		"query_vector": true, "tokens": true,
-		"prune": true, "pruning_config": true,
+		"query_vector": true, "tokens": true, "query_tokens": true,
+		"prune": true, "pruning_config": true, "max_token_score": true,
 		"filter": true, "boost": true, "_name": true,
 	}
 	// Support field-keyed wrapper syntax used by `text_expansion` / `weighted_tokens`: `{"ml.tokens": {"model_id": "...", "model_text": "..."}}`
@@ -3276,6 +3287,7 @@ func (sv *SparseVectorQuerySpec) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		plain
 		Tokens        json.RawMessage `json:"tokens"`
+		QueryTokens   json.RawMessage `json:"query_tokens"`
 		Prune         any             `json:"prune"`
 		PruningConfig map[string]any  `json:"pruning_config"`
 		Boost         json.RawMessage `json:"boost"`
@@ -3295,7 +3307,11 @@ func (sv *SparseVectorQuerySpec) UnmarshalJSON(data []byte) error {
 		Filter:        raw.Filter,
 		Name:          raw.Name,
 	}
-	if tokTrim := bytes.TrimSpace(raw.Tokens); len(tokTrim) > 0 && !bytes.Equal(tokTrim, []byte("null")) {
+	tokRaw := raw.Tokens
+	if len(bytes.TrimSpace(tokRaw)) == 0 || bytes.Equal(bytes.TrimSpace(tokRaw), []byte("null")) {
+		tokRaw = raw.QueryTokens
+	}
+	if tokTrim := bytes.TrimSpace(tokRaw); len(tokTrim) > 0 && !bytes.Equal(tokTrim, []byte("null")) {
 		if tokTrim[0] == '[' {
 			var tokList []map[string]float64
 			if err := json.Unmarshal(tokTrim, &tokList); err != nil {
@@ -3439,6 +3455,8 @@ var knownQueryClauses = map[string]bool{
 	"sparse_vector":       true,
 	"text_expansion":      true,
 	"weighted_tokens":     true,
+	"neural":              true,
+	"neural_sparse":       true,
 	"hybrid":              true,
 	"type":                true,
 	"_name":               true,
@@ -3646,12 +3664,52 @@ func (q *Query) UnmarshalJSON(data []byte) error {
 	if _, hasSV := raw["sparse_vector"]; hasSV {
 		svKind = "sparse_vector"
 	}
-	for _, svAlias := range []string{"text_expansion", "weighted_tokens"} {
+	for _, svAlias := range []string{"text_expansion", "weighted_tokens", "neural_sparse"} {
 		if rawSV, ok := raw[svAlias]; ok {
 			svKind = svAlias
 			raw["sparse_vector"] = rawSV
 			delete(raw, svAlias)
 			rawModified = true
+		}
+	}
+	if rawNeural, ok := raw["neural"]; ok {
+		var byField map[string]map[string]any
+		if json.Unmarshal(rawNeural, &byField) == nil && len(byField) > 0 {
+			for field, spec := range byField {
+				if spec == nil {
+					continue
+				}
+				knnSpec := make(map[string]any, len(spec))
+				for k, v := range spec {
+					switch k {
+					case "query_text", "model_id":
+					default:
+						knnSpec[k] = v
+					}
+				}
+				if _, hasVec := knnSpec["vector"]; !hasVec {
+					if _, hasQV := knnSpec["query_vector"]; !hasQV {
+						if _, hasQVB := knnSpec["query_vector_builder"]; !hasQVB {
+							qt, _ := spec["query_text"].(string)
+							mid, _ := spec["model_id"].(string)
+							if qt != "" || mid != "" {
+								knnSpec["query_vector_builder"] = map[string]any{
+									"text_embedding": map[string]any{
+										"model_id":   mid,
+										"model_text": qt,
+									},
+								}
+							}
+						}
+					}
+				}
+				if knnBytes, err := json.Marshal(map[string]any{field: knnSpec}); err == nil {
+					raw["knn"] = knnBytes
+					delete(raw, "neural")
+					rawModified = true
+				}
+				break
+			}
 		}
 	}
 	if rawModified {

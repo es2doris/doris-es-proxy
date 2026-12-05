@@ -8,6 +8,7 @@ import (
 )
 
 func TestRound64_SpatialAndCountedASTExtensions(t *testing.T) {
+	t.Parallel()
 	// 1. geo_line, cartesian_bounds, cartesian_centroid, geohex_grid, counted_terms
 	reqJSON := `{
 		"size": 0,
@@ -120,6 +121,7 @@ func TestRound64_SpatialAndCountedASTExtensions(t *testing.T) {
 }
 
 func TestRound64_PercolateLegacyTypesAndRangeBoundFormatting(t *testing.T) {
+	t.Parallel()
 	// PercolateQuery with ES 7 document_type & type keys (percolator/11_basic_with_types.yml)
 	var rDoc SearchRequest
 	if err := json.Unmarshal([]byte(`{

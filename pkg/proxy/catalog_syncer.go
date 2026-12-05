@@ -87,6 +87,8 @@ type catalogParsedDeltaR67 struct {
 	clusterPers  map[string]any
 	clusterTrans map[string]any
 	objMap       map[string]any
+	rules        []map[string]any
+	privApp      map[string]map[string]any
 }
 
 type refCountedDDLLockR69 struct {
@@ -482,6 +484,11 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			}
 			staleAbsentKeys = append(staleAbsentKeys, dk)
 		}
+		for dk, seq := range cs.localWriteByKey {
+			if seq <= sweepStartWriteSeq {
+				delete(cs.localWriteByKey, dk)
+			}
+		}
 		cs.localWriteMu.Unlock()
 	}
 
@@ -726,9 +733,28 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				pd.clusterPers = csPayload.Persistent
 				pd.clusterTrans = csPayload.Transient
 			}
-		case "search_pipeline", "ism_policy", "ism_managed_index", "slm_policy", "inference_endpoint":
+		case "search_pipeline", "ism_policy", "ism_managed_index", "slm_policy", "inference_endpoint", "security_role_mapping", "security_service_token":
 			if !isDeleted {
 				if err := json.Unmarshal([]byte(e.PayloadJSON), &pd.objMap); err != nil || pd.objMap == nil {
+					continue
+				}
+			}
+		case "synonym_set", "query_ruleset":
+			if !isDeleted {
+				var env struct {
+					Rules []map[string]any `json:"rules"`
+				}
+				if err := json.Unmarshal([]byte(e.PayloadJSON), &env); err != nil {
+					continue
+				}
+				if env.Rules == nil {
+					env.Rules = []map[string]any{}
+				}
+				pd.rules = env.Rules
+			}
+		case "security_privilege":
+			if !isDeleted {
+				if err := json.Unmarshal([]byte(e.PayloadJSON), &pd.privApp); err != nil || pd.privApp == nil {
 					continue
 				}
 			}
@@ -740,33 +766,52 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 
 	// Apply delta updates under s.mu.Lock() and invalidate caches only when live in-memory state actually changes.
 	affectedIndices := make([]string, 0, len(parsed))
+	cacheTargetsToInvalidate := make([]string, 0, len(parsed))
 	var deletedIndices []string
-	stateChangedForCache := false
+	globalCacheInvalidateNeeded := false
 	securityChanged := false
 	s.mu.Lock()
 	for _, pd := range parsed {
 		switch pd.entityType {
 		case "template":
 			if pd.deleted {
+				if _, existed := s.templates[pd.entityKey]; existed {
+					globalCacheInvalidateNeeded = true
+				}
 				delete(s.templates, pd.entityKey)
 			} else {
+				if prev, existed := s.templates[pd.entityKey]; !existed || !catalogJSONEqualR67(prev, pd.tpl) {
+					globalCacheInvalidateNeeded = true
+				}
 				s.templates[pd.entityKey] = pd.tpl
 			}
 		case "legacy_template":
 			if pd.deleted {
+				if _, existed := s.legacyTemplates[pd.entityKey]; existed {
+					globalCacheInvalidateNeeded = true
+				}
 				delete(s.legacyTemplates, pd.entityKey)
 			} else {
 				if s.legacyTemplates == nil {
 					s.legacyTemplates = make(map[string]esast.IndexTemplateRequest)
 				}
+				if prev, existed := s.legacyTemplates[pd.entityKey]; !existed || !catalogJSONEqualR67(prev, pd.tpl) {
+					globalCacheInvalidateNeeded = true
+				}
 				s.legacyTemplates[pd.entityKey] = pd.tpl
 			}
 		case "component_template":
 			if pd.deleted {
+				if _, existed := s.componentTemplates[pd.entityKey]; existed {
+					globalCacheInvalidateNeeded = true
+				}
 				delete(s.componentTemplates, pd.entityKey)
 			} else {
 				if s.componentTemplates == nil {
 					s.componentTemplates = make(map[string]map[string]any)
+				}
+				if prev := s.componentTemplates[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.comp) {
+					globalCacheInvalidateNeeded = true
 				}
 				s.componentTemplates[pd.entityKey] = pd.comp
 			}
@@ -774,7 +819,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			if pd.deleted {
 				prevIdx := s.indices[pd.entityKey]
 				if prevIdx != nil {
-					stateChangedForCache = true
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
 					deletedIndices = append(deletedIndices, pd.entityKey)
 				}
 				cs.DeleteIndexDDLLock(pd.entityKey)
@@ -927,8 +972,8 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			}
 			compiled.RefreshMappingHash()
 			if prevSchema == nil || prevSchema.MappingHash != compiled.MappingHash || prevClosed != d.closed || !catalogJSONEqualR67(prevCustom, d.customSettings) {
-				stateChangedForCache = true
 				affectedIndices = append(affectedIndices, pd.entityKey)
+				cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
 			}
 			s.indices[pd.entityKey] = compiled
 			if compiled.DorisTable != "" {
@@ -965,19 +1010,31 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			}
 		case "pipeline":
 			if pd.deleted {
+				if _, existed := s.pipelines[pd.entityKey]; existed {
+					globalCacheInvalidateNeeded = true
+				}
 				delete(s.pipelines, pd.entityKey)
 			} else {
 				if s.pipelines == nil {
 					s.pipelines = make(map[string]map[string]any)
 				}
+				if prev := s.pipelines[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.pipe) {
+					globalCacheInvalidateNeeded = true
+				}
 				s.pipelines[pd.entityKey] = pd.pipe
 			}
 		case "enrich_policy":
 			if pd.deleted {
+				if _, existed := s.enrichPolicies[pd.entityKey]; existed {
+					globalCacheInvalidateNeeded = true
+				}
 				delete(s.enrichPolicies, pd.entityKey)
 			} else {
 				if s.enrichPolicies == nil {
 					s.enrichPolicies = make(map[string]map[string]any)
+				}
+				if prev := s.enrichPolicies[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.pol) {
+					globalCacheInvalidateNeeded = true
 				}
 				s.enrichPolicies[pd.entityKey] = pd.pol
 			}
@@ -986,13 +1043,16 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			prevMeta := s.aliasMeta[pd.entityKey]
 			if pd.deleted || len(pd.aliasTgt) == 0 {
 				if len(prevTgt) > 0 || len(prevMeta) > 0 {
-					stateChangedForCache = true
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, prevTgt...)
 				}
 				delete(s.aliases, pd.entityKey)
 				delete(s.aliasMeta, pd.entityKey)
 			} else {
 				if !catalogJSONEqualR67(prevTgt, pd.aliasTgt) || !catalogJSONEqualR67(prevMeta, pd.aliasMeta) {
-					stateChangedForCache = true
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, prevTgt...)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.aliasTgt...)
 				}
 				s.aliases[pd.entityKey] = pd.aliasTgt
 				if len(pd.aliasMeta) > 0 {
@@ -1005,12 +1065,15 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			prevDS := s.dataStreams[pd.entityKey]
 			if pd.deleted {
 				if prevDS != nil {
-					stateChangedForCache = true
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, extractDataStreamIndexNamesR73(prevDS)...)
 				}
 				delete(s.dataStreams, pd.entityKey)
 			} else {
 				if !catalogJSONEqualR67(prevDS, pd.ds) {
-					stateChangedForCache = true
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, extractDataStreamIndexNamesR73(prevDS)...)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, extractDataStreamIndexNamesR73(pd.ds)...)
 				}
 				if s.dataStreams == nil {
 					s.dataStreams = make(map[string]map[string]any)
@@ -1038,8 +1101,8 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		case "index_seq_state":
 			if pd.deleted {
 				if _, existed := s.indexNextSeqNo[pd.entityKey]; existed {
-					stateChangedForCache = true
 					affectedIndices = append(affectedIndices, pd.entityKey)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
 				}
 				delete(s.indexNextSeqNo, pd.entityKey)
 			} else {
@@ -1048,15 +1111,15 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				}
 				if pd.seqState.NextSeqNo > s.indexNextSeqNo[pd.entityKey] {
 					s.indexNextSeqNo[pd.entityKey] = pd.seqState.NextSeqNo
-					stateChangedForCache = true
 					affectedIndices = append(affectedIndices, pd.entityKey)
+					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
 				}
 			}
 		case "security_user":
 			if pd.deleted {
 				if _, existed := s.securityUsers[pd.entityKey]; existed {
 					securityChanged = true
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				delete(s.securityUsers, pd.entityKey)
 			} else if pd.secUser != nil {
@@ -1065,7 +1128,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				}
 				if prev := s.securityUsers[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.secUser) {
 					securityChanged = true
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				s.securityUsers[pd.entityKey] = pd.secUser
 			}
@@ -1073,7 +1136,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			if pd.deleted {
 				if _, existed := s.securityRoles[pd.entityKey]; existed {
 					securityChanged = true
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				delete(s.securityRoles, pd.entityKey)
 			} else if pd.secRole != nil {
@@ -1082,7 +1145,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				}
 				if prev := s.securityRoles[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.secRole) {
 					securityChanged = true
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				s.securityRoles[pd.entityKey] = pd.secRole
 			}
@@ -1090,7 +1153,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			if pd.deleted {
 				if _, existed := s.securityAPIKeys[pd.entityKey]; existed {
 					securityChanged = true
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				delete(s.securityAPIKeys, pd.entityKey)
 			} else if pd.secAPIKey != nil {
@@ -1099,14 +1162,14 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				}
 				if prev := s.securityAPIKeys[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.secAPIKey) {
 					securityChanged = true
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				s.securityAPIKeys[pd.entityKey] = pd.secAPIKey
 			}
 		case "cluster_settings":
 			if pd.deleted {
 				if len(s.clusterPersistentSettings) > 0 || len(s.clusterTransientSettings) > 0 {
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				s.clusterPersistentSettings = make(map[string]any)
 				s.clusterTransientSettings = make(map[string]any)
@@ -1120,21 +1183,52 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 					nextTrans = make(map[string]any)
 				}
 				if !catalogJSONEqualR67(s.clusterPersistentSettings, nextPers) || !catalogJSONEqualR67(s.clusterTransientSettings, nextTrans) {
-					stateChangedForCache = true
+					globalCacheInvalidateNeeded = true
 				}
 				s.clusterPersistentSettings = nextPers
 				s.clusterTransientSettings = nextTrans
 			}
 		case "search_pipeline":
-			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.searchPipelines, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+			globalCacheInvalidateNeeded = syncCatalogMapEntityLockedR72(&s.searchPipelines, pd.entityKey, pd.deleted, pd.objMap) || globalCacheInvalidateNeeded
 		case "ism_policy":
-			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.ismPolicies, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+			globalCacheInvalidateNeeded = syncCatalogMapEntityLockedR72(&s.ismPolicies, pd.entityKey, pd.deleted, pd.objMap) || globalCacheInvalidateNeeded
 		case "ism_managed_index":
-			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.ismManagedIndices, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+			globalCacheInvalidateNeeded = syncCatalogMapEntityLockedR72(&s.ismManagedIndices, pd.entityKey, pd.deleted, pd.objMap) || globalCacheInvalidateNeeded
 		case "slm_policy":
-			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.slmPolicies, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+			globalCacheInvalidateNeeded = syncCatalogMapEntityLockedR72(&s.slmPolicies, pd.entityKey, pd.deleted, pd.objMap) || globalCacheInvalidateNeeded
 		case "inference_endpoint":
-			stateChangedForCache = syncCatalogMapEntityLockedR72(&s.inferenceEndpoints, pd.entityKey, pd.deleted, pd.objMap) || stateChangedForCache
+			globalCacheInvalidateNeeded = syncCatalogMapEntityLockedR72(&s.inferenceEndpoints, pd.entityKey, pd.deleted, pd.objMap) || globalCacheInvalidateNeeded
+		case "synonym_set":
+			globalCacheInvalidateNeeded = syncCatalogSliceMapEntityLockedR73(&s.synonymSets, pd.entityKey, pd.deleted, pd.rules) || globalCacheInvalidateNeeded
+		case "query_ruleset":
+			globalCacheInvalidateNeeded = syncCatalogSliceMapEntityLockedR73(&s.queryRulesets, pd.entityKey, pd.deleted, pd.rules) || globalCacheInvalidateNeeded
+		case "security_role_mapping":
+			if syncCatalogMapEntityLockedR72(&s.securityRoleMappings, pd.entityKey, pd.deleted, pd.objMap) {
+				securityChanged = true
+				globalCacheInvalidateNeeded = true
+			}
+		case "security_service_token":
+			if syncCatalogMapEntityLockedR72(&s.securityServiceTokens, pd.entityKey, pd.deleted, pd.objMap) {
+				securityChanged = true
+				globalCacheInvalidateNeeded = true
+			}
+		case "security_privilege":
+			if pd.deleted {
+				if _, existed := s.securityPrivileges[pd.entityKey]; existed {
+					securityChanged = true
+					globalCacheInvalidateNeeded = true
+				}
+				delete(s.securityPrivileges, pd.entityKey)
+			} else if pd.privApp != nil {
+				if s.securityPrivileges == nil {
+					s.securityPrivileges = make(map[string]map[string]map[string]any)
+				}
+				if prev := s.securityPrivileges[pd.entityKey]; prev == nil || !catalogJSONEqualR67(prev, pd.privApp) {
+					securityChanged = true
+					globalCacheInvalidateNeeded = true
+				}
+				s.securityPrivileges[pd.entityKey] = pd.privApp
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -1163,9 +1257,12 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	}
 	cs.stateMu.Unlock()
 
-	if stateChangedForCache {
+	if globalCacheInvalidateNeeded {
 		s.queryCache.InvalidateAll()
 		s.invalidateShardRequestCacheR63()
+	} else if len(cacheTargetsToInvalidate) > 0 {
+		s.queryCache.InvalidateIndices(cacheTargetsToInvalidate...)
+		s.clearShardRequestCacheEntriesR63(cacheTargetsToInvalidate)
 	}
 	for _, idxName := range deletedIndices {
 		s.invalidateBM25ForIndexFullR68(idxName)
@@ -1175,6 +1272,49 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	}
 	s.RecordCatalogSyncMetric("applied")
 	return nil
+}
+
+func extractDataStreamIndexNamesR73(ds map[string]any) []string {
+	if len(ds) == 0 {
+		return nil
+	}
+	rawIndices, ok := ds["indices"].([]any)
+	if !ok || len(rawIndices) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(rawIndices))
+	for _, item := range rawIndices {
+		if m, okM := item.(map[string]any); okM {
+			if idxName, _ := m["index_name"].(string); idxName != "" {
+				out = append(out, idxName)
+			}
+		} else if idxName, okS := item.(string); okS && idxName != "" {
+			out = append(out, idxName)
+		}
+	}
+	return out
+}
+
+func syncCatalogSliceMapEntityLockedR73(target *map[string][]map[string]any, key string, deleted bool, rules []map[string]any) bool {
+	if target == nil || key == "" {
+		return false
+	}
+	if deleted {
+		if _, existed := (*target)[key]; existed {
+			delete(*target, key)
+			return true
+		}
+		return false
+	}
+	if *target == nil {
+		*target = make(map[string][]map[string]any)
+	}
+	prev, existed := (*target)[key]
+	if !existed || !catalogJSONEqualR67(prev, rules) {
+		(*target)[key] = rules
+		return true
+	}
+	return false
 }
 
 func catalogJSONEqualR67(a, b any) bool {

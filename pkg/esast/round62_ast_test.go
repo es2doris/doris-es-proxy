@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound62_FlexibleDateHistogramOffsetAndPercents(t *testing.T) {
+	t.Parallel()
 	// 1. DateHistogram numeric & string offset
 	var dhNum SearchRequest
 	if err := json.Unmarshal([]byte(`{
@@ -113,6 +114,7 @@ func TestRound62_FlexibleDateHistogramOffsetAndPercents(t *testing.T) {
 }
 
 func TestRound62_TermsLookupTypeAndFieldPropertyAdditions(t *testing.T) {
+	t.Parallel()
 	// F19: TermsLookupSpec "type" key
 	var q Query
 	if err := json.Unmarshal([]byte(`{
@@ -233,6 +235,7 @@ func TestRound62_TermsLookupTypeAndFieldPropertyAdditions(t *testing.T) {
 }
 
 func TestRound62_NewAggSpecs_IPPrefix_TimeSeries_Children_Parent(t *testing.T) {
+	t.Parallel()
 	var req SearchRequest
 	if err := json.Unmarshal([]byte(`{
 		"aggs": {

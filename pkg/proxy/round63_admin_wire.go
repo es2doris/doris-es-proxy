@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/klauspost/compress/zstd"
 )
 
 // ============================================================================
@@ -184,7 +185,7 @@ func decompressRequestBodyR63Wire(w http.ResponseWriter, r *http.Request, maxByt
 	}
 
 	enc := encodings[0]
-	if enc != "gzip" && enc != "x-gzip" && enc != "deflate" {
+	if enc != "gzip" && enc != "x-gzip" && enc != "deflate" && enc != "zstd" {
 		writeESError(w, http.StatusUnsupportedMediaType, "illegal_argument_exception",
 			"unsupported Content-Encoding: "+rawCE)
 		return nil, false
@@ -314,6 +315,23 @@ func decompressRequestBodyR63Wire(w http.ResponseWriter, r *http.Request, maxByt
 		r.Header.Del("Content-Encoding")
 		r.Header.Del("Content-Length")
 		return func() { _ = wrapped.Close() }, true
+
+	case "zstd":
+		dec, zErr := zstd.NewReader(combined)
+		if zErr != nil {
+			_ = origBody.Close()
+			writeESError(w, http.StatusBadRequest, "not_x_content_exception", "invalid zstd stream: "+zErr.Error())
+			return nil, false
+		}
+		cleanupFn := func() {
+			dec.Close()
+			_ = origBody.Close()
+		}
+		r.Body = http.MaxBytesReader(w, io.NopCloser(dec), maxBytes)
+		r.ContentLength = -1
+		r.Header.Del("Content-Encoding")
+		r.Header.Del("Content-Length")
+		return cleanupFn, true
 	}
 	return nil, true
 }

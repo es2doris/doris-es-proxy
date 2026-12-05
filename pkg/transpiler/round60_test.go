@@ -51,6 +51,7 @@ func buildRound60TestSchema(t *testing.T) *schema.IndexSchema {
 }
 
 func TestRound60_F10_F19_CollapseAndSearchLimits(t *testing.T) {
+	t.Parallel()
 	idx := buildRound60TestSchema(t)
 	tr := NewTranspiler(idx, TranspilerOptions{
 		MaxResultWindow:         100,
@@ -113,6 +114,7 @@ func TestRound60_F10_F19_CollapseAndSearchLimits(t *testing.T) {
 }
 
 func TestRound60_F12_F13_F14_F15_AggValidationTypedKeysPartitionsDatesPercentiles(t *testing.T) {
+	t.Parallel()
 	idx := buildRound60TestSchema(t)
 	tr := NewTranspiler(idx, TranspilerOptions{MaxAggBuckets: 50})
 
@@ -246,6 +248,7 @@ func TestRound60_F12_F13_F14_F15_AggValidationTypedKeysPartitionsDatesPercentile
 }
 
 func TestRound60_F16_F17_F25_F26_Queries_Ignored_Whitespace_UAX29_Intervals(t *testing.T) {
+	t.Parallel()
 	idx := buildRound60TestSchema(t)
 	tr := NewTranspiler(idx, TranspilerOptions{})
 

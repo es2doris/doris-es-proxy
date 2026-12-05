@@ -38,6 +38,7 @@ func mustDecodeSearchReqUseNumberR64(t *testing.T, raw string) *esast.SearchRequ
 }
 
 func TestRound64_F10_P0InvariantsAndMissingUnsignedLong(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"title":   {"type": "text"},
@@ -151,6 +152,7 @@ func TestRound64_F10_P0InvariantsAndMissingUnsignedLong(t *testing.T) {
 }
 
 func TestRound64_F8_UnsignedLongHistogram(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"kw":  {"type": "keyword"},
@@ -197,6 +199,7 @@ func TestRound64_F8_UnsignedLongHistogram(t *testing.T) {
 }
 
 func TestRound64_F13_GeoGridAndGeoShapeRestrictions(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"loc":            {"type": "geo_point"},
@@ -231,6 +234,7 @@ func TestRound64_F13_GeoGridAndGeoShapeRestrictions(t *testing.T) {
 }
 
 func TestRound64_F18_AnalysisGraphFallbackAndSAYT(t *testing.T) {
+	t.Parallel()
 	cfg, err := analysis.ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
 			"filter": map[string]any{
@@ -329,6 +333,7 @@ func TestRound64_F18_AnalysisGraphFallbackAndSAYT(t *testing.T) {
 }
 
 func TestRound64_F2_F4_F11_F16_F21_DownsampleTypesNestedAndSentinel(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"wc":  {"type": "wildcard", "null_value": "_null_wc_"},

@@ -7,6 +7,7 @@ import (
 )
 
 func TestRound66CovESAST_RetrieverAndSuggestValidation(t *testing.T) {
+	t.Parallel()
 	// RetrieverSpec valid + invalid cases
 	validRets := []string{
 		`null`,
@@ -61,6 +62,7 @@ func TestRound66CovESAST_RetrieverAndSuggestValidation(t *testing.T) {
 }
 
 func TestRound66CovESAST_QueriesAndGeoValidation(t *testing.T) {
+	t.Parallel()
 	// GeoGridQuery valid + error branches
 	for _, g := range []string{
 		`null`,
@@ -224,6 +226,7 @@ func TestRound66CovESAST_QueriesAndGeoValidation(t *testing.T) {
 }
 
 func TestRound66CovESAST_AggsCompositeAndSortValidation(t *testing.T) {
+	t.Parallel()
 	// AggSpec validation branches
 	validAggs := []string{
 		`null`,
@@ -329,6 +332,7 @@ func TestRound66CovESAST_AggsCompositeAndSortValidation(t *testing.T) {
 }
 
 func TestRound66CovESAST_MoreValidationAndTimezones(t *testing.T) {
+	t.Parallel()
 	// ParseESTimeZone edge formats (+0530, -5, +14, invalid offsets/zones)
 	for _, good := range []string{"+0530", "-0430", "+5", "-11", "UTC", "America/Los_Angeles"} {
 		if loc, _, _, err := ParseESTimeZone(good); err != nil || loc == nil {
@@ -461,6 +465,7 @@ func TestRound66CovESAST_MoreValidationAndTimezones(t *testing.T) {
 }
 
 func TestRound66CovESAST_TypeGeoCentroidReverseNestedAndSubAggErrors(t *testing.T) {
+	t.Parallel()
 	// TypeQuerySpec valid & invalid
 	var tqOK TypeQuerySpec
 	if err := json.Unmarshal([]byte(`{"value":"_doc","boost":1.5,"_name":"tq"}`), &tqOK); err != nil || tqOK.Value != "_doc" {

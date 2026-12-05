@@ -10,6 +10,7 @@ import (
 )
 
 func TestRound40_F1_FieldNamedBoostOrNameInTermAndTerms(t *testing.T) {
+	t.Parallel()
 	s := schema.CompileIndexSchema("es_db", "idx_r40_f1", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"boost": {Type: "keyword"},
@@ -62,6 +63,7 @@ func TestRound40_F1_FieldNamedBoostOrNameInTermAndTerms(t *testing.T) {
 }
 
 func TestRound40_F2_SortMultiKeyAndFieldNamedOrderAndInnerHitsStoredFields(t *testing.T) {
+	t.Parallel()
 	s := schema.CompileIndexSchema("es_db", "idx_r40_f2", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"order":    {Type: "long"},
@@ -114,6 +116,7 @@ func TestRound40_F2_SortMultiKeyAndFieldNamedOrderAndInnerHitsStoredFields(t *te
 }
 
 func TestRound40_F7_RoutingMetadataFieldInQueriesSortAndAggs(t *testing.T) {
+	t.Parallel()
 	s := schema.CompileIndexSchema("es_db", "idx_r40_f7", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"req": {Type: "integer"},
@@ -158,6 +161,7 @@ func TestRound40_F7_RoutingMetadataFieldInQueriesSortAndAggs(t *testing.T) {
 }
 
 func TestRound40_F8_TermsSetNestedAndEnabledFalse(t *testing.T) {
+	t.Parallel()
 	f := false
 	s := schema.CompileIndexSchema("es_db", "idx_r40_f8", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -219,6 +223,7 @@ func TestRound40_F8_TermsSetNestedAndEnabledFalse(t *testing.T) {
 }
 
 func TestRound40_F9_FunctionScoreRandomScore(t *testing.T) {
+	t.Parallel()
 	s := schema.CompileIndexSchema("es_db", "idx_r40_f9", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"uid": {Type: "keyword"},
@@ -264,6 +269,7 @@ func TestRound40_F9_FunctionScoreRandomScore(t *testing.T) {
 }
 
 func TestRound40_F10_Doris4SearchPushdownGuardsAndSymbolicOperators(t *testing.T) {
+	t.Parallel()
 	f := false
 	s := schema.CompileIndexSchema("es_db", "idx_r40_f10", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{

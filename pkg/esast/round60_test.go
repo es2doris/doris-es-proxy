@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound60_F3_F5_MGet_MLT_Bulk_Template_Script(t *testing.T) {
+	t.Parallel()
 	// 1. MGetRequest & MGetDocSpec flexible scalar IDs and routing
 	var mget MGetRequest
 	rawMGet := `{"ids": [1, 2, "three"], "routing": 42, "docs": [{"_index": "idx", "_id": 100, "routing": 200}, {"id": 99.5, "_routing": 7}]}`
@@ -110,6 +111,7 @@ func TestRound60_F3_F5_MGet_MLT_Bulk_Template_Script(t *testing.T) {
 }
 
 func TestRound60_F10_F12_F15_F16_F18_F19_F25_AST(t *testing.T) {
+	t.Parallel()
 	// F10: 2nd-level collapse in inner_hits allowed; 3rd-level rejected
 	var sr2Level SearchRequest
 	raw2Level := `{"collapse":{"field":"a","inner_hits":{"name":"sub","collapse":{"field":"b"}}}}`

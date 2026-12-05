@@ -121,6 +121,11 @@ const (
 	tableColCapSkipDeleteSign
 )
 
+type showDataCacheEntryR73 struct {
+	tables    map[string]DorisTableDataTelemetry
+	expiresAt time.Time
+}
+
 type DorisSQLBackend struct {
 	db                  *sql.DB
 	streamLoad          *StreamLoadClient
@@ -133,6 +138,9 @@ type DorisSQLBackend struct {
 	conditionalRawDoc   atomic.Bool
 	tableColCapsMu      sync.RWMutex
 	tableColCaps        map[string]uint8
+	showDataMu          sync.RWMutex
+	showDataCache       map[string]showDataCacheEntryR73
+	showDataSF          sfGroupR67
 }
 
 var (
@@ -1799,10 +1807,45 @@ func (b *DorisSQLBackend) shouldProjectRawDocInQueryHits(ctx context.Context, no
 	return true
 }
 
+func extractDorisFromDBAndTableR73(sqlStr string) (string, string, bool) {
+	upper := strings.ToUpper(sqlStr)
+	idx := strings.Index(upper, "FROM `")
+	if idx < 0 {
+		return "", "", false
+	}
+	rest := sqlStr[idx+len("FROM `"):]
+	endDB := strings.IndexByte(rest, '`')
+	if endDB <= 0 || endDB+2 >= len(rest) || rest[endDB+1] != '.' || rest[endDB+2] != '`' {
+		return "", "", false
+	}
+	dbName := rest[:endDB]
+	tblPart := rest[endDB+3:]
+	endTbl := strings.IndexByte(tblPart, '`')
+	if endTbl <= 0 {
+		return "", "", false
+	}
+	tblName := tblPart[:endTbl]
+	return schema.SanitizeDorisIdentifier(dbName), schema.SanitizeDorisIdentifier(tblName), true
+}
+
 func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHits []HitRow, retErr error) {
 	normSQL := normalizeDorisSQL(querySQL)
 	includeRawDoc := b.shouldProjectRawDocInQueryHits(ctx, normSQL)
-	projectedSQL, hasExtraCols := injectHitsSelectColumns(normSQL, includeRawDoc, true)
+	projRawDoc := includeRawDoc
+	projRouting := true
+	capDB, capTbl, hasCapTbl := extractDorisFromDBAndTableR73(normSQL)
+	if hasCapTbl && b != nil {
+		b.tableColCapsMu.RLock()
+		mask := b.tableColCaps[capDB+"\x00"+capTbl]
+		b.tableColCapsMu.RUnlock()
+		if mask&tableColCapSkipRawDoc != 0 {
+			projRawDoc = false
+		}
+		if mask&tableColCapSkipRouting != 0 {
+			projRouting = false
+		}
+	}
+	projectedSQL, hasExtraCols := injectHitsSelectColumns(normSQL, projRawDoc, projRouting)
 	execSQL := prependSQLTraceComment(ctx, projectedSQL)
 	if b.logSQL.Load() {
 		log.Printf("[Doris HitsSQL]\n%s", execSQL)
@@ -1817,7 +1860,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 	candidates := make([]string, 0, 3)
 	candidates = append(candidates, execSQL)
 	if hasExtraCols {
-		if includeRawDoc {
+		if projRawDoc {
 			if withRawDocSQL, hasRawDoc := injectRawDocSelectIntoHitsSQL(normSQL); hasRawDoc {
 				candidates = append(candidates, prependSQLTraceComment(ctx, withRawDocSQL))
 			}
@@ -1830,6 +1873,39 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
+	if hasCapTbl && b != nil && projRouting {
+		recordCtx := ctx
+		if !projRawDoc {
+			recordCtx = WithSkipRawDocProjection(ctx, true)
+		}
+		// Only record routing/raw_doc caps (never skip delete_sign from QueryHits since QueryHits does not select it).
+		var hasRawDoc, hasRouting bool
+		for _, c := range cols {
+			switch strings.ToLower(strings.TrimSpace(c)) {
+			case "_raw_doc", "_doc":
+				hasRawDoc = true
+			case "_routing":
+				hasRouting = true
+			}
+		}
+		var capMask uint8
+		if !hasRawDoc && projRawDoc {
+			capMask |= tableColCapSkipRawDoc
+		}
+		if !hasRouting && projRouting {
+			capMask |= tableColCapSkipRouting
+		}
+		if capMask != 0 {
+			capKey := capDB + "\x00" + capTbl
+			b.tableColCapsMu.Lock()
+			if b.tableColCaps == nil {
+				b.tableColCaps = make(map[string]uint8, 16)
+			}
+			b.tableColCaps[capKey] |= capMask
+			b.tableColCapsMu.Unlock()
+		}
+		_ = recordCtx
+	}
 	scanLayout := classifyHitsRowScanLayout(cols)
 
 	var hits []HitRow
@@ -2227,7 +2303,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 		} else if skipRawDoc {
 			bestDeleted = !nullSrc.Valid
 		} else {
-			bestDeleted = !nullSrc.Valid || (strings.TrimSpace(srcStr) == "" && !nullRawDoc.Valid)
+			bestDeleted = !nullRawDoc.Valid && (!nullSrc.Valid || strings.TrimSpace(srcStr) == "")
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -2849,51 +2925,11 @@ func isDorisShowDataSummaryRow(tableName string) bool {
 	}
 }
 
-// ShowDataTelemetry queries `SHOW DATA FROM <dbName>` (gracefully falling back to `SHOW DATA` when
-// database-scoped syntax is unsupported) and returns per-table byte sizes, replica counts, and row counts.
-func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) (map[string]DorisTableDataTelemetry, error) {
+func parseDorisShowDataRowMapsR73(rowMaps []map[string]string) map[string]DorisTableDataTelemetry {
 	out := make(map[string]DorisTableDataTelemetry)
-	if b == nil || b.db == nil {
-		return out, nil
-	}
-
-	var queries []string
-	if trimmedDB := strings.TrimSpace(dbName); trimmedDB != "" {
-		safeDB := escapeDorisDBIdent(trimmedDB)
-		queries = append(queries, fmt.Sprintf("SHOW DATA FROM `%s`", safeDB))
-	}
-	queries = append(queries, "SHOW DATA")
-
-	var rowMaps []map[string]string
-	var lastErr error
-	for _, rawSQL := range queries {
-		q := prependSQLTraceComment(ctx, rawSQL)
-		if b.logSQL.Load() {
-			// #nosec G706 -- safeDB is sanitized via schema.SanitizeDorisIdentifier
-			log.Printf("[Doris SQL Telemetry] %s", q)
-		}
-		rows, err := b.db.QueryContext(ctx, q) // #nosec G701 -- safeDB is strictly sanitized via schema.SanitizeDorisIdentifier
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		scanned, scanErr := scanDynamicStringRows(rows)
-		_ = rows.Close()
-		if scanErr != nil {
-			lastErr = scanErr
-			continue
-		}
-		rowMaps = scanned
-		lastErr = nil
-		break
-	}
-	if lastErr != nil {
-		return out, lastErr
-	}
-
 	for _, m := range rowMaps {
 		tbl := firstNonEmptyCol(m, "tablename", "table_name", "table")
-		if isDorisShowDataSummaryRow(tbl) {
+		if tbl == "" || isDorisShowDataSummaryRow(tbl) {
 			continue
 		}
 		out[tbl] = DorisTableDataTelemetry{
@@ -2904,7 +2940,145 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 			RowCount:        parseDorisInt64Col(firstNonEmptyCol(m, "rowcount", "row_count")),
 		}
 	}
-	return out, nil
+	return out
+}
+
+func cloneDorisShowDataMapR73(src map[string]DorisTableDataTelemetry) map[string]DorisTableDataTelemetry {
+	cp := make(map[string]DorisTableDataTelemetry, len(src))
+	for k, v := range src {
+		cp[k] = v
+	}
+	return cp
+}
+
+// ShowDataTelemetry returns per-table byte sizes, replica counts, and row counts for `dbName`,
+// caching results for 2s under singleflight and safely scoping sessions (`USE <db>` / `information_schema.tables`)
+// when Doris MySQL connections have no default database selected.
+func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) (map[string]DorisTableDataTelemetry, error) {
+	out := make(map[string]DorisTableDataTelemetry)
+	if b == nil || b.db == nil {
+		return out, nil
+	}
+
+	trimmedDB := strings.TrimSpace(dbName)
+	cacheKey := trimmedDB
+	now := time.Now()
+	b.showDataMu.RLock()
+	if b.showDataCache != nil {
+		if ent, ok := b.showDataCache[cacheKey]; ok && now.Before(ent.expiresAt) {
+			cp := cloneDorisShowDataMapR73(ent.tables)
+			b.showDataMu.RUnlock()
+			return cp, nil
+		}
+	}
+	b.showDataMu.RUnlock()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	val, err, _ := b.showDataSF.Do("show_data:"+cacheKey, func() (any, error) {
+		sfCtx, sfCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer sfCancel()
+		b.showDataMu.RLock()
+		if b.showDataCache != nil {
+			if ent, ok := b.showDataCache[cacheKey]; ok && time.Now().Before(ent.expiresAt) {
+				cp := cloneDorisShowDataMapR73(ent.tables)
+				b.showDataMu.RUnlock()
+				return cp, nil
+			}
+		}
+		b.showDataMu.RUnlock()
+
+		var queries []string
+		safeDB := ""
+		if trimmedDB != "" {
+			safeDB = escapeDorisDBIdent(trimmedDB)
+			queries = append(queries, fmt.Sprintf("SHOW DATA FROM `%s`", safeDB))
+		}
+		queries = append(queries, "SHOW DATA")
+
+		var rowMaps []map[string]string
+		var lastErr error
+		for _, rawSQL := range queries {
+			q := prependSQLTraceComment(sfCtx, rawSQL)
+			if b.logSQL.Load() {
+				// #nosec G706 -- safeDB is sanitized via schema.SanitizeDorisIdentifier
+				log.Printf("[Doris SQL Telemetry] %s", q)
+			}
+			rows, qErr := b.db.QueryContext(sfCtx, q) // #nosec G701 -- safeDB is strictly sanitized via schema.SanitizeDorisIdentifier
+			if qErr != nil {
+				lastErr = qErr
+				continue
+			}
+			scanned, scanErr := scanDynamicStringRows(rows)
+			_ = rows.Close()
+			if scanErr != nil {
+				lastErr = scanErr
+				continue
+			}
+			rowMaps = scanned
+			lastErr = nil
+			break
+		}
+
+		// When Doris FE rejects SHOW DATA FROM <db> (1064) and SHOW DATA fails with
+		// "No database selected", scope a dedicated connection with USE `<db>` then SHOW DATA,
+		// falling back to information_schema.tables if needed.
+		if lastErr != nil && trimmedDB != "" {
+			if conn, cErr := b.db.Conn(sfCtx); cErr == nil {
+				func() {
+					defer func() { _ = conn.Close() }()
+					useSQL := prependSQLTraceComment(sfCtx, fmt.Sprintf("USE `%s`", safeDB)) // #nosec G201 -- safeDB sanitized
+					if _, uErr := conn.ExecContext(sfCtx, useSQL); uErr == nil {
+						sdSQL := prependSQLTraceComment(sfCtx, "SHOW DATA")
+						if sdRows, sdErr := conn.QueryContext(sfCtx, sdSQL); sdErr == nil {
+							scanned, scanErr := scanDynamicStringRows(sdRows)
+							_ = sdRows.Close()
+							if scanErr == nil {
+								rowMaps = scanned
+								lastErr = nil
+							}
+						}
+					}
+				}()
+			}
+			if lastErr != nil {
+				infoSQL := prependSQLTraceComment(sfCtx,
+					"SELECT TABLE_NAME AS tablename, COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS size, COALESCE(TABLE_ROWS, 0) AS rowcount FROM information_schema.tables WHERE TABLE_SCHEMA = ?")
+				if iRows, iErr := b.db.QueryContext(sfCtx, infoSQL, trimmedDB); iErr == nil {
+					scanned, scanErr := scanDynamicStringRows(iRows)
+					_ = iRows.Close()
+					if scanErr == nil {
+						rowMaps = scanned
+						lastErr = nil
+					}
+				}
+			}
+		}
+		if lastErr != nil {
+			return map[string]DorisTableDataTelemetry{}, lastErr
+		}
+		parsed := parseDorisShowDataRowMapsR73(rowMaps)
+		b.showDataMu.Lock()
+		if b.showDataCache == nil {
+			b.showDataCache = make(map[string]showDataCacheEntryR73, 4)
+		}
+		b.showDataCache[cacheKey] = showDataCacheEntryR73{
+			tables:    parsed,
+			expiresAt: time.Now().Add(2 * time.Second),
+		}
+		b.showDataMu.Unlock()
+		return cloneDorisShowDataMapR73(parsed), nil
+	})
+	if err != nil {
+		return out, err
+	}
+	resMap, _ := val.(map[string]DorisTableDataTelemetry)
+	return resMap, nil
 }
 
 // CollectClusterTelemetry gathers both `SHOW BACKENDS` and `SHOW DATA` telemetry from Apache Doris 4.1.3,

@@ -36,21 +36,31 @@ concurrency:
 
 jobs:
   fuzz:
-    name: Mutation Fuzz (${{ matrix.pkg }})
+    name: Mutation Fuzz (${{ matrix.pkg }} ${{ matrix.filter }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        pkg:
-          - ./pkg/analysis
-          - ./pkg/spatial
-          - ./pkg/saferegex
-          - ./pkg/painless
-          - ./pkg/schema
-          - ./pkg/esast
-          - ./pkg/transpiler
-          - ./pkg/proxy
+        include:
+          - pkg: ./pkg/analysis
+            filter: "^Fuzz"
+          - pkg: ./pkg/spatial
+            filter: "^Fuzz"
+          - pkg: ./pkg/saferegex
+            filter: "^Fuzz"
+          - pkg: ./pkg/painless
+            filter: "^Fuzz"
+          - pkg: ./pkg/schema
+            filter: "^Fuzz"
+          - pkg: ./pkg/esast
+            filter: "^Fuzz"
+          - pkg: ./pkg/transpiler
+            filter: "^Fuzz"
+          - pkg: ./pkg/proxy
+            filter: "^Fuzz[A-M]"
+          - pkg: ./pkg/proxy
+            filter: "^Fuzz[N-Z]"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +77,7 @@ jobs:
           FUZZTIME: ${{ inputs.fuzztime || '10s' }}
           CONFORMANCE_CACHE_DIR: /nonexistent
         run: |
-          TARGETS=$(go test -list='^Fuzz' "${{ matrix.pkg }}" | grep '^Fuzz' || true)
+          TARGETS=$(go test -list='${{ matrix.filter }}' "${{ matrix.pkg }}" | grep '^Fuzz' || true)
           for target in $TARGETS; do
             echo "=== Running $target in ${{ matrix.pkg }} ($FUZZTIME) ==="
             go test -run='^$' -fuzz="^${target}$" -fuzztime="$FUZZTIME" "${{ matrix.pkg }}"

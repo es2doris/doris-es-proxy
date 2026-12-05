@@ -26,7 +26,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"runtime"
@@ -4438,5 +4437,3 @@ func (s *Server) overlayUnrefreshedDocsOnHitsRound60(
 	}
 	return hits, aggRows, idxTotal
 }
-
-var _ = io.Discard

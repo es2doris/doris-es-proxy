@@ -209,6 +209,7 @@ func TestRound64_P0_8_DecompounderDoSRemediation(t *testing.T) {
 }
 
 func TestRound64_P0_8_SynonymPreBudgetOOMRemediation(t *testing.T) {
+	t.Parallel()
 	// 1. Compile-time cap on single source key accumulating > 4096 output tokens across merged rules
 	var ruleLines []string
 	var rhsTerms []string
@@ -302,6 +303,7 @@ func TestRound64_P0_8_SynonymPreBudgetOOMRemediation(t *testing.T) {
 }
 
 func TestRound64_F18_SynonymGraphVsFlatAndQueryTokenGraph(t *testing.T) {
+	t.Parallel()
 	cfg, err := ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
 			"filter": map[string]any{
@@ -515,6 +517,7 @@ func TestRound64_F18_SynonymGraphVsFlatAndQueryTokenGraph(t *testing.T) {
 }
 
 func TestRound64_F18_NormalizerPatternReplace(t *testing.T) {
+	t.Parallel()
 	// Mirrors analysis-common/40_token_filters.yml :: pattern_replace_filter plus flags, all:false, capture groups, and char_filter
 	cfg, err := ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{

@@ -3060,4 +3060,36 @@ func TestLiveApacheDoris_EcosystemWorkflows_E2E(t *testing.T) {
 	if code, body, hdr := doHTTP(http.MethodPost, "/_plugins/_sql", `{"query":"SELECT service, latency_ms FROM eco_metrics_live ORDER BY latency_ms DESC"}`, nil); code != http.StatusOK || !strings.Contains(body, `"datarows"`) || hdr.Get("X-Elastic-Product") != "" {
 		t.Fatalf("live OpenSearch _plugins/_sql failed: %d hdr=%v %s", code, hdr, body)
 	}
+
+	// 3. Round 73 Wave 3: ES|QL STATS pushdown, SQL GROUP BY pushdown, hybrid search & Doris 4.1 SHOW DATA telemetry
+	srv.SetESDistribution("elasticsearch")
+	srv.SetTargetESVersion("8.15.5")
+	if code, body, _ := doHTTP(http.MethodPost, "/_query", `{
+		"query": "FROM eco_metrics | STATS cnt = COUNT(*), avg_lat = AVG(latency_ms) BY service | SORT cnt DESC"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, `"avg_lat"`) {
+		t.Fatalf("live ES|QL STATS pushdown failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/_sql", `{
+		"query": "SELECT service, COUNT(*) AS cnt, SUM(latency_ms) AS sum_lat FROM eco_metrics GROUP BY service HAVING COUNT(*) >= 1"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, `"sum_lat"`) {
+		t.Fatalf("live SQL GROUP BY pushdown failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/eco_metrics/_search", `{
+		"query": {
+			"hybrid": {
+				"queries": [
+					{"term": {"service": "api"}},
+					{"range": {"latency_ms": {"gte": 5.0}}}
+				]
+			}
+		}
+	}`, nil); code != http.StatusOK || !strings.Contains(body, `"_id":"e1"`) {
+		t.Fatalf("live hybrid search failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodGet, "/_cat/indices?v", "", nil); code != http.StatusOK || !strings.Contains(body, "eco_metrics") {
+		t.Fatalf("live _cat/indices SHOW DATA telemetry failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodGet, "/eco_metrics/_stats", "", nil); code != http.StatusOK || !strings.Contains(body, `"store"`) {
+		t.Fatalf("live _stats SHOW DATA telemetry failed: %d %s", code, body)
+	}
 }

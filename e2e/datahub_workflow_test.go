@@ -27,6 +27,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/proxy"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
@@ -1090,17 +1091,26 @@ func TestSDKWireCompatDynamicMappingAutoPromoteAndPIT_E2E(t *testing.T) {
 		}
 		_ = r.Body.Close()
 	}
-	afterPromoteExplain, err := http.Post(ts.URL+"/schemaless_events/_doris/explain", "application/json", strings.NewReader(`{"query":{"term":{"late_added_tag":"hot"}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var afterExplainObj struct {
 		HitsSQL string `json:"hits_sql"`
 	}
-	if err := json.NewDecoder(afterPromoteExplain.Body).Decode(&afterExplainObj); err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		afterPromoteExplain, err := http.Post(ts.URL+"/schemaless_events/_doris/explain", "application/json", strings.NewReader(`{"query":{"term":{"late_added_tag":"hot"}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterExplainObj.HitsSQL = ""
+		if err := json.NewDecoder(afterPromoteExplain.Body).Decode(&afterExplainObj); err != nil {
+			_ = afterPromoteExplain.Body.Close()
+			t.Fatal(err)
+		}
+		_ = afterPromoteExplain.Body.Close()
+		if strings.Contains(afterExplainObj.HitsSQL, "`f__late_added_tag`") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
-	_ = afterPromoteExplain.Body.Close()
 	if !strings.Contains(afterExplainObj.HitsSQL, "`f__late_added_tag`") {
 		t.Fatalf("expected auto-promote daemon to promote `late_added_tag` to `f__late_added_tag` after 2 queries, got SQL: %s", afterExplainObj.HitsSQL)
 	}

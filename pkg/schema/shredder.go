@@ -90,11 +90,22 @@ func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
 	if b, ok := s.Fields[partESField]; ok && strings.EqualFold(b.ESType, "date_nanos") {
 		isNanos = true
 	}
-	formatUnixTime := func(n int64) string {
-		if isNanos {
-			return time.Unix(0, n).UTC().Format("2006-01-02 15:04:05.000")
+	formatClampedPartitionDT := func(t time.Time) string {
+		utc := t.UTC()
+		if utc.Year() < 0 {
+			return "0000-01-01 00:00:00.000"
 		}
-		return time.UnixMilli(n).UTC().Format("2006-01-02 15:04:05.000")
+		if utc.Year() > 9999 {
+			return "9999-12-31 23:59:59.999"
+		}
+		return fmt.Sprintf("%04d-%02d-%02d %02d:%02d:%02d.%03d",
+			utc.Year(), int(utc.Month()), utc.Day(), utc.Hour(), utc.Minute(), utc.Second(), utc.Nanosecond()/1_000_000)
+	}
+	formatUnixTime := func(n int64) string {
+		if isNanos && (n >= 1e14 || n <= -1e14) {
+			return formatClampedPartitionDT(time.Unix(0, n))
+		}
+		return formatClampedPartitionDT(time.UnixMilli(n))
 	}
 	switch v := rawVal.(type) {
 	case int64:
@@ -112,7 +123,7 @@ func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
 			return
 		}
 		if tParsed, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
-			row[partDorisCol] = tParsed.UTC().Format("2006-01-02 15:04:05.000")
+			row[partDorisCol] = formatClampedPartitionDT(tParsed)
 		}
 	}
 }

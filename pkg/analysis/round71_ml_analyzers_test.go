@@ -28,6 +28,7 @@ var mlTestStopwords = []any{
 }
 
 func TestMLClassicAndStandardAnalyzers(t *testing.T) {
+	t.Parallel()
 	logLine := "[elasticsearch] [2017-12-13T10:46:30,816][INFO ][o.e.c.m.MetadataCreateIndexService] [node-0] [.watcher-history-7-2017.12.13] creating index, cause [auto(bulk api)], templates [.watch-history-7], shards [1]/[1], mappings [doc]"
 
 	classicResp, err := Analyze(AnalyzeRequest{

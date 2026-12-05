@@ -2954,30 +2954,29 @@ func TestRound71Wave4_ProxyCov2_Wave7Round48AndRound57DirectHandlers(t *testing.
 		return r
 	}
 
-	// 1. round48_features.go: Direct legacy handler calls bypassing newer R62 routes
-	// handleMigrateToDataStream
-	s.handleMigrateToDataStream(httptest.NewRecorder(), mkReq(http.MethodGet, "/_data_stream/_migrate/x", ""))
+	// 1. Data stream migration via R62 handler
+	s.handleMigrateToDataStreamR62Search(httptest.NewRecorder(), mkReq(http.MethodGet, "/_data_stream/_migrate/x", ""))
 	rEmptyName := mkReq(http.MethodPost, "/_data_stream/_migrate/", "")
-	s.handleMigrateToDataStream(httptest.NewRecorder(), rEmptyName)
+	s.handleMigrateToDataStreamR62Search(httptest.NewRecorder(), rEmptyName)
 	rIdx := mkReq(http.MethodPost, "/_data_stream/_migrate/w7_a", "")
 	rIdx.SetPathValue("name", "w7_a")
-	s.handleMigrateToDataStream(httptest.NewRecorder(), rIdx)
+	s.handleMigrateToDataStreamR62Search(httptest.NewRecorder(), rIdx)
 	rMiss := mkReq(http.MethodPost, "/_data_stream/_migrate/no_al", "")
 	rMiss.SetPathValue("name", "no_al")
-	s.handleMigrateToDataStream(httptest.NewRecorder(), rMiss)
+	s.handleMigrateToDataStreamR62Search(httptest.NewRecorder(), rMiss)
 	r71w4Req(t, s, http.MethodPost, "/_aliases", `{"actions":[{"add":{"index":"w7_a","alias":"w7_al_filt","filter":{"term":{"k":"alpha"}}}},{"add":{"index":"w7_a","alias":"w7_al_nowrite","is_write_index":false}},{"add":{"index":"w7_a","alias":"w7_al_multi"}},{"add":{"index":"w7_b","alias":"w7_al_multi"}}]}`)
 	for _, nm := range []string{"w7_al_filt", "w7_al_nowrite", "w7_al_multi"} {
 		req := mkReq(http.MethodPost, "/_data_stream/_migrate/"+nm, "")
 		req.SetPathValue("name", nm)
-		s.handleMigrateToDataStream(httptest.NewRecorder(), req)
+		s.handleMigrateToDataStreamR62Search(httptest.NewRecorder(), req)
 	}
 	r71w4Req(t, s, http.MethodPost, "/_aliases", `{"actions":[{"add":{"index":"w7_b","alias":"w7_al_multi","is_write_index":true}}]}`)
 	rOkMig := mkReq(http.MethodPost, "/_data_stream/_migrate/w7_al_multi", "")
 	rOkMig.SetPathValue("name", "w7_al_multi")
-	s.handleMigrateToDataStream(httptest.NewRecorder(), rOkMig)
+	s.handleMigrateToDataStreamR62Search(httptest.NewRecorder(), rOkMig)
 	rDupMig := mkReq(http.MethodPost, "/_data_stream/_migrate/w7_al_multi", "")
 	rDupMig.SetPathValue("name", "w7_al_multi")
-	s.handleMigrateToDataStream(httptest.NewRecorder(), rDupMig)
+	s.handleMigrateToDataStreamR62Search(httptest.NewRecorder(), rDupMig)
 
 	// handleScriptsAPI + handleCatRecovery + handleCatSegments + handleIndexSegments + handleIndexShardStores
 	rScPut := mkReq(http.MethodPut, "/_scripts/s_w7", `{"script":{"lang":"painless","source":"doc['n'].value"}}`)

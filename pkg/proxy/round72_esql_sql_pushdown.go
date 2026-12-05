@@ -1,22 +1,30 @@
-// Copyright 2026 The doris-es-proxy Authors
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
+//   http://www.apache.org/licenses/LICENSE-2.0
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
 
 package proxy
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -240,8 +248,20 @@ func convertKQLToLuceneQueryR72(kql string) string {
 type esqlPushdownParserR72 struct {
 	toks      []esqlTok
 	pos       int
+	depth     int
 	summary   esqlIndexFieldSummaryRound63
 	metaScore bool
+}
+
+func (p *esqlPushdownParserR72) enterDepthR73() bool {
+	p.depth++
+	return p.depth <= maxESQLWhereParserDepthR73
+}
+
+func (p *esqlPushdownParserR72) leaveDepthR73() {
+	if p.depth > 0 {
+		p.depth--
+	}
 }
 
 func (p *esqlPushdownParserR72) peek() esqlTok {
@@ -269,7 +289,10 @@ func (p *esqlPushdownParserR72) matchIdentCI(word string) bool {
 }
 
 func (p *esqlPushdownParserR72) columnPushable(col string) bool {
-	if col == "" || strings.HasPrefix(col, "@") || col == "_score" || col == "_ignored" || col == "_source" {
+	if col == "" || (strings.HasPrefix(col, "@") && col != "@timestamp") || col == "_score" || col == "_ignored" || col == "_source" {
+		return false
+	}
+	if !p.summary.allowsFieldR73(col) {
 		return false
 	}
 	if p.summary.ambiguousError[col] != "" {
@@ -285,6 +308,11 @@ func (p *esqlPushdownParserR72) columnPushable(col string) bool {
 }
 
 func (p *esqlPushdownParserR72) parseScalarLiteral() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	if p.peek().kind == esqlTokOp && p.peek().str == "-" {
 		p.next()
 		lit, ok := p.parseScalarLiteral()
@@ -349,6 +377,11 @@ func (p *esqlPushdownParserR72) parseWhereExpr() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parseOr() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	left, ok := p.parseAnd()
 	if !ok {
 		return nil, false
@@ -376,6 +409,11 @@ func (p *esqlPushdownParserR72) parseOr() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parseAnd() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	left, ok := p.parseNot()
 	if !ok {
 		return nil, false
@@ -402,6 +440,11 @@ func (p *esqlPushdownParserR72) parseAnd() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parseNot() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	if p.matchIdentCI("NOT") {
 		sub, ok := p.parseNot()
 		if !ok {
@@ -417,6 +460,11 @@ func (p *esqlPushdownParserR72) parseNot() (any, bool) {
 }
 
 func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
+	if !p.enterDepthR73() {
+		p.leaveDepthR73()
+		return nil, false
+	}
+	defer p.leaveDepthR73()
 	if p.peek().kind == esqlTokLParen {
 		saved := p.pos
 		p.next()
@@ -550,7 +598,7 @@ func (p *esqlPushdownParserR72) parseFullTextCall(fnName string) (any, bool) {
 
 	switch fnName {
 	case "KQL":
-		if len(args) != 1 {
+		if p.summary.hasFLS || len(args) != 1 {
 			return nil, false
 		}
 		qStr, ok := args[0].(string)
@@ -559,7 +607,7 @@ func (p *esqlPushdownParserR72) parseFullTextCall(fnName string) (any, bool) {
 		}
 		return map[string]any{"query_string": map[string]any{"query": convertKQLToLuceneQueryR72(qStr)}}, true
 	case "QSTR":
-		if len(args) != 1 {
+		if p.summary.hasFLS || len(args) != 1 {
 			return nil, false
 		}
 		qStr, ok := args[0].(string)
@@ -569,6 +617,9 @@ func (p *esqlPushdownParserR72) parseFullTextCall(fnName string) (any, bool) {
 		return map[string]any{"query_string": map[string]any{"query": qStr}}, true
 	case "MATCH":
 		if len(args) == 1 {
+			if p.summary.hasFLS {
+				return nil, false
+			}
 			qStr, ok := args[0].(string)
 			if !ok {
 				return nil, false
@@ -747,6 +798,42 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 	}
 
 	allPriorPushed := true
+	seenLimit := false
+	var keptPatterns []string
+	var droppedPatterns []string
+	sortColsAllowedAfterKeepDrop := func(clauseStr string) bool {
+		if len(keptPatterns) == 0 && len(droppedPatterns) == 0 {
+			return true
+		}
+		for _, rawItem := range splitESQLTopLevel(clauseStr, ',') {
+			toks := strings.Fields(strings.TrimSpace(rawItem))
+			if len(toks) == 0 {
+				return false
+			}
+			col := unquoteESQLIdent(toks[0])
+			if col == "_score" {
+				continue
+			}
+			for _, pat := range droppedPatterns {
+				if matchWildcardPattern(pat, col) {
+					return false
+				}
+			}
+			if len(keptPatterns) > 0 {
+				kept := false
+				for _, pat := range keptPatterns {
+					if matchWildcardPattern(pat, col) {
+						kept = true
+						break
+					}
+				}
+				if !kept {
+					return false
+				}
+			}
+		}
+		return true
+	}
 	for i := 1; i < len(stages); i++ {
 		st := strings.TrimSpace(stages[i])
 		if st == "" {
@@ -759,6 +846,10 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 		upper := strings.ToUpper(st)
 		switch {
 		case esqlStageHasKeyword(upper, "WHERE") && len(st) > 5:
+			if seenLimit {
+				allPriorPushed = false
+				break
+			}
 			cond := rewriteESQLDoubleColonCastsRound63(strings.TrimSpace(st[5:]))
 			if esqlCheckAmbiguousExprR64(cond, summary) != "" || esqlFindBareCounterColumnR64(cond, summary.colTypes) != "" {
 				allPriorPushed = false
@@ -777,7 +868,35 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 			andClauses = append(andClauses, dsl)
 			plan.pushedWhereStages[i] = true
 
+		case esqlStageHasKeyword(upper, "KEEP") && len(st) > 4:
+			if seenLimit {
+				allPriorPushed = false
+				break
+			}
+			var nextKeep []string
+			for _, kc := range splitESQLTopLevel(strings.TrimSpace(st[4:]), ',') {
+				if pat := unquoteESQLIdent(kc); pat != "" {
+					nextKeep = append(nextKeep, pat)
+				}
+			}
+			keptPatterns = nextKeep
+
+		case esqlStageHasKeyword(upper, "DROP") && len(st) > 4:
+			if seenLimit {
+				allPriorPushed = false
+				break
+			}
+			for _, dc := range splitESQLTopLevel(strings.TrimSpace(st[4:]), ',') {
+				if pat := unquoteESQLIdent(dc); pat != "" {
+					droppedPatterns = append(droppedPatterns, pat)
+				}
+			}
+
 		case esqlStageHasKeyword(upper, "SORT") && len(st) > 4:
+			if seenLimit || !sortColsAllowedAfterKeepDrop(strings.TrimSpace(st[4:])) {
+				allPriorPushed = false
+				break
+			}
 			sortSpec, okS := buildESQLSortPushdownR72(strings.TrimSpace(st[4:]), summary)
 			if !okS {
 				allPriorPushed = false
@@ -795,6 +914,7 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 				plan.size = n
 			}
 			plan.hasSize = true
+			seenLimit = true
 
 		default:
 			allPriorPushed = false
@@ -817,7 +937,10 @@ func buildESQLSortPushdownR72(clauseStr string, summary esqlIndexFieldSummaryRou
 			continue
 		}
 		col := unquoteESQLIdent(toks[0])
-		if strings.HasPrefix(col, "@") || summary.ambiguousError[col] != "" {
+		if (strings.HasPrefix(col, "@") && col != "@timestamp") || summary.ambiguousError[col] != "" {
+			return nil, false
+		}
+		if col != "_score" && !summary.allowsFieldR73(col) {
 			return nil, false
 		}
 		if _, isConst := summary.constVals[col]; isConst {
@@ -1062,4 +1185,856 @@ func buildSQLSearchPushdownR72(stmt *sqlSelectStmt, body map[string]any, isGroup
 		}
 	}
 	return searchDSL
+}
+
+type pushdownAggMetricSpecR73 struct {
+	fn       string // COUNT_STAR, COUNT, SUM, AVG, MIN, MAX, COUNT_DISTINCT
+	field    string
+	outCol   string
+	esqlArg  string
+	wantType string
+}
+
+type esqlStatsPushdownPlanR73 struct {
+	ok                bool
+	statsStageIdx     int
+	pushedWhereStages map[int]bool
+	searchDSL         map[string]any
+	aggMetrics        []pushdownAggMetricSpecR73
+	groupCols         []string
+	groupTypes        map[string]string
+}
+
+func resolveAggTermOrMetricFieldR73(col string, colTypes map[string]string, forGroup bool) (string, string, bool) {
+	if col == "" {
+		return "", "", false
+	}
+	if col == "_id" {
+		return "_id", "keyword", true
+	}
+	ft, ok := colTypes[col]
+	if !ok || ft == "" || ft == "unsupported" || ft == "_source" || ft == "geo_point" || ft == "cartesian_point" || ft == "geo_shape" || ft == "cartesian_shape" {
+		return "", "", false
+	}
+	if esqlIsCounterTypeR64(ft) {
+		return "", "", false
+	}
+	if ft == "text" {
+		if kwT, hasKW := colTypes[col+".keyword"]; hasKW && kwT == "keyword" {
+			return col + ".keyword", "keyword", true
+		}
+		return "", "", false
+	}
+	if forGroup {
+		switch ft {
+		case "keyword", "boolean", "byte", "short", "integer", "long", "unsigned_long", "date", "ip":
+			return col, ft, true
+		default:
+			return "", "", false
+		}
+	}
+	return col, ft, true
+}
+
+func isNumericOrDateAggTypeR73(ft string, allowDate bool) bool {
+	switch ft {
+	case "byte", "short", "integer", "long", "unsigned_long", "float", "double", "half_float", "scaled_float":
+		return true
+	case "date", "date_nanos":
+		return allowDate
+	}
+	return false
+}
+
+func buildAggMetricDSLMapR73(metrics []pushdownAggMetricSpecR73) map[string]any {
+	aggs := make(map[string]any, len(metrics)*2)
+	for i, m := range metrics {
+		key := fmt.Sprintf("a%d", i)
+		switch m.fn {
+		case "COUNT_STAR":
+			// Top-level hits.total.value or bucket doc_count serves COUNT(*).
+		case "COUNT":
+			aggs[key] = map[string]any{"value_count": map[string]any{"field": m.field}}
+		case "COUNT_DISTINCT":
+			aggs[key] = map[string]any{"cardinality": map[string]any{"field": m.field}}
+		case "SUM":
+			aggs[key] = map[string]any{"sum": map[string]any{"field": m.field}}
+			aggs[key+"_vc"] = map[string]any{"value_count": map[string]any{"field": m.field}}
+		case "AVG":
+			aggs[key] = map[string]any{"avg": map[string]any{"field": m.field}}
+		case "MIN":
+			aggs[key] = map[string]any{"min": map[string]any{"field": m.field}}
+		case "MAX":
+			aggs[key] = map[string]any{"max": map[string]any{"field": m.field}}
+		}
+	}
+	return aggs
+}
+
+func buildGroupedCompositeOrMetricDSLR73(baseQuery any, groupFields []string, groupCols []string, metrics []pushdownAggMetricSpecR73) map[string]any {
+	metricAggs := buildAggMetricDSLMapR73(metrics)
+	var topAggs map[string]any
+	if len(groupFields) == 0 {
+		topAggs = metricAggs
+	} else {
+		sources := make([]map[string]any, 0, len(groupFields))
+		for i, gf := range groupFields {
+			sources = append(sources, map[string]any{
+				fmt.Sprintf("g%d", i): map[string]any{
+					"terms": map[string]any{
+						"field":          gf,
+						"missing_bucket": true,
+					},
+				},
+			})
+		}
+		comp := map[string]any{
+			"composite": map[string]any{
+				"size":    10000,
+				"sources": sources,
+			},
+		}
+		if len(metricAggs) > 0 {
+			comp["aggs"] = metricAggs
+		}
+		topAggs = map[string]any{"_grp": comp}
+	}
+	dsl := map[string]any{
+		"size":             0,
+		"track_total_hits": true,
+		"query":            baseQuery,
+	}
+	if len(topAggs) > 0 {
+		dsl["aggs"] = topAggs
+	}
+	_ = groupCols
+	return dsl
+}
+
+func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor int, summary esqlIndexFieldSummaryRound63, metaCols []string) esqlStatsPushdownPlanR73 {
+	out := esqlStatsPushdownPlanR73{
+		statsStageIdx:     -1,
+		pushedWhereStages: make(map[int]bool),
+		groupTypes:        make(map[string]string),
+	}
+	if !summary.hasMappings || summary.dynamicFalse && len(summary.colTypes) == 0 {
+		return out
+	}
+	for _, mc := range metaCols {
+		if mc == "_score" {
+			return out
+		}
+	}
+
+	params, _ := body["params"].([]any)
+	localCursor := paramCursor
+	var andClauses []any
+	if body["filter"] != nil {
+		andClauses = append(andClauses, body["filter"])
+	}
+
+	statsIdx := -1
+	var statsClause string
+	for i := 1; i < len(stages); i++ {
+		st := strings.TrimSpace(stages[i])
+		if st == "" {
+			continue
+		}
+		st = bindESQLParamsInStage(st, params, &localCursor)
+		upper := strings.ToUpper(st)
+		switch {
+		case esqlStageHasKeyword(upper, "WHERE") && len(st) > 5:
+			cond := rewriteESQLDoubleColonCastsRound63(strings.TrimSpace(st[5:]))
+			if esqlCheckAmbiguousExprR64(cond, summary) != "" || esqlFindBareCounterColumnR64(cond, summary.colTypes) != "" {
+				return out
+			}
+			p := &esqlPushdownParserR72{toks: tokenizeESQLExpr(cond), summary: summary}
+			dsl, ok := p.parseWhereExpr()
+			if !ok {
+				return out
+			}
+			andClauses = append(andClauses, dsl)
+			out.pushedWhereStages[i] = true
+		case esqlStageHasKeyword(upper, "STATS"):
+			if len(st) <= 5 {
+				return out
+			}
+			statsIdx = i
+			statsClause = strings.TrimSpace(st[5:])
+		default:
+			return out
+		}
+		if statsIdx >= 0 {
+			break
+		}
+	}
+	if statsIdx < 0 {
+		return out
+	}
+
+	aggPart, byPart := splitESQLStatsByClause(statsClause)
+	var metrics []pushdownAggMetricSpecR73
+	if aggPart != "" {
+		for _, rawA := range splitESQLTopLevel(aggPart, ',') {
+			rawA = strings.TrimSpace(rawA)
+			if rawA == "" {
+				continue
+			}
+			outCol, callStr, hasEq := splitESQLAssignment(rawA)
+			if !hasEq || outCol == "" {
+				outCol = rawA
+				callStr = rawA
+			}
+			fn, arg := parseESQLAggCall(callStr)
+			arg = rewriteESQLDoubleColonCastsRound63(arg)
+			argClean := unquoteESQLIdent(arg)
+			upFn := strings.ToUpper(strings.TrimSpace(fn))
+			if strings.ContainsAny(arg, "()+-*/'\"") {
+				return out
+			}
+			switch upFn {
+			case "COUNT":
+				if arg == "" || arg == "*" {
+					metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT_STAR", outCol: outCol, esqlArg: "*", wantType: "long"})
+					continue
+				}
+				if !summary.allowsFieldR73(argClean) || summary.ambiguousError[argClean] != "" || (strings.HasPrefix(argClean, "@") && argClean != "@timestamp") {
+					return out
+				}
+				if _, isConst := summary.constVals[argClean]; isConst {
+					return out
+				}
+				esField, _, okF := resolveAggTermOrMetricFieldR73(argClean, summary.colTypes, false)
+				if !okF {
+					return out
+				}
+				metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT", field: esField, outCol: outCol, esqlArg: argClean, wantType: "long"})
+			case "COUNT_DISTINCT":
+				if !summary.allowsFieldR73(argClean) || summary.ambiguousError[argClean] != "" || (strings.HasPrefix(argClean, "@") && argClean != "@timestamp") {
+					return out
+				}
+				if _, isConst := summary.constVals[argClean]; isConst {
+					return out
+				}
+				esField, _, okF := resolveAggTermOrMetricFieldR73(argClean, summary.colTypes, false)
+				if !okF {
+					return out
+				}
+				metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT_DISTINCT", field: esField, outCol: outCol, esqlArg: argClean, wantType: "long"})
+			case "SUM", "AVG", "MIN", "MAX":
+				if !summary.allowsFieldR73(argClean) || summary.ambiguousError[argClean] != "" || (strings.HasPrefix(argClean, "@") && argClean != "@timestamp") {
+					return out
+				}
+				if _, isConst := summary.constVals[argClean]; isConst {
+					return out
+				}
+				esField, ft, okF := resolveAggTermOrMetricFieldR73(argClean, summary.colTypes, false)
+				allowDate := upFn == "MIN" || upFn == "MAX"
+				if !okF || !isNumericOrDateAggTypeR73(ft, allowDate) {
+					return out
+				}
+				wantT := ft
+				switch upFn {
+				case "AVG":
+					wantT = "double"
+				case "SUM":
+					wantT = esqlStaticSumTypeR64(argClean, summary.colTypes)
+				}
+				metrics = append(metrics, pushdownAggMetricSpecR73{fn: upFn, field: esField, outCol: outCol, esqlArg: argClean, wantType: wantT})
+			default:
+				return out
+			}
+		}
+	}
+
+	var groupFields []string
+	var groupCols []string
+	if byPart != "" {
+		for _, rawG := range splitESQLTopLevel(byPart, ',') {
+			rawG = strings.TrimSpace(rawG)
+			if rawG == "" {
+				continue
+			}
+			outCol, exprStr, hasEq := splitESQLAssignment(rawG)
+			if !hasEq || outCol == "" {
+				outCol = unquoteESQLIdent(rawG)
+				exprStr = rawG
+			}
+			if strings.ContainsAny(exprStr, "()+-*/'\"") {
+				return out
+			}
+			exprClean := unquoteESQLIdent(exprStr)
+			if !summary.allowsFieldR73(exprClean) || summary.ambiguousError[exprClean] != "" || (strings.HasPrefix(exprClean, "@") && exprClean != "@timestamp") {
+				return out
+			}
+			if _, isConst := summary.constVals[exprClean]; isConst {
+				return out
+			}
+			esField, ft, okG := resolveAggTermOrMetricFieldR73(exprClean, summary.colTypes, true)
+			if !okG {
+				return out
+			}
+			groupFields = append(groupFields, esField)
+			groupCols = append(groupCols, outCol)
+			out.groupTypes[outCol] = ft
+		}
+	}
+
+	baseQ := combineESQueryANDR72(andClauses, true)
+	out.ok = true
+	out.statsStageIdx = statsIdx
+	out.aggMetrics = metrics
+	out.groupCols = groupCols
+	out.searchDSL = buildGroupedCompositeOrMetricDSLR73(baseQ, groupFields, groupCols, metrics)
+	return out
+}
+
+func extractMetricValueFromESAggsR73(aggs map[string]any, docCount int64, idx int, spec pushdownAggMetricSpecR73) any {
+	if spec.fn == "COUNT_STAR" {
+		return docCount
+	}
+	key := fmt.Sprintf("a%d", idx)
+	aggObj, _ := aggs[key].(map[string]any)
+	if aggObj == nil {
+		if spec.fn == "COUNT" || spec.fn == "COUNT_DISTINCT" {
+			return int64(0)
+		}
+		return nil
+	}
+	rawVal, hasVal := aggObj["value"]
+	if !hasVal || rawVal == nil {
+		if spec.fn == "COUNT" || spec.fn == "COUNT_DISTINCT" {
+			return int64(0)
+		}
+		return nil
+	}
+	if spec.fn == "SUM" {
+		if vcObj, _ := aggs[key+"_vc"].(map[string]any); vcObj != nil {
+			if vc, ok := normalizeESQLNumber(vcObj["value"]).(int64); ok && vc == 0 {
+				return nil
+			}
+		}
+	}
+	nv := normalizeESQLNumber(rawVal)
+	switch spec.wantType {
+	case "integer", "long":
+		switch tv := nv.(type) {
+		case int64:
+			return tv
+		case float64:
+			return int64(tv)
+		}
+	case "double":
+		switch tv := nv.(type) {
+		case int64:
+			return float64(tv)
+		case float64:
+			return tv
+		}
+	}
+	return nv
+}
+
+func materializeESQLStatsPushdownRowsR73(plan esqlStatsPushdownPlanR73, searchResp map[string]any, summary esqlIndexFieldSummaryRound63) ([]map[string]any, []string, map[string]string) {
+	colOrder := make([]string, 0, len(plan.aggMetrics)+len(plan.groupCols))
+	colTypes := make(map[string]string, len(plan.aggMetrics)+len(plan.groupCols))
+	for _, m := range plan.aggMetrics {
+		colOrder = append(colOrder, m.outCol)
+		colTypes[m.outCol] = m.wantType
+	}
+	for _, gc := range plan.groupCols {
+		colOrder = append(colOrder, gc)
+		colTypes[gc] = plan.groupTypes[gc]
+	}
+
+	aggsMap, _ := searchResp["aggregations"].(map[string]any)
+	var rows []map[string]any
+	if len(plan.groupCols) == 0 {
+		var total int64
+		if hitsWrap, _ := searchResp["hits"].(map[string]any); hitsWrap != nil {
+			if totMap, _ := hitsWrap["total"].(map[string]any); totMap != nil {
+				if tv, ok := normalizeESQLNumber(totMap["value"]).(int64); ok {
+					total = tv
+				}
+			}
+		}
+		row := make(map[string]any, len(plan.aggMetrics))
+		for i, m := range plan.aggMetrics {
+			val := extractMetricValueFromESAggsR73(aggsMap, total, i, m)
+			row[m.outCol] = formatESQLCellWithSchemaRound63(val, m.outCol, esqlIndexFieldSummaryRound63{colTypes: map[string]string{m.outCol: m.wantType}})
+		}
+		rows = append(rows, row)
+		return rows, colOrder, colTypes
+	}
+
+	grpObj, _ := aggsMap["_grp"].(map[string]any)
+	rawBuckets, _ := grpObj["buckets"].([]any)
+	rows = make([]map[string]any, 0, len(rawBuckets))
+	for _, rb := range rawBuckets {
+		bm, _ := rb.(map[string]any)
+		if bm == nil {
+			continue
+		}
+		docCount, _ := normalizeESQLNumber(bm["doc_count"]).(int64)
+		row := make(map[string]any, len(colOrder))
+		for i, m := range plan.aggMetrics {
+			val := extractMetricValueFromESAggsR73(bm, docCount, i, m)
+			row[m.outCol] = formatESQLCellWithSchemaRound63(val, m.outCol, esqlIndexFieldSummaryRound63{colTypes: map[string]string{m.outCol: m.wantType}})
+		}
+		keyMap, _ := bm["key"].(map[string]any)
+		for gi, gc := range plan.groupCols {
+			rawKey := keyMap[fmt.Sprintf("g%d", gi)]
+			row[gc] = formatESQLCellWithSchemaRound63(normalizeESQLNumber(rawKey), gc, summary)
+		}
+		rows = append(rows, row)
+	}
+	return rows, colOrder, colTypes
+}
+
+type sqlGroupedPushdownPlanR73 struct {
+	searchDSL  map[string]any
+	aggMetrics []pushdownAggMetricSpecR73
+	groupCols  []string
+	groupKeys  []string
+}
+
+func extractSQLAggFuncCallR73(e sqlExpr, mappedFields map[string]string, colTypes map[string]string) (pushdownAggMetricSpecR73, bool) {
+	fe, ok := e.(*sqlFuncExpr)
+	if !ok || fe == nil {
+		return pushdownAggMetricSpecR73{}, false
+	}
+	upFn := strings.ToUpper(strings.TrimSpace(fe.name))
+	if fe.starArg {
+		if upFn == "COUNT" {
+			return pushdownAggMetricSpecR73{fn: "COUNT_STAR", outCol: fe.sqlExprLabel(), wantType: "long"}, true
+		}
+		return pushdownAggMetricSpecR73{}, false
+	}
+	if len(fe.args) != 1 {
+		return pushdownAggMetricSpecR73{}, false
+	}
+	colArg, okCol := fe.args[0].(*sqlColExpr)
+	if !okCol || colArg == nil {
+		return pushdownAggMetricSpecR73{}, false
+	}
+	colName := colArg.name
+	esField, ft, okF := resolveAggTermOrMetricFieldR73(colName, colTypes, false)
+	if !okF {
+		if mf := mappedFields[colName]; mf == "" {
+			return pushdownAggMetricSpecR73{}, false
+		}
+	}
+	switch upFn {
+	case "COUNT":
+		if !okF {
+			return pushdownAggMetricSpecR73{}, false
+		}
+		fnKind := "COUNT"
+		if fe.distinct {
+			fnKind = "COUNT_DISTINCT"
+		}
+		return pushdownAggMetricSpecR73{fn: fnKind, field: esField, outCol: fe.sqlExprLabel(), wantType: "long"}, true
+	case "SUM", "AVG", "MIN", "MAX":
+		if fe.distinct || !okF {
+			return pushdownAggMetricSpecR73{}, false
+		}
+		allowDate := upFn == "MIN" || upFn == "MAX"
+		if !isNumericOrDateAggTypeR73(ft, allowDate) {
+			return pushdownAggMetricSpecR73{}, false
+		}
+		wantT := ft
+		if upFn == "AVG" {
+			wantT = "double"
+		}
+		return pushdownAggMetricSpecR73{fn: upFn, field: esField, outCol: fe.sqlExprLabel(), wantType: wantT}, true
+	default:
+		return pushdownAggMetricSpecR73{}, false
+	}
+}
+
+func sqlExprReferencesOnlyPushedR73(e sqlExpr, groupSet map[string]bool, mappedFields map[string]string, colTypes map[string]string, metrics *[]pushdownAggMetricSpecR73, seenMetric map[string]bool) bool {
+	if e == nil {
+		return true
+	}
+	switch n := e.(type) {
+	case *sqlLitExpr:
+		return true
+	case *sqlStarExpr:
+		return false
+	case *sqlColExpr:
+		return groupSet[n.name]
+	case *sqlUnaryExpr:
+		return sqlExprReferencesOnlyPushedR73(n.sub, groupSet, mappedFields, colTypes, metrics, seenMetric)
+	case *sqlBinaryExpr:
+		return sqlExprReferencesOnlyPushedR73(n.left, groupSet, mappedFields, colTypes, metrics, seenMetric) &&
+			sqlExprReferencesOnlyPushedR73(n.right, groupSet, mappedFields, colTypes, metrics, seenMetric)
+	case *sqlIsNullExpr:
+		return sqlExprReferencesOnlyPushedR73(n.sub, groupSet, mappedFields, colTypes, metrics, seenMetric)
+	case *sqlInExpr:
+		if !sqlExprReferencesOnlyPushedR73(n.left, groupSet, mappedFields, colTypes, metrics, seenMetric) {
+			return false
+		}
+		for _, v := range n.list {
+			if !sqlExprReferencesOnlyPushedR73(v, groupSet, mappedFields, colTypes, metrics, seenMetric) {
+				return false
+			}
+		}
+		return true
+	case *sqlBetweenExpr:
+		return sqlExprReferencesOnlyPushedR73(n.val, groupSet, mappedFields, colTypes, metrics, seenMetric) &&
+			sqlExprReferencesOnlyPushedR73(n.low, groupSet, mappedFields, colTypes, metrics, seenMetric) &&
+			sqlExprReferencesOnlyPushedR73(n.high, groupSet, mappedFields, colTypes, metrics, seenMetric)
+	case *sqlLikeExpr:
+		return sqlExprReferencesOnlyPushedR73(n.left, groupSet, mappedFields, colTypes, metrics, seenMetric) &&
+			sqlExprReferencesOnlyPushedR73(n.pattern, groupSet, mappedFields, colTypes, metrics, seenMetric)
+	case *sqlFuncExpr:
+		if spec, ok := extractSQLAggFuncCallR73(n, mappedFields, colTypes); ok {
+			if !seenMetric[spec.outCol] {
+				seenMetric[spec.outCol] = true
+				*metrics = append(*metrics, spec)
+			}
+			return true
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mappedFields map[string]string, colTypes map[string]string) *sqlGroupedPushdownPlanR73 {
+	if stmt == nil || stmt.distinct {
+		return nil
+	}
+	var andClauses []any
+	if filterMap, ok := body["filter"].(map[string]any); ok && len(filterMap) > 0 {
+		andClauses = append(andClauses, filterMap)
+	}
+	whereClauses, fullWherePushed := translateSQLExprToESDSLR72(stmt.where, mappedFields)
+	if !fullWherePushed {
+		return nil
+	}
+	andClauses = append(andClauses, whereClauses...)
+
+	groupSet := make(map[string]bool, len(stmt.groupBy))
+	groupFields := make([]string, 0, len(stmt.groupBy))
+	groupCols := make([]string, 0, len(stmt.groupBy))
+	groupKeys := make([]string, 0, len(stmt.groupBy))
+	for _, ge := range stmt.groupBy {
+		colE, ok := ge.(*sqlColExpr)
+		if !ok || colE == nil {
+			return nil
+		}
+		esField, _, okG := resolveAggTermOrMetricFieldR73(colE.name, colTypes, true)
+		if !okG {
+			return nil
+		}
+		groupSet[colE.name] = true
+		groupFields = append(groupFields, esField)
+		groupCols = append(groupCols, colE.name)
+		groupKeys = append(groupKeys, ge.sqlExprLabel())
+	}
+
+	var metrics []pushdownAggMetricSpecR73
+	seenMetric := make(map[string]bool)
+	for _, item := range stmt.items {
+		if item.star {
+			return nil
+		}
+		if !sqlExprReferencesOnlyPushedR73(item.expr, groupSet, mappedFields, colTypes, &metrics, seenMetric) {
+			return nil
+		}
+	}
+	if !sqlExprReferencesOnlyPushedR73(stmt.having, groupSet, mappedFields, colTypes, &metrics, seenMetric) {
+		return nil
+	}
+	aliasToExpr := make(map[string]bool, len(stmt.items))
+	for _, item := range stmt.items {
+		if item.alias != "" {
+			aliasToExpr[item.alias] = true
+		}
+	}
+	for _, ord := range stmt.orderBy {
+		if c, okC := ord.expr.(*sqlColExpr); okC && aliasToExpr[c.name] {
+			continue
+		}
+		if !sqlExprReferencesOnlyPushedR73(ord.expr, groupSet, mappedFields, colTypes, &metrics, seenMetric) {
+			return nil
+		}
+	}
+
+	baseQ := combineESQueryANDR72(andClauses, true)
+	return &sqlGroupedPushdownPlanR73{
+		searchDSL:  buildGroupedCompositeOrMetricDSLR73(baseQ, groupFields, groupCols, metrics),
+		aggMetrics: metrics,
+		groupCols:  groupCols,
+		groupKeys:  groupKeys,
+	}
+}
+
+type sqlPushedGroupBucketR73 struct {
+	rep        map[string]any
+	metricVals map[string]any
+}
+
+func bindSQLPushedMetricsR73(e sqlExpr, metrics map[string]any) sqlExpr {
+	if e == nil {
+		return nil
+	}
+	switch n := e.(type) {
+	case *sqlFuncExpr:
+		if n != nil {
+			if val, found := metrics[n.sqlExprLabel()]; found {
+				return &sqlLitExpr{val: val}
+			}
+		}
+		return n
+	case *sqlUnaryExpr:
+		return &sqlUnaryExpr{op: n.op, sub: bindSQLPushedMetricsR73(n.sub, metrics)}
+	case *sqlBinaryExpr:
+		return &sqlBinaryExpr{op: n.op, left: bindSQLPushedMetricsR73(n.left, metrics), right: bindSQLPushedMetricsR73(n.right, metrics)}
+	case *sqlIsNullExpr:
+		return &sqlIsNullExpr{sub: bindSQLPushedMetricsR73(n.sub, metrics), negate: n.negate}
+	case *sqlInExpr:
+		listCopy := make([]sqlExpr, len(n.list))
+		for i, item := range n.list {
+			listCopy[i] = bindSQLPushedMetricsR73(item, metrics)
+		}
+		return &sqlInExpr{left: bindSQLPushedMetricsR73(n.left, metrics), list: listCopy, negate: n.negate}
+	case *sqlBetweenExpr:
+		return &sqlBetweenExpr{
+			val:    bindSQLPushedMetricsR73(n.val, metrics),
+			low:    bindSQLPushedMetricsR73(n.low, metrics),
+			high:   bindSQLPushedMetricsR73(n.high, metrics),
+			negate: n.negate,
+		}
+	case *sqlLikeExpr:
+		return &sqlLikeExpr{left: bindSQLPushedMetricsR73(n.left, metrics), pattern: bindSQLPushedMetricsR73(n.pattern, metrics), negate: n.negate}
+	default:
+		return e
+	}
+}
+
+func evalSQLPushedAggExprR73(e sqlExpr, rep map[string]any, metrics map[string]any) any {
+	return evalSQLExprOnRow(bindSQLPushedMetricsR73(e, metrics), rep, nil)
+}
+
+func materializeSQLGroupedBucketsR73(plan *sqlGroupedPushdownPlanR73, searchResp map[string]any) []sqlPushedGroupBucketR73 {
+	if plan == nil || searchResp == nil {
+		return nil
+	}
+	aggsMap, _ := searchResp["aggregations"].(map[string]any)
+	if len(plan.groupCols) == 0 {
+		var total int64
+		if hitsWrap, _ := searchResp["hits"].(map[string]any); hitsWrap != nil {
+			if totMap, _ := hitsWrap["total"].(map[string]any); totMap != nil {
+				if tv, ok := normalizeESQLNumber(totMap["value"]).(int64); ok {
+					total = tv
+				}
+			}
+		}
+		mv := make(map[string]any, len(plan.aggMetrics))
+		for i, m := range plan.aggMetrics {
+			mv[m.outCol] = extractMetricValueFromESAggsR73(aggsMap, total, i, m)
+		}
+		return []sqlPushedGroupBucketR73{{rep: map[string]any{}, metricVals: mv}}
+	}
+	grpObj, _ := aggsMap["_grp"].(map[string]any)
+	rawBuckets, _ := grpObj["buckets"].([]any)
+	out := make([]sqlPushedGroupBucketR73, 0, len(rawBuckets))
+	for _, rb := range rawBuckets {
+		bm, _ := rb.(map[string]any)
+		if bm == nil {
+			continue
+		}
+		docCount, _ := normalizeESQLNumber(bm["doc_count"]).(int64)
+		rep := make(map[string]any, len(plan.groupCols)*2)
+		keyMap, _ := bm["key"].(map[string]any)
+		for gi, gc := range plan.groupCols {
+			val := normalizeESQLNumber(keyMap[fmt.Sprintf("g%d", gi)])
+			rep[gc] = val
+			rep[plan.groupKeys[gi]] = val
+		}
+		mv := make(map[string]any, len(plan.aggMetrics))
+		for i, m := range plan.aggMetrics {
+			mv[m.outCol] = extractMetricValueFromESAggsR73(bm, docCount, i, m)
+		}
+		out = append(out, sqlPushedGroupBucketR73{rep: rep, metricVals: mv})
+	}
+	return out
+}
+
+func splitESQLFromMetadataClauseR73(rest string) (string, []string) {
+	upper := strings.ToUpper(rest)
+	var metaIdx = -1
+	var metaEnd = -1
+	for i := 0; i+8 <= len(upper); i++ {
+		if upper[i:i+8] != "METADATA" {
+			continue
+		}
+		if i == 0 || !isASCIIWhitespaceR73(rest[i-1]) {
+			continue
+		}
+		if i+8 < len(rest) && !isASCIIWhitespaceR73(rest[i+8]) {
+			continue
+		}
+		metaIdx = i
+		metaEnd = i + 8
+		break
+	}
+	if metaIdx < 0 {
+		if sp := strings.Fields(rest); len(sp) > 0 {
+			return sp[0], nil
+		}
+		return strings.TrimSpace(rest), nil
+	}
+	idxTarget := strings.TrimSpace(rest[:metaIdx])
+	if sp := strings.Fields(idxTarget); len(sp) > 0 {
+		idxTarget = sp[0]
+	}
+	var metaCols []string
+	for _, mc := range strings.Split(rest[metaEnd:], ",") {
+		mc = strings.TrimSpace(mc)
+		if mc != "" {
+			metaCols = append(metaCols, mc)
+		}
+	}
+	return idxTarget, metaCols
+}
+
+func isASCIIWhitespaceR73(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+func executeESQLShowFunctionsR73() ([]map[string]any, []string, map[string]string) {
+	colOrder := []string{"name", "synopsis"}
+	colTypes := map[string]string{"name": "keyword", "synopsis": "keyword"}
+	fnList := [][2]string{
+		{"AVG", "AVG(field)"},
+		{"COUNT", "COUNT(field)"},
+		{"COUNT_DISTINCT", "COUNT_DISTINCT(field)"},
+		{"DATE_FORMAT", "DATE_FORMAT(format, date)"},
+		{"DATE_PARSE", "DATE_PARSE(format, str)"},
+		{"DATE_TRUNC", "DATE_TRUNC(interval, date)"},
+		{"KQL", "KQL(query)"},
+		{"LENGTH", "LENGTH(str)"},
+		{"LOWER", "LOWER(str)"},
+		{"MATCH", "MATCH(field, query)"},
+		{"MAX", "MAX(field)"},
+		{"MIN", "MIN(field)"},
+		{"NOW", "NOW()"},
+		{"QSTR", "QSTR(query)"},
+		{"ROUND", "ROUND(num, decimals)"},
+		{"SUBSTRING", "SUBSTRING(str, start, len)"},
+		{"SUM", "SUM(field)"},
+		{"TO_DOUBLE", "TO_DOUBLE(val)"},
+		{"TO_INTEGER", "TO_INTEGER(val)"},
+		{"TO_LONG", "TO_LONG(val)"},
+		{"TO_STRING", "TO_STRING(val)"},
+		{"TRIM", "TRIM(str)"},
+		{"UPPER", "UPPER(str)"},
+	}
+	rows := make([]map[string]any, 0, len(fnList))
+	for _, fn := range fnList {
+		rows = append(rows, map[string]any{"name": fn[0], "synopsis": fn[1]})
+	}
+	return rows, colOrder, colTypes
+}
+
+func executeESQLDescribeR73(s *Server, r *http.Request, idxTarget string) ([]map[string]any, []string, map[string]string) {
+	summary := inspectESQLFromTargetSchemasForReqR73(s, r.Context(), r, unquoteESQLIdent(idxTarget))
+	colOrder := []string{"column", "type", "mapping"}
+	colTypes := map[string]string{
+		"column":  "keyword",
+		"type":    "keyword",
+		"mapping": "keyword",
+	}
+	seen := make(map[string]bool)
+	var cols []string
+	for _, c := range summary.cols {
+		if !seen[c] && summary.allowsFieldR73(c) {
+			seen[c] = true
+			cols = append(cols, c)
+		}
+	}
+	for c := range summary.colTypes {
+		if !seen[c] && summary.allowsFieldR73(c) {
+			seen[c] = true
+			cols = append(cols, c)
+		}
+	}
+	sort.Strings(cols)
+	rows := make([]map[string]any, 0, len(cols))
+	for _, c := range cols {
+		esqlT := summary.colTypes[c]
+		if esqlT == "" {
+			esqlT = "keyword"
+		}
+		rows = append(rows, map[string]any{
+			"column":  c,
+			"type":    esqlT,
+			"mapping": esqlT,
+		})
+	}
+	return rows, colOrder, colTypes
+}
+
+// executeCompositeSearchPagesR73 executes a size:0 aggregation search via handleSearch,
+// automatically paginating _grp composite buckets via after_key when present.
+func executeCompositeSearchPagesR73(s *Server, baseReq *http.Request, indexName string, baseDSL map[string]any) (map[string]any, int, http.Header, []byte) {
+	runOnce := func(dsl map[string]any) (map[string]any, int, http.Header, []byte) {
+		bodyBytes, _ := json.Marshal(dsl)
+		subReq := baseReq.Clone(baseReq.Context())
+		subReq.Method = http.MethodPost
+		subReq.URL.RawQuery = ""
+		subReq.SetPathValue("index", indexName)
+		subReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		subReq.ContentLength = int64(len(bodyBytes))
+		rec := &asyncCaptureResponseWriter{}
+		s.handleSearch(rec, subReq)
+		if rec.code >= 400 {
+			return nil, rec.code, rec.Header(), rec.body.Bytes()
+		}
+		var resp map[string]any
+		dec := json.NewDecoder(bytes.NewReader(rec.body.Bytes()))
+		dec.UseNumber()
+		_ = dec.Decode(&resp)
+		return resp, rec.code, rec.Header(), rec.body.Bytes()
+	}
+
+	firstResp, code, hdr, raw := runOnce(baseDSL)
+	if code >= 400 || firstResp == nil {
+		return firstResp, code, hdr, raw
+	}
+	aggsMap, _ := firstResp["aggregations"].(map[string]any)
+	grpMap, _ := aggsMap["_grp"].(map[string]any)
+	afterKey, _ := grpMap["after_key"].(map[string]any)
+	if len(afterKey) == 0 {
+		return firstResp, code, hdr, raw
+	}
+	allBuckets, _ := grpMap["buckets"].([]any)
+	curDSL := deepCloneDocMap(baseDSL)
+	for page := 0; page < 100 && len(afterKey) > 0; page++ {
+		if aMap, okA := curDSL["aggs"].(map[string]any); okA {
+			if gMap, okG := aMap["_grp"].(map[string]any); okG {
+				if cMap, okC := gMap["composite"].(map[string]any); okC {
+					cMap["after"] = afterKey
+				}
+			}
+		}
+		nextResp, nextCode, nextHdr, nextRaw := runOnce(curDSL)
+		if nextCode >= 400 || nextResp == nil {
+			return nextResp, nextCode, nextHdr, nextRaw
+		}
+		nAggs, _ := nextResp["aggregations"].(map[string]any)
+		nGrp, _ := nAggs["_grp"].(map[string]any)
+		nBuckets, _ := nGrp["buckets"].([]any)
+		if len(nBuckets) == 0 {
+			break
+		}
+		allBuckets = append(allBuckets, nBuckets...)
+		afterKey, _ = nGrp["after_key"].(map[string]any)
+	}
+	grpMap["buckets"] = allBuckets
+	delete(grpMap, "after_key")
+	return firstResp, code, hdr, raw
 }

@@ -440,6 +440,9 @@ type Server struct {
 	loggerMu                      sync.RWMutex
 	logger                        *slog.Logger
 	asyncTaskSem                  chan struct{}
+	autoPromoteWg                 sync.WaitGroup
+	autoPromoteMu                 sync.Mutex
+	autoPromoteActive             map[string]bool
 	internalClusterState          *internalClusterStateR67
 	esDistributionMu              sync.RWMutex
 	esDistribution                string
@@ -939,6 +942,15 @@ func (s *Server) Close(ctx context.Context) error {
 	if asyncBudget > 0 {
 		asyncCtx, asyncCancel := context.WithTimeout(drainCtx, asyncBudget)
 		s.waitAsyncTasksDrainR68(asyncCtx)
+		autoPromoteDone := make(chan struct{})
+		go func() {
+			s.autoPromoteWg.Wait()
+			close(autoPromoteDone)
+		}()
+		select {
+		case <-autoPromoteDone:
+		case <-asyncCtx.Done():
+		}
 		asyncCancel()
 	}
 	flushCtx := drainCtx
@@ -1316,17 +1328,7 @@ func (s *Server) syncCatalogFromBackend(ctx context.Context) error {
 }
 
 func (s *Server) persistDataStream(ctx context.Context, name string, ds map[string]any) {
-	s.recordCatalogLocalWriteR71("data_stream", name)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		if raw, err := json.Marshal(ds); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "data_stream",
-				EntityKey:      name,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	s.upsertCatalogJSONEntityR72(ctx, "data_stream", name, ds)
 }
 
 func (s *Server) deleteDataStreamCatalog(ctx context.Context, name string) {
@@ -1334,17 +1336,7 @@ func (s *Server) deleteDataStreamCatalog(ctx context.Context, name string) {
 }
 
 func (s *Server) persistILMPolicy(ctx context.Context, name string, pol map[string]any) {
-	s.recordCatalogLocalWriteR71("ilm_policy", name)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		if raw, err := json.Marshal(pol); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "ilm_policy",
-				EntityKey:      name,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	s.upsertCatalogJSONEntityR72(ctx, "ilm_policy", name, pol)
 }
 
 func (s *Server) deleteILMPolicyCatalog(ctx context.Context, name string) {
@@ -1355,42 +1347,17 @@ func (s *Server) persistTemplate(ctx context.Context, name string, tpl esast.Ind
 	s.recordCatalogLocalWriteR71("template", name)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := marshalTemplatePreservingEmptyMaps(tpl); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "template",
-				EntityKey:      name,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
+			s.upsertCatalogEntryCheckedR73(ctx, cb, "template", name, string(raw))
 		}
 	}
 }
 
 func (s *Server) persistComponentTemplate(ctx context.Context, name string, comp map[string]any) {
-	s.recordCatalogLocalWriteR71("component_template", name)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		if raw, err := json.Marshal(comp); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "component_template",
-				EntityKey:      name,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	s.upsertCatalogJSONEntityR72(ctx, "component_template", name, comp)
 }
 
 func (s *Server) persistIngestPipeline(ctx context.Context, id string, body map[string]any) {
-	s.recordCatalogLocalWriteR71("pipeline", id)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		if raw, err := json.Marshal(body); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "pipeline",
-				EntityKey:      id,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	s.upsertCatalogJSONEntityR72(ctx, "pipeline", id, body)
 }
 
 func (s *Server) deleteIngestPipelineCatalog(ctx context.Context, id string) {
@@ -1398,17 +1365,7 @@ func (s *Server) deleteIngestPipelineCatalog(ctx context.Context, id string) {
 }
 
 func (s *Server) persistEnrichPolicy(ctx context.Context, name string, body map[string]any) {
-	s.recordCatalogLocalWriteR71("enrich_policy", name)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		if raw, err := json.Marshal(body); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "enrich_policy",
-				EntityKey:      name,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	s.upsertCatalogJSONEntityR72(ctx, "enrich_policy", name, body)
 }
 
 func (s *Server) deleteEnrichPolicyCatalog(ctx context.Context, name string) {
@@ -1557,12 +1514,7 @@ func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *
 				payload = string(raw)
 			}
 		}
-		_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-			EntityType:     "index",
-			EntityKey:      indexName,
-			PayloadJSON:    payload,
-			UpdatedEpochMs: s.allocVersion(0),
-		})
+		s.upsertCatalogEntryCheckedR73(ctx, cb, "index", indexName, payload)
 	}
 }
 
@@ -1596,12 +1548,7 @@ func (s *Server) persistAlias(ctx context.Context, aliasName string, targets []s
 			raw, err = json.Marshal(targets)
 		}
 		if err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "alias",
-				EntityKey:      aliasName,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
+			s.upsertCatalogEntryCheckedR73(ctx, cb, "alias", aliasName, string(raw))
 		}
 	}
 }
@@ -1623,22 +1570,38 @@ func cloneMapExcludingKeysR71(src map[string]any, dropKeys ...string) map[string
 	return cp
 }
 
+func (s *Server) logCatalogErrorR73(op, entityType, entityKey string, err error) {
+	if s == nil || err == nil {
+		return
+	}
+	s.loggerMu.RLock()
+	lg := s.logger
+	s.loggerMu.RUnlock()
+	if lg != nil {
+		lg.Warn("catalog persistence operation failed", "op", op, "entity_type", entityType, "entity_key", entityKey, "err", err)
+	}
+}
+
+func (s *Server) upsertCatalogEntryCheckedR73(ctx context.Context, cb CatalogBackend, entityType, entityKey, payloadJSON string) {
+	if s == nil || cb == nil || entityType == "" || entityKey == "" {
+		return
+	}
+	if err := cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
+		EntityType:     entityType,
+		EntityKey:      entityKey,
+		PayloadJSON:    payloadJSON,
+		UpdatedEpochMs: s.allocVersion(0),
+	}); err != nil {
+		s.logCatalogErrorR73("upsert", entityType, entityKey, err)
+	}
+}
+
 func (s *Server) persistSecurityUserCatalogR71(ctx context.Context, username string, userObj map[string]any) {
 	if s == nil || username == "" || userObj == nil {
 		return
 	}
-	s.recordCatalogLocalWriteR71("security_user", username)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		sanitized := cloneMapExcludingKeysR71(userObj, "password")
-		if raw, err := json.Marshal(sanitized); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "security_user",
-				EntityKey:      username,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	sanitized := cloneMapExcludingKeysR71(userObj, "password")
+	s.upsertCatalogJSONEntityR72(ctx, "security_user", username, sanitized)
 }
 
 func (s *Server) deleteSecurityUserCatalogR71(ctx context.Context, username string) {
@@ -1646,20 +1609,7 @@ func (s *Server) deleteSecurityUserCatalogR71(ctx context.Context, username stri
 }
 
 func (s *Server) persistSecurityRoleCatalogR71(ctx context.Context, roleName string, roleObj map[string]any) {
-	if s == nil || roleName == "" || roleObj == nil {
-		return
-	}
-	s.recordCatalogLocalWriteR71("security_role", roleName)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		if raw, err := json.Marshal(roleObj); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "security_role",
-				EntityKey:      roleName,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	s.upsertCatalogJSONEntityR72(ctx, "security_role", roleName, roleObj)
 }
 
 func (s *Server) deleteSecurityRoleCatalogR71(ctx context.Context, roleName string) {
@@ -1670,18 +1620,8 @@ func (s *Server) persistSecurityAPIKeyCatalogR71(ctx context.Context, keyID stri
 	if s == nil || keyID == "" || keyObj == nil {
 		return
 	}
-	s.recordCatalogLocalWriteR71("security_api_key", keyID)
-	if cb, ok := s.backend.(CatalogBackend); ok {
-		sanitized := cloneMapExcludingKeysR71(keyObj, "api_key", "secret", "encoded")
-		if raw, err := json.Marshal(sanitized); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "security_api_key",
-				EntityKey:      keyID,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
-		}
-	}
+	sanitized := cloneMapExcludingKeysR71(keyObj, "api_key", "secret", "encoded")
+	s.upsertCatalogJSONEntityR72(ctx, "security_api_key", keyID, sanitized)
 }
 
 func (s *Server) persistClusterSettingsCatalogR71(ctx context.Context) {
@@ -1697,12 +1637,7 @@ func (s *Server) persistClusterSettingsCatalogR71(ctx context.Context) {
 		}
 		s.mu.RUnlock()
 		if raw, err := json.Marshal(payloadMap); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     "cluster_settings",
-				EntityKey:      "settings",
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
+			s.upsertCatalogEntryCheckedR73(ctx, cb, "cluster_settings", "settings", string(raw))
 		}
 	}
 }
@@ -1714,12 +1649,7 @@ func (s *Server) upsertCatalogJSONEntityR72(ctx context.Context, entityType, ent
 	s.recordCatalogLocalWriteR71(entityType, entityKey)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(payload); err == nil {
-			_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-				EntityType:     entityType,
-				EntityKey:      entityKey,
-				PayloadJSON:    string(raw),
-				UpdatedEpochMs: s.allocVersion(0),
-			})
+			s.upsertCatalogEntryCheckedR73(ctx, cb, entityType, entityKey, string(raw))
 		}
 	}
 }
@@ -1764,16 +1694,80 @@ func (s *Server) deleteInferenceEndpointCatalogR72(ctx context.Context, inferenc
 	s.deleteCatalogEntity(ctx, "inference_endpoint", inferenceID)
 }
 
+func (s *Server) persistSynonymSetCatalogR73(ctx context.Context, setID string, rules []map[string]any) {
+	if s == nil || setID == "" {
+		return
+	}
+	cloned := make([]map[string]any, 0, len(rules))
+	for _, rm := range rules {
+		if rm != nil {
+			cloned = append(cloned, deepCloneDocMap(rm))
+		}
+	}
+	s.upsertCatalogJSONEntityR72(ctx, "synonym_set", setID, map[string]any{"rules": cloned})
+}
+
+func (s *Server) deleteSynonymSetCatalogR73(ctx context.Context, setID string) {
+	s.deleteCatalogEntity(ctx, "synonym_set", setID)
+}
+
+func (s *Server) persistQueryRulesetCatalogR73(ctx context.Context, rulesetID string, rules []map[string]any) {
+	if s == nil || rulesetID == "" {
+		return
+	}
+	cloned := make([]map[string]any, 0, len(rules))
+	for _, rm := range rules {
+		if rm != nil {
+			cloned = append(cloned, deepCloneDocMap(rm))
+		}
+	}
+	s.upsertCatalogJSONEntityR72(ctx, "query_ruleset", rulesetID, map[string]any{"rules": cloned})
+}
+
+func (s *Server) deleteQueryRulesetCatalogR73(ctx context.Context, rulesetID string) {
+	s.deleteCatalogEntity(ctx, "query_ruleset", rulesetID)
+}
+
+func (s *Server) persistSecurityRoleMappingCatalogR73(ctx context.Context, mappingName string, mappingObj map[string]any) {
+	s.upsertCatalogJSONEntityR72(ctx, "security_role_mapping", mappingName, mappingObj)
+}
+
+func (s *Server) deleteSecurityRoleMappingCatalogR73(ctx context.Context, mappingName string) {
+	s.deleteCatalogEntity(ctx, "security_role_mapping", mappingName)
+}
+
+func (s *Server) persistSecurityPrivilegeAppCatalogR73(ctx context.Context, appName string, appPrivs map[string]map[string]any) {
+	if s == nil || appName == "" {
+		return
+	}
+	if len(appPrivs) == 0 {
+		s.deleteCatalogEntity(ctx, "security_privilege", appName)
+		return
+	}
+	payload := make(map[string]any, len(appPrivs))
+	for privName, spec := range appPrivs {
+		if spec != nil {
+			payload[privName] = deepCloneDocMap(spec)
+		}
+	}
+	s.upsertCatalogJSONEntityR72(ctx, "security_privilege", appName, payload)
+}
+
+func (s *Server) persistSecurityServiceTokenCatalogR73(ctx context.Context, fullKey string, tokObj map[string]any) {
+	s.upsertCatalogJSONEntityR72(ctx, "security_service_token", fullKey, tokObj)
+}
+
+func (s *Server) deleteSecurityServiceTokenCatalogR73(ctx context.Context, fullKey string) {
+	s.deleteCatalogEntity(ctx, "security_service_token", fullKey)
+}
+
 func (s *Server) deleteCatalogEntity(ctx context.Context, entityType, entityKey string) {
 	s.recordCatalogLocalWriteR71(entityType, entityKey)
 	if cb, ok := s.backend.(CatalogBackend); ok {
-		_ = cb.DeleteCatalogEntry(ctx, s.dorisDB, entityType, entityKey)
-		_ = cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
-			EntityType:     entityType,
-			EntityKey:      entityKey,
-			PayloadJSON:    "__DELETED__",
-			UpdatedEpochMs: s.allocVersion(0),
-		})
+		if err := cb.DeleteCatalogEntry(ctx, s.dorisDB, entityType, entityKey); err != nil {
+			s.logCatalogErrorR73("delete", entityType, entityKey, err)
+		}
+		s.upsertCatalogEntryCheckedR73(ctx, cb, entityType, entityKey, "__DELETED__")
 	}
 }
 
@@ -2024,7 +2018,7 @@ func (s *Server) Handler() http.Handler {
 		case segs[0] == "_search" && len(segs) >= 2 && segs[1] == "pipeline":
 			s.handleSearchPipelineR71(w, r, segs)
 			return
-		case segs[0] == "_plugins":
+		case segs[0] == "_plugins", segs[0] == "_opendistro":
 			s.handleOpenSearchPluginsR71(w, r, segs)
 			return
 		case segs[0] == "_fleet" || (len(segs) == 3 && segs[1] == "_fleet"):
@@ -3035,7 +3029,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 			luceneVer = "10.1.0"
 			minIdxVer = "2.0.0"
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 			"name":         "doris-es-proxy",
 			"cluster_name": "apache-doris-search-cluster",
 			"cluster_uuid": "doris-es-0000-0000-0000-000000000001",
@@ -3065,7 +3059,7 @@ func (s *Server) handleRootHandshake(w http.ResponseWriter, r *http.Request) {
 		minWire = "7.17.0"
 		minIdx = "7.0.0"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 		"name":         "doris-es-proxy",
 		"cluster_name": "apache-doris-search-cluster",
 		"cluster_uuid": "doris-es-0000-0000-0000-000000000001",

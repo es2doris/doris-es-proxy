@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound67CovAnalysis_BuildTokenFilterErrorsAndEdges(t *testing.T) {
+	t.Parallel()
 	bctx := filterBuildContext{
 		opts: Options{
 			ResolveResourcePath: func(key, path string) ([]string, error) {
@@ -467,6 +468,7 @@ func TestRound67CovAnalysis_BuildTokenFilterErrorsAndEdges(t *testing.T) {
 }
 
 func TestRound67CovAnalysis_CompoundFiltersWordDelimiterSynonyms(t *testing.T) {
+	t.Parallel()
 	bctx := filterBuildContext{
 		opts: Options{
 			ResolveResourcePath: func(key, path string) ([]string, error) {
@@ -796,6 +798,7 @@ func TestRound67CovAnalysis_CompoundFiltersWordDelimiterSynonyms(t *testing.T) {
 }
 
 func TestRound67CovAnalysis_PluginsKuromojiNoriICUSmartCNStempel(t *testing.T) {
+	t.Parallel()
 	bctx := filterBuildContext{
 		opts: Options{
 			ResolveResourcePath: func(key, path string) ([]string, error) {
@@ -1138,6 +1141,7 @@ func TestRound67CovAnalysis_PluginsKuromojiNoriICUSmartCNStempel(t *testing.T) {
 }
 
 func TestRound67CovAnalysis_PhoneticEncodersAndFilterBranches(t *testing.T) {
+	t.Parallel()
 	bctx := filterBuildContext{}
 	for _, tc := range []struct {
 		name string
@@ -1228,6 +1232,7 @@ func TestRound67CovAnalysis_PhoneticEncodersAndFilterBranches(t *testing.T) {
 }
 
 func TestRound67CovAnalysis_AnalyzersTokenizersCharFiltersScriptNormalizers(t *testing.T) {
+	t.Parallel()
 	// 1. Analyzers error & edge paths (`analyzers.go`)
 	for _, tc := range []struct {
 		typ string

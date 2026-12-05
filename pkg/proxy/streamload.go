@@ -21,7 +21,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -1175,7 +1177,7 @@ func isNonRetryableStreamLoadErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if err == context.Canceled || err == context.DeadlineExceeded {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	msg := err.Error()
@@ -1199,8 +1201,16 @@ func sanitizeStreamLoadLabelR68(raw string) string {
 	return b.String()
 }
 
+var streamLoadInstanceSaltR73 = func() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("%x", time.Now().UnixNano()&0xffffffff)
+}()
+
 func buildStreamLoadBatchLabelR68(table string) string {
-	suffix := fmt.Sprintf("_%d_%d", time.Now().UnixNano(), atomic.AddUint64(&streamLoadLabelSeq, 1))
+	suffix := fmt.Sprintf("_%s_%d_%d", streamLoadInstanceSaltR73, time.Now().UnixNano(), atomic.AddUint64(&streamLoadLabelSeq, 1))
 	const prefix = "es_proxy_"
 	maxTbl := 128 - len(prefix) - len(suffix)
 	cleanTbl := sanitizeStreamLoadLabelR68(schema.SanitizeDorisIdentifier(table))
@@ -1429,6 +1439,11 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		if isPublishTimeout && syncRefresh {
 			pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
 			if pollState == "VISIBLE" {
+				if slResp.NumberFilteredRows > 0 {
+					detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
+					return fmt.Errorf("doris stream load filtered %d/%d rows: %s (error_url=%s detail=%s)",
+						slResp.NumberFilteredRows, slResp.NumberTotalRows, slResp.Message, slResp.ErrorURL, detail)
+				}
 				if resp.Request != nil && resp.Request.URL != nil &&
 					c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
 					resolvedBase := streamLoadNormalizedBase(resp.Request.URL)

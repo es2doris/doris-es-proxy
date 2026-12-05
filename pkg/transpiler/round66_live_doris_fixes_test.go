@@ -80,6 +80,7 @@ func assertNoNestedLambdaSQLR66(t *testing.T, sqlStr string) {
 }
 
 func TestRound66FlatNestedKNNAndCosineL2GuardSQL(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"publish_date": {"type": "keyword"},
@@ -155,6 +156,7 @@ func TestRound66FlatNestedKNNAndCosineL2GuardSQL(t *testing.T) {
 }
 
 func TestRound66FlatMultiLevelNestedAndSortSQL(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"src_uid": {"type": "keyword", "copy_to": "uids"},
@@ -315,6 +317,7 @@ func TestRound66FlatMultiLevelNestedAndSortSQL(t *testing.T) {
 }
 
 func TestRound66AppendLateralViewToFromClause(t *testing.T) {
+	t.Parallel()
 	lv := "LATERAL VIEW EXPLODE(`f__tags`) `_lv` AS `_tag`"
 	if got, want := appendLateralViewToFromClause("`db`.`tbl`", lv), "`db`.`tbl` "+lv; got != want {
 		t.Fatalf("plain table:\ngot:  %s\nwant: %s", got, want)
@@ -335,6 +338,7 @@ func TestRound66AppendLateralViewToFromClause(t *testing.T) {
 }
 
 func TestRound66EmptyNestedAggAvgWeightCastAndTSIDSort(t *testing.T) {
+	t.Parallel()
 	// 1. Unmapped empty-index nested agg should still emit AggsSQL when DorisTable != "".
 	emptySch := schema.CompileIndexSchema("es_db", "empty_tbl", &esast.MappingSpec{})
 	trEmpty := NewTranspiler(emptySch, TranspilerOptions{})
@@ -416,6 +420,7 @@ func TestRound66EmptyNestedAggAvgWeightCastAndTSIDSort(t *testing.T) {
 }
 
 func TestRound66LowerJSONTypeAndIsNullNegationSQL(t *testing.T) {
+	t.Parallel()
 	sch := mustCompileTestSchemaR62(t, `{
 		"properties": {
 			"publish_date": {"type": "keyword"},

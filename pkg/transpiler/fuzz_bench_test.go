@@ -27,6 +27,7 @@ import (
 )
 
 func TestSQLInjectionEscapingAndSubAggregations(t *testing.T) {
+	t.Parallel()
 	mappingJSON := []byte(`{
 		"properties": {
 			"serviceType": {"type": "keyword"},

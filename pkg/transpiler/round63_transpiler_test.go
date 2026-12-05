@@ -63,6 +63,7 @@ func mustSearchPlanR63(t *testing.T, tr *Transpiler, rawQueryJSON string) *Execu
 }
 
 func TestRound63_F10_QuoteDorisJSONPathAndTSIDOrder(t *testing.T) {
+	t.Parallel()
 	nested, dotted, hasDot := BuildQuotedDorisJSONPaths(`a"b\c.d*e[0]`)
 	if !hasDot {
 		t.Fatalf("expected hasDot=true")
@@ -200,6 +201,7 @@ func TestRound63_F10_QuoteDorisJSONPathAndTSIDOrder(t *testing.T) {
 }
 
 func TestRound63_F12_BM25ScoringAndCustomSimilarities(t *testing.T) {
+	t.Parallel()
 	k1Custom := 1.8
 	bCustom := 0.4
 	idx := mustCompileSchemaR63(t, "bm25_idx", `{
@@ -269,6 +271,7 @@ func TestRound63_F12_BM25ScoringAndCustomSimilarities(t *testing.T) {
 }
 
 func TestRound63_F11_ExactMappersAndAggregations(t *testing.T) {
+	t.Parallel()
 	// 1. `NormalizeUnsignedLongRangeBoundsExactR63` edge cases.
 	if _, _, _, lte, ok := NormalizeUnsignedLongRangeBoundsExactR63(nil, nil, "18446744073709551614.5", nil); !ok || lte != uint64(18446744073709551614) {
 		t.Fatalf("expected exact big.Rat floor 18446744073709551614, got ok=%v lte=%v", ok, lte)
@@ -442,6 +445,7 @@ func TestRound63_F11_ExactMappersAndAggregations(t *testing.T) {
 }
 
 func TestRound63_F13_VectorSearchNestedQuantizedAndSparse(t *testing.T) {
+	t.Parallel()
 	idx := mustCompileSchemaR63(t, "vec_idx", `{
 		"properties": {
 			"root_tag": {"type": "keyword"},
@@ -564,6 +568,7 @@ func TestRound63_F13_VectorSearchNestedQuantizedAndSparse(t *testing.T) {
 }
 
 func TestRound63_F17_F20_IntervalsAnalysisRangeAndBroadCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Disjunction rewrite in `EvaluateIntervalsRuleWithFieldLookup` + `ScoreIntervalsSpans`.
 	var rule esast.IntervalsRule
 	if err := json.Unmarshal([]byte(`{
@@ -744,6 +749,7 @@ func TestRound63_F17_F20_IntervalsAnalysisRangeAndBroadCoverage(t *testing.T) {
 }
 
 func TestRound63_SubAggsHistogramLuceneAndScriptCoverage(t *testing.T) {
+	t.Parallel()
 	anCfg, err := analysis.ParseIndexAnalysisConfig(map[string]any{
 		"analysis": map[string]any{
 			"filter": map[string]any{
@@ -920,6 +926,7 @@ func TestRound63_SubAggsHistogramLuceneAndScriptCoverage(t *testing.T) {
 }
 
 func TestRound63_AdditionalAggsPredicatesKNNAndMLTCoverage(t *testing.T) {
+	t.Parallel()
 	idx := mustCompileSchemaR63(t, "cov_idx", `{
 		"properties": {
 			"title": {"type": "text"},
@@ -1077,6 +1084,7 @@ func TestRound63_AdditionalAggsPredicatesKNNAndMLTCoverage(t *testing.T) {
 }
 
 func TestRound63_DeepCompositeNestedPrefilterSpanAndGeoSortCoverage(t *testing.T) {
+	t.Parallel()
 	idx := mustCompileSchemaR63(t, "deep_cov_idx", `{
 		"runtime": {
 			"rt_kw": {"type": "keyword"}
@@ -1249,6 +1257,7 @@ func TestRound63_DeepCompositeNestedPrefilterSpanAndGeoSortCoverage(t *testing.T
 }
 
 func TestRound63_MatchRangeFieldSortAndScriptTailCoverage(t *testing.T) {
+	t.Parallel()
 	idx := mustCompileSchemaR63(t, "tail_cov_idx", `{
 		"properties": {
 			"title": {"type": "text", "analyzer": "stop"},

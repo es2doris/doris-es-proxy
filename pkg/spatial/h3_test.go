@@ -74,6 +74,7 @@ func assertRingMatches(t *testing.T, label string, got, want [][2]float64, tol f
 }
 
 func TestUpstreamSpatialLocationsAndResolutions(t *testing.T) {
+	t.Parallel()
 	// Points from 80_geohex_grid.yml, 80_geohex_grid_geo_shape.yml, and 90_geo_grid_query.yml
 	cases := []struct {
 		name     string
@@ -164,6 +165,7 @@ func TestUpstreamSpatialLocationsAndResolutions(t *testing.T) {
 }
 
 func TestUpstream100GeoGridIngestBoundariesAndHierarchy(t *testing.T) {
+	t.Parallel()
 	// Concrete hierarchy and exact 14 polygon boundaries from 100_geo_grid_ingest.yml
 	cellHex := "811fbffffffffff"
 	wantParent := "801ffffffffffff"
@@ -282,6 +284,7 @@ func TestUpstream100GeoGridIngestBoundariesAndHierarchy(t *testing.T) {
 }
 
 func TestBBoxGridDiskPentagonsAndValidation(t *testing.T) {
+	t.Parallel()
 	// Bounds from 80_geohex_grid.yml: top_left POINT(4.9 52.4), bottom_right POINT(5.0 52.3)
 	cells, err := BBoxToCells(52.4, 4.9, 52.3, 5.0, 5)
 	if err != nil {
@@ -389,6 +392,7 @@ func TestBBoxGridDiskPentagonsAndValidation(t *testing.T) {
 }
 
 func TestRound65H3RotationsAzimuthAndSafetyCaps(t *testing.T) {
+	t.Parallel()
 	// 1. getRes0Cells: 122 unique valid resolution-0 base cells (12 pentagons, 110 hexagons).
 	res0 := getRes0Cells()
 	if len(res0) != numBaseCells {

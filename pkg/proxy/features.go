@@ -1204,7 +1204,7 @@ func (s *Server) handleDorisShadowStats(w http.ResponseWriter, _ *http.Request) 
 	})
 }
 
-// handleResolveIndex implements `GET /_resolve/index/{name}` for Kibana 8.x Data Views & Grafana 10+.
+// matchMultiWildcardWithExclusions evaluates comma-delimited positive and negative wildcard patterns.
 func matchMultiWildcardWithExclusions(rawPattern, candidate string) bool {
 	if rawPattern == "" || rawPattern == "*" || rawPattern == "_all" {
 		return true
@@ -1229,10 +1229,6 @@ func matchMultiWildcardWithExclusions(rawPattern, candidate string) bool {
 		}
 	}
 	return matchedPos && !excluded
-}
-
-func (s *Server) handleResolveIndex(w http.ResponseWriter, r *http.Request) {
-	s.serveResolveIndexR63Admin(w, r)
 }
 
 func extractDataStreamBackingIndexNames(ds map[string]any) []string {
@@ -2454,7 +2450,7 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 	s.mu.Unlock()
 	s.persistIndex(ctx, idxName, compiled)
 	s.invalidateBM25ForIndexR67(idxName)
-	s.queryCache.InvalidateAll()
+	s.queryCache.InvalidateIndices(idxName)
 	clearTrackerFreq()
 	releaseDDL()
 
@@ -2473,19 +2469,59 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 					defer s.releaseAsyncTaskSlot()
 					defer cancel()
 					defer s.getTaskRegistry().pruneCompletedTasks()
-					s.backfillIndexSchema(bgCtx, compiled)
+					bfErr := s.backfillIndexSchemaPreserveVersionR63(bgCtx, idxName, compiled)
 					s.invalidateBM25ForIndexR67(idxName)
-					s.queryCache.InvalidateAll()
-					entry.markDone(map[string]any{"acknowledged": true, "index": idxName, "field": cleanField}, nil)
+					s.queryCache.InvalidateIndices(idxName)
+					var errPayload map[string]any
+					if bfErr != nil {
+						s.logCatalogErrorR73("backfill", "index", idxName, bfErr)
+						errPayload = map[string]any{"type": "exception", "reason": bfErr.Error()}
+					}
+					entry.markDone(map[string]any{"acknowledged": bfErr == nil, "index": idxName, "field": cleanField}, errPayload)
 				}()
 			}
 		} else {
-			s.backfillIndexSchema(ctx, compiled)
+			if bfErr := s.backfillIndexSchemaPreserveVersionR63(ctx, idxName, compiled); bfErr != nil {
+				s.logCatalogErrorR73("backfill", "index", idxName, bfErr)
+			}
 			s.invalidateBM25ForIndexR67(idxName)
-			s.queryCache.InvalidateAll()
+			s.queryCache.InvalidateIndices(idxName)
 		}
 	}
 	return ddls, nil
+}
+
+// scheduleAutoPromoteFieldR73 asynchronously promotes a hot unindexed field off the search request path.
+func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
+	cleanIdx := strings.TrimSpace(idxName)
+	cleanField := strings.TrimSpace(field)
+	if s == nil || cleanIdx == "" || cleanField == "" || s.IsReadyzDraining() {
+		return
+	}
+	key := cleanIdx + "\x00" + cleanField
+	s.autoPromoteMu.Lock()
+	if s.autoPromoteActive == nil {
+		s.autoPromoteActive = make(map[string]bool)
+	}
+	if s.autoPromoteActive[key] || len(s.autoPromoteActive) >= 64 {
+		s.autoPromoteMu.Unlock()
+		return
+	}
+	s.autoPromoteActive[key] = true
+	s.autoPromoteWg.Add(1)
+	s.autoPromoteMu.Unlock()
+
+	go func() {
+		defer s.autoPromoteWg.Done()
+		defer func() {
+			s.autoPromoteMu.Lock()
+			delete(s.autoPromoteActive, key)
+			s.autoPromoteMu.Unlock()
+		}()
+		bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = s.promoteFieldInternal(bgCtx, cleanIdx, cleanField, "keyword")
+	}()
 }
 
 func lookupFieldPropertyByPath(props map[string]esast.FieldProperty, segs []string) (esast.FieldProperty, bool) {
@@ -2532,7 +2568,11 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		var buf bytes.Buffer
 		ids := make([]string, 0, len(hits))
 		for _, h := range hits {
-			shredded, err := schema.ShredDocument(newSchema, h.ID, h.Version+1, false, h.Source)
+			ver := h.Version
+			if ver <= 0 {
+				ver = 1
+			}
+			shredded, err := schema.ShredDocument(newSchema, h.ID, ver, false, h.Source)
 			if err != nil {
 				continue
 			}

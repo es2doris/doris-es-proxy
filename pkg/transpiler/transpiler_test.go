@@ -68,6 +68,7 @@ func buildTestTranspiler(t *testing.T) *Transpiler {
 }
 
 func TestTranspileOpenMetadataSearchAndFacetAggregations(t *testing.T) {
+	t.Parallel()
 	tr := buildTestTranspiler(t)
 	searchJSON := `{
 		"from": 0,
@@ -190,6 +191,7 @@ func TestTranspileOpenMetadataSearchAndFacetAggregations(t *testing.T) {
 }
 
 func TestTranspileAllClauses_KNN_Lucene_Aggs_Collapse_SearchAfter(t *testing.T) {
+	t.Parallel()
 	rawMapping := `{
 		"properties": {
 			"name": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
@@ -362,6 +364,7 @@ func TestTranspileAllClauses_KNN_Lucene_Aggs_Collapse_SearchAfter(t *testing.T) 
 }
 
 func TestCriticalBug2_FulltextInSelect_MinimumShouldMatch_LuceneRangeAndExists_DotProduct(t *testing.T) {
+	t.Parallel()
 	mappingJSON := `{
 		"properties": {
 			"title": {"type": "text"},
@@ -612,6 +615,7 @@ func TestCriticalBug2_FulltextInSelect_MinimumShouldMatch_LuceneRangeAndExists_D
 }
 
 func TestTranspiler_DeepEvalCorrectnessFixes(t *testing.T) {
+	t.Parallel()
 	mappingJSON := `{
 		"properties": {
 			"host": {
@@ -749,6 +753,7 @@ func TestTranspiler_DeepEvalCorrectnessFixes(t *testing.T) {
 }
 
 func TestTranspiler_Round3DeepEvalFixes(t *testing.T) {
+	t.Parallel()
 	rawMapping := `{
 		"properties": {
 			"title": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
@@ -894,6 +899,7 @@ func TestTranspiler_Round3DeepEvalFixes(t *testing.T) {
 }
 
 func TestTranspilerRound28ComprehensiveCoverage(t *testing.T) {
+	t.Parallel()
 	mappingJSON := `{
 		"properties": {
 			"service": {"type": "keyword"},
@@ -1057,6 +1063,7 @@ func TestTranspilerRound28ComprehensiveCoverage(t *testing.T) {
 }
 
 func TestRound29TranspilerNestedDateBoundsRelativeNestedPathsLuceneExistsAndSubAggs(t *testing.T) {
+	t.Parallel()
 	rawMapping := `{
 		"properties": {
 			"service": {"type": "keyword"},
@@ -1208,6 +1215,7 @@ func TestRound29TranspilerNestedDateBoundsRelativeNestedPathsLuceneExistsAndSubA
 }
 
 func TestRound30BoostZeroFuzzyCaseInsensitiveTermsSetAndRelativeNestedSubAggs(t *testing.T) {
+	t.Parallel()
 	rawMap := `{
 		"properties": {
 			"service": {"type": "keyword"},
@@ -1338,6 +1346,7 @@ func TestRound30BoostZeroFuzzyCaseInsensitiveTermsSetAndRelativeNestedSubAggs(t 
 }
 
 func TestRound31BugFixesAndUntestedSubsystems(t *testing.T) {
+	t.Parallel()
 	rawMap := `{
 		"properties": {
 			"svc_name":   {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
@@ -1806,6 +1815,7 @@ func mustJSONString(s string) string {
 }
 
 func TestRound32NestedDateQueriesMultiValuedIPsLuceneAndStringStats(t *testing.T) {
+	t.Parallel()
 	rawMapping := `{
 		"properties": {
 			"status": {"type": "constant_keyword", "value": "active"},
@@ -1949,6 +1959,7 @@ func TestRound32NestedDateQueriesMultiValuedIPsLuceneAndStringStats(t *testing.T
 }
 
 func TestRound33TranspilerDateFormatsNestedNullsMultiTermsMsmAndLucene(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -2091,6 +2102,7 @@ func TestRound33TranspilerDateFormatsNestedNullsMultiTermsMsmAndLucene(t *testin
 }
 
 func TestRound34NestedParentCorrelationTermsCaseInsensitiveLuceneEscapedRangeMustNotNullAndDateSortAfter(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -2190,6 +2202,7 @@ func TestRound34NestedParentCorrelationTermsCaseInsensitiveLuceneEscapedRangeMus
 }
 
 func TestRound41TranspilerNestedNotIndexedLuceneMetaSortUnmappedAndPhraseSlop(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -2275,6 +2288,7 @@ func TestRound41TranspilerNestedNotIndexedLuceneMetaSortUnmappedAndPhraseSlop(t 
 }
 
 func TestRound42LuceneDocValuesScaledFloatSortSearchAfterTermsSetDedupAndNullValueMatch(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -2375,6 +2389,7 @@ func TestRound42LuceneDocValuesScaledFloatSortSearchAfterTermsSetDedupAndNullVal
 }
 
 func TestRound43ScriptSortNestedGeoSortGeohashMissingBucketLuceneAndCollapseArray(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -2539,6 +2554,7 @@ func TestRound43ScriptSortNestedGeoSortGeohashMissingBucketLuceneAndCollapseArra
 }
 
 func TestRound44TranspilerNestedMultiFieldLuceneRangeDateZoneDoris4SearchAndMinScore(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -2725,6 +2741,7 @@ func TestRound44TranspilerNestedMultiFieldLuceneRangeDateZoneDoris4SearchAndMinS
 }
 
 func TestRound45TranspilerLuceneDateMathRangeBoostsAndNestedSort(t *testing.T) {
+	t.Parallel()
 	spec := esast.MappingSpec{
 		Dynamic: true,
 		Properties: map[string]esast.FieldProperty{
@@ -2838,6 +2855,7 @@ func TestRound45TranspilerLuceneDateMathRangeBoostsAndNestedSort(t *testing.T) {
 }
 
 func TestRound46TranspilerGeoDecayLuceneAndTermsAggNormalizer(t *testing.T) {
+	t.Parallel()
 	spec := esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"title":      {Type: "text"},
@@ -2972,6 +2990,7 @@ func TestRound46TranspilerGeoDecayLuceneAndTermsAggNormalizer(t *testing.T) {
 }
 
 func TestRound47TranspilerSpecCompliance(t *testing.T) {
+	t.Parallel()
 	spec := esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"title":      {Type: "text"},
@@ -3179,6 +3198,7 @@ func TestRound47TranspilerSpecCompliance(t *testing.T) {
 }
 
 func TestRound48TranspilerSpecCompliance(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -3313,6 +3333,7 @@ func TestRound48TranspilerSpecCompliance(t *testing.T) {
 }
 
 func TestRound49TranspilerSpecCompliance(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -3451,6 +3472,7 @@ func TestRound49TranspilerSpecCompliance(t *testing.T) {
 }
 
 func TestRound50TranspilerGeoPolygonRangeContainsNestedSpanSortAndTermsSet(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{
 		"properties": {
@@ -3604,6 +3626,7 @@ func TestRound50TranspilerGeoPolygonRangeContainsNestedSpanSortAndTermsSet(t *te
 }
 
 func TestRound51TranspilerF10ToF18(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -3764,6 +3787,7 @@ func TestRound51TranspilerF10ToF18(t *testing.T) {
 }
 
 func TestRound52TranspilerF12AndF15ToF19(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -3898,6 +3922,7 @@ func TestRound52TranspilerF12AndF15ToF19(t *testing.T) {
 }
 
 func TestRound53TranspilerF14AndF17ToF19(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -4089,6 +4114,7 @@ func TestRound53TranspilerF14AndF17ToF19(t *testing.T) {
 }
 
 func TestRound54TranspilerF11AndF15ToF19(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -4237,6 +4263,7 @@ func TestRound54TranspilerF11AndF15ToF19(t *testing.T) {
 }
 
 func TestRound55TranspilerAndLuceneF15ToF19(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -4332,6 +4359,7 @@ func TestRound55TranspilerAndLuceneF15ToF19(t *testing.T) {
 }
 
 func TestRound56TranspilerAndLuceneF15ToF19(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -4566,6 +4594,7 @@ func TestRound56TranspilerAndLuceneF15ToF19(t *testing.T) {
 }
 
 func TestRound57TranspilerAndLuceneCompliance(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -4792,6 +4821,7 @@ func TestRound57TranspilerAndLuceneCompliance(t *testing.T) {
 }
 
 func TestRound58Transpiler_F10ToF19(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -4995,6 +5025,7 @@ func TestRound58Transpiler_F10ToF19(t *testing.T) {
 }
 
 func TestRound59_TranspilerCompliance(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {

@@ -691,7 +691,11 @@ func (s *Server) clearShardRequestCacheEntriesR63(targets []string) {
 			}
 			matched := false
 			for _, et := range entry.targets {
-				if targetSet[et] {
+				baseTarget := et
+				if nul := strings.IndexByte(et, '\x00'); nul >= 0 {
+					baseTarget = et[:nul]
+				}
+				if targetSet[et] || (baseTarget != "" && targetSet[baseTarget]) {
 					matched = true
 					break
 				}

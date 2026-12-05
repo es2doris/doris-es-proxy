@@ -136,6 +136,46 @@ func (s *Server) getSearchPipelineCopyR71(id string) map[string]any {
 	return deepCloneDocMap(pl)
 }
 
+func (s *Server) resolveEffectiveSearchPipelineIDR73(r *http.Request, targets []string) (pipelineID string, explicitNone bool) {
+	if s == nil {
+		return "", false
+	}
+	if r != nil {
+		if ctxID, ok := r.Context().Value(searchPipelineCtxKeyR72{}).(string); ok && strings.TrimSpace(ctxID) != "" {
+			return strings.TrimSpace(ctxID), false
+		}
+		if r.URL != nil && r.URL.Query().Has("search_pipeline") {
+			qID := strings.TrimSpace(r.URL.Query().Get("search_pipeline"))
+			if qID == "" || qID == "_none" {
+				return "", true
+			}
+			return qID, false
+		}
+	}
+	if len(targets) > 0 {
+		s.mu.RLock()
+		shortFlat := s.buildIndexSettingsMapLocked(targets[0])
+		if dp, ok := shortFlat["search.default_pipeline"].(string); ok && strings.TrimSpace(dp) != "" {
+			dp = strings.TrimSpace(dp)
+			s.mu.RUnlock()
+			if dp == "_none" {
+				return "", true
+			}
+			return dp, false
+		}
+		if dp, ok := shortFlat["index.search.default_pipeline"].(string); ok && strings.TrimSpace(dp) != "" {
+			dp = strings.TrimSpace(dp)
+			s.mu.RUnlock()
+			if dp == "_none" {
+				return "", true
+			}
+			return dp, false
+		}
+		s.mu.RUnlock()
+	}
+	return "", false
+}
+
 func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.Request, spID string, bodyBytes []byte) bool {
 	pl := s.getSearchPipelineCopyR71(spID)
 	if pl == nil {
@@ -168,9 +208,13 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 				if bytes.Contains(reqBody, []byte(`"hybrid"`)) {
 					filteredProcs = make([]any, 0, len(rawProcs))
 					for _, rp := range rawProcs {
-						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); !isNorm {
-							filteredProcs = append(filteredProcs, rp)
+						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); isNorm {
+							continue
 						}
+						if _, isRank := unwrapSearchProcessorConfigR71(rp, "score-ranker-processor"); isRank {
+							continue
+						}
+						filteredProcs = append(filteredProcs, rp)
 					}
 				}
 				if len(filteredProcs) > 0 {

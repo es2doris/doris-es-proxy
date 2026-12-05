@@ -130,6 +130,7 @@ func buildRound65Wave3CovSchema(t *testing.T) *schema.IndexSchema {
 }
 
 func TestRound65CovTranspiler_LongRangeField(t *testing.T) {
+	t.Parallel()
 	// Direct parseExactInt64RangeBoundR65 coverage
 	cases := []struct {
 		v       any
@@ -218,6 +219,7 @@ func TestRound65CovTranspiler_LongRangeField(t *testing.T) {
 }
 
 func TestRound65CovTranspiler_HistBucketsSchemaAndMissing(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65Wave3CovSchema(t)
 
 	// formatHistogramBucketKeySQLR65 & formatHistogramBucketKeySQLWithRawParamsR65
@@ -292,6 +294,7 @@ func TestRound65CovTranspiler_HistBucketsSchemaAndMissing(t *testing.T) {
 }
 
 func TestRound65CovTranspiler_Wave3AggsAndSubAggs(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65Wave3CovSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{
 		RawHistBounds: map[string]RawHistParamStrings{
@@ -493,6 +496,7 @@ func TestRound65CovTranspiler_Wave3AggsAndSubAggs(t *testing.T) {
 }
 
 func TestRound65CovTranspiler_QueryAndTermEdgeBranches(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65Wave3CovSchema(t)
 	tr := NewTranspiler(sch, TranspilerOptions{})
 
@@ -615,6 +619,7 @@ func TestRound65CovTranspiler_QueryAndTermEdgeBranches(t *testing.T) {
 }
 
 func TestRound65CovTranspiler_NestedPrefilterAndSortVariants(t *testing.T) {
+	t.Parallel()
 	sch := buildRound65Wave3CovSchema(t)
 	now := time.Now().UTC()
 

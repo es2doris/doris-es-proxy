@@ -32,7 +32,7 @@ demo:
 	bash examples/quickstart.sh
 
 test:
-	CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 ./...
+	CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
 bench:
 	go test -bench=. -benchmem -run=^$$ ./pkg/...
@@ -108,12 +108,13 @@ fuzz:
 	go test -fuzz='^FuzzDLSTemplateAndAliasRoleIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzSecondaryEndpointsRBACDLSFLSAndRerouteR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 	go test -fuzz='^FuzzWatcherInProcessPathAndAuthIsolationR71$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzRound73ESQLParamsParserAndMLResultsIndex$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
+	go test -fuzz='^FuzzRound73HybridLinearDepthAndPPLCommands$$' -fuzztime=$(FUZZTIME) ./pkg/proxy
 
 coverage:
-	rm -rf /tmp/covdata
-	mkdir -p /tmp/covdata
-	CONFORMANCE_CACHE_DIR=/nonexistent go test -cover -coverpkg=./... ./... -args -test.gocoverdir=/tmp/covdata
-	go tool covdata textfmt -i=/tmp/covdata -o=coverage.out
+	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \
+	CONFORMANCE_CACHE_DIR=/nonexistent go test -cover -coverpkg=./... ./... -args -test.gocoverdir="$$COVDIR" && \
+	go tool covdata textfmt -i="$$COVDIR" -o=coverage.out && \
 	go tool cover -func=coverage.out | tail -1
 
 helm-lint:

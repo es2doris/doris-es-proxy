@@ -2676,8 +2676,24 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
-		case "_plugins":
-			if len(segs) >= 2 && segs[1] == "_sql" {
+		case "_plugins", "_opendistro":
+			if len(segs) >= 2 && (segs[1] == "_sql" || segs[1] == "_ppl") {
+				for _, rm := range roleMaps {
+					if roleHasClusterPrivilegeR67(rm, []string{"read", "manage"}) ||
+						s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"read", "manage"}) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
+			if len(segs) >= 3 && segs[1] == "_security" &&
+				(segs[2] == "authinfo" || segs[2] == "account" || segs[2] == "tenantinfo" ||
+					(len(segs) >= 4 && segs[2] == "api" && segs[3] == "account")) {
+				s.mu.RUnlock()
+				return true
+			}
+			if len(segs) >= 2 && segs[1] == "_asynchronous_search" {
 				for _, rm := range roleMaps {
 					if roleHasClusterPrivilegeR67(rm, []string{"read", "manage"}) ||
 						s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"read", "manage"}) {

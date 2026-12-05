@@ -7,6 +7,7 @@ import (
 )
 
 func TestRound65ES8RRFAndPinnedDocsAST(t *testing.T) {
+	t.Parallel()
 	// 1. retriever.rrf with rank_window_size=2 and omitted body size (e.g. URL ?size=1) must unmarshal cleanly,
 	// preserving RankWindowSize and deferring default size check to ValidateRRFWindowSize.
 	var srRetRRF SearchRequest
@@ -89,6 +90,7 @@ func TestRound65ES8RRFAndPinnedDocsAST(t *testing.T) {
 }
 
 func TestRound65CumulativeCardinalityMovingPercentilesAndSortNestedFlags(t *testing.T) {
+	t.Parallel()
 	// 1. cumulative_cardinality vs cumulative_sum helpers & strict validation.
 	var srCum SearchRequest
 	cumJSON := `{
@@ -234,6 +236,7 @@ func TestRound65CumulativeCardinalityMovingPercentilesAndSortNestedFlags(t *test
 }
 
 func TestRound65ESASTUncoveredValidationAndHelperCoverage(t *testing.T) {
+	t.Parallel()
 	// InnerHitsSpec validation & helpers
 	var ihValid InnerHitsSpec
 	if err := json.Unmarshal([]byte(`{"name":"hits1","from":0,"size":5,"stored_fields":["_none_","title"],"fields":["f1"],"docvalue_fields":["d1"],"version":"true","seq_no_primary_term":"false","explain":true,"ignore_unmapped":"true","script_fields":{"s1":{"script":"1"}},"collapse":{"field":"cat"}}`), &ihValid); err != nil {
@@ -432,6 +435,7 @@ func TestRound65ESASTUncoveredValidationAndHelperCoverage(t *testing.T) {
 }
 
 func TestRound65FieldPropertyPassthroughPriority(t *testing.T) {
+	t.Parallel()
 	var tmpl IndexTemplateRequest
 	raw := `{
 		"index_patterns": ["k9s*"],
@@ -486,6 +490,7 @@ func TestRound65FieldPropertyPassthroughPriority(t *testing.T) {
 }
 
 func TestRound65Wave3CESASTKNNTypeAndCutoffQueries(t *testing.T) {
+	t.Parallel()
 	// KNN errors preserve caused_by marker for k <= 0 and num_candidates < k.
 	var knnZero Query
 	err := json.Unmarshal([]byte(`{"knn":{"field":"vec","query_vector":[1,2],"k":0,"num_candidates":5}}`), &knnZero)

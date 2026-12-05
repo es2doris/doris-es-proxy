@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound68CosineANNPushdownAndNormalize(t *testing.T) {
+	t.Parallel()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"vec_cos": {Type: "dense_vector", Dims: 2, Similarity: "cosine"},

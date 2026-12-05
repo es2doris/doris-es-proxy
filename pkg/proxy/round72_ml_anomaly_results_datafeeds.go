@@ -355,7 +355,7 @@ func formatMLJobPublic(job map[string]any, excludeGenerated bool) map[string]any
 	return cp
 }
 
-func mergeMLJobStatsFromResultsIndex(s *Server, jobID string, job map[string]any) (map[string]any, int, string, string) {
+func mergeMLJobStatsFromResultsIndex(s *Server, r *http.Request, jobID string, job map[string]any) (map[string]any, int, string, string) {
 	resIdx := resolveMLResultsIndexName(job)
 	s.mu.RLock()
 	closed := isMLResultsIndexClosedLocked(s, resIdx)
@@ -392,7 +392,10 @@ func mergeMLJobStatsFromResultsIndex(s *Server, jobID string, job map[string]any
 		if !hasAlias {
 			target = resIdx
 		}
-		docs, _, errType, _ := queryMLResultsDocs(s, target, map[string]any{"term": map[string]any{"job_id": jobID}}, 1000)
+		docs, st, errType, errRsn := queryMLResultsDocsWithReq(s, r, target, map[string]any{"term": map[string]any{"job_id": jobID}}, 1000)
+		if errType != "" && st == http.StatusForbidden {
+			return nil, st, errType, errRsn
+		}
 		if errType == "" {
 			for _, d := range docs {
 				rt := strVal(d["result_type"])
@@ -600,6 +603,32 @@ func previewMLDatafeed(s *Server, r *http.Request, dfID string, body map[string]
 		return nil, http.StatusBadRequest, "illegal_argument_exception", "datafeed [indices] is required"
 	}
 	targetIdx := strings.Join(indices, ",")
+
+	if r != nil {
+		candidateTargets := s.resolveTargetIndices(targetIdx)
+		if len(candidateTargets) == 0 {
+			for _, pat := range indices {
+				if !strings.ContainsAny(pat, "*?") && pat != "_all" {
+					candidateTargets = append(candidateTargets, s.resolveIndexName(pat))
+				}
+			}
+		}
+		if len(candidateTargets) > 0 {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, candidateTargets, []string{"read"}); rbacSt != 0 {
+				return nil, rbacSt, rbacET, rbacER
+			}
+		} else {
+			var denied bool
+			if p := securityPrincipalFromRequestR67(r); p != nil {
+				denied = !s.checkItemRBACR68(r, targetIdx, []string{"read"})
+			}
+			if denied {
+				caller, _ := s.requestPrincipalIdentityR67(r)
+				return nil, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:data/read/search] is unauthorized for user [%s] on indices [%s]", caller, targetIdx)
+			}
+		}
+	}
 
 	// Verify at least one concrete index/alias exists unless wildcard
 	s.mu.RLock()
@@ -1595,7 +1624,7 @@ func mlForecastJob(s *Server, jobID string, r *http.Request, body map[string]any
 	return map[string]any{"acknowledged": true, "forecast_id": fid}, http.StatusOK, "", ""
 }
 
-func mlCollectJobResultDocs(s *Server, jobIDs []string, resultType string, queryFallback map[string]any) ([]map[string]any, int, string, string) {
+func mlCollectJobResultDocs(s *Server, r *http.Request, jobIDs []string, resultType string, queryFallback map[string]any) ([]map[string]any, int, string, string) {
 	seenIDs := make(map[string]bool)
 	var out []map[string]any
 	for _, jid := range jobIDs {
@@ -1624,7 +1653,7 @@ func mlCollectJobResultDocs(s *Server, jobIDs []string, resultType string, query
 				},
 			}
 		}
-		docs, st, et, er := queryMLResultsDocs(s, target, q, 10000)
+		docs, st, et, er := queryMLResultsDocsWithReq(s, r, target, q, 10000)
 		if et != "" {
 			return nil, st, et, er
 		}
@@ -1799,7 +1828,7 @@ func mlHandleJobResultsRoute(s *Server, w http.ResponseWriter, r *http.Request, 
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Failed to parse [timestamp] value [%s]", tsArg))
 				return
 			}
-			docs, st, et, er := mlCollectJobResultDocs(s, jobIDs, "bucket", nil)
+			docs, st, et, er := mlCollectJobResultDocs(s, r, jobIDs, "bucket", nil)
 			if et != "" {
 				writeESError(w, st, et, er)
 				return
@@ -1846,7 +1875,7 @@ func mlHandleJobResultsRoute(s *Server, w http.ResponseWriter, r *http.Request, 
 			return
 		}
 
-		docs, st, et, er := mlCollectJobResultDocs(s, jobIDs, "bucket", nil)
+		docs, st, et, er := mlCollectJobResultDocs(s, r, jobIDs, "bucket", nil)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -1985,7 +2014,7 @@ func mlHandleJobResultsRoute(s *Server, w http.ResponseWriter, r *http.Request, 
 			writeJSON(w, http.StatusOK, map[string]any{"count": 0, "overall_buckets": []any{}})
 			return
 		}
-		docs, st, et, er := mlCollectJobResultDocs(s, jobIDs, "bucket", nil)
+		docs, st, et, er := mlCollectJobResultDocs(s, r, jobIDs, "bucket", nil)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -2102,7 +2131,7 @@ func mlHandleJobResultsRoute(s *Server, w http.ResponseWriter, r *http.Request, 
 			}
 			minRecScore, hasRecScore = f, true
 		}
-		docs, st, et, er := mlCollectJobResultDocs(s, jobIDs, "record", nil)
+		docs, st, et, er := mlCollectJobResultDocs(s, r, jobIDs, "record", nil)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -2173,7 +2202,7 @@ func mlHandleJobResultsRoute(s *Server, w http.ResponseWriter, r *http.Request, 
 			}
 			minInfScore, hasInfScore = f, true
 		}
-		docs, st, et, er := mlCollectJobResultDocs(s, jobIDs, "influencer", nil)
+		docs, st, et, er := mlCollectJobResultDocs(s, r, jobIDs, "influencer", nil)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -2243,7 +2272,7 @@ func mlHandleJobResultsRoute(s *Server, w http.ResponseWriter, r *http.Request, 
 			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Cannot specify [from]/[size] pagination when [category_id] is set")
 			return
 		}
-		docs, st, et, er := mlCollectJobResultDocs(s, jobIDs, "category", nil)
+		docs, st, et, er := mlCollectJobResultDocs(s, r, jobIDs, "category", nil)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -2300,7 +2329,7 @@ func mlHandleModelSnapshotsRoute(s *Server, w http.ResponseWriter, r *http.Reque
 			return
 		}
 		snapID := strings.TrimSpace(segs[4])
-		snaps, st, et, er := mlLoadJobSnapshots(s, jobID)
+		snaps, st, et, er := mlLoadJobSnapshots(s, r, jobID)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -2379,7 +2408,7 @@ func mlHandleModelSnapshotsRoute(s *Server, w http.ResponseWriter, r *http.Reque
 		if !ok {
 			return
 		}
-		snaps, st, et, er := mlLoadJobSnapshots(s, jobID)
+		snaps, st, et, er := mlLoadJobSnapshots(s, r, jobID)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -2449,7 +2478,7 @@ func mlHandleModelSnapshotsRoute(s *Server, w http.ResponseWriter, r *http.Reque
 
 	if len(segs) == 5 && r.Method == http.MethodDelete {
 		snapID := strings.TrimSpace(segs[4])
-		snaps, st, et, er := mlLoadJobSnapshots(s, jobID)
+		snaps, st, et, er := mlLoadJobSnapshots(s, r, jobID)
 		if et != "" {
 			writeESError(w, st, et, er)
 			return
@@ -2532,7 +2561,7 @@ func mlHandleModelSnapshotsRoute(s *Server, w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	snaps, st, et, er := mlLoadJobSnapshots(s, jobID)
+	snaps, st, et, er := mlLoadJobSnapshots(s, r, jobID)
 	if et != "" {
 		writeESError(w, st, et, er)
 		return
@@ -2576,7 +2605,7 @@ func mlHandleModelSnapshotsRoute(s *Server, w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"count": len(matched), "model_snapshots": out})
 }
 
-func mlLoadJobSnapshots(s *Server, jobID string) ([]map[string]any, int, string, string) {
+func mlLoadJobSnapshots(s *Server, r *http.Request, jobID string) ([]map[string]any, int, string, string) {
 	s.mu.RLock()
 	job, exists := s.mlJobs[jobID]
 	if !exists || job == nil {
@@ -2612,7 +2641,7 @@ func mlLoadJobSnapshots(s *Server, jobID string) ([]map[string]any, int, string,
 	}
 	s.mu.RUnlock()
 
-	docs, st, et, er := queryMLResultsDocs(s, target, map[string]any{"term": map[string]any{"job_id": jobID}}, 10000)
+	docs, st, et, er := queryMLResultsDocsWithReq(s, r, target, map[string]any{"term": map[string]any{"job_id": jobID}}, 10000)
 	if et != "" {
 		return nil, st, et, er
 	}
