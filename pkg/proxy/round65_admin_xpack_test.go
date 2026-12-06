@@ -274,15 +274,15 @@ func TestRound65_ShardCacheAuthIsolation(t *testing.T) {
 		return r
 	}
 
-	kAnon := srv.buildShardRequestCacheKeyR63(makeReq("", ""), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kAnon := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
 	basicAlice := "Basic " + base64.StdEncoding.EncodeToString([]byte("alice:pw"))
 	basicBob := "Basic " + base64.StdEncoding.EncodeToString([]byte("bob:pw"))
-	kAlice := srv.buildShardRequestCacheKeyR63(makeReq(basicAlice, ""), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
-	kBob := srv.buildShardRequestCacheKeyR63(makeReq(basicBob, ""), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
-	kRunAsBob := srv.buildShardRequestCacheKeyR63(makeReq(basicAlice, "bob"), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kAlice := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(basicAlice, ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kBob := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(basicBob, ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kRunAsBob := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(basicAlice, "bob"), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
 	apiKeyHdr := "ApiKey " + base64.StdEncoding.EncodeToString([]byte("kid1:secret"))
-	kAPIKey := srv.buildShardRequestCacheKeyR63(makeReq(apiKeyHdr, ""), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
-	kBearer := srv.buildShardRequestCacheKeyR63(makeReq("Bearer tok1", ""), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kAPIKey := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(apiKeyHdr, ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kBearer := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("Bearer tok1", ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
 
 	seen := map[string]string{
 		kAnon:     "anon",
@@ -300,7 +300,7 @@ func TestRound65_ShardCacheAuthIsolation(t *testing.T) {
 	srv.mu.Lock()
 	srv.securityRoles["reader"] = map[string]any{"indices": []any{"other*"}}
 	srv.mu.Unlock()
-	kAliceAfterRole := srv.buildShardRequestCacheKeyR63(makeReq(basicAlice, ""), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kAliceAfterRole := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(basicAlice, ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
 	if kAliceAfterRole == kAlice {
 		t.Fatalf("expected role update to bust shard request cache key")
 	}
@@ -308,7 +308,7 @@ func TestRound65_ShardCacheAuthIsolation(t *testing.T) {
 	srv.mu.Lock()
 	srv.securityAPIKeys["kid1"]["invalidated"] = true
 	srv.mu.Unlock()
-	kAPIKeyAfter := srv.buildShardRequestCacheKeyR63(makeReq(apiKeyHdr, ""), []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
+	kAPIKeyAfter := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(apiKeyHdr, ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
 	if kAPIKeyAfter == kAPIKey {
 		t.Fatalf("expected API key mutation to bust shard request cache key")
 	}

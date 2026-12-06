@@ -267,8 +267,8 @@ func TestRound43_F11_F12_F13_F14_DorisArrayExistsRewriteCacheKeyCatHealthAndMult
 	// F12: buildQueryCacheKey differentiates requests with different routing
 	req1 := &esast.SearchRequest{Routing: "tenant_a"}
 	req2 := &esast.SearchRequest{Routing: "tenant_b"}
-	k1, ok1 := buildQueryCacheKey([]string{"idx"}, req1)
-	k2, ok2 := buildQueryCacheKey([]string{"idx"}, req2)
+	k1, ok1 := buildQueryCacheKeyWithAuth([]string{"idx"}, req1, "")
+	k2, ok2 := buildQueryCacheKeyWithAuth([]string{"idx"}, req2, "")
 	if !ok1 || !ok2 || k1 == k2 {
 		t.Fatalf("F12 expected buildQueryCacheKey to differ when req.Routing differs: k1=%q k2=%q", k1, k2)
 	}

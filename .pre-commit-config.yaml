@@ -8,7 +8,7 @@ repos:
     hooks:
       - id: go-vet
         name: go vet
-        entry: go vet ./...
+        entry: go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
         language: system
         types: [go]
         pass_filenames: false
@@ -20,8 +20,8 @@ repos:
         types: [go]
 
       - id: go-mod-tidy
-        name: go mod tidy
-        entry: go mod tidy
+        name: go mod tidy check
+        entry: go mod tidy -diff
         language: system
         types: [go]
         pass_filenames: false

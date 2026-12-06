@@ -1628,11 +1628,11 @@ func TestRound67Cov_Server_AggsPipelineRuntimeScoringAndHistograms(t *testing.T)
 		t.Fatalf("expected non-empty built aggs")
 	}
 	tSpec := effAggs["t_ord_std"]
-	_, _ = filterAndSortTermsRowsWithSubAggs(bucketsByAgg["t_ord_std"], tSpec.EffectiveTerms(), "t_ord_std", "", bucketsByAgg, tSpec.SubAggs(), "cov_agg", docLookup, idxSchema)
+	_, _ = filterAndSortTermsRowsWithSubAggsIndexedR72(bucketsByAgg["t_ord_std"], tSpec.EffectiveTerms(), "t_ord_std", "", bucketsByAgg, nil, tSpec.SubAggs(), "cov_agg", docLookup, idxSchema)
 	thSpec := tSpec.SubAggs()["sub_th"].TopHits
 	_ = buildTopHitsList("cov_agg", []AggRow{{BucketKey: "h1", Value: 2.0}}, thSpec, docLookup)
 	compSpec := effAggs["comp"]
-	_ = buildCompositeAggObjectWithSchema("cov_agg", "comp", "", compSpec.Composite, compSpec.SubAggs(), bucketsByAgg["comp"], bucketsByAgg, docLookup, idxSchema)
+	_ = buildCompositeAggObjectIndexedWithSchemaR72("cov_agg", "comp", "", compSpec.Composite, compSpec.SubAggs(), bucketsByAgg["comp"], bucketsByAgg, nil, docLookup, idxSchema)
 	if len(compSpec.Composite.Sources) > 0 {
 		sEntry := compSpec.Composite.Sources[0]["s_tag"]
 		_ = compareCompositeSourceValWithSchema(nil, "alpha", sEntry, idxSchema)

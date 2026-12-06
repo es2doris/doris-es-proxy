@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound68AutoPartitionAndDuplicateKeyAndVectorANN(t *testing.T) {
+	t.Parallel()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"@timestamp": {Type: "date"},

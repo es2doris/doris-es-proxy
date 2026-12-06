@@ -1,3 +1,20 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
 package proxy
 
 import (
@@ -50,6 +67,7 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodGet, http.MethodHead:
+		_ = s.syncCatalogFromBackend(r.Context())
 		s.mu.RLock()
 		if rawID != "" && rawID != "*" && rawID != "_all" && !strings.ContainsAny(rawID, "*?,") {
 			pl, exists := s.searchPipelines[rawID]
@@ -304,6 +322,13 @@ func renameSearchRequestFieldR71(m map[string]any, oldF, newF string) {
 }
 
 func renameQueryMapFieldR71(node any, oldF, newF string) {
+	renameQueryMapFieldDepthR74(node, oldF, newF, 0)
+}
+
+func renameQueryMapFieldDepthR74(node any, oldF, newF string, depth int) {
+	if depth > maxExprDepthR74 {
+		return
+	}
 	switch t := node.(type) {
 	case map[string]any:
 		if val, exists := t[oldF]; exists {
@@ -316,11 +341,11 @@ func renameQueryMapFieldR71(node any, oldF, newF string) {
 			t["field"] = newF
 		}
 		for _, child := range t {
-			renameQueryMapFieldR71(child, oldF, newF)
+			renameQueryMapFieldDepthR74(child, oldF, newF, depth+1)
 		}
 	case []any:
 		for _, child := range t {
-			renameQueryMapFieldR71(child, oldF, newF)
+			renameQueryMapFieldDepthR74(child, oldF, newF, depth+1)
 		}
 	}
 }
@@ -624,6 +649,7 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 		writeJSONWithRequest(w, r, status, recObj)
 
 	case http.MethodGet:
+		_ = s.syncCatalogFromBackend(r.Context())
 		s.mu.RLock()
 		if id != "" {
 			recObj, exists := s.ismPolicies[id]

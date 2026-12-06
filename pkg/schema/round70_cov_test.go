@@ -30,6 +30,7 @@ import (
 func boolPtrR70(b bool) *bool { return &b }
 
 func TestRound70Cov_AutoPartitionDateTimeFormatting(t *testing.T) {
+	t.Parallel()
 	// No-op guards
 	applyAutoPartitionDateTimeFormatting(nil, map[string]any{})
 	applyAutoPartitionDateTimeFormatting(&IndexSchema{}, map[string]any{})
@@ -86,6 +87,7 @@ func TestRound70Cov_AutoPartitionDateTimeFormatting(t *testing.T) {
 }
 
 func TestRound70Cov_CoerceScalarBindingAndForDoris(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 
 	// nil input
@@ -218,6 +220,7 @@ func TestRound70Cov_CoerceScalarBindingAndForDoris(t *testing.T) {
 }
 
 func TestRound70Cov_ShredDocumentWithNow_And_NestedHelpers(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
 
 	// nil schema + empty rawSource + invalid JSON
@@ -302,6 +305,7 @@ func TestRound70Cov_ShredDocumentWithNow_And_NestedHelpers(t *testing.T) {
 }
 
 func TestRound70Cov_CanonicalizeSyntheticRange_And_TSDB(t *testing.T) {
+	t.Parallel()
 	// canonicalizeSingleSyntheticRange edge cases
 	if _, ok := canonicalizeSingleSyntheticRange(map[string]any{}, FieldBinding{ESType: "integer_range"}, "integer_range"); ok {
 		t.Fatalf("expected false for empty map")
@@ -450,6 +454,7 @@ func TestRound70Cov_CanonicalizeSyntheticRange_And_TSDB(t *testing.T) {
 }
 
 func TestRound70Cov_SchemaValidation_Merge_And_Infer(t *testing.T) {
+	t.Parallel()
 	// CopyIndexMappingSettingsFrom non-overwrite fallback branch
 	dst := &IndexSchema{}
 	src := &IndexSchema{
@@ -570,6 +575,7 @@ func TestRound70Cov_SchemaValidation_Merge_And_Infer(t *testing.T) {
 }
 
 func TestRound70Cov_Shredder_TSDB_And_SchemaExtra(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 4, 5, 6, 7, 8, 0, time.UTC)
 
 	// 1. cleanMalformedNestedLeafInMap (!keep, changed, unchanged)
@@ -731,6 +737,7 @@ func TestRound70Cov_Shredder_TSDB_And_SchemaExtra(t *testing.T) {
 }
 
 func TestRound70Cov_Wave2_Shredder_Round61_And_Schema(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
 
 	// 1. shredder.go: token_count + empty geo_point null_value + invalid geo_point + unsigned_long coerce=false + int8/16 overflow
@@ -810,6 +817,7 @@ func TestRound70Cov_Wave2_Shredder_Round61_And_Schema(t *testing.T) {
 }
 
 func TestRound70Cov_Wave3_Shredder_TSDB_And_Schema(t *testing.T) {
+	t.Parallel()
 	nowFn := func() time.Time { return time.Date(2025, 5, 1, 12, 0, 0, 0, time.UTC) }
 
 	// 1. shredder.go: ShredDocumentWithNow (token_count, ignore_above non-string, null_value > ignore_above, empty string + null_value, copy_to in nested/alias/disabled)
@@ -937,6 +945,7 @@ func TestRound70Cov_Wave3_Shredder_TSDB_And_Schema(t *testing.T) {
 }
 
 func TestRound70Cov_Wave4_Synthetic_Metrics_And_DynamicVectors(t *testing.T) {
+	t.Parallel()
 	// 1. round63_schema.go: aggregate_metric_double, flattened, annotated_text
 	aggB := FieldBinding{
 		ESFieldPath:      "metrics",
@@ -1078,6 +1087,7 @@ func TestRound70Cov_Wave4_Synthetic_Metrics_And_DynamicVectors(t *testing.T) {
 }
 
 func TestRound70Cov_Wave5_CloneAutoDims_IgnoredSrc_And_CoerceEdges(t *testing.T) {
+	t.Parallel()
 	// 1. round62_schema.go: CloneWithLockedAutoDims (nil, empty, existing, new), parseTSDBTypedDimensionScalarWithSchema, expandInferDocKeysOneLevel
 	var nilSchema *IndexSchema
 	_, _ = nilSchema.CloneWithLockedAutoDims(map[string]int{"dv": 2})
@@ -1134,6 +1144,7 @@ func TestRound70Cov_Wave5_CloneAutoDims_IgnoredSrc_And_CoerceEdges(t *testing.T)
 }
 
 func TestRound70Cov_Wave6_MoreSchema_And_ShredderBranches(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	// 1. ValidateTSDBFieldParams & ValidateMappingLimits & ValidateMappingSpec edges
@@ -1191,6 +1202,7 @@ func TestRound70Cov_Wave6_MoreSchema_And_ShredderBranches(t *testing.T) {
 }
 
 func TestRound70Cov_Wave7_CoerceScalarBinding_And_AggMetricEdges(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 	coerceFalse := false
 	idx := CompileIndexSchema("es_db", "r70_w7_c", &esast.MappingSpec{
@@ -1216,6 +1228,7 @@ func TestRound70Cov_Wave7_CoerceScalarBinding_And_AggMetricEdges(t *testing.T) {
 }
 
 func TestRound70Cov_Wave8_DDL_Round63_And_Round62(t *testing.T) {
+	t.Parallel()
 	// 1. ddl.go: escapeDorisDDLString, resolveAutoPartitionSpec duplicate default _indexed_at, GenerateCreateTableDDLWithOptions, GenerateAlterTableDDLWithOptions, markRawMappingUpgradedArray
 	_ = escapeDorisDDLString("a\"b\nc\r\x00\x7f\x01ok")
 	dupIdx := CompileIndexSchema("es_db", "r70_dup", &esast.MappingSpec{
@@ -1270,6 +1283,7 @@ func TestRound70Cov_Wave8_DDL_Round63_And_Round62(t *testing.T) {
 }
 
 func TestRound70Cov_Wave9_Schema_Round60_Round61_Tail(t *testing.T) {
+	t.Parallel()
 	// 1. schema.go: nil receivers, normalizer single-string filter, ResolveField SAYT & alias subfield
 	var nilIdx *IndexSchema
 	nilIdx.CopyIndexMappingSettingsFrom(nil)
@@ -1313,6 +1327,7 @@ func TestRound70Cov_Wave9_Schema_Round60_Round61_Tail(t *testing.T) {
 }
 
 func TestRound70Cov_Wave10_DDL_And_ResolveAutoPartition(t *testing.T) {
+	t.Parallel()
 	oldS := CompileIndexSchema("es_db", "r70_w10_d", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"kw": {Type: "keyword"},
@@ -1346,6 +1361,7 @@ func TestRound70Cov_Wave10_DDL_And_ResolveAutoPartition(t *testing.T) {
 }
 
 func TestRound70Cov_Wave11_SchemaCoreBranches(t *testing.T) {
+	t.Parallel()
 	var nilIdx *IndexSchema
 	nilIdx.recomputePrecomputedSlices()
 	_ = nilIdx.RefreshMappingHash()

@@ -3092,4 +3092,39 @@ func TestLiveApacheDoris_EcosystemWorkflows_E2E(t *testing.T) {
 	if code, body, _ := doHTTP(http.MethodGet, "/eco_metrics/_stats", "", nil); code != http.StatusOK || !strings.Contains(body, `"store"`) {
 		t.Fatalf("live _stats SHOW DATA telemetry failed: %d %s", code, body)
 	}
+
+	// 4. Round 74 Wave 3: ES|QL BUCKET pushdown, SQL HISTOGRAM/OFFSET/FETCH FIRST/CSV, hybrid bool.should & OpenSearch plugins/PPL
+	if code, body, _ := doHTTP(http.MethodPost, "/_query", `{
+		"query": "FROM eco_metrics | STATS cnt = COUNT(*) BY h = BUCKET(@timestamp, 1 hour) | SORT h ASC"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, "2026-12-01T10:00:00.000Z") {
+		t.Fatalf("live ES|QL BUCKET pushdown failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/_sql", `{
+		"query": "SELECT HISTOGRAM(latency_ms, 20) AS lat_b, COUNT(*) AS cnt FROM eco_metrics GROUP BY lat_b ORDER BY lat_b ASC OFFSET 0 ROWS FETCH FIRST 2 ROWS ONLY"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, `"lat_b"`) {
+		t.Fatalf("live SQL HISTOGRAM + OFFSET/FETCH FIRST failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/_sql?format=csv", `{
+		"query": "SELECT service, latency_ms FROM eco_metrics ORDER BY latency_ms ASC"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, "service,latency_ms") {
+		t.Fatalf("live SQL CSV failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/eco_metrics/_search", `{
+		"query": {
+			"bool": {
+				"should": [{"hybrid": {"queries": [{"term": {"service": "api"}}, {"range": {"latency_ms": {"gte": 20.0}}}]}}],
+				"minimum_should_match": 1
+			}
+		}
+	}`, nil); code != http.StatusOK || !strings.Contains(body, `"_id":"e1"`) {
+		t.Fatalf("live hybrid bool.should failed: %d %s", code, body)
+	}
+	srv.SetESDistribution("opensearch")
+	srv.SetTargetESVersion("2.15.0")
+	if code, body, _ := doHTTP(http.MethodGet, "/_plugins/_security/dashboardsinfo", "", nil); code != http.StatusOK || !strings.Contains(body, "multitenancy_enabled") {
+		t.Fatalf("live dashboardsinfo failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/_plugins/_ppl", `{"query":"search source=eco_metrics | dedup service | stats dc(service) as svcs"}`, nil); code != http.StatusOK || !strings.Contains(body, `"svcs"`) {
+		t.Fatalf("live PPL dedup + dc failed: %d %s", code, body)
+	}
 }

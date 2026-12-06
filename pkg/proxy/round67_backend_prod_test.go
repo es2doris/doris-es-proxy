@@ -1037,20 +1037,20 @@ func TestRound67_Caches_SecurityEpochRawBase64APIKeyParamsAndMappingHash(t *test
 
 	// 1. RawStdEncoding APIKey token resolves ak1 + alice's role definition and reflects role mutation.
 	rawAPIKey := "ApiKey " + base64.RawStdEncoding.EncodeToString([]byte("ak1:secret_no_pad"))
-	kBefore := srv.buildShardRequestCacheKeyR63(makeReq(rawAPIKey, ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	kBefore := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(rawAPIKey, ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	srv.mu.Lock()
 	srv.securityRoles["r_one"] = map[string]any{"indices": []any{map[string]any{"names": []string{"idx_c"}, "privileges": []string{"none"}}}}
 	srv.mu.Unlock()
-	kAfter := srv.buildShardRequestCacheKeyR63(makeReq(rawAPIKey, ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	kAfter := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(rawAPIKey, ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	if kBefore == kAfter {
 		t.Fatalf("expected RawStdEncoding ApiKey token to resolve role definition in cache key")
 	}
 
 	// 2. SecurityEpoch isolates BOTH ShardRequestCache and QueryResultCache (including wired epoch func).
-	anonBeforeShard := srv.buildShardRequestCacheKeyR63(makeReq("", ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	anonBeforeShard := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	anonBeforeQC := srv.buildQueryCacheAuthScopeR66(makeReq("", ""))
 	srv.SetAllowTestFixtureAuth(true)
-	anonAfterShard := srv.buildShardRequestCacheKeyR63(makeReq("", ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	anonAfterShard := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	anonAfterQC := srv.buildQueryCacheAuthScopeR66(makeReq("", ""))
 	if anonBeforeShard == anonAfterShard || anonBeforeQC == anonAfterQC {
 		t.Fatalf("expected SecurityEpoch bump to change both ShardRequestCache and QueryResultCache scopes")
@@ -1071,7 +1071,7 @@ func TestRound67_Caches_SecurityEpochRawBase64APIKeyParamsAndMappingHash(t *test
 	}
 
 	// 3. All 10 response-shaping URL params isolate ShardRequestCache, QueryCacheAuthScope, and QueryResultCache.
-	baseShard := srv.buildShardRequestCacheKeyR63(makeReq("", ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	baseShard := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	baseScope := srv.buildQueryCacheAuthScopeR66(makeReq("", ""))
 	baseQC, ok := buildQueryCacheKeyWithAuthAndParams([]string{"idx_c"}, sReq, "", 1, nil)
 	if !ok {
@@ -1091,7 +1091,7 @@ func TestRound67_Caches_SecurityEpochRawBase64APIKeyParamsAndMappingHash(t *test
 		"source_content_type=application/json",
 	} {
 		paramName := strings.SplitN(p, "=", 2)[0]
-		shK := srv.buildShardRequestCacheKeyR63(makeReq("", p), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+		shK := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", p), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 		scK := srv.buildQueryCacheAuthScopeR66(makeReq("", p))
 		qv, _ := url.ParseQuery(p)
 		qcK, _ := buildQueryCacheKeyWithAuthAndParams([]string{"idx_c"}, sReq, "", 1, qv)
@@ -1109,18 +1109,18 @@ func TestRound67_Caches_SecurityEpochRawBase64APIKeyParamsAndMappingHash(t *test
 	srv.mu.Lock()
 	sc.MappingHash = "precomputed-hash-v1"
 	srv.mu.Unlock()
-	kHash1 := srv.buildShardRequestCacheKeyR63(makeReq("", ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	kHash1 := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	srv.mu.Lock()
 	sc.RawMapping = &esast.MappingSpec{Properties: map[string]esast.FieldProperty{"extra_unhashed": {Type: "keyword"}}}
 	srv.mu.Unlock()
-	kRawMutatedSameHash := srv.buildShardRequestCacheKeyR63(makeReq("", ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	kRawMutatedSameHash := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	if kHash1 != kRawMutatedSameHash {
-		t.Fatalf("expected buildShardRequestCacheKeyR63 to use MappingHash rather than re-marshaling RawMapping")
+		t.Fatalf("expected buildShardRequestCacheKeyWithAuthR71 to use MappingHash rather than re-marshaling RawMapping")
 	}
 	srv.mu.Lock()
 	sc.MappingHash = "precomputed-hash-v2"
 	srv.mu.Unlock()
-	kHash2 := srv.buildShardRequestCacheKeyR63(makeReq("", ""), []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
+	kHash2 := srv.buildShardRequestCacheKeyWithAuthR71(makeReq("", ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	if kHash1 == kHash2 {
 		t.Fatalf("expected MappingHash update to isolate ShardRequestCache key")
 	}

@@ -1,0 +1,2901 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package proxy
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/painless"
+	"github.com/es2doris/doris-es-proxy/pkg/schema"
+)
+
+// ============================================================================
+// Round 57 F2: SQL Engine Compliance (/_sql, /_sql/translate)
+// ============================================================================
+
+type sqlTokKind int
+
+const (
+	sqlTokEOF sqlTokKind = iota
+	sqlTokIdent
+	sqlTokQuotedIdent
+	sqlTokString
+	sqlTokNumber
+	sqlTokOp
+	sqlTokLParen
+	sqlTokRParen
+	sqlTokComma
+	sqlTokStar
+)
+
+type sqlToken struct {
+	kind sqlTokKind
+	val  string
+	raw  string
+}
+
+func tokenizeRound57SQL(input string) ([]sqlToken, error) {
+	var toks []sqlToken
+	n := len(input)
+	for i := 0; i < n; {
+		ch := input[i]
+		if unicode.IsSpace(rune(ch)) {
+			i++
+			continue
+		}
+		if ch == '-' && i+1 < n && input[i+1] == '-' {
+			for i < n && input[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if ch == '/' && i+1 < n && input[i+1] == '*' {
+			end := strings.Index(input[i+2:], "*/")
+			if end < 0 {
+				return nil, fmt.Errorf("unclosed block comment")
+			}
+			i += 2 + end + 2
+			continue
+		}
+		if ch == ';' {
+			i++
+			continue
+		}
+		if ch == '\'' {
+			start := i
+			i++
+			var sb strings.Builder
+			closed := false
+			for i < n {
+				if input[i] == '\'' {
+					if i+1 < n && input[i+1] == '\'' {
+						sb.WriteByte('\'')
+						i += 2
+						continue
+					}
+					i++
+					closed = true
+					break
+				}
+				if input[i] == '\\' && i+1 < n {
+					i++
+					sb.WriteByte(input[i])
+					i++
+					continue
+				}
+				sb.WriteByte(input[i])
+				i++
+			}
+			if !closed {
+				return nil, fmt.Errorf("unclosed string literal")
+			}
+			toks = append(toks, sqlToken{kind: sqlTokString, val: sb.String(), raw: input[start:i]})
+			continue
+		}
+		if ch == '"' || ch == '`' {
+			quote := ch
+			start := i
+			i++
+			var sb strings.Builder
+			closed := false
+			for i < n {
+				if input[i] == quote {
+					if i+1 < n && input[i+1] == quote {
+						sb.WriteByte(quote)
+						i += 2
+						continue
+					}
+					i++
+					closed = true
+					break
+				}
+				sb.WriteByte(input[i])
+				i++
+			}
+			if !closed {
+				return nil, fmt.Errorf("unclosed quoted identifier")
+			}
+			toks = append(toks, sqlToken{kind: sqlTokQuotedIdent, val: sb.String(), raw: input[start:i]})
+			continue
+		}
+		if ch >= '0' && ch <= '9' || (ch == '.' && i+1 < n && input[i+1] >= '0' && input[i+1] <= '9') {
+			start := i
+			for i < n && input[i] >= '0' && input[i] <= '9' {
+				i++
+			}
+			if i < n && input[i] == '.' {
+				i++
+				for i < n && input[i] >= '0' && input[i] <= '9' {
+					i++
+				}
+			}
+			if i < n && (input[i] == 'e' || input[i] == 'E') {
+				i++
+				if i < n && (input[i] == '+' || input[i] == '-') {
+					i++
+				}
+				for i < n && input[i] >= '0' && input[i] <= '9' {
+					i++
+				}
+			}
+			lit := input[start:i]
+			toks = append(toks, sqlToken{kind: sqlTokNumber, val: lit, raw: lit})
+			continue
+		}
+		switch ch {
+		case '(':
+			toks = append(toks, sqlToken{kind: sqlTokLParen, val: "(", raw: "("})
+			i++
+			continue
+		case ')':
+			toks = append(toks, sqlToken{kind: sqlTokRParen, val: ")", raw: ")"})
+			i++
+			continue
+		case ',':
+			toks = append(toks, sqlToken{kind: sqlTokComma, val: ",", raw: ","})
+			i++
+			continue
+		case '*':
+			toks = append(toks, sqlToken{kind: sqlTokStar, val: "*", raw: "*"})
+			i++
+			continue
+		case '+', '-', '/', '%':
+			s := string(ch)
+			toks = append(toks, sqlToken{kind: sqlTokOp, val: s, raw: s})
+			i++
+			continue
+		case '=':
+			toks = append(toks, sqlToken{kind: sqlTokOp, val: "=", raw: "="})
+			i++
+			continue
+		case '!':
+			if i+1 < n && input[i+1] == '=' {
+				toks = append(toks, sqlToken{kind: sqlTokOp, val: "!=", raw: "!="})
+				i += 2
+				continue
+			}
+			return nil, fmt.Errorf("unexpected character '!'")
+		case '<':
+			if i+1 < n && input[i+1] == '=' {
+				toks = append(toks, sqlToken{kind: sqlTokOp, val: "<=", raw: "<="})
+				i += 2
+				continue
+			}
+			if i+1 < n && input[i+1] == '>' {
+				toks = append(toks, sqlToken{kind: sqlTokOp, val: "!=", raw: "<>"})
+				i += 2
+				continue
+			}
+			toks = append(toks, sqlToken{kind: sqlTokOp, val: "<", raw: "<"})
+			i++
+			continue
+		case '>':
+			if i+1 < n && input[i+1] == '=' {
+				toks = append(toks, sqlToken{kind: sqlTokOp, val: ">=", raw: ">="})
+				i += 2
+				continue
+			}
+			toks = append(toks, sqlToken{kind: sqlTokOp, val: ">", raw: ">"})
+			i++
+			continue
+		}
+		if unicode.IsLetter(rune(ch)) || ch == '_' || ch == '@' {
+			start := i
+			for i < n {
+				r := rune(input[i])
+				if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.' || r == '@' || r == '-' {
+					// Stop at '-' if followed by space or digit outside identifier context unless part of index name
+					if r == '-' {
+						// Allow '-' inside table/field identifiers only when immediately followed by letter/digit without spaces
+						if i+1 >= n || (!unicode.IsLetter(rune(input[i+1])) && !unicode.IsDigit(rune(input[i+1]))) {
+							break
+						}
+					}
+					i++
+				} else {
+					break
+				}
+			}
+			ident := input[start:i]
+			toks = append(toks, sqlToken{kind: sqlTokIdent, val: ident, raw: ident})
+			continue
+		}
+		return nil, fmt.Errorf("unexpected character %q", ch)
+	}
+	toks = append(toks, sqlToken{kind: sqlTokEOF})
+	return toks, nil
+}
+
+func substituteSQLParams(query string, params []any) (string, error) {
+	if !strings.Contains(query, "?") {
+		return query, nil
+	}
+	var out strings.Builder
+	paramIdx := 0
+	inSingle, inDouble, inBacktick := false, false, false
+	for i := 0; i < len(query); i++ {
+		ch := query[i]
+		if inSingle {
+			out.WriteByte(ch)
+			if ch == '\'' {
+				if i+1 < len(query) && query[i+1] == '\'' {
+					i++
+					out.WriteByte(query[i])
+				} else {
+					inSingle = false
+				}
+			} else if ch == '\\' && i+1 < len(query) {
+				i++
+				out.WriteByte(query[i])
+			}
+			continue
+		}
+		if inDouble {
+			out.WriteByte(ch)
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inBacktick {
+			out.WriteByte(ch)
+			if ch == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+			out.WriteByte(ch)
+		case '"':
+			inDouble = true
+			out.WriteByte(ch)
+		case '`':
+			inBacktick = true
+			out.WriteByte(ch)
+		case '?':
+			if paramIdx >= len(params) {
+				return "", fmt.Errorf("missing value for parameter [%d]", paramIdx+1)
+			}
+			pv := params[paramIdx]
+			paramIdx++
+			if m, ok := pv.(map[string]any); ok {
+				if v, hasVal := m["value"]; hasVal {
+					pv = v
+				}
+			}
+			switch v := pv.(type) {
+			case nil:
+				out.WriteString("NULL")
+			case bool:
+				if v {
+					out.WriteString("TRUE")
+				} else {
+					out.WriteString("FALSE")
+				}
+			case int, int64, int32, int16, int8, uint, uint64, uint32, uint16, uint8:
+				_, _ = fmt.Fprintf(&out, "%v", v)
+			case float64:
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return "", fmt.Errorf("non-finite float value in SQL parameter [%d]", paramIdx)
+				}
+				out.WriteString(strconv.FormatFloat(v, 'g', -1, 64))
+			case float32:
+				fv := float64(v)
+				if math.IsNaN(fv) || math.IsInf(fv, 0) {
+					return "", fmt.Errorf("non-finite float value in SQL parameter [%d]", paramIdx)
+				}
+				out.WriteString(strconv.FormatFloat(fv, 'g', -1, 32))
+			case json.Number:
+				numStr := strings.TrimSpace(v.String())
+				if iv, err := v.Int64(); err == nil {
+					out.WriteString(strconv.FormatInt(iv, 10))
+				} else if uv, err := strconv.ParseUint(numStr, 10, 64); err == nil {
+					out.WriteString(strconv.FormatUint(uv, 10))
+				} else {
+					fv, err := v.Float64()
+					if err != nil || math.IsNaN(fv) || math.IsInf(fv, 0) {
+						return "", fmt.Errorf("invalid numeric value [%s] in SQL parameter [%d]", numStr, paramIdx)
+					}
+					out.WriteString(strconv.FormatFloat(fv, 'g', -1, 64))
+				}
+			default:
+				escaped := strings.ReplaceAll(fmt.Sprintf("%v", v), "\x00", "")
+				escaped = strings.ReplaceAll(escaped, `\`, `\\`)
+				escaped = strings.ReplaceAll(escaped, `'`, `''`)
+				out.WriteByte('\'')
+				out.WriteString(escaped)
+				out.WriteByte('\'')
+			}
+		default:
+			out.WriteByte(ch)
+		}
+	}
+	return out.String(), nil
+}
+
+type sqlExpr interface {
+	sqlExprLabel() string
+}
+
+type sqlColExpr struct {
+	name string
+}
+
+func (e *sqlColExpr) sqlExprLabel() string { return e.name }
+
+type sqlLitExpr struct {
+	val any
+	raw string
+}
+
+func (e *sqlLitExpr) sqlExprLabel() string { return e.raw }
+
+type sqlStarExpr struct{}
+
+func (e *sqlStarExpr) sqlExprLabel() string { return "*" }
+
+type sqlUnaryExpr struct {
+	op  string
+	sub sqlExpr
+}
+
+func (e *sqlUnaryExpr) sqlExprLabel() string { return e.op + e.sub.sqlExprLabel() }
+
+type sqlBinaryExpr struct {
+	op    string
+	left  sqlExpr
+	right sqlExpr
+}
+
+func (e *sqlBinaryExpr) sqlExprLabel() string {
+	return fmt.Sprintf("%s %s %s", e.left.sqlExprLabel(), e.op, e.right.sqlExprLabel())
+}
+
+type sqlIsNullExpr struct {
+	sub    sqlExpr
+	negate bool
+}
+
+func (e *sqlIsNullExpr) sqlExprLabel() string {
+	if e.negate {
+		return e.sub.sqlExprLabel() + " IS NOT NULL"
+	}
+	return e.sub.sqlExprLabel() + " IS NULL"
+}
+
+type sqlInExpr struct {
+	left   sqlExpr
+	list   []sqlExpr
+	negate bool
+}
+
+func (e *sqlInExpr) sqlExprLabel() string { return e.left.sqlExprLabel() + " IN (...)" }
+
+type sqlBetweenExpr struct {
+	val    sqlExpr
+	low    sqlExpr
+	high   sqlExpr
+	negate bool
+}
+
+func (e *sqlBetweenExpr) sqlExprLabel() string { return e.val.sqlExprLabel() + " BETWEEN ..." }
+
+type sqlLikeExpr struct {
+	left    sqlExpr
+	pattern sqlExpr
+	negate  bool
+}
+
+func (e *sqlLikeExpr) sqlExprLabel() string { return e.left.sqlExprLabel() + " LIKE ..." }
+
+type sqlFuncExpr struct {
+	name     string
+	args     []sqlExpr
+	distinct bool
+	starArg  bool
+}
+
+func (e *sqlFuncExpr) sqlExprLabel() string {
+	if e.starArg {
+		return fmt.Sprintf("%s(*)", strings.ToUpper(e.name))
+	}
+	parts := make([]string, len(e.args))
+	for i, a := range e.args {
+		parts[i] = a.sqlExprLabel()
+	}
+	prefix := ""
+	if e.distinct {
+		prefix = "DISTINCT "
+	}
+	return fmt.Sprintf("%s(%s%s)", strings.ToUpper(e.name), prefix, strings.Join(parts, ", "))
+}
+
+type sqlSelectItem struct {
+	expr  sqlExpr
+	alias string
+	star  bool
+}
+
+type sqlOrderItem struct {
+	expr       sqlExpr
+	desc       bool
+	nullsFirst *bool
+}
+
+type sqlSelectStmt struct {
+	distinct bool
+	top      int
+	items    []sqlSelectItem
+	from     string
+	where    sqlExpr
+	groupBy  []sqlExpr
+	having   sqlExpr
+	orderBy  []sqlOrderItem
+	limit    int
+	offset   int
+}
+
+type sqlParser struct {
+	toks  []sqlToken
+	pos   int
+	depth int
+}
+
+func (p *sqlParser) cur() sqlToken {
+	if p.pos >= len(p.toks) {
+		return sqlToken{kind: sqlTokEOF}
+	}
+	return p.toks[p.pos]
+}
+
+func (p *sqlParser) matchKw(kw string) bool {
+	t := p.cur()
+	if t.kind == sqlTokIdent && strings.EqualFold(t.val, kw) {
+		p.pos++
+		return true
+	}
+	return false
+}
+
+func (p *sqlParser) peekKw(kw string) bool {
+	t := p.cur()
+	return t.kind == sqlTokIdent && strings.EqualFold(t.val, kw)
+}
+
+func (p *sqlParser) parseSelect() (*sqlSelectStmt, error) {
+	if !p.matchKw("SELECT") {
+		return nil, fmt.Errorf("expected SELECT")
+	}
+	stmt := &sqlSelectStmt{top: -1, limit: -1, offset: -1}
+	if p.matchKw("DISTINCT") {
+		stmt.distinct = true
+	} else {
+		p.matchKw("ALL")
+	}
+	if p.matchKw("TOP") {
+		nt := p.cur()
+		if nt.kind != sqlTokNumber {
+			return nil, fmt.Errorf("expected integer after TOP")
+		}
+		p.pos++
+		tv, err := strconv.Atoi(nt.val)
+		if err != nil || tv < 0 {
+			return nil, fmt.Errorf("invalid TOP value [%s]", nt.val)
+		}
+		stmt.top = tv
+	}
+	for {
+		if p.cur().kind == sqlTokStar {
+			p.pos++
+			stmt.items = append(stmt.items, sqlSelectItem{expr: &sqlStarExpr{}, star: true})
+		} else {
+			ex, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			alias := ""
+			if p.matchKw("AS") {
+				at := p.cur()
+				if at.kind != sqlTokIdent && at.kind != sqlTokQuotedIdent && at.kind != sqlTokString {
+					return nil, fmt.Errorf("expected alias after AS")
+				}
+				p.pos++
+				alias = at.val
+			} else if (p.cur().kind == sqlTokIdent || p.cur().kind == sqlTokQuotedIdent) && !isSQLClauseKeyword(p.cur().val) {
+				alias = p.cur().val
+				p.pos++
+			}
+			stmt.items = append(stmt.items, sqlSelectItem{expr: ex, alias: alias})
+		}
+		if p.cur().kind == sqlTokComma {
+			p.pos++
+			continue
+		}
+		break
+	}
+	if len(stmt.items) == 0 {
+		return nil, fmt.Errorf("SELECT list cannot be empty")
+	}
+	if p.matchKw("FROM") {
+		tbl, err := p.parseTableName()
+		if err != nil {
+			return nil, err
+		}
+		stmt.from = tbl
+		// Optional table alias
+		if p.matchKw("AS") {
+			if p.cur().kind == sqlTokIdent || p.cur().kind == sqlTokQuotedIdent {
+				p.pos++
+			}
+		} else if (p.cur().kind == sqlTokIdent || p.cur().kind == sqlTokQuotedIdent) && !isSQLClauseKeyword(p.cur().val) {
+			p.pos++
+		}
+	}
+	if p.matchKw("WHERE") {
+		we, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		stmt.where = we
+	}
+	if p.matchKw("GROUP") {
+		if !p.matchKw("BY") {
+			return nil, fmt.Errorf("expected BY after GROUP")
+		}
+		for {
+			ge, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			stmt.groupBy = append(stmt.groupBy, ge)
+			if p.cur().kind == sqlTokComma {
+				p.pos++
+				continue
+			}
+			break
+		}
+	}
+	if p.matchKw("HAVING") {
+		he, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		stmt.having = he
+	}
+	if p.matchKw("ORDER") {
+		if !p.matchKw("BY") {
+			return nil, fmt.Errorf("expected BY after ORDER")
+		}
+		for {
+			oe, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			desc := false
+			if p.matchKw("DESC") {
+				desc = true
+			} else {
+				p.matchKw("ASC")
+			}
+			var nf *bool
+			if p.matchKw("NULLS") {
+				if p.matchKw("FIRST") {
+					b := true
+					nf = &b
+				} else if p.matchKw("LAST") {
+					b := false
+					nf = &b
+				} else {
+					return nil, fmt.Errorf("expected FIRST or LAST after NULLS")
+				}
+			}
+			stmt.orderBy = append(stmt.orderBy, sqlOrderItem{expr: oe, desc: desc, nullsFirst: nf})
+			if p.cur().kind == sqlTokComma {
+				p.pos++
+				continue
+			}
+			break
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if p.matchKw("LIMIT") {
+			nt := p.cur()
+			if nt.kind != sqlTokNumber {
+				return nil, fmt.Errorf("expected integer after LIMIT")
+			}
+			p.pos++
+			lv, err := strconv.Atoi(nt.val)
+			if err != nil || lv < 0 {
+				return nil, fmt.Errorf("invalid LIMIT value [%s]", nt.val)
+			}
+			stmt.limit = lv
+			continue
+		}
+		if p.matchKw("OFFSET") {
+			nt := p.cur()
+			if nt.kind != sqlTokNumber {
+				return nil, fmt.Errorf("expected integer after OFFSET")
+			}
+			p.pos++
+			ov, err := strconv.Atoi(nt.val)
+			if err != nil || ov < 0 {
+				return nil, fmt.Errorf("invalid OFFSET value [%s]", nt.val)
+			}
+			if !p.matchKw("ROWS") {
+				p.matchKw("ROW")
+			}
+			stmt.offset = ov
+			continue
+		}
+		if p.matchKw("FETCH") {
+			if !p.matchKw("FIRST") && !p.matchKw("NEXT") {
+				return nil, fmt.Errorf("expected FIRST or NEXT after FETCH")
+			}
+			nt := p.cur()
+			if nt.kind != sqlTokNumber {
+				return nil, fmt.Errorf("expected integer after FETCH FIRST/NEXT")
+			}
+			p.pos++
+			fv, err := strconv.Atoi(nt.val)
+			if err != nil || fv < 0 {
+				return nil, fmt.Errorf("invalid FETCH value [%s]", nt.val)
+			}
+			if !p.matchKw("ROWS") {
+				p.matchKw("ROW")
+			}
+			if !p.matchKw("ONLY") {
+				return nil, fmt.Errorf("expected ONLY after FETCH")
+			}
+			if stmt.limit < 0 || fv < stmt.limit {
+				stmt.limit = fv
+			}
+			continue
+		}
+		break
+	}
+	if p.cur().kind != sqlTokEOF {
+		return nil, fmt.Errorf("unexpected token [%s]", p.cur().raw)
+	}
+	return stmt, nil
+}
+
+func isSQLClauseKeyword(s string) bool {
+	switch strings.ToUpper(s) {
+	case "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH", "UNION", "JOIN", "INNER", "LEFT", "RIGHT":
+		return true
+	}
+	return false
+}
+
+func (p *sqlParser) parseTableName() (string, error) {
+	t := p.cur()
+	if t.kind == sqlTokQuotedIdent || t.kind == sqlTokString {
+		p.pos++
+		return t.val, nil
+	}
+	if t.kind == sqlTokIdent || t.kind == sqlTokStar {
+		var sb strings.Builder
+		sb.WriteString(t.val)
+		p.pos++
+		for p.cur().kind == sqlTokStar || (p.cur().kind == sqlTokOp && p.cur().val == "-") {
+			sb.WriteString(p.cur().val)
+			p.pos++
+			if p.cur().kind == sqlTokIdent || p.cur().kind == sqlTokNumber || p.cur().kind == sqlTokStar {
+				sb.WriteString(p.cur().val)
+				p.pos++
+			}
+		}
+		return sb.String(), nil
+	}
+	return "", fmt.Errorf("expected table name, got [%s]", t.raw)
+}
+
+func (p *sqlParser) enterDepth() error {
+	p.depth++
+	if p.depth > maxExprDepthR74 {
+		return fmt.Errorf("SQL expression nesting depth exceeds maximum (%d)", maxExprDepthR74)
+	}
+	return nil
+}
+
+func (p *sqlParser) leaveDepth() {
+	if p.depth > 0 {
+		p.depth--
+	}
+}
+
+func (p *sqlParser) parseExpr() (sqlExpr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.leaveDepth()
+	return p.parseOr()
+}
+
+func (p *sqlParser) parseOr() (sqlExpr, error) {
+	left, err := p.parseAnd()
+	if err != nil {
+		return nil, err
+	}
+	for p.matchKw("OR") {
+		right, err := p.parseAnd()
+		if err != nil {
+			return nil, err
+		}
+		left = &sqlBinaryExpr{op: "OR", left: left, right: right}
+	}
+	return left, nil
+}
+
+func (p *sqlParser) parseAnd() (sqlExpr, error) {
+	left, err := p.parseNot()
+	if err != nil {
+		return nil, err
+	}
+	for p.matchKw("AND") {
+		right, err := p.parseNot()
+		if err != nil {
+			return nil, err
+		}
+		left = &sqlBinaryExpr{op: "AND", left: left, right: right}
+	}
+	return left, nil
+}
+
+func (p *sqlParser) parseNot() (sqlExpr, error) {
+	if p.matchKw("NOT") {
+		if err := p.enterDepth(); err != nil {
+			return nil, err
+		}
+		defer p.leaveDepth()
+		sub, err := p.parseNot()
+		if err != nil {
+			return nil, err
+		}
+		return &sqlUnaryExpr{op: "NOT ", sub: sub}, nil
+	}
+	return p.parsePredicate()
+}
+
+func (p *sqlParser) parsePredicate() (sqlExpr, error) {
+	left, err := p.parseAdditive()
+	if err != nil {
+		return nil, err
+	}
+	if p.matchKw("IS") {
+		neg := p.matchKw("NOT")
+		if !p.matchKw("NULL") {
+			return nil, fmt.Errorf("expected NULL after IS")
+		}
+		return &sqlIsNullExpr{sub: left, negate: neg}, nil
+	}
+	negPred := false
+	if p.peekKw("NOT") {
+		save := p.pos
+		p.pos++
+		if p.peekKw("IN") || p.peekKw("BETWEEN") || p.peekKw("LIKE") || p.peekKw("ILIKE") {
+			negPred = true
+		} else {
+			p.pos = save
+		}
+	}
+	if p.matchKw("IN") {
+		if p.cur().kind != sqlTokLParen {
+			return nil, fmt.Errorf("expected '(' after IN")
+		}
+		p.pos++
+		var list []sqlExpr
+		for p.cur().kind != sqlTokRParen && p.cur().kind != sqlTokEOF {
+			item, err := p.parseAdditive()
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, item)
+			if p.cur().kind == sqlTokComma {
+				p.pos++
+				continue
+			}
+			break
+		}
+		if p.cur().kind != sqlTokRParen {
+			return nil, fmt.Errorf("expected ')' after IN list")
+		}
+		p.pos++
+		return &sqlInExpr{left: left, list: list, negate: negPred}, nil
+	}
+	if p.matchKw("BETWEEN") {
+		low, err := p.parseAdditive()
+		if err != nil {
+			return nil, err
+		}
+		if !p.matchKw("AND") {
+			return nil, fmt.Errorf("expected AND in BETWEEN predicate")
+		}
+		high, err := p.parseAdditive()
+		if err != nil {
+			return nil, err
+		}
+		return &sqlBetweenExpr{val: left, low: low, high: high, negate: negPred}, nil
+	}
+	if p.matchKw("LIKE") || p.matchKw("ILIKE") {
+		pat, err := p.parseAdditive()
+		if err != nil {
+			return nil, err
+		}
+		return &sqlLikeExpr{left: left, pattern: pat, negate: negPred}, nil
+	}
+	t := p.cur()
+	if t.kind == sqlTokOp && (t.val == "=" || t.val == "!=" || t.val == "<" || t.val == "<=" || t.val == ">" || t.val == ">=") {
+		p.pos++
+		right, err := p.parseAdditive()
+		if err != nil {
+			return nil, err
+		}
+		return &sqlBinaryExpr{op: t.val, left: left, right: right}, nil
+	}
+	return left, nil
+}
+
+func (p *sqlParser) parseAdditive() (sqlExpr, error) {
+	left, err := p.parseMultiplicative()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().kind == sqlTokOp && (p.cur().val == "+" || p.cur().val == "-") {
+		op := p.cur().val
+		p.pos++
+		right, err := p.parseMultiplicative()
+		if err != nil {
+			return nil, err
+		}
+		left = &sqlBinaryExpr{op: op, left: left, right: right}
+	}
+	return left, nil
+}
+
+func (p *sqlParser) parseMultiplicative() (sqlExpr, error) {
+	left, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	for (p.cur().kind == sqlTokOp && (p.cur().val == "/" || p.cur().val == "%")) || p.cur().kind == sqlTokStar {
+		op := p.cur().val
+		p.pos++
+		right, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		left = &sqlBinaryExpr{op: op, left: left, right: right}
+	}
+	return left, nil
+}
+
+func (p *sqlParser) parseUnary() (sqlExpr, error) {
+	if p.cur().kind == sqlTokOp && (p.cur().val == "-" || p.cur().val == "+") {
+		if err := p.enterDepth(); err != nil {
+			return nil, err
+		}
+		defer p.leaveDepth()
+		op := p.cur().val
+		p.pos++
+		sub, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		return &sqlUnaryExpr{op: op, sub: sub}, nil
+	}
+	return p.parsePrimary()
+}
+
+func (p *sqlParser) parsePrimary() (sqlExpr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.leaveDepth()
+	t := p.cur()
+	switch t.kind {
+	case sqlTokLParen:
+		p.pos++
+		inner, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if p.cur().kind != sqlTokRParen {
+			return nil, fmt.Errorf("unbalanced '('")
+		}
+		p.pos++
+		return inner, nil
+	case sqlTokString:
+		p.pos++
+		return &sqlLitExpr{val: t.val, raw: t.raw}, nil
+	case sqlTokNumber:
+		p.pos++
+		if iv, err := strconv.ParseInt(t.val, 10, 64); err == nil {
+			return &sqlLitExpr{val: iv, raw: t.raw}, nil
+		}
+		fv, err := strconv.ParseFloat(t.val, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid number [%s]", t.val)
+		}
+		return &sqlLitExpr{val: fv, raw: t.raw}, nil
+	case sqlTokQuotedIdent:
+		p.pos++
+		return &sqlColExpr{name: t.val}, nil
+	case sqlTokIdent:
+		upper := strings.ToUpper(t.val)
+		if upper == "NULL" {
+			p.pos++
+			return &sqlLitExpr{val: nil, raw: "NULL"}, nil
+		}
+		if upper == "TRUE" {
+			p.pos++
+			return &sqlLitExpr{val: true, raw: "TRUE"}, nil
+		}
+		if upper == "FALSE" {
+			p.pos++
+			return &sqlLitExpr{val: false, raw: "FALSE"}, nil
+		}
+		p.pos++
+		if p.cur().kind == sqlTokLParen {
+			p.pos++
+			fn := &sqlFuncExpr{name: upper}
+			if p.cur().kind == sqlTokStar {
+				p.pos++
+				fn.starArg = true
+			} else if p.cur().kind != sqlTokRParen {
+				if p.matchKw("DISTINCT") {
+					fn.distinct = true
+				}
+				for {
+					arg, err := p.parseExpr()
+					if err != nil {
+						return nil, err
+					}
+					fn.args = append(fn.args, arg)
+					if p.cur().kind == sqlTokComma {
+						p.pos++
+						continue
+					}
+					break
+				}
+			}
+			if p.cur().kind != sqlTokRParen {
+				return nil, fmt.Errorf("expected ')' in call to %s", upper)
+			}
+			p.pos++
+			return fn, nil
+		}
+		return &sqlColExpr{name: t.val}, nil
+	default:
+		return nil, fmt.Errorf("unexpected token [%s]", t.raw)
+	}
+}
+
+func sqlExprHasAggregate(ex sqlExpr) bool {
+	if ex == nil {
+		return false
+	}
+	switch e := ex.(type) {
+	case *sqlFuncExpr:
+		switch strings.ToUpper(e.name) {
+		case "COUNT", "SUM", "AVG", "MIN", "MAX":
+			return true
+		}
+		for _, a := range e.args {
+			if sqlExprHasAggregate(a) {
+				return true
+			}
+		}
+	case *sqlUnaryExpr:
+		return sqlExprHasAggregate(e.sub)
+	case *sqlBinaryExpr:
+		return sqlExprHasAggregate(e.left) || sqlExprHasAggregate(e.right)
+	case *sqlIsNullExpr:
+		return sqlExprHasAggregate(e.sub)
+	case *sqlInExpr:
+		if sqlExprHasAggregate(e.left) {
+			return true
+		}
+		for _, it := range e.list {
+			if sqlExprHasAggregate(it) {
+				return true
+			}
+		}
+	case *sqlBetweenExpr:
+		return sqlExprHasAggregate(e.val) || sqlExprHasAggregate(e.low) || sqlExprHasAggregate(e.high)
+	case *sqlLikeExpr:
+		return sqlExprHasAggregate(e.left) || sqlExprHasAggregate(e.pattern)
+	}
+	return false
+}
+
+func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) any {
+	return evalSQLExprOnRowDepthR74(ex, row, grpRows, 0)
+}
+
+func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[string]any, depth int) any {
+	if ex == nil || depth > maxExprDepthR74 {
+		return nil
+	}
+	switch e := ex.(type) {
+	case *sqlLitExpr:
+		return e.val
+	case *sqlColExpr:
+		return getNestedOrArrayDocValRound63(row, e.name)
+	case *sqlUnaryExpr:
+		op := strings.TrimSpace(strings.ToUpper(e.op))
+		v := evalSQLExprOnRowDepthR74(e.sub, row, grpRows, depth+1)
+		if op == "NOT" {
+			if v == nil {
+				return nil
+			}
+			b, ok := toSQLBool(v)
+			if !ok {
+				return nil
+			}
+			return !b
+		}
+		if op == "-" {
+			if iv, ok := esqlAsInt64Exact(v); ok {
+				return -iv
+			}
+			if fv, ok := toESQLNumber(v); ok {
+				return -fv
+			}
+			return nil
+		}
+		return v
+	case *sqlIsNullExpr:
+		v := evalSQLExprOnRowDepthR74(e.sub, row, grpRows, depth+1)
+		if e.negate {
+			return v != nil
+		}
+		return v == nil
+	case *sqlInExpr:
+		lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
+		if lv == nil {
+			return false
+		}
+		matched := false
+		for _, it := range e.list {
+			rv := evalSQLExprOnRowDepthR74(it, row, grpRows, depth+1)
+			if rv != nil && sqlValuesEqual(lv, rv) {
+				matched = true
+				break
+			}
+		}
+		if e.negate {
+			return !matched
+		}
+		return matched
+	case *sqlBetweenExpr:
+		vv := evalSQLExprOnRowDepthR74(e.val, row, grpRows, depth+1)
+		lo := evalSQLExprOnRowDepthR74(e.low, row, grpRows, depth+1)
+		hi := evalSQLExprOnRowDepthR74(e.high, row, grpRows, depth+1)
+		if vv == nil || lo == nil || hi == nil {
+			return false
+		}
+		inRange := compareESQLValues(vv, lo) >= 0 && compareESQLValues(vv, hi) <= 0
+		if e.negate {
+			return !inRange
+		}
+		return inRange
+	case *sqlLikeExpr:
+		lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
+		pv := evalSQLExprOnRowDepthR74(e.pattern, row, grpRows, depth+1)
+		if lv == nil || pv == nil {
+			return false
+		}
+		matched := matchSQLLikeExact(fmt.Sprintf("%v", lv), fmt.Sprintf("%v", pv))
+		if e.negate {
+			return !matched
+		}
+		return matched
+	case *sqlBinaryExpr:
+		switch e.op {
+		case "AND":
+			lb, lok := toSQLBool(evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1))
+			rb, rok := toSQLBool(evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1))
+			if (!lok || !lb) && (lok && !lb) {
+				return false
+			}
+			if rok && !rb {
+				return false
+			}
+			return lok && rok && lb && rb
+		case "OR":
+			lb, lok := toSQLBool(evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1))
+			if lok && lb {
+				return true
+			}
+			rb, rok := toSQLBool(evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1))
+			return rok && rb
+		case "=", "!=", "<", "<=", ">", ">=":
+			lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
+			rv := evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1)
+			if lv == nil || rv == nil {
+				return false
+			}
+			switch e.op {
+			case "=":
+				return sqlValuesEqual(lv, rv)
+			case "!=":
+				return !sqlValuesEqual(lv, rv)
+			case "<":
+				return compareESQLValues(lv, rv) < 0
+			case "<=":
+				return compareESQLValues(lv, rv) <= 0
+			case ">":
+				return compareESQLValues(lv, rv) > 0
+			case ">=":
+				return compareESQLValues(lv, rv) >= 0
+			}
+		case "+", "-", "*", "/", "%":
+			lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
+			rv := evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1)
+			if lv == nil || rv == nil {
+				return nil
+			}
+			li, lInt := esqlAsInt64Exact(lv)
+			ri, rInt := esqlAsInt64Exact(rv)
+			if lInt && rInt && e.op != "/" {
+				switch e.op {
+				case "+":
+					return li + ri
+				case "-":
+					return li - ri
+				case "*":
+					return li * ri
+				case "%":
+					if ri == 0 {
+						return nil
+					}
+					return li % ri
+				}
+			}
+			lf, lok := toESQLNumber(lv)
+			rf, rok := toESQLNumber(rv)
+			if !lok || !rok {
+				return nil
+			}
+			switch e.op {
+			case "+":
+				return lf + rf
+			case "-":
+				return lf - rf
+			case "*":
+				return lf * rf
+			case "/":
+				if rf == 0 {
+					return nil
+				}
+				if lInt && rInt && li%ri == 0 {
+					return li / ri
+				}
+				return lf / rf
+			case "%":
+				if rf == 0 {
+					return nil
+				}
+				return math.Mod(lf, rf)
+			}
+		}
+	case *sqlFuncExpr:
+		fn := strings.ToUpper(e.name)
+		switch fn {
+		case "COUNT":
+			if e.starArg {
+				return int64(len(grpRows))
+			}
+			if len(e.args) == 0 {
+				return int64(0)
+			}
+			if e.distinct {
+				seen := make(map[string]bool)
+				for _, gr := range grpRows {
+					v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
+					if v != nil {
+						seen[fmt.Sprintf("%T:%v", v, v)] = true
+					}
+				}
+				return int64(len(seen))
+			}
+			var c int64
+			for _, gr := range grpRows {
+				if evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1) != nil {
+					c++
+				}
+			}
+			return c
+		case "SUM":
+			if len(e.args) == 0 {
+				return nil
+			}
+			hasVal := false
+			allInt := true
+			var sumI int64
+			var sumF float64
+			for _, gr := range grpRows {
+				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
+				if v == nil {
+					continue
+				}
+				if iv, ok := esqlAsInt64Exact(v); ok {
+					hasVal = true
+					sumI += iv
+					sumF += float64(iv)
+				} else if fv, ok := toESQLNumber(v); ok {
+					hasVal = true
+					allInt = false
+					sumF += fv
+				}
+			}
+			if !hasVal {
+				return nil
+			}
+			if allInt {
+				return sumI
+			}
+			return sumF
+		case "AVG":
+			if len(e.args) == 0 {
+				return nil
+			}
+			var cnt int
+			var sumF float64
+			for _, gr := range grpRows {
+				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
+				if fv, ok := toESQLNumber(v); ok {
+					sumF += fv
+					cnt++
+				}
+			}
+			if cnt == 0 {
+				return nil
+			}
+			return sumF / float64(cnt)
+		case "MIN", "MAX":
+			if len(e.args) == 0 {
+				return nil
+			}
+			var best any
+			for _, gr := range grpRows {
+				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
+				if v == nil {
+					continue
+				}
+				if best == nil {
+					best = v
+					continue
+				}
+				cmp := compareESQLValues(v, best)
+				if (fn == "MIN" && cmp < 0) || (fn == "MAX" && cmp > 0) {
+					best = v
+				}
+			}
+			return best
+		default:
+			evalArgs := make([]any, len(e.args))
+			for i, a := range e.args {
+				evalArgs[i] = evalSQLExprOnRowDepthR74(a, row, grpRows, depth+1)
+			}
+			return evalSQLScalarFunc(fn, evalArgs)
+		}
+	}
+	return nil
+}
+
+func evalSQLScalarFunc(fn string, args []any) any {
+	switch fn {
+	case "LOWER", "LCASE":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return strings.ToLower(fmt.Sprintf("%v", args[0]))
+	case "UPPER", "UCASE":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return strings.ToUpper(fmt.Sprintf("%v", args[0]))
+	case "LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return int64(utf8.RuneCountInString(fmt.Sprintf("%v", args[0])))
+	case "CONCAT":
+		var sb strings.Builder
+		for _, a := range args {
+			if a == nil {
+				return nil
+			}
+			_, _ = fmt.Fprintf(&sb, "%v", a)
+		}
+		return sb.String()
+	case "SUBSTRING", "SUBSTR":
+		if len(args) < 2 || args[0] == nil || args[1] == nil {
+			return nil
+		}
+		runes := []rune(fmt.Sprintf("%v", args[0]))
+		start, ok := toInt64(args[1])
+		if !ok {
+			return nil
+		}
+		// SQL SUBSTRING is 1-based
+		idx := int(start) - 1
+		if idx < 0 {
+			idx = 0
+		}
+		if idx >= len(runes) {
+			return ""
+		}
+		if len(args) >= 3 && args[2] != nil {
+			ln, okL := toInt64(args[2])
+			if !okL || ln <= 0 {
+				return ""
+			}
+			end := idx + int(ln)
+			if end > len(runes) {
+				end = len(runes)
+			}
+			return string(runes[idx:end])
+		}
+		return string(runes[idx:])
+	case "TRIM":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return strings.TrimSpace(fmt.Sprintf("%v", args[0]))
+	case "LTRIM":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return strings.TrimLeftFunc(fmt.Sprintf("%v", args[0]), unicode.IsSpace)
+	case "RTRIM":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return strings.TrimRightFunc(fmt.Sprintf("%v", args[0]), unicode.IsSpace)
+	case "COALESCE", "IFNULL":
+		for _, a := range args {
+			if a != nil {
+				return a
+			}
+		}
+		return nil
+	case "ROUND":
+		return evalESQLFunc("ROUND", args)
+	case "ABS":
+		return evalESQLFunc("ABS", args)
+	case "FLOOR":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		if fv, ok := toESQLNumber(args[0]); ok {
+			return int64(math.Floor(fv))
+		}
+		return nil
+	case "CEIL", "CEILING":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		if fv, ok := toESQLNumber(args[0]); ok {
+			return int64(math.Ceil(fv))
+		}
+		return nil
+	case "SQRT":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		if fv, ok := toESQLNumber(args[0]); ok && fv >= 0 {
+			return math.Sqrt(fv)
+		}
+		return nil
+	case "MOD":
+		if len(args) < 2 || args[0] == nil || args[1] == nil {
+			return nil
+		}
+		if li, ok1 := esqlAsInt64Exact(args[0]); ok1 {
+			if ri, ok2 := esqlAsInt64Exact(args[1]); ok2 && ri != 0 {
+				return li % ri
+			}
+		}
+		if lf, ok1 := toESQLNumber(args[0]); ok1 {
+			if rf, ok2 := toESQLNumber(args[1]); ok2 && rf != 0 {
+				return math.Mod(lf, rf)
+			}
+		}
+		return nil
+	case "HISTOGRAM", "BUCKET":
+		v, _ := evalBucketOrHistogramR74(args)
+		return v
+	}
+	return evalESQLFunc(fn, args)
+}
+
+func normalizeBucketDateUnitR74(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "1M" || trimmed == "M" {
+		return "1M"
+	}
+	fields := strings.Fields(strings.ToLower(trimmed))
+	if len(fields) == 2 {
+		n := fields[0]
+		u := fields[1]
+		switch u {
+		case "y", "yr", "yrs", "year", "years":
+			return n + "y"
+		case "quarter", "quarters":
+			return n + "q"
+		case "month", "months", "mo", "mos":
+			if n == "1" {
+				return "1M"
+			}
+			return n + "month"
+		case "w", "wk", "wks", "week", "weeks":
+			return n + "w"
+		case "d", "day", "days":
+			return n + "d"
+		case "h", "hr", "hrs", "hour", "hours":
+			return n + "h"
+		case "m", "min", "mins", "minute", "minutes":
+			return n + "m"
+		case "s", "sec", "secs", "second", "seconds":
+			return n + "s"
+		case "ms", "millisecond", "milliseconds":
+			return n + "ms"
+		}
+	}
+	return trimmed
+}
+
+func evalBucketOrHistogramR74(args []any) (any, bool) {
+	if len(args) < 2 || args[0] == nil || args[1] == nil {
+		return nil, true
+	}
+	if fv, okF := toESQLNumber(args[0]); okF {
+		if iv, okI := toESQLNumber(args[1]); okI && iv > 0 {
+			bucket := math.Floor(fv/iv) * iv
+			if _, okA := esqlAsInt64Exact(args[0]); okA {
+				if _, okB := esqlAsInt64Exact(args[1]); okB && bucket == float64(int64(bucket)) {
+					return int64(bucket), true
+				}
+			}
+			return bucket, true
+		}
+	}
+	if _, okD := parseESQLDateTime(args[0]); okD {
+		unit := normalizeBucketDateUnitR74(fmt.Sprintf("%v", args[1]))
+		return evalESQLFuncRound57("DATE_TRUNC", []any{unit, args[0]})
+	}
+	return nil, true
+}
+
+func sqlSelectAliasExprMapR74(items []sqlSelectItem) map[string]sqlExpr {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]sqlExpr, len(items))
+	for _, it := range items {
+		if it.alias != "" && it.expr != nil {
+			out[it.alias] = it.expr
+		}
+	}
+	return out
+}
+
+func resolveSQLAliasExprR74(e sqlExpr, aliasMap map[string]sqlExpr) sqlExpr {
+	if c, ok := e.(*sqlColExpr); ok && c != nil && aliasMap != nil {
+		if target := aliasMap[c.name]; target != nil {
+			return target
+		}
+	}
+	return e
+}
+
+func sqlValuesEqual(a, b any) bool {
+	if af, okA := toESQLNumber(a); okA {
+		if bf, okB := toESQLNumber(b); okB {
+			return af == bf
+		}
+	}
+	if ab, okA := a.(bool); okA {
+		if bb, okB := b.(bool); okB {
+			return ab == bb
+		}
+	}
+	// Multi-valued doc field equality: match if any element matches
+	if arr, ok := a.([]any); ok {
+		for _, el := range arr {
+			if sqlValuesEqual(el, b) {
+				return true
+			}
+		}
+		return false
+	}
+	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
+}
+
+func toSQLBool(v any) (bool, bool) {
+	if v == nil {
+		return false, false
+	}
+	if b, ok := v.(bool); ok {
+		return b, true
+	}
+	return false, false
+}
+
+func matchSQLLikeExact(val, pattern string) bool {
+	var rb strings.Builder
+	rb.WriteString("^(?s)")
+	for i := 0; i < len(pattern); i++ {
+		ch := pattern[i]
+		if ch == '\\' && i+1 < len(pattern) {
+			i++
+			rb.WriteString(regexp.QuoteMeta(string(pattern[i])))
+			continue
+		}
+		switch ch {
+		case '%':
+			rb.WriteString(".*")
+		case '_':
+			rb.WriteString(".")
+		default:
+			rb.WriteString(regexp.QuoteMeta(string(ch)))
+		}
+	}
+	rb.WriteString("$")
+	re, err := painless.CompileBoundedRawRegex(rb.String())
+	return err == nil && re.MatchString(val)
+}
+
+func mapESFieldTypeToSQLAndMapping(esType string) (string, string) {
+	s := strings.ToLower(strings.TrimSpace(esType))
+	switch s {
+	case "keyword", "constant_keyword", "wildcard":
+		return "VARCHAR", s
+	case "text", "match_only_text", "search_as_you_type":
+		return "VARCHAR", s
+	case "long", "unsigned_long":
+		return "BIGINT", s
+	case "integer", "int":
+		return "INTEGER", "integer"
+	case "short":
+		return "SMALLINT", "short"
+	case "byte":
+		return "TINYINT", "byte"
+	case "double":
+		return "DOUBLE", "double"
+	case "float", "half_float", "scaled_float":
+		return "REAL", s
+	case "boolean", "bool":
+		return "BOOLEAN", "boolean"
+	case "date", "date_nanos":
+		return "TIMESTAMP", s
+	case "ip":
+		return "VARCHAR", "ip"
+	case "geo_point":
+		return "GEOMETRY", "geo_point"
+	case "geo_shape":
+		return "GEOMETRY", "geo_shape"
+	default:
+		if s == "" {
+			return "VARCHAR", "keyword"
+		}
+		return "VARCHAR", s
+	}
+}
+
+var supportedSQLFunctionsCatalog = []struct {
+	name string
+	kind string
+}{
+	{"ABS", "SCALAR"},
+	{"AVG", "AGGREGATE"},
+	{"CEIL", "SCALAR"},
+	{"CEILING", "SCALAR"},
+	{"CHAR_LENGTH", "SCALAR"},
+	{"COALESCE", "SCALAR"},
+	{"CONCAT", "SCALAR"},
+	{"COUNT", "AGGREGATE"},
+	{"FLOOR", "SCALAR"},
+	{"IFNULL", "SCALAR"},
+	{"LCASE", "SCALAR"},
+	{"LENGTH", "SCALAR"},
+	{"LOWER", "SCALAR"},
+	{"LTRIM", "SCALAR"},
+	{"MAX", "AGGREGATE"},
+	{"MIN", "AGGREGATE"},
+	{"MOD", "SCALAR"},
+	{"ROUND", "SCALAR"},
+	{"RTRIM", "SCALAR"},
+	{"SQRT", "SCALAR"},
+	{"SUBSTR", "SCALAR"},
+	{"SUBSTRING", "SCALAR"},
+	{"SUM", "AGGREGATE"},
+	{"TRIM", "SCALAR"},
+	{"UCASE", "SCALAR"},
+	{"UPPER", "SCALAR"},
+}
+
+func translateSQLWhereToDSL(ex sqlExpr) map[string]any {
+	if ex == nil {
+		return map[string]any{"match_all": map[string]any{}}
+	}
+	switch e := ex.(type) {
+	case *sqlBinaryExpr:
+		switch e.op {
+		case "AND":
+			return map[string]any{
+				"bool": map[string]any{
+					"must": []any{translateSQLWhereToDSL(e.left), translateSQLWhereToDSL(e.right)},
+				},
+			}
+		case "OR":
+			return map[string]any{
+				"bool": map[string]any{
+					"should":               []any{translateSQLWhereToDSL(e.left), translateSQLWhereToDSL(e.right)},
+					"minimum_should_match": 1,
+				},
+			}
+		case "=", "!=", "<", "<=", ">", ">=":
+			if col, okC := e.left.(*sqlColExpr); okC {
+				if lit, okL := e.right.(*sqlLitExpr); okL && lit.val != nil {
+					switch e.op {
+					case "=":
+						return map[string]any{"term": map[string]any{col.name: map[string]any{"value": lit.val}}}
+					case "!=":
+						return map[string]any{"bool": map[string]any{"must_not": []any{map[string]any{"term": map[string]any{col.name: map[string]any{"value": lit.val}}}}}}
+					case "<":
+						return map[string]any{"range": map[string]any{col.name: map[string]any{"lt": lit.val}}}
+					case "<=":
+						return map[string]any{"range": map[string]any{col.name: map[string]any{"lte": lit.val}}}
+					case ">":
+						return map[string]any{"range": map[string]any{col.name: map[string]any{"gt": lit.val}}}
+					case ">=":
+						return map[string]any{"range": map[string]any{col.name: map[string]any{"gte": lit.val}}}
+					}
+				}
+			}
+		}
+	case *sqlUnaryExpr:
+		if strings.TrimSpace(strings.ToUpper(e.op)) == "NOT" {
+			return map[string]any{
+				"bool": map[string]any{
+					"must_not": []any{translateSQLWhereToDSL(e.sub)},
+				},
+			}
+		}
+	case *sqlIsNullExpr:
+		if col, okC := e.sub.(*sqlColExpr); okC {
+			existsQ := map[string]any{"exists": map[string]any{"field": col.name}}
+			if e.negate {
+				return existsQ
+			}
+			return map[string]any{"bool": map[string]any{"must_not": []any{existsQ}}}
+		}
+	case *sqlInExpr:
+		if col, okC := e.left.(*sqlColExpr); okC {
+			var vals []any
+			for _, it := range e.list {
+				if lit, okL := it.(*sqlLitExpr); okL && lit.val != nil {
+					vals = append(vals, lit.val)
+				}
+			}
+			termsQ := map[string]any{"terms": map[string]any{col.name: vals}}
+			if e.negate {
+				return map[string]any{"bool": map[string]any{"must_not": []any{termsQ}}}
+			}
+			return termsQ
+		}
+	case *sqlBetweenExpr:
+		if col, okC := e.val.(*sqlColExpr); okC {
+			lo, ok1 := e.low.(*sqlLitExpr)
+			hi, ok2 := e.high.(*sqlLitExpr)
+			if ok1 && ok2 {
+				rq := map[string]any{"range": map[string]any{col.name: map[string]any{"gte": lo.val, "lte": hi.val}}}
+				if e.negate {
+					return map[string]any{"bool": map[string]any{"must_not": []any{rq}}}
+				}
+				return rq
+			}
+		}
+	case *sqlLikeExpr:
+		if col, okC := e.left.(*sqlColExpr); okC {
+			if pat, okP := e.pattern.(*sqlLitExpr); okP && pat.val != nil {
+				wc := strings.ReplaceAll(strings.ReplaceAll(fmt.Sprintf("%v", pat.val), "%", "*"), "_", "?")
+				wq := map[string]any{"wildcard": map[string]any{col.name: map[string]any{"wildcard": wc}}}
+				if e.negate {
+					return map[string]any{"bool": map[string]any{"must_not": []any{wq}}}
+				}
+				return wq
+			}
+		}
+	}
+	return map[string]any{"match_all": map[string]any{}}
+}
+
+func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+		return
+	}
+	body, ok := parseJSONBody(w, r)
+	if !ok {
+		return
+	}
+	queryStr, _ := body["query"].(string)
+	queryStr = strings.TrimSpace(queryStr)
+	if queryStr == "" {
+		writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: [query] cannot be empty")
+		return
+	}
+	params, _ := body["params"].([]any)
+	boundQ, err := substituteSQLParams(queryStr, params)
+	if err != nil {
+		writeESError(w, http.StatusBadRequest, "verification_exception", err.Error())
+		return
+	}
+	toks, err := tokenizeRound57SQL(boundQ)
+	if err != nil {
+		writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
+		return
+	}
+	p := &sqlParser{toks: toks}
+	stmt, err := p.parseSelect()
+	if err != nil {
+		writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
+		return
+	}
+	var authTargets []string
+	if fromTarget := strings.TrimSpace(stmt.from); fromTarget != "" {
+		targets := s.resolveTargetIndices(fromTarget)
+		if len(targets) == 0 && !hasExclusionOrWildcard(fromTarget) {
+			targets = []string{s.resolveIndexName(fromTarget)}
+		}
+		var rbacSt int
+		var rbacET, rbacER string
+		authTargets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(r, fromTarget, targets, []string{"read", "manage", "all"})
+		if rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+	}
+	fetchSize := 1000
+	if fs, okF := toInt64(body["fetch_size"]); okF && fs > 0 {
+		fetchSize = int(fs)
+	}
+	sizeVal := fetchSize
+	if stmt.top >= 0 && stmt.top < sizeVal {
+		sizeVal = stmt.top
+	}
+	if stmt.limit >= 0 && stmt.limit < sizeVal {
+		sizeVal = stmt.limit
+	}
+	hasFilter := false
+	mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+	pushdownFieldTypes := resolveSQLPushdownFieldTypesR74(s, r.Context(), stmt.from)
+	if len(authTargets) > 0 {
+		if flsRules := s.effectiveFLSRulesForTargetsR73(r, authTargets, stmt.from); len(flsRules) > 0 {
+			for fn := range mappedFields {
+				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
+					delete(mappedFields, fn)
+				}
+			}
+			for fn := range pushdownFieldTypes {
+				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
+					delete(pushdownFieldTypes, fn)
+				}
+			}
+		}
+	}
+	var whereDSL map[string]any
+	if stmt.where != nil {
+		if pushedClauses, fullPush := translateSQLExprToESDSLR72(stmt.where, pushdownFieldTypes); fullPush && len(pushedClauses) > 0 {
+			if m, okM := combineESQueryANDR72(pushedClauses, true).(map[string]any); okM {
+				whereDSL = m
+			} else {
+				whereDSL = translateSQLWhereToDSL(stmt.where)
+			}
+		} else {
+			whereDSL = translateSQLWhereToDSL(stmt.where)
+		}
+	}
+	if filterMap, okF := body["filter"].(map[string]any); okF && len(filterMap) > 0 {
+		hasFilter = true
+		if stmt.where == nil {
+			whereDSL = filterMap
+		} else {
+			whereDSL = map[string]any{
+				"bool": map[string]any{
+					"must":   []any{whereDSL},
+					"filter": []any{filterMap},
+				},
+			}
+		}
+	}
+	hasAgg := len(stmt.groupBy) > 0
+	var selectFields []any
+	hasStar := false
+	aliasMap := sqlSelectAliasExprMapR74(stmt.items)
+	for _, it := range stmt.items {
+		if it.star {
+			hasStar = true
+		} else if sqlExprHasAggregate(it.expr) {
+			hasAgg = true
+		} else if col, okC := it.expr.(*sqlColExpr); okC {
+			selectFields = append(selectFields, map[string]any{"field": col.name})
+		}
+	}
+	out := map[string]any{
+		"size": sizeVal,
+	}
+	if !hasAgg && stmt.offset > 0 {
+		out["from"] = stmt.offset
+	}
+	if stmt.where != nil || hasFilter {
+		out["query"] = whereDSL
+	} else {
+		out["track_total_hits"] = -1
+	}
+	if hasAgg {
+		out["size"] = 0
+		subAggs := make(map[string]any)
+		for idx, it := range stmt.items {
+			fn, okFn := it.expr.(*sqlFuncExpr)
+			if !okFn {
+				continue
+			}
+			aggKey := it.alias
+			if aggKey == "" {
+				aggKey = fmt.Sprintf("agg_%d", idx+1)
+			}
+			colName := "_id"
+			if len(fn.args) > 0 {
+				if c, okC := fn.args[0].(*sqlColExpr); okC {
+					colName = c.name
+				}
+			}
+			switch strings.ToUpper(fn.name) {
+			case "COUNT":
+				if fn.distinct {
+					if rf, _, okR := resolveAggTermOrMetricFieldR73(colName, pushdownFieldTypes, false); okR {
+						colName = rf
+					}
+					subAggs[aggKey] = map[string]any{"cardinality": map[string]any{"field": colName}}
+				} else if !fn.starArg {
+					subAggs[aggKey] = map[string]any{"value_count": map[string]any{"field": colName}}
+				}
+			case "SUM":
+				subAggs[aggKey] = map[string]any{"sum": map[string]any{"field": colName}}
+			case "AVG":
+				subAggs[aggKey] = map[string]any{"avg": map[string]any{"field": colName}}
+			case "MIN":
+				subAggs[aggKey] = map[string]any{"min": map[string]any{"field": colName}}
+			case "MAX":
+				subAggs[aggKey] = map[string]any{"max": map[string]any{"field": colName}}
+			}
+		}
+		if len(stmt.groupBy) > 0 {
+			sources := make([]any, 0, len(stmt.groupBy))
+			for gi, g := range stmt.groupBy {
+				resolvedG := resolveSQLAliasExprR74(g, aliasMap)
+				if spec, okS := buildSQLGroupSourceEntryR74(fmt.Sprintf("groupby_%d", gi), resolvedG, pushdownFieldTypes); okS {
+					sources = append(sources, spec.source)
+					continue
+				}
+				gField := resolvedG.sqlExprLabel()
+				if c, okC := resolvedG.(*sqlColExpr); okC {
+					gField = c.name
+					if rf, _, okR := resolveAggTermOrMetricFieldR73(gField, pushdownFieldTypes, true); okR {
+						gField = rf
+					}
+				}
+				sources = append(sources, map[string]any{
+					fmt.Sprintf("groupby_%d", gi): map[string]any{
+						"terms": map[string]any{"field": gField, "missing_bucket": true},
+					},
+				})
+			}
+			comp := map[string]any{
+				"composite": map[string]any{
+					"size":    fetchSize,
+					"sources": sources,
+				},
+			}
+			if len(subAggs) > 0 {
+				comp["aggregations"] = subAggs
+			}
+			out["aggs"] = map[string]any{"groupby": comp}
+		} else if len(subAggs) > 0 {
+			out["aggs"] = subAggs
+		}
+	} else {
+		if hasStar && len(mappedFields) > 0 {
+			mNames := make([]string, 0, len(mappedFields))
+			for k := range mappedFields {
+				mNames = append(mNames, k)
+			}
+			sort.Strings(mNames)
+			starFields := make([]any, 0, len(mNames)+len(selectFields))
+			for _, k := range mNames {
+				starFields = append(starFields, map[string]any{"field": k})
+			}
+			starFields = append(starFields, selectFields...)
+			out["_source"] = false
+			out["fields"] = starFields
+		} else if !hasStar && len(selectFields) > 0 {
+			out["_source"] = false
+			out["fields"] = selectFields
+		} else {
+			out["_source"] = true
+		}
+		var sortList []any
+		for _, ord := range stmt.orderBy {
+			dir := "asc"
+			missing := "_last"
+			if ord.desc {
+				dir = "desc"
+				missing = "_first"
+			}
+			if ord.nullsFirst != nil {
+				if *ord.nullsFirst {
+					missing = "_first"
+				} else {
+					missing = "_last"
+				}
+			}
+			resolvedOrd := resolveSQLAliasExprR74(ord.expr, aliasMap)
+			field := resolvedOrd.sqlExprLabel()
+			if c, okC := resolvedOrd.(*sqlColExpr); okC {
+				field = c.name
+				if sf, okF := resolvePushdownRangeFieldR72(field, nil, pushdownFieldTypes); okF {
+					field = sf
+				}
+			}
+			sortSpec := map[string]any{
+				"order":   dir,
+				"missing": missing,
+			}
+			if mt := pushdownFieldTypes[field]; mt != "" {
+				sortSpec["unmapped_type"] = mt
+			} else if mt := mappedFields[field]; mt != "" {
+				sortSpec["unmapped_type"] = mt
+			}
+			sortList = append(sortList, map[string]any{
+				field: sortSpec,
+			})
+		}
+		if len(sortList) > 0 {
+			out["sort"] = sortList
+		}
+	}
+	writeJSONWithRequest(w, r, http.StatusOK, out)
+}
+
+func nextSQLAsyncSearchIDR64() string {
+	return "sql_" + randomCryptoTokenB64R67(24)
+}
+
+func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, body map[string]any) {
+	queryStr, _ := body["query"].(string)
+	queryStr = strings.TrimSpace(queryStr)
+	if queryStr == "" {
+		writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: [query] cannot be empty")
+		return
+	}
+	params, _ := body["params"].([]any)
+	boundQ, err := substituteSQLParams(queryStr, params)
+	if err != nil {
+		writeESError(w, http.StatusBadRequest, "verification_exception", err.Error())
+		return
+	}
+	boundQ = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(boundQ), ";"))
+
+	fetchSize := 1000
+	if fs, ok := toInt64(body["fetch_size"]); ok && fs > 0 {
+		fetchSize = int(fs)
+	}
+	columnar, _ := body["columnar"].(bool)
+	if !columnar && r.URL.Query().Has("columnar") {
+		columnar = isTruthyBoolQueryParam(r, "columnar")
+	}
+
+	var columns []any
+	var rows []any
+
+	toks, tokErr := tokenizeRound57SQL(boundQ)
+	if tokErr != nil {
+		writeESError(w, http.StatusBadRequest, "parsing_exception", tokErr.Error())
+		return
+	}
+	p0 := &sqlParser{toks: toks}
+	firstKw := strings.ToUpper(p0.cur().val)
+	if p0.cur().kind != sqlTokIdent {
+		firstKw = ""
+	}
+	secondKw := ""
+	if len(toks) > 1 && toks[1].kind == sqlTokIdent {
+		secondKw = strings.ToUpper(toks[1].val)
+	}
+
+	switch {
+	case firstKw == "DESCRIBE" || firstKw == "DESC" || (firstKw == "SHOW" && secondKw == "COLUMNS"):
+		var targetTbl string
+		colLikePat := ""
+		hasColLike := false
+		p := &sqlParser{toks: toks}
+		if p.matchKw("DESCRIBE") || p.matchKw("DESC") {
+			p.matchKw("TABLE")
+			targetTbl, tokErr = p.parseTableName()
+		} else if p.matchKw("SHOW") && p.matchKw("COLUMNS") {
+			if !p.matchKw("IN") && !p.matchKw("FROM") {
+				tokErr = fmt.Errorf("expected IN or FROM after SHOW COLUMNS")
+			} else {
+				targetTbl, tokErr = p.parseTableName()
+				if tokErr == nil && p.matchKw("LIKE") {
+					if p.cur().kind != sqlTokString {
+						tokErr = fmt.Errorf("expected string pattern after LIKE")
+					} else {
+						colLikePat = p.cur().val
+						hasColLike = true
+						p.pos++
+					}
+				}
+			}
+		}
+		if tokErr == nil && p.cur().kind != sqlTokEOF {
+			tokErr = fmt.Errorf("unexpected token [%s]", p.cur().raw)
+		}
+		if tokErr != nil || strings.TrimSpace(targetTbl) == "" {
+			writeESError(w, http.StatusBadRequest, "parsing_exception", "invalid DESCRIBE / SHOW COLUMNS syntax")
+			return
+		}
+		_ = s.syncCatalogFromBackend(r.Context())
+		s.mu.RLock()
+		candidateIndices := make([]string, 0)
+		var deniedConcrete string
+		if sch, ok := s.indices[targetTbl]; ok && sch != nil {
+			candidateIndices = append(candidateIndices, targetTbl)
+			deniedConcrete = targetTbl
+		} else if ds, okD := s.dataStreams[targetTbl]; okD && ds != nil {
+			candidateIndices = append(candidateIndices, extractDataStreamBackingIndicesR74(ds)...)
+			deniedConcrete = targetTbl
+		} else if aliasTargets, okA := s.aliases[targetTbl]; okA && len(aliasTargets) > 0 {
+			candidateIndices = append(candidateIndices, aliasTargets...)
+			deniedConcrete = targetTbl
+		} else if strings.ContainsAny(targetTbl, "*?") {
+			for idx, sch := range s.indices {
+				if matchWildcardPattern(targetTbl, idx) && sch != nil {
+					candidateIndices = append(candidateIndices, idx)
+				}
+			}
+			for dsName, ds := range s.dataStreams {
+				if matchWildcardPattern(targetTbl, dsName) && ds != nil {
+					candidateIndices = append(candidateIndices, extractDataStreamBackingIndicesR74(ds)...)
+				}
+			}
+		}
+		s.mu.RUnlock()
+		authorizedIndices := make([]string, 0, len(candidateIndices))
+		for _, idx := range candidateIndices {
+			if s.checkItemRBACR68(r, idx, []string{"read", "view_index_metadata"}) {
+				authorizedIndices = append(authorizedIndices, idx)
+			}
+		}
+		if len(candidateIndices) > 0 && len(authorizedIndices) == 0 && deniedConcrete != "" && !strings.ContainsAny(targetTbl, "*?") {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:monitor/settings/get] is unauthorized for index [%s]", deniedConcrete))
+			return
+		}
+		s.mu.RLock()
+		var matchedSchemas []*schema.IndexSchema
+		for _, idx := range authorizedIndices {
+			if sch, ok := s.indices[idx]; ok && sch != nil {
+				matchedSchemas = append(matchedSchemas, sch)
+			}
+		}
+		fieldTypes := make(map[string]string)
+		for _, sch := range matchedSchemas {
+			for fname, fmeta := range sch.Fields {
+				if strings.HasSuffix(fname, ".keyword") {
+					continue
+				}
+				fieldTypes[fname] = fmeta.ESType
+			}
+		}
+		s.mu.RUnlock()
+		if len(authorizedIndices) > 0 && len(fieldTypes) > 0 {
+			if flsRules := s.effectiveFLSRulesForTargetsR73(r, authorizedIndices, targetTbl); len(flsRules) > 0 {
+				for fn := range fieldTypes {
+					if aggFieldDeniedByFLSRulesR69(fn, authorizedIndices, flsRules) {
+						delete(fieldTypes, fn)
+					}
+				}
+			}
+		}
+		if len(matchedSchemas) == 0 {
+			writeESError(w, http.StatusBadRequest, "verification_exception", fmt.Sprintf("Found 1 problem\nline 1:1: Unknown index [%s]", targetTbl))
+			return
+		}
+		columns = []any{
+			map[string]any{"name": "column", "type": "keyword"},
+			map[string]any{"name": "type", "type": "keyword"},
+			map[string]any{"name": "mapping", "type": "keyword"},
+		}
+		fnames := make([]string, 0, len(fieldTypes))
+		for fn := range fieldTypes {
+			if hasColLike && !matchSQLLikeExact(fn, colLikePat) {
+				continue
+			}
+			fnames = append(fnames, fn)
+		}
+		sort.Strings(fnames)
+		for _, fn := range fnames {
+			sqlT, esT := mapESFieldTypeToSQLAndMapping(fieldTypes[fn])
+			rows = append(rows, []any{fn, sqlT, esT})
+		}
+
+	case firstKw == "SHOW" && secondKw == "TABLES":
+		p := &sqlParser{toks: toks}
+		p.matchKw("SHOW")
+		p.matchKw("TABLES")
+		likePat := ""
+		hasLike := false
+		if p.matchKw("LIKE") {
+			if p.cur().kind != sqlTokString {
+				writeESError(w, http.StatusBadRequest, "parsing_exception", "expected string pattern after LIKE")
+				return
+			}
+			likePat = p.cur().val
+			hasLike = true
+			p.pos++
+		} else if p.cur().kind == sqlTokString {
+			likePat = p.cur().val
+			hasLike = true
+			p.pos++
+		}
+		if p.cur().kind != sqlTokEOF {
+			writeESError(w, http.StatusBadRequest, "parsing_exception", fmt.Sprintf("unexpected token [%s] in SHOW TABLES", p.cur().raw))
+			return
+		}
+		_ = s.syncCatalogFromBackend(r.Context())
+		type tblEntry struct {
+			name string
+			kind string
+		}
+		var rawEntries []tblEntry
+		s.mu.RLock()
+		for idx := range s.indices {
+			if hasLike && !matchSQLLikeExact(idx, likePat) {
+				continue
+			}
+			rawEntries = append(rawEntries, tblEntry{name: idx, kind: "BASE TABLE"})
+		}
+		for dsName, ds := range s.dataStreams {
+			if ds == nil {
+				continue
+			}
+			if _, isIdx := s.indices[dsName]; isIdx {
+				continue
+			}
+			if hasLike && !matchSQLLikeExact(dsName, likePat) {
+				continue
+			}
+			rawEntries = append(rawEntries, tblEntry{name: dsName, kind: "BASE TABLE"})
+		}
+		for al, targets := range s.aliases {
+			if len(targets) == 0 {
+				continue
+			}
+			if _, isIdx := s.indices[al]; isIdx {
+				continue
+			}
+			if _, isDS := s.dataStreams[al]; isDS {
+				continue
+			}
+			if hasLike && !matchSQLLikeExact(al, likePat) {
+				continue
+			}
+			rawEntries = append(rawEntries, tblEntry{name: al, kind: "VIEW"})
+		}
+		s.mu.RUnlock()
+		var entries []tblEntry
+		for _, e := range rawEntries {
+			if s.checkItemRBACR68(r, e.name, []string{"read", "view_index_metadata"}) {
+				entries = append(entries, e)
+			}
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
+		columns = []any{
+			map[string]any{"name": "name", "type": "keyword"},
+			map[string]any{"name": "type", "type": "keyword"},
+		}
+		for _, e := range entries {
+			rows = append(rows, []any{e.name, e.kind})
+		}
+
+	case firstKw == "SHOW" && secondKw == "FUNCTIONS":
+		p := &sqlParser{toks: toks}
+		p.matchKw("SHOW")
+		p.matchKw("FUNCTIONS")
+		likePat := ""
+		hasLike := false
+		if p.matchKw("LIKE") {
+			if p.cur().kind != sqlTokString {
+				writeESError(w, http.StatusBadRequest, "parsing_exception", "expected string pattern after LIKE")
+				return
+			}
+			likePat = p.cur().val
+			hasLike = true
+			p.pos++
+		}
+		if p.cur().kind != sqlTokEOF {
+			writeESError(w, http.StatusBadRequest, "parsing_exception", fmt.Sprintf("unexpected token [%s] in SHOW FUNCTIONS", p.cur().raw))
+			return
+		}
+		columns = []any{
+			map[string]any{"name": "name", "type": "keyword"},
+			map[string]any{"name": "type", "type": "keyword"},
+		}
+		for _, fn := range supportedSQLFunctionsCatalog {
+			if hasLike && !matchSQLLikeExact(fn.name, strings.ToUpper(likePat)) && !matchSQLLikeExact(fn.name, likePat) {
+				continue
+			}
+			rows = append(rows, []any{fn.name, fn.kind})
+		}
+
+	case firstKw == "SELECT":
+		p := &sqlParser{toks: toks}
+		stmt, parseErr := p.parseSelect()
+		if parseErr != nil {
+			writeESError(w, http.StatusBadRequest, "parsing_exception", parseErr.Error())
+			return
+		}
+		if stmt.from == "" {
+			// Constant SELECT without FROM
+			outRow := make([]any, 0, len(stmt.items))
+			for _, it := range stmt.items {
+				val := evalSQLExprOnRow(it.expr, nil, nil)
+				cName := it.alias
+				if cName == "" {
+					cName = it.expr.sqlExprLabel()
+				}
+				columns = append(columns, map[string]any{"name": cName, "type": inferSQLResultType(val)})
+				outRow = append(outRow, val)
+			}
+			rows = []any{outRow}
+			break
+		}
+
+		isGrouped := len(stmt.groupBy) > 0
+		if !isGrouped {
+			for _, it := range stmt.items {
+				if sqlExprHasAggregate(it.expr) {
+					isGrouped = true
+					break
+				}
+			}
+		}
+		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+		pushdownFieldTypes := resolveSQLPushdownFieldTypesR74(s, r.Context(), stmt.from)
+		hasActiveSQLFLS := false
+		if stmt.from != "" {
+			sqlTargets := s.resolveTargetIndices(stmt.from)
+			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
+				sqlTargets = []string{s.resolveIndexName(stmt.from)}
+			}
+			if flsRules := s.effectiveFLSRulesForTargetsR73(r, sqlTargets, stmt.from); len(flsRules) > 0 {
+				hasActiveSQLFLS = true
+				for fn := range mappedFields {
+					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+						delete(mappedFields, fn)
+					}
+				}
+				for fn := range pushdownFieldTypes {
+					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+						delete(pushdownFieldTypes, fn)
+					}
+				}
+			}
+		}
+
+		// Fetch candidate documents via pushed-down internal search (applying request filter if provided).
+		// When FLS is active, skip pushing SQL WHERE/ORDER BY/LIMIT/filter predicates down to handleSearch so
+		// FLS-denied fields cannot be queried prior to hit redaction.
+		stmtForPush := stmt
+		pushBody := body
+		var postRedactFilterQ *esast.Query
+		if hasActiveSQLFLS {
+			stmtCopy := *stmt
+			stmtCopy.where = nil
+			stmtCopy.orderBy = nil
+			stmtForPush = &stmtCopy
+			if rawFilter, okF := body["filter"].(map[string]any); okF && len(rawFilter) > 0 {
+				if fq, okQ := parseFilterMapToQueryR74(rawFilter); okQ {
+					postRedactFilterQ = fq
+				}
+				clonedBody := make(map[string]any, len(body))
+				for k, v := range body {
+					if k != "filter" {
+						clonedBody[k] = v
+					}
+				}
+				pushBody = clonedBody
+			}
+		}
+		var groupedPush *sqlGroupedPushdownPlanR73
+		if isGrouped && !hasActiveSQLFLS {
+			groupedPush = buildSQLGroupedPushdownR73(stmtForPush, pushBody, pushdownFieldTypes, pushdownFieldTypes)
+		}
+		searchDSL := buildSQLSearchPushdownR72(stmtForPush, pushBody, isGrouped, pushdownFieldTypes)
+		if groupedPush != nil {
+			searchDSL = groupedPush.searchDSL
+		}
+		dslBytes, _ := json.Marshal(searchDSL)
+		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/"+url.PathEscape(stmt.from)+"/_search", bytes.NewReader(dslBytes))
+		if reqErr != nil {
+			writeESError(w, http.StatusInternalServerError, "internal_server_error", reqErr.Error())
+			return
+		}
+		if r != nil {
+			if authH := r.Header.Get("Authorization"); authH != "" {
+				subReq.Header.Set("Authorization", authH)
+			}
+			for _, hk := range []string{"Accept", "Content-Type", "Es-Security-Runas-User"} {
+				if hv := r.Header.Get(hk); hv != "" {
+					subReq.Header.Set(hk, hv)
+				}
+			}
+		}
+		subReq.SetPathValue("index", stmt.from)
+		if p := securityPrincipalFromRequestR67(r); p != nil {
+			if !s.checkDynamicRBACR67(w, subReq, p) {
+				return
+			}
+		} else if !s.checkItemRBACR68(r, stmt.from, []string{"read"}) {
+			writeESError(w, http.StatusUnauthorized, "security_exception",
+				"missing authentication credentials for REST request ["+subReq.URL.Path+"]")
+			return
+		}
+		var searchResp map[string]any
+		var pushedBuckets []sqlPushedGroupBucketR73
+		if groupedPush != nil {
+			sr, code, _, rawErr := executeCompositeSearchPagesR73(s, subReq, stmt.from, groupedPush.searchDSL)
+			if code >= 400 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(code)
+				_, _ = w.Write(rawErr)
+				return
+			}
+			searchResp = sr
+			pushedBuckets = materializeSQLGroupedBucketsR73(groupedPush, searchResp)
+		} else {
+			capW := &asyncCaptureResponseWriter{}
+			s.handleSearch(capW, subReq)
+			if capW.code >= 400 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(capW.code)
+				_, _ = w.Write(capW.body.Bytes())
+				return
+			}
+			dec := json.NewDecoder(bytes.NewReader(capW.body.Bytes()))
+			dec.UseNumber()
+			_ = dec.Decode(&searchResp)
+		}
+		hitsWrapper, _ := searchResp["hits"].(map[string]any)
+		rawHits, _ := hitsWrapper["hits"].([]any)
+		docs := make([]map[string]any, 0, len(rawHits))
+		for _, h := range rawHits {
+			hm, okM := h.(map[string]any)
+			if !okM {
+				continue
+			}
+			src, okS := hm["_source"].(map[string]any)
+			if !okS {
+				continue
+			}
+			normDoc := make(map[string]any, len(src))
+			for k, v := range src {
+				normDoc[k] = normalizeESQLNumber(v)
+			}
+			if postRedactFilterQ != nil && !evalBranchMatchesDoc(nil, normDoc, postRedactFilterQ) {
+				continue
+			}
+			if stmt.where != nil {
+				condVal := evalSQLExprOnRow(stmt.where, normDoc, nil)
+				if b, okB := toSQLBool(condVal); !okB || !b {
+					continue
+				}
+			}
+			docs = append(docs, normDoc)
+		}
+
+		// Expand SELECT * if needed
+		expandedItems := stmt.items
+		hasStar := false
+		for _, it := range stmt.items {
+			if it.star {
+				hasStar = true
+				break
+			}
+		}
+		if len(mappedFields) > 0 && stmt.from != "" {
+			sqlTargets := s.resolveTargetIndices(stmt.from)
+			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
+				sqlTargets = []string{s.resolveIndexName(stmt.from)}
+			}
+			if flsRules := s.effectiveFLSRulesForTargetsR73(r, sqlTargets, stmt.from); len(flsRules) > 0 {
+				for fn := range mappedFields {
+					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+						delete(mappedFields, fn)
+					}
+				}
+			}
+		}
+		if hasStar {
+			colSet := make(map[string]bool)
+			for k := range mappedFields {
+				colSet[k] = true
+			}
+			for _, d := range docs {
+				for k := range d {
+					colSet[k] = true
+				}
+			}
+			starCols := make([]string, 0, len(colSet))
+			for k := range colSet {
+				starCols = append(starCols, k)
+			}
+			sort.Strings(starCols)
+			var nextItems []sqlSelectItem
+			for _, it := range stmt.items {
+				if it.star {
+					for _, sc := range starCols {
+						nextItems = append(nextItems, sqlSelectItem{expr: &sqlColExpr{name: sc}, alias: sc})
+					}
+				} else {
+					nextItems = append(nextItems, it)
+				}
+			}
+			expandedItems = nextItems
+		}
+
+		type evalRecord struct {
+			cells   []any
+			baseRow map[string]any
+			grpRows []map[string]any
+		}
+		var records []evalRecord
+
+		if isGrouped && groupedPush != nil {
+			for _, pb := range pushedBuckets {
+				if stmt.having != nil {
+					hv := evalSQLPushedAggExprR73(stmt.having, pb.rep, pb.metricVals)
+					if hb, okB := toSQLBool(hv); !okB || !hb {
+						continue
+					}
+				}
+				cells := make([]any, len(expandedItems))
+				rowWithAliases := make(map[string]any, len(pb.rep)+len(pb.metricVals)+len(expandedItems))
+				for k, v := range pb.rep {
+					rowWithAliases[k] = v
+				}
+				for ci, it := range expandedItems {
+					val := evalSQLPushedAggExprR73(it.expr, pb.rep, pb.metricVals)
+					cells[ci] = val
+					if it.alias != "" {
+						rowWithAliases[it.alias] = val
+					}
+					rowWithAliases[it.expr.sqlExprLabel()] = val
+				}
+				for k, v := range pb.metricVals {
+					if _, exists := rowWithAliases[k]; !exists {
+						rowWithAliases[k] = v
+					}
+				}
+				records = append(records, evalRecord{cells: cells, baseRow: rowWithAliases})
+			}
+		} else if isGrouped {
+			type grpBucket struct {
+				rep  map[string]any
+				rows []map[string]any
+			}
+			var order []string
+			buckets := make(map[string]*grpBucket)
+			if len(stmt.groupBy) == 0 {
+				order = []string{""}
+				var rep map[string]any
+				if len(docs) > 0 {
+					rep = docs[0]
+				}
+				buckets[""] = &grpBucket{rep: rep, rows: docs}
+			} else {
+				aliasMap := sqlSelectAliasExprMapR74(expandedItems)
+				for _, d := range docs {
+					var kb strings.Builder
+					rep := make(map[string]any, len(d)+len(stmt.groupBy)*2)
+					for k, v := range d {
+						rep[k] = v
+					}
+					for _, ge := range stmt.groupBy {
+						evalGE := resolveSQLAliasExprR74(ge, aliasMap)
+						gv := evalSQLExprOnRow(evalGE, d, nil)
+						_, _ = fmt.Fprintf(&kb, "%T:%v|", gv, gv)
+						rep[ge.sqlExprLabel()] = gv
+						rep[evalGE.sqlExprLabel()] = gv
+					}
+					kStr := kb.String()
+					b, exists := buckets[kStr]
+					if !exists {
+						b = &grpBucket{rep: rep}
+						buckets[kStr] = b
+						order = append(order, kStr)
+					}
+					b.rows = append(b.rows, d)
+				}
+			}
+			for _, bk := range order {
+				b := buckets[bk]
+				if stmt.having != nil {
+					hv := evalSQLExprOnRow(stmt.having, b.rep, b.rows)
+					if hb, okB := toSQLBool(hv); !okB || !hb {
+						continue
+					}
+				}
+				cells := make([]any, len(expandedItems))
+				rowWithAliases := make(map[string]any)
+				for k, v := range b.rep {
+					rowWithAliases[k] = v
+				}
+				for ci, it := range expandedItems {
+					val := evalSQLExprOnRow(it.expr, b.rep, b.rows)
+					cells[ci] = val
+					if it.alias != "" {
+						rowWithAliases[it.alias] = val
+					}
+					rowWithAliases[it.expr.sqlExprLabel()] = val
+				}
+				records = append(records, evalRecord{cells: cells, baseRow: rowWithAliases, grpRows: b.rows})
+			}
+		} else {
+			for _, d := range docs {
+				cells := make([]any, len(expandedItems))
+				rowWithAliases := make(map[string]any, len(d)+len(expandedItems))
+				for k, v := range d {
+					rowWithAliases[k] = v
+				}
+				for ci, it := range expandedItems {
+					val := evalSQLExprOnRow(it.expr, d, nil)
+					cells[ci] = val
+					if it.alias != "" {
+						rowWithAliases[it.alias] = val
+					}
+				}
+				records = append(records, evalRecord{cells: cells, baseRow: rowWithAliases})
+			}
+		}
+
+		if stmt.distinct {
+			var deduped []evalRecord
+			seen := make(map[string]bool)
+			for _, rec := range records {
+				var kb strings.Builder
+				for _, c := range rec.cells {
+					_, _ = fmt.Fprintf(&kb, "%T:%v|", c, c)
+				}
+				k := kb.String()
+				if !seen[k] {
+					seen[k] = true
+					deduped = append(deduped, rec)
+				}
+			}
+			records = deduped
+		}
+
+		if len(stmt.orderBy) > 0 {
+			sort.SliceStable(records, func(i, j int) bool {
+				for _, ord := range stmt.orderBy {
+					evalExpr := ord.expr
+					var vi, vj any
+					if groupedPush != nil {
+						riMap := records[i].baseRow
+						rjMap := records[j].baseRow
+						vi = evalSQLPushedAggExprR73(evalExpr, riMap, riMap)
+						vj = evalSQLPushedAggExprR73(evalExpr, rjMap, rjMap)
+					} else {
+						vi = evalSQLExprOnRow(evalExpr, records[i].baseRow, records[i].grpRows)
+						vj = evalSQLExprOnRow(evalExpr, records[j].baseRow, records[j].grpRows)
+					}
+					if vi == nil && vj == nil {
+						continue
+					}
+					nf := ord.desc
+					if ord.nullsFirst != nil {
+						nf = *ord.nullsFirst
+					}
+					if vi == nil {
+						return nf
+					}
+					if vj == nil {
+						return !nf
+					}
+					cmp := compareESQLValues(vi, vj)
+					if cmp == 0 {
+						continue
+					}
+					if ord.desc {
+						return cmp > 0
+					}
+					return cmp < 0
+				}
+				return false
+			})
+		}
+
+		if stmt.offset > 0 {
+			if stmt.offset >= len(records) {
+				records = nil
+			} else {
+				records = records[stmt.offset:]
+			}
+		}
+
+		effLimit := -1
+		if stmt.top >= 0 {
+			effLimit = stmt.top
+		}
+		if stmt.limit >= 0 && (effLimit < 0 || stmt.limit < effLimit) {
+			effLimit = stmt.limit
+		}
+		if effLimit >= 0 && effLimit < len(records) {
+			records = records[:effLimit]
+		}
+
+		for ci, it := range expandedItems {
+			colName := it.alias
+			if colName == "" {
+				colName = it.expr.sqlExprLabel()
+			}
+			colType := ""
+			if cExpr, okC := it.expr.(*sqlColExpr); okC {
+				switch strings.ToLower(mappedFields[cExpr.name]) {
+				case "integer", "short", "byte":
+					colType = strings.ToLower(mappedFields[cExpr.name])
+				case "long":
+					colType = "long"
+				case "double", "float", "half_float", "scaled_float":
+					colType = strings.ToLower(mappedFields[cExpr.name])
+				case "boolean":
+					colType = "boolean"
+				case "date", "date_nanos":
+					colType = "datetime"
+				case "text":
+					colType = "text"
+				case "keyword", "constant_keyword":
+					colType = "keyword"
+				case "ip":
+					colType = "ip"
+				}
+			}
+			if colType == "" {
+				colType = "keyword"
+				for _, rec := range records {
+					if rec.cells[ci] != nil {
+						colType = inferSQLResultType(rec.cells[ci])
+						break
+					}
+				}
+			}
+			columns = append(columns, map[string]any{"name": colName, "type": colType})
+		}
+		for _, rec := range records {
+			rows = append(rows, rec.cells)
+		}
+
+	default:
+		writeESError(w, http.StatusBadRequest, "parsing_exception", "line 1:1: mismatched input; expected SELECT, SHOW, or DESCRIBE")
+		return
+	}
+
+	if columns == nil {
+		columns = []any{}
+	}
+	if rows == nil {
+		rows = []any{}
+	}
+
+	hasWaitTimeout := body["wait_for_completion_timeout"] != nil || (r.URL != nil && r.URL.Query().Has("wait_for_completion_timeout"))
+	explicitTargetVer := s.hasExplicitTargetESVersion()
+	ownerPrincipal, _ := s.requestPrincipalIdentityR67(r)
+
+	s.mu.Lock()
+	if s.sqlAsyncSearches == nil {
+		s.sqlAsyncSearches = make(map[string]map[string]any)
+	}
+	sqlID := nextSQLAsyncSearchIDR64()
+	for s.sqlAsyncSearches[sqlID] != nil {
+		sqlID = nextSQLAsyncSearchIDR64()
+	}
+	var cursorID string
+	if fetchSize > 0 && len(rows) > fetchSize {
+		rem := rows[fetchSize:]
+		rows = rows[:fetchSize]
+		nextCurID := "sqlcur_" + randomCryptoTokenB64R67(24)
+		cursorID = nextCurID
+		for len(rem) > 0 {
+			curID := nextCurID
+			var pageRows []any
+			nextCurID = ""
+			if len(rem) > fetchSize {
+				pageRows = rem[:fetchSize]
+				rem = rem[fetchSize:]
+				nextCurID = "sqlcur_" + randomCryptoTokenB64R67(24)
+			} else {
+				pageRows = rem
+				rem = nil
+			}
+			curObj := map[string]any{}
+			if columnar {
+				curObj["values"] = transposeRowsToColumnar(columns, pageRows)
+			} else {
+				curObj["rows"] = pageRows
+			}
+			if nextCurID != "" {
+				curObj["cursor"] = nextCurID
+			}
+			if ownerPrincipal != "" {
+				curObj["__owner_principal"] = ownerPrincipal
+			}
+			evictBoundedAsyncRegistryLockedR62Admin(s.sqlAsyncSearches)
+			s.sqlAsyncSearches[curID+"_cursor"] = curObj
+		}
+	}
+	resp := map[string]any{
+		"columns": columns,
+	}
+	if columnar {
+		resp["values"] = transposeRowsToColumnar(columns, rows)
+	} else {
+		resp["rows"] = rows
+	}
+	if cursorID != "" {
+		resp["cursor"] = cursorID
+	}
+	asyncStored := deepCloneDocMap(resp)
+	asyncStored["id"] = sqlID
+	asyncStored["is_partial"] = false
+	asyncStored["is_running"] = false
+	if ownerPrincipal != "" {
+		asyncStored["__owner_principal"] = ownerPrincipal
+	}
+	evictBoundedAsyncRegistryLockedR62Admin(s.sqlAsyncSearches)
+	s.sqlAsyncSearches[sqlID] = asyncStored
+	if hasWaitTimeout || !explicitTargetVer {
+		resp["id"] = sqlID
+		resp["is_partial"] = false
+		resp["is_running"] = false
+	}
+	s.mu.Unlock()
+
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "txt" {
+		ensureESCompatHeaders(w, r)
+		w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(formatSQLTextTableRound63(columns, rows)))
+		return
+	}
+	if format == "csv" || format == "tsv" {
+		contentType := "text/csv; charset=UTF-8"
+		var sb strings.Builder
+		cw := csv.NewWriter(&sb)
+		if format == "tsv" {
+			cw.Comma = '\t'
+			contentType = "text/tab-separated-values; charset=UTF-8"
+		}
+		colHeaders := make([]string, len(columns))
+		for i, c := range columns {
+			cm, _ := c.(map[string]any)
+			colHeaders[i] = fmt.Sprintf("%v", cm["name"])
+		}
+		_ = cw.Write(colHeaders)
+		for _, rAny := range rows {
+			rSlice, _ := rAny.([]any)
+			cells := make([]string, len(rSlice))
+			for i, v := range rSlice {
+				if v == nil {
+					cells[i] = ""
+				} else {
+					cells[i] = fmt.Sprintf("%v", v)
+				}
+			}
+			_ = cw.Write(cells)
+		}
+		cw.Flush()
+		ensureESCompatHeaders(w, r)
+		w.Header().Set("Content-Type", contentType)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(sb.String()))
+		return
+	}
+	writeJSONWithRequest(w, r, http.StatusOK, resp)
+}
+
+func inferSQLResultType(v any) string {
+	switch v.(type) {
+	case int, int64, int32:
+		return "long"
+	case float64, float32:
+		return "double"
+	case bool:
+		return "boolean"
+	default:
+		return "keyword"
+	}
+}
+
+func transposeRowsToColumnar(columns, rows []any) []any {
+	numCols := len(columns)
+	cols := make([]any, numCols)
+	for ci := 0; ci < numCols; ci++ {
+		colVals := make([]any, len(rows))
+		for ri, rAny := range rows {
+			if rSlice, ok := rAny.([]any); ok && ci < len(rSlice) {
+				colVals[ri] = rSlice[ci]
+			}
+		}
+		cols[ci] = colVals
+	}
+	return cols
+}

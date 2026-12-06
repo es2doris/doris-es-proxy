@@ -30,6 +30,7 @@ import (
 func boolPtrR69SchCov(b bool) *bool { return &b }
 
 func TestRound69CovShredder_IgnoreMalformedAndScalarArrayPaths(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
 	// 1. Flattened + sparse_vector + constant_keyword ignore_malformed in ShredDocumentWithNow (L294-299, L321-326, L418-421)
@@ -148,6 +149,7 @@ func TestRound69CovShredder_IgnoreMalformedAndScalarArrayPaths(t *testing.T) {
 }
 
 func TestRound69CovShredder_CopyToNestedAndFlattenedAndNotIndexed(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
 	// 1. ShredDocumentWithNow copy_to inside nested path -> relative nested target & alias target (L1041-1052),
@@ -262,6 +264,7 @@ func TestRound69CovShredder_CopyToNestedAndFlattenedAndNotIndexed(t *testing.T) 
 }
 
 func TestRound69CovShredder_HelperEdgeCases(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
 	// 1. parseUnsignedLongString (L1953-1968)
@@ -360,6 +363,7 @@ func TestRound69CovShredder_HelperEdgeCases(t *testing.T) {
 }
 
 func TestRound69CovShredder_SemanticTextSchemaAndLimits(t *testing.T) {
+	t.Parallel()
 	// 1. compileSemanticTextField (schema.go:3437) across int, int64, float64, json.Number, and sparse_embedding
 	semSpec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{

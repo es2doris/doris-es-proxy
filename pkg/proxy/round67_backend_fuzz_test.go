@@ -92,10 +92,10 @@ func FuzzQueryAndShardCacheKeyIsolation(f *testing.F) {
 		}
 
 		// SecurityEpoch bump MUST isolate both ShardRequestCache and QueryResultCache keys.
-		shardBefore := srv.buildShardRequestCacheKeyR63(makeHTTPReq("", nil), []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
+		shardBefore := srv.buildShardRequestCacheKeyWithAuthR71(makeHTTPReq("", nil), "", []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
 		scopeBefore := srv.buildQueryCacheAuthScopeR66(makeHTTPReq("", nil))
 		srv.SetAllowTestFixtureAuth(true)
-		shardAfter := srv.buildShardRequestCacheKeyR63(makeHTTPReq("", nil), []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
+		shardAfter := srv.buildShardRequestCacheKeyWithAuthR71(makeHTTPReq("", nil), "", []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
 		scopeAfter := srv.buildQueryCacheAuthScopeR66(makeHTTPReq("", nil))
 		if shardBefore == shardAfter {
 			t.Fatalf("expected SecurityEpoch change to isolate ShardRequestCache key")
@@ -130,8 +130,8 @@ func FuzzQueryAndShardCacheKeyIsolation(f *testing.F) {
 			t.Fatalf("expected different securityEpoch values to produce distinct QueryResultCache keys")
 		}
 
-		shardA := srv.buildShardRequestCacheKeyR63(makeHTTPReq("", qpA), []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
-		shardB := srv.buildShardRequestCacheKeyR63(makeHTTPReq("", qpB), []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
+		shardA := srv.buildShardRequestCacheKeyWithAuthR71(makeHTTPReq("", qpA), "", []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
+		shardB := srv.buildShardRequestCacheKeyWithAuthR71(makeHTTPReq("", qpB), "", []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
 		if shardA == shardB {
 			t.Fatalf("response-shaping param %s (%q vs %q) collided in ShardRequestCache key", chosen, valA, valB)
 		}
@@ -141,7 +141,7 @@ func FuzzQueryAndShardCacheKeyIsolation(f *testing.F) {
 		srv.mu.Lock()
 		scA.MappingHash = "mh-b-" + mapHashSeed + "-changed"
 		srv.mu.Unlock()
-		shardMapChanged := srv.buildShardRequestCacheKeyR63(makeHTTPReq("", qpA), []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
+		shardMapChanged := srv.buildShardRequestCacheKeyWithAuthR71(makeHTTPReq("", qpA), "", []string{"idx_fuzz"}, []string{"idx_fuzz"}, sReq, rawBody)
 		if shardA == shardMapChanged {
 			t.Fatalf("expected MappingHash change to isolate ShardRequestCache key")
 		}

@@ -2122,7 +2122,7 @@ func (t *Transpiler) compileNestedKNNQueryR63(nq *esast.NestedQuery, scoring boo
 
 	if t.Schema != nil && t.Schema.DorisDB != "" && t.Schema.DorisTable != "" && topLimit > 0 {
 		topSubquery := fmt.Sprintf("`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY %s DESC, `_id` ASC) AS `_rn` FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND %s) `_knn_top` WHERE `_rn` <= %d)",
-			knnBestChildExpr, escapeDorisBacktickIdent(t.Schema.DorisDB), escapeDorisBacktickIdent(t.Schema.DorisTable), preFilter, topLimit)
+			knnBestChildExpr, schema.EscapeDorisBacktickIdent(t.Schema.DorisDB), schema.EscapeDorisBacktickIdent(t.Schema.DorisTable), preFilter, topLimit)
 		conds = append(conds, topSubquery)
 		safeConds = append(safeConds, topSubquery)
 	}

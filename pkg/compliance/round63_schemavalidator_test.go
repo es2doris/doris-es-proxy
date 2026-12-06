@@ -63,6 +63,7 @@ func resolveCacheRootForRound63Test() string {
 }
 
 func TestSpecSchemaValidatorMatchWildcardTargetSegmentsRound63(t *testing.T) {
+	t.Parallel()
 	specPath := resolveSchemaJSONForRound63Test(t)
 	if specPath == "" {
 		// Synthetic fallback so unit test also passes without `.cache`

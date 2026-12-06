@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound71_AutoPartitionPinnedOnFinalizeAndPreservedAcrossEvolution(t *testing.T) {
+	t.Parallel()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"@timestamp": {Type: "date"},
@@ -76,6 +77,7 @@ func TestRound71_AutoPartitionPinnedOnFinalizeAndPreservedAcrossEvolution(t *tes
 }
 
 func TestRound71_DorisColumnNameFormattingAndCollisionDisambiguation(t *testing.T) {
+	t.Parallel()
 	// 1. Canonical short lowercase uncolliding names stay unchanged.
 	if got := FormatDorisColumnName("f__", "title", ""); got != "f__title" {
 		t.Fatalf("FormatDorisColumnName canonical mismatch: got %q", got)
@@ -131,6 +133,7 @@ func TestRound71_DorisColumnNameFormattingAndCollisionDisambiguation(t *testing.
 }
 
 func TestRound71_PrecomputedFlagsAndRoutingShredderAndGeoPointArray(t *testing.T) {
+	t.Parallel()
 	if !IsGeoPointLonLatArray([]any{12.5, 55.6}) {
 		t.Fatalf("expected [lon, lat] float pair to be detected as geo_point array")
 	}

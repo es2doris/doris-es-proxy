@@ -11,11 +11,11 @@ pre-commit:
 
     go-vet:
       glob: "*.go"
-      run: go vet ./...
+      run: go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
     golangci-lint:
       glob: "*.go"
-      run: golangci-lint run ./...
+      run: GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 ./...
 
     go-mod-tidy:
       glob: "*.{go,mod,sum}"
@@ -40,6 +40,6 @@ pre-push:
   parallel: true
   commands:
     test:
-      run: CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 ./...
+      run: CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
     build:
       run: CGO_ENABLED=0 go build -o /dev/null ./cmd/doris-es-proxy

@@ -142,7 +142,29 @@ func (cs *CatalogSyncer) recordLocalCatalogWriteR71(entityType, entityKey string
 	if cs.localWriteByKey == nil {
 		cs.localWriteByKey = make(map[string]int64)
 	}
-	cs.localWriteByKey[entityType+"\x00"+entityKey] = seq
+	key := entityType + "\x00" + entityKey
+	if _, exists := cs.localWriteByKey[key]; !exists && len(cs.localWriteByKey) >= maxCatalogLocalWriteKeysR74 {
+		cutoff := seq - int64(maxCatalogLocalWriteKeysR74-1024)
+		for k, sVal := range cs.localWriteByKey {
+			if sVal <= cutoff {
+				delete(cs.localWriteByKey, k)
+			}
+		}
+		if len(cs.localWriteByKey) >= maxCatalogLocalWriteKeysR74 {
+			var oldestKey string
+			var oldestSeq int64
+			for k, sVal := range cs.localWriteByKey {
+				if oldestKey == "" || sVal < oldestSeq {
+					oldestKey = k
+					oldestSeq = sVal
+				}
+			}
+			if oldestKey != "" {
+				delete(cs.localWriteByKey, oldestKey)
+			}
+		}
+	}
+	cs.localWriteByKey[key] = seq
 	cs.localWriteMu.Unlock()
 }
 
@@ -1098,6 +1120,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				}
 				s.scripts[pd.entityKey] = pd.script
 			}
+			globalCacheInvalidateNeeded = true
 		case "index_seq_state":
 			if pd.deleted {
 				if _, existed := s.indexNextSeqNo[pd.entityKey]; existed {

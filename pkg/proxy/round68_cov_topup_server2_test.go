@@ -505,7 +505,7 @@ func TestR68Top2Srv_AggsFilterSortAttachBuildAndPipelineVal(t *testing.T) {
 		"t.ipr":                    {{AggName: "t.ipr", BucketKey: "10\x1f10.0.0.0/24", DocCount: 2}},
 	}
 	// nil spec fast path
-	_, _ = filterAndSortTermsRowsWithSubAggs(rows, nil, "t", "", bucketsByAgg, subAggs, "agg_idx", docLookup, idxSchema)
+	_, _ = filterAndSortTermsRowsWithSubAggsIndexedR72(rows, nil, "t", "", bucketsByAgg, nil, subAggs, "agg_idx", docLookup, idxSchema)
 
 	orderSpecs := []string{
 		`{"field":"num","size":999999,"missing":"m","order":{"st.std_deviation_bounds.lower_population":"desc","_key":"desc"}}`,
@@ -530,14 +530,14 @@ func TestR68Top2Srv_AggsFilterSortAttachBuildAndPipelineVal(t *testing.T) {
 	}
 	for _, osj := range orderSpecs {
 		ts := r68Top2SrvUnmarshal[esast.TermsAggSpec](t, osj)
-		_, _ = filterAndSortTermsRowsWithSubAggs(rows, &ts, "t", "parent", bucketsByAgg, subAggs, "agg_idx", docLookup, idxSchema)
+		_, _ = filterAndSortTermsRowsWithSubAggsIndexedR72(rows, &ts, "t", "parent", bucketsByAgg, nil, subAggs, "agg_idx", docLookup, idxSchema)
 	}
 	// float64 numeric key sorting on double field
 	fltTS := r68Top2SrvUnmarshal[esast.TermsAggSpec](t, `{"field":"flt","order":{"_key":"desc"}}`)
-	_, _ = filterAndSortTermsRowsWithSubAggs([]AggRow{
+	_, _ = filterAndSortTermsRowsWithSubAggsIndexedR72([]AggRow{
 		{AggName: "t", BucketKey: "1.25", DocCount: 1},
 		{AggName: "t", BucketKey: "2.75", DocCount: 1},
-	}, &fltTS, "t", "", bucketsByAgg, nil, "agg_idx", docLookup, idxSchema)
+	}, &fltTS, "t", "", bucketsByAgg, nil, nil, "agg_idx", docLookup, idxSchema)
 
 	// 2. attachSubAggsToBucketWithSchema & buildAggsMapWithSchema branches
 	topSpecs := r68Top2SrvUnmarshal[map[string]esast.AggSpec](t, `{

@@ -25,6 +25,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -237,20 +238,26 @@ func (s *Server) resolveHybridNormConfigR72(ctx context.Context, httpReq *http.R
 		if tech, okT := combMap["technique"].(string); okT && strings.TrimSpace(tech) != "" {
 			cfg.combTechnique = strings.ToLower(strings.TrimSpace(tech))
 		}
-		if paramsMap, okP := combMap["parameters"].(map[string]any); okP {
-			if rawW, okW := paramsMap["weights"].([]any); okW {
-				weights := make([]float64, 0, len(rawW))
-				for _, wv := range rawW {
-					if fv, okF := extractNumericScoreR72(wv); okF {
-						weights = append(weights, fv)
+		extractWeightsAndRC := func(m map[string]any) {
+			if len(cfg.weights) == 0 {
+				if rawW, okW := m["weights"].([]any); okW {
+					weights := make([]float64, 0, len(rawW))
+					for _, wv := range rawW {
+						if fv, okF := extractNumericScoreR72(wv); okF {
+							weights = append(weights, fv)
+						}
 					}
+					cfg.weights = weights
 				}
-				cfg.weights = weights
 			}
-			if rcF, okRC := extractNumericScoreR72(paramsMap["rank_constant"]); okRC && rcF >= 1 {
+			if rcF, okRC := extractNumericScoreR72(m["rank_constant"]); okRC && rcF >= 1 {
 				cfg.rankConstant = int(rcF)
 			}
 		}
+		if paramsMap, okP := combMap["parameters"].(map[string]any); okP && paramsMap != nil {
+			extractWeightsAndRC(paramsMap)
+		}
+		extractWeightsAndRC(combMap)
 	}
 	for _, rawProc := range allProcs {
 		if srCfg, okSR := unwrapSearchProcessorConfigR71(rawProc, "score-ranker-processor"); okSR {
@@ -451,6 +458,14 @@ func (s *Server) executeHybridQuerySearchR72(
 			}
 		}
 		ordered = filtered
+		allMatchedIDs = make([]string, 0, len(ordered))
+		seenFilteredID := make(map[string]bool, len(ordered))
+		for _, ent := range ordered {
+			if id, _ := ent.hitMap["_id"].(string); id != "" && !seenFilteredID[id] {
+				seenFilteredID[id] = true
+				allMatchedIDs = append(allMatchedIDs, id)
+			}
+		}
 	}
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if ordered[i].combinedScore != ordered[j].combinedScore {
@@ -900,6 +915,22 @@ func (s *Server) handleOpenSearchSecurityPluginR72(w http.ResponseWriter, r *htt
 		_, _ = w.Write(rec.Body.Bytes())
 		return
 	}
+	if len(segs) == 3 && segs[2] == "dashboardsinfo" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+			return
+		}
+		userName, _ := s.requestPrincipalIdentityR67(r)
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"user_name":                        userName,
+			"not_fail_on_forbidden_enabled":    true,
+			"opensearch_dashboards_mt_enabled": true,
+			"multitenancy_enabled":             true,
+			"private_tenant_enabled":           true,
+			"default_tenant":                   "",
+		})
+		return
+	}
 	if len(segs) == 3 && segs[2] == "tenantinfo" {
 		if r.Method != http.MethodGet {
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
@@ -1019,6 +1050,9 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 	if len(stages) == 0 {
 		return "", fmt.Errorf("empty PPL query")
 	}
+	if len(stages) > maxPPLStagesR74 {
+		return "", fmt.Errorf("PPL query exceeds maximum pipeline stages (%d)", maxPPLStagesR74)
+	}
 	var outStages []string
 	for idx, st := range stages {
 		st = strings.TrimSpace(st)
@@ -1035,6 +1069,9 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			srcIdx, extraPred, okSrc := splitPPLSearchSourcePrefixR73(rest)
 			if !okSrc || srcIdx == "" {
 				return "", fmt.Errorf("PPL search command requires source=<index>")
+			}
+			if srcErr := validatePPLSourceTargetR74(srcIdx); srcErr != nil {
+				return "", srcErr
 			}
 			outStages = append(outStages, "FROM "+srcIdx)
 			if extraPred != "" {
@@ -1075,7 +1112,19 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			}
 			outStages = append(outStages, fmt.Sprintf("LIMIT %d", limitVal))
 		case strings.HasPrefix(upper, "STATS "):
-			outStages = append(outStages, "STATS"+st[5:])
+			outStages = append(outStages, translatePPLStatsStageR74(st[6:]))
+		case strings.HasPrefix(upper, "TOP "):
+			topStages, err := translatePPLTopRareStageR74(st[4:], true)
+			if err != nil {
+				return "", err
+			}
+			outStages = append(outStages, topStages...)
+		case strings.HasPrefix(upper, "RARE "):
+			rareStages, err := translatePPLTopRareStageR74(st[5:], false)
+			if err != nil {
+				return "", err
+			}
+			outStages = append(outStages, rareStages...)
 		case strings.HasPrefix(upper, "EVAL "), strings.HasPrefix(upper, "RENAME "), strings.HasPrefix(upper, "DEDUP "):
 			outStages = append(outStages, st)
 		default:
@@ -1334,14 +1383,16 @@ func extractHybridFromQueryR73(q *esast.Query) (*esast.HybridQuerySpec, *esast.Q
 			}
 			parts = append(parts, otherClauses...)
 			var combinedFilter *esast.Query
-			if len(parts) == 1 && len(q.Bool.MustNot) == 0 {
+			if len(parts) == 1 && len(q.Bool.MustNot) == 0 && len(q.Bool.Should) == 0 {
 				cp := parts[0]
 				combinedFilter = &cp
-			} else if len(parts) > 0 || len(q.Bool.MustNot) > 0 {
+			} else if len(parts) > 0 || len(q.Bool.MustNot) > 0 || len(q.Bool.Should) > 0 {
 				combinedFilter = &esast.Query{
 					Bool: &esast.BoolQuery{
-						Filter:  esast.QuerySlice(parts),
-						MustNot: q.Bool.MustNot,
+						Filter:             esast.QuerySlice(parts),
+						Should:             q.Bool.Should,
+						MinimumShouldMatch: q.Bool.MinimumShouldMatch,
+						MustNot:            q.Bool.MustNot,
 					},
 				}
 			}
@@ -1349,4 +1400,258 @@ func extractHybridFromQueryR73(q *esast.Query) (*esast.HybridQuerySpec, *esast.Q
 		}
 	}
 	return nil, nil, false
+}
+
+func decodeBufferedESErrorToMSearchItemR74(bw *bufferedResponseWriter) map[string]any {
+	status := bw.Code
+	if status == 0 {
+		status = http.StatusBadRequest
+	}
+	var errDoc map[string]any
+	if json.Unmarshal(bw.Body.Bytes(), &errDoc) == nil && errDoc != nil {
+		if _, hasSt := errDoc["status"]; !hasSt {
+			errDoc["status"] = status
+		}
+		return errDoc
+	}
+	return map[string]any{
+		"status": status,
+		"error": map[string]any{
+			"type":   "parsing_exception",
+			"reason": strings.TrimSpace(bw.Body.String()),
+		},
+	}
+}
+
+func (s *Server) executeRuleRetrieverSearchR74(
+	ctx context.Context,
+	httpReq *http.Request,
+	rawIndexPattern string,
+	targets []string,
+	req *esast.SearchRequest,
+	start time.Time,
+) (map[string]any, int, string, string) {
+	ruleRet := req.Retriever.Rule
+	if ruleRet.Retriever == nil {
+		return nil, http.StatusBadRequest, "parsing_exception", "[rule] retriever requires an inner [retriever]"
+	}
+	if err := validateRetrieverDepthAndFanoutR71(req.Retriever, 1); err != nil {
+		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+	}
+	rulesetIDs := make([]string, 0, len(ruleRet.RulesetIDs)+1)
+	for _, rid := range ruleRet.RulesetIDs {
+		if tr := strings.TrimSpace(rid); tr != "" {
+			rulesetIDs = append(rulesetIDs, tr)
+		}
+	}
+	if tr := strings.TrimSpace(ruleRet.RulesetID); tr != "" {
+		rulesetIDs = append(rulesetIDs, tr)
+	}
+	pinnedIDs, excludedIDs := s.collectMatchedQueryRuleIDsR74(rulesetIDs, ruleRet.MatchCriteria)
+	excludedSet := make(map[string]bool, len(excludedIDs))
+	for _, id := range excludedIDs {
+		excludedSet[id] = true
+	}
+
+	size := 10
+	if req.Size != nil {
+		size = *req.Size
+	}
+	from := 0
+	if req.From != nil && *req.From > 0 {
+		from = *req.From
+	}
+	innerSize := from + size + len(excludedIDs) + len(pinnedIDs)
+	if innerSize < 100 {
+		innerSize = 100
+	}
+	if minW := minExplicitRRFRankWindowR70(ruleRet.Retriever); minW > 0 && innerSize > minW {
+		innerSize = minW
+	}
+	if innerSize > 10000 {
+		innerSize = 10000
+	}
+	zero := 0
+	subReq := req.CloneWithRetriever(ruleRet.Retriever)
+	subReq.From = &zero
+	subReq.Size = &innerSize
+
+	innerResp, st, eType, eReason := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, subReq)
+	if st != http.StatusOK || innerResp == nil {
+		return innerResp, st, eType, eReason
+	}
+	innerHits := extractSearchResponseHitsR72(innerResp)
+
+	pinnedSet := make(map[string]bool, len(pinnedIDs))
+	for _, pid := range pinnedIDs {
+		pinnedSet[pid] = true
+	}
+	pinnedByID := make(map[string]map[string]any, len(pinnedIDs))
+	organicHits := make([]map[string]any, 0, len(innerHits))
+	excludedFound := 0
+	for _, hm := range innerHits {
+		if hm == nil {
+			continue
+		}
+		id, _ := hm["_id"].(string)
+		if excludedSet[id] {
+			excludedFound++
+			continue
+		}
+		if pinnedSet[id] {
+			if _, seen := pinnedByID[id]; !seen {
+				pinnedByID[id] = hm
+			}
+			continue
+		}
+		organicHits = append(organicHits, hm)
+	}
+
+	var missingPinned []string
+	for _, pid := range pinnedIDs {
+		if _, found := pinnedByID[pid]; !found {
+			missingPinned = append(missingPinned, pid)
+		}
+	}
+	if len(missingPinned) > 0 {
+		pinReq := esast.SearchRequest{
+			From: &zero,
+			Size: func() *int { n := len(missingPinned); return &n }(),
+			Query: &esast.Query{
+				Ids: &esast.IdsQuery{Values: missingPinned},
+			},
+			Source: req.Source,
+		}
+		if pinResp, pinSt, _, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, &pinReq); pinSt == http.StatusOK && pinResp != nil {
+			for _, hm := range extractSearchResponseHitsR72(pinResp) {
+				if hm != nil {
+					if id, _ := hm["_id"].(string); id != "" && !excludedSet[id] {
+						pinnedByID[id] = hm
+					}
+				}
+			}
+		}
+	}
+
+	combined := make([]map[string]any, 0, len(pinnedIDs)+len(organicHits))
+	addedPinned := 0
+	for _, pid := range pinnedIDs {
+		if hm, ok := pinnedByID[pid]; ok && hm != nil {
+			combined = append(combined, hm)
+			addedPinned++
+		}
+	}
+	combined = append(combined, organicHits...)
+
+	var totalCount int64
+	if hitsObj, ok := innerResp["hits"].(map[string]any); ok && hitsObj != nil {
+		if totObj, okT := hitsObj["total"].(map[string]any); okT && totObj != nil {
+			if tv, okN := extractNumericScoreR72(totObj["value"]); okN {
+				totalCount = int64(tv)
+			}
+		}
+	}
+	totalCount = totalCount - int64(excludedFound)
+	if totalCount < int64(len(combined)) {
+		totalCount = int64(len(combined))
+	}
+	if addedPinned > 0 && len(missingPinned) > 0 && totalCount == int64(len(combined)-len(pinnedByID)) {
+		totalCount = int64(len(combined))
+	}
+
+	var paged []map[string]any
+	if from < len(combined) && size > 0 {
+		end := from + size
+		if end > len(combined) {
+			end = len(combined)
+		}
+		paged = combined[from:end]
+	}
+	var maxScore any
+	if len(combined) > 0 {
+		maxScore = combined[0]["_score"]
+	}
+	aggsOut, _ := innerResp["aggregations"].(map[string]any)
+	_ = httpReq
+	env := s.buildCombinedSearchEnvelopeR72(targets, req, paged, totalCount, maxScore, aggsOut, start)
+	if req.Profile {
+		if prof, ok := innerResp["profile"]; ok && prof != nil {
+			env["profile"] = prof
+		}
+	}
+	return env, http.StatusOK, "", ""
+}
+
+func translatePPLStatsStageR74(rest string) string {
+	aggPart, byPart := splitESQLStatsByClause(strings.TrimSpace(rest))
+	if aggPart == "" {
+		return "STATS " + strings.TrimSpace(rest)
+	}
+	items := splitESQLTopLevel(aggPart, ',')
+	outItems := make([]string, 0, len(items))
+	reDC := regexp.MustCompile(`(?i)\bdc\s*\(`)
+	reAS := regexp.MustCompile(`(?i)\s+AS\s+([A-Za-z_][A-Za-z0-9_]*|"[^"]+"|` + "`[^`]+`" + `)\s*$`)
+	for _, it := range items {
+		t := strings.TrimSpace(it)
+		if t == "" {
+			continue
+		}
+		t = reDC.ReplaceAllString(t, "COUNT_DISTINCT(")
+		if loc := reAS.FindStringSubmatchIndex(t); loc != nil {
+			exprPart := strings.TrimSpace(t[:loc[0]])
+			aliasPart := strings.TrimSpace(t[loc[2]:loc[3]])
+			t = aliasPart + " = " + exprPart
+		}
+		outItems = append(outItems, t)
+	}
+	out := "STATS " + strings.Join(outItems, ", ")
+	if strings.TrimSpace(byPart) != "" {
+		out += " BY " + strings.TrimSpace(byPart)
+	}
+	return out
+}
+
+func translatePPLTopRareStageR74(rest string, isTop bool) ([]string, error) {
+	trimmed := strings.TrimSpace(rest)
+	if trimmed == "" {
+		return nil, fmt.Errorf("PPL top/rare command requires at least one field")
+	}
+	limitN := 10
+	toks := strings.Fields(trimmed)
+	if len(toks) > 0 {
+		if n, err := strconv.Atoi(toks[0]); err == nil && n > 0 {
+			limitN = n
+			trimmed = strings.TrimSpace(trimmed[len(toks[0]):])
+		}
+	}
+	if trimmed == "" {
+		return nil, fmt.Errorf("PPL top/rare command requires at least one field")
+	}
+	fieldPart, byPart := splitESQLStatsByClause(trimmed)
+	var byFields []string
+	addParts := func(s string) {
+		for _, seg := range splitESQLTopLevel(s, ',') {
+			for _, f := range strings.Fields(strings.TrimSpace(seg)) {
+				if clean := strings.TrimSpace(strings.Trim(f, ",")); clean != "" {
+					byFields = append(byFields, clean)
+				}
+			}
+		}
+	}
+	addParts(fieldPart)
+	if strings.TrimSpace(byPart) != "" {
+		addParts(byPart)
+	}
+	if len(byFields) == 0 {
+		return nil, fmt.Errorf("PPL top/rare command requires at least one field")
+	}
+	dir := "DESC"
+	if !isTop {
+		dir = "ASC"
+	}
+	return []string{
+		"STATS count = COUNT(*) BY " + strings.Join(byFields, ", "),
+		"SORT count " + dir,
+		fmt.Sprintf("LIMIT %d", limitN),
+	}, nil
 }

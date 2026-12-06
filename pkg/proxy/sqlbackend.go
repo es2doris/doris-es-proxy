@@ -62,12 +62,12 @@ func stripRawDSNMultiStatements(dsn string) string {
 }
 
 func sanitizeAndEscapeDorisIdent(ident string) string {
-	return strings.ReplaceAll(schema.SanitizeDorisIdentifier(ident), "`", "``")
+	return schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(ident))
 }
 
 func escapeDorisDBIdent(db string) string {
 	clean := strings.ReplaceAll(strings.TrimSpace(db), "\x00", "")
-	return strings.ReplaceAll(clean, "`", "``")
+	return schema.EscapeDorisBacktickIdent(clean)
 }
 
 // ApplyDSNAuth injects `user` and `password` into a go-sql-driver/mysql DSN when the DSN does
@@ -1302,10 +1302,6 @@ func injectRawDocSelectIntoHitsSQL(q string) (string, bool) {
 	return injectHitsSelectColumns(q, true, false)
 }
 
-func injectRawDocAndRoutingSelectIntoHitsSQL(q string) (string, bool) {
-	return injectHitsSelectColumns(q, true, true)
-}
-
 func injectHitsSelectColumns(q string, includeRawDoc, includeRouting bool) (string, bool) {
 	if !includeRawDoc && !includeRouting {
 		return q, false
@@ -1857,12 +1853,17 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 	defer func() {
 		b.recordSQLOp("query_hits", start, retErr)
 	}()
-	candidates := make([]string, 0, 3)
+	candidates := make([]string, 0, 4)
 	candidates = append(candidates, execSQL)
 	if hasExtraCols {
 		if projRawDoc {
 			if withRawDocSQL, hasRawDoc := injectRawDocSelectIntoHitsSQL(normSQL); hasRawDoc {
 				candidates = append(candidates, prependSQLTraceComment(ctx, withRawDocSQL))
+			}
+			if projRouting {
+				if withRoutingSQL, hasRoutingOnly := injectHitsSelectColumns(normSQL, false, true); hasRoutingOnly {
+					candidates = append(candidates, prependSQLTraceComment(ctx, withRoutingSQL))
+				}
 			}
 		}
 		candidates = append(candidates, prependSQLTraceComment(ctx, normSQL))
@@ -2205,10 +2206,6 @@ func (b *DorisSQLBackend) filterPointCandidatesByCaps(dbName, table string, cand
 	return filtered
 }
 
-func (b *DorisSQLBackend) recordPointTableColCaps(dbName, table string, cols []string) {
-	b.recordPointTableColCapsWithCtx(context.Background(), dbName, table, cols)
-}
-
 func (b *DorisSQLBackend) recordPointTableColCapsWithCtx(ctx context.Context, dbName, table string, cols []string) {
 	if b == nil || len(cols) == 0 {
 		return
@@ -2366,10 +2363,6 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
-	skipRawDoc := false
-	if inc, set := rawDocProjectionFromContext(ctx); set && !inc {
-		skipRawDoc = true
-	}
 	b.recordPointTableColCapsWithCtx(ctx, safeDB, safeTable, cols)
 	layout := classifyDocPointRowScanLayout(cols)
 	for rows.Next() {
@@ -2393,10 +2386,8 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 		var isDeleted bool
 		if hasDelSignCol && delSign.Valid {
 			isDeleted = delSign.Int64 != 0
-		} else if skipRawDoc {
-			isDeleted = !nullSrc.Valid
 		} else {
-			isDeleted = !nullSrc.Valid || (strings.TrimSpace(srcStr) == "" && !nullRawDoc.Valid)
+			isDeleted = !nullSrc.Valid
 		}
 		if isDeleted {
 			delete(out, h.ID)
@@ -2993,42 +2984,12 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 		}
 		b.showDataMu.RUnlock()
 
-		var queries []string
+		var rowMaps []map[string]string
+		var lastErr error
 		safeDB := ""
 		if trimmedDB != "" {
 			safeDB = escapeDorisDBIdent(trimmedDB)
-			queries = append(queries, fmt.Sprintf("SHOW DATA FROM `%s`", safeDB))
-		}
-		queries = append(queries, "SHOW DATA")
-
-		var rowMaps []map[string]string
-		var lastErr error
-		for _, rawSQL := range queries {
-			q := prependSQLTraceComment(sfCtx, rawSQL)
-			if b.logSQL.Load() {
-				// #nosec G706 -- safeDB is sanitized via schema.SanitizeDorisIdentifier
-				log.Printf("[Doris SQL Telemetry] %s", q)
-			}
-			rows, qErr := b.db.QueryContext(sfCtx, q) // #nosec G701 -- safeDB is strictly sanitized via schema.SanitizeDorisIdentifier
-			if qErr != nil {
-				lastErr = qErr
-				continue
-			}
-			scanned, scanErr := scanDynamicStringRows(rows)
-			_ = rows.Close()
-			if scanErr != nil {
-				lastErr = scanErr
-				continue
-			}
-			rowMaps = scanned
-			lastErr = nil
-			break
-		}
-
-		// When Doris FE rejects SHOW DATA FROM <db> (1064) and SHOW DATA fails with
-		// "No database selected", scope a dedicated connection with USE `<db>` then SHOW DATA,
-		// falling back to information_schema.tables if needed.
-		if lastErr != nil && trimmedDB != "" {
+			// Prefer USE `<db>` + SHOW DATA on Doris 4.x (which rejects SHOW DATA FROM `<db>` with error 1064).
 			if conn, cErr := b.db.Conn(sfCtx); cErr == nil {
 				func() {
 					defer func() { _ = conn.Close() }()
@@ -3038,24 +2999,64 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 						if sdRows, sdErr := conn.QueryContext(sfCtx, sdSQL); sdErr == nil {
 							scanned, scanErr := scanDynamicStringRows(sdRows)
 							_ = sdRows.Close()
-							if scanErr == nil {
+							if scanErr == nil && hasShowDataTableColumnR74(scanned) {
 								rowMaps = scanned
 								lastErr = nil
+							} else if scanErr != nil {
+								lastErr = scanErr
+							} else {
+								lastErr = errors.New("unexpected SHOW DATA result without TableName column")
 							}
+						} else {
+							lastErr = sdErr
 						}
+					} else {
+						lastErr = uErr
 					}
 				}()
+			} else {
+				lastErr = cErr
 			}
-			if lastErr != nil {
-				infoSQL := prependSQLTraceComment(sfCtx,
-					"SELECT TABLE_NAME AS tablename, COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS size, COALESCE(TABLE_ROWS, 0) AS rowcount FROM information_schema.tables WHERE TABLE_SCHEMA = ?")
-				if iRows, iErr := b.db.QueryContext(sfCtx, infoSQL, trimmedDB); iErr == nil {
-					scanned, scanErr := scanDynamicStringRows(iRows)
-					_ = iRows.Close()
-					if scanErr == nil {
-						rowMaps = scanned
-						lastErr = nil
-					}
+		}
+
+		if rowMaps == nil {
+			var queries []string
+			if trimmedDB != "" {
+				queries = append(queries, fmt.Sprintf("SHOW DATA FROM `%s`", safeDB))
+			}
+			queries = append(queries, "SHOW DATA")
+			for _, rawSQL := range queries {
+				q := prependSQLTraceComment(sfCtx, rawSQL)
+				if b.logSQL.Load() {
+					// #nosec G706 -- safeDB is sanitized via schema.SanitizeDorisIdentifier
+					log.Printf("[Doris SQL Telemetry] %s", q)
+				}
+				rows, qErr := b.db.QueryContext(sfCtx, q) // #nosec G701 -- safeDB is strictly sanitized via schema.SanitizeDorisIdentifier
+				if qErr != nil {
+					lastErr = qErr
+					continue
+				}
+				scanned, scanErr := scanDynamicStringRows(rows)
+				_ = rows.Close()
+				if scanErr != nil {
+					lastErr = scanErr
+					continue
+				}
+				rowMaps = scanned
+				lastErr = nil
+				break
+			}
+		}
+
+		if lastErr != nil && trimmedDB != "" {
+			infoSQL := prependSQLTraceComment(sfCtx,
+				"SELECT TABLE_NAME AS tablename, COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS size, COALESCE(TABLE_ROWS, 0) AS rowcount FROM information_schema.tables WHERE TABLE_SCHEMA = ?")
+			if iRows, iErr := b.db.QueryContext(sfCtx, infoSQL, trimmedDB); iErr == nil {
+				scanned, scanErr := scanDynamicStringRows(iRows)
+				_ = iRows.Close()
+				if scanErr == nil {
+					rowMaps = scanned
+					lastErr = nil
 				}
 			}
 		}
@@ -3114,4 +3115,19 @@ func (b *DorisSQLBackend) CollectClusterTelemetry(ctx context.Context, dbName st
 	}
 
 	return summary
+}
+
+func hasShowDataTableColumnR74(rowMaps []map[string]string) bool {
+	if len(rowMaps) == 0 {
+		return true
+	}
+	for _, rm := range rowMaps {
+		if _, ok := rm["tablename"]; ok {
+			return true
+		}
+		if _, ok := rm["table_name"]; ok {
+			return true
+		}
+	}
+	return false
 }

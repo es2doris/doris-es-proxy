@@ -2924,7 +2924,23 @@ func (s *Server) serveNodesInfoRound60(w http.ResponseWriter, r *http.Request, n
 			}
 		}
 		if selected["plugins"] {
-			if s.hasExplicitTargetESVersion() && !s.isES8Mode(r) {
+			if strings.EqualFold(s.ESDistribution(), "opensearch") {
+				osPlugins := []string{"opensearch-security", "opensearch-sql", "opensearch-index-management", "opensearch-neural-search"}
+				plugs := make([]any, 0, len(osPlugins))
+				for _, pn := range osPlugins {
+					plugs = append(plugs, map[string]any{
+						"name":                  pn,
+						"version":               esVer,
+						"opensearch_version":    esVer,
+						"java_version":          "21",
+						"description":           pn + " plugin",
+						"classname":             "org.opensearch.plugin." + pn,
+						"extended_plugins":      []any{},
+						"has_native_controller": false,
+					})
+				}
+				nodeObj["plugins"] = plugs
+			} else if s.hasExplicitTargetESVersion() && !s.isES8Mode(r) {
 				es7PluginNames := []string{
 					"analysis-icu", "analysis-kuromoji", "analysis-nori", "analysis-phonetic",
 					"analysis-smartcn", "analysis-stempel", "analysis-ukrainian",

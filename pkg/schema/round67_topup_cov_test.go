@@ -52,6 +52,7 @@ func r67TSchShredMap(t *testing.T, s *IndexSchema, id string, rawJSON string, no
 }
 
 func TestRound67TopUpSchema_ShredderScalarAndArrayPaths(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 	// 1. rank_feature array with ignore_malformed + aggregate_metric_double extra ignored + constant_keyword adoption mismatch
@@ -447,6 +448,7 @@ func TestRound67TopUpSchema_ShredderScalarAndArrayPaths(t *testing.T) {
 }
 
 func TestRound67TopUpSchema_CoerceAndDatesAndNestedNormalize(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 	// 1. coerceScalarBindingForDorisWithSchema: unsigned_long, signed int strings, date_nanos, date with FromScript/FromRuntime
@@ -559,6 +561,7 @@ func TestRound67TopUpSchema_CoerceAndDatesAndNestedNormalize(t *testing.T) {
 }
 
 func TestRound67TopUpSchema_CopyToMultiFieldsVariantAndNestedCopyTo(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	getNow := func() time.Time { return now }
 
@@ -772,6 +775,7 @@ func TestRound67TopUpSchema_CopyToMultiFieldsVariantAndNestedCopyTo(t *testing.T
 }
 
 func TestRound67TopUpSchema_ValidationAndInferenceAndClone(t *testing.T) {
+	t.Parallel()
 	// 1. ValidateMappingSpec: join relations errors, copy_to slice errors, dynamic_templates []string, _source patterns, runtime TSDB errors, multi-fields alias
 	badSpecs := []*esast.MappingSpec{
 		{Properties: map[string]esast.FieldProperty{"j": {Type: "join", Relations: map[string]any{"": "c"}}}},
@@ -942,6 +946,7 @@ func TestRound67TopUpSchema_ValidationAndInferenceAndClone(t *testing.T) {
 }
 
 func TestRound67TopUpSchema_Round60To63AndDDL(t *testing.T) {
+	t.Parallel()
 	// 1. round60_schema.go: ReconstructSyntheticSource from _doc (json.RawMessage, []byte, string), syntheticScalarsEqual, semver > 20 digits
 	synthSch := r67TSchCompileMapping(t, "r67t_synth", `{
 		"settings": {"index": {"mapping": {"ignore_malformed": false}}},

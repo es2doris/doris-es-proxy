@@ -8,10 +8,11 @@ This repository uses a Nix flake (`flake.nix`) for reproducible tooling (`go`, `
 
 ```bash
 # Run offline unit & race tests inside the Nix dev shell
-CONFORMANCE_CACHE_DIR=/nonexistent nix develop -c go test -race -count=1 ./...
+CONFORMANCE_CACHE_DIR=/nonexistent nix develop -c go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
 # Run linters
-nix develop -c golangci-lint run ./...
+nix develop -c golangci-lint run --concurrency=2 ./...
+nix develop -c actionlint
 
 # Run full verification suite (gofmt, vet, race tests, SAST)
 nix develop -c make check

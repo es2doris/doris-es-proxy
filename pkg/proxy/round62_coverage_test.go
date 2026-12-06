@@ -1216,7 +1216,7 @@ func TestRound62_Coverage_Batch4_SigScore_Temporal_Rollup_HistSubAgg_And_TSDBBul
 		{kind: "jlh"},
 	}
 	for _, hc := range heurCases {
-		if sc := computeSignificantScoreR62Search(hc, 5, 10, 8, 100); sc <= 0 {
+		if sc := computeSignificantScoreWithSupersetR62Search(hc, 5, 10, 8, 100, true); sc <= 0 {
 			t.Fatalf("expected positive significance score for %+v, got %v", hc, sc)
 		}
 	}

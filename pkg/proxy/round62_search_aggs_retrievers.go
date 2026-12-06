@@ -890,10 +890,11 @@ func enrichSearchProfilePayloadWithReqR62Search(
 }
 
 type rrfSubRetrieverSpecR62Search struct {
-	isTopKNN bool
-	query    *esast.Query
-	knn      *esast.KNNQuery
-	name     string
+	isTopKNN  bool
+	query     *esast.Query
+	knn       *esast.KNNQuery
+	retriever *esast.RetrieverSpec
+	name      string
 }
 
 func unwrapRRFRetrieverR62Search(ret *esast.RetrieverSpec) *esast.RRFRetrieverSpec {
@@ -981,6 +982,15 @@ func (s *Server) executeRRFSearchR62Search(
 
 	const maxRetrieverDepthR71 = 16
 	const maxRetrieverFanoutR71 = 64
+	if req.Retriever != nil {
+		if err := validateRetrieverDepthAndFanoutR71(req.Retriever, 1); err != nil {
+			return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+		}
+	}
+	if len(req.SubSearches)+len(req.KNN) > maxRetrieverFanoutR71 {
+		return nil, http.StatusBadRequest, "illegal_argument_exception",
+			fmt.Sprintf("retriever sub-retriever count exceeds maximum allowed [%d]", maxRetrieverFanoutR71)
+	}
 	var subs []rrfSubRetrieverSpecR62Search
 	var globalFilter *esast.Query
 	if rrfCfg.Filter != nil {
@@ -1090,12 +1100,17 @@ func (s *Server) executeRRFSearchR62Search(
 					}
 				}
 			case node.Linear != nil:
-				nextFilter := combineFilter(activeFilter, sliceToFilter(node.Linear.Filter))
-				for i := range node.Linear.Retrievers {
-					if err := collectRet(node.Linear.Retrievers[i].Retriever, nextFilter, depth+1); err != nil {
-						return err
-					}
+				linCopy := *node.Linear
+				if activeFilter != nil {
+					filtCopy := make(esast.QuerySlice, len(node.Linear.Filter)+1)
+					copy(filtCopy, node.Linear.Filter)
+					filtCopy[len(node.Linear.Filter)] = *activeFilter
+					linCopy.Filter = filtCopy
 				}
+				subs = append(subs, rrfSubRetrieverSpecR62Search{
+					retriever: &esast.RetrieverSpec{Linear: &linCopy},
+					name:      "linear",
+				})
 			case node.Rule != nil:
 				if err := collectRet(node.Rule.Retriever, activeFilter, depth+1); err != nil {
 					return err
@@ -1182,7 +1197,11 @@ func (s *Server) executeRRFSearchR62Search(
 	for subIdx, sub := range subs {
 		zero := 0
 		subFetch := windowSize
-		if !sub.isTopKNN {
+		if sub.retriever != nil {
+			if minW := minExplicitRRFRankWindowR70(sub.retriever); minW > 0 && subFetch > minW {
+				subFetch = minW
+			}
+		} else if !sub.isTopKNN {
 			if sub.query != nil && sub.query.KNN != nil {
 				if sub.query.KNN.HasK && sub.query.KNN.K > 0 {
 					subFetch = sub.query.KNN.K
@@ -1210,7 +1229,11 @@ func (s *Server) executeRRFSearchR62Search(
 		subReq.Profile = false
 		subReq.From = &zero
 		subReq.Size = &subFetch
-		if sub.isTopKNN && sub.knn != nil {
+		if sub.retriever != nil {
+			subReq.Retriever = sub.retriever
+			subReq.Query = nil
+			subReq.KNN = nil
+		} else if sub.isTopKNN && sub.knn != nil {
 			kqCopy := *sub.knn
 			if !kqCopy.HasK || kqCopy.K <= 0 {
 				kqCopy.K = subFetch
@@ -1770,6 +1793,14 @@ func minExplicitRRFRankWindowR70(ret *esast.RetrieverSpec) int {
 			consider(minExplicitRRFRankWindowR70(&ret.RRF.Retrievers[i]))
 		}
 	}
+	if ret.Linear != nil {
+		if ret.Linear.RankWindowSize != nil {
+			consider(*ret.Linear.RankWindowSize)
+		}
+		for i := range ret.Linear.Retrievers {
+			consider(minExplicitRRFRankWindowR70(ret.Linear.Retrievers[i].Retriever))
+		}
+	}
 	if ret.Rule != nil {
 		consider(minExplicitRRFRankWindowR70(ret.Rule.Retriever))
 	}
@@ -1804,6 +1835,9 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	}
 	epService := fmt.Sprintf("%v", ep["service"])
 
+	if err := validateRetrieverDepthAndFanoutR71(tsr.Retriever, 1); err != nil {
+		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+	}
 	size := 10
 	if req.Size != nil {
 		size = *req.Size
@@ -1829,9 +1863,6 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		if size > windowSize {
 			windowSize = size
 		}
-	}
-	if err := validateRetrieverDepthAndFanoutR71(tsr.Retriever, 1); err != nil {
-		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
 	}
 	fetchSize := windowSize
 	if from+size > fetchSize {

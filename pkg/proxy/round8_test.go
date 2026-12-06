@@ -612,7 +612,7 @@ func TestRound8_DateMathRoundingAndEmptyHistogramHardBounds(t *testing.T) {
 
 	// 2. Empty result set with min_doc_count: 0 and hard_bounds synthesizes zero-count buckets
 	zero := 0
-	dhRows := synthesizeDateHistogramBuckets(nil, &esast.DateHistogramAggSpec{
+	dhRows := synthesizeDateHistogramBucketsWithBudgetR67(nil, &esast.DateHistogramAggSpec{
 		Field:         "@timestamp",
 		FixedInterval: "1d",
 		MinDocCount:   &zero,
@@ -620,7 +620,7 @@ func TestRound8_DateMathRoundingAndEmptyHistogramHardBounds(t *testing.T) {
 			Min: "2026-10-01T00:00:00Z",
 			Max: "2026-10-03T00:00:00Z",
 		},
-	})
+	}, nil)
 	if len(dhRows) != 3 {
 		t.Fatalf("expected 3 synthesized date_histogram buckets from hard_bounds on empty result set, got %d", len(dhRows))
 	}

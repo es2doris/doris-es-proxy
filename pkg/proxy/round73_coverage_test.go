@@ -361,7 +361,7 @@ func TestRound73_Cov_Pass2_DeepSQLBindingsAndSecurityBounds(t *testing.T) {
 	}
 	for _, ex := range exprs {
 		_ = sqlExprReferencesOnlyPushedR73(ex, groupSet, mapped, typesMap, &collected, seen)
-		_ = bindSQLPushedMetricsR73(ex, metrics)
+		_ = bindSQLPushedMetricsWithRepR74(ex, nil, metrics)
 	}
 	if sqlExprReferencesOnlyPushedR73(&sqlStarExpr{}, groupSet, mapped, typesMap, &collected, seen) {
 		t.Fatalf("expected sqlStarExpr rejected in pushed SELECT items")

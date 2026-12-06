@@ -98,13 +98,15 @@ func TestRound70_DupKey_AutoPart_Mutations_And_CloseDrain(t *testing.T) {
 	if st, _, body := doR68ServerReq(t, h, http.MethodGet, "/r70_dup/_count", "", nil); st != http.StatusOK || !strings.Contains(body, `"count":1`) {
 		t.Fatalf("expected exact count=1 on DUPLICATE KEY after _update_by_query, got %d %s", st, body)
 	}
-	// Trigger backfillIndexSchema directly and confirm still count=1.
+	// Trigger backfillIndexSchemaPreserveVersionR63 directly and confirm still count=1.
 	srv.mu.RLock()
 	dupSc := srv.indices["r70_dup"]
 	srv.mu.RUnlock()
-	srv.backfillIndexSchema(context.Background(), dupSc)
+	if err := srv.backfillIndexSchemaPreserveVersionR63(context.Background(), "r70_dup", dupSc); err != nil {
+		t.Fatalf("backfillIndexSchemaPreserveVersionR63 failed: %v", err)
+	}
 	if st, _, body := doR68ServerReq(t, h, http.MethodGet, "/r70_dup/_count", "", nil); st != http.StatusOK || !strings.Contains(body, `"count":1`) {
-		t.Fatalf("expected exact count=1 after backfillIndexSchema on DUPLICATE KEY, got %d %s", st, body)
+		t.Fatalf("expected exact count=1 after backfillIndexSchemaPreserveVersionR63 on DUPLICATE KEY, got %d %s", st, body)
 	}
 
 	// Reindex overwrite test (source -> r70_dup updating existing k1).

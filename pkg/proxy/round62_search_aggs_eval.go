@@ -3173,10 +3173,6 @@ type sigHeuristicSpecR62Search struct {
 	params map[string]any
 }
 
-func computeSignificantScoreR62Search(heur sigHeuristicSpecR62Search, fgCount, fgTotal, bgCount, bgTotal int64) float64 {
-	return computeSignificantScoreWithSupersetR62Search(heur, fgCount, fgTotal, bgCount, bgTotal, true)
-}
-
 func computeSignificantScoreWithSupersetR62Search(heur sigHeuristicSpecR62Search, fgCount, fgTotal, bgCount, bgTotal int64, defaultSuperset bool) float64 {
 	if fgCount <= 0 || fgTotal <= 0 || bgTotal <= 0 {
 		return 0

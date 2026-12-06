@@ -628,7 +628,7 @@ func (t *Transpiler) sourceJSONExistsSQLR70(field string, b schema.FieldBinding)
 }
 
 func (t *Transpiler) autoPartitionDatePresenceSQL(field string, b schema.FieldBinding) string {
-	colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+	colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 	if t.Schema != nil && !t.Schema.SourceDisabled() {
 		return fmt.Sprintf("(%s != '1970-01-01 00:00:00.000' OR %s)", colIdent, t.sourceJSONExistsSQLR70(field, b))
 	}
@@ -636,7 +636,7 @@ func (t *Transpiler) autoPartitionDatePresenceSQL(field string, b schema.FieldBi
 }
 
 func (t *Transpiler) autoPartitionEpochMillisSQLExpr(field string, b schema.FieldBinding) string {
-	colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+	colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 	epochSecExpr := fmt.Sprintf(
 		"CASE WHEN %s >= '1970-01-01 00:00:00' THEN CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) ELSE CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) END",
 		colIdent, colIdent, colIdent,
@@ -722,7 +722,7 @@ func (t *Transpiler) isANNVectorColumnR70(b schema.FieldBinding) bool {
 }
 
 func (t *Transpiler) vectorFieldExistsPredR70(field string, b schema.FieldBinding) string {
-	col := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+	col := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 	if !t.isANNVectorColumnR70(b) {
 		return fmt.Sprintf("%s IS NOT NULL", col)
 	}
@@ -3866,7 +3866,7 @@ func joinFieldParentRoleConds(jf string, fb schema.FieldBinding, childType strin
 	var conds []string
 	for _, pName := range parentNames {
 		qName := quoteStr(pName)
-		conds = append(conds, fmt.Sprintf("(CAST(%s AS STRING) = %s OR CAST(%s['name'] AS STRING) = %s)", baseExpr, qName, baseExpr, qName))
+		conds = append(conds, fmt.Sprintf("(TRY_CAST(%s AS STRING) = %s OR TRY_CAST(%s['name'] AS STRING) = %s)", baseExpr, qName, baseExpr, qName))
 	}
 	return conds
 }
@@ -3899,7 +3899,7 @@ func joinFieldChildRoleConds(jf string, fb schema.FieldBinding, parentType strin
 	var conds []string
 	for _, cName := range childNames {
 		qName := quoteStr(cName)
-		conds = append(conds, fmt.Sprintf("(CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL)", baseExpr, qName, baseExpr))
+		conds = append(conds, fmt.Sprintf("(TRY_CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL)", baseExpr, qName, baseExpr))
 	}
 	return conds
 }
@@ -4021,7 +4021,7 @@ func (t *Transpiler) compileParentID(pid *esast.ParentIDQuery, inScoring bool, n
 	var disjuncts []string
 	for _, jf := range joinFields {
 		baseExpr := joinFieldDocExpr(jf)
-		disjuncts = append(disjuncts, fmt.Sprintf("(CAST(%s['name'] AS STRING) = %s AND CAST(%s['parent'] AS STRING) = %s)",
+		disjuncts = append(disjuncts, fmt.Sprintf("(TRY_CAST(%s['name'] AS STRING) = %s AND TRY_CAST(%s['parent'] AS STRING) = %s)",
 			baseExpr, quoteStr(pid.Type), baseExpr, quoteStr(parentIDStr)))
 	}
 	if len(joinFields) == 0 {

@@ -33,6 +33,7 @@ func doComplianceHTTP(t *testing.T, h http.Handler, method, target, body string)
 }
 
 func TestRound71UpstreamSelfSkipped_DataStreamLifecycleBasicAndNotFound(t *testing.T) {
+	t.Parallel()
 	h, cleanup := newConformanceProxySectionHandler("8.15.5")
 	defer cleanup()
 
@@ -155,6 +156,7 @@ func TestRound71UpstreamSelfSkipped_DataStreamLifecycleBasicAndNotFound(t *testi
 }
 
 func TestRound71UpstreamSelfSkipped_GetIndexTemplateLifecycleAndComposedOf(t *testing.T) {
+	t.Parallel()
 	h, cleanup := newConformanceProxySectionHandler("8.15.5")
 	defer cleanup()
 
@@ -208,6 +210,7 @@ func TestRound71UpstreamSelfSkipped_GetIndexTemplateLifecycleAndComposedOf(t *te
 }
 
 func TestRound71UpstreamSelfSkipped_ParentJoinOrderBySubAgg(t *testing.T) {
+	t.Parallel()
 	h, cleanup := newConformanceProxySectionHandler("8.15.5")
 	defer cleanup()
 
@@ -293,6 +296,7 @@ func TestRound71UpstreamSelfSkipped_ParentJoinOrderBySubAgg(t *testing.T) {
 }
 
 func TestRound71UpstreamSelfSkipped_CatIndicesClosedIndex(t *testing.T) {
+	t.Parallel()
 	h, cleanup := newConformanceProxySectionHandler("8.15.5")
 	defer cleanup()
 

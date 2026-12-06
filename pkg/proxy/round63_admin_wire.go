@@ -229,7 +229,7 @@ func decompressRequestBodyR63Wire(w http.ResponseWriter, r *http.Request, maxByt
 		if pooled := gzipReaderPool.Get(); pooled != nil {
 			gz = pooled.(*gzip.Reader)
 			if err := gz.Reset(combined); err != nil {
-				gzipReaderPool.Put(gz)
+				resetAndPutGzipReaderR74(gz)
 				_ = origBody.Close()
 				writeESError(w, http.StatusBadRequest, "not_x_content_exception", "invalid gzip stream: "+err.Error())
 				return nil, false
@@ -245,7 +245,7 @@ func decompressRequestBodyR63Wire(w http.ResponseWriter, r *http.Request, maxByt
 		}
 		cleanupFn := func() {
 			_ = gz.Close()
-			gzipReaderPool.Put(gz)
+			resetAndPutGzipReaderR74(gz)
 			_ = origBody.Close()
 		}
 		r.Body = http.MaxBytesReader(w, gz, maxBytes)
@@ -261,12 +261,20 @@ func decompressRequestBodyR63Wire(w http.ResponseWriter, r *http.Request, maxByt
 		var peekErr error
 		if isZlibHeader {
 			// Capture compressed bytes consumed during initial zlib header/block probe so raw RFC 1951 fallback can replay.
-			var replayBuf bytes.Buffer
+			replayBuf := boundedReplayWriterR74{max: maxDeflateReplayBytesR74}
 			tee := io.TeeReader(combined, &replayBuf)
 			zr, zErr := zlib.NewReader(tee)
 			if zErr == nil {
 				decomp = zr
 				peek, peekErr = readInitialHeaderBytesR63(decomp, 64)
+			}
+			if errors.Is(peekErr, errDeflateReplayTooLargeR74) {
+				if decomp != nil {
+					_ = decomp.Close()
+				}
+				_ = origBody.Close()
+				writeESError(w, http.StatusBadRequest, "not_x_content_exception", "invalid deflate stream: "+peekErr.Error())
+				return nil, false
 			}
 			if zErr != nil || (peekErr != nil && !errors.Is(peekErr, io.EOF)) {
 				var maxErr *http.MaxBytesError
@@ -283,7 +291,7 @@ func decompressRequestBodyR63Wire(w http.ResponseWriter, r *http.Request, maxByt
 					_ = decomp.Close()
 				}
 				// Fallback to raw RFC 1951 deflate in case 2-byte prefix matched CMF/FLG modulo 31 by coincidence.
-				fallbackCombined := io.MultiReader(bytes.NewReader(replayBuf.Bytes()), origBody)
+				fallbackCombined := io.MultiReader(bytes.NewReader(replayBuf.buf.Bytes()), origBody)
 				decomp = flate.NewReader(fallbackCombined)
 				peek, peekErr = readInitialHeaderBytesR63(decomp, 64)
 			}
@@ -317,7 +325,11 @@ func decompressRequestBodyR63Wire(w http.ResponseWriter, r *http.Request, maxByt
 		return func() { _ = wrapped.Close() }, true
 
 	case "zstd":
-		dec, zErr := zstd.NewReader(combined)
+		dec, zErr := zstd.NewReader(combined,
+			zstd.WithDecoderMaxWindow(8<<20),
+			zstd.WithDecoderMaxMemory(32<<20),
+			zstd.WithDecoderConcurrency(1),
+		)
 		if zErr != nil {
 			_ = origBody.Close()
 			writeESError(w, http.StatusBadRequest, "not_x_content_exception", "invalid zstd stream: "+zErr.Error())

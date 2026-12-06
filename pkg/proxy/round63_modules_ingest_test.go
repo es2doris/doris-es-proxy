@@ -1040,7 +1040,7 @@ func TestRound63_WP5_HelperBranchCoverage(t *testing.T) {
 	// Ambiguous multi-index ES|QL inspection + alias field
 	_ = doRound63ModulesReq(t, h, http.MethodPut, "/amb_1", `{"mappings":{"properties":{"x":{"type":"integer"},"x_alias":{"type":"alias","path":"x"},"n":{"type":"nested"}}}}`)
 	_ = doRound63ModulesReq(t, h, http.MethodPut, "/amb_2", `{"mappings":{"properties":{"x":{"type":"ip"}}}}`)
-	ambSum := inspectESQLFromTargetSchemasRound63(srv, context.Background(), "amb_*")
+	ambSum := inspectESQLFromTargetSchemasForReqR73(srv, context.Background(), nil, "amb_*")
 	if ambSum.ambiguousError["x"] == "" {
 		t.Fatalf("expected ambiguousError on field x")
 	}

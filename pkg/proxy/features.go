@@ -2455,9 +2455,13 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 	releaseDDL()
 
 	if s.backend != nil {
+		baseCtx := context.Background()
+		if s.shutdownCtx != nil {
+			baseCtx = s.shutdownCtx
+		}
 		if requireSamplePresence {
-			if s.acquireAsyncTaskSlot() {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+			if baseCtx.Err() == nil && s.acquireAsyncTaskSlot() {
+				bgCtx, cancel := context.WithTimeout(baseCtx, 15*time.Minute)
 				entry := s.getTaskRegistry().register(
 					"indices:admin/mapping/auto_promote_backfill",
 					fmt.Sprintf("backfill promoted field [%s] on [%s]", cleanField, idxName),
@@ -2500,6 +2504,10 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 	}
 	key := cleanIdx + "\x00" + cleanField
 	s.autoPromoteMu.Lock()
+	if s.autoPromoteClosed {
+		s.autoPromoteMu.Unlock()
+		return
+	}
 	if s.autoPromoteActive == nil {
 		s.autoPromoteActive = make(map[string]bool)
 	}
@@ -2511,6 +2519,10 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 	s.autoPromoteWg.Add(1)
 	s.autoPromoteMu.Unlock()
 
+	baseCtx := context.Background()
+	if s.shutdownCtx != nil {
+		baseCtx = s.shutdownCtx
+	}
 	go func() {
 		defer s.autoPromoteWg.Done()
 		defer func() {
@@ -2518,7 +2530,7 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 			delete(s.autoPromoteActive, key)
 			s.autoPromoteMu.Unlock()
 		}()
-		bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
 		defer cancel()
 		_, _ = s.promoteFieldInternal(bgCtx, cleanIdx, cleanField, "keyword")
 	}()
@@ -2566,25 +2578,31 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 			return
 		}
 		var buf bytes.Buffer
-		ids := make([]string, 0, len(hits))
 		for _, h := range hits {
 			ver := h.Version
 			if ver <= 0 {
 				ver = 1
 			}
-			shredded, err := schema.ShredDocument(newSchema, h.ID, ver, false, h.Source)
+			src := h.EffectiveSource()
+			shredded, err := schema.ShredDocument(newSchema, h.ID, ver, false, src)
 			if err != nil {
 				continue
 			}
-			ids = append(ids, h.ID)
+			rt := h.Routing
+			if rt == "" {
+				rt = s.getDocRouting(newSchema.IndexName, h.ID)
+			}
+			shredded = s.postProcessShreddedRowWave3R63(newSchema.IndexName, newSchema, src, rt, shredded)
 			buf.Write(shredded)
 			buf.WriteByte('\n')
 		}
 		if buf.Len() > 0 {
-			if len(ids) > 0 && needsPhysicalDeleteBeforeOverwriteR70(newSchema) {
-				_, _ = s.physicalDeleteDocs(ctx, newSchema, ids)
+			// Skip destructive pre-delete during schema backfill so DUPLICATE KEY / AUTO PARTITION
+			// data is never wiped if Stream Load fails; UNIQUE KEY MoW upserts rows in place.
+			if sErr := s.streamLoad(ctx, newSchema.DorisTable, buf.Bytes(), true); sErr != nil {
+				s.logCatalogErrorR73("backfill", "index", newSchema.IndexName, sErr)
+				return
 			}
-			_ = s.streamLoad(ctx, newSchema.DorisTable, buf.Bytes(), true)
 		}
 		searchAfter = []any{hits[len(hits)-1].ID}
 		if len(hits) < batchSize {

@@ -438,6 +438,7 @@ func TestBuildActionRequest(t *testing.T) {
 }
 
 func TestTrackCreatedResourcesAndCleanup(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var deletedPaths []string
 
@@ -1038,6 +1039,7 @@ func TestRound52BuildActionRequestF0(t *testing.T) {
 }
 
 func TestRound52TrackResourcesAndBlockClearingCleanup(t *testing.T) {
+	t.Parallel()
 	type reqRecord struct {
 		method   string
 		path     string
@@ -1128,6 +1130,7 @@ func TestRound52TrackResourcesAndBlockClearingCleanup(t *testing.T) {
 }
 
 func TestRound52F1Features(t *testing.T) {
+	t.Parallel()
 	var gotCustomHeader string
 	var gotQuery string
 
@@ -2123,6 +2126,7 @@ func TestRound53BuildActionRequestF0(t *testing.T) {
 }
 
 func TestRound53TrackResourcesAndCleanupF0(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	seenReqs := make(map[string]bool)
 
@@ -2468,6 +2472,7 @@ func TestRound54ActionBuildersAndRunnerFeatures(t *testing.T) {
 }
 
 func TestRound55BuildActionRequestAndOperatorsF0F1(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		action     string
@@ -4473,6 +4478,7 @@ func TestRound58_F0_ActionBuildersAndFixes(t *testing.T) {
 }
 
 func TestRound58_F0_AsyncAndCursorTrackingCleanup(t *testing.T) {
+	t.Parallel()
 	type recordedReq struct {
 		method string
 		uri    string
@@ -4582,6 +4588,7 @@ func TestRound58_F0_AsyncAndCursorTrackingCleanup(t *testing.T) {
 }
 
 func TestRound58_F1_FileLevelSkipAndYAMLParser(t *testing.T) {
+	t.Parallel()
 	// 1. File-level skip: standalone and alongside setup/teardown (proxyTargetVersion is 7.10.2)
 	skippedFileYAML := `---
 skip:
@@ -5232,6 +5239,7 @@ func TestRound60_F1_SequenceNDJSONPutMappingTypedPathsAndNewActions(t *testing.T
 }
 
 func TestRound60_F1_ScorecardPanicRecoveryMarkdownAndWriteJSON(t *testing.T) {
+	t.Parallel()
 	fsys := fstest.MapFS{
 		"search/10_pass_and_panic.yml": &fstest.MapFile{
 			Data: []byte(`---

@@ -194,7 +194,7 @@ func TestRound66CovBackends_SQLBackendRewritesAndQueryRows(t *testing.T) {
 	// 3. injectHitsSelectColumns & selectBlockWrapsNestedHitsSelect
 	innerSQL := "/* cmt */ SELECT `_id`, `_version`, `_source`, 1.0 AS `_score` FROM `tbl` WHERE `msg` = 'SELECT `_id`, `_version`, `_source`, ' AND `x` = \"q\\\"1\" AND `y` = `z``w`"
 	outerSQL := "SELECT `_id`, `_version`, `_source`, `_score` FROM (" + innerSQL + ") AS `sub` UNION ALL SELECT `_id`, `_version`, `_source`, 1.0 AS `_score` FROM `tbl2`"
-	injected, changed := injectRawDocAndRoutingSelectIntoHitsSQL(outerSQL)
+	injected, changed := injectHitsSelectColumns(outerSQL, true, true)
 	if !changed {
 		t.Fatal("expected injectRawDocAndRoutingSelectIntoHitsSQL to modify outerSQL")
 	}

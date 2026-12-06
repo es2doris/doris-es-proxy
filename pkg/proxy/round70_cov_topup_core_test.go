@@ -1126,7 +1126,7 @@ func TestRound70CovTopup_Core_SearchAggsAndScriptScore(t *testing.T) {
 		{AggName: "comp", BucketKey: "1.5\x1f10\x1f5\x1f2026-01-01T00:00:00Z\x1ftrue", DocCount: 2},
 		{AggName: "comp", BucketKey: "2.5\x1f-3\x1f5.0\x1f2026-01-02T00:00:00Z\x1ffalse", DocCount: 1},
 	}
-	_ = buildCompositeAggObjectWithSchema("r70c_srch", "comp", "p1", compSpec, nil, compRows, map[string][]AggRow{"comp": compRows}, nil, schemas["r70c_srch"])
+	_ = buildCompositeAggObjectIndexedWithSchemaR72("r70c_srch", "comp", "p1", compSpec, nil, compRows, map[string][]AggRow{"comp": compRows}, nil, nil, schemas["r70c_srch"])
 
 	// evalQueryScriptScoreOnDocWithSchema uncovered query branches:
 	// - Ids.ResolvedScores via doc["_id"], Pinned (boost=0, rankWeight floor, organic mismatch, organic script),

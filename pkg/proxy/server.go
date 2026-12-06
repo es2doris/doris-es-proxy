@@ -443,6 +443,9 @@ type Server struct {
 	autoPromoteWg                 sync.WaitGroup
 	autoPromoteMu                 sync.Mutex
 	autoPromoteActive             map[string]bool
+	autoPromoteClosed             bool
+	shutdownCtx                   context.Context
+	shutdownCancel                context.CancelFunc
 	internalClusterState          *internalClusterStateR67
 	esDistributionMu              sync.RWMutex
 	esDistribution                string
@@ -465,9 +468,12 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 	if dorisDB == "" {
 		dorisDB = "es_compat"
 	}
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	s := &Server{
 		dorisDB:                       dorisDB,
 		backend:                       backend,
+		shutdownCtx:                   shutdownCtx,
+		shutdownCancel:                shutdownCancel,
 		transpileOpts:                 opts,
 		maxBodyBytes:                  DefaultMaxRequestBodyBytes,
 		slowTracker:                   newSlowQueryTracker(),
@@ -916,6 +922,9 @@ func (s *Server) getStaticRepoDefaultsR66() (pathRepos []string, allowedURLs []s
 // Close marks `/readyz` draining, stops background sync, flushes buffered state, and waits for in-flight tasks prior to shutdown.
 func (s *Server) Close(ctx context.Context) error {
 	s.MarkReadyzDraining()
+	s.autoPromoteMu.Lock()
+	s.autoPromoteClosed = true
+	s.autoPromoteMu.Unlock()
 	if s.catalogSyncer != nil {
 		s.catalogSyncer.Stop()
 	}
@@ -952,6 +961,9 @@ func (s *Server) Close(ctx context.Context) error {
 		case <-asyncCtx.Done():
 		}
 		asyncCancel()
+	}
+	if s.shutdownCancel != nil {
+		s.shutdownCancel()
 	}
 	flushCtx := drainCtx
 	if flushCtx.Err() != nil {
@@ -1053,11 +1065,14 @@ func (s *Server) streamLoad(ctx context.Context, table string, ndjson []byte, sy
 }
 
 func (s *Server) invalidateQueryCacheForTableR72(table string) {
-	if s == nil || s.queryCache == nil {
+	if s == nil {
 		return
 	}
 	if table == "" {
-		s.queryCache.InvalidateAll()
+		if s.queryCache != nil {
+			s.queryCache.InvalidateAll()
+		}
+		s.invalidateShardRequestCacheR63()
 		return
 	}
 	s.mu.RLock()
@@ -1071,7 +1086,10 @@ func (s *Server) invalidateQueryCacheForTableR72(table string) {
 	if len(matched) == 0 {
 		matched = []string{table}
 	}
-	s.queryCache.InvalidateIndices(matched...)
+	if s.queryCache != nil {
+		s.queryCache.InvalidateIndices(matched...)
+	}
+	s.clearShardRequestCacheEntriesR63(matched)
 }
 
 func (s *Server) streamLoadWithDocIDs(ctx context.Context, table string, ndjson []byte, docIDs []string, syncRefresh bool) error {

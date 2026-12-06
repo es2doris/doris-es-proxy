@@ -3,18 +3,131 @@
   "type": "object",
   "properties": {
     "replicaCount": { "type": "integer", "minimum": 1 },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] },
+        "tag": { "type": "string" }
+      }
+    },
     "doris": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
+        "feHost": { "type": "string" },
         "httpScheme": { "type": "string", "enum": ["http", "https"] },
         "beScheme": { "type": "string", "enum": ["", "http", "https"] },
         "mysqlPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "httpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "beHttpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "httpEndpoint": { "type": "string" },
+        "dsn": { "type": "string" },
+        "dsnParams": { "type": "string" },
+        "database": { "type": "string" },
+        "user": { "type": "string" },
+        "password": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "existingSecretPasswordKey": { "type": "string" },
+        "replicationNum": { "type": "integer", "minimum": 1 },
+        "replicationAllocation": { "type": "string" },
+        "cloudMode": { "type": "boolean" },
+        "bucketsAuto": { "type": "boolean" },
+        "storeRowColumn": { "type": ["boolean", "null"] },
         "vectorANN": { "type": "string", "enum": ["off", "auto", "hnsw", "ivf"] },
+        "vectorANNIVFNList": { "type": "integer", "minimum": 1 },
+        "seqFlushInterval": { "type": "string" },
         "tableKeyModel": { "type": "string", "enum": ["", "unique", "duplicate"] },
         "autoPartitionInterval": { "type": "string", "enum": ["", "hour", "day", "month", "year"] },
-        "esDistribution": { "type": "string", "enum": ["elasticsearch", "opensearch"] }
+        "autoPartitionColumn": { "type": "string" },
+        "esVersion": { "type": "string" },
+        "esDistribution": { "type": "string", "enum": ["elasticsearch", "opensearch"] },
+        "reindexRemoteWhitelist": { "type": "string" },
+        "pathRepo": { "type": "string" },
+        "maxOpenConns": { "type": "integer", "minimum": 1 },
+        "maxIdleConns": { "type": "integer", "minimum": 0 },
+        "connMaxLifetime": { "type": "string" },
+        "streamLoadTimeout": { "type": "string" },
+        "useDoris4SearchFunc": { "type": "boolean" },
+        "autoPromote": { "type": "boolean" },
+        "bulkCoalesceMs": { "type": "integer", "minimum": 0 },
+        "bulkCoalesceBytes": { "type": "integer", "minimum": 0 },
+        "queryCacheTTL": { "type": "string" },
+        "logSQL": { "type": "boolean" }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "basicAuthUser": { "type": "string" },
+        "basicAuthPass": { "type": "string" },
+        "apiKey": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "existingSecretAuthType": { "type": "string", "enum": ["", "basic", "apikey"] },
+        "existingSecretBasicAuthUserKey": { "type": "string" },
+        "existingSecretBasicAuthPassKey": { "type": "string" },
+        "existingSecretApiKeyKey": { "type": "string" }
+      }
+    },
+    "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingSecret": { "type": "string" },
+        "certFile": { "type": "string" },
+        "keyFile": { "type": "string" }
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "interval": { "type": "string" },
+        "scrapeTimeout": { "type": "string" },
+        "labels": { "type": "object" },
+        "tlsConfig": {
+          "type": "object",
+          "properties": {
+            "insecureSkipVerify": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "autoscaling": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minReplicas": { "type": "integer", "minimum": 1 },
+        "maxReplicas": { "type": "integer", "minimum": 1 },
+        "targetCPUUtilizationPercentage": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minAvailable": { "type": ["integer", "string"] }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingress": { "type": "array" },
+        "egress": { "type": "array" }
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": { "type": "boolean" },
+        "automountServiceAccountToken": { "type": "boolean" },
+        "annotations": { "type": "object" },
+        "name": { "type": "string" }
       }
     },
     "bm25": {

@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound60_F11_SyntheticSource_SerializeMappings_DottedProperties(t *testing.T) {
+	t.Parallel()
 	// 1. Empty SerializeMappings omits "properties": {}
 	emptySchema := CompileIndexSchema("db", "empty_idx", &esast.MappingSpec{})
 	if got := SerializeMappings(emptySchema); len(got) != 0 {
@@ -133,6 +134,7 @@ func TestRound60_F11_SyntheticSource_SerializeMappings_DottedProperties(t *testi
 }
 
 func TestRound60_F17_F18_IgnoredDDLAndCompletionContexts(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {

@@ -807,7 +807,7 @@ func TestRound67TopUpSrv_ServerTermsSortBucketSortAndValidation(t *testing.T) {
 		MissingOrder: "first",
 		Order:        map[string]any{"_key": "asc"},
 	}
-	sortedKey, _ := filterAndSortTermsRowsWithSubAggs(rows, specKey, "g", "", subRows, subAggs, "r67ts_num", nil, numIdxSchema)
+	sortedKey, _ := filterAndSortTermsRowsWithSubAggsIndexedR72(rows, specKey, "g", "", subRows, nil, subAggs, "r67ts_num", nil, numIdxSchema)
 	if len(sortedKey) != 3 || sortedKey[0].BucketKey != "__ES_MISSING_BUCKET__" || sortedKey[1].BucketKey != "2" {
 		t.Fatalf("unexpected sorted terms rows: %+v", sortedKey)
 	}
@@ -815,7 +815,7 @@ func TestRound67TopUpSrv_ServerTermsSortBucketSortAndValidation(t *testing.T) {
 		Field: "code",
 		Order: []any{map[string]any{"s": "desc"}},
 	}
-	sortedSub, _ := filterAndSortTermsRowsWithSubAggs(rows, specSub, "g", "", subRows, subAggs, "r67ts_num", nil, numIdxSchema)
+	sortedSub, _ := filterAndSortTermsRowsWithSubAggsIndexedR72(rows, specSub, "g", "", subRows, nil, subAggs, "r67ts_num", nil, numIdxSchema)
 	if len(sortedSub) != 3 || sortedSub[0].BucketKey != "10" {
 		t.Fatalf("unexpected sub-agg sorted terms rows: %+v", sortedSub)
 	}
@@ -1426,7 +1426,7 @@ func TestRound67TopUpSrv_CRUDIndicesAdminFieldCapsAnalyzeAndModules(t *testing.T
 		}
 	}`, http.StatusOK)
 	mustR67TSHTTP(t, h8, http.MethodPut, "/r67ts_esql_b", `{"mappings":{"properties":{"mix":{"type":"keyword"},"n":{"type":"nested","properties":{"x":{"type":"keyword"}}}}}}`, http.StatusOK)
-	esqlSum := inspectESQLFromTargetSchemasRound63(srv8, context.Background(), "r67ts_esql_*")
+	esqlSum := inspectESQLFromTargetSchemasForReqR73(srv8, context.Background(), nil, "r67ts_esql_*")
 	if !esqlSum.dynamicFalse || esqlSum.colTypes["cnt"] != "counter_long" || esqlSum.constVals["ck"] != "v1" || !esqlSum.nonIndexedNoDV["nodv"] || esqlSum.ambiguousError["mix"] == "" {
 		t.Fatalf("unexpected ES|QL schema summary: %+v", esqlSum)
 	}

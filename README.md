@@ -255,6 +255,8 @@ Run `nix develop -c make bench` (`go test -bench=. -benchmem ./...`) to reproduc
 | `doris-es-proxy ddl` | Offline ES `_mapping` $\rightarrow$ Apache Doris `CREATE TABLE` DDL compiler | `doris-es-proxy ddl --index logs --db es_compat --mapping mapping.json` |
 | `doris-es-proxy doctor` | Live Apache Doris FE/BE connectivity, version, & inverted-index readiness checker | `doris-es-proxy doctor --doris-dsn "..." --doris-http "http://127.0.0.1:8030"` |
 | `doris-es-proxy migrate-schema` | Live Elasticsearch cluster $\rightarrow$ Apache Doris `CREATE TABLE` DDL & template exporter | `doris-es-proxy migrate-schema --es-url "http://es:9200" --db es_compat --out-dir ./ddl` |
+| `doris-es-proxy probe` | HTTP health probe (`/healthz` or `/readyz`) for container checks | `doris-es-proxy probe --url http://127.0.0.1:9200/readyz` |
+| `doris-es-proxy sleep` | Sleep for a given duration (container `preStop` helper) | `doris-es-proxy sleep 5s` |
 | `doris-es-proxy version` | Print `doris-es-proxy` version | `doris-es-proxy version` |
 
 ### Server Flags & Environment Variables
@@ -297,9 +299,16 @@ Run `nix develop -c make bench` (`go test -bench=. -benchmem ./...`) to reproduc
 | `--doris-vector-ann` | `DORIS_VECTOR_ANN` | `off` | Vector ANN index/pushdown mode (`off\|auto\|hnsw\|ivf`) |
 | `--doris-vector-ann-ivf-nlist` | `DORIS_VECTOR_ANN_IVF_NLIST` | `128` | Default Apache Doris IVF ANN index `nlist` count (`> 0`) |
 | `--catalog-sync-interval` | `CATALOG_SYNC_INTERVAL` | `5s` | Periodic `_es_catalog` sync interval across proxy replicas (`0s` disables) |
+| `--seq-flush-interval` | `SEQ_FLUSH_INTERVAL` | `2s` | Debounce interval for flushing index sequence state to `_es_catalog` (`0s` flushes synchronously) |
 | `--doris-max-open-conns` | `DORIS_MAX_OPEN_CONNS` | `50` | Maximum open Doris MySQL connections in pool (`> 0`) |
 | `--doris-max-idle-conns` | `DORIS_MAX_IDLE_CONNS` | `10` | Maximum idle Doris MySQL connections in pool |
 | `--doris-conn-max-lifetime` | `DORIS_CONN_MAX_LIFETIME` | `5m0s` | Maximum lifetime of a pooled Doris MySQL connection |
+| `--doris-stream-load-timeout` | `DORIS_STREAM_LOAD_TIMEOUT` | `30s` | HTTP client timeout for Apache Doris Stream Load requests (`> 0`) |
+| `--http-read-timeout` | `HTTP_READ_TIMEOUT` | `60s` | HTTP server read timeout (`> 0`) |
+| `--http-write-timeout` | `HTTP_WRITE_TIMEOUT` | `120s` | HTTP server write timeout (`> 0`) |
+| `--http-idle-timeout` | `HTTP_IDLE_TIMEOUT` | `120s` | HTTP server idle timeout (`> 0`) |
+| `--shutdown-timeout` | `SHUTDOWN_TIMEOUT` | `15s` | Graceful shutdown timeout (`> 0`) |
+| `--shutdown-drain-grace` | `SHUTDOWN_DRAIN_GRACE` | `2s` | Pre-shutdown `/readyz` draining grace period (`>= 0`) |
 | `--log-format` | `LOG_FORMAT` | `json` | Structured log format (`json\|text`) |
 | `--log-level` | `LOG_LEVEL` | `info` | Structured log level (`debug\|info\|warn\|error`) |
 | `--in-memory` | `IN_MEMORY` | `false` | Run with in-memory shredded Doris emulator (zero external dependencies) |
@@ -328,7 +337,7 @@ nix develop -c make demo
 bash examples/quickstart.sh
 ```
 
-### 2. Inspect Transpiled Doris SQL Offline (`transpile` & `ddl` CLI or `?_doris/explain`)
+### 2. Inspect Transpiled Doris SQL Offline (`transpile` & `ddl` CLI or `?_doris_explain=true`)
 
 You can transpile any Elasticsearch `/_search` or mapping JSON directly from your terminal with zero server startup:
 

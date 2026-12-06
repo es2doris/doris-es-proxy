@@ -54,7 +54,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Value(searchPipelineCtxKeyR72{}) == nil {
 		var spTargets []string
 		if rawIdx := strings.TrimSpace(r.PathValue("index")); rawIdx != "" {
-			spTargets = s.resolveTargetIndices(rawIdx)
+			resolvedTargets := s.resolveTargetIndices(rawIdx)
+			if len(resolvedTargets) > 0 {
+				if authTargets, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, rawIdx, resolvedTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
+					spTargets = authTargets
+				}
+			}
 		}
 		if spID, explicitNone := s.resolveEffectiveSearchPipelineIDR73(r, spTargets); !explicitNone && spID != "" {
 			if s.interceptSearchWithPipelineR71(w, r, spID, bodyBytes) {
@@ -94,7 +99,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if bytes.Contains(bodyBytes, []byte(`"aggs"`)) || bytes.Contains(bodyBytes, []byte(`"aggregations"`)) ||
-		bytes.Contains(bodyBytes, []byte("query_vector_builder")) || bytes.Contains(bodyBytes, []byte("sparse_vector")) {
+		bytes.Contains(bodyBytes, []byte("query_vector_builder")) || bytes.Contains(bodyBytes, []byte("sparse_vector")) ||
+		bytes.Contains(bodyBytes, []byte("text_expansion")) || bytes.Contains(bodyBytes, []byte(`"neural"`)) ||
+		bytes.Contains(bodyBytes, []byte("neural_sparse")) {
 		bodyBytes, ok = s.preprocessSearchBodyRound57(w, r.PathValue("index"), bodyBytes)
 		if !ok {
 			return
@@ -326,7 +333,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					if qSt, qET, qER := s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL); qSt != 0 {
+						writeESError(w, qSt, qET, qER)
+						return
+					}
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -353,7 +363,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					if qSt, qET, qER := s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL); qSt != 0 {
+						writeESError(w, qSt, qET, qER)
+						return
+					}
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -457,7 +470,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		exhausted := len(lastSort) == 0 || (req.ShouldTrackTotalHits() && returnedNow >= total)
 		tok := encodeScrollCursorWithFetched(rawIndex, &req, lastSort, total, returnedNow, exhausted)
 		resp["_scroll_id"] = tok
-		s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL)
+		if qSt, qET, qER := s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL); qSt != 0 {
+			writeESError(w, qSt, qET, qER)
+			return
+		}
 	}
 	s.applyDocTypeToSearchResponseRound60(resp, r)
 	if r.URL.Query().Get("doris_explain") == "true" || r.URL.Query().Get("doris_explain") == "1" ||
@@ -885,6 +901,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			Index              any    `json:"index"`
 			Indices            any    `json:"indices"`
 			SearchType         string `json:"search_type"`
+			SearchPipeline     string `json:"search_pipeline"`
 			Routing            any    `json:"routing"`
 			RestTotalHitsAsInt any    `json:"rest_total_hits_as_int"`
 			TypedKeys          any    `json:"typed_keys"`
@@ -920,6 +937,36 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		hdrRestTotalHits, hasHdrRestTotalHits := parseOptionalBoolAny(hdr.RestTotalHitsAsInt)
 		effRestTotalHits := (hasHdrRestTotalHits && hdrRestTotalHits) || (!hasHdrRestTotalHits && isTruthyBoolQueryParam(r, "rest_total_hits_as_int"))
 
+		var msearchPipeline map[string]any
+		hdrPipe := strings.TrimSpace(hdr.SearchPipeline)
+		if hdrPipe != "_none" && (r.URL == nil || !r.URL.Query().Has("search_pipeline") || strings.TrimSpace(r.URL.Query().Get("search_pipeline")) != "_none") {
+			var spID string
+			var explicitNone bool
+			if r.URL != nil && r.URL.Query().Has("search_pipeline") {
+				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, nil)
+			} else if hdrPipe != "" {
+				spID = hdrPipe
+			} else {
+				var spTargets []string
+				resolvedSPTargets := s.resolveTargetIndices(targetIdx)
+				if len(resolvedSPTargets) > 0 {
+					if authSP, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, targetIdx, resolvedSPTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
+						spTargets = authSP
+					}
+				}
+				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, spTargets)
+			}
+			if !explicitNone && spID != "" {
+				pl := s.getSearchPipelineCopyR71(spID)
+				if pl == nil {
+					responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", spID), ""))
+					continue
+				}
+				msearchPipeline = pl
+				bodyLine = applySearchPipelineRequestProcessorsR71(pl, bodyLine)
+			}
+		}
+
 		var req esast.SearchRequest
 		msearchES8 := s.isES8Mode(r)
 		if bytes.Contains(bodyLine, []byte(`"slice"`)) {
@@ -939,6 +986,27 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		if bytes.Contains(bodyLine, []byte(`"rule"`)) || bytes.Contains(bodyLine, []byte(`"rule_query"`)) || bytes.Contains(bodyLine, []byte(`"retriever"`)) {
 			bodyLine = s.rewriteSearchBodyQueryRules(bodyLine)
+		}
+		if bytes.Contains(bodyLine, []byte(`"semantic"`)) {
+			semW := newBufferedResponseWriter()
+			var okSem bool
+			bodyLine, okSem = s.preprocessSemanticQueriesR69(semW, r, targetIdx, bodyLine)
+			if !okSem {
+				responses = append(responses, decodeBufferedESErrorToMSearchItemR74(semW))
+				continue
+			}
+		}
+		if bytes.Contains(bodyLine, []byte(`"aggs"`)) || bytes.Contains(bodyLine, []byte(`"aggregations"`)) ||
+			bytes.Contains(bodyLine, []byte("query_vector_builder")) || bytes.Contains(bodyLine, []byte("sparse_vector")) ||
+			bytes.Contains(bodyLine, []byte("text_expansion")) || bytes.Contains(bodyLine, []byte(`"neural"`)) ||
+			bytes.Contains(bodyLine, []byte("neural_sparse")) {
+			preW := newBufferedResponseWriter()
+			var okPre bool
+			bodyLine, okPre = s.preprocessSearchBodyRound57(preW, targetIdx, bodyLine)
+			if !okPre {
+				responses = append(responses, decodeBufferedESErrorToMSearchItemR74(preW))
+				continue
+			}
 		}
 		isNegOneAccurate, tthErr := validateRestTotalHitsAsIntWithRawBody(r, bodyLine, effRestTotalHits)
 		if tthErr != "" {
@@ -1114,6 +1182,26 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			resp["pit_id"] = req.PIT.ID
 		}
 		resp["status"] = http.StatusOK
+		if msearchPipeline != nil {
+			if rawProcs, hasProcs := msearchPipeline["response_processors"].([]any); hasProcs && len(rawProcs) > 0 {
+				filteredProcs := rawProcs
+				if bytes.Contains(bodyLine, []byte(`"hybrid"`)) {
+					filteredProcs = make([]any, 0, len(rawProcs))
+					for _, rp := range rawProcs {
+						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); isNorm {
+							continue
+						}
+						if _, isRank := unwrapSearchProcessorConfigR71(rp, "score-ranker-processor"); isRank {
+							continue
+						}
+						filteredProcs = append(filteredProcs, rp)
+					}
+				}
+				if len(filteredProcs) > 0 {
+					applySearchPipelineResponseProcessorsR71(filteredProcs, resp)
+				}
+			}
+		}
 		s.applyDocTypeToSearchResponseRound60(resp, r)
 		hdrTypedKeys, hasHdrTypedKeys := parseOptionalBoolAny(hdr.TypedKeys)
 		if (hasHdrTypedKeys && hdrTypedKeys) || (!hasHdrTypedKeys && isTruthyBoolQueryParam(r, "typed_keys")) {
@@ -1180,7 +1268,7 @@ func (s *Server) executeSearchRequest(
 	}
 	if strings.TrimSpace(rawIndexPattern) == ".tasks" {
 		if execMetaEarly != nil && execMetaEarly.httpReq != nil {
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, ".tasks", []string{".tasks"}, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, ".tasks", []string{".tasks"}, []string{"read", "manage", "all"}); rbacSt != 0 {
 				return nil, rbacSt, rbacET, rbacER
 			}
 		}
@@ -1219,7 +1307,7 @@ func (s *Server) executeSearchRequest(
 		// If wildcard/all/empty pattern or ignore_unavailable matched nothing, still enforce search request parameter/ES8 construct validation before returning 200.
 		if ignoreUnavailSearch || hasExclusionOrWildcard(rawIndexPattern) || rawIndexPattern == "" || rawIndexPattern == "_all" || s.hasAuthoritativeIndexCatalog() {
 			if execMetaEarly != nil && execMetaEarly.httpReq != nil && !execMetaEarly.skipTargetRBAC {
-				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, nil, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, nil, []string{"read", "manage", "all"}); rbacSt != 0 {
 					return nil, rbacSt, rbacET, rbacER
 				}
 			}
@@ -1242,7 +1330,7 @@ func (s *Server) executeSearchRequest(
 	if execMetaEarly != nil && execMetaEarly.httpReq != nil && !execMetaEarly.skipTargetRBAC {
 		var rbacSt int
 		var rbacET, rbacER string
-		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "view_index_metadata", "manage", "all"})
+		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "manage", "all"})
 		if rbacSt != 0 {
 			return nil, rbacSt, rbacET, rbacER
 		}
@@ -1268,18 +1356,10 @@ func (s *Server) executeSearchRequest(
 	rawSchemasForVal := make([]*schema.IndexSchema, 0, len(targets))
 	rawSchemaTargetsR66 := make([]string, 0, len(targets))
 	customSettingsByIdx := make(map[string]map[string]any, len(targets))
-	routingSnapByIdx := make(map[string]map[string]string, len(targets))
 	s.mu.RLock()
 	for _, tName := range targets {
 		if cs := s.indexCustomSettings[tName]; len(cs) > 0 {
 			customSettingsByIdx[tName] = deepCloneDocMap(cs)
-		}
-		if rm := s.docRouting[tName]; len(rm) > 0 {
-			rmCopy := make(map[string]string, len(rm))
-			for docID, rVal := range rm {
-				rmCopy[docID] = rVal
-			}
-			routingSnapByIdx[tName] = rmCopy
 		}
 	}
 	s.mu.RUnlock()
@@ -1476,6 +1556,7 @@ func (s *Server) executeSearchRequest(
 		dlsHTTPReq = dlsHTTPReq.WithContext(withRequestedTargetCtxR71(dlsHTTPReq.Context(), rawIndexPattern))
 	}
 	aliasFilters = s.applyDynamicDLSFiltersR67(dlsHTTPReq, targets, aliasFilters)
+	flsRules := s.resolveFLSRulesForRequestR70(dlsHTTPReq, targets)
 	var reqRouting string
 	if req != nil {
 		reqRouting = strings.TrimSpace(req.Routing)
@@ -1582,6 +1663,9 @@ func (s *Server) executeSearchRequest(
 		}
 	}
 
+	if req != nil && req.Retriever != nil && req.Retriever.Rule != nil {
+		return s.executeRuleRetrieverSearchR74(ctx, httpReq, rawIndexPattern, targets, req, start)
+	}
 	if req != nil && req.Retriever != nil && req.Retriever.TextSimilarityReranker != nil {
 		return s.executeTextSimilarityRerankerSearchR70(ctx, httpReq, rawIndexPattern, targets, req, start)
 	}
@@ -1760,8 +1844,12 @@ func (s *Server) executeSearchRequest(
 			return errRes(http.StatusBadRequest, "search_phase_execution_exception",
 				fmt.Sprintf("illegal_argument_exception: Rescore window [%d] is too large. It must be less than [%d].", rescoreWin, maxWin), nil)
 		}
-		idxNeedsSpatial := queryNeedsRuntimeSpatialEvalR64(req.Query, idxSchema) || queryNeedsRuntimeSpatialEvalR64(aliasFilters[indexName], idxSchema) || queryNeedsRuntimeSpatialEvalR64(req.PostFilter, idxSchema)
-		subReq := *req
+		flsBaseReq := req
+		if len(flsRules) > 0 && req != nil {
+			flsBaseReq = redactSearchRequestForFLSR74(req, indexName, flsRules, nil)
+		}
+		idxNeedsSpatial := queryNeedsRuntimeSpatialEvalR64(flsBaseReq.Query, idxSchema) || queryNeedsRuntimeSpatialEvalR64(aliasFilters[indexName], idxSchema) || queryNeedsRuntimeSpatialEvalR64(flsBaseReq.PostFilter, idxSchema)
+		subReq := *flsBaseReq
 		if needsRuntimeScriptEval {
 			zero := 0
 			fetchAll := 10000
@@ -2025,11 +2113,20 @@ func (s *Server) executeSearchRequest(
 		}
 
 		var idxTotal int64
+		if len(hits) > 0 {
+			s.mu.RLock()
+			rm := s.docRouting[indexName]
+			for i := range hits {
+				if rm != nil {
+					if rt := rm[hits[i].ID]; rt != "" {
+						hits[i].Routing = rt
+					}
+				}
+			}
+			s.mu.RUnlock()
+		}
 		for i := range hits {
 			hits[i].Index = indexName
-			if rt := routingSnapByIdx[indexName][hits[i].ID]; rt != "" {
-				hits[i].Routing = rt
-			}
 			hits[i].SeqNo = s.getDocSeqNo(indexName, hits[i].ID, hits[i].Version)
 			hits[i].HasSeqNo = true
 			hits[i].SearchScope = searchScope
@@ -2103,11 +2200,20 @@ func (s *Server) executeSearchRequest(
 				}
 				if gPlan, gErr := tr.BuildSearchPlan(&gReq); gErr == nil && gPlan.HitsSQL != "" {
 					if gRows, qErr := s.backend.QueryHits(hitsCtx, gPlan.HitsSQL); qErr == nil {
+						if len(gRows) > 0 {
+							s.mu.RLock()
+							rm := s.docRouting[indexName]
+							for i := range gRows {
+								if rm != nil {
+									if rt := rm[gRows[i].ID]; rt != "" {
+										gRows[i].Routing = rt
+									}
+								}
+							}
+							s.mu.RUnlock()
+						}
 						for i := range gRows {
 							gRows[i].Index = indexName
-							if rt := routingSnapByIdx[indexName][gRows[i].ID]; rt != "" {
-								gRows[i].Routing = rt
-							}
 							gRows[i].SearchScope = searchScope
 						}
 						if queryHasRuntimeScript(aliasFilters[indexName]) || queryHasMinScore(aliasFilters[indexName]) {
@@ -2132,7 +2238,7 @@ func (s *Server) executeSearchRequest(
 					}
 				}
 			}
-			evalReq := applyIndexAliasFilter(req, aliasFilters[indexName])
+			evalReq := applyIndexAliasFilter(flsBaseReq, aliasFilters[indexName])
 			if evalReq.Slice != nil {
 				filteredSliceHits := make([]HitRow, 0, len(hits))
 				for _, h := range hits {
@@ -2810,7 +2916,7 @@ func (s *Server) executeSearchRequest(
 			h.Query = req.Query
 		}
 		if h.Routing == "" && h.Index != "" && h.ID != "" {
-			h.Routing = routingSnapByIdx[h.Index][h.ID]
+			h.Routing = s.getDocRouting(h.Index, h.ID)
 		}
 		if h.SearchScope == nil {
 			h.SearchScope = searchScope
@@ -2911,7 +3017,7 @@ func (s *Server) executeSearchRequest(
 		}
 		h.Index = tName
 		h.Schema = tSchema
-		if rt := routingSnapByIdx[tName][h.ID]; rt != "" {
+		if rt := s.getDocRouting(tName, h.ID); rt != "" {
 			h.Routing = rt
 		}
 		return enrichHitRow(h)

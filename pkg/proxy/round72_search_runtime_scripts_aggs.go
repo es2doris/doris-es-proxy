@@ -780,10 +780,6 @@ func collectIdsQueriesWithInnerHitsIncludingEmptyR66(q *esast.Query, out *[]*esa
 	}
 }
 
-func evalMovingPercentilesFallbackR65(buckets []map[string]any, subName string, mp *esast.MovingPercentilesAggSpec) {
-	evalMovingPercentilesFallbackWithTargetR65(buckets, subName, mp, nil)
-}
-
 func evalMovingPercentilesFallbackWithTargetR65(buckets []map[string]any, subName string, mp *esast.MovingPercentilesAggSpec, targetPct *esast.PercentilesAggSpec) {
 	if mp == nil || len(buckets) == 0 {
 		return
@@ -1723,10 +1719,6 @@ func compareMultiTermsTuplesWithTypesR65(ki, kj []any, si, sj string, termTypes 
 		return 1
 	}
 	return strings.Compare(si, sj)
-}
-
-func sortMultiTermsBucketsR65(buckets []map[string]any, order any) []map[string]any {
-	return sortMultiTermsBucketsWithSchemaR65(buckets, order, nil, nil, nil)
 }
 
 func sortMultiTermsBucketsWithSchemaR65(

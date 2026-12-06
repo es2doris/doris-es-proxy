@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound61_F10_DenseVectorAutoDimsDefaultsAndTransitions(t *testing.T) {
+	t.Parallel()
 	// 1. Indexed dense_vector without dims (`AutoDims: true`) + materialized ES8 defaults
 	var autoSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{"properties":{"vec":{"type":"dense_vector"}}}`), &autoSpec); err != nil {
@@ -152,6 +153,7 @@ func TestRound61_F10_DenseVectorAutoDimsDefaultsAndTransitions(t *testing.T) {
 }
 
 func TestRound61_F10_ES8DynamicDenseVectorInference(t *testing.T) {
+	t.Parallel()
 	makeFloatDoc := func(field string, n int) json.RawMessage {
 		vals := make([]string, n)
 		for i := 0; i < n; i++ {
@@ -188,6 +190,7 @@ func TestRound61_F10_ES8DynamicDenseVectorInference(t *testing.T) {
 }
 
 func TestRound61_F12_F13_F14_DocValuesSyntheticSourceAndTSDB(t *testing.T) {
+	t.Parallel()
 	// F12: SupportsDocValuesQueriesInES8 & ExpandFieldPattern
 	var dvSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{"properties":{"kw_unidx":{"type":"keyword","index":false},"kw_nodv":{"type":"keyword","index":false,"doc_values":false},"txt_unidx":{"type":"text","index":false}}}`), &dvSpec)
@@ -349,6 +352,7 @@ func TestRound61_F12_F13_F14_DocValuesSyntheticSourceAndTSDB(t *testing.T) {
 }
 
 func TestRound61_CoverageSyntheticRangesTSDBScalarsAndPathHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. setNestedRawProperty & synthetic source validation edge cases
 	props := make(map[string]esast.FieldProperty)
 	setNestedRawProperty(nil, []string{"a"}, esast.FieldProperty{Type: "keyword"})

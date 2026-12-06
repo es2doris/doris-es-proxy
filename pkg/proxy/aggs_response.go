@@ -959,20 +959,6 @@ func buildAggsMapIndexedWithSchemaR72(
 	return aggsOut
 }
 
-func buildCompositeAggObjectWithSchema(
-	indexName string,
-	fullKey string,
-	parentBucketKey string,
-	comp *esast.CompositeAggSpec,
-	subAggs map[string]esast.AggSpec,
-	rows []AggRow,
-	bucketsByAgg map[string][]AggRow,
-	docLookup func(string) *HitRow,
-	idxSchema *schema.IndexSchema,
-) map[string]any {
-	return buildCompositeAggObjectIndexedWithSchemaR72(indexName, fullKey, parentBucketKey, comp, subAggs, rows, bucketsByAgg, nil, docLookup, idxSchema)
-}
-
 func buildCompositeAggObjectIndexedWithSchemaR72(
 	indexName string,
 	fullKey string,
@@ -1745,20 +1731,6 @@ func buildTopMetricsObject(rows []AggRow, spec *esast.TopMetricsAggSpec, docLook
 		topList = append(topList, entry)
 	}
 	return map[string]any{"top": topList}
-}
-
-func filterAndSortTermsRowsWithSubAggs(
-	rows []AggRow,
-	spec *esast.TermsAggSpec,
-	fullKey string,
-	parentBucketKey string,
-	bucketsByAgg map[string][]AggRow,
-	subAggs map[string]esast.AggSpec,
-	indexName string,
-	docLookup func(string) *HitRow,
-	idxSchema *schema.IndexSchema,
-) ([]AggRow, int64) {
-	return filterAndSortTermsRowsWithSubAggsIndexedR72(rows, spec, fullKey, parentBucketKey, bucketsByAgg, nil, subAggs, indexName, docLookup, idxSchema)
 }
 
 func filterAndSortTermsRowsWithSubAggsIndexedR72(
@@ -5277,10 +5249,6 @@ func histBudgetFromDocLookupR67(docLookup func(string) *HitRow) *histBucketBudge
 		return b
 	}
 	return nil
-}
-
-func synthesizeDateHistogramBuckets(rows []AggRow, spec *esast.DateHistogramAggSpec) []AggRow {
-	return synthesizeDateHistogramBucketsWithBudgetR67(rows, spec, nil)
 }
 
 func synthesizeDateHistogramBucketsWithBudgetR67(rows []AggRow, spec *esast.DateHistogramAggSpec, budget *histBucketBudgetR67) []AggRow {

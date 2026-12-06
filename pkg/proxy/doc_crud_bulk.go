@@ -419,6 +419,16 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("document [%s] does not match alias filter for write alias [%s]", docID, r.PathValue("index")))
 		return
 	}
+	if writeDLSFilter := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{indexName}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"})[indexName]; writeDLSFilter != nil {
+		if wasExisting && !isCreate && (existingHit == nil || !s.docMatchesAliasFilter(r.Context(), indexName, docID, existingHit.EffectiveSource(), writeDLSFilter)) {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/index] is unauthorized for document [%s]", docID))
+			return
+		}
+		if !s.docMatchesAliasFilter(r.Context(), indexName, docID, docPayload, writeDLSFilter) {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/index] is unauthorized for document [%s]", docID))
+			return
+		}
+	}
 
 	if idxSchema == nil {
 		var mErr error
@@ -1903,6 +1913,12 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var nextVersion int64
+	if opResult != "deleted" && opResult != "noop" && len(mutatedSource) > 0 {
+		if postUpdDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{indexName}, nil, []string{"write", "index", "create_doc", "manage", "all", "read"})[indexName]; postUpdDLS != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, mutatedSource, postUpdDLS) {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/update] is unauthorized for document [%s]", docID))
+			return
+		}
+	}
 	var opSeqNo int64
 	var pipeRouting string
 	scriptRouting := strings.TrimSpace(updReq.MetaRouting)
@@ -3606,39 +3622,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rawDefaultIndex := resolveESIndexDateMathR62Search(r.PathValue("index"))
-	var rawBulkBytes []byte
-	if r.Body != nil {
-		var rErr error
-		rawBulkBytes, rErr = io.ReadAll(r.Body)
-		if rErr != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(rErr, &maxBytesErr) {
-				writeESError(w, http.StatusRequestEntityTooLarge, "circuit_breaking_exception", "bulk request body exceeded max allowed size: "+rErr.Error())
-				return
-			}
-			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", rErr.Error())
-			return
-		}
-	}
-	var extBulkMetas []bulkItemPreMetaR62Search
-	rawBulkBytes, extBulkMetas = extractAndStripBulkExtendedMetaR62Search(rawBulkBytes)
-	if depSt, depET, depER := s.validateBulkDeprecatedParamsR61CRUD(r, rawBulkBytes); depSt != 0 {
-		writeESError(w, depSt, depET, depER)
-		return
-	}
-	normBulkBytes, metaInfos, bStatus, bErrType, bErrReason := preprocessBulkNDJSONRound60(rawBulkBytes)
-	if bStatus != 0 {
-		writeESError(w, bStatus, bErrType, bErrReason)
-		return
-	}
-	ops, err := esast.ParseBulkNDJSON(bytes.NewReader(normBulkBytes), rawDefaultIndex)
-	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			writeESError(w, http.StatusRequestEntityTooLarge, "circuit_breaking_exception", "bulk request body exceeded max allowed size: "+err.Error())
-			return
-		}
-		writeESError(w, http.StatusBadRequest, "action_request_validation_exception", err.Error())
+	ops, extBulkMetas, metaInfos, ok := s.parseBulkRequestPayloadR74(w, r, rawDefaultIndex)
+	if !ok {
 		return
 	}
 	if len(ops) == 0 && rawDefaultIndex != "" {
@@ -4062,6 +4047,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	rowOrderByTable := make(map[string][]string)
 	physDeleteByTable := make(map[string]map[string]bool)
 	var pendingMetaOps []pendingDocMetaOp
+	itemIndicesByTable := make(map[string][]int)
+	itemIndicesByTableAndID := make(map[string]map[string][]int)
+	failedBulkDocsByTable := make(map[string]map[string]bool)
+	failedBulkTables := make(map[string]bool)
 	recordTableRow := func(sc *schema.IndexSchema, row pendingBulkRow, needsPhysDel bool) {
 		tbl := sc.DorisTable
 		schemaByTable[tbl] = sc
@@ -4557,7 +4546,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		case "delete":
 			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"delete", "write", "manage", "all", "read"})[targetIndex]
 		case "update":
-			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "manage", "all", "read"})[targetIndex]
+			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create_doc", "manage", "all", "read"})[targetIndex]
+		case "index", "create":
+			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"})[targetIndex]
 		}
 		docFoundForOCC := wasExistingBeforeOp &&
 			(opAliasFilter == nil || s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingBeforeOp.Source, opAliasFilter)) &&
@@ -4593,6 +4584,18 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			if !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, op.Source, opAliasFilter) {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("document [%s] does not match alias filter for write alias [%s]", op.ID, op.Index))
+				continue
+			}
+		}
+		if (op.Action == "index" || op.Action == "create") && opDLSFilter != nil {
+			if op.Action == "index" {
+				if existingHit, exists := existingByIndex[targetIndex][op.ID]; exists && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingHit.Source, opDLSFilter) {
+					appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for document [%s]", op.ID))
+					continue
+				}
+			}
+			if !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, op.Source, opDLSFilter) {
+				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for document [%s]", op.ID))
 				continue
 			}
 		}
@@ -4839,6 +4842,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			noopVer := existingHit.Version
+			if opRes != "deleted" && opRes != "noop" && len(merged) > 0 && opDLSFilter != nil && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, merged, opDLSFilter) {
+				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/update] is unauthorized for document [%s]", op.ID))
+				continue
+			}
 			if noopVer <= 0 {
 				noopVer = 1
 			}
@@ -5308,13 +5315,56 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			itemMap["get"] = updGet
 		}
+		committedItemIdx := len(items)
 		appendBulkSuccessItem(itemMap, deleted)
+		if idxSchema != nil && idxSchema.DorisTable != "" {
+			tblKey := idxSchema.DorisTable
+			itemIndicesByTable[tblKey] = append(itemIndicesByTable[tblKey], committedItemIdx)
+			if itemIndicesByTableAndID[tblKey] == nil {
+				itemIndicesByTableAndID[tblKey] = make(map[string][]int)
+			}
+			itemIndicesByTableAndID[tblKey][op.ID] = append(itemIndicesByTableAndID[tblKey][op.ID], committedItemIdx)
+		}
+	}
+
+	markBulkItemsFailed := func(indices []int, status int, eType, eReason string) {
+		if len(indices) == 0 {
+			return
+		}
+		hasErrors = true
+		errObj := map[string]any{
+			"type":   eType,
+			"reason": eReason,
+		}
+		for _, itemIdx := range indices {
+			if itemIdx < 0 || itemIdx >= len(items) {
+				continue
+			}
+			for _, entry := range items[itemIdx] {
+				em, ok := entry.(map[string]any)
+				if !ok || em == nil {
+					continue
+				}
+				delete(em, "result")
+				delete(em, "_version")
+				delete(em, "_seq_no")
+				delete(em, "_primary_term")
+				delete(em, "forced_refresh")
+				delete(em, "_shards")
+				delete(em, "get")
+				delete(em, "executed_pipelines")
+				em["status"] = status
+				em["error"] = errObj
+			}
+		}
 	}
 
 	bulkTouchedIdxSet := make(map[string]struct{}, len(schemaByTable)+len(pendingSeqPersist))
+	tableByIndex := make(map[string]string, len(schemaByTable))
 	for _, sc := range schemaByTable {
 		if sc != nil && sc.IndexName != "" {
 			bulkTouchedIdxSet[sc.IndexName] = struct{}{}
+			tableByIndex[sc.IndexName] = sc.DorisTable
 		}
 	}
 	for idxName := range pendingSeqPersist {
@@ -5326,6 +5376,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	for idxName := range bulkTouchedIdxSet {
 		bulkTouchedIndices = append(bulkTouchedIndices, idxName)
 	}
+	multiTableBulk := len(finalRowByTableAndID) > 1
 	for dorisTable, rowMap := range finalRowByTableAndID {
 		tblSchema := schemaByTable[dorisTable]
 		// Always load latest schema in case later ops in the batch widened columns on the same table.
@@ -5357,11 +5408,21 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			} else {
 				shredded, sErr = shredDocumentWithActiveSchemaAndRoutingR71(tblSchema, row.id, row.ver, row.deleted, row.source, row.routing)
 				if sErr == nil && !row.deleted && tblSchema != nil {
-					shredded = s.postProcessShreddedRowWave3R63(tblSchema.IndexName, tblSchema, row.source, "", shredded)
+					shredded = s.postProcessShreddedRowWave3R63(tblSchema.IndexName, tblSchema, row.source, row.routing, shredded)
 				}
 			}
 			if sErr != nil {
 				failedShredIDs[id] = true
+				if failedBulkDocsByTable[dorisTable] == nil {
+					failedBulkDocsByTable[dorisTable] = make(map[string]bool)
+				}
+				failedBulkDocsByTable[dorisTable][id] = true
+				markBulkItemsFailed(
+					itemIndicesByTableAndID[dorisTable][id],
+					http.StatusBadRequest,
+					vectorOrShredErrorTypeForReqR62Search(sErr, s.isES8Mode(r)),
+					trimSchemaErrorPrefixR62Search(sErr),
+				)
 				continue
 			}
 			preparedRows = append(preparedRows, preparedBulkTableRow{
@@ -5384,8 +5445,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				physHandled, pErr = s.physicalDeleteDocs(r.Context(), tblSchema, delIDs)
 				if pErr != nil {
 					s.queryCache.InvalidateIndices(bulkTouchedIndices...)
-					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
-					return
+					s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)
+					if !multiTableBulk {
+						writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+						return
+					}
+					failedBulkTables[dorisTable] = true
+					markBulkItemsFailed(itemIndicesByTable[dorisTable], http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+					continue
 				}
 			}
 		}
@@ -5404,14 +5471,51 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if buf.Len() > 0 {
 			if err := s.streamLoadWithDocIDs(r.Context(), dorisTable, buf.Bytes(), preparedDocIDs, syncRefresh); err != nil {
 				s.queryCache.InvalidateIndices(bulkTouchedIndices...)
-				writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
-				return
+				s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)
+				if !multiTableBulk {
+					writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
+					return
+				}
+				failedBulkTables[dorisTable] = true
+				markBulkItemsFailed(itemIndicesByTable[dorisTable], http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
+				continue
 			}
 		}
 	}
-	if len(pendingRouting) > 0 || len(pendingMetaOps) > 0 {
-		batchEntries := make([]bulkMetaBatchEntryR71, 0, len(pendingMetaOps))
-		for _, mo := range pendingMetaOps {
+	isBulkDocFailed := func(idxName, docID string) bool {
+		tbl := tableByIndex[idxName]
+		if tbl == "" {
+			return false
+		}
+		if failedBulkTables[tbl] {
+			return true
+		}
+		if docMap := failedBulkDocsByTable[tbl]; docMap != nil && docMap[docID] {
+			return true
+		}
+		return false
+	}
+	filteredPendingRouting := make(map[string]map[string]string, len(pendingRouting))
+	for idxName, docMap := range pendingRouting {
+		for docID, rVal := range docMap {
+			if isBulkDocFailed(idxName, docID) {
+				continue
+			}
+			if filteredPendingRouting[idxName] == nil {
+				filteredPendingRouting[idxName] = make(map[string]string, len(docMap))
+			}
+			filteredPendingRouting[idxName][docID] = rVal
+		}
+	}
+	filteredMetaOps := make([]pendingDocMetaOp, 0, len(pendingMetaOps))
+	for _, mo := range pendingMetaOps {
+		if !isBulkDocFailed(mo.indexName, mo.docID) {
+			filteredMetaOps = append(filteredMetaOps, mo)
+		}
+	}
+	if len(filteredPendingRouting) > 0 || len(filteredMetaOps) > 0 {
+		batchEntries := make([]bulkMetaBatchEntryR71, 0, len(filteredMetaOps))
+		for _, mo := range filteredMetaOps {
 			batchEntries = append(batchEntries, bulkMetaBatchEntryR71{
 				indexName:  mo.indexName,
 				docID:      mo.docID,
@@ -5421,8 +5525,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				isExternal: mo.isExternal,
 			})
 		}
-		s.applyBulkMetaBatchR71(pendingRouting, batchEntries)
-		for _, mo := range pendingMetaOps {
+		s.applyBulkMetaBatchR71(filteredPendingRouting, batchEntries)
+		for _, mo := range filteredMetaOps {
 			if mo.deleted {
 				s.recordTSDBTombstoneVersionR63(mo.indexName, mo.docID, mo.ver)
 			} else {
@@ -5434,6 +5538,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for idxName, nextSeq := range pendingSeqPersist {
+		if tbl := tableByIndex[idxName]; tbl != "" && failedBulkTables[tbl] {
+			continue
+		}
 		s.persistIndexSeqState(r.Context(), idxName, nextSeq)
 	}
 	for idxName := range refreshedIndicesInBatch {
@@ -5442,6 +5549,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.queryCache.InvalidateIndices(bulkTouchedIndices...)
+	s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)
 
 	tookMs := time.Since(start).Milliseconds()
 	if tookMs <= 0 {
@@ -5456,4 +5564,46 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		bulkResp["ingest_took"] = ingestDur.Milliseconds()
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, bulkResp)
+}
+
+func (s *Server) parseBulkRequestPayloadR74(
+	w http.ResponseWriter,
+	r *http.Request,
+	rawDefaultIndex string,
+) ([]esast.BulkOperation, []bulkItemPreMetaR62Search, []bulkActionMetaInfoRound60, bool) {
+	var rawBulkBytes []byte
+	if r.Body != nil {
+		var rErr error
+		rawBulkBytes, rErr = io.ReadAll(r.Body)
+		if rErr != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(rErr, &maxBytesErr) {
+				writeESError(w, http.StatusRequestEntityTooLarge, "circuit_breaking_exception", "bulk request body exceeded max allowed size: "+rErr.Error())
+				return nil, nil, nil, false
+			}
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", rErr.Error())
+			return nil, nil, nil, false
+		}
+	}
+	rawBulkBytes, extBulkMetas := extractAndStripBulkExtendedMetaR62Search(rawBulkBytes)
+	if depSt, depET, depER := s.validateBulkDeprecatedParamsR61CRUD(r, rawBulkBytes); depSt != 0 {
+		writeESError(w, depSt, depET, depER)
+		return nil, nil, nil, false
+	}
+	normBulkBytes, metaInfos, bStatus, bErrType, bErrReason := preprocessBulkNDJSONRound60(rawBulkBytes)
+	if bStatus != 0 {
+		writeESError(w, bStatus, bErrType, bErrReason)
+		return nil, nil, nil, false
+	}
+	ops, err := esast.ParseBulkNDJSON(bytes.NewReader(normBulkBytes), rawDefaultIndex)
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeESError(w, http.StatusRequestEntityTooLarge, "circuit_breaking_exception", "bulk request body exceeded max allowed size: "+err.Error())
+			return nil, nil, nil, false
+		}
+		writeESError(w, http.StatusBadRequest, "action_request_validation_exception", err.Error())
+		return nil, nil, nil, false
+	}
+	return ops, extBulkMetas, metaInfos, true
 }

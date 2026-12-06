@@ -30,6 +30,7 @@ import (
 )
 
 func TestRound62_P0_NestedVectorShredderAndCopyOnWriteAutoDims(t *testing.T) {
+	t.Parallel()
 	// 1. Nested hex-encoded byte & bit vectors stored as normalized float arrays inside n__<nested>
 	var nestedSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -159,6 +160,7 @@ func TestRound62_P0_NestedVectorShredderAndCopyOnWriteAutoDims(t *testing.T) {
 }
 
 func TestRound62_P1_DorisDBUnificationAndBacktickEscaping(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{"properties":{"msg":{"type":"text"}}}`), &spec)
 
@@ -195,6 +197,7 @@ func TestRound62_P1_DorisDBUnificationAndBacktickEscaping(t *testing.T) {
 }
 
 func TestRound62_F15_TSDBExactUpstreamHashesAndNativeTSIDColumn(t *testing.T) {
+	t.Parallel()
 	// 1. Verify all exact test vectors from upstream ES `tsdb/25_id_generation.yml`
 	var spec25 esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -387,6 +390,7 @@ func TestRound62_F15_TSDBExactUpstreamHashesAndNativeTSIDColumn(t *testing.T) {
 }
 
 func TestRound62_F7_SyntheticSourceSubobjectsFalseAndLogsDB(t *testing.T) {
+	t.Parallel()
 	// 1. Allow token_count, rank_feature, rank_features, percolator, search_as_you_type, sparse_vector, completion under synthetic _source
 	var allowedSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -924,7 +928,7 @@ func TestRound62_AdditionalEdgeCasesAndDeepCloneCoverage(t *testing.T) {
 		{"keyword", []any{"a", "b"}},
 		{"keyword", map[string]any{"a": 1}},
 	} {
-		if _, err := parseTSDBTypedDimensionScalar("dim", FieldBinding{ESType: badDim.t}, badDim.v); err == nil {
+		if _, err := parseTSDBTypedDimensionScalarWithSchema(nil, "dim", FieldBinding{ESType: badDim.t}, badDim.v); err == nil {
 			t.Fatalf("expected parseTSDBTypedDimensionScalar error for type=%s val=%#v", badDim.t, badDim.v)
 		}
 	}
