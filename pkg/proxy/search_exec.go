@@ -54,7 +54,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Value(searchPipelineCtxKeyR72{}) == nil {
 		var spTargets []string
 		if rawIdx := strings.TrimSpace(r.PathValue("index")); rawIdx != "" {
-			spTargets = s.resolveTargetIndices(rawIdx)
+			resolvedTargets := s.resolveTargetIndices(rawIdx)
+			if len(resolvedTargets) > 0 {
+				if authTargets, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, rawIdx, resolvedTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
+					spTargets = authTargets
+				}
+			}
 		}
 		if spID, explicitNone := s.resolveEffectiveSearchPipelineIDR73(r, spTargets); !explicitNone && spID != "" {
 			if s.interceptSearchWithPipelineR71(w, r, spID, bodyBytes) {
@@ -326,7 +331,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					if qSt, qET, qER := s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL); qSt != 0 {
+						writeESError(w, qSt, qET, qER)
+						return
+					}
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -353,7 +361,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				if hasScroll {
 					tok := encodeScrollCursorWithFetched(rawIndex, &req, nil, 0, 0, true)
 					resp["_scroll_id"] = tok
-					s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL)
+					if qSt, qET, qER := s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, nil, 0, 0, true, scrollTTL); qSt != 0 {
+						writeESError(w, qSt, qET, qER)
+						return
+					}
 				}
 				s.applyDocTypeToSearchResponseRound60(resp, r)
 				if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
@@ -457,7 +468,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		exhausted := len(lastSort) == 0 || (req.ShouldTrackTotalHits() && returnedNow >= total)
 		tok := encodeScrollCursorWithFetched(rawIndex, &req, lastSort, total, returnedNow, exhausted)
 		resp["_scroll_id"] = tok
-		s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL)
+		if qSt, qET, qER := s.registerStatefulScrollForRequestR69(r, tok, rawIndex, &req, lastSort, total, returnedNow, exhausted, scrollTTL); qSt != 0 {
+			writeESError(w, qSt, qET, qER)
+			return
+		}
 	}
 	s.applyDocTypeToSearchResponseRound60(resp, r)
 	if r.URL.Query().Get("doris_explain") == "true" || r.URL.Query().Get("doris_explain") == "1" ||
@@ -1180,7 +1194,7 @@ func (s *Server) executeSearchRequest(
 	}
 	if strings.TrimSpace(rawIndexPattern) == ".tasks" {
 		if execMetaEarly != nil && execMetaEarly.httpReq != nil {
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, ".tasks", []string{".tasks"}, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, ".tasks", []string{".tasks"}, []string{"read", "manage", "all"}); rbacSt != 0 {
 				return nil, rbacSt, rbacET, rbacER
 			}
 		}
@@ -1219,7 +1233,7 @@ func (s *Server) executeSearchRequest(
 		// If wildcard/all/empty pattern or ignore_unavailable matched nothing, still enforce search request parameter/ES8 construct validation before returning 200.
 		if ignoreUnavailSearch || hasExclusionOrWildcard(rawIndexPattern) || rawIndexPattern == "" || rawIndexPattern == "_all" || s.hasAuthoritativeIndexCatalog() {
 			if execMetaEarly != nil && execMetaEarly.httpReq != nil && !execMetaEarly.skipTargetRBAC {
-				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, nil, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, nil, []string{"read", "manage", "all"}); rbacSt != 0 {
 					return nil, rbacSt, rbacET, rbacER
 				}
 			}
@@ -1242,7 +1256,7 @@ func (s *Server) executeSearchRequest(
 	if execMetaEarly != nil && execMetaEarly.httpReq != nil && !execMetaEarly.skipTargetRBAC {
 		var rbacSt int
 		var rbacET, rbacER string
-		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "view_index_metadata", "manage", "all"})
+		targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, rawIndexPattern, targets, []string{"read", "manage", "all"})
 		if rbacSt != 0 {
 			return nil, rbacSt, rbacET, rbacER
 		}
@@ -1476,6 +1490,7 @@ func (s *Server) executeSearchRequest(
 		dlsHTTPReq = dlsHTTPReq.WithContext(withRequestedTargetCtxR71(dlsHTTPReq.Context(), rawIndexPattern))
 	}
 	aliasFilters = s.applyDynamicDLSFiltersR67(dlsHTTPReq, targets, aliasFilters)
+	flsRules := s.resolveFLSRulesForRequestR70(dlsHTTPReq, targets)
 	var reqRouting string
 	if req != nil {
 		reqRouting = strings.TrimSpace(req.Routing)
@@ -1760,8 +1775,12 @@ func (s *Server) executeSearchRequest(
 			return errRes(http.StatusBadRequest, "search_phase_execution_exception",
 				fmt.Sprintf("illegal_argument_exception: Rescore window [%d] is too large. It must be less than [%d].", rescoreWin, maxWin), nil)
 		}
-		idxNeedsSpatial := queryNeedsRuntimeSpatialEvalR64(req.Query, idxSchema) || queryNeedsRuntimeSpatialEvalR64(aliasFilters[indexName], idxSchema) || queryNeedsRuntimeSpatialEvalR64(req.PostFilter, idxSchema)
-		subReq := *req
+		flsBaseReq := req
+		if len(flsRules) > 0 && req != nil {
+			flsBaseReq = redactSearchRequestForFLSR74(req, indexName, flsRules, nil)
+		}
+		idxNeedsSpatial := queryNeedsRuntimeSpatialEvalR64(flsBaseReq.Query, idxSchema) || queryNeedsRuntimeSpatialEvalR64(aliasFilters[indexName], idxSchema) || queryNeedsRuntimeSpatialEvalR64(flsBaseReq.PostFilter, idxSchema)
+		subReq := *flsBaseReq
 		if needsRuntimeScriptEval {
 			zero := 0
 			fetchAll := 10000
@@ -2132,7 +2151,7 @@ func (s *Server) executeSearchRequest(
 					}
 				}
 			}
-			evalReq := applyIndexAliasFilter(req, aliasFilters[indexName])
+			evalReq := applyIndexAliasFilter(flsBaseReq, aliasFilters[indexName])
 			if evalReq.Slice != nil {
 				filteredSliceHits := make([]HitRow, 0, len(hits))
 				for _, h := range hits {

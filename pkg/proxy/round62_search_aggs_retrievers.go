@@ -981,6 +981,15 @@ func (s *Server) executeRRFSearchR62Search(
 
 	const maxRetrieverDepthR71 = 16
 	const maxRetrieverFanoutR71 = 64
+	if req.Retriever != nil {
+		if err := validateRetrieverDepthAndFanoutR71(req.Retriever, 1); err != nil {
+			return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+		}
+	}
+	if len(req.SubSearches)+len(req.KNN) > maxRetrieverFanoutR71 {
+		return nil, http.StatusBadRequest, "illegal_argument_exception",
+			fmt.Sprintf("retriever sub-retriever count exceeds maximum allowed [%d]", maxRetrieverFanoutR71)
+	}
 	var subs []rrfSubRetrieverSpecR62Search
 	var globalFilter *esast.Query
 	if rrfCfg.Filter != nil {
@@ -1804,6 +1813,9 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	}
 	epService := fmt.Sprintf("%v", ep["service"])
 
+	if err := validateRetrieverDepthAndFanoutR71(tsr.Retriever, 1); err != nil {
+		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
+	}
 	size := 10
 	if req.Size != nil {
 		size = *req.Size
@@ -1829,9 +1841,6 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		if size > windowSize {
 			windowSize = size
 		}
-	}
-	if err := validateRetrieverDepthAndFanoutR71(tsr.Retriever, 1); err != nil {
-		return nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
 	}
 	fetchSize := windowSize
 	if from+size > fetchSize {

@@ -1012,23 +1012,30 @@ func buildESQLSortPushdownR72(clauseStr string, summary esqlIndexFieldSummaryRou
 }
 
 func translateSQLExprToESDSLR72(expr sqlExpr, mappedFields map[string]string) (clauses []any, fullPush bool) {
+	return translateSQLExprToESDSLDepthR74(expr, mappedFields, 0)
+}
+
+func translateSQLExprToESDSLDepthR74(expr sqlExpr, mappedFields map[string]string, depth int) (clauses []any, fullPush bool) {
 	if expr == nil {
 		return nil, true
+	}
+	if depth > maxExprDepthR74 {
+		return nil, false
 	}
 	switch e := expr.(type) {
 	case *sqlBinaryExpr:
 		opUpper := strings.ToUpper(strings.TrimSpace(e.op))
 		switch opUpper {
 		case "AND":
-			lClauses, lFull := translateSQLExprToESDSLR72(e.left, mappedFields)
-			rClauses, rFull := translateSQLExprToESDSLR72(e.right, mappedFields)
+			lClauses, lFull := translateSQLExprToESDSLDepthR74(e.left, mappedFields, depth+1)
+			rClauses, rFull := translateSQLExprToESDSLDepthR74(e.right, mappedFields, depth+1)
 			combined := make([]any, 0, len(lClauses)+len(rClauses))
 			combined = append(combined, lClauses...)
 			combined = append(combined, rClauses...)
 			return combined, lFull && rFull
 		case "OR":
-			lClauses, lFull := translateSQLExprToESDSLR72(e.left, mappedFields)
-			rClauses, rFull := translateSQLExprToESDSLR72(e.right, mappedFields)
+			lClauses, lFull := translateSQLExprToESDSLDepthR74(e.left, mappedFields, depth+1)
+			rClauses, rFull := translateSQLExprToESDSLDepthR74(e.right, mappedFields, depth+1)
 			if !lFull || !rFull || len(lClauses) == 0 || len(rClauses) == 0 {
 				return nil, false
 			}
@@ -1060,7 +1067,7 @@ func translateSQLExprToESDSLR72(expr sqlExpr, mappedFields map[string]string) (c
 		}
 	case *sqlUnaryExpr:
 		if strings.EqualFold(strings.TrimSpace(e.op), "NOT") {
-			subClauses, subFull := translateSQLExprToESDSLR72(e.sub, mappedFields)
+			subClauses, subFull := translateSQLExprToESDSLDepthR74(e.sub, mappedFields, depth+1)
 			if !subFull || len(subClauses) == 0 {
 				return nil, false
 			}
@@ -1985,7 +1992,7 @@ func executeCompositeSearchPagesR73(s *Server, baseReq *http.Request, indexName 
 		bodyBytes, _ := json.Marshal(dsl)
 		subReq := baseReq.Clone(baseReq.Context())
 		subReq.Method = http.MethodPost
-		subReq.URL.RawQuery = ""
+		subReq.URL.RawQuery = "search_pipeline=_none"
 		subReq.SetPathValue("index", indexName)
 		subReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		subReq.ContentLength = int64(len(bodyBytes))
@@ -2012,8 +2019,21 @@ func executeCompositeSearchPagesR73(s *Server, baseReq *http.Request, indexName 
 		return firstResp, code, hdr, raw
 	}
 	allBuckets, _ := grpMap["buckets"].([]any)
+	if len(allBuckets) > maxCompositeBucketsR74 {
+		allBuckets = allBuckets[:maxCompositeBucketsR74]
+		grpMap["buckets"] = allBuckets
+		delete(grpMap, "after_key")
+		return firstResp, code, hdr, raw
+	}
+	seenAfterKeys := make(map[string]bool)
+	if akBytes, err := json.Marshal(afterKey); err == nil {
+		seenAfterKeys[string(akBytes)] = true
+	}
 	curDSL := deepCloneDocMap(baseDSL)
-	for page := 0; page < 100 && len(afterKey) > 0; page++ {
+	for page := 0; page < 100 && len(afterKey) > 0 && len(allBuckets) < maxCompositeBucketsR74; page++ {
+		if baseReq != nil && baseReq.Context().Err() != nil {
+			break
+		}
 		if aMap, okA := curDSL["aggs"].(map[string]any); okA {
 			if gMap, okG := aMap["_grp"].(map[string]any); okG {
 				if cMap, okC := gMap["composite"].(map[string]any); okC {
@@ -2031,8 +2051,26 @@ func executeCompositeSearchPagesR73(s *Server, baseReq *http.Request, indexName 
 		if len(nBuckets) == 0 {
 			break
 		}
+		remaining := maxCompositeBucketsR74 - len(allBuckets)
+		if len(nBuckets) > remaining {
+			nBuckets = nBuckets[:remaining]
+		}
 		allBuckets = append(allBuckets, nBuckets...)
-		afterKey, _ = nGrp["after_key"].(map[string]any)
+		if len(allBuckets) >= maxCompositeBucketsR74 {
+			break
+		}
+		nextAfter, _ := nGrp["after_key"].(map[string]any)
+		if len(nextAfter) == 0 {
+			break
+		}
+		if akBytes, err := json.Marshal(nextAfter); err == nil {
+			akStr := string(akBytes)
+			if seenAfterKeys[akStr] {
+				break
+			}
+			seenAfterKeys[akStr] = true
+		}
+		afterKey = nextAfter
 	}
 	grpMap["buckets"] = allBuckets
 	delete(grpMap, "after_key")

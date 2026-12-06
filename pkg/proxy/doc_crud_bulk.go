@@ -419,6 +419,16 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("document [%s] does not match alias filter for write alias [%s]", docID, r.PathValue("index")))
 		return
 	}
+	if writeDLSFilter := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{indexName}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"})[indexName]; writeDLSFilter != nil {
+		if wasExisting && !isCreate && (existingHit == nil || !s.docMatchesAliasFilter(r.Context(), indexName, docID, existingHit.EffectiveSource(), writeDLSFilter)) {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/index] is unauthorized for document [%s]", docID))
+			return
+		}
+		if !s.docMatchesAliasFilter(r.Context(), indexName, docID, docPayload, writeDLSFilter) {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/index] is unauthorized for document [%s]", docID))
+			return
+		}
+	}
 
 	if idxSchema == nil {
 		var mErr error
@@ -1903,6 +1913,12 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var nextVersion int64
+	if opResult != "deleted" && opResult != "noop" && len(mutatedSource) > 0 {
+		if postUpdDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{indexName}, nil, []string{"write", "index", "create_doc", "manage", "all", "read"})[indexName]; postUpdDLS != nil && !s.docMatchesAliasFilter(r.Context(), indexName, docID, mutatedSource, postUpdDLS) {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/update] is unauthorized for document [%s]", docID))
+			return
+		}
+	}
 	var opSeqNo int64
 	var pipeRouting string
 	scriptRouting := strings.TrimSpace(updReq.MetaRouting)
@@ -4557,7 +4573,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		case "delete":
 			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"delete", "write", "manage", "all", "read"})[targetIndex]
 		case "update":
-			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "manage", "all", "read"})[targetIndex]
+			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create_doc", "manage", "all", "read"})[targetIndex]
+		case "index", "create":
+			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"})[targetIndex]
 		}
 		docFoundForOCC := wasExistingBeforeOp &&
 			(opAliasFilter == nil || s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingBeforeOp.Source, opAliasFilter)) &&
@@ -4593,6 +4611,18 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			if !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, op.Source, opAliasFilter) {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("document [%s] does not match alias filter for write alias [%s]", op.ID, op.Index))
+				continue
+			}
+		}
+		if (op.Action == "index" || op.Action == "create") && opDLSFilter != nil {
+			if op.Action == "index" {
+				if existingHit, exists := existingByIndex[targetIndex][op.ID]; exists && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingHit.Source, opDLSFilter) {
+					appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for document [%s]", op.ID))
+					continue
+				}
+			}
+			if !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, op.Source, opDLSFilter) {
+				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for document [%s]", op.ID))
 				continue
 			}
 		}
@@ -4839,6 +4869,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			noopVer := existingHit.Version
+			if opRes != "deleted" && opRes != "noop" && len(merged) > 0 && opDLSFilter != nil && !s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, merged, opDLSFilter) {
+				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/update] is unauthorized for document [%s]", op.ID))
+				continue
+			}
 			if noopVer <= 0 {
 				noopVer = 1
 			}

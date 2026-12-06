@@ -5669,6 +5669,7 @@ func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []
 		isStop := len(segs) >= 4 && segs[3] == "_stop"
 		if r.Method == http.MethodDelete && !isStop {
 			s.mu.Lock()
+			pruneExpiredAsyncSearchesLockedR72(s.esqlAsyncQueries, time.Now().UnixMilli())
 			entry, exists := s.esqlAsyncQueries[queryID]
 			if !exists {
 				s.mu.Unlock()
@@ -5687,6 +5688,7 @@ func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []
 		}
 		if isStop && r.Method == http.MethodPost {
 			s.mu.Lock()
+			pruneExpiredAsyncSearchesLockedR72(s.esqlAsyncQueries, time.Now().UnixMilli())
 			entry, exists := s.esqlAsyncQueries[queryID]
 			var respCopy map[string]any
 			var denied bool
@@ -5714,6 +5716,7 @@ func (s *Server) handleESQLQuery(w http.ResponseWriter, r *http.Request, segs []
 		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			s.mu.Lock()
+			pruneExpiredAsyncSearchesLockedR72(s.esqlAsyncQueries, time.Now().UnixMilli())
 			entry, exists := s.esqlAsyncQueries[queryID]
 			var respCopy map[string]any
 			var denied bool

@@ -1019,6 +1019,9 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 	if len(stages) == 0 {
 		return "", fmt.Errorf("empty PPL query")
 	}
+	if len(stages) > maxPPLStagesR74 {
+		return "", fmt.Errorf("PPL query exceeds maximum pipeline stages (%d)", maxPPLStagesR74)
+	}
 	var outStages []string
 	for idx, st := range stages {
 		st = strings.TrimSpace(st)
@@ -1035,6 +1038,9 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			srcIdx, extraPred, okSrc := splitPPLSearchSourcePrefixR73(rest)
 			if !okSrc || srcIdx == "" {
 				return "", fmt.Errorf("PPL search command requires source=<index>")
+			}
+			if srcErr := validatePPLSourceTargetR74(srcIdx); srcErr != nil {
+				return "", srcErr
 			}
 			outStages = append(outStages, "FROM "+srcIdx)
 			if extraPred != "" {

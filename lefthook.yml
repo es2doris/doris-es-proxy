@@ -15,7 +15,7 @@ pre-commit:
 
     golangci-lint:
       glob: "*.go"
-      run: golangci-lint run --concurrency=2 ./...
+      run: GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 ./...
 
     go-mod-tidy:
       glob: "*.{go,mod,sum}"

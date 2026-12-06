@@ -490,8 +490,9 @@ type sqlSelectStmt struct {
 }
 
 type sqlParser struct {
-	toks []sqlToken
-	pos  int
+	toks  []sqlToken
+	pos   int
+	depth int
 }
 
 func (p *sqlParser) cur() sqlToken {
@@ -699,7 +700,25 @@ func (p *sqlParser) parseTableName() (string, error) {
 	return "", fmt.Errorf("expected table name, got [%s]", t.raw)
 }
 
+func (p *sqlParser) enterDepth() error {
+	p.depth++
+	if p.depth > maxExprDepthR74 {
+		return fmt.Errorf("SQL expression nesting depth exceeds maximum (%d)", maxExprDepthR74)
+	}
+	return nil
+}
+
+func (p *sqlParser) leaveDepth() {
+	if p.depth > 0 {
+		p.depth--
+	}
+}
+
 func (p *sqlParser) parseExpr() (sqlExpr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.leaveDepth()
 	return p.parseOr()
 }
 
@@ -735,6 +754,10 @@ func (p *sqlParser) parseAnd() (sqlExpr, error) {
 
 func (p *sqlParser) parseNot() (sqlExpr, error) {
 	if p.matchKw("NOT") {
+		if err := p.enterDepth(); err != nil {
+			return nil, err
+		}
+		defer p.leaveDepth()
 		sub, err := p.parseNot()
 		if err != nil {
 			return nil, err
@@ -859,6 +882,10 @@ func (p *sqlParser) parseMultiplicative() (sqlExpr, error) {
 
 func (p *sqlParser) parseUnary() (sqlExpr, error) {
 	if p.cur().kind == sqlTokOp && (p.cur().val == "-" || p.cur().val == "+") {
+		if err := p.enterDepth(); err != nil {
+			return nil, err
+		}
+		defer p.leaveDepth()
 		op := p.cur().val
 		p.pos++
 		sub, err := p.parseUnary()
@@ -871,6 +898,10 @@ func (p *sqlParser) parseUnary() (sqlExpr, error) {
 }
 
 func (p *sqlParser) parsePrimary() (sqlExpr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.leaveDepth()
 	t := p.cur()
 	switch t.kind {
 	case sqlTokLParen:
@@ -989,7 +1020,11 @@ func sqlExprHasAggregate(ex sqlExpr) bool {
 }
 
 func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) any {
-	if ex == nil {
+	return evalSQLExprOnRowDepthR74(ex, row, grpRows, 0)
+}
+
+func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[string]any, depth int) any {
+	if ex == nil || depth > maxExprDepthR74 {
 		return nil
 	}
 	switch e := ex.(type) {
@@ -999,7 +1034,7 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 		return getNestedOrArrayDocValRound63(row, e.name)
 	case *sqlUnaryExpr:
 		op := strings.TrimSpace(strings.ToUpper(e.op))
-		v := evalSQLExprOnRow(e.sub, row, grpRows)
+		v := evalSQLExprOnRowDepthR74(e.sub, row, grpRows, depth+1)
 		if op == "NOT" {
 			if v == nil {
 				return nil
@@ -1021,19 +1056,19 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 		}
 		return v
 	case *sqlIsNullExpr:
-		v := evalSQLExprOnRow(e.sub, row, grpRows)
+		v := evalSQLExprOnRowDepthR74(e.sub, row, grpRows, depth+1)
 		if e.negate {
 			return v != nil
 		}
 		return v == nil
 	case *sqlInExpr:
-		lv := evalSQLExprOnRow(e.left, row, grpRows)
+		lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
 		if lv == nil {
 			return false
 		}
 		matched := false
 		for _, it := range e.list {
-			rv := evalSQLExprOnRow(it, row, grpRows)
+			rv := evalSQLExprOnRowDepthR74(it, row, grpRows, depth+1)
 			if rv != nil && sqlValuesEqual(lv, rv) {
 				matched = true
 				break
@@ -1044,9 +1079,9 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 		}
 		return matched
 	case *sqlBetweenExpr:
-		vv := evalSQLExprOnRow(e.val, row, grpRows)
-		lo := evalSQLExprOnRow(e.low, row, grpRows)
-		hi := evalSQLExprOnRow(e.high, row, grpRows)
+		vv := evalSQLExprOnRowDepthR74(e.val, row, grpRows, depth+1)
+		lo := evalSQLExprOnRowDepthR74(e.low, row, grpRows, depth+1)
+		hi := evalSQLExprOnRowDepthR74(e.high, row, grpRows, depth+1)
 		if vv == nil || lo == nil || hi == nil {
 			return false
 		}
@@ -1056,8 +1091,8 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 		}
 		return inRange
 	case *sqlLikeExpr:
-		lv := evalSQLExprOnRow(e.left, row, grpRows)
-		pv := evalSQLExprOnRow(e.pattern, row, grpRows)
+		lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
+		pv := evalSQLExprOnRowDepthR74(e.pattern, row, grpRows, depth+1)
 		if lv == nil || pv == nil {
 			return false
 		}
@@ -1069,8 +1104,8 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 	case *sqlBinaryExpr:
 		switch e.op {
 		case "AND":
-			lb, lok := toSQLBool(evalSQLExprOnRow(e.left, row, grpRows))
-			rb, rok := toSQLBool(evalSQLExprOnRow(e.right, row, grpRows))
+			lb, lok := toSQLBool(evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1))
+			rb, rok := toSQLBool(evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1))
 			if (!lok || !lb) && (lok && !lb) {
 				return false
 			}
@@ -1079,15 +1114,15 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 			}
 			return lok && rok && lb && rb
 		case "OR":
-			lb, lok := toSQLBool(evalSQLExprOnRow(e.left, row, grpRows))
+			lb, lok := toSQLBool(evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1))
 			if lok && lb {
 				return true
 			}
-			rb, rok := toSQLBool(evalSQLExprOnRow(e.right, row, grpRows))
+			rb, rok := toSQLBool(evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1))
 			return rok && rb
 		case "=", "!=", "<", "<=", ">", ">=":
-			lv := evalSQLExprOnRow(e.left, row, grpRows)
-			rv := evalSQLExprOnRow(e.right, row, grpRows)
+			lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
+			rv := evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1)
 			if lv == nil || rv == nil {
 				return false
 			}
@@ -1106,8 +1141,8 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 				return compareESQLValues(lv, rv) >= 0
 			}
 		case "+", "-", "*", "/", "%":
-			lv := evalSQLExprOnRow(e.left, row, grpRows)
-			rv := evalSQLExprOnRow(e.right, row, grpRows)
+			lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
+			rv := evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1)
 			if lv == nil || rv == nil {
 				return nil
 			}
@@ -1168,7 +1203,7 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 			if e.distinct {
 				seen := make(map[string]bool)
 				for _, gr := range grpRows {
-					v := evalSQLExprOnRow(e.args[0], gr, nil)
+					v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
 					if v != nil {
 						seen[fmt.Sprintf("%T:%v", v, v)] = true
 					}
@@ -1177,7 +1212,7 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 			}
 			var c int64
 			for _, gr := range grpRows {
-				if evalSQLExprOnRow(e.args[0], gr, nil) != nil {
+				if evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1) != nil {
 					c++
 				}
 			}
@@ -1191,7 +1226,7 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 			var sumI int64
 			var sumF float64
 			for _, gr := range grpRows {
-				v := evalSQLExprOnRow(e.args[0], gr, nil)
+				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
 				if v == nil {
 					continue
 				}
@@ -1219,7 +1254,7 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 			var cnt int
 			var sumF float64
 			for _, gr := range grpRows {
-				v := evalSQLExprOnRow(e.args[0], gr, nil)
+				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
 				if fv, ok := toESQLNumber(v); ok {
 					sumF += fv
 					cnt++
@@ -1235,7 +1270,7 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 			}
 			var best any
 			for _, gr := range grpRows {
-				v := evalSQLExprOnRow(e.args[0], gr, nil)
+				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
 				if v == nil {
 					continue
 				}
@@ -1252,7 +1287,7 @@ func evalSQLExprOnRow(ex sqlExpr, row map[string]any, grpRows []map[string]any) 
 		default:
 			evalArgs := make([]any, len(e.args))
 			for i, a := range e.args {
-				evalArgs[i] = evalSQLExprOnRow(a, row, grpRows)
+				evalArgs[i] = evalSQLExprOnRowDepthR74(a, row, grpRows, depth+1)
 			}
 			return evalSQLScalarFunc(fn, evalArgs)
 		}
@@ -1681,7 +1716,7 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 	}
 	mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
 	if len(authTargets) > 0 && len(mappedFields) > 0 {
-		if flsRules := s.resolveFLSRulesForRequestR70(r, authTargets); len(flsRules) > 0 {
+		if flsRules := s.effectiveFLSRulesForTargetsR73(r, authTargets, stmt.from); len(flsRules) > 0 {
 			for fn := range mappedFields {
 				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
 					delete(mappedFields, fn)
@@ -1938,7 +1973,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		}
 		s.mu.RUnlock()
 		if len(authorizedIndices) > 0 && len(fieldTypes) > 0 {
-			if flsRules := s.resolveFLSRulesForRequestR70(r, authorizedIndices); len(flsRules) > 0 {
+			if flsRules := s.effectiveFLSRulesForTargetsR73(r, authorizedIndices, targetTbl); len(flsRules) > 0 {
 				for fn := range fieldTypes {
 					if aggFieldDeniedByFLSRulesR69(fn, authorizedIndices, flsRules) {
 						delete(fieldTypes, fn)
@@ -2098,7 +2133,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
 				sqlTargets = []string{s.resolveIndexName(stmt.from)}
 			}
-			if flsRules := s.resolveFLSRulesForRequestR70(r, sqlTargets); len(flsRules) > 0 {
+			if flsRules := s.effectiveFLSRulesForTargetsR73(r, sqlTargets, stmt.from); len(flsRules) > 0 {
 				hasActiveSQLFLS = true
 				for fn := range mappedFields {
 					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
@@ -2109,20 +2144,34 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		}
 
 		// Fetch candidate documents via pushed-down internal search (applying request filter if provided).
-		// When FLS is active, skip pushing SQL WHERE/ORDER BY/LIMIT predicates down to handleSearch so
+		// When FLS is active, skip pushing SQL WHERE/ORDER BY/LIMIT/filter predicates down to handleSearch so
 		// FLS-denied fields cannot be queried prior to hit redaction.
 		stmtForPush := stmt
+		pushBody := body
+		var postRedactFilterQ *esast.Query
 		if hasActiveSQLFLS {
 			stmtCopy := *stmt
 			stmtCopy.where = nil
 			stmtCopy.orderBy = nil
 			stmtForPush = &stmtCopy
+			if rawFilter, okF := body["filter"].(map[string]any); okF && len(rawFilter) > 0 {
+				if fq, okQ := parseFilterMapToQueryR74(rawFilter); okQ {
+					postRedactFilterQ = fq
+				}
+				clonedBody := make(map[string]any, len(body))
+				for k, v := range body {
+					if k != "filter" {
+						clonedBody[k] = v
+					}
+				}
+				pushBody = clonedBody
+			}
 		}
 		var groupedPush *sqlGroupedPushdownPlanR73
 		if isGrouped && !hasActiveSQLFLS {
-			groupedPush = buildSQLGroupedPushdownR73(stmtForPush, body, mappedFields, mappedFields)
+			groupedPush = buildSQLGroupedPushdownR73(stmtForPush, pushBody, mappedFields, mappedFields)
 		}
-		searchDSL := buildSQLSearchPushdownR72(stmtForPush, body, isGrouped, mappedFields)
+		searchDSL := buildSQLSearchPushdownR72(stmtForPush, pushBody, isGrouped, mappedFields)
 		if groupedPush != nil {
 			searchDSL = groupedPush.searchDSL
 		}
@@ -2193,6 +2242,9 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			for k, v := range src {
 				normDoc[k] = normalizeESQLNumber(v)
 			}
+			if postRedactFilterQ != nil && !evalBranchMatchesDoc(nil, normDoc, postRedactFilterQ) {
+				continue
+			}
 			if stmt.where != nil {
 				condVal := evalSQLExprOnRow(stmt.where, normDoc, nil)
 				if b, okB := toSQLBool(condVal); !okB || !b {
@@ -2216,7 +2268,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
 				sqlTargets = []string{s.resolveIndexName(stmt.from)}
 			}
-			if flsRules := s.resolveFLSRulesForRequestR70(r, sqlTargets); len(flsRules) > 0 {
+			if flsRules := s.effectiveFLSRulesForTargetsR73(r, sqlTargets, stmt.from); len(flsRules) > 0 {
 				for fn := range mappedFields {
 					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
 						delete(mappedFields, fn)

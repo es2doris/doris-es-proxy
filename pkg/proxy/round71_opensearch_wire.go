@@ -321,6 +321,13 @@ func renameSearchRequestFieldR71(m map[string]any, oldF, newF string) {
 }
 
 func renameQueryMapFieldR71(node any, oldF, newF string) {
+	renameQueryMapFieldDepthR74(node, oldF, newF, 0)
+}
+
+func renameQueryMapFieldDepthR74(node any, oldF, newF string, depth int) {
+	if depth > maxExprDepthR74 {
+		return
+	}
 	switch t := node.(type) {
 	case map[string]any:
 		if val, exists := t[oldF]; exists {
@@ -333,11 +340,11 @@ func renameQueryMapFieldR71(node any, oldF, newF string) {
 			t["field"] = newF
 		}
 		for _, child := range t {
-			renameQueryMapFieldR71(child, oldF, newF)
+			renameQueryMapFieldDepthR74(child, oldF, newF, depth+1)
 		}
 	case []any:
 		for _, child := range t {
-			renameQueryMapFieldR71(child, oldF, newF)
+			renameQueryMapFieldDepthR74(child, oldF, newF, depth+1)
 		}
 	}
 }

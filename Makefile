@@ -110,6 +110,9 @@ fuzz:
 	go test -run='^$$' -fuzz='^FuzzWatcherInProcessPathAndAuthIsolationR71$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
 	go test -run='^$$' -fuzz='^FuzzRound73ESQLParamsParserAndMLResultsIndex$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
 	go test -run='^$$' -fuzz='^FuzzRound73HybridLinearDepthAndPPLCommands$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound74DecompressionZstdDeflate$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound74SQLAndESQLParserDepth$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
+	go test -run='^$$' -fuzz='^FuzzRound74PPLSourceAndStageBounds$$' -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
 
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \

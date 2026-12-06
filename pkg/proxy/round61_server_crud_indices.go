@@ -3587,14 +3587,13 @@ func (s *Server) snapshotMaxSeqNoByIndexR61CRUD(rawIndex string) map[string]int6
 	return out
 }
 
-func (s *Server) registerStatefulScrollForRequestR69(r *http.Request, initialToken, rawIndex string, req *esast.SearchRequest, lastSort []any, total, fetched int64, exhausted bool, ttl time.Duration) {
+func (s *Server) registerStatefulScrollForRequestR69(r *http.Request, initialToken, rawIndex string, req *esast.SearchRequest, lastSort []any, total, fetched int64, exhausted bool, ttl time.Duration) (int, string, string) {
 	if initialToken == "" {
-		return
+		return 0, "", ""
 	}
-	ownerPrincipal, _ := s.requestPrincipalIdentityR67(r)
-	nonce := scrollSessionNonceSeqR62Admin.Add(1)
+	ownerPrincipal, ownerIsAdmin := s.requestPrincipalIdentityR67(r)
+	nonce := randomCryptoUint64R74()
 	uniqueToken := attachScrollSessionNonceR62Admin(initialToken, nonce)
-	s.registerInitialScrollContext(uniqueToken, ttl)
 	var reqCopy esast.SearchRequest
 	if req != nil {
 		reqCopy = *req
@@ -3603,6 +3602,33 @@ func (s *Server) registerStatefulScrollForRequestR69(r *http.Request, initialTok
 	expMs := int64(0)
 	if ttl > 0 {
 		expMs = time.Now().Add(ttl).UnixMilli()
+	}
+	st := getOrCreateServerStateR61CRUD(s)
+	st.mu.Lock()
+	activeCount := sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
+	if activeCount >= maxGlobalScrollSessionsR74 {
+		st.mu.Unlock()
+		return http.StatusTooManyRequests, "es_rejected_execution_exception",
+			fmt.Sprintf("global active scroll contexts limit exceeded (%d)", maxGlobalScrollSessionsR74)
+	}
+	if ownerPrincipal != "" && !ownerIsAdmin {
+		ownedCount := 0
+		for _, os := range st.openScrollList {
+			if os == nil {
+				continue
+			}
+			os.mu.Lock()
+			match := !os.Cleared && os.OwnerPrincipal == ownerPrincipal && (os.ExpiresAtMs == 0 || os.ExpiresAtMs >= nowMs)
+			os.mu.Unlock()
+			if match {
+				ownedCount++
+			}
+		}
+		if ownedCount >= maxScrollPerPrincipalR74 {
+			st.mu.Unlock()
+			return http.StatusTooManyRequests, "es_rejected_execution_exception",
+				fmt.Sprintf("principal [%s] exceeded maximum active scroll contexts (%d)", ownerPrincipal, maxScrollPerPrincipalR74)
+		}
 	}
 	sess := &scrollSessionStateR61CRUD{
 		SessionNonce:    nonce,
@@ -3617,9 +3643,6 @@ func (s *Server) registerStatefulScrollForRequestR69(r *http.Request, initialTok
 		Tokens:          []string{uniqueToken},
 		ExpiresAtMs:     expMs,
 	}
-	st := getOrCreateServerStateR61CRUD(s)
-	st.mu.Lock()
-	sweepExpiredScrollSessionsLockedR62Admin(st, nowMs)
 	st.scrollSessions[uniqueToken] = sess
 	st.openScrollList = append(st.openScrollList, sess)
 	if st.pendingScrollTokens == nil {
@@ -3631,6 +3654,8 @@ func (s *Server) registerStatefulScrollForRequestR69(r *http.Request, initialTok
 	}
 	st.pendingScrollTokens[initialToken] = q
 	st.mu.Unlock()
+	s.registerInitialScrollContext(uniqueToken, ttl)
+	return 0, "", ""
 }
 
 func (s *Server) clearStatefulScrollForRequestR69(r *http.Request, ids []string, clearAll bool) (bool, int) {
@@ -3809,7 +3834,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 			expMs = time.Now().Add(extendTTL).UnixMilli()
 		}
 		sess = &scrollSessionStateR61CRUD{
-			SessionNonce: scrollSessionNonceSeqR62Admin.Add(1),
+			SessionNonce: randomCryptoUint64R74(),
 			Index:        cursor.Index,
 			Req:          cursor.Req,
 			LastSort:     append([]any(nil), cursor.LastSort...),

@@ -4060,9 +4060,29 @@ func tokenizeESQLExpr(expr string) []esqlTok {
 }
 
 type esqlParser struct {
-	toks []esqlTok
-	pos  int
-	row  map[string]any
+	toks    []esqlTok
+	pos     int
+	depth   int
+	aborted bool
+	row     map[string]any
+}
+
+func (p *esqlParser) enterDepth() bool {
+	if p.aborted {
+		return false
+	}
+	p.depth++
+	if p.depth > maxExprDepthR74 {
+		p.aborted = true
+		return false
+	}
+	return true
+}
+
+func (p *esqlParser) leaveDepth() {
+	if p.depth > 0 {
+		p.depth--
+	}
 }
 
 func (p *esqlParser) peek() esqlTok {
@@ -4129,7 +4149,15 @@ func evalESQLCond(expr string, row map[string]any) bool {
 }
 
 func (p *esqlParser) parseOr() any {
+	if !p.enterDepth() {
+		p.leaveDepth()
+		return nil
+	}
+	defer p.leaveDepth()
 	left := p.parseAnd()
+	if p.aborted {
+		return nil
+	}
 	for {
 		if p.matchIdentCI("OR") || (p.peek().kind == esqlTokOp && p.peek().str == "||") {
 			if p.peek().kind == esqlTokOp && p.peek().str == "||" {
@@ -4165,8 +4193,19 @@ func (p *esqlParser) parseAnd() any {
 }
 
 func (p *esqlParser) parseNot() any {
+	if p.aborted {
+		return nil
+	}
 	if p.matchIdentCI("NOT") {
+		if !p.enterDepth() {
+			p.leaveDepth()
+			return nil
+		}
+		defer p.leaveDepth()
 		v := p.parseNot()
+		if p.aborted {
+			return nil
+		}
 		if v == nil {
 			return false
 		}
@@ -4335,6 +4374,11 @@ func (p *esqlParser) parseMulDiv() any {
 
 func (p *esqlParser) parseUnary() any {
 	if p.peek().kind == esqlTokOp && p.peek().str == "-" {
+		if !p.enterDepth() {
+			p.leaveDepth()
+			return nil
+		}
+		defer p.leaveDepth()
 		p.next()
 		v := p.parseUnary()
 		if v == nil {
@@ -4352,6 +4396,11 @@ func (p *esqlParser) parseUnary() any {
 }
 
 func (p *esqlParser) parsePrimary() any {
+	if !p.enterDepth() {
+		p.leaveDepth()
+		return nil
+	}
+	defer p.leaveDepth()
 	t := p.peek()
 	switch t.kind {
 	case esqlTokLit:
@@ -5778,19 +5827,56 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 		keepOnComp = isTruthyBoolQueryParam(r, "keep_on_completion")
 	}
 
-	ownerIdent, _ := s.requestPrincipalIdentityR67(r)
+	keepAliveTTL := defaultESQLAsyncKeepAliveR74
+	var rawKA string
+	if kaStr, okKA := body["keep_alive"].(string); okKA && strings.TrimSpace(kaStr) != "" {
+		rawKA = strings.TrimSpace(kaStr)
+	} else if r != nil && r.URL != nil && strings.TrimSpace(r.URL.Query().Get("keep_alive")) != "" {
+		rawKA = strings.TrimSpace(r.URL.Query().Get("keep_alive"))
+	}
+	if rawKA != "" {
+		parsedKA, kaErr := parseESPositiveDuration(rawKA)
+		if kaErr != nil {
+			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "invalid keep_alive duration ["+rawKA+"]: "+kaErr.Error())
+			return
+		}
+		if parsedKA > maxESQLAsyncKeepAliveR74 {
+			parsedKA = maxESQLAsyncKeepAliveR74
+		}
+		keepAliveTTL = parsedKA
+	}
+
+	nowMS := time.Now().UnixMilli()
+	ownerIdent, ownerIsAdmin := s.requestPrincipalIdentityR67(r)
 	s.mu.Lock()
 	if s.esqlAsyncQueries == nil {
 		s.esqlAsyncQueries = make(map[string]map[string]any)
 	}
+	pruneExpiredAsyncSearchesLockedR72(s.esqlAsyncQueries, nowMS)
+	if ownerIdent != "" && !ownerIsAdmin {
+		ownedCount := 0
+		for _, existing := range s.esqlAsyncQueries {
+			if existing != nil && strVal(existing["__owner_username"]) == ownerIdent {
+				ownedCount++
+			}
+		}
+		if ownedCount >= maxESQLAsyncPerPrincipalR74 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception",
+				fmt.Sprintf("principal [%s] exceeded maximum active esql async queries (%d)", ownerIdent, maxESQLAsyncPerPrincipalR74))
+			return
+		}
+	}
 	evictBoundedAsyncRegistryLockedR62Admin(s.esqlAsyncQueries)
 	queryID := nextESQLAsyncQueryIDR62Admin()
 	respObj := map[string]any{
-		"id":         queryID,
-		"is_running": false,
-		"is_partial": false,
-		"columns":    columns,
-		"values":     values,
+		"id":                        queryID,
+		"is_running":                false,
+		"is_partial":                false,
+		"start_time_in_millis":      nowMS,
+		"expiration_time_in_millis": nowMS + keepAliveTTL.Milliseconds(),
+		"columns":                   columns,
+		"values":                    values,
 	}
 	if dropNullCols {
 		respObj["all_columns"] = allColumns

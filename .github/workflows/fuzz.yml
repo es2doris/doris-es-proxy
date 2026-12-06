@@ -80,5 +80,5 @@ jobs:
           TARGETS=$(go test -list='${{ matrix.filter }}' "${{ matrix.pkg }}" | grep '^Fuzz' || true)
           for target in $TARGETS; do
             echo "=== Running $target in ${{ matrix.pkg }} ($FUZZTIME) ==="
-            go test -run='^$' -fuzz="^${target}$" -fuzztime="$FUZZTIME" "${{ matrix.pkg }}"
+            go test -run='^$' -fuzz="^${target}$" -fuzztime="$FUZZTIME" -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' "${{ matrix.pkg }}"
           done

@@ -2455,9 +2455,13 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 	releaseDDL()
 
 	if s.backend != nil {
+		baseCtx := context.Background()
+		if s.shutdownCtx != nil {
+			baseCtx = s.shutdownCtx
+		}
 		if requireSamplePresence {
-			if s.acquireAsyncTaskSlot() {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+			if baseCtx.Err() == nil && s.acquireAsyncTaskSlot() {
+				bgCtx, cancel := context.WithTimeout(baseCtx, 15*time.Minute)
 				entry := s.getTaskRegistry().register(
 					"indices:admin/mapping/auto_promote_backfill",
 					fmt.Sprintf("backfill promoted field [%s] on [%s]", cleanField, idxName),
@@ -2500,6 +2504,10 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 	}
 	key := cleanIdx + "\x00" + cleanField
 	s.autoPromoteMu.Lock()
+	if s.autoPromoteClosed {
+		s.autoPromoteMu.Unlock()
+		return
+	}
 	if s.autoPromoteActive == nil {
 		s.autoPromoteActive = make(map[string]bool)
 	}
@@ -2511,6 +2519,10 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 	s.autoPromoteWg.Add(1)
 	s.autoPromoteMu.Unlock()
 
+	baseCtx := context.Background()
+	if s.shutdownCtx != nil {
+		baseCtx = s.shutdownCtx
+	}
 	go func() {
 		defer s.autoPromoteWg.Done()
 		defer func() {
@@ -2518,7 +2530,7 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 			delete(s.autoPromoteActive, key)
 			s.autoPromoteMu.Unlock()
 		}()
-		bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
 		defer cancel()
 		_, _ = s.promoteFieldInternal(bgCtx, cleanIdx, cleanField, "keyword")
 	}()
