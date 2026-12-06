@@ -477,10 +477,12 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 		if existingCols[strings.ToLower(b.ColumnName)] {
 			if oldSchema != nil {
 				if oldB, hadOld := oldSchema.Fields[k]; hadOld {
-					if canSafeWidenDorisScalarTypeR73(oldB.DorisType, b.DorisType) {
-						if !oldB.NotIndexed {
+					if oldB.Kind == StoragePromotedScalar && b.Kind == StoragePromotedScalar &&
+						canSafeWidenDorisScalarTypeR73(oldB.DorisType, b.DorisType) {
+						_, oldIdxDef := buildColumnAndIndexDDLWithOptionsInternal(oldB, opts, true)
+						if !oldB.NotIndexed && oldIdxDef != "" {
 							stmts = append(stmts, fmt.Sprintf(
-								"ALTER TABLE `%s`.`%s` DROP INDEX `%s`;",
+								"ALTER TABLE `%s`.`%s` DROP INDEX IF EXISTS `%s`;",
 								newDBIdent, newTblIdent, invertedIndexNameForColumn(b.ColumnName),
 							))
 						}
@@ -840,7 +842,7 @@ func buildColumnAndIndexDDLWithOptionsInternal(b FieldBinding, opts DorisDDLOpti
 
 	case StoragePromotedScalar:
 		colDef := fmt.Sprintf("`%s` %s NULL", b.ColumnName, b.DorisType)
-		if b.NotIndexed || b.DorisType == DorisDouble {
+		if b.NotIndexed || b.DorisType == DorisDouble || strings.EqualFold(string(b.DorisType), "FLOAT") {
 			// Apache Doris BKD inverted index does not support IEEE-754 floating-point columns.
 			return colDef, ""
 		}

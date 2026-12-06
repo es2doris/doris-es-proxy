@@ -1339,7 +1339,15 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				c.evictBEBase(targetBase)
 			}
 			lastErr = fmt.Errorf("doris stream load HTTP error: %w", err)
-			if ctx.Err() != nil || isNonRetryableStreamLoadErr(err) {
+			if ctx.Err() != nil {
+				return lastErr
+			}
+			// Per-attempt http.Client.Timeout fires context.DeadlineExceeded while caller ctx is still active;
+			// retry with the next BE/FE endpoint rather than aborting.
+			if errors.Is(err, context.DeadlineExceeded) {
+				continue
+			}
+			if isNonRetryableStreamLoadErr(err) {
 				return lastErr
 			}
 			continue
@@ -1360,6 +1368,8 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests ||
+			resp.StatusCode == http.StatusRequestTimeout ||
+			resp.StatusCode == http.StatusInternalServerError ||
 			resp.StatusCode == http.StatusBadGateway ||
 			resp.StatusCode == http.StatusServiceUnavailable ||
 			resp.StatusCode == http.StatusGatewayTimeout {
@@ -1433,7 +1443,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				msg = string(bodyBytes)
 			}
 			return fmt.Errorf("doris stream load failed (HTTP %d, status=%s, existing_job_status=%s): %s (error_url=%s detail=%s)",
-				resp.StatusCode, slResp.Status, slResp.ExistingJobStatus, msg, slResp.ErrorURL, detail)
+				resp.StatusCode, slResp.Status, slResp.ExistingJobStatus, msg, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
 		}
 		isPublishTimeout := strings.EqualFold(slResp.Status, "Publish Timeout")
 		if isPublishTimeout && syncRefresh {
@@ -1442,7 +1452,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				if slResp.NumberFilteredRows > 0 {
 					detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
 					return fmt.Errorf("doris stream load filtered %d/%d rows: %s (error_url=%s detail=%s)",
-						slResp.NumberFilteredRows, slResp.NumberTotalRows, slResp.Message, slResp.ErrorURL, detail)
+						slResp.NumberFilteredRows, slResp.NumberTotalRows, slResp.Message, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
 				}
 				if resp.Request != nil && resp.Request.URL != nil &&
 					c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
@@ -1466,7 +1476,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				msg = string(bodyBytes)
 			}
 			return fmt.Errorf("doris stream load failed (HTTP %d, status=%s, sync_refresh=true): %s (error_url=%s detail=%s)",
-				resp.StatusCode, slResp.Status, msg, slResp.ErrorURL, detail)
+				resp.StatusCode, slResp.Status, msg, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
 		}
 		if !strings.EqualFold(slResp.Status, "Success") && !isPublishTimeout {
 			if isTransientStreamLoadError(slResp.Status, slResp.Message) && attempt < maxAttempts {
@@ -1479,12 +1489,12 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 			if msg == "" {
 				msg = string(bodyBytes)
 			}
-			return fmt.Errorf("doris stream load failed (HTTP %d, status=%s): %s (error_url=%s detail=%s)", resp.StatusCode, slResp.Status, msg, slResp.ErrorURL, detail)
+			return fmt.Errorf("doris stream load failed (HTTP %d, status=%s): %s (error_url=%s detail=%s)", resp.StatusCode, slResp.Status, msg, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
 		}
 		if slResp.NumberFilteredRows > 0 {
 			detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
 			return fmt.Errorf("doris stream load filtered %d/%d rows: %s (error_url=%s detail=%s)",
-				slResp.NumberFilteredRows, slResp.NumberTotalRows, slResp.Message, slResp.ErrorURL, detail)
+				slResp.NumberFilteredRows, slResp.NumberTotalRows, slResp.Message, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
 		}
 		if resp.Request != nil && resp.Request.URL != nil &&
 			c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
@@ -1693,6 +1703,21 @@ func sanitizeStreamLoadErrorDetail(raw string) string {
 		prevSpace = false
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func sanitizeStreamLoadErrorURLR74(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return sanitizeStreamLoadErrorDetail(trimmed)
+	}
+	if u.User != nil {
+		u.User = nil
+	}
+	return u.String()
 }
 
 func (c *StreamLoadClient) fetchErrorURLDetail(ctx context.Context, errURL string) string {

@@ -75,7 +75,7 @@ func TestRound64_F8_DDLStopwordsNoneAndAlterWidening(t *testing.T) {
 	alterStmts := GenerateAlterTableDDL(oldSchema, newSchema)
 	joined := strings.Join(alterStmts, "\n")
 	for _, wantAlter := range []string{
-		"DROP INDEX `idx_f__dyn_msg`",
+		"DROP INDEX IF EXISTS `idx_f__dyn_msg`",
 		"MODIFY COLUMN `f__dyn_msg` STRING NULL",
 		"ADD INDEX `idx_f__dyn_msg` (`f__dyn_msg`) USING INVERTED PROPERTIES(\"parser\" = \"standard\", \"support_phrase\" = \"true\", \"lower_case\" = \"true\", \"stopwords\" = \"none\")",
 	} {

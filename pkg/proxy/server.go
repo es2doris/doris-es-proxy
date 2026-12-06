@@ -1065,11 +1065,14 @@ func (s *Server) streamLoad(ctx context.Context, table string, ndjson []byte, sy
 }
 
 func (s *Server) invalidateQueryCacheForTableR72(table string) {
-	if s == nil || s.queryCache == nil {
+	if s == nil {
 		return
 	}
 	if table == "" {
-		s.queryCache.InvalidateAll()
+		if s.queryCache != nil {
+			s.queryCache.InvalidateAll()
+		}
+		s.invalidateShardRequestCacheR63()
 		return
 	}
 	s.mu.RLock()
@@ -1083,7 +1086,10 @@ func (s *Server) invalidateQueryCacheForTableR72(table string) {
 	if len(matched) == 0 {
 		matched = []string{table}
 	}
-	s.queryCache.InvalidateIndices(matched...)
+	if s.queryCache != nil {
+		s.queryCache.InvalidateIndices(matched...)
+	}
+	s.clearShardRequestCacheEntriesR63(matched)
 }
 
 func (s *Server) streamLoadWithDocIDs(ctx context.Context, table string, ndjson []byte, docIDs []string, syncRefresh bool) error {

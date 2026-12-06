@@ -1120,6 +1120,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				}
 				s.scripts[pd.entityKey] = pd.script
 			}
+			globalCacheInvalidateNeeded = true
 		case "index_seq_state":
 			if pd.deleted {
 				if _, existed := s.indexNextSeqNo[pd.entityKey]; existed {

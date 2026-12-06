@@ -701,7 +701,7 @@ func joinParentRoleCondOnAlias(alias, jf string, fb schema.FieldBinding, childTy
 	var conds []string
 	for _, pName := range parentNames {
 		qName := quoteStr(pName)
-		conds = append(conds, fmt.Sprintf("(CAST(%s AS STRING) = %s OR CAST(%s['name'] AS STRING) = %s)", baseExpr, qName, baseExpr, qName))
+		conds = append(conds, fmt.Sprintf("(TRY_CAST(%s AS STRING) = %s OR TRY_CAST(%s['name'] AS STRING) = %s)", baseExpr, qName, baseExpr, qName))
 	}
 	return "(" + strings.Join(conds, " OR ") + ")"
 }
@@ -737,7 +737,7 @@ func (t *Transpiler) buildChildrenAggWhereSQL(childType, parentExtraWhere string
 			pCond = fmt.Sprintf("(%s) AND %s", pWhere, pRole)
 		}
 		disjuncts = append(disjuncts, fmt.Sprintf(
-			"(CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL AND CAST(%s['parent'] AS STRING) IN (SELECT `_id` FROM `base_matched` WHERE %s))",
+			"(TRY_CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL AND TRY_CAST(%s['parent'] AS STRING) IN (SELECT `_id` FROM `base_matched` WHERE %s))",
 			cExpr, quoteStr(childType), cExpr, cExpr, pCond,
 		))
 	}
@@ -778,7 +778,7 @@ func (t *Transpiler) buildParentAggWhereSQL(childType, childExtraWhere string) s
 			rolePrefix = pRole + " AND "
 		}
 		disjuncts = append(disjuncts, fmt.Sprintf(
-			"(%s`_id` IN (SELECT DISTINCT CAST(%s['parent'] AS STRING) FROM `base_matched` WHERE (%s) AND CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL))",
+			"(%s`_id` IN (SELECT DISTINCT TRY_CAST(%s['parent'] AS STRING) FROM `base_matched` WHERE (%s) AND TRY_CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL))",
 			rolePrefix, cExpr, cWhere, cExpr, quoteStr(childType), cExpr,
 		))
 	}
@@ -1052,7 +1052,7 @@ func (t *Transpiler) appendRound62GroupedSubAggBranch(
 		for _, jf := range joinFields {
 			fb := t.Schema.Fields[jf]
 			cDoc := joinFieldDocExprOnAlias("`base_matched`", jf)
-			onDisj = append(onDisj, fmt.Sprintf("(CAST(%s['name'] AS STRING) = %s AND CAST(%s['parent'] AS STRING) = `_jp_%d`.`_jp_id_%d`)",
+			onDisj = append(onDisj, fmt.Sprintf("(TRY_CAST(%s['name'] AS STRING) = %s AND TRY_CAST(%s['parent'] AS STRING) = `_jp_%d`.`_jp_id_%d`)",
 				cDoc, quoteStr(childType), cDoc, jIdx, jIdx))
 			if pr := joinParentRoleCondOnAlias("", jf, fb, childType); pr != "" {
 				pRoles = append(pRoles, pr)
@@ -1107,7 +1107,7 @@ func (t *Transpiler) appendRound62GroupedSubAggBranch(
 		for _, jf := range joinFields {
 			fb := t.Schema.Fields[jf]
 			cDoc := joinFieldDocExprOnAlias("", jf)
-			cConds = append(cConds, fmt.Sprintf("(CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL)", cDoc, quoteStr(childType), cDoc))
+			cConds = append(cConds, fmt.Sprintf("(TRY_CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL)", cDoc, quoteStr(childType), cDoc))
 			if pr := joinParentRoleCondOnAlias("`base_matched`", jf, fb, childType); pr != "" {
 				pRoles = append(pRoles, pr)
 			}
@@ -1118,7 +1118,7 @@ func (t *Transpiler) appendRound62GroupedSubAggBranch(
 			pRoleCond = "(" + strings.Join(pRoles, " OR ") + ")"
 		}
 		joinFrom := fmt.Sprintf(
-			"`base_matched` INNER JOIN (SELECT DISTINCT CAST(%s['parent'] AS STRING) AS `_jc_pid_%d`, CAST(%s AS STRING) AS `_jc_bkey_%d` FROM %s WHERE %s) `_jc_%d` ON `base_matched`.`_id` = `_jc_%d`.`_jc_pid_%d`",
+			"`base_matched` INNER JOIN (SELECT DISTINCT TRY_CAST(%s['parent'] AS STRING) AS `_jc_pid_%d`, CAST(%s AS STRING) AS `_jc_bkey_%d` FROM %s WHERE %s) `_jc_%d` ON `base_matched`.`_id` = `_jc_%d`.`_jc_pid_%d`",
 			cDoc0, jIdx, parentBucketExpr, jIdx, fromClause, cWhere, jIdx, jIdx, jIdx,
 		)
 		bKeyCol := fmt.Sprintf("`_jc_%d`.`_jc_bkey_%d`", jIdx, jIdx)

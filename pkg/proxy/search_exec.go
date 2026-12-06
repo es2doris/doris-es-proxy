@@ -1282,18 +1282,10 @@ func (s *Server) executeSearchRequest(
 	rawSchemasForVal := make([]*schema.IndexSchema, 0, len(targets))
 	rawSchemaTargetsR66 := make([]string, 0, len(targets))
 	customSettingsByIdx := make(map[string]map[string]any, len(targets))
-	routingSnapByIdx := make(map[string]map[string]string, len(targets))
 	s.mu.RLock()
 	for _, tName := range targets {
 		if cs := s.indexCustomSettings[tName]; len(cs) > 0 {
 			customSettingsByIdx[tName] = deepCloneDocMap(cs)
-		}
-		if rm := s.docRouting[tName]; len(rm) > 0 {
-			rmCopy := make(map[string]string, len(rm))
-			for docID, rVal := range rm {
-				rmCopy[docID] = rVal
-			}
-			routingSnapByIdx[tName] = rmCopy
 		}
 	}
 	s.mu.RUnlock()
@@ -2044,11 +2036,20 @@ func (s *Server) executeSearchRequest(
 		}
 
 		var idxTotal int64
+		if len(hits) > 0 {
+			s.mu.RLock()
+			rm := s.docRouting[indexName]
+			for i := range hits {
+				if rm != nil {
+					if rt := rm[hits[i].ID]; rt != "" {
+						hits[i].Routing = rt
+					}
+				}
+			}
+			s.mu.RUnlock()
+		}
 		for i := range hits {
 			hits[i].Index = indexName
-			if rt := routingSnapByIdx[indexName][hits[i].ID]; rt != "" {
-				hits[i].Routing = rt
-			}
 			hits[i].SeqNo = s.getDocSeqNo(indexName, hits[i].ID, hits[i].Version)
 			hits[i].HasSeqNo = true
 			hits[i].SearchScope = searchScope
@@ -2122,11 +2123,20 @@ func (s *Server) executeSearchRequest(
 				}
 				if gPlan, gErr := tr.BuildSearchPlan(&gReq); gErr == nil && gPlan.HitsSQL != "" {
 					if gRows, qErr := s.backend.QueryHits(hitsCtx, gPlan.HitsSQL); qErr == nil {
+						if len(gRows) > 0 {
+							s.mu.RLock()
+							rm := s.docRouting[indexName]
+							for i := range gRows {
+								if rm != nil {
+									if rt := rm[gRows[i].ID]; rt != "" {
+										gRows[i].Routing = rt
+									}
+								}
+							}
+							s.mu.RUnlock()
+						}
 						for i := range gRows {
 							gRows[i].Index = indexName
-							if rt := routingSnapByIdx[indexName][gRows[i].ID]; rt != "" {
-								gRows[i].Routing = rt
-							}
 							gRows[i].SearchScope = searchScope
 						}
 						if queryHasRuntimeScript(aliasFilters[indexName]) || queryHasMinScore(aliasFilters[indexName]) {
@@ -2829,7 +2839,7 @@ func (s *Server) executeSearchRequest(
 			h.Query = req.Query
 		}
 		if h.Routing == "" && h.Index != "" && h.ID != "" {
-			h.Routing = routingSnapByIdx[h.Index][h.ID]
+			h.Routing = s.getDocRouting(h.Index, h.ID)
 		}
 		if h.SearchScope == nil {
 			h.SearchScope = searchScope
@@ -2930,7 +2940,7 @@ func (s *Server) executeSearchRequest(
 		}
 		h.Index = tName
 		h.Schema = tSchema
-		if rt := routingSnapByIdx[tName][h.ID]; rt != "" {
+		if rt := s.getDocRouting(tName, h.ID); rt != "" {
 			h.Routing = rt
 		}
 		return enrichHitRow(h)

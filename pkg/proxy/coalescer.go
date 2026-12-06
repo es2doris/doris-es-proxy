@@ -349,6 +349,10 @@ func (c *StreamLoadCoalescer) SubmitWithDocIDs(ctx context.Context, table string
 		if b.timer != nil {
 			b.timer.Stop()
 		}
+		var prior []*coalesceBatch
+		for ib := range sh.inflight {
+			prior = append(prior, ib)
+		}
 		b.flushing = true
 		sh.batch = nil
 		sh.inflight[b] = struct{}{}
@@ -358,6 +362,12 @@ func (c *StreamLoadCoalescer) SubmitWithDocIDs(ctx context.Context, table string
 			delete(sh.inflight, b)
 			sh.mu.Unlock()
 		}()
+		if len(prior) > 0 {
+			c.inflightWaiters.Add(int64(len(prior)))
+			for _, pb := range prior {
+				<-pb.done
+			}
+		}
 		flushCtx, cancel := deriveCoalescerFlushContext(ctx)
 		defer cancel()
 		c.executeBatch(flushCtx, sh, table, b, syncRefresh)
@@ -576,6 +586,7 @@ type pendingFlushWork struct {
 	shard *tableCoalesceShard
 	table string
 	batch *coalesceBatch
+	wait  []*coalesceBatch
 }
 
 // FlushAll stops all pending group-commit timers and flushes all pending table batches concurrently
@@ -592,8 +603,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 	for _, item := range c.snapshotShards() {
 		sh := item.shard
 		sh.mu.Lock()
+		var shardWait []*coalesceBatch
 		for ib := range sh.inflight {
-			waitBatches = append(waitBatches, ib)
+			shardWait = append(shardWait, ib)
 		}
 		if b := sh.batch; b != nil {
 			if b.timer != nil {
@@ -602,7 +614,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 			b.flushing = true
 			sh.batch = nil
 			sh.inflight[b] = struct{}{}
-			pending = append(pending, pendingFlushWork{shard: sh, table: item.table, batch: b})
+			pending = append(pending, pendingFlushWork{shard: sh, table: item.table, batch: b, wait: shardWait})
+		} else {
+			waitBatches = append(waitBatches, shardWait...)
 		}
 		sh.mu.Unlock()
 	}
@@ -616,9 +630,15 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 		if b.timer != nil {
 			b.timer.Stop()
 		}
+		var tblWait []*coalesceBatch
+		for ib, itbl := range c.inflight {
+			if itbl == tbl {
+				tblWait = append(tblWait, ib)
+			}
+		}
 		b.flushing = true
 		c.inflight[b] = tbl
-		pending = append(pending, pendingFlushWork{shard: nil, table: tbl, batch: b})
+		pending = append(pending, pendingFlushWork{shard: nil, table: tbl, batch: b, wait: tblWait})
 	}
 	if len(c.batches) > 0 {
 		c.batches = make(map[string]*coalesceBatch)
@@ -659,6 +679,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 					c.bgWg.Add(1)
 					go func(parent context.Context, work pendingFlushWork) {
 						defer c.bgWg.Done()
+						for _, ib := range work.wait {
+							<-ib.done
+						}
 						bgCtx, bgCancel := context.WithTimeout(parent, 30*time.Second)
 						defer bgCancel()
 						c.executeBatch(bgCtx, work.shard, work.table, work.batch, true)
@@ -673,6 +696,28 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 			go func(work pendingFlushWork) {
 				defer wg.Done()
 				defer func() { <-sem }()
+				if len(work.wait) > 0 {
+					c.inflightWaiters.Add(int64(len(work.wait)))
+					for _, ib := range work.wait {
+						select {
+						case <-ib.done:
+							recordErr(ib.err)
+						case <-ctx.Done():
+							c.bgWg.Add(1)
+							go func(parent context.Context, rem pendingFlushWork) {
+								defer c.bgWg.Done()
+								for _, rib := range rem.wait {
+									<-rib.done
+								}
+								bgCtx, bgCancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+								defer bgCancel()
+								c.executeBatch(bgCtx, rem.shard, rem.table, rem.batch, true)
+							}(ctx, work)
+							recordErr(ctx.Err())
+							return
+						}
+					}
+				}
 				flushCtx, cancel := deriveCoalescerFlushContext(ctx)
 				c.executeBatch(flushCtx, work.shard, work.table, work.batch, true)
 				cancel()
@@ -748,6 +793,10 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 		sh.mu.Unlock()
 		return
 	}
+	var prior []*coalesceBatch
+	for ib := range sh.inflight {
+		prior = append(prior, ib)
+	}
 	target.flushing = true
 	sh.inflight[target] = struct{}{}
 	sh.mu.Unlock()
@@ -756,6 +805,9 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 		delete(sh.inflight, target)
 		sh.mu.Unlock()
 	}()
+	for _, pb := range prior {
+		<-pb.done
+	}
 
 	flushCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -799,6 +851,9 @@ func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesc
 			buf.Write(sub.data)
 		}
 	}
+	b.submissions = nil
+	b.pendingDocIDs = nil
+	b.buf.Reset()
 	if sh != nil {
 		sh.mu.Unlock()
 	} else {

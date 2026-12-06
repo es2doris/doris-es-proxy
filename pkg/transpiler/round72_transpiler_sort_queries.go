@@ -3866,7 +3866,7 @@ func joinFieldParentRoleConds(jf string, fb schema.FieldBinding, childType strin
 	var conds []string
 	for _, pName := range parentNames {
 		qName := quoteStr(pName)
-		conds = append(conds, fmt.Sprintf("(CAST(%s AS STRING) = %s OR CAST(%s['name'] AS STRING) = %s)", baseExpr, qName, baseExpr, qName))
+		conds = append(conds, fmt.Sprintf("(TRY_CAST(%s AS STRING) = %s OR TRY_CAST(%s['name'] AS STRING) = %s)", baseExpr, qName, baseExpr, qName))
 	}
 	return conds
 }
@@ -3899,7 +3899,7 @@ func joinFieldChildRoleConds(jf string, fb schema.FieldBinding, parentType strin
 	var conds []string
 	for _, cName := range childNames {
 		qName := quoteStr(cName)
-		conds = append(conds, fmt.Sprintf("(CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL)", baseExpr, qName, baseExpr))
+		conds = append(conds, fmt.Sprintf("(TRY_CAST(%s['name'] AS STRING) = %s AND %s['parent'] IS NOT NULL)", baseExpr, qName, baseExpr))
 	}
 	return conds
 }
@@ -4021,7 +4021,7 @@ func (t *Transpiler) compileParentID(pid *esast.ParentIDQuery, inScoring bool, n
 	var disjuncts []string
 	for _, jf := range joinFields {
 		baseExpr := joinFieldDocExpr(jf)
-		disjuncts = append(disjuncts, fmt.Sprintf("(CAST(%s['name'] AS STRING) = %s AND CAST(%s['parent'] AS STRING) = %s)",
+		disjuncts = append(disjuncts, fmt.Sprintf("(TRY_CAST(%s['name'] AS STRING) = %s AND TRY_CAST(%s['parent'] AS STRING) = %s)",
 			baseExpr, quoteStr(pid.Type), baseExpr, quoteStr(parentIDStr)))
 	}
 	if len(joinFields) == 0 {
