@@ -25,6 +25,7 @@ import (
 )
 
 func TestSafeRegexCompileAndBounds(t *testing.T) {
+	t.Parallel()
 	re, err := Compile(`^orders-[0-9]+$`)
 	if err != nil {
 		t.Fatalf("Compile valid regex failed: %v", err)
@@ -61,6 +62,7 @@ func TestSafeRegexCompileAndBounds(t *testing.T) {
 }
 
 func TestSafeRegexLRUEvictionAndConcurrency(t *testing.T) {
+	t.Parallel()
 	cache := newLRUCache(3)
 	for i := 0; i < 6; i++ {
 		re, err := Compile(fmt.Sprintf("^k_%d$", i))
@@ -150,6 +152,7 @@ func FuzzSafeRegexCompileAndMatch(f *testing.F) {
 }
 
 func TestSafeRegexUnicodeNFABoundsAndCoverage(t *testing.T) {
+	t.Parallel()
 	// Unicode character class repetition NFA blowup must be rejected before allocating large NFA tables.
 	unicodeBombs := []string{
 		`(\p{L}){200}`,

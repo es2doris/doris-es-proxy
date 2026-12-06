@@ -1512,7 +1512,7 @@ func TestRound67Cov_Runtime_R63ServerDownsampleMVTILMMLTPercolateAndESQL(t *test
 	mustR67CovRTHTTP(t, h, http.MethodPut, "/r63_lkp", `{"settings":{"index.mode":"lookup"},"mappings":{"properties":{"env":{"type":"keyword"},"owner":{"type":"keyword"}}}}`, http.StatusOK)
 	mustR67CovRTHTTP(t, h, http.MethodPost, "/r63_events/_doc/1?refresh=true", `{"env":"prod","val":10}`, http.StatusCreated)
 	mustR67CovRTHTTP(t, h, http.MethodPost, "/r63_lkp/_doc/1?refresh=true", `{"env":"prod","owner":"team-a"}`, http.StatusCreated)
-	_ = inspectESQLFromTargetSchemasRound63(srv, context.Background(), "r63_events")
+	_ = inspectESQLFromTargetSchemasForReqR73(srv, context.Background(), nil, "r63_events")
 	mustR67CovRTHTTP(t, h, http.MethodPost, "/_query", `{"query":"FROM r63_events | LOOKUP JOIN r63_lkp ON env"}`, http.StatusOK)
 	// Invalid LOOKUP JOIN syntax
 	if stLkpBad, _, _, _ := doR67CovRTHTTP(t, h, http.MethodPost, "/_query", `{"query":"FROM r63_events | LOOKUP JOIN r63_lkp(x) ON env"}`, nil); stLkpBad != http.StatusBadRequest {

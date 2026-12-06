@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound63BodyStashLookupAndLHSNoRegression(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_search", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

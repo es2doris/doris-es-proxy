@@ -818,10 +818,12 @@ func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesc
 	defer func() {
 		if sh != nil {
 			sh.mu.Lock()
+			b.pendingDocIDs = nil
 			delete(sh.inflight, b)
 			sh.mu.Unlock()
 		} else if c != nil {
 			c.mu.Lock()
+			b.pendingDocIDs = nil
 			delete(c.inflight, b)
 			c.mu.Unlock()
 		}
@@ -852,7 +854,6 @@ func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesc
 		}
 	}
 	b.submissions = nil
-	b.pendingDocIDs = nil
 	b.buf.Reset()
 	if sh != nil {
 		sh.mu.Unlock()
@@ -1347,10 +1348,6 @@ func formatResponseShapingQueryParamsForCacheR67(q url.Values) string {
 		}
 	}
 	return sb.String()
-}
-
-func buildQueryCacheKey(targets []string, req *esast.SearchRequest) (string, bool) {
-	return buildQueryCacheKeyWithAuth(targets, req, "")
 }
 
 func buildQueryCacheKeyWithAuth(targets []string, req *esast.SearchRequest, authScope string) (string, bool) {

@@ -731,10 +731,6 @@ type nestedCtx struct {
 	inLambda   bool
 }
 
-func escapeDorisBacktickIdent(ident string) string {
-	return strings.ReplaceAll(ident, "`", "``")
-}
-
 func isInLambdaCtxR67(nctx *nestedCtx) bool {
 	return nctx != nil && nctx.inLambda
 }
@@ -992,8 +988,8 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		if len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc {
 			scoreExpr = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
 		}
-		escapedDB := escapeDorisBacktickIdent(t.Schema.DorisDB)
-		escapedTable := escapeDorisBacktickIdent(t.Schema.DorisTable)
+		escapedDB := schema.EscapeDorisBacktickIdent(t.Schema.DorisDB)
+		escapedTable := schema.EscapeDorisBacktickIdent(t.Schema.DorisTable)
 		totalHitsExpr := "COUNT(*) OVER() AS `_total_hits`"
 		if !req.ShouldTrackTotalHits() {
 			totalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
@@ -6458,7 +6454,7 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 			if effDT == schema.DorisDouble && !caseInsensitive && !effLower {
 				if nctx == nil && t.isAutoPartitionDateField(b) {
 					if dtStr, ms, ok := formatAutoPartitionDateLiteral(b, val); ok {
-						colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+						colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 						if ms == 0 && t.Schema != nil && !t.Schema.SourceDisabled() {
 							return fmt.Sprintf("(%s = %s AND %s)", colIdent, quoteStr(dtStr), t.sourceJSONExistsSQLR70(field, b))
 						}
@@ -6489,7 +6485,7 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 
 	if nctx == nil && t.isAutoPartitionDateField(b) {
 		if dtStr, ms, ok := formatAutoPartitionDateLiteral(b, val); ok {
-			colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+			colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 			if ms == 0 && t.Schema != nil && !t.Schema.SourceDisabled() {
 				return fmt.Sprintf("(%s = %s AND %s)", colIdent, quoteStr(dtStr), t.sourceJSONExistsSQLR70(field, b))
 			}
@@ -6901,7 +6897,7 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 		if len(dtLits) == 0 {
 			return "FALSE"
 		}
-		colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+		colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 		pred := fmt.Sprintf("%s IN (%s)", colIdent, strings.Join(dtLits, ", "))
 		if hasEpochZero && t.Schema != nil && !t.Schema.SourceDisabled() {
 			return fmt.Sprintf("(%s AND %s)", pred, t.autoPartitionDatePresenceSQL(field, b))
@@ -7991,7 +7987,7 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 	}
 
 	if nctx == nil && t.isAutoPartitionDateField(b) {
-		colIdent := "`" + escapeDorisBacktickIdent(b.ColumnName) + "`"
+		colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 		var parts []string
 		var gtMs, gteMs, ltMs, lteMs *int64
 		if gt != nil {
@@ -8187,8 +8183,8 @@ func (t *Transpiler) buildAggsCTESQL(baseWhere, userWhere, aliasWhere, postFilte
 
 		return fmt.Sprintf(
 			"WITH `base_matched` AS (SELECT * FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (%s))\n%s",
-			escapeDorisBacktickIdent(t.Schema.DorisDB),
-			escapeDorisBacktickIdent(t.Schema.DorisTable),
+			schema.EscapeDorisBacktickIdent(t.Schema.DorisDB),
+			schema.EscapeDorisBacktickIdent(t.Schema.DorisTable),
 			baseWhere,
 			wrapUnionBranchesWithOuterOrderByR63(branches),
 		)
@@ -8232,8 +8228,8 @@ func (t *Transpiler) buildAggsCTESQL(baseWhere, userWhere, aliasWhere, postFilte
 	}
 	return fmt.Sprintf(
 		"WITH `base_matched` AS (SELECT * FROM `%s`.`%s` WHERE %s)\n%s",
-		escapeDorisBacktickIdent(t.Schema.DorisDB),
-		escapeDorisBacktickIdent(t.Schema.DorisTable),
+		schema.EscapeDorisBacktickIdent(t.Schema.DorisDB),
+		schema.EscapeDorisBacktickIdent(t.Schema.DorisTable),
 		cteWhere,
 		wrapUnionBranchesWithOuterOrderByR63(branches),
 	)

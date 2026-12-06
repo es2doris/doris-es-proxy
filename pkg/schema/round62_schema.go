@@ -36,8 +36,8 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
-// escapeDorisBacktickIdent escapes literal backticks inside a Doris identifier for “ `...` “ quoting.
-func escapeDorisBacktickIdent(ident string) string {
+// EscapeDorisBacktickIdent escapes literal backticks inside a Doris identifier for "`...`" quoting.
+func EscapeDorisBacktickIdent(ident string) string {
 	return strings.ReplaceAll(ident, "`", "``")
 }
 
@@ -1063,8 +1063,8 @@ func GenerateAddColumnsDDL(s *IndexSchema, bindings []FieldBinding) []string {
 	if s == nil || len(bindings) == 0 {
 		return nil
 	}
-	dbIdent := escapeDorisBacktickIdent(s.DorisDB)
-	tblIdent := escapeDorisBacktickIdent(s.DorisTable)
+	dbIdent := EscapeDorisBacktickIdent(s.DorisDB)
+	tblIdent := EscapeDorisBacktickIdent(s.DorisTable)
 	seen := make(map[string]bool, len(bindings))
 	var stmts []string
 	for _, b := range bindings {
@@ -1231,10 +1231,6 @@ func computeExactESTSDBRoutingHashBytes(pairs []tsdbRoutingPair) [4]byte {
 	var out [4]byte
 	binary.LittleEndian.PutUint32(out[:], uint32(mul31)) // #nosec G115 -- exact little-endian 4-byte wire representation
 	return out
-}
-
-func parseTSDBTypedDimensionScalar(fieldName string, b FieldBinding, raw any) (tsdbTypedDimension, error) {
-	return parseTSDBTypedDimensionScalarWithSchema(nil, fieldName, b, raw)
 }
 
 func parseTSDBTypedDimensionScalarWithSchema(idx *IndexSchema, fieldName string, b FieldBinding, raw any) (tsdbTypedDimension, error) {

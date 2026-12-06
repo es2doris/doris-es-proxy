@@ -250,16 +250,6 @@ func queryHasRandomScoreR63(q *esast.Query) bool {
 	return false
 }
 
-func (s *Server) buildShardRequestCacheKeyR63(
-	httpReq *http.Request,
-	cacheTargets []string,
-	targets []string,
-	req *esast.SearchRequest,
-	rawBody []byte,
-) string {
-	return s.buildShardRequestCacheKeyWithAuthR71(httpReq, "", cacheTargets, targets, req, rawBody)
-}
-
 func (s *Server) buildShardRequestCacheKeyWithAuthR71(
 	httpReq *http.Request,
 	precomputedAuthDigest string,

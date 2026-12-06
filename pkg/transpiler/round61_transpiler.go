@@ -1143,7 +1143,7 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 		}
 		if t.Schema.DorisDB != "" && t.Schema.DorisTable != "" && topLimit > 0 {
 			topSubquery := fmt.Sprintf("`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY %s DESC, `_id` ASC) AS `_rn` FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND %s) `_knn_top` WHERE `_rn` <= %d)",
-				maxChildScoreExpr, escapeDorisBacktickIdent(t.Schema.DorisDB), escapeDorisBacktickIdent(t.Schema.DorisTable), preFilter, topLimit)
+				maxChildScoreExpr, schema.EscapeDorisBacktickIdent(t.Schema.DorisDB), schema.EscapeDorisBacktickIdent(t.Schema.DorisTable), preFilter, topLimit)
 			conds = append(conds, topSubquery)
 			safeConds = append(safeConds, topSubquery)
 		}
@@ -1192,10 +1192,10 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 		preFilter = fmt.Sprintf("(%s) AND (%s)", preFilter, t.activeAliasWhere)
 	}
 	if nctx == nil && t.Schema != nil && t.Schema.DorisDB != "" && t.Schema.DorisTable != "" && topLimit > 0 {
-		escapedDB := escapeDorisBacktickIdent(t.Schema.DorisDB)
-		escapedTable := escapeDorisBacktickIdent(t.Schema.DorisTable)
+		escapedDB := schema.EscapeDorisBacktickIdent(t.Schema.DorisDB)
+		escapedTable := schema.EscapeDorisBacktickIdent(t.Schema.DorisTable)
 		if annFn, annDir, okANN := t.resolveKNNANNFuncR67(kq, resolvedField, b, elemType, metric, filterConds, nctx); okANN {
-			annCol := fmt.Sprintf("`%s`", escapeDorisBacktickIdent(b.ColumnName))
+			annCol := fmt.Sprintf("`%s`", schema.EscapeDorisBacktickIdent(b.ColumnName))
 			annVecLit := vecLit
 			if metric == "cosine" && len(qVec) > 0 {
 				var sumSq float64

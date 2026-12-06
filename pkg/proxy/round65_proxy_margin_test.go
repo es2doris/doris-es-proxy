@@ -229,11 +229,11 @@ func TestRound65_Wave1A_RRFWindowPinnedMovingPercentilesCumulativeAndLegacySort(
 		{"key": 10.0, "p": map[string]any{"values": map[string]any{"50.0": 30.0}}},
 	}
 	w2, s1 := 2, 1
-	evalMovingPercentilesFallbackR65(fbBuckets, "mp", &esast.MovingPercentilesAggSpec{
+	evalMovingPercentilesFallbackWithTargetR65(fbBuckets, "mp", &esast.MovingPercentilesAggSpec{
 		BucketsPath: "p",
 		Window:      &w2,
 		Shift:       &s1,
-	})
+	}, nil)
 	if v50, _ := toFloat64(fbBuckets[1]["mp"].(map[string]any)["values"].(map[string]any)["50.0"]); v50 != 20.0 {
 		t.Fatalf("expected fallback moving_percentiles avg=20.0, got %v (%v)", v50, fbBuckets[1])
 	}
@@ -241,11 +241,11 @@ func TestRound65_Wave1A_RRFWindowPinnedMovingPercentilesCumulativeAndLegacySort(
 		{"key": 0.0, "p": map[string]any{"values": []map[string]any{{"key": 90.0, "value": 4.0}}}},
 		{"key": 10.0, "p": map[string]any{"values": []map[string]any{{"key": 90.0, "value": 8.0}}}},
 	}
-	evalMovingPercentilesFallbackR65(unkeyedBuckets, "mp", &esast.MovingPercentilesAggSpec{
+	evalMovingPercentilesFallbackWithTargetR65(unkeyedBuckets, "mp", &esast.MovingPercentilesAggSpec{
 		BucketsPath: "p",
 		Window:      &w2,
 		Shift:       &s1,
-	})
+	}, nil)
 	mpValsArr, okMP := unkeyedBuckets[1]["mp"].(map[string]any)["values"].([]map[string]any)
 	if !okMP || len(mpValsArr) != 1 || mpValsArr[0]["value"] != 6.0 {
 		t.Fatalf("expected unkeyed fallback moving_percentiles value=6.0, got %#v", unkeyedBuckets[1]["mp"])
@@ -838,7 +838,7 @@ func TestRound65_Track123_MonitoringRoutesHistogramULAndAdminCoverage(t *testing
 		{"key": []any{"b", 2}, "key_as_string": "b|2", "doc_count": int64(5), "m": map[string]any{"value": 10.0}},
 		{"key": []any{"a", 1}, "key_as_string": "a|1", "doc_count": int64(1), "m": map[string]any{"value": 50.0}},
 	}
-	sortedMT := sortMultiTermsBucketsR65(mtSortB, []any{map[string]any{"m": "desc"}, map[string]any{"_key": "asc"}})
+	sortedMT := sortMultiTermsBucketsWithSchemaR65(mtSortB, []any{map[string]any{"m": "desc"}, map[string]any{"_key": "asc"}}, nil, nil, nil)
 	if sortedMT[0]["key_as_string"] != "a|1" {
 		t.Fatalf("expected sortMultiTermsBucketsR65 m desc -> a|1 first, got %v", sortedMT)
 	}

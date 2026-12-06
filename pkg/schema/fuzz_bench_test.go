@@ -27,6 +27,7 @@ import (
 )
 
 func TestShredDocument_Preserves64BitIntegerPrecisionAndDottedNestedProps(t *testing.T) {
+	t.Parallel()
 	// 1. Verify dotted property name inside `nested` does not panic with slice bounds out of range
 	mappingJSON := []byte(`{
 		"properties": {

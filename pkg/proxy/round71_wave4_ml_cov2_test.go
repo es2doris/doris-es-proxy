@@ -438,7 +438,7 @@ func TestRound71Wave4_MLCov2_UtilityParsersAndHelpers(t *testing.T) {
 	if err := indexMLDocument(s, "cov2_ml_alias", "d1", map[string]any{"job_id": "j1"}); err == nil {
 		t.Fatal("expected error indexing into closed ML alias target")
 	}
-	if _, st, _, _ := queryMLResultsDocs(s, "cov2_ml_alias", nil, 10); st != http.StatusForbidden {
+	if _, st, _, _ := queryMLResultsDocsWithReq(s, nil, "cov2_ml_alias", nil, 10); st != http.StatusForbidden {
 		t.Fatalf("expected 403 querying closed ML alias, got %d", st)
 	}
 }

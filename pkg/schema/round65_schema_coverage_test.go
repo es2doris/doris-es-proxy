@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound65_VariantPayloadDedup_And_F12_Fixes(t *testing.T) {
+	t.Parallel()
 	// 1. F6-L4: buildVariantDocPayload deduplicates flat dotted vs nested object keys in `_doc`,
 	// while leaving `_source` completely untouched (`search/330_fetch_fields.yml`).
 	var objSpec esast.MappingSpec
@@ -174,6 +175,7 @@ func TestRound65_VariantPayloadDedup_And_F12_Fixes(t *testing.T) {
 }
 
 func TestRound65_TSDB_F13a_Validation_And_Identity(t *testing.T) {
+	t.Parallel()
 	// 1. Passthrough TSDB dimensions + subobjects:true error + auto-flatten subobjects + dynamic_templates with matcher params inside mapping
 	if !IsValidTSDBDimensionFieldType("passthrough") {
 		t.Fatal("expected passthrough to be valid TSDB dimension type")
@@ -375,6 +377,7 @@ func TestRound65_TSDB_F13a_Validation_And_Identity(t *testing.T) {
 }
 
 func TestRound65_SyntheticSource_F20a(t *testing.T) {
+	t.Parallel()
 	// 1. store_array_source:true preserves numbers/booleans (not stringified `"200"`), while sibling keyword stringifies
 	var arrSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -477,6 +480,7 @@ func TestRound65_SyntheticSource_F20a(t *testing.T) {
 }
 
 func TestRound65_OfflineCoverage_Hotspots_W4(t *testing.T) {
+	t.Parallel()
 	// 1. parseESWeekDatePatternR63
 	if tm, dateOnly, ok := parseESWeekDatePatternR63("2024-W05-3", "YYYY-'W'ww-e"); !ok || !dateOnly || tm.Year() != 2024 || tm.Month() != time.January || tm.Day() != 31 {
 		t.Fatalf("unexpected YYYY-'W'ww-e parse: tm=%v dateOnly=%v ok=%v", tm, dateOnly, ok)
@@ -650,6 +654,7 @@ func TestRound65_OfflineCoverage_Hotspots_W4(t *testing.T) {
 }
 
 func TestRound65_PassthroughPriority(t *testing.T) {
+	t.Parallel()
 	// 1. Valid distinct priorities including explicit 0 across nested/dotted paths,
 	// plus SerializeFieldProperty, deepCloneFieldProperty, and DeepMergeMappingProperties.
 	validJSON := `{
@@ -795,6 +800,7 @@ func TestRound65_PassthroughPriority(t *testing.T) {
 }
 
 func TestRound65Wave3CTimestampMappingAndPassthroughTSDB(t *testing.T) {
+	t.Parallel()
 	// 1. _data_stream_timestamp validation + TSDB rules
 	if err := ValidateMappingSpec(&esast.MappingSpec{DataStreamTimestamp: "enabled"}); err == nil || !strings.Contains(err.Error(), "[_data_stream_timestamp] config must be an object") {
 		t.Fatalf("expected non-object _data_stream_timestamp error, got %v", err)

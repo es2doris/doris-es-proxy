@@ -35,6 +35,7 @@ func TestRunEmbeddedSuite(t *testing.T) {
 }
 
 func TestYAMLParserFeaturesAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	yamlText := `
 # Header comment
 ---
@@ -137,6 +138,7 @@ teardown:
 }
 
 func TestRunnerAssertionsAndCatchVariants(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -401,6 +403,7 @@ teardown:
 }
 
 func TestParseYAMLSequenceIndentAndQuotedKeys(t *testing.T) {
+	t.Parallel()
 	yamlText := `---
 "Multi-space dash and tight quoted keys":
   -   do:
@@ -435,6 +438,7 @@ func TestParseYAMLSequenceIndentAndQuotedKeys(t *testing.T) {
 }
 
 func TestRunnerRound47Features(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -670,6 +674,7 @@ setup:
 }
 
 func TestRunnerRound48Features(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

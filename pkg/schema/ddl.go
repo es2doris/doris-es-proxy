@@ -119,9 +119,9 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	} else if partInterval != "" && partESField != "" {
 		if b, ok := s.Fields[partESField]; ok {
 			seenCols[strings.ToLower(partDorisCol)] = true
-			cols = append(cols, fmt.Sprintf("    `%s` %s NOT NULL DEFAULT \"1970-01-01 00:00:00.000\"", escapeDorisBacktickIdent(partDorisCol), partColumnDorisType(b.DorisType)))
+			cols = append(cols, fmt.Sprintf("    `%s` %s NOT NULL DEFAULT \"1970-01-01 00:00:00.000\"", EscapeDorisBacktickIdent(partDorisCol), partColumnDorisType(b.DorisType)))
 			if !b.NotIndexed {
-				idxs = append(idxs, "    "+fmt.Sprintf("INDEX `%s` (`%s`) USING INVERTED", invertedIndexNameForColumn(partDorisCol), escapeDorisBacktickIdent(partDorisCol)))
+				idxs = append(idxs, "    "+fmt.Sprintf("INDEX `%s` (`%s`) USING INVERTED", invertedIndexNameForColumn(partDorisCol), EscapeDorisBacktickIdent(partDorisCol)))
 			}
 		}
 	}
@@ -210,7 +210,7 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 
 	keyCols := "`_id`"
 	if partInterval != "" && partDorisCol != "" {
-		keyCols = fmt.Sprintf("`_id`, `%s`", escapeDorisBacktickIdent(partDorisCol))
+		keyCols = fmt.Sprintf("`_id`, `%s`", EscapeDorisBacktickIdent(partDorisCol))
 	}
 	keyClause := fmt.Sprintf("UNIQUE KEY(%s)", keyCols)
 	if keyModel == "duplicate" {
@@ -218,7 +218,7 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	}
 	partitionClause := ""
 	if partInterval != "" && partDorisCol != "" {
-		partitionClause = fmt.Sprintf("\nAUTO PARTITION BY RANGE (date_trunc(`%s`, '%s')) ()", escapeDorisBacktickIdent(partDorisCol), partInterval)
+		partitionClause = fmt.Sprintf("\nAUTO PARTITION BY RANGE (date_trunc(`%s`, '%s')) ()", EscapeDorisBacktickIdent(partDorisCol), partInterval)
 	}
 
 	var bucketClause string
@@ -277,8 +277,8 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 			"PROPERTIES (\n"+
 			"%s\n"+
 			");",
-		escapeDorisBacktickIdent(s.DorisDB),
-		escapeDorisBacktickIdent(s.DorisTable),
+		EscapeDorisBacktickIdent(s.DorisDB),
+		EscapeDorisBacktickIdent(s.DorisTable),
 		strings.Join(allDefs, ",\n"),
 		keyClause,
 		partitionClause,
@@ -418,8 +418,8 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 			}
 		}
 	}
-	newDBIdent := escapeDorisBacktickIdent(newSchema.DorisDB)
-	newTblIdent := escapeDorisBacktickIdent(newSchema.DorisTable)
+	newDBIdent := EscapeDorisBacktickIdent(newSchema.DorisDB)
+	newTblIdent := EscapeDorisBacktickIdent(newSchema.DorisTable)
 	if strings.EqualFold(strings.TrimSpace(newSchema.IndexMode), "time_series") {
 		if !existingCols["__tsid"] {
 			existingCols["__tsid"] = true
@@ -711,8 +711,8 @@ func GeneratePromoteVariantFieldDDL(s *IndexSchema, esFieldPath string, esType s
 		binding.Kind = StoragePromotedArray
 		binding.DorisType = DorisString
 	}
-	dbIdent := escapeDorisBacktickIdent(s.DorisDB)
-	tblIdent := escapeDorisBacktickIdent(s.DorisTable)
+	dbIdent := EscapeDorisBacktickIdent(s.DorisDB)
+	tblIdent := EscapeDorisBacktickIdent(s.DorisTable)
 	colDef, idxDef := buildColumnAndIndexDDL(binding)
 	var stmts []string
 	if colDef != "" {

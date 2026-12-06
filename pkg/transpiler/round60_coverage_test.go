@@ -274,22 +274,22 @@ func TestRound60Coverage_LimitsAndCollapseValidation(t *testing.T) {
 		t.Fatalf("unexpected isNumericMetricAggKind classification")
 	}
 
-	if err := validateTermsIncludeExcludeForBinding("count_long", schema.FieldBinding{ESType: "long"}, nil); err != nil {
+	if err := validateTermsIncludeExcludeForBindingNamed("terms", "count_long", schema.FieldBinding{ESType: "long"}, nil); err != nil {
 		t.Fatalf("unexpected nil termsSpec error: %v", err)
 	}
-	if err := validateTermsIncludeExcludeForBinding("count_long", schema.FieldBinding{}, &esast.TermsAggSpec{Include: "1.*"}); err != nil {
+	if err := validateTermsIncludeExcludeForBindingNamed("terms", "count_long", schema.FieldBinding{}, &esast.TermsAggSpec{Include: "1.*"}); err != nil {
 		t.Fatalf("unexpected empty ESType error: %v", err)
 	}
-	if err := validateTermsIncludeExcludeForBinding("category", schema.FieldBinding{ESType: "keyword"}, &esast.TermsAggSpec{Include: "a.*", Exclude: "b.*"}); err != nil {
+	if err := validateTermsIncludeExcludeForBindingNamed("terms", "category", schema.FieldBinding{ESType: "keyword"}, &esast.TermsAggSpec{Include: "a.*", Exclude: "b.*"}); err != nil {
 		t.Fatalf("expected keyword regex include/exclude to succeed, got %v", err)
 	}
-	if err := validateTermsIncludeExcludeForBinding("count_long", schema.FieldBinding{ESType: "long"}, &esast.TermsAggSpec{Include: "1.*"}); err == nil {
+	if err := validateTermsIncludeExcludeForBindingNamed("terms", "count_long", schema.FieldBinding{ESType: "long"}, &esast.TermsAggSpec{Include: "1.*"}); err == nil {
 		t.Fatalf("expected string include pattern on long field to fail")
 	}
-	if err := validateTermsIncludeExcludeForBinding("client_ip", schema.FieldBinding{ESType: "ip"}, &esast.TermsAggSpec{Exclude: "10\\..*"}); err == nil {
+	if err := validateTermsIncludeExcludeForBindingNamed("terms", "client_ip", schema.FieldBinding{ESType: "ip"}, &esast.TermsAggSpec{Exclude: "10\\..*"}); err == nil {
 		t.Fatalf("expected string exclude pattern on ip field to fail")
 	}
-	if err := validateTermsIncludeExcludeForBinding("count_long", schema.FieldBinding{ESType: "long"}, &esast.TermsAggSpec{Include: []any{1, 2}}); err != nil {
+	if err := validateTermsIncludeExcludeForBindingNamed("terms", "count_long", schema.FieldBinding{ESType: "long"}, &esast.TermsAggSpec{Include: []any{1, 2}}); err != nil {
 		t.Fatalf("expected array include on long field to succeed, got %v", err)
 	}
 }

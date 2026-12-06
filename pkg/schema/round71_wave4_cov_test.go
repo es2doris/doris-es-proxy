@@ -30,6 +30,7 @@ import (
 func boolPtrR71W4(b bool) *bool { return &b }
 
 func TestRound71Wave4_HistogramAndRangeAndVectorAndFlattened(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC)
 	getNow := func() time.Time { return now }
 
@@ -183,6 +184,7 @@ func TestRound71Wave4_HistogramAndRangeAndVectorAndFlattened(t *testing.T) {
 }
 
 func TestRound71Wave4_NestedCleaningAndVariantAndDateAndIP(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC)
 	getNow := func() time.Time { return now }
 
@@ -362,6 +364,7 @@ func TestRound71Wave4_NestedCleaningAndVariantAndDateAndIP(t *testing.T) {
 }
 
 func TestRound71Wave4_ShredDocumentAndCoercionEdges(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC)
 
 	// coerceScalarBindingForDorisWithSchema edge cases
@@ -496,6 +499,7 @@ func TestRound71Wave4_ShredDocumentAndCoercionEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_ExtraShredderEdges(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC)
 	getNow := func() time.Time { return now }
 
@@ -716,6 +720,7 @@ func TestRound71Wave4_ExtraShredderEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_RemainingShredderEdges(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC)
 	getNow := func() time.Time { return now }
 
@@ -868,6 +873,7 @@ func TestRound71Wave4_RemainingShredderEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_CleanNestedVectorsAndShredder2(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC)
 
 	// cleanMalformedNestedLeafInMap & cleanMalformedNestedLeafValue
@@ -943,6 +949,7 @@ func TestRound71Wave4_CleanNestedVectorsAndShredder2(t *testing.T) {
 }
 
 func TestRound71Wave4_ShredderFinalTailEdges(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 	enabledTrue := true
 	idx := &IndexSchema{

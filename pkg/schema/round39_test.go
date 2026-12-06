@@ -22,6 +22,7 @@ func shredRound39ToMap(t *testing.T, s *IndexSchema, id string, raw string) map[
 }
 
 func TestRound39_F1_EnabledFalseAndIndexFalse(t *testing.T) {
+	t.Parallel()
 	f := false
 	raw := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -95,6 +96,7 @@ func TestRound39_F1_EnabledFalseAndIndexFalse(t *testing.T) {
 }
 
 func TestRound39_F2_LeafFieldRejectsJSONObject(t *testing.T) {
+	t.Parallel()
 	tr := true
 	raw := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -136,6 +138,7 @@ func TestRound39_F2_LeafFieldRejectsJSONObject(t *testing.T) {
 }
 
 func TestRound39_F3_CopyToCustomMultiFieldsAndNestedCoerce(t *testing.T) {
+	t.Parallel()
 	f := false
 	raw := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{

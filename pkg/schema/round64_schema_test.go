@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound64_F8_DDLStopwordsNoneAndAlterWidening(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -86,6 +87,7 @@ func TestRound64_F8_DDLStopwordsNoneAndAlterWidening(t *testing.T) {
 }
 
 func TestRound64_F8_ES8DynamicStrings_DenseVector50Strings_And_MetricsNoSubobjects(t *testing.T) {
+	t.Parallel()
 	// 1. ES8Mode infers dynamic short strings as text + .keyword(ignore_above:256)
 	baseSpec := &esast.MappingSpec{Dynamic: true}
 	idx8 := CompileIndexSchema("es_db", "r64_dyn8", baseSpec)
@@ -151,6 +153,7 @@ func TestRound64_F8_ES8DynamicStrings_DenseVector50Strings_And_MetricsNoSubobjec
 }
 
 func TestRound64_F2_F14_F18_WildcardNullValue_RuntimeGeoShape_SelfCopyTo_CustomNormalizer(t *testing.T) {
+	t.Parallel()
 	// 1. wildcard + null_value, self copy_to, runtime geo_shape, custom pattern_replace normalizer (`40_token_filters.yml`)
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -230,6 +233,7 @@ func TestRound64_F2_F14_F18_WildcardNullValue_RuntimeGeoShape_SelfCopyTo_CustomN
 }
 
 func TestRound64_F11_F15_F16_Dates_LocaleFR_DateNanosError_GeoPointNull_InnerHitsNoSource(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2025, 6, 15, 12, 0, 0, 0, time.UTC)
 
 	// 1. `"2005||/y"` guard in Millis & Nanos + compound format
@@ -387,6 +391,7 @@ func TestRound64_F11_F15_F16_Dates_LocaleFR_DateNanosError_GeoPointNull_InnerHit
 }
 
 func TestRound64_P1_9_And_F5_SyntheticSourceGaps(t *testing.T) {
+	t.Parallel()
 	// P1-9: `aggregate_metric_double` value_count >= 2^63 must reject before int64(v) overflow
 	var amdSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{

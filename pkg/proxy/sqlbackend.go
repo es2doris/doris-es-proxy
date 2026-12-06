@@ -62,12 +62,12 @@ func stripRawDSNMultiStatements(dsn string) string {
 }
 
 func sanitizeAndEscapeDorisIdent(ident string) string {
-	return strings.ReplaceAll(schema.SanitizeDorisIdentifier(ident), "`", "``")
+	return schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(ident))
 }
 
 func escapeDorisDBIdent(db string) string {
 	clean := strings.ReplaceAll(strings.TrimSpace(db), "\x00", "")
-	return strings.ReplaceAll(clean, "`", "``")
+	return schema.EscapeDorisBacktickIdent(clean)
 }
 
 // ApplyDSNAuth injects `user` and `password` into a go-sql-driver/mysql DSN when the DSN does
@@ -1302,10 +1302,6 @@ func injectRawDocSelectIntoHitsSQL(q string) (string, bool) {
 	return injectHitsSelectColumns(q, true, false)
 }
 
-func injectRawDocAndRoutingSelectIntoHitsSQL(q string) (string, bool) {
-	return injectHitsSelectColumns(q, true, true)
-}
-
 func injectHitsSelectColumns(q string, includeRawDoc, includeRouting bool) (string, bool) {
 	if !includeRawDoc && !includeRouting {
 		return q, false
@@ -2208,10 +2204,6 @@ func (b *DorisSQLBackend) filterPointCandidatesByCaps(dbName, table string, cand
 		return candidates[len(candidates)-1:]
 	}
 	return filtered
-}
-
-func (b *DorisSQLBackend) recordPointTableColCaps(dbName, table string, cols []string) {
-	b.recordPointTableColCapsWithCtx(context.Background(), dbName, table, cols)
 }
 
 func (b *DorisSQLBackend) recordPointTableColCapsWithCtx(ctx context.Context, dbName, table string, cols []string) {

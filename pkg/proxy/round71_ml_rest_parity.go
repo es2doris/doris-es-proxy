@@ -915,10 +915,6 @@ func indexMLDocument(s *Server, indexName, docID string, doc map[string]any) err
 	return s.streamLoadWithDocIDs(ctx, tableName, append(shredded, '\n'), []string{docID}, true)
 }
 
-func queryMLResultsDocs(s *Server, targetIndex string, query map[string]any, size int) ([]map[string]any, int, string, string) {
-	return queryMLResultsDocsWithReq(s, nil, targetIndex, query, size)
-}
-
 func queryMLResultsDocsWithReq(s *Server, r *http.Request, targetIndex string, query map[string]any, size int) ([]map[string]any, int, string, string) {
 	if s == nil {
 		return nil, http.StatusOK, "", ""

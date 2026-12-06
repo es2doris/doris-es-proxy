@@ -227,10 +227,6 @@ func isNumericMetricAggKind(aggKind string) bool {
 	}
 }
 
-func validateTermsIncludeExcludeForBinding(field string, b schema.FieldBinding, termsSpec *esast.TermsAggSpec) error {
-	return validateTermsIncludeExcludeForBindingNamed("terms", field, b, termsSpec)
-}
-
 func validateTermsIncludeExcludeForBindingNamed(aggName, field string, b schema.FieldBinding, termsSpec *esast.TermsAggSpec) error {
 	if termsSpec == nil || termsSpec.Script != nil || field == "" {
 		return nil

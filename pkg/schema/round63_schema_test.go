@@ -30,6 +30,7 @@ import (
 )
 
 func TestRound63_F29_RecursiveDeepCloneZeroSharedReferences(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	err := json.Unmarshal([]byte(`{
 		"_size": {"enabled": true},
@@ -248,6 +249,7 @@ func TestRound63_F27_SchemaAwareScriptEvaluatorAndLookupSerialization(t *testing
 }
 
 func TestRound63_F5_SyntheticSourceFidelity(t *testing.T) {
+	t.Parallel()
 	// 1. Invalid `_source.mode` rejected even when `properties` is empty
 	var badSrcSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{"_source":{"mode":"bogus"}}`), &badSrcSpec)
@@ -420,6 +422,7 @@ func TestRound63_F5_SyntheticSourceFidelity(t *testing.T) {
 }
 
 func TestRound63_F4_TSDBExactHashesMultiDimsRoutingAndLogsDBSort(t *testing.T) {
+	t.Parallel()
 	// 1. Exact upstream `_tsid` for `unsigned_long` (`mapper-unsigned-long/70_time_series.yml`)
 	var ulSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{
@@ -537,6 +540,7 @@ func TestRound63_F4_TSDBExactHashesMultiDimsRoutingAndLogsDBSort(t *testing.T) {
 }
 
 func TestRound63_F11_HexByteAutoDimsAndNullValues(t *testing.T) {
+	t.Parallel()
 	// 1. Hex `byte` dynamic Auto-Dims works for BOTH `index: false` and `index: true` (`170_knn_search_hex_encoded_byte_vectors.yml:209-210`)
 	var hexSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{
@@ -623,6 +627,7 @@ func TestRound63_F11_HexByteAutoDimsAndNullValues(t *testing.T) {
 }
 
 func TestRound63_F1_SizeMurmur3CountedKeywordAggregateMetricAndAnnotatedText(t *testing.T) {
+	t.Parallel()
 	// 1. `_size`, `murmur3`, `counted_keyword`, `aggregate_metric_double`, and `annotated_text`
 	var spec esast.MappingSpec
 	err := json.Unmarshal([]byte(`{
@@ -758,6 +763,7 @@ func TestRound63_F1_SizeMurmur3CountedKeywordAggregateMetricAndAnnotatedText(t *
 }
 
 func TestRound63_AdditionalValidationSyntheticTSDBAndAlterCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. `ValidateSizeMetaSpec` & `ExtractIgnoreDynamicBeyondLimitSetting` edge cases
 	if enabled, explicit, err := ValidateSizeMetaSpec(map[string]any{"enabled": "true"}); err != nil || !enabled || !explicit {
 		t.Fatalf("expected _size.enabled=\"true\" valid, got %v %v %v", enabled, explicit, err)
@@ -1019,6 +1025,7 @@ func TestRound63_AdditionalValidationSyntheticTSDBAndAlterCoverage(t *testing.T)
 }
 
 func TestRound63_SchemaInferDynamicRuntimeTemplatesAndNestedShredCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. `InferDynamicRuntimeFieldsFromDocs` (`dynamic: "runtime"`) across scalar types, arrays, nested objects, and type widening
 	var rtBase esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{

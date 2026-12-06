@@ -3003,10 +3003,6 @@ type flsRuleR68 struct {
 	excepts  []string
 }
 
-func (s *Server) resolveFLSRulesByTargetLockedR68(roleMaps []map[string]any, targets []string) map[string]flsRuleR68 {
-	return s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, "")
-}
-
 func (s *Server) resolveFLSRulesByTargetForRawLockedR71(roleMaps []map[string]any, targets []string, requestedRawTarget string) map[string]flsRuleR68 {
 	rulesByIdx := make(map[string]flsRuleR68)
 	for _, tgt := range targets {

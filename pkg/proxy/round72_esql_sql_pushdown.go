@@ -2016,10 +2016,6 @@ type sqlPushedGroupBucketR73 struct {
 	metricVals map[string]any
 }
 
-func bindSQLPushedMetricsR73(e sqlExpr, metrics map[string]any) sqlExpr {
-	return bindSQLPushedMetricsWithRepR74(e, nil, metrics)
-}
-
 func bindSQLPushedMetricsWithRepR74(e sqlExpr, rep map[string]any, metrics map[string]any) sqlExpr {
 	if e == nil {
 		return nil

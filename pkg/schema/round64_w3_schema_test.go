@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound64W3SingleObjectNestedParentID(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {

@@ -48,6 +48,7 @@ func assertAlterColumnsBeforeIndexesR66(t *testing.T, stmts []string) {
 }
 
 func TestRound66GenerateAlterTableDDLColumnsBeforeIndexes(t *testing.T) {
+	t.Parallel()
 	oldSpec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"legacy": {Type: "keyword", Index: ptrBoolR66Schema(false)},
@@ -83,6 +84,7 @@ func TestRound66GenerateAlterTableDDLColumnsBeforeIndexes(t *testing.T) {
 }
 
 func TestRound66GeneratePromoteVariantFieldDDLColumnsBeforeIndexes(t *testing.T) {
+	t.Parallel()
 	sch := CompileIndexSchema("es_db", "tbl", &esast.MappingSpec{})
 	stmts := GeneratePromoteVariantFieldDDL(sch, "dyn_title", "text")
 	assertAlterColumnsBeforeIndexesR66(t, stmts)
@@ -92,6 +94,7 @@ func TestRound66GeneratePromoteVariantFieldDDLColumnsBeforeIndexes(t *testing.T)
 }
 
 func TestRound66PartitionAlterDDLColumnsBeforeIndexes(t *testing.T) {
+	t.Parallel()
 	if got := partitionAlterDDLColumnsBeforeIndexes(nil); got != nil {
 		t.Fatalf("expected nil slice for nil input, got %v", got)
 	}

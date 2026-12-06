@@ -589,7 +589,7 @@ func TestRound63_DorisSQLBackend_RoutingProjectionFallbackAndBEAllowlist(t *test
 	}
 
 	// Verify wrapped_union_all rewrote outer SELECT with passthrough `_raw_doc`, `_routing` and inner branches with CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing`.
-	rewrittenWrapped, okWrap := injectRawDocAndRoutingSelectIntoHitsSQL(hitsShapes[4].sql)
+	rewrittenWrapped, okWrap := injectHitsSelectColumns(hitsShapes[4].sql, true, true)
 	if !okWrap || !strings.HasPrefix(rewrittenWrapped, "SELECT `_id`, `_version`, `_source`, `_raw_doc`, `_routing`, `_score`") || strings.Count(rewrittenWrapped, "CAST(`_doc` AS STRING) AS `_raw_doc`, `_routing`") != 2 {
 		t.Fatalf("unexpected wrapped UNION ALL rewrite: %s", rewrittenWrapped)
 	}

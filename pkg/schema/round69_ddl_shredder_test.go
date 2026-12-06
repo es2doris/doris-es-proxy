@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound69DDLAndShredderFixes(t *testing.T) {
+	t.Parallel()
 	spec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"msg":     {Type: "keyword"},
@@ -155,6 +156,7 @@ func TestRound69DDLAndShredderFixes(t *testing.T) {
 }
 
 func TestRound69SchemaCoverageTopUp(t *testing.T) {
+	t.Parallel()
 	tr := true
 	fa := false
 	int2 := 2
@@ -393,6 +395,7 @@ func TestRound69SchemaCoverageTopUp(t *testing.T) {
 }
 
 func TestRound69SchemaCoverageTopUp2(t *testing.T) {
+	t.Parallel()
 	tr := true
 
 	// 1. ValidateMappingSpec runtime errors & alias metadata/size validation.
@@ -537,6 +540,7 @@ func TestRound69SchemaCoverageTopUp2(t *testing.T) {
 }
 
 func TestRound69_ShredDocumentAutoPartitionDateTime(t *testing.T) {
+	t.Parallel()
 	sc := CompileIndexSchema("es_db", "r69_autopart_shred", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"@timestamp": {Type: "date"},

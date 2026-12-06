@@ -464,6 +464,7 @@ func TestRound59_F0_ActionBuilderPathsAndEscaping(t *testing.T) {
 }
 
 func TestRound59_F0_NDJSONContentTypeCatchRequestAndYAMLResponse(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	gotContentTypes := make(map[string]string)
 
@@ -861,6 +862,7 @@ func TestRound59_F1_CompileComplianceRegexDotallFlagsAndStash(t *testing.T) {
 }
 
 func TestRound59_F1_YAMLAnchorsAliasesMergeKeysMultilineEscapesAndFlowColons(t *testing.T) {
+	t.Parallel()
 	// 1. Anchors, aliases, deep-clone isolation, merge keys (<<: *a and <<: [*a, *b]), and per-doc scope
 	yamlSrc := `
 ---

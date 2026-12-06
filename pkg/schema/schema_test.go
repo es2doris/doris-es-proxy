@@ -90,6 +90,7 @@ func buildOpenMetadataTestSchema(t *testing.T) *IndexSchema {
 }
 
 func TestGenerateCreateTableDDL(t *testing.T) {
+	t.Parallel()
 	s := buildOpenMetadataTestSchema(t)
 	ddl := GenerateCreateTableDDL(s)
 
@@ -118,6 +119,7 @@ func TestGenerateCreateTableDDL(t *testing.T) {
 }
 
 func TestShredDocument_PreservesSourceAndPopulatesPromotedAndNestedColumns(t *testing.T) {
+	t.Parallel()
 	s := buildOpenMetadataTestSchema(t)
 	rawDoc := `{"name":"Customer_Orders","serviceType":"BigQuery","deleted":false,"tags":[{"tagFQN":"PII.Sensitive"},{"tagFQN":"Finance"}],"columns":[{"name":"user_id","dataType":"INT","tags":[{"tagFQN":"PII.Sensitive"}]},{"name":"created_at","dataType":"TIMESTAMP","tags":[{"tagFQN":"Tier.Tier1"}]}]}`
 
@@ -157,6 +159,7 @@ func TestShredDocument_PreservesSourceAndPopulatesPromotedAndNestedColumns(t *te
 }
 
 func TestInferMergeAlterPromoteAndDateMath(t *testing.T) {
+	t.Parallel()
 	// 1. InferMappingFromSampleDocs across strings, long text, ISO dates, ints, floats, booleans, nested objects, and arrays
 	longText := strings.Repeat("word ", 30)
 	samples := []json.RawMessage{
@@ -326,6 +329,7 @@ func mustNow() (t time.Time) {
 }
 
 func TestSchemaRound28ComprehensiveCoverage(t *testing.T) {
+	t.Parallel()
 	now := mustNow()
 
 	// 1. coerceScalarForDoris across DorisBigInt, DorisInt (32-bit clamping), DorisDouble, DorisBoolean, DorisVarchar, DorisString
@@ -472,6 +476,7 @@ func TestSchemaRound28ComprehensiveCoverage(t *testing.T) {
 }
 
 func TestRound29SchemaPromoteVariantNestedRootGuardNilResolveAndShredIgnoreAbove(t *testing.T) {
+	t.Parallel()
 	rawMap := `{
 		"properties": {
 			"code": {"type": "keyword", "ignore_above": 5, "copy_to": "summary"},
@@ -562,6 +567,7 @@ func TestRound29SchemaPromoteVariantNestedRootGuardNilResolveAndShredIgnoreAbove
 }
 
 func TestRound30CopyToKeywordCompanionAndNestedTextKeywordArray(t *testing.T) {
+	t.Parallel()
 	// 1. Non-text copy_to target with .keyword companion AND nested text copy_to target with .keyword companion
 	rawMap := `{
 		"properties": {
@@ -642,6 +648,7 @@ func TestRound30CopyToKeywordCompanionAndNestedTextKeywordArray(t *testing.T) {
 }
 
 func TestRound31PromoteTextVariantNestedCopyToNormalizerAndTypeWidening(t *testing.T) {
+	t.Parallel()
 	// Fix 6: GeneratePromoteVariantFieldDDL for "text" creates companion f__<field>__keyword column + inverted index,
 	// and promoting "<field>.keyword" when <field> is already promoted creates f__<field>__keyword
 	sch := CompileIndexSchema("db", "r31_promote_idx", &esast.MappingSpec{})
@@ -724,6 +731,7 @@ func TestRound31PromoteTextVariantNestedCopyToNormalizerAndTypeWidening(t *testi
 }
 
 func TestRound32NullLeadingArraysNestedKwNullValueAndCopyToAlterDDL(t *testing.T) {
+	t.Parallel()
 	// Fix 3 & Fix 4: ShredDocument handles [null, 42] on scalar fields, [null, "hello"] on text fields,
 	// and nested .keyword companion null_value without clobbering parent text field
 	var spec esast.MappingSpec
@@ -794,6 +802,7 @@ func TestRound32NullLeadingArraysNestedKwNullValueAndCopyToAlterDDL(t *testing.T
 }
 
 func TestRound33CustomDateFormatCoerceAndIgnoreMalformed(t *testing.T) {
+	t.Parallel()
 	// F1: Custom date formats ("yyyy/MM/dd||epoch_millis", "dd/MM/yyyy", "basic_date", "epoch_second")
 	// and F2: coerce: false, ignore_malformed: true, and DeepMergeMappingProperties preserving scaling_factor/coerce/ignore_malformed
 	var baseSpec, extraSpec esast.MappingSpec
@@ -864,6 +873,7 @@ func TestRound33CustomDateFormatCoerceAndIgnoreMalformed(t *testing.T) {
 }
 
 func TestRound34FlatDottedKeysDateNanosEpochNanosAndAliasKeyword(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -953,6 +963,7 @@ func TestRound34FlatDottedKeysDateNanosEpochNanosAndAliasKeyword(t *testing.T) {
 }
 
 func TestRound41ShredderStrictValidationDynamicFalseDenseVectorAndDDL(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"dynamic": false,
@@ -1072,6 +1083,7 @@ func TestRound41ShredderStrictValidationDynamicFalseDenseVectorAndDDL(t *testing
 }
 
 func TestRound42ShredderNestedEnabledFalseMultiFieldIgnoreMalformedMappingCompatAndPromoteDDL(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"dynamic": false,
@@ -1209,6 +1221,7 @@ func TestRound42ShredderNestedEnabledFalseMultiFieldIgnoreMalformedMappingCompat
 }
 
 func TestRound43TextPromotionGuardImplicitObjectEnabledCopyToMultiFieldsAllTextAndGeohash(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -1319,6 +1332,7 @@ func TestRound43TextPromotionGuardImplicitObjectEnabledCopyToMultiFieldsAllTextA
 }
 
 func TestRound44SchemaNestedCompatibilityPromoteTextAndShredderAllText(t *testing.T) {
+	t.Parallel()
 	// F4: ValidateMappingUpdateCompatibility allows adding sub-properties to an existing nested field without repeating "type": "nested"
 	var oldNestedSpec, newNestedSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{
@@ -1410,6 +1424,7 @@ func TestRound44SchemaNestedCompatibilityPromoteTextAndShredderAllText(t *testin
 }
 
 func TestRound45SchemaWildcardsNumericBoundsAndIgnoreMalformed(t *testing.T) {
+	t.Parallel()
 	ignoreMalformedTrue := true
 	ignoreMalformedFalse := false
 	spec := esast.MappingSpec{
@@ -1491,6 +1506,7 @@ func TestRound45SchemaWildcardsNumericBoundsAndIgnoreMalformed(t *testing.T) {
 }
 
 func TestRound46SchemaDottedMappingsDateMathAndNestedIgnoreMalformed(t *testing.T) {
+	t.Parallel()
 	ignoreMalformedTrue := true
 	spec := esast.MappingSpec{
 		Dynamic: "strict",
@@ -1572,6 +1588,7 @@ func TestRound46SchemaDottedMappingsDateMathAndNestedIgnoreMalformed(t *testing.
 }
 
 func TestRound47SchemaAndShredderSpecCompliance(t *testing.T) {
+	t.Parallel()
 	// F5 & F6 & F9: Range field types, search_as_you_type, completion, token_count, annotated-text, nested constant_keyword, flat dotted nested keys, empty nested prefilter guard
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -1764,6 +1781,7 @@ func TestRound47SchemaAndShredderSpecCompliance(t *testing.T) {
 }
 
 func TestRound48SchemaAndShredderSpecCompliance(t *testing.T) {
+	t.Parallel()
 	// F14, F15, F16, F17
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -1880,6 +1898,7 @@ func TestRound48SchemaAndShredderSpecCompliance(t *testing.T) {
 }
 
 func TestRound49SchemaAndShredderSpecCompliance(t *testing.T) {
+	t.Parallel()
 	// F13: unsigned_long in (math.MaxInt64, math.MaxUint64] preserved in _doc, array, and nested subfield
 	var uSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{
@@ -2003,6 +2022,7 @@ func TestRound49SchemaAndShredderSpecCompliance(t *testing.T) {
 }
 
 func TestRound50ShredderNestedRangeArrayNullValueAndCopyToGuards(t *testing.T) {
+	t.Parallel()
 	ignoreTrue := true
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -2103,6 +2123,7 @@ func TestRound50ShredderNestedRangeArrayNullValueAndCopyToGuards(t *testing.T) {
 }
 
 func TestRound51SchemaAliasAndShredderF15F16(t *testing.T) {
+	t.Parallel()
 	// F15: ValidateMappingSpec rejects invalid alias mappings
 	invalidAliases := []*esast.MappingSpec{
 		// Missing path
@@ -2208,6 +2229,7 @@ func TestRound51SchemaAliasAndShredderF15F16(t *testing.T) {
 }
 
 func TestRound52SchemaAndShredderF15ToF17(t *testing.T) {
+	t.Parallel()
 	// F15: scaled_float requires scaling_factor > 0; constant_keyword rejects non-scalar value
 	for _, badMapping := range []string{
 		`{"properties":{"price":{"type":"scaled_float"}}}`,
@@ -2321,6 +2343,7 @@ func TestRound52SchemaAndShredderF15ToF17(t *testing.T) {
 }
 
 func TestRound53SchemaAndShredderF15F16(t *testing.T) {
+	t.Parallel()
 	// F15: ValidateMappingSpec rejects unknown types, invalid dynamic modes, bad dense_vector dims/similarity,
 	// null_value on text/flattened/nested/object, negative ignore_above, invalid index_prefixes, and invalid join relations.
 	for _, badMapping := range []string{
@@ -2425,6 +2448,7 @@ func TestRound53SchemaAndShredderF15F16(t *testing.T) {
 }
 
 func TestRound54SchemaAndShredderF12F13F14(t *testing.T) {
+	t.Parallel()
 	// F12: ValidateMappingSpec validates runtime and dynamic_templates even when properties is empty, plus copy_to validation
 	for _, badMapping := range []string{
 		`{"runtime":{"bad_rt":{"type":"nonexistent_rt_type"}}}`,
@@ -2564,6 +2588,7 @@ func TestRound54SchemaAndShredderF12F13F14(t *testing.T) {
 }
 
 func TestRound55SchemaAndShredderF12ToF14(t *testing.T) {
+	t.Parallel()
 	// F12 & F13: finalizeCompiledSlices sets DorisType=DorisString on copy_to StoragePromotedArray targets,
 	// visits flattened copy_to sources, and preserves exact uint64 (> math.MaxInt64) on unsigned_long copy_to targets.
 	var spec esast.MappingSpec
@@ -2663,6 +2688,7 @@ func TestRound55SchemaAndShredderF12ToF14(t *testing.T) {
 }
 
 func TestRound56SchemaAndShredderF12ToF16(t *testing.T) {
+	t.Parallel()
 	// --- F12: subobjects: false in ValidateMappingSpec & ShredDocument ---
 	invalidSubobjMappings := []string{
 		`{"properties":{"k":{"type":"keyword","subobjects":false}}}`,
@@ -2952,6 +2978,7 @@ func TestRound56SchemaAndShredderF12ToF16(t *testing.T) {
 }
 
 func TestRound57SchemaAndShredderValidation(t *testing.T) {
+	t.Parallel()
 	// F13: alias mapping rejects any parameter other than type and path
 	badAliasMappings := []string{
 		`{"properties":{"real":{"type":"keyword"},"al":{"type":"alias","path":"real","index":true}}}`,
@@ -3171,6 +3198,7 @@ func TestRound57SchemaAndShredderValidation(t *testing.T) {
 }
 
 func TestRound58SchemaAndShredder_F10ToF15(t *testing.T) {
+	t.Parallel()
 	// F10: date_range exclusive gt date-only & rounded date-math roundUp
 	var drSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{"properties":{"dr":{"type":"date_range"}}}`), &drSpec); err != nil {
@@ -3402,6 +3430,7 @@ func TestRound58SchemaAndShredder_F10ToF15(t *testing.T) {
 }
 
 func TestRound59_SchemaDDLShredderCompliance(t *testing.T) {
+	t.Parallel()
 	// F10: unsigned_long DorisLargeInt DDL & exact uint64 shredding + signed long overflow rejection
 	var f10Spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{

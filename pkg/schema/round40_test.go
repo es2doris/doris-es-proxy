@@ -9,6 +9,7 @@ import (
 )
 
 func TestRound40_F3_ShredScalarOrObjectUnderArrayPath(t *testing.T) {
+	t.Parallel()
 	raw := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"tags": {
@@ -40,6 +41,7 @@ func TestRound40_F3_ShredScalarOrObjectUnderArrayPath(t *testing.T) {
 }
 
 func TestRound40_F4_EnabledFalseWithDottedDocumentKeys(t *testing.T) {
+	t.Parallel()
 	f := false
 	raw := &esast.MappingSpec{
 		Dynamic: "strict",
@@ -85,6 +87,7 @@ func TestRound40_F4_EnabledFalseWithDottedDocumentKeys(t *testing.T) {
 }
 
 func TestRound40_F5_AliasToEnabledFalseAndChainedAliases(t *testing.T) {
+	t.Parallel()
 	f := false
 	raw := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -135,6 +138,7 @@ func TestRound40_F5_AliasToEnabledFalseAndChainedAliases(t *testing.T) {
 }
 
 func TestRound40_F6_GenerateAlterTableDDLUpdatesAliasesToWidenedArrays(t *testing.T) {
+	t.Parallel()
 	rawOld := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"tag":       {Type: "keyword"},

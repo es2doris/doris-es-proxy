@@ -301,6 +301,7 @@ func TestSpecSchemaValidatorSyntheticConstructs(t *testing.T) {
 }
 
 func TestSpecSchemaValidatorLiveUpstreamSchema(t *testing.T) {
+	t.Parallel()
 	schemaPath := filepath.Join(conformanceCacheBaseDir(), "es-specification", "output", "schema", "schema.json")
 	if _, err := os.Stat(schemaPath); err != nil {
 		if os.Getenv("CONFORMANCE_REQUIRE_UPSTREAM") == "1" {

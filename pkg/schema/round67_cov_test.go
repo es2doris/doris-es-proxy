@@ -29,6 +29,7 @@ import (
 func boolPtrR67(b bool) *bool { return &b }
 
 func TestRound67DorisDDLOptionsAndANN(t *testing.T) {
+	t.Parallel()
 	if got := GenerateCreateTableDDLWithOptions(nil, DorisDDLOptions{}); got != "" {
 		t.Fatalf("expected empty DDL for nil schema, got %q", got)
 	}
@@ -182,6 +183,7 @@ func TestRound67DorisDDLOptionsAndANN(t *testing.T) {
 }
 
 func TestRound67MappingHashAndPrecomputations(t *testing.T) {
+	t.Parallel()
 	mkSpec := func() *esast.MappingSpec {
 		return &esast.MappingSpec{
 			Properties: map[string]esast.FieldProperty{
@@ -447,6 +449,7 @@ func TestRound67ShredderSyntheticTSDBLogsDBAndEdgePaths(t *testing.T) {
 }
 
 func TestRound67SchemaHighROIClusters(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 	// coerceScalarBindingForDorisWithSchema branches

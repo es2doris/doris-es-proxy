@@ -256,7 +256,7 @@ func TestRound70Security_P0_2_AliasAndDataStreamDLSFLSAndFailClosed(t *testing.T
 	// Direct internal check: fail-closed when 0 role entries match a target.
 	s.mu.RLock()
 	roleMaps := []map[string]any{{"indices": []any{map[string]any{"names": []any{"unrelated"}, "privileges": []any{"read"}}}}}
-	flsRules := s.resolveFLSRulesByTargetLockedR68(roleMaps, []string{"tenant_logs_1"})
+	flsRules := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, []string{"tenant_logs_1"}, "")
 	s.mu.RUnlock()
 	if rule, ok := flsRules["tenant_logs_1"]; !ok || !rule.hasGrant || len(rule.grants) != 0 {
 		t.Fatalf("expected fail-closed empty FLS grant rule for 0-matched target, got %+v (ok=%v)", rule, ok)
