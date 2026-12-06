@@ -3841,6 +3841,18 @@ func (s *Server) handleCatPlugins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	list := []map[string]any{}
+	if strings.EqualFold(s.ESDistribution(), "opensearch") {
+		ver := s.effectiveClusterESVersionNumber(r)
+		for _, pn := range []string{"opensearch-security", "opensearch-sql", "opensearch-index-management", "opensearch-neural-search"} {
+			list = append(list, map[string]any{
+				"id":          "doris-es-proxy",
+				"name":        pn,
+				"component":   pn,
+				"version":     ver,
+				"description": pn + " plugin",
+			})
+		}
+	}
 	writeCatResponse(w, r, []string{"id", "name", "component", "version", "description"}, list)
 }
 

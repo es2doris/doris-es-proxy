@@ -1918,8 +1918,27 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 		return t.compileRuleQuery(q.Rule, scoring, nctx)
 	case q.SparseVector != nil:
 		return t.compileSparseVectorQuery(q.SparseVector, scoring, nctx)
+	case q.Hybrid != nil:
+		return t.compileHybridFallbackR74(q.Hybrid, scoring, nctx)
 	}
 	return CompiledQuery{WhereSQL: "TRUE", ScoreSQL: "1.0"}
+}
+
+func (t *Transpiler) compileHybridFallbackR74(hyb *esast.HybridQuerySpec, scoring bool, nctx *nestedCtx) CompiledQuery {
+	if hyb == nil || len(hyb.Queries) == 0 {
+		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+	}
+	bq := &esast.BoolQuery{
+		Should: hyb.Queries,
+	}
+	if hyb.Filter != nil {
+		bq.Filter = esast.QuerySlice{*hyb.Filter}
+	}
+	res := t.compileBool(bq, scoring, nctx)
+	if hyb.Boost != nil && scoring && *hyb.Boost != 1.0 {
+		res.ScoreSQL = fmt.Sprintf("(%.4f * (%s))", *hyb.Boost, res.ScoreSQL)
+	}
+	return res
 }
 
 func (t *Transpiler) compileGeoDistance(gd *esast.GeoDistanceQuery, scoring bool, nctx *nestedCtx) CompiledQuery {

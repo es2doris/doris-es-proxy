@@ -67,6 +67,7 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodGet, http.MethodHead:
+		_ = s.syncCatalogFromBackend(r.Context())
 		s.mu.RLock()
 		if rawID != "" && rawID != "*" && rawID != "_all" && !strings.ContainsAny(rawID, "*?,") {
 			pl, exists := s.searchPipelines[rawID]
@@ -648,6 +649,7 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 		writeJSONWithRequest(w, r, status, recObj)
 
 	case http.MethodGet:
+		_ = s.syncCatalogFromBackend(r.Context())
 		s.mu.RLock()
 		if id != "" {
 			recObj, exists := s.ismPolicies[id]

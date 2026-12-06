@@ -1052,6 +1052,49 @@ func formatSQLTextTableRound63(columns, rows []any) string {
 }
 
 func resolveSQLTableMappedFieldsRound63(s *Server, ctx context.Context, tableExpr string) map[string]string {
+	return resolveSQLTableFieldsR74(s, ctx, tableExpr, false)
+}
+
+func resolveSQLPushdownFieldTypesR74(s *Server, ctx context.Context, tableExpr string) map[string]string {
+	return resolveSQLTableFieldsR74(s, ctx, tableExpr, true)
+}
+
+func extractDataStreamBackingIndicesR74(ds map[string]any) []string {
+	if ds == nil {
+		return nil
+	}
+	var out []string
+	switch list := ds["indices"].(type) {
+	case []any:
+		for _, item := range list {
+			switch m := item.(type) {
+			case map[string]any:
+				if idxName, _ := m["index_name"].(string); idxName != "" {
+					out = append(out, idxName)
+				}
+			case string:
+				if m != "" {
+					out = append(out, m)
+				}
+			}
+		}
+	case []map[string]any:
+		for _, m := range list {
+			if idxName, _ := m["index_name"].(string); idxName != "" {
+				out = append(out, idxName)
+			}
+		}
+	case []string:
+		for _, idxName := range list {
+			if idxName != "" {
+				out = append(out, idxName)
+			}
+		}
+	}
+	return out
+}
+
+func resolveSQLTableFieldsR74(s *Server, ctx context.Context, tableExpr string, includeKeyword bool) map[string]string {
 	if s == nil || strings.TrimSpace(tableExpr) == "" {
 		return nil
 	}
@@ -1062,6 +1105,11 @@ func resolveSQLTableMappedFieldsRound63(s *Server, ctx context.Context, tableExp
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if len(targets) == 0 {
+		if ds := s.dataStreams[tableExpr]; ds != nil {
+			targets = append(targets, extractDataStreamBackingIndicesR74(ds)...)
+		}
+	}
 	out := make(map[string]string)
 	for _, idx := range targets {
 		sch := s.indices[idx]
@@ -1069,7 +1117,7 @@ func resolveSQLTableMappedFieldsRound63(s *Server, ctx context.Context, tableExp
 			continue
 		}
 		for fname, fmeta := range sch.Fields {
-			if strings.HasSuffix(fname, ".keyword") {
+			if !includeKeyword && strings.HasSuffix(fname, ".keyword") {
 				continue
 			}
 			out[fname] = fmeta.ESType

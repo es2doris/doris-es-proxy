@@ -99,7 +99,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if bytes.Contains(bodyBytes, []byte(`"aggs"`)) || bytes.Contains(bodyBytes, []byte(`"aggregations"`)) ||
-		bytes.Contains(bodyBytes, []byte("query_vector_builder")) || bytes.Contains(bodyBytes, []byte("sparse_vector")) {
+		bytes.Contains(bodyBytes, []byte("query_vector_builder")) || bytes.Contains(bodyBytes, []byte("sparse_vector")) ||
+		bytes.Contains(bodyBytes, []byte("text_expansion")) || bytes.Contains(bodyBytes, []byte(`"neural"`)) ||
+		bytes.Contains(bodyBytes, []byte("neural_sparse")) {
 		bodyBytes, ok = s.preprocessSearchBodyRound57(w, r.PathValue("index"), bodyBytes)
 		if !ok {
 			return
@@ -899,6 +901,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			Index              any    `json:"index"`
 			Indices            any    `json:"indices"`
 			SearchType         string `json:"search_type"`
+			SearchPipeline     string `json:"search_pipeline"`
 			Routing            any    `json:"routing"`
 			RestTotalHitsAsInt any    `json:"rest_total_hits_as_int"`
 			TypedKeys          any    `json:"typed_keys"`
@@ -934,6 +937,36 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		hdrRestTotalHits, hasHdrRestTotalHits := parseOptionalBoolAny(hdr.RestTotalHitsAsInt)
 		effRestTotalHits := (hasHdrRestTotalHits && hdrRestTotalHits) || (!hasHdrRestTotalHits && isTruthyBoolQueryParam(r, "rest_total_hits_as_int"))
 
+		var msearchPipeline map[string]any
+		hdrPipe := strings.TrimSpace(hdr.SearchPipeline)
+		if hdrPipe != "_none" && (r.URL == nil || !r.URL.Query().Has("search_pipeline") || strings.TrimSpace(r.URL.Query().Get("search_pipeline")) != "_none") {
+			var spID string
+			var explicitNone bool
+			if r.URL != nil && r.URL.Query().Has("search_pipeline") {
+				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, nil)
+			} else if hdrPipe != "" {
+				spID = hdrPipe
+			} else {
+				var spTargets []string
+				resolvedSPTargets := s.resolveTargetIndices(targetIdx)
+				if len(resolvedSPTargets) > 0 {
+					if authSP, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, targetIdx, resolvedSPTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
+						spTargets = authSP
+					}
+				}
+				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, spTargets)
+			}
+			if !explicitNone && spID != "" {
+				pl := s.getSearchPipelineCopyR71(spID)
+				if pl == nil {
+					responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", spID), ""))
+					continue
+				}
+				msearchPipeline = pl
+				bodyLine = applySearchPipelineRequestProcessorsR71(pl, bodyLine)
+			}
+		}
+
 		var req esast.SearchRequest
 		msearchES8 := s.isES8Mode(r)
 		if bytes.Contains(bodyLine, []byte(`"slice"`)) {
@@ -953,6 +986,27 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		if bytes.Contains(bodyLine, []byte(`"rule"`)) || bytes.Contains(bodyLine, []byte(`"rule_query"`)) || bytes.Contains(bodyLine, []byte(`"retriever"`)) {
 			bodyLine = s.rewriteSearchBodyQueryRules(bodyLine)
+		}
+		if bytes.Contains(bodyLine, []byte(`"semantic"`)) {
+			semW := newBufferedResponseWriter()
+			var okSem bool
+			bodyLine, okSem = s.preprocessSemanticQueriesR69(semW, r, targetIdx, bodyLine)
+			if !okSem {
+				responses = append(responses, decodeBufferedESErrorToMSearchItemR74(semW))
+				continue
+			}
+		}
+		if bytes.Contains(bodyLine, []byte(`"aggs"`)) || bytes.Contains(bodyLine, []byte(`"aggregations"`)) ||
+			bytes.Contains(bodyLine, []byte("query_vector_builder")) || bytes.Contains(bodyLine, []byte("sparse_vector")) ||
+			bytes.Contains(bodyLine, []byte("text_expansion")) || bytes.Contains(bodyLine, []byte(`"neural"`)) ||
+			bytes.Contains(bodyLine, []byte("neural_sparse")) {
+			preW := newBufferedResponseWriter()
+			var okPre bool
+			bodyLine, okPre = s.preprocessSearchBodyRound57(preW, targetIdx, bodyLine)
+			if !okPre {
+				responses = append(responses, decodeBufferedESErrorToMSearchItemR74(preW))
+				continue
+			}
 		}
 		isNegOneAccurate, tthErr := validateRestTotalHitsAsIntWithRawBody(r, bodyLine, effRestTotalHits)
 		if tthErr != "" {
@@ -1128,6 +1182,26 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			resp["pit_id"] = req.PIT.ID
 		}
 		resp["status"] = http.StatusOK
+		if msearchPipeline != nil {
+			if rawProcs, hasProcs := msearchPipeline["response_processors"].([]any); hasProcs && len(rawProcs) > 0 {
+				filteredProcs := rawProcs
+				if bytes.Contains(bodyLine, []byte(`"hybrid"`)) {
+					filteredProcs = make([]any, 0, len(rawProcs))
+					for _, rp := range rawProcs {
+						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); isNorm {
+							continue
+						}
+						if _, isRank := unwrapSearchProcessorConfigR71(rp, "score-ranker-processor"); isRank {
+							continue
+						}
+						filteredProcs = append(filteredProcs, rp)
+					}
+				}
+				if len(filteredProcs) > 0 {
+					applySearchPipelineResponseProcessorsR71(filteredProcs, resp)
+				}
+			}
+		}
 		s.applyDocTypeToSearchResponseRound60(resp, r)
 		hdrTypedKeys, hasHdrTypedKeys := parseOptionalBoolAny(hdr.TypedKeys)
 		if (hasHdrTypedKeys && hdrTypedKeys) || (!hasHdrTypedKeys && isTruthyBoolQueryParam(r, "typed_keys")) {
@@ -1589,6 +1663,9 @@ func (s *Server) executeSearchRequest(
 		}
 	}
 
+	if req != nil && req.Retriever != nil && req.Retriever.Rule != nil {
+		return s.executeRuleRetrieverSearchR74(ctx, httpReq, rawIndexPattern, targets, req, start)
+	}
 	if req != nil && req.Retriever != nil && req.Retriever.TextSimilarityReranker != nil {
 		return s.executeTextSimilarityRerankerSearchR70(ctx, httpReq, rawIndexPattern, targets, req, start)
 	}

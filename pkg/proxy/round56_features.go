@@ -5655,6 +5655,50 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				}
 			}
 
+		case esqlStageHasKeyword(upper, "DEDUP") && len(st) > 5:
+			argStr := strings.TrimSpace(st[5:])
+			keepN := 1
+			toks := strings.Fields(argStr)
+			if len(toks) > 0 {
+				if n, err := strconv.Atoi(toks[0]); err == nil && n > 0 {
+					keepN = n
+					argStr = strings.TrimSpace(argStr[len(toks[0]):])
+				}
+			}
+			var keyFields []string
+			for _, part := range splitESQLTopLevel(argStr, ',') {
+				for _, tok := range strings.Fields(strings.TrimSpace(part)) {
+					if strings.HasPrefix(strings.ToUpper(tok), "CONSECUTIVE=") || strings.HasPrefix(strings.ToUpper(tok), "KEEPEMPTY=") {
+						continue
+					}
+					if clean := unquoteESQLIdent(strings.TrimSpace(tok)); clean != "" {
+						keyFields = append(keyFields, clean)
+					}
+				}
+			}
+			if len(keyFields) == 0 {
+				writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: [DEDUP] requires at least one field")
+				return
+			}
+			seenCounts := make(map[string]int, len(rows))
+			deduped := make([]map[string]any, 0, len(rows))
+			for _, row := range rows {
+				var kb strings.Builder
+				for i, kf := range keyFields {
+					if i > 0 {
+						kb.WriteByte('\x00')
+					}
+					val := getESQLFieldVal(row, kf)
+					_, _ = fmt.Fprintf(&kb, "%T:%v", val, val)
+				}
+				k := kb.String()
+				if seenCounts[k] < keepN {
+					seenCounts[k]++
+					deduped = append(deduped, row)
+				}
+			}
+			rows = deduped
+
 		case esqlStageHasKeyword(upper, "SORT") && len(st) > 4:
 			type sortClause struct {
 				col        string

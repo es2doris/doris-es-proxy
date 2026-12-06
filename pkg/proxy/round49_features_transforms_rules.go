@@ -2176,42 +2176,28 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 	}
 }
 
-func (s *Server) expandRuleQuerySpec(ruleSpec map[string]any) map[string]any {
-	organic, _ := ruleSpec["organic"].(map[string]any)
-	if organic == nil {
-		organic = map[string]any{"match_all": map[string]any{}}
+func (s *Server) collectMatchedQueryRuleIDsR74(rulesetIDs []string, matchCriteria map[string]any) ([]string, []string) {
+	if s == nil || len(rulesetIDs) == 0 {
+		return nil, nil
 	}
-	matchCriteria, _ := ruleSpec["match_criteria"].(map[string]any)
-	var rulesetIDs []string
-	if rids, ok := ruleSpec["ruleset_ids"].([]any); ok {
-		for _, item := range rids {
-			if str, ok := item.(string); ok && strings.TrimSpace(str) != "" {
-				rulesetIDs = append(rulesetIDs, strings.TrimSpace(str))
-			}
-		}
-	} else if ridStr, ok := ruleSpec["ruleset_ids"].(string); ok && strings.TrimSpace(ridStr) != "" {
-		rulesetIDs = []string{strings.TrimSpace(ridStr)}
-	} else if rid, ok := ruleSpec["ruleset_id"].(string); ok && strings.TrimSpace(rid) != "" {
-		rulesetIDs = []string{strings.TrimSpace(rid)}
-	}
-	var pinnedIDs []any
-	var excludedIDs []any
+	var pinnedIDs []string
+	var excludedIDs []string
 	seenPinned := make(map[string]bool)
 	seenExcluded := make(map[string]bool)
 	extractActionIDs := func(actions map[string]any) []string {
 		var out []string
 		if ids, ok := actions["ids"].([]any); ok {
 			for _, idAny := range ids {
-				if s := strings.TrimSpace(fmt.Sprintf("%v", idAny)); s != "" {
-					out = append(out, s)
+				if str := strings.TrimSpace(fmt.Sprintf("%v", idAny)); str != "" {
+					out = append(out, str)
 				}
 			}
 		}
 		if docs, ok := actions["docs"].([]any); ok {
 			for _, dAny := range docs {
 				if dm, ok := dAny.(map[string]any); ok {
-					if s := strings.TrimSpace(fmt.Sprintf("%v", dm["_id"])); s != "" && s != "<nil>" {
-						out = append(out, s)
+					if str := strings.TrimSpace(fmt.Sprintf("%v", dm["_id"])); str != "" && str != "<nil>" {
+						out = append(out, str)
 					}
 				}
 			}
@@ -2242,6 +2228,36 @@ func (s *Server) expandRuleQuerySpec(ruleSpec map[string]any) map[string]any {
 		}
 	}
 	s.mu.RUnlock()
+	return pinnedIDs, excludedIDs
+}
+
+func (s *Server) expandRuleQuerySpec(ruleSpec map[string]any) map[string]any {
+	organic, _ := ruleSpec["organic"].(map[string]any)
+	if organic == nil {
+		organic = map[string]any{"match_all": map[string]any{}}
+	}
+	matchCriteria, _ := ruleSpec["match_criteria"].(map[string]any)
+	var rulesetIDs []string
+	if rids, ok := ruleSpec["ruleset_ids"].([]any); ok {
+		for _, item := range rids {
+			if str, ok := item.(string); ok && strings.TrimSpace(str) != "" {
+				rulesetIDs = append(rulesetIDs, strings.TrimSpace(str))
+			}
+		}
+	} else if ridStr, ok := ruleSpec["ruleset_ids"].(string); ok && strings.TrimSpace(ridStr) != "" {
+		rulesetIDs = []string{strings.TrimSpace(ridStr)}
+	} else if rid, ok := ruleSpec["ruleset_id"].(string); ok && strings.TrimSpace(rid) != "" {
+		rulesetIDs = []string{strings.TrimSpace(rid)}
+	}
+	pinnedStrs, excludedStrs := s.collectMatchedQueryRuleIDsR74(rulesetIDs, matchCriteria)
+	pinnedIDs := make([]any, 0, len(pinnedStrs))
+	for _, id := range pinnedStrs {
+		pinnedIDs = append(pinnedIDs, id)
+	}
+	excludedIDs := make([]any, 0, len(excludedStrs))
+	for _, id := range excludedStrs {
+		excludedIDs = append(excludedIDs, id)
+	}
 
 	curQuery := organic
 	if len(excludedIDs) > 0 {
@@ -2330,9 +2346,20 @@ func (s *Server) rewriteSearchBodyQueryRules(bodyBytes []byte) []byte {
 	changed := false
 	if retr, ok := root["retriever"].(map[string]any); ok {
 		if ruleSpec, okR := retr["rule"].(map[string]any); okR {
-			root["query"] = s.expandRuleQuerySpec(ruleSpec)
-			delete(root, "retriever")
-			changed = true
+			innerRetr, hasInnerRetr := ruleSpec["retriever"].(map[string]any)
+			if !hasInnerRetr || innerRetr == nil {
+				root["query"] = s.expandRuleQuerySpec(ruleSpec)
+				delete(root, "retriever")
+				changed = true
+			} else if stdSpec, isStd := innerRetr["standard"].(map[string]any); isStd && len(innerRetr) == 1 {
+				ruleCopy := deepCloneDocMap(ruleSpec)
+				if orgQ, hasQ := stdSpec["query"].(map[string]any); hasQ && orgQ != nil {
+					ruleCopy["organic"] = orgQ
+				}
+				root["query"] = s.expandRuleQuerySpec(ruleCopy)
+				delete(root, "retriever")
+				changed = true
+			}
 		}
 	}
 	if q, hasQ := root["query"]; hasQ {

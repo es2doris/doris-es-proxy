@@ -20,6 +20,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -487,6 +488,7 @@ type sqlSelectStmt struct {
 	having   sqlExpr
 	orderBy  []sqlOrderItem
 	limit    int
+	offset   int
 }
 
 type sqlParser struct {
@@ -520,7 +522,7 @@ func (p *sqlParser) parseSelect() (*sqlSelectStmt, error) {
 	if !p.matchKw("SELECT") {
 		return nil, fmt.Errorf("expected SELECT")
 	}
-	stmt := &sqlSelectStmt{top: -1, limit: -1}
+	stmt := &sqlSelectStmt{top: -1, limit: -1, offset: -1}
 	if p.matchKw("DISTINCT") {
 		stmt.distinct = true
 	} else {
@@ -651,17 +653,61 @@ func (p *sqlParser) parseSelect() (*sqlSelectStmt, error) {
 			break
 		}
 	}
-	if p.matchKw("LIMIT") {
-		nt := p.cur()
-		if nt.kind != sqlTokNumber {
-			return nil, fmt.Errorf("expected integer after LIMIT")
+	for i := 0; i < 3; i++ {
+		if p.matchKw("LIMIT") {
+			nt := p.cur()
+			if nt.kind != sqlTokNumber {
+				return nil, fmt.Errorf("expected integer after LIMIT")
+			}
+			p.pos++
+			lv, err := strconv.Atoi(nt.val)
+			if err != nil || lv < 0 {
+				return nil, fmt.Errorf("invalid LIMIT value [%s]", nt.val)
+			}
+			stmt.limit = lv
+			continue
 		}
-		p.pos++
-		lv, err := strconv.Atoi(nt.val)
-		if err != nil || lv < 0 {
-			return nil, fmt.Errorf("invalid LIMIT value [%s]", nt.val)
+		if p.matchKw("OFFSET") {
+			nt := p.cur()
+			if nt.kind != sqlTokNumber {
+				return nil, fmt.Errorf("expected integer after OFFSET")
+			}
+			p.pos++
+			ov, err := strconv.Atoi(nt.val)
+			if err != nil || ov < 0 {
+				return nil, fmt.Errorf("invalid OFFSET value [%s]", nt.val)
+			}
+			if !p.matchKw("ROWS") {
+				p.matchKw("ROW")
+			}
+			stmt.offset = ov
+			continue
 		}
-		stmt.limit = lv
+		if p.matchKw("FETCH") {
+			if !p.matchKw("FIRST") && !p.matchKw("NEXT") {
+				return nil, fmt.Errorf("expected FIRST or NEXT after FETCH")
+			}
+			nt := p.cur()
+			if nt.kind != sqlTokNumber {
+				return nil, fmt.Errorf("expected integer after FETCH FIRST/NEXT")
+			}
+			p.pos++
+			fv, err := strconv.Atoi(nt.val)
+			if err != nil || fv < 0 {
+				return nil, fmt.Errorf("invalid FETCH value [%s]", nt.val)
+			}
+			if !p.matchKw("ROWS") {
+				p.matchKw("ROW")
+			}
+			if !p.matchKw("ONLY") {
+				return nil, fmt.Errorf("expected ONLY after FETCH")
+			}
+			if stmt.limit < 0 || fv < stmt.limit {
+				stmt.limit = fv
+			}
+			continue
+		}
+		break
 	}
 	if p.cur().kind != sqlTokEOF {
 		return nil, fmt.Errorf("unexpected token [%s]", p.cur().raw)
@@ -1415,8 +1461,91 @@ func evalSQLScalarFunc(fn string, args []any) any {
 			}
 		}
 		return nil
+	case "HISTOGRAM", "BUCKET":
+		v, _ := evalBucketOrHistogramR74(args)
+		return v
 	}
 	return evalESQLFunc(fn, args)
+}
+
+func normalizeBucketDateUnitR74(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "1M" || trimmed == "M" {
+		return "1M"
+	}
+	fields := strings.Fields(strings.ToLower(trimmed))
+	if len(fields) == 2 {
+		n := fields[0]
+		u := fields[1]
+		switch u {
+		case "y", "yr", "yrs", "year", "years":
+			return n + "y"
+		case "quarter", "quarters":
+			return n + "q"
+		case "month", "months", "mo", "mos":
+			if n == "1" {
+				return "1M"
+			}
+			return n + "month"
+		case "w", "wk", "wks", "week", "weeks":
+			return n + "w"
+		case "d", "day", "days":
+			return n + "d"
+		case "h", "hr", "hrs", "hour", "hours":
+			return n + "h"
+		case "m", "min", "mins", "minute", "minutes":
+			return n + "m"
+		case "s", "sec", "secs", "second", "seconds":
+			return n + "s"
+		case "ms", "millisecond", "milliseconds":
+			return n + "ms"
+		}
+	}
+	return trimmed
+}
+
+func evalBucketOrHistogramR74(args []any) (any, bool) {
+	if len(args) < 2 || args[0] == nil || args[1] == nil {
+		return nil, true
+	}
+	if fv, okF := toESQLNumber(args[0]); okF {
+		if iv, okI := toESQLNumber(args[1]); okI && iv > 0 {
+			bucket := math.Floor(fv/iv) * iv
+			if _, okA := esqlAsInt64Exact(args[0]); okA {
+				if _, okB := esqlAsInt64Exact(args[1]); okB && bucket == float64(int64(bucket)) {
+					return int64(bucket), true
+				}
+			}
+			return bucket, true
+		}
+	}
+	if _, okD := parseESQLDateTime(args[0]); okD {
+		unit := normalizeBucketDateUnitR74(fmt.Sprintf("%v", args[1]))
+		return evalESQLFuncRound57("DATE_TRUNC", []any{unit, args[0]})
+	}
+	return nil, true
+}
+
+func sqlSelectAliasExprMapR74(items []sqlSelectItem) map[string]sqlExpr {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]sqlExpr, len(items))
+	for _, it := range items {
+		if it.alias != "" && it.expr != nil {
+			out[it.alias] = it.expr
+		}
+	}
+	return out
+}
+
+func resolveSQLAliasExprR74(e sqlExpr, aliasMap map[string]sqlExpr) sqlExpr {
+	if c, ok := e.(*sqlColExpr); ok && c != nil && aliasMap != nil {
+		if target := aliasMap[c.name]; target != nil {
+			return target
+		}
+	}
+	return e
 }
 
 func sqlValuesEqual(a, b any) bool {
@@ -1700,7 +1829,34 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		sizeVal = stmt.limit
 	}
 	hasFilter := false
-	whereDSL := translateSQLWhereToDSL(stmt.where)
+	mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+	pushdownFieldTypes := resolveSQLPushdownFieldTypesR74(s, r.Context(), stmt.from)
+	if len(authTargets) > 0 {
+		if flsRules := s.effectiveFLSRulesForTargetsR73(r, authTargets, stmt.from); len(flsRules) > 0 {
+			for fn := range mappedFields {
+				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
+					delete(mappedFields, fn)
+				}
+			}
+			for fn := range pushdownFieldTypes {
+				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
+					delete(pushdownFieldTypes, fn)
+				}
+			}
+		}
+	}
+	var whereDSL map[string]any
+	if stmt.where != nil {
+		if pushedClauses, fullPush := translateSQLExprToESDSLR72(stmt.where, pushdownFieldTypes); fullPush && len(pushedClauses) > 0 {
+			if m, okM := combineESQueryANDR72(pushedClauses, true).(map[string]any); okM {
+				whereDSL = m
+			} else {
+				whereDSL = translateSQLWhereToDSL(stmt.where)
+			}
+		} else {
+			whereDSL = translateSQLWhereToDSL(stmt.where)
+		}
+	}
 	if filterMap, okF := body["filter"].(map[string]any); okF && len(filterMap) > 0 {
 		hasFilter = true
 		if stmt.where == nil {
@@ -1714,19 +1870,10 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 			}
 		}
 	}
-	mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
-	if len(authTargets) > 0 && len(mappedFields) > 0 {
-		if flsRules := s.effectiveFLSRulesForTargetsR73(r, authTargets, stmt.from); len(flsRules) > 0 {
-			for fn := range mappedFields {
-				if aggFieldDeniedByFLSRulesR69(fn, authTargets, flsRules) {
-					delete(mappedFields, fn)
-				}
-			}
-		}
-	}
 	hasAgg := len(stmt.groupBy) > 0
 	var selectFields []any
 	hasStar := false
+	aliasMap := sqlSelectAliasExprMapR74(stmt.items)
 	for _, it := range stmt.items {
 		if it.star {
 			hasStar = true
@@ -1738,6 +1885,9 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 	}
 	out := map[string]any{
 		"size": sizeVal,
+	}
+	if !hasAgg && stmt.offset > 0 {
+		out["from"] = stmt.offset
 	}
 	if stmt.where != nil || hasFilter {
 		out["query"] = whereDSL
@@ -1765,6 +1915,9 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 			switch strings.ToUpper(fn.name) {
 			case "COUNT":
 				if fn.distinct {
+					if rf, _, okR := resolveAggTermOrMetricFieldR73(colName, pushdownFieldTypes, false); okR {
+						colName = rf
+					}
 					subAggs[aggKey] = map[string]any{"cardinality": map[string]any{"field": colName}}
 				} else if !fn.starArg {
 					subAggs[aggKey] = map[string]any{"value_count": map[string]any{"field": colName}}
@@ -1782,9 +1935,17 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		if len(stmt.groupBy) > 0 {
 			sources := make([]any, 0, len(stmt.groupBy))
 			for gi, g := range stmt.groupBy {
-				gField := g.sqlExprLabel()
-				if c, okC := g.(*sqlColExpr); okC {
+				resolvedG := resolveSQLAliasExprR74(g, aliasMap)
+				if spec, okS := buildSQLGroupSourceEntryR74(fmt.Sprintf("groupby_%d", gi), resolvedG, pushdownFieldTypes); okS {
+					sources = append(sources, spec.source)
+					continue
+				}
+				gField := resolvedG.sqlExprLabel()
+				if c, okC := resolvedG.(*sqlColExpr); okC {
 					gField = c.name
+					if rf, _, okR := resolveAggTermOrMetricFieldR73(gField, pushdownFieldTypes, true); okR {
+						gField = rf
+					}
 				}
 				sources = append(sources, map[string]any{
 					fmt.Sprintf("groupby_%d", gi): map[string]any{
@@ -1840,15 +2001,21 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 					missing = "_last"
 				}
 			}
-			field := ord.expr.sqlExprLabel()
-			if c, okC := ord.expr.(*sqlColExpr); okC {
+			resolvedOrd := resolveSQLAliasExprR74(ord.expr, aliasMap)
+			field := resolvedOrd.sqlExprLabel()
+			if c, okC := resolvedOrd.(*sqlColExpr); okC {
 				field = c.name
+				if sf, okF := resolvePushdownRangeFieldR72(field, nil, pushdownFieldTypes); okF {
+					field = sf
+				}
 			}
 			sortSpec := map[string]any{
 				"order":   dir,
 				"missing": missing,
 			}
-			if mt := mappedFields[field]; mt != "" {
+			if mt := pushdownFieldTypes[field]; mt != "" {
+				sortSpec["unmapped_type"] = mt
+			} else if mt := mappedFields[field]; mt != "" {
 				sortSpec["unmapped_type"] = mt
 			}
 			sortList = append(sortList, map[string]any{
@@ -1911,6 +2078,8 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 	switch {
 	case firstKw == "DESCRIBE" || firstKw == "DESC" || (firstKw == "SHOW" && secondKw == "COLUMNS"):
 		var targetTbl string
+		colLikePat := ""
+		hasColLike := false
 		p := &sqlParser{toks: toks}
 		if p.matchKw("DESCRIBE") || p.matchKw("DESC") {
 			p.matchKw("TABLE")
@@ -1920,7 +2089,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				tokErr = fmt.Errorf("expected IN or FROM after SHOW COLUMNS")
 			} else {
 				targetTbl, tokErr = p.parseTableName()
+				if tokErr == nil && p.matchKw("LIKE") {
+					if p.cur().kind != sqlTokString {
+						tokErr = fmt.Errorf("expected string pattern after LIKE")
+					} else {
+						colLikePat = p.cur().val
+						hasColLike = true
+						p.pos++
+					}
+				}
 			}
+		}
+		if tokErr == nil && p.cur().kind != sqlTokEOF {
+			tokErr = fmt.Errorf("unexpected token [%s]", p.cur().raw)
 		}
 		if tokErr != nil || strings.TrimSpace(targetTbl) == "" {
 			writeESError(w, http.StatusBadRequest, "parsing_exception", "invalid DESCRIBE / SHOW COLUMNS syntax")
@@ -1933,6 +2114,9 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		if sch, ok := s.indices[targetTbl]; ok && sch != nil {
 			candidateIndices = append(candidateIndices, targetTbl)
 			deniedConcrete = targetTbl
+		} else if ds, okD := s.dataStreams[targetTbl]; okD && ds != nil {
+			candidateIndices = append(candidateIndices, extractDataStreamBackingIndicesR74(ds)...)
+			deniedConcrete = targetTbl
 		} else if aliasTargets, okA := s.aliases[targetTbl]; okA && len(aliasTargets) > 0 {
 			candidateIndices = append(candidateIndices, aliasTargets...)
 			deniedConcrete = targetTbl
@@ -1940,6 +2124,11 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			for idx, sch := range s.indices {
 				if matchWildcardPattern(targetTbl, idx) && sch != nil {
 					candidateIndices = append(candidateIndices, idx)
+				}
+			}
+			for dsName, ds := range s.dataStreams {
+				if matchWildcardPattern(targetTbl, dsName) && ds != nil {
+					candidateIndices = append(candidateIndices, extractDataStreamBackingIndicesR74(ds)...)
 				}
 			}
 		}
@@ -1992,6 +2181,9 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		}
 		fnames := make([]string, 0, len(fieldTypes))
 		for fn := range fieldTypes {
+			if hasColLike && !matchSQLLikeExact(fn, colLikePat) {
+				continue
+			}
 			fnames = append(fnames, fn)
 		}
 		sort.Strings(fnames)
@@ -2036,11 +2228,26 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 			rawEntries = append(rawEntries, tblEntry{name: idx, kind: "BASE TABLE"})
 		}
+		for dsName, ds := range s.dataStreams {
+			if ds == nil {
+				continue
+			}
+			if _, isIdx := s.indices[dsName]; isIdx {
+				continue
+			}
+			if hasLike && !matchSQLLikeExact(dsName, likePat) {
+				continue
+			}
+			rawEntries = append(rawEntries, tblEntry{name: dsName, kind: "BASE TABLE"})
+		}
 		for al, targets := range s.aliases {
 			if len(targets) == 0 {
 				continue
 			}
 			if _, isIdx := s.indices[al]; isIdx {
+				continue
+			}
+			if _, isDS := s.dataStreams[al]; isDS {
 				continue
 			}
 			if hasLike && !matchSQLLikeExact(al, likePat) {
@@ -2127,6 +2334,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 		}
 		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
+		pushdownFieldTypes := resolveSQLPushdownFieldTypesR74(s, r.Context(), stmt.from)
 		hasActiveSQLFLS := false
 		if stmt.from != "" {
 			sqlTargets := s.resolveTargetIndices(stmt.from)
@@ -2138,6 +2346,11 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				for fn := range mappedFields {
 					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
 						delete(mappedFields, fn)
+					}
+				}
+				for fn := range pushdownFieldTypes {
+					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+						delete(pushdownFieldTypes, fn)
 					}
 				}
 			}
@@ -2169,9 +2382,9 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		}
 		var groupedPush *sqlGroupedPushdownPlanR73
 		if isGrouped && !hasActiveSQLFLS {
-			groupedPush = buildSQLGroupedPushdownR73(stmtForPush, pushBody, mappedFields, mappedFields)
+			groupedPush = buildSQLGroupedPushdownR73(stmtForPush, pushBody, pushdownFieldTypes, pushdownFieldTypes)
 		}
-		searchDSL := buildSQLSearchPushdownR72(stmtForPush, pushBody, isGrouped, mappedFields)
+		searchDSL := buildSQLSearchPushdownR72(stmtForPush, pushBody, isGrouped, pushdownFieldTypes)
 		if groupedPush != nil {
 			searchDSL = groupedPush.searchDSL
 		}
@@ -2354,16 +2567,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				}
 				buckets[""] = &grpBucket{rep: rep, rows: docs}
 			} else {
+				aliasMap := sqlSelectAliasExprMapR74(expandedItems)
 				for _, d := range docs {
 					var kb strings.Builder
-					rep := make(map[string]any, len(d)+len(stmt.groupBy))
+					rep := make(map[string]any, len(d)+len(stmt.groupBy)*2)
 					for k, v := range d {
 						rep[k] = v
 					}
 					for _, ge := range stmt.groupBy {
-						gv := evalSQLExprOnRow(ge, d, nil)
+						evalGE := resolveSQLAliasExprR74(ge, aliasMap)
+						gv := evalSQLExprOnRow(evalGE, d, nil)
 						_, _ = fmt.Fprintf(&kb, "%T:%v|", gv, gv)
 						rep[ge.sqlExprLabel()] = gv
+						rep[evalGE.sqlExprLabel()] = gv
 					}
 					kStr := kb.String()
 					b, exists := buckets[kStr]
@@ -2471,6 +2687,14 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				}
 				return false
 			})
+		}
+
+		if stmt.offset > 0 {
+			if stmt.offset >= len(records) {
+				records = nil
+			} else {
+				records = records[stmt.offset:]
+			}
 		}
 
 		effLimit := -1
@@ -2619,19 +2843,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		return
 	}
 	if format == "csv" || format == "tsv" {
-		sep := ","
 		contentType := "text/csv; charset=UTF-8"
+		var sb strings.Builder
+		cw := csv.NewWriter(&sb)
 		if format == "tsv" {
-			sep = "\t"
+			cw.Comma = '\t'
 			contentType = "text/tab-separated-values; charset=UTF-8"
 		}
-		var sb strings.Builder
 		colHeaders := make([]string, len(columns))
 		for i, c := range columns {
 			cm, _ := c.(map[string]any)
 			colHeaders[i] = fmt.Sprintf("%v", cm["name"])
 		}
-		sb.WriteString(strings.Join(colHeaders, sep) + "\n")
+		_ = cw.Write(colHeaders)
 		for _, rAny := range rows {
 			rSlice, _ := rAny.([]any)
 			cells := make([]string, len(rSlice))
@@ -2642,8 +2866,9 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 					cells[i] = fmt.Sprintf("%v", v)
 				}
 			}
-			sb.WriteString(strings.Join(cells, sep) + "\n")
+			_ = cw.Write(cells)
 		}
+		cw.Flush()
 		ensureESCompatHeaders(w, r)
 		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(http.StatusOK)
@@ -2687,6 +2912,9 @@ func transposeRowsToColumnar(columns, rows []any) []any {
 
 func evalESQLFuncRound57(name string, args []any) (any, bool) {
 	switch strings.ToUpper(name) {
+	case "BUCKET", "HISTOGRAM":
+		return evalBucketOrHistogramR74(args)
+
 	// --- String functions ---
 	case "REPLACE":
 		if len(args) < 3 || args[0] == nil || args[1] == nil || args[2] == nil {
@@ -3265,7 +3493,8 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
 			return nil, true
 		}
-		unitStr := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", args[0])))
+		rawUnit := normalizeBucketDateUnitR74(fmt.Sprintf("%v", args[0]))
+		unitStr := strings.ToLower(rawUnit)
 		t, ok := parseESQLDateTime(args[1])
 		if !ok {
 			return nil, true
@@ -3275,8 +3504,15 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		switch {
 		case strings.Contains(unitStr, "year") || strings.HasSuffix(unitStr, "y"):
 			tr = time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-		case strings.Contains(unitStr, "month") || unitStr == "1M":
+		case strings.Contains(unitStr, "month") || rawUnit == "1M" || rawUnit == "M":
 			tr = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+		case strings.Contains(unitStr, "week") || strings.HasSuffix(unitStr, "w"):
+			wd := int(t.Weekday())
+			if wd == 0 {
+				wd = 7
+			}
+			monday := t.AddDate(0, 0, -(wd - 1))
+			tr = time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, time.UTC)
 		case strings.Contains(unitStr, "day") || strings.HasSuffix(unitStr, "d"):
 			tr = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 		case strings.Contains(unitStr, "hour") || strings.HasSuffix(unitStr, "h"):
@@ -3341,29 +3577,30 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) < 3 || args[0] == nil || args[1] == nil || args[2] == nil {
 			return nil, true
 		}
-		unit := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", args[0])))
+		rawUnit := strings.TrimSpace(fmt.Sprintf("%v", args[0]))
+		unit := strings.ToLower(rawUnit)
 		tStart, ok1 := parseESQLDateTime(args[1])
 		tEnd, ok2 := parseESQLDateTime(args[2])
 		if !ok1 || !ok2 {
 			return nil, true
 		}
 		diff := tEnd.Sub(tStart)
-		switch unit {
-		case "year", "years", "y":
-			return int64(tEnd.UTC().Year() - tStart.UTC().Year()), true
-		case "month", "months", "M":
+		switch {
+		case rawUnit == "M" || unit == "month" || unit == "months":
 			return int64((tEnd.UTC().Year()-tStart.UTC().Year())*12 + int(tEnd.UTC().Month()-tStart.UTC().Month())), true
-		case "week", "weeks", "w":
+		case unit == "year" || unit == "years" || unit == "y":
+			return int64(tEnd.UTC().Year() - tStart.UTC().Year()), true
+		case unit == "week" || unit == "weeks" || unit == "w":
 			return int64(diff / (7 * 24 * time.Hour)), true
-		case "day", "days", "d":
+		case unit == "day" || unit == "days" || unit == "d":
 			return int64(diff / (24 * time.Hour)), true
-		case "hour", "hours", "h":
+		case unit == "hour" || unit == "hours" || unit == "h":
 			return int64(diff / time.Hour), true
-		case "minute", "minutes", "m":
+		case unit == "minute" || unit == "minutes" || unit == "m":
 			return int64(diff / time.Minute), true
-		case "second", "seconds", "s":
+		case unit == "second" || unit == "seconds" || unit == "s":
 			return int64(diff / time.Second), true
-		case "millisecond", "milliseconds", "ms":
+		case unit == "millisecond" || unit == "milliseconds" || unit == "ms":
 			return diff.Milliseconds(), true
 		}
 		return nil, true
@@ -7094,7 +7331,13 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 		}
 	}
 	needsInferenceRewrite := bytes.Contains(bodyBytes, []byte("query_vector_builder")) ||
-		((bytes.Contains(bodyBytes, []byte("sparse_vector")) || bytes.Contains(bodyBytes, []byte("text_expansion"))) && (bytes.Contains(bodyBytes, []byte("inference_id")) || bytes.Contains(bodyBytes, []byte("model_id"))))
+		bytes.Contains(bodyBytes, []byte(`"neural"`)) ||
+		((bytes.Contains(bodyBytes, []byte("sparse_vector")) ||
+			bytes.Contains(bodyBytes, []byte("text_expansion")) ||
+			bytes.Contains(bodyBytes, []byte("neural_sparse"))) &&
+			(bytes.Contains(bodyBytes, []byte("inference_id")) ||
+				bytes.Contains(bodyBytes, []byte("model_id")) ||
+				bytes.Contains(bodyBytes, []byte("query_text"))))
 
 	if !needsInferenceRewrite {
 		return bodyBytes, true
@@ -7110,7 +7353,7 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 	var errType, errMsg string
 
 	var dimsByField map[string]int
-	if bytes.Contains(bodyBytes, []byte("query_vector_builder")) {
+	if bytes.Contains(bodyBytes, []byte("query_vector_builder")) || bytes.Contains(bodyBytes, []byte(`"neural"`)) {
 		dimsByField = s.collectDenseVectorDimsByFieldR71(rawIndex)
 	}
 
@@ -7172,10 +7415,45 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 					}
 				}
 			}
-			for _, svKey := range []string{"sparse_vector", "text_expansion"} {
+			if neuRaw, hasN := tv["neural"]; hasN {
+				if nm, okN := neuRaw.(map[string]any); okN && nm != nil {
+					for fieldName, specRaw := range nm {
+						spec, okS := specRaw.(map[string]any)
+						if !okS || spec == nil {
+							continue
+						}
+						if _, hasQV := spec["query_vector"]; hasQV {
+							continue
+						}
+						if _, hasVec := spec["vector"]; hasVec {
+							continue
+						}
+						modelID, _ := spec["model_id"].(string)
+						qText, _ := spec["query_text"].(string)
+						if modelID == "" && qText == "" {
+							continue
+						}
+						targetDims := dimsByField[strings.TrimSpace(fieldName)]
+						vec, c, t, m := s.resolveTextEmbeddingFromEndpointWithDimsLocked(modelID, qText, targetDims)
+						if c != 0 {
+							errCode, errType, errMsg = c, t, m
+							return tv
+						}
+						vecAny := make([]any, len(vec))
+						for i, fv := range vec {
+							vecAny[i] = fv
+						}
+						spec["query_vector"] = vecAny
+						delete(spec, "model_id")
+						delete(spec, "query_text")
+						mutated = true
+					}
+				}
+			}
+			for _, svKey := range []string{"sparse_vector", "text_expansion", "neural_sparse"} {
 				if svMap, hasSV := tv[svKey].(map[string]any); hasSV && svMap != nil {
 					targetMap := svMap
-					if svKey == "text_expansion" {
+					if svKey == "text_expansion" || svKey == "neural_sparse" {
 						if _, hasInf := targetMap["inference_id"]; !hasInf {
 							if _, hasMod := targetMap["model_id"]; !hasMod && len(svMap) == 1 {
 								for _, innerRaw := range svMap {
@@ -7195,6 +7473,9 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 						if qText == "" {
 							qText, _ = targetMap["model_text"].(string)
 						}
+						if qText == "" {
+							qText, _ = targetMap["query_text"].(string)
+						}
 						sVec, c, t, m := s.resolveSparseEmbeddingFromEndpointLocked(infID, qText)
 						if c != 0 {
 							errCode, errType, errMsg = c, t, m
@@ -7209,6 +7490,7 @@ func (s *Server) preprocessSearchBodyRound57(w http.ResponseWriter, rawIndex str
 						delete(targetMap, "model_id")
 						delete(targetMap, "query")
 						delete(targetMap, "model_text")
+						delete(targetMap, "query_text")
 						mutated = true
 					}
 				}
