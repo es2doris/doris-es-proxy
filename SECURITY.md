@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `v0.28.x` / `v0.29.x` / `main` | :white_check_mark: |
-| `< v0.28.0` | :x: |
+| `v0.29.x` / `v0.30.x` / `main` | :white_check_mark: |
+| `< v0.29.0` | :x: |
 
 ## Reporting a Vulnerability
 
