@@ -2512,7 +2512,7 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 		s.persistAlias(r.Context(), alias, aliasTargets)
 	}
 	for _, idx := range tablesToDrop {
-		ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", idx.DorisDB, idx.DorisTable)
+		ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", schema.EscapeDorisBacktickIdent(idx.DorisDB), schema.EscapeDorisBacktickIdent(idx.DorisTable))
 		_ = s.backend.ExecDDL(r.Context(), ddl)
 	}
 	s.emitSystemIndexTasksWarningIfNeededRound61(w, r, append(append([]string(nil), targets...), rawIndex))

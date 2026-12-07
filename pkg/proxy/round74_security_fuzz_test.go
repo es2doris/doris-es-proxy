@@ -19,6 +19,7 @@ package proxy
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,7 +46,12 @@ func FuzzRound74DecompressionZstdDeflate(f *testing.F) {
 		if cleanup != nil {
 			defer cleanup()
 		}
-		_ = ok
+		if ok && req.Body != nil {
+			n, _ := io.Copy(io.Discard, io.LimitReader(req.Body, (1<<20)+2))
+			if n > (1 << 20) {
+				t.Fatalf("decompressed body exceeded 1MiB cap: %d", n)
+			}
+		}
 	})
 }
 

@@ -1743,8 +1743,15 @@ func (c *StreamLoadClient) fetchErrorURLDetail(ctx context.Context, errURL strin
 	}
 	httpCli := c.errHTTPClient
 	if httpCli == nil {
+		var tr http.RoundTripper
+		if c.httpClient != nil && c.httpClient.Transport != nil {
+			tr = c.httpClient.Transport
+		} else {
+			tr = &http.Transport{Proxy: nil}
+		}
 		httpCli = &http.Client{
-			Timeout: 5 * time.Second,
+			Timeout:   5 * time.Second,
+			Transport: tr,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

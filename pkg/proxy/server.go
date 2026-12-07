@@ -30,7 +30,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -965,6 +964,9 @@ func (s *Server) Close(ctx context.Context) error {
 	if s.shutdownCancel != nil {
 		s.shutdownCancel()
 	}
+	if reg := s.getTaskRegistry(); reg != nil {
+		reg.cancelAllActiveR75()
+	}
 	flushCtx := drainCtx
 	if flushCtx.Err() != nil {
 		var fCancel context.CancelFunc
@@ -1844,22 +1846,10 @@ func (s *Server) Handler() http.Handler {
 		if r.Method == http.MethodHead {
 			w = &headResponseWriterR64{ResponseWriter: w}
 		}
-		rawTrimmed := strings.Trim(r.URL.EscapedPath(), "/")
-		if rawTrimmed == "" && strings.Trim(r.URL.Path, "/") != "" {
-			rawTrimmed = strings.Trim(r.URL.Path, "/")
-		}
-		if rawTrimmed == "" {
+		segs := parseRequestRouteSegsR75(r)
+		if len(segs) == 0 {
 			s.handleRootHandshake(w, r)
 			return
-		}
-		rawSegs := strings.Split(rawTrimmed, "/")
-		segs := make([]string, len(rawSegs))
-		for i, rs := range rawSegs {
-			if unesc, err := url.PathUnescape(rs); err == nil {
-				segs[i] = unesc
-			} else {
-				segs[i] = rs
-			}
 		}
 
 		switch {

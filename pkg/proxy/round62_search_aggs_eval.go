@@ -3334,7 +3334,11 @@ func emitRuntimeSignificantTextAggRowsR62Search(
 	bgDocs := allCorpusDocs
 	scope := scopeFromMatchedDocsR63(fgDocs, allCorpusDocs)
 	if (len(bgDocs) == 0 || (parentBucketKey != "" && len(bgDocs) == len(fgDocs))) && idxSchema != nil && idxSchema.IndexName != "" && scope != nil && scope.srv != nil {
-		rawCorpus := scope.srv.collectIndexedDocsWithIDsRound61(scope.ctx, idxSchema.IndexName, nil)
+		var bgFilterQuery *esast.Query
+		if m := searchExecMetaFromCtxR61Search(scope.ctx); m != nil && m.httpReq != nil {
+			bgFilterQuery = scope.srv.applyDynamicDLSFiltersR67(m.httpReq, []string{idxSchema.IndexName}, nil)[idxSchema.IndexName]
+		}
+		rawCorpus := scope.srv.collectIndexedDocsWithIDsRound61(scope.ctx, idxSchema.IndexName, bgFilterQuery)
 		if len(rawCorpus) > 0 {
 			bgDocs = make([]runtimeMatchedDoc, 0, len(rawCorpus))
 			for _, d := range rawCorpus {

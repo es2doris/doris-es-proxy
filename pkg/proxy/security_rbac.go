@@ -43,8 +43,46 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
 )
 
-func isPublicHealthProbePath(urlPath string) bool {
-	switch strings.Trim(urlPath, "/") {
+func parseRequestRouteSegsR75(r *http.Request) []string {
+	if r == nil || r.URL == nil {
+		return nil
+	}
+	rawTrimmed := strings.Trim(r.URL.EscapedPath(), "/")
+	if rawTrimmed == "" && strings.Trim(r.URL.Path, "/") != "" {
+		rawTrimmed = strings.Trim(r.URL.Path, "/")
+	}
+	if rawTrimmed == "" {
+		return nil
+	}
+	return splitEscapedPathSegsR75(rawTrimmed)
+}
+
+func splitEscapedPathSegsR75(rawTrimmed string) []string {
+	rawTrimmed = strings.Trim(rawTrimmed, "/")
+	if rawTrimmed == "" {
+		return nil
+	}
+	rawSegs := strings.Split(rawTrimmed, "/")
+	segs := make([]string, len(rawSegs))
+	for i, rs := range rawSegs {
+		if unesc, err := url.PathUnescape(rs); err == nil {
+			segs[i] = unesc
+		} else {
+			segs[i] = rs
+		}
+	}
+	return segs
+}
+
+func isPublicHealthProbeRequestR75(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	segs := parseRequestRouteSegsR75(r)
+	if len(segs) != 1 {
+		return false
+	}
+	switch segs[0] {
 	case "healthz", "_healthz", "livez", "readyz", "_readyz":
 		return true
 	default:
@@ -1824,30 +1862,46 @@ func resolveRBACTargetsLockedR67(indices map[string]*schema.IndexSchema, aliases
 	return out
 }
 
-func isDynamicRBACSelfAllowedPathR67(method, path string) bool {
-	trimmed := strings.Trim(path, "/")
-	if trimmed == "_security/_authenticate" || trimmed == "_xpack/security/_authenticate" {
+func isDynamicRBACSelfAllowedSegsR75(method string, segs []string) bool {
+	if len(segs) == 0 {
+		return false
+	}
+	n := len(segs)
+	if (n == 2 && segs[0] == "_security" && segs[1] == "_authenticate") ||
+		(n == 3 && segs[0] == "_xpack" && segs[1] == "security" && segs[2] == "_authenticate") {
 		return true
 	}
-	if (trimmed == "_security/user/_has_privileges" || trimmed == "_xpack/security/user/_has_privileges") && (method == http.MethodPost || method == http.MethodGet) {
+	if ((n == 3 && segs[0] == "_security" && segs[1] == "user" && segs[2] == "_has_privileges") ||
+		(n == 4 && segs[0] == "_xpack" && segs[1] == "security" && segs[2] == "user" && segs[3] == "_has_privileges")) &&
+		(method == http.MethodPost || method == http.MethodGet) {
 		return true
 	}
-	if (trimmed == "_security/user/_privileges" || trimmed == "_xpack/security/user/_privileges") && method == http.MethodGet {
+	if ((n == 3 && segs[0] == "_security" && segs[1] == "user" && segs[2] == "_privileges") ||
+		(n == 4 && segs[0] == "_xpack" && segs[1] == "security" && segs[2] == "user" && segs[3] == "_privileges")) &&
+		method == http.MethodGet {
 		return true
 	}
-	if (trimmed == "_security/api_key" || trimmed == "_xpack/security/api_key") && (method == http.MethodPost || method == http.MethodPut) {
+	if ((n == 2 && segs[0] == "_security" && segs[1] == "api_key") ||
+		(n == 3 && segs[0] == "_xpack" && segs[1] == "security" && segs[2] == "api_key")) &&
+		(method == http.MethodPost || method == http.MethodPut) {
 		return true
 	}
-	if (trimmed == "_security/oauth2/token" || trimmed == "_xpack/security/oauth2/token") && (method == http.MethodPost || method == http.MethodPut) {
+	if ((n == 3 && segs[0] == "_security" && segs[1] == "oauth2" && segs[2] == "token") ||
+		(n == 4 && segs[0] == "_xpack" && segs[1] == "security" && segs[2] == "oauth2" && segs[3] == "token")) &&
+		(method == http.MethodPost || method == http.MethodPut) {
 		return true
 	}
-	if strings.HasSuffix(trimmed, "/_terms_enum") || trimmed == "_terms_enum" {
-		return true
+	if (n == 1 && segs[0] == "_terms_enum") || (n == 2 && segs[1] == "_terms_enum") {
+		return method == http.MethodGet || method == http.MethodPost
 	}
-	if strings.HasPrefix(trimmed, "_monitoring/") || strings.HasPrefix(trimmed, "_xpack/monitoring/") {
+	if segs[0] == "_monitoring" || (n >= 2 && segs[0] == "_xpack" && segs[1] == "monitoring") {
 		return true
 	}
 	return false
+}
+
+func isDynamicRBACSelfAllowedPathR67(method, path string) bool {
+	return isDynamicRBACSelfAllowedSegsR75(method, splitEscapedPathSegsR75(path))
 }
 
 func roleHasAnyIndexPrivilegeLockedR68(rm map[string]any, indices map[string]*schema.IndexSchema, aliases map[string][]string, neededPrivs []string) bool {
@@ -2240,24 +2294,26 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	if apiKeyRestrictionDeniesRequestR68(w, r, p) {
 		return false
 	}
-	if isDynamicRBACSelfAllowedPathR67(r.Method, r.URL.Path) {
+	rawSegs := parseRequestRouteSegsR75(r)
+	if isDynamicRBACSelfAllowedSegsR75(r.Method, rawSegs) {
 		return true
 	}
-	trimmedUserPath := strings.Trim(r.URL.Path, "/")
+	segs := rawSegs
+	if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security" {
+		segs = append([]string{"_security"}, segs[2:]...)
+	}
 	if r.Method == http.MethodGet && p.username != "" &&
-		(trimmedUserPath == "_security/user/"+p.username || trimmedUserPath == "_xpack/security/user/"+p.username) {
+		len(segs) == 3 && segs[0] == "_security" && segs[1] == "user" && segs[2] == p.username {
 		return true
 	}
-	if strings.EqualFold(p.authType, "token") &&
-		(trimmedUserPath == "_security/user/_password" || trimmedUserPath == "_xpack/security/user/_password" ||
-			(strings.HasPrefix(trimmedUserPath, "_security/user/") && strings.HasSuffix(trimmedUserPath, "/_password")) ||
-			(strings.HasPrefix(trimmedUserPath, "_xpack/security/user/") && strings.HasSuffix(trimmedUserPath, "/_password"))) {
+	if strings.EqualFold(p.authType, "token") && len(segs) >= 3 && segs[0] == "_security" && segs[1] == "user" &&
+		((len(segs) == 3 && segs[2] == "_password") || (len(segs) == 4 && segs[3] == "_password")) {
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("action [cluster:admin/xpack/security/user/change_password] is unauthorized for user [%s]: token authentication cannot change passwords", p.username))
 		return false
 	}
 	if (r.Method == http.MethodPost || r.Method == http.MethodPut) &&
-		(trimmedUserPath == "_security/user/_password" || trimmedUserPath == "_xpack/security/user/_password") {
+		len(segs) == 3 && segs[0] == "_security" && segs[1] == "user" && segs[2] == "_password" {
 		return true
 	}
 	s.mu.RLock()
@@ -2305,22 +2361,6 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		return false
 	}
 
-	rawTrimmed := strings.Trim(r.URL.EscapedPath(), "/")
-	if rawTrimmed == "" && r.URL.Path != "" {
-		rawTrimmed = strings.Trim(r.URL.Path, "/")
-	}
-	rawSegs := strings.Split(rawTrimmed, "/")
-	segs := make([]string, len(rawSegs))
-	for i, rs := range rawSegs {
-		if unesc, err := url.PathUnescape(rs); err == nil {
-			segs[i] = unesc
-		} else {
-			segs[i] = rs
-		}
-	}
-	if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security" {
-		segs = append([]string{"_security"}, segs[2:]...)
-	}
 	isReadMethod := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if len(segs) == 1 && segs[0] == "metrics" {
 		if isReadMethod {
@@ -2491,9 +2531,12 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			"_inference", "_ml", "_scripts", "_template", "_index_template", "_component_template",
 			"_aliases", "_license", "_ssl", "_migration", "_deprecation",
 			"_searchable_snapshots", "_rollup", "_features", "_dangling", "_query_rules",
-			"_application", "_synonyms", "_profiling", "_graph", "_text_structure", "_prometheus":
+			"_application", "_synonyms", "_profiling", "_text_structure", "_prometheus":
 			var needed []string
 			isFleetSecrets := segs[0] == "_fleet" && len(segs) >= 2 && (segs[1] == "secret" || segs[1] == "secrets")
+			isTransformPreview := segs[0] == "_transform" && ((len(segs) >= 2 && segs[1] == "_preview") || (len(segs) >= 3 && segs[2] == "_preview"))
+			isTextStructIndex := segs[0] == "_text_structure" && len(segs) >= 2 && segs[1] == "find_field_structure"
+			isProfilingData := segs[0] == "_profiling" && len(segs) >= 2 && segs[1] != "status"
 			switch {
 			case isFleetSecrets:
 				needed = []string{"manage", "manage_fleet", "manage_fleet_secrets", "manage_security"}
@@ -2609,13 +2652,21 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			default:
 				needed = []string{"manage"}
 			}
-			if isReadMethod && !isFleetSecrets && segs[0] != "_connector" && segs[0] != "_application" && segs[0] != "_query_rules" {
+			if isReadMethod && !isFleetSecrets && !isTransformPreview && !isTextStructIndex && !isProfilingData && segs[0] != "_connector" && segs[0] != "_application" && segs[0] != "_query_rules" {
 				needed = append(needed, "monitor")
 			}
 			for _, rm := range roleMaps {
 				if roleHasClusterPrivilegeR67(rm, needed) {
 					s.mu.RUnlock()
 					return true
+				}
+			}
+			if isTransformPreview || isTextStructIndex || isProfilingData {
+				for _, rm := range roleMaps {
+					if roleHasAnyIndexPrivilegeLockedR68(rm, s.indices, s.aliases, []string{"read", "manage"}) {
+						s.mu.RUnlock()
+						return true
+					}
 				}
 			}
 			return denyRBAC()
@@ -2726,7 +2777,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 
 		case "_search", "_msearch", "_count", "_mget", "_mtermvectors",
 			"_sql", "_query", "_eql", "_async_search", "_knn_search", "_pit",
-			"_rank_eval", "_termvectors":
+			"_rank_eval", "_termvectors", "_graph", "_rollup_search":
 			if segs[0] == "_search" && len(segs) >= 2 && segs[1] == "pipeline" {
 				needed := []string{"manage"}
 				if isReadMethod {
@@ -2856,7 +2907,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
 		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split")
 	isDocReadOp := isReadMethod ||
-		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit"))
+		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
 	var needed []string
 	switch {
@@ -4330,25 +4381,22 @@ func (s *Server) hasDynamicSecurityLockedR67() bool {
 	return len(s.securityUsers) > 0 || len(s.securityAPIKeys) > 0 || len(s.securityServiceTokens) > 0
 }
 
-func isAnonymousTokenExchangePathR67(method, path string) bool {
+func isAnonymousTokenExchangeSegsR75(method string, segs []string) bool {
 	if method != http.MethodPost && method != http.MethodPut {
 		return false
 	}
-	switch strings.Trim(path, "/") {
-	case "_security/oauth2/token",
-		"_xpack/security/oauth2/token",
-		"_security/api_key/grant",
-		"_security/api_key/_grant",
-		"_xpack/security/api_key/grant",
-		"_xpack/security/api_key/_grant":
-		return true
-	default:
+	if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security" {
+		segs = append([]string{"_security"}, segs[2:]...)
+	}
+	if len(segs) != 3 || segs[0] != "_security" {
 		return false
 	}
+	return (segs[1] == "oauth2" && segs[2] == "token") ||
+		(segs[1] == "api_key" && (segs[2] == "grant" || segs[2] == "_grant"))
 }
 
 func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	if isPublicHealthProbePath(r.URL.Path) {
+	if isPublicHealthProbeRequestR75(r) {
 		return r, true
 	}
 	s.authMu.RLock()
@@ -4379,7 +4427,7 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 		}
 		return r, true
 	}
-	if strings.TrimSpace(r.Header.Get("Authorization")) == "" && isAnonymousTokenExchangePathR67(r.Method, r.URL.Path) {
+	if strings.TrimSpace(r.Header.Get("Authorization")) == "" && isAnonymousTokenExchangeSegsR75(r.Method, parseRequestRouteSegsR75(r)) {
 		return r, true
 	}
 

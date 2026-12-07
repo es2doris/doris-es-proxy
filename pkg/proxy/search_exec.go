@@ -2258,8 +2258,15 @@ func (s *Server) executeSearchRequest(
 				evalReq = &cp
 			}
 			if queryContainsScriptScoreR61Search(evalReq.Query) {
+				var scriptHTTPReq *http.Request
+				if m := searchExecMetaFromCtxR61Search(ctx); m != nil {
+					scriptHTTPReq = m.httpReq
+				}
 				for _, h := range hits {
 					doc := decodeHitDocMapRound60(h)
+					if scriptHTTPReq != nil {
+						doc = s.redactDocumentByFLSR68(scriptHTTPReq, indexName, doc)
+					}
 					baseSc := h.Score
 					if math.IsNaN(baseSc) || math.IsInf(baseSc, 0) || baseSc <= -1e307 {
 						baseSc = 1.0
@@ -6450,6 +6457,11 @@ func (s *Server) populateCollapseInnerHits(
 			idxSchema = s.augmentSchemaWithRuntimeMappings(idxSchema, req.RuntimeMappings)
 		}
 		hasRuntimeMappings := len(effectiveRuntimeMappings(rawIdxSchema, req.RuntimeMappings)) > 0
+		var collapseHTTPReq *http.Request
+		if m := searchExecMetaFromCtxR61Search(ctx); m != nil {
+			collapseHTTPReq = m.httpReq
+		}
+		collapseFLSRules := s.effectiveFLSRulesForTargetsR73(collapseHTTPReq, []string{indexName}, indexName)
 		subReq := *req
 		subReq.Collapse = nil
 		subReq.Aggs = nil
@@ -6458,7 +6470,7 @@ func (s *Server) populateCollapseInnerHits(
 		subReq.TerminateAfter = nil
 		subReq.From = &zero
 		subReq.Size = &fetchLimit
-		subReqPtr := applyIndexAliasFilter(&subReq, aliasFilters[indexName])
+		subReqPtr := redactSearchRequestForFLSR74(applyIndexAliasFilter(&subReq, aliasFilters[indexName]), indexName, collapseFLSRules, []string{indexName})
 		needsScript := hasRuntimeMappings ||
 			queryHasRuntimeScript(subReqPtr.Query) ||
 			queryHasNestedScoring(subReqPtr.Query) ||
@@ -6511,7 +6523,7 @@ func (s *Server) populateCollapseInnerHits(
 			_ = s.EvalRuntimeMappingsOnHitRowsTopologicalRound61(httpReq, idxSchema, req.RuntimeMappings, rows)
 		}
 		if needsScript {
-			evalReq := *applyIndexAliasFilter(req, aliasFilters[indexName])
+			evalReq := *redactSearchRequestForFLSR74(applyIndexAliasFilter(req, aliasFilters[indexName]), indexName, collapseFLSRules, []string{indexName})
 			evalReq.Collapse = nil
 			evalReq.Aggs = nil
 			evalReq.Aggregations = nil

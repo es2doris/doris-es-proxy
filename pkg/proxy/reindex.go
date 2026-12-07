@@ -422,6 +422,9 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 			_ = s.coalescer.FlushTable(r.Context(), srcSchema.DorisTable)
 			tr := transpiler.NewTranspiler(srcSchema, s.effectiveTranspileOptsForIndexR62Search(r, srcIdx, srcSchema, nil))
 			effQuery := combineQueryWithAliasFilter(body.Source.Query, aliasFilters[srcIdx])
+			if srcFLS := s.effectiveFLSRulesForTargetsR73(r, []string{srcIdx}, srcIdx); len(srcFLS) > 0 && effQuery != nil {
+				effQuery = redactSearchRequestForFLSR74(&esast.SearchRequest{Query: effQuery}, srcIdx, srcFLS, []string{srcIdx}).Query
+			}
 			hasRuntimeQueryScript := queryHasRuntimeScript(effQuery) || (effQuery != nil && ((effQuery.FunctionScore != nil && effQuery.FunctionScore.MinScore != nil) || (effQuery.ScriptScore != nil && effQuery.ScriptScore.MinScore != nil)))
 			hasNestedScore := queryHasNestedScoring(effQuery)
 			var sa []any
@@ -529,6 +532,9 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 			_ = s.coalescer.FlushTable(r.Context(), srcSchema.DorisTable)
 			tr = transpiler.NewTranspiler(srcSchema, s.effectiveTranspileOptsForIndexR62Search(r, srcIdx, srcSchema, nil))
 			effQuery = combineQueryWithAliasFilter(body.Source.Query, aliasFilters[srcIdx])
+			if srcFLS := s.effectiveFLSRulesForTargetsR73(r, []string{srcIdx}, srcIdx); len(srcFLS) > 0 && effQuery != nil {
+				effQuery = redactSearchRequestForFLSR74(&esast.SearchRequest{Query: effQuery}, srcIdx, srcFLS, []string{srcIdx}).Query
+			}
 			hasRuntimeQueryScript = queryHasRuntimeScript(effQuery) || (effQuery != nil && ((effQuery.FunctionScore != nil && effQuery.FunctionScore.MinScore != nil) || (effQuery.ScriptScore != nil && effQuery.ScriptScore.MinScore != nil)))
 		}
 

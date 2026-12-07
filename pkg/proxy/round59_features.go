@@ -35,6 +35,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
+	"github.com/es2doris/doris-es-proxy/pkg/schema"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -1659,7 +1660,7 @@ func (s *Server) dropAndResetClosedTargetIndexForRestoreRound59(ctx context.Cont
 		_ = s.coalescer.FlushTable(ctx, oldSchema.DorisTable)
 	}
 	if s.backend != nil {
-		dropSQL := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`", s.dorisDB, oldSchema.DorisTable)
+		dropSQL := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`", schema.EscapeDorisBacktickIdent(s.dorisDB), schema.EscapeDorisBacktickIdent(oldSchema.DorisTable))
 		_ = s.backend.ExecDDL(ctx, dropSQL)
 	}
 	aliasesToPersist := make(map[string][]string)

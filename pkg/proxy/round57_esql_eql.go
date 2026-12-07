@@ -1335,17 +1335,21 @@ func (s *Server) executeESQLExtraStageWithBody(
 				lookup[sKey] = dm
 			}
 		}
-		// Also check cached _docs on policy if `_execute` captured them
-		if cachedDocs, okCD := polCopy["_docs"].([]any); okCD {
-			firstEnrichIdx := ""
-			if len(srcIndices) > 0 {
-				firstEnrichIdx = s.resolveIndexName(srcIndices[0])
-			}
+		// Also check cached _docs on policy if `_execute` captured them (skip cache when caller has active DLS)
+		resolvedEnrichSrcs := make([]string, 0, len(srcIndices))
+		for _, si := range srcIndices {
+			resolvedEnrichSrcs = append(resolvedEnrichSrcs, s.resolveIndexName(si))
+		}
+		hasEnrichDLS := r != nil && len(resolvedEnrichSrcs) > 0 && len(s.applyDynamicDLSFiltersR67(r, resolvedEnrichSrcs, nil)) > 0
+		if cachedDocs, okCD := polCopy["_docs"].([]any); okCD && !hasEnrichDLS {
 			for _, dAny := range cachedDocs {
 				if dm, okM := dAny.(map[string]any); okM {
 					redacted := dm
-					if firstEnrichIdx != "" && r != nil {
-						redacted = s.redactDocumentByFLSR68(r, firstEnrichIdx, deepCloneDocMap(dm))
+					if r != nil && len(resolvedEnrichSrcs) > 0 {
+						redacted = deepCloneDocMap(dm)
+						for _, eIdx := range resolvedEnrichSrcs {
+							redacted = s.redactDocumentByFLSR68(r, eIdx, redacted)
+						}
 					}
 					addEnrichDoc(redacted)
 				}

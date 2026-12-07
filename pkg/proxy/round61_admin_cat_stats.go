@@ -3521,6 +3521,8 @@ func (s *Server) handleFieldCapsRound61(w http.ResponseWriter, r *http.Request) 
 		targets = filteredTargets
 	}
 
+	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+	fcFLSRules := s.effectiveFLSRulesForTargetsR73(r, targets, rawIndex)
 	nonEmptyFieldsByIdx := make(map[string]map[string]bool)
 	indexHasDocs := make(map[string]bool)
 	dynamicFieldTypesByIdx := make(map[string]map[string]string)
@@ -3637,6 +3639,23 @@ func (s *Server) handleFieldCapsRound61(w http.ResponseWriter, r *http.Request) 
 	}
 
 	addCap := func(idxName, field, esType string, searchable, aggregatable bool, fl capEntryFlags) {
+		if idxName != "" {
+			if rule, hasFLS := fcFLSRules[idxName]; hasFLS && !flsRuleAllowsFieldR74(field, rule) {
+				return
+			}
+		} else if len(fcFLSRules) > 0 && !strings.HasPrefix(field, "_") {
+			allowedSomewhere := false
+			for _, idxName := range targets {
+				rule, hasFLS := fcFLSRules[idxName]
+				if !hasFLS || flsRuleAllowsFieldR74(field, rule) {
+					allowedSomewhere = true
+					break
+				}
+			}
+			if !allowedSomewhere {
+				return
+			}
+		}
 		if !matchesFieldCapsPatterns(field, filterPatterns) {
 			return
 		}

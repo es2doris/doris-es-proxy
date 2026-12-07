@@ -1853,6 +1853,10 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	} else {
 		updReq.MetaVersion = 1
 	}
+	if updReq.Script != nil && len(s.effectiveFLSRulesForTargetsR73(r, []string{indexName}, rawReqIndex)) > 0 {
+		writeESError(w, http.StatusForbidden, "security_exception", "scripted updates are unauthorized when field-level security is active on ["+indexName+"]")
+		return
+	}
 	if found && updReq.Script != nil {
 		scCopy := *updReq.Script
 		nextParams := make(map[string]any, len(scCopy.Params)+1)
@@ -2414,7 +2418,12 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 	if !okAuthUBQ {
 		return
 	}
-	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+	aliasFilters = s.applyDynamicDLSFiltersWithPrivsR72(r, targets, aliasFilters, []string{"write", "index", "manage", "all", "read"})
+	ubqFLSRules := s.effectiveFLSRulesForTargetsR73(r, targets, lookupIndex)
+	if body.Script != nil && len(ubqFLSRules) > 0 {
+		writeESError(w, http.StatusForbidden, "security_exception", "scripted _update_by_query is unauthorized when field-level security is active")
+		return
+	}
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -2555,6 +2564,9 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 		tr := transpiler.NewTranspiler(idxSchema, s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, nil))
 		var searchAfter []any
 		effQuery := combineQueryWithAliasFilter(body.Query, aliasFilters[indexName])
+		if len(ubqFLSRules) > 0 && effQuery != nil {
+			effQuery = redactSearchRequestForFLSR74(&esast.SearchRequest{Query: effQuery}, indexName, ubqFLSRules, []string{indexName}).Query
+		}
 		hasRuntimeQueryScript := queryHasRuntimeScript(effQuery)
 		urlRouting := strings.TrimSpace(r.URL.Query().Get("routing"))
 		effSearchRouting := s.resolveEffectiveReadRouting(rawIndex, indexName, urlRouting)
@@ -3255,7 +3267,8 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 	if !okAuthDBQ {
 		return
 	}
-	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+	aliasFilters = s.applyDynamicDLSFiltersWithPrivsR72(r, targets, aliasFilters, []string{"delete", "write", "manage", "all", "read"})
+	dbqFLSRules := s.effectiveFLSRulesForTargetsR73(r, targets, lookupIndex)
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -3378,6 +3391,9 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 		tr := transpiler.NewTranspiler(idxSchema, s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, nil))
 		var searchAfter []any
 		effQuery := combineQueryWithAliasFilter(body.Query, aliasFilters[indexName])
+		if len(dbqFLSRules) > 0 && effQuery != nil {
+			effQuery = redactSearchRequestForFLSR74(&esast.SearchRequest{Query: effQuery}, indexName, dbqFLSRules, []string{indexName}).Query
+		}
 		hasRuntimeQueryScript := queryHasRuntimeScript(effQuery)
 		effSearchRouting := s.resolveEffectiveReadRouting(rawIndex, indexName, strings.TrimSpace(r.URL.Query().Get("routing")))
 		idxBatches := 0
@@ -4739,6 +4755,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			if effRouting == "" && found {
 				effRouting = getPendingOrStoredRouting(targetIndex, op.ID)
+			}
+			if upd.Script != nil && len(s.effectiveFLSRulesForTargetsR73(r, []string{targetIndex}, targetIndex)) > 0 {
+				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", "scripted bulk updates are unauthorized when field-level security is active on ["+targetIndex+"]")
+				continue
 			}
 			var baseSrc json.RawMessage
 			upd.MetaID = op.ID

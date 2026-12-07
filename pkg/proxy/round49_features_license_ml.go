@@ -3924,11 +3924,17 @@ func mlJobUsesFilter(job map[string]any, filterID string) bool {
 // handleFleetAPI implements `/_fleet/*` and `/{index}/_fleet/*` (Round 55 F8).
 func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []string) {
 	action := ""
+	isIndexScoped := false
 	if segs[0] == "_fleet" && len(segs) >= 2 {
 		action = segs[1]
 	} else if len(segs) == 3 && segs[1] == "_fleet" {
+		isIndexScoped = true
 		r.SetPathValue("index", segs[0])
 		action = segs[2]
+	}
+	if isIndexScoped && (action == "secrets" || action == "secret") {
+		writeESError(w, http.StatusForbidden, "security_exception", "action [cluster:admin/xpack/fleet/secrets] is unauthorized on index-scoped route")
+		return
 	}
 	validateFleetCheckpoints := func(rawTarget string, rawCPs string) (int, string, string) {
 		rawCPs = strings.TrimSpace(rawCPs)
@@ -3953,6 +3959,12 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []s
 		targets := s.resolveTargetIndices(rawTarget)
 		if len(targets) == 0 {
 			return http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", rawTarget)
+		}
+		var cpAuthSt int
+		var cpAuthType, cpAuthReason string
+		targets, cpAuthSt, cpAuthType, cpAuthReason = s.filterAuthorizedTargetsStatusR68(r, rawTarget, targets, []string{"read"})
+		if cpAuthSt != 0 {
+			return cpAuthSt, cpAuthType, cpAuthReason
 		}
 		for _, tName := range targets {
 			numShards, _, _ := s.getIndexShardAndReplicaCounts(tName)
@@ -4188,14 +4200,21 @@ func (s *Server) handleGraphExplore(w http.ResponseWriter, r *http.Request, segs
 		return
 	}
 	var targets []string
+	rawGraphTarget := "_all"
 	if len(segs) == 3 {
 		var ok bool
+		rawGraphTarget = segs[0]
 		targets, ok = s.resolveMaintenanceTargetIndices(w, segs[0])
 		if !ok {
 			return
 		}
 	} else {
 		targets = s.resolveTargetIndices("_all")
+	}
+	var okAuthGraph bool
+	targets, okAuthGraph = s.filterAuthorizedTargetsForRequestR68(w, r, rawGraphTarget, targets, []string{"read"})
+	if !okAuthGraph {
+		return
 	}
 	body, ok := parseJSONBody(w, r)
 	if !ok {
@@ -4224,7 +4243,8 @@ func (s *Server) handleGraphExplore(w http.ResponseWriter, r *http.Request, segs
 					sampleSize = int(ss)
 				}
 			}
-			docs, _ := s.collectSourceDocsForJob(r.Context(), targets, body["query"], nil)
+			graphCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{httpReq: r, isES8: s.isES8Mode(r)})
+			docs, _ := s.collectSourceDocsForJob(graphCtx, targets, body["query"], nil)
 			if len(docs) > sampleSize {
 				docs = docs[:sampleSize]
 			}
