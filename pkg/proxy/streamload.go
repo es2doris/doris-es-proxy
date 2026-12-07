@@ -1396,7 +1396,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					return nil
 				}
 				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
-				if pollState == "VISIBLE" {
+				if pollState == "VISIBLE" && attempt > 1 {
 					if resp.Request != nil && resp.Request.URL != nil &&
 						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
 						c.recordDiscoveredRedirectBE(streamLoadNormalizedBase(resp.Request.URL), feBaseSet)
@@ -1408,7 +1408,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					lastErr = fmt.Errorf("doris stream load aborted after label exists status %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
 					continue
 				}
-				if attempt < maxAttempts {
+				if pollState != "VISIBLE" && attempt < maxAttempts {
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
 					continue
 				}

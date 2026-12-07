@@ -2359,7 +2359,7 @@ func (t *Transpiler) compileMoreLikeThisRound61(mlt *esast.MoreLikeThisQuery, in
 			for _, id := range excludedIDs {
 				quotedIDs = append(quotedIDs, quoteStr(id))
 			}
-			w := fmt.Sprintf("`_id` NOT IN (%s)", strings.Join(quotedIDs, ", "))
+			w := formatChunkedInListR75("`_id`", quotedIDs, true)
 			return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: "1.0"}
 		}
 		return CompiledQuery{WhereSQL: "TRUE", SafeWhereSQL: "TRUE", ScoreSQL: "1.0"}
@@ -2441,7 +2441,7 @@ func (t *Transpiler) compileMoreLikeThisRound61(mlt *esast.MoreLikeThisQuery, in
 		for _, id := range excludedIDs {
 			quotedIDs = append(quotedIDs, quoteStr(id))
 		}
-		exclCond := fmt.Sprintf("`_id` NOT IN (%s)", strings.Join(quotedIDs, ", "))
+		exclCond := formatChunkedInListR75("`_id`", quotedIDs, true)
 		whereSQL = fmt.Sprintf("(%s AND %s)", whereSQL, exclCond)
 		safeWhereSQL = fmt.Sprintf("(%s AND %s)", safeWhereSQL, exclCond)
 	}

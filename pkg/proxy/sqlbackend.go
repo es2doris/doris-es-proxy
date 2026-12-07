@@ -1874,7 +1874,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
-	if hasCapTbl && b != nil && projRouting {
+	if hasCapTbl && b != nil && (projRawDoc || projRouting) {
 		recordCtx := ctx
 		if !projRawDoc {
 			recordCtx = WithSkipRawDocProjection(ctx, true)
@@ -3064,15 +3064,17 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 			return map[string]DorisTableDataTelemetry{}, lastErr
 		}
 		parsed := parseDorisShowDataRowMapsR73(rowMaps)
-		b.showDataMu.Lock()
-		if b.showDataCache == nil {
-			b.showDataCache = make(map[string]showDataCacheEntryR73, 4)
+		if len(parsed) > 0 {
+			b.showDataMu.Lock()
+			if b.showDataCache == nil {
+				b.showDataCache = make(map[string]showDataCacheEntryR73, 4)
+			}
+			b.showDataCache[cacheKey] = showDataCacheEntryR73{
+				tables:    parsed,
+				expiresAt: time.Now().Add(2 * time.Second),
+			}
+			b.showDataMu.Unlock()
 		}
-		b.showDataCache[cacheKey] = showDataCacheEntryR73{
-			tables:    parsed,
-			expiresAt: time.Now().Add(2 * time.Second),
-		}
-		b.showDataMu.Unlock()
 		return cloneDorisShowDataMapR73(parsed), nil
 	})
 	if err != nil {

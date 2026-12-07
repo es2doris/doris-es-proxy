@@ -560,11 +560,11 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		}
 		digestKey := e.EntityType + "\x00" + e.EntityKey
 		prev, seen := cs.seenDigests[digestKey]
-		if seen && ((prev.epochMs == e.UpdatedEpochMs && e.UpdatedEpochMs <= since) || e.UpdatedEpochMs < prev.epochMs) {
+		payloadHash := hashCatalogPayloadR67(e.PayloadJSON)
+		if seen && prev.payloadHash == payloadHash && e.UpdatedEpochMs <= prev.epochMs {
 			continue
 		}
-		payloadHash := hashCatalogPayloadR67(e.PayloadJSON)
-		if seen && prev.epochMs == e.UpdatedEpochMs && prev.payloadHash == payloadHash {
+		if seen && !usedFull && e.UpdatedEpochMs < prev.epochMs {
 			continue
 		}
 		changed = append(changed, e)

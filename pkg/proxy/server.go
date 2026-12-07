@@ -1035,15 +1035,9 @@ func (s *Server) Close(ctx context.Context) error {
 }
 
 // SetBulkCoalesce configures group-commit Stream Load micro-batching across concurrent write requests.
-func (s *Server) shouldPrefetchBulkOpExistingDocR69(ctx context.Context, idxName, action string, autoID, hasOCC bool) bool {
+func (s *Server) shouldPrefetchBulkOpExistingDocR69(_ context.Context, _ string, action string, autoID, hasOCC bool) bool {
 	if autoID && (action == "index" || action == "create") && !hasOCC {
 		return false
-	}
-	if s.coalescer.Enabled() && action == "index" && !hasOCC {
-		roSc := s.getOrCompileReadOnlySchema(ctx, idxName)
-		if roSc != nil && needsPhysicalDeleteBeforeOverwriteR70(roSc) && roSc.IndexMode != "time_series" {
-			return true
-		}
 	}
 	return true
 }

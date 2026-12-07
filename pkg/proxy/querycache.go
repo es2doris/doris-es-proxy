@@ -190,16 +190,13 @@ func (s *Server) isShardRequestCacheEnabledForSearchR63(
 }
 
 func searchBodyIsNonDeterministicForCacheR63(req *esast.SearchRequest, rawBody []byte) bool {
-	if req != nil && queryContainsNow(req.Query) {
+	if containsNowDateMath(req, rawBody) {
 		return true
 	}
-	if req != nil && queryHasRandomScoreR63(req.Query) {
+	if req != nil && (queryHasRandomScoreR63(req.Query) || queryHasRandomScoreR63(req.PostFilter)) {
 		return true
 	}
-	if bytes.Contains(rawBody, []byte(`"random_score"`)) {
-		return true
-	}
-	if bytes.Contains(rawBody, []byte("now")) && (bytes.Contains(rawBody, []byte(`"now"`)) || bytes.Contains(rawBody, []byte("now-")) || bytes.Contains(rawBody, []byte("now+")) || bytes.Contains(rawBody, []byte("now/"))) {
+	if len(rawBody) > 0 && bytes.Contains(bytes.ToLower(rawBody), []byte("random_score")) {
 		return true
 	}
 	return false

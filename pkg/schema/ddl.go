@@ -482,8 +482,8 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 						_, oldIdxDef := buildColumnAndIndexDDLWithOptionsInternal(oldB, opts, true)
 						if !oldB.NotIndexed && oldIdxDef != "" {
 							stmts = append(stmts, fmt.Sprintf(
-								"ALTER TABLE `%s`.`%s` DROP INDEX IF EXISTS `%s`;",
-								newDBIdent, newTblIdent, invertedIndexNameForColumn(b.ColumnName),
+								"DROP INDEX IF EXISTS `%s` ON `%s`.`%s`;",
+								invertedIndexNameForColumn(b.ColumnName), newDBIdent, newTblIdent,
 							))
 						}
 						stmts = append(stmts, fmt.Sprintf(

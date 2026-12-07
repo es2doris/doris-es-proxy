@@ -89,7 +89,7 @@ func TestRound74_DDL_AlterPromotedScalarGuard_DropIndexIfExists_And_FloatNoBKD(t
 
 	stmts := GenerateAlterTableDDLWithOptions(oldSchema, newSchema, DorisDDLOptions{})
 	joined := strings.Join(stmts, "\n")
-	if !strings.Contains(joined, "DROP INDEX IF EXISTS `idx_f__cnt`;") {
+	if !strings.Contains(joined, "DROP INDEX IF EXISTS `idx_f__cnt` ON `es_db`.`r74_tbl`;") {
 		t.Fatalf("expected DROP INDEX IF EXISTS for widened promoted scalar, got:\n%s", joined)
 	}
 	if !strings.Contains(joined, "MODIFY COLUMN `f__cnt` BIGINT NULL;") {

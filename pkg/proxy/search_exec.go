@@ -2711,28 +2711,7 @@ func (s *Server) executeSearchRequest(
 
 	effSorts := transpiler.EffectiveSortsForRequest(req)
 	if len(targets) > 1 {
-		sort.SliceStable(allHits, func(i, j int) bool {
-			if len(effSorts) > 0 {
-				sI := schemasByIndex[allHits[i].Index]
-				if sI == nil {
-					sI = primarySchema
-				}
-				sJ := schemasByIndex[allHits[j].Index]
-				if sJ == nil {
-					sJ = primarySchema
-				}
-				if cmp := compareHitRowsBySortWithSchemas(allHits[i], allHits[j], effSorts, sI, sJ); cmp != 0 {
-					return cmp < 0
-				}
-			}
-			if allHits[i].Score != allHits[j].Score {
-				return allHits[i].Score > allHits[j].Score
-			}
-			if (req == nil || len(req.Sort) == 0) && allHits[i].Index != allHits[j].Index {
-				return allHits[i].Index < allHits[j].Index
-			}
-			return allHits[i].ID < allHits[j].ID
-		})
+		sortHitRowsSchwartzianR75(allHits, effSorts, schemasByIndex, primarySchema, req == nil || len(req.Sort) == 0)
 		collapseBeforeRescore := isES8 && s.hasExplicitTargetESVersion()
 		if !collapseBeforeRescore && rescoreWin > 0 && len(allHits) > 0 {
 			allHits = s.applyRescoreToHits(req, allHits, schemasByIndex, primarySchema, from+size)
@@ -3029,6 +3008,25 @@ func (s *Server) executeSearchRequest(
 		}
 		return enrichHitRow(h)
 	}
+	hitLookupByIdxID := make(map[string]*HitRow, len(allHits)+len(allFetchedHits))
+	hitLookupByBareID := make(map[string]*HitRow, len(allHits)+len(allFetchedHits))
+	for i := range allHits {
+		hPtr := &allHits[i]
+		hitLookupByIdxID[hPtr.Index+"\x00"+hPtr.ID] = hPtr
+		if _, exists := hitLookupByBareID[hPtr.ID]; !exists {
+			hitLookupByBareID[hPtr.ID] = hPtr
+		}
+	}
+	for i := range allFetchedHits {
+		hPtr := &allFetchedHits[i]
+		k := hPtr.Index + "\x00" + hPtr.ID
+		if _, exists := hitLookupByIdxID[k]; !exists {
+			hitLookupByIdxID[k] = hPtr
+		}
+		if _, exists := hitLookupByBareID[hPtr.ID]; !exists {
+			hitLookupByBareID[hPtr.ID] = hPtr
+		}
+	}
 	docLookup := func(id string) *HitRow {
 		if id == r63DocLookupScopeSentinel {
 			return &HitRow{SearchScope: searchScope}
@@ -3039,15 +3037,12 @@ func (s *Server) executeSearchRequest(
 			targetIdx = id[:nul]
 			docID = id[nul+1:]
 		}
-		for i := range allHits {
-			if allHits[i].ID == docID && (targetIdx == "" || allHits[i].Index == targetIdx) {
-				return enrichHitRow(&allHits[i])
+		if targetIdx != "" {
+			if hPtr, ok := hitLookupByIdxID[targetIdx+"\x00"+docID]; ok {
+				return enrichHitRow(hPtr)
 			}
-		}
-		for i := range allFetchedHits {
-			if allFetchedHits[i].ID == docID && (targetIdx == "" || allFetchedHits[i].Index == targetIdx) {
-				return enrichHitRow(&allFetchedHits[i])
-			}
+		} else if hPtr, ok := hitLookupByBareID[docID]; ok {
+			return enrichHitRow(hPtr)
 		}
 		for _, tName := range targets {
 			if targetIdx != "" && tName != targetIdx {
@@ -4283,9 +4278,66 @@ func hitIsAfterSearchAfter(h HitRow, sorts []esast.SortSpec, searchAfter []any, 
 	return false
 }
 
+type preparedSortHitR75 struct {
+	hit  HitRow
+	vals []any
+}
+
+func sortHitRowsSchwartzianR75(
+	hits []HitRow,
+	effSorts []esast.SortSpec,
+	schemasByIndex map[string]*schema.IndexSchema,
+	primarySchema *schema.IndexSchema,
+	tieBreakByIndex bool,
+) {
+	if len(hits) <= 1 {
+		return
+	}
+	if len(effSorts) == 0 {
+		sort.SliceStable(hits, func(i, j int) bool {
+			if hits[i].Score != hits[j].Score {
+				return hits[i].Score > hits[j].Score
+			}
+			if tieBreakByIndex && hits[i].Index != hits[j].Index {
+				return hits[i].Index < hits[j].Index
+			}
+			return hits[i].ID < hits[j].ID
+		})
+		return
+	}
+	prepared := make([]preparedSortHitR75, len(hits))
+	for i := range hits {
+		sc := schemasByIndex[hits[i].Index]
+		if sc == nil {
+			sc = primarySchema
+		}
+		prepared[i] = preparedSortHitR75{
+			hit:  hits[i],
+			vals: extractHitSortValues(hits[i], effSorts, sc),
+		}
+	}
+	sort.SliceStable(prepared, func(i, j int) bool {
+		if cmp := comparePreparedSortKeysR75(prepared[i].vals, prepared[j].vals, effSorts); cmp != 0 {
+			return cmp < 0
+		}
+		if prepared[i].hit.Score != prepared[j].hit.Score {
+			return prepared[i].hit.Score > prepared[j].hit.Score
+		}
+		if tieBreakByIndex && prepared[i].hit.Index != prepared[j].hit.Index {
+			return prepared[i].hit.Index < prepared[j].hit.Index
+		}
+		return prepared[i].hit.ID < prepared[j].hit.ID
+	})
+	for i := range prepared {
+		hits[i] = prepared[i].hit
+	}
+}
+
 func compareHitRowsBySortWithSchemas(a, b HitRow, sorts []esast.SortSpec, schemaA, schemaB *schema.IndexSchema) int {
-	valsA := extractHitSortValues(a, sorts, schemaA)
-	valsB := extractHitSortValues(b, sorts, schemaB)
+	return comparePreparedSortKeysR75(extractHitSortValues(a, sorts, schemaA), extractHitSortValues(b, sorts, schemaB), sorts)
+}
+
+func comparePreparedSortKeysR75(valsA, valsB []any, sorts []esast.SortSpec) int {
 	for idx, s := range sorts {
 		if idx >= len(valsA) || idx >= len(valsB) {
 			break
@@ -6537,25 +6589,7 @@ func (s *Server) populateCollapseInnerHits(
 	}
 	if len(targets) > 1 && len(uncollapsed) > 1 {
 		effSorts := transpiler.EffectiveSortsForRequest(req)
-		sort.SliceStable(uncollapsed, func(i, j int) bool {
-			if len(effSorts) > 0 {
-				sI := schemasByIndex[uncollapsed[i].Index]
-				if sI == nil {
-					sI = primarySchema
-				}
-				sJ := schemasByIndex[uncollapsed[j].Index]
-				if sJ == nil {
-					sJ = primarySchema
-				}
-				if cmp := compareHitRowsBySortWithSchemas(uncollapsed[i], uncollapsed[j], effSorts, sI, sJ); cmp != 0 {
-					return cmp < 0
-				}
-			}
-			if uncollapsed[i].Score != uncollapsed[j].Score {
-				return uncollapsed[i].Score > uncollapsed[j].Score
-			}
-			return uncollapsed[i].ID < uncollapsed[j].ID
-		})
+		sortHitRowsSchwartzianR75(uncollapsed, effSorts, schemasByIndex, primarySchema, false)
 	}
 	if (!s.hasExplicitTargetESVersion() || !strings.HasPrefix(s.getTargetESVersion(), "8.")) && len(req.Rescore) > 0 && len(uncollapsed) > 0 {
 		defaultWin := 10

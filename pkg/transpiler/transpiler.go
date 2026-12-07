@@ -1153,6 +1153,57 @@ func (t *Transpiler) CompileQuery(q *esast.Query, scoring bool, nctx *nestedCtx)
 	return res
 }
 
+const maxDorisInListChunkSize = 4096
+
+func formatChunkedPredicateR75(vals []string, joiner string, formatChunk func(string) string) string {
+	if len(vals) <= maxDorisInListChunkSize {
+		return formatChunk(strings.Join(vals, ", "))
+	}
+	parts := make([]string, 0, (len(vals)+maxDorisInListChunkSize-1)/maxDorisInListChunkSize)
+	for i := 0; i < len(vals); i += maxDorisInListChunkSize {
+		end := i + maxDorisInListChunkSize
+		if end > len(vals) {
+			end = len(vals)
+		}
+		parts = append(parts, formatChunk(strings.Join(vals[i:end], ", ")))
+	}
+	return "(" + strings.Join(parts, joiner) + ")"
+}
+
+func formatChunkedInListR75(lhs string, quotedVals []string, negate bool) string {
+	if len(quotedVals) == 0 {
+		if negate {
+			return "TRUE"
+		}
+		return "FALSE"
+	}
+	op, joiner := "IN", " OR "
+	if negate {
+		op, joiner = "NOT IN", " AND "
+	}
+	return formatChunkedPredicateR75(quotedVals, joiner, func(chunk string) string {
+		return fmt.Sprintf("%s %s (%s)", lhs, op, chunk)
+	})
+}
+
+func formatChunkedArraysOverlapR75(arrExpr string, quotedVals []string) string {
+	if len(quotedVals) == 0 {
+		return "FALSE"
+	}
+	return formatChunkedPredicateR75(quotedVals, " OR ", func(chunk string) string {
+		return fmt.Sprintf("arrays_overlap(%s, [%s])", arrExpr, chunk)
+	})
+}
+
+func formatChunkedArrayExistsLowerInR75(arrExpr string, quotedVals []string) string {
+	if len(quotedVals) == 0 {
+		return "FALSE"
+	}
+	return formatChunkedPredicateR75(quotedVals, " OR ", func(chunk string) string {
+		return fmt.Sprintf("array_exists(_x -> lower(_x) IN (%s), %s)", chunk, arrExpr)
+	})
+}
+
 func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *nestedCtx) CompiledQuery {
 	switch {
 	case q.MatchAll != nil:
@@ -1186,7 +1237,7 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 		for _, id := range q.Ids.Values {
 			quoted = append(quoted, quoteStr(id))
 		}
-		pred := fmt.Sprintf("`_id` IN (%s)", strings.Join(quoted, ", "))
+		pred := formatChunkedInListR75("`_id`", quoted, false)
 		boost := 1.0
 		if q.Ids.Boost != nil {
 			boost = *q.Ids.Boost
@@ -5254,7 +5305,7 @@ func (t *Transpiler) extractNestedPrefilterWithLambda(nestedPath string, q *esas
 						continue
 					}
 					if len(ipQuoted) > 0 {
-						parts = append(parts, fmt.Sprintf("arrays_overlap(`%s`, [%s])", arrCol, strings.Join(ipQuoted, ", ")))
+						parts = append(parts, formatChunkedArraysOverlapR75("`"+arrCol+"`", ipQuoted))
 					}
 					continue
 				}
@@ -5270,7 +5321,7 @@ func (t *Transpiler) extractNestedPrefilterWithLambda(nestedPath string, q *esas
 					}
 				}
 				if allValid && len(quoted) > 0 {
-					parts = append(parts, fmt.Sprintf("arrays_overlap(`%s`, [%s])", arrCol, strings.Join(quoted, ", ")))
+					parts = append(parts, formatChunkedArraysOverlapR75("`"+arrCol+"`", quoted))
 				}
 			}
 		}
@@ -6610,9 +6661,9 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 			return "FALSE"
 		}
 		if caseInsensitive {
-			return fmt.Sprintf("array_exists(_x -> lower(_x) IN (%s), `_ignored`)", strings.Join(qVals, ", "))
+			return formatChunkedArrayExistsLowerInR75("`_ignored`", qVals)
 		}
-		return fmt.Sprintf("arrays_overlap(`_ignored`, [%s])", strings.Join(qVals, ", "))
+		return formatChunkedArraysOverlapR75("`_ignored`", qVals)
 	}
 	if nctx == nil {
 		if _, rtType, isRT := t.resolveScriptlessRuntimeField(origField); isRT && rtType == "keyword" {
@@ -6632,9 +6683,9 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 			}
 			arrExpr := sqlRuntimeSourceArrayExpr(origField)
 			if caseInsensitive {
-				return fmt.Sprintf("array_exists(_x -> lower(_x) IN (%s), %s)", strings.Join(qVals, ", "), arrExpr)
+				return formatChunkedArrayExistsLowerInR75(arrExpr, qVals)
 			}
-			return fmt.Sprintf("arrays_overlap(%s, [%s])", arrExpr, strings.Join(qVals, ", "))
+			return formatChunkedArraysOverlapR75(arrExpr, qVals)
 		}
 	}
 	isSAYTSub := strings.HasSuffix(origField, "._2gram") || strings.HasSuffix(origField, "._3gram") || strings.HasSuffix(origField, "._4gram") || strings.HasSuffix(origField, "._index_prefix")
@@ -6898,7 +6949,7 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 			return "FALSE"
 		}
 		colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
-		pred := fmt.Sprintf("%s IN (%s)", colIdent, strings.Join(dtLits, ", "))
+		pred := formatChunkedInListR75(colIdent, dtLits, false)
 		if hasEpochZero && t.Schema != nil && !t.Schema.SourceDisabled() {
 			return fmt.Sprintf("(%s AND %s)", pred, t.autoPartitionDatePresenceSQL(field, b))
 		}
@@ -6914,9 +6965,9 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 				}
 				return "(" + strings.Join(disjuncts, " OR ") + ")"
 			}
-			return fmt.Sprintf("array_exists(_x -> lower(_x) IN (%s), `%s`)", strings.Join(quoted, ", "), colName)
+			return formatChunkedArrayExistsLowerInR75("`"+colName+"`", quoted)
 		}
-		return fmt.Sprintf("arrays_overlap(`%s`, [%s])", colName, strings.Join(quoted, ", "))
+		return formatChunkedArraysOverlapR75("`"+colName+"`", quoted)
 	}
 	sampleVal := normalizedVals[0]
 	for _, nv := range normalizedVals {
@@ -6934,7 +6985,7 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 		(nctx != nil && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath && effLower) {
 		col = fmt.Sprintf("lower(%s)", col)
 	}
-	return fmt.Sprintf("%s IN (%s)", col, strings.Join(quoted, ", "))
+	return formatChunkedInListR75(col, quoted, false)
 }
 
 func (t *Transpiler) compilePrefixPredicate(field, val string, caseInsensitive bool, nctx *nestedCtx) string {
