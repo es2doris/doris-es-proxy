@@ -1,8 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "replicaCount": { "type": "integer", "minimum": 1 },
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
     "image": {
       "type": "object",
       "additionalProperties": false,
@@ -12,6 +15,7 @@
         "tag": { "type": "string" }
       }
     },
+    "imagePullSecrets": { "type": "array" },
     "doris": {
       "type": "object",
       "additionalProperties": false,
@@ -44,17 +48,48 @@
         "esVersion": { "type": "string" },
         "esDistribution": { "type": "string", "enum": ["elasticsearch", "opensearch"] },
         "reindexRemoteWhitelist": { "type": "string" },
+        "reindexRemoteAllowPrivate": { "type": "boolean" },
         "pathRepo": { "type": "string" },
+        "repositoriesURLAllowedURLs": { "type": "string" },
         "maxOpenConns": { "type": "integer", "minimum": 1 },
         "maxIdleConns": { "type": "integer", "minimum": 0 },
         "connMaxLifetime": { "type": "string" },
         "streamLoadTimeout": { "type": "string" },
+        "httpReadTimeout": { "type": "string" },
+        "httpWriteTimeout": { "type": "string" },
+        "httpIdleTimeout": { "type": "string" },
         "useDoris4SearchFunc": { "type": "boolean" },
         "autoPromote": { "type": "boolean" },
         "bulkCoalesceMs": { "type": "integer", "minimum": 0 },
         "bulkCoalesceBytes": { "type": "integer", "minimum": 0 },
         "queryCacheTTL": { "type": "string" },
         "logSQL": { "type": "boolean" }
+      }
+    },
+    "catalogSync": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval": { "type": "string" }
+      }
+    },
+    "shadow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "esURL": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer", "ExternalName"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "sessionAffinity": { "type": "string" },
+        "sessionAffinityConfig": { "type": "object" },
+        "annotations": { "type": "object" }
       }
     },
     "auth": {
@@ -91,14 +126,19 @@
         "labels": { "type": "object" },
         "tlsConfig": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
-            "insecureSkipVerify": { "type": "boolean" }
+            "insecureSkipVerify": { "type": "boolean" },
+            "caFile": { "type": "string" },
+            "serverName": { "type": "string" }
           }
         }
       }
     },
+    "resources": { "type": "object" },
     "autoscaling": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "minReplicas": { "type": "integer", "minimum": 1 },
@@ -108,6 +148,7 @@
     },
     "podDisruptionBudget": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "minAvailable": { "type": ["integer", "string"] }
@@ -115,6 +156,7 @@
     },
     "networkPolicy": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "ingress": { "type": "array" },
@@ -123,6 +165,7 @@
     },
     "serviceAccount": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "create": { "type": "boolean" },
         "automountServiceAccountToken": { "type": "boolean" },
@@ -132,6 +175,7 @@
     },
     "bm25": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "mode": { "type": "string", "enum": ["auto", "doris-score", "exact-corpus-scan", "approx"] },
         "maxRows": { "type": "integer", "minimum": 1 }
@@ -139,10 +183,41 @@
     },
     "logging": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "format": { "type": "string", "enum": ["json", "text"] },
         "level": { "type": "string", "enum": ["debug", "info", "warn", "error"] }
       }
-    }
+    },
+    "podAnnotations": { "type": "object" },
+    "podLabels": { "type": "object" },
+    "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+    "shutdownTimeout": { "type": "string" },
+    "shutdownDrainGrace": { "type": "string" },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preStopSleepSeconds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "startupProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "initialDelaySeconds": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "failureThreshold": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "nodeSelector": { "type": "object" },
+    "tolerations": { "type": "array" },
+    "affinity": { "type": "object" },
+    "topologySpreadConstraints": { "type": "array" },
+    "extraEnv": { "type": "array" },
+    "extraVolumes": { "type": "array" },
+    "extraVolumeMounts": { "type": "array" }
   }
 }

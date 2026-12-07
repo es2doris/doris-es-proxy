@@ -15,14 +15,16 @@
 # specific language governing permissions and limitations
 # under the License.
 
-FROM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+ARG TARGETOS
+ARG TARGETARCH
 ARG VERSION=v0.30.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY pkg ./pkg
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/doris-es-proxy ./cmd/doris-es-proxy
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/doris-es-proxy ./cmd/doris-es-proxy
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /out/doris-es-proxy /doris-es-proxy

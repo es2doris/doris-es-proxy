@@ -3,6 +3,7 @@ repos:
     rev: v2.15.0
     hooks:
       - id: golangci-lint-full
+        args: [--concurrency=2, --timeout=5m]
 
   - repo: local
     hooks:
@@ -21,7 +22,7 @@ repos:
 
       - id: go-mod-tidy
         name: go mod tidy check
-        entry: go mod tidy -diff
+        entry: bash -c 'go mod tidy -diff && go -C e2e/sdkconformance mod tidy -diff'
         language: system
         types: [go]
         pass_filenames: false

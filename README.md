@@ -303,7 +303,7 @@ Run `nix develop -c make bench` (`go test -bench=. -benchmem ./...`) to reproduc
 | `--doris-max-open-conns` | `DORIS_MAX_OPEN_CONNS` | `50` | Maximum open Doris MySQL connections in pool (`> 0`) |
 | `--doris-max-idle-conns` | `DORIS_MAX_IDLE_CONNS` | `10` | Maximum idle Doris MySQL connections in pool |
 | `--doris-conn-max-lifetime` | `DORIS_CONN_MAX_LIFETIME` | `5m0s` | Maximum lifetime of a pooled Doris MySQL connection |
-| `--doris-stream-load-timeout` | `DORIS_STREAM_LOAD_TIMEOUT` | `30s` | HTTP client timeout for Apache Doris Stream Load requests (`> 0`) |
+| `--doris-stream-load-timeout` | `DORIS_STREAM_LOAD_TIMEOUT` | `60s` | HTTP client timeout for Apache Doris Stream Load requests (`> 0`) |
 | `--http-read-timeout` | `HTTP_READ_TIMEOUT` | `60s` | HTTP server read timeout (`> 0`) |
 | `--http-write-timeout` | `HTTP_WRITE_TIMEOUT` | `120s` | HTTP server write timeout (`> 0`) |
 | `--http-idle-timeout` | `HTTP_IDLE_TIMEOUT` | `120s` | HTTP server idle timeout (`> 0`) |

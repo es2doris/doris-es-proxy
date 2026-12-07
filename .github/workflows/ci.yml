@@ -137,6 +137,9 @@ jobs:
     name: Security (govulncheck, gosec, gitleaks)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      GOMEMLIMIT: 4GiB
+      GOGC: "50"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,7 +152,9 @@ jobs:
           go-version: stable
 
       - name: Run govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+          go -C e2e/sdkconformance run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Run gosec SAST
         run: go run github.com/securego/gosec/v2/cmd/gosec@v2.27.0 -quiet ./...
@@ -190,13 +195,16 @@ jobs:
         run: |
           helm lint deploy/helm/doris-es-proxy
           helm template test deploy/helm/doris-es-proxy >/dev/null
-          CLOUD_OUT="$(helm template test-cloud deploy/helm/doris-es-proxy --set doris.cloudMode=true --set doris.vectorANN=auto --set doris.tableKeyModel=duplicate --set bm25.mode=exact-corpus-scan --set auth.basicAuthUser=elastic --set auth.basicAuthPass=changeme)"
+          CLOUD_OUT="$(helm template test-cloud deploy/helm/doris-es-proxy --set doris.cloudMode=true --set doris.vectorANN=auto --set doris.tableKeyModel=duplicate --set bm25.mode=exact-corpus-scan --set auth.basicAuthUser=elastic --set auth.basicAuthPass=changeme --set networkPolicy.enabled=true --set serviceAccount.create=true)"
           printf '%s\n' "$CLOUD_OUT" | grep -q -- '--doris-cloud=true'
           printf '%s\n' "$CLOUD_OUT" | grep -q -- 'BASIC_AUTH_USER'
-          OS_OUT="$(helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.enabled=true --set tls.existingSecret=proxy-tls --set serviceMonitor.enabled=true)"
+          printf '%s\n' "$CLOUD_OUT" | grep -q -- 'kind: NetworkPolicy'
+          printf '%s\n' "$CLOUD_OUT" | grep -q -- 'kind: ServiceAccount'
+          OS_OUT="$(helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.enabled=true --set tls.existingSecret=proxy-tls --set serviceMonitor.enabled=true --set auth.existingSecret=custom-auth --set doris.existingSecret=custom-doris --set doris.storeRowColumn=false)"
           printf '%s\n' "$OS_OUT" | grep -q -- 'kind: ServiceMonitor'
-          printf '%s\n' "$OS_OUT" | grep -q -- 'scheme: HTTPS'
+          printf '%s\n' "$OS_OUT" | grep -q -- 'scheme: https'
           printf '%s\n' "$OS_OUT" | grep -q -- '--es-distribution=opensearch'
+          printf '%s\n' "$OS_OUT" | grep -q -- '--doris-store-row-column=false'
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |
@@ -209,6 +217,9 @@ jobs:
     name: Upstream Elastic Conformance & Go SDK v8
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      GOMEMLIMIT: 4GiB
+      GOGC: "50"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -239,7 +250,7 @@ jobs:
           CONFORMANCE_MIN_V8_PASSED=6013 \
           CONFORMANCE_SUMMARY_MD="$GITHUB_STEP_SUMMARY" \
           CONFORMANCE_OUT_JSON="/tmp/conformance-scorecard.json" \
-            go test -race -count=1 -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
+            go test -p 1 -race -count=1 -v -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
 
       - name: Vet official Go SDK v8 conformance module
         run: go -C e2e/sdkconformance vet ./...
