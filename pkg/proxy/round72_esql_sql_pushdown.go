@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -713,17 +714,21 @@ func buildInDSLPredicateR72(col string, vals []any, negate bool, colTypes map[st
 	}, true
 }
 
-func buildLikeDSLPredicateR72(col, pat string, negate bool, colTypes map[string]string) (any, bool) {
-	return buildLikeDSLPredicateWithConverterR72(col, pat, negate, colTypes, convertSQLLikeToLuceneWildcardR72)
+func buildLikeDSLPredicateWithConverterR72(col, pat string, negate bool, colTypes map[string]string, conv func(string) string) (any, bool) {
+	return buildLikeDSLPredicateWithConverterCaseR75(col, pat, negate, false, colTypes, conv)
 }
 
-func buildLikeDSLPredicateWithConverterR72(col, pat string, negate bool, colTypes map[string]string, conv func(string) string) (any, bool) {
+func buildLikeDSLPredicateWithConverterCaseR75(col, pat string, negate, caseInsensitive bool, colTypes map[string]string, conv func(string) string) (any, bool) {
 	targetCol, ok := resolvePushdownStringFieldR72(col, colTypes)
 	if !ok {
 		return nil, false
 	}
 	wc := conv(pat)
-	wcQ := map[string]any{"wildcard": map[string]any{targetCol: map[string]any{"value": wc}}}
+	wcBody := map[string]any{"value": wc}
+	if caseInsensitive {
+		wcBody["case_insensitive"] = true
+	}
+	wcQ := map[string]any{"wildcard": map[string]any{targetCol: wcBody}}
 	if !negate {
 		return wcQ, true
 	}
@@ -800,10 +805,10 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 
 	allPriorPushed := true
 	seenLimit := false
-	var keptPatterns []string
+	var keepStages [][]string
 	var droppedPatterns []string
 	sortColsAllowedAfterKeepDrop := func(clauseStr string) bool {
-		if len(keptPatterns) == 0 && len(droppedPatterns) == 0 {
+		if len(keepStages) == 0 && len(droppedPatterns) == 0 {
 			return true
 		}
 		for _, rawItem := range splitESQLTopLevel(clauseStr, ',') {
@@ -820,9 +825,9 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 					return false
 				}
 			}
-			if len(keptPatterns) > 0 {
+			for _, stPats := range keepStages {
 				kept := false
-				for _, pat := range keptPatterns {
+				for _, pat := range stPats {
 					if matchWildcardPattern(pat, col) {
 						kept = true
 						break
@@ -880,7 +885,9 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 					nextKeep = append(nextKeep, pat)
 				}
 			}
-			keptPatterns = nextKeep
+			if len(nextKeep) > 0 {
+				keepStages = append(keepStages, nextKeep)
+			}
 
 		case esqlStageHasKeyword(upper, "DROP") && len(st) > 4:
 			if seenLimit {
@@ -922,6 +929,12 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 		}
 	}
 
+	if !allPriorPushed && !plan.hasSize {
+		plan.size = 10000
+	}
+	if plan.size > 10000 {
+		plan.size = 10000
+	}
 	plan.query = combineESQueryANDR72(andClauses, true)
 	return plan
 }
@@ -1124,9 +1137,40 @@ func translateSQLExprToESDSLDepthR74(expr sqlExpr, mappedFields map[string]strin
 		if c, okC := e.left.(*sqlColExpr); okC {
 			if pat, okP := e.pattern.(*sqlLitExpr); okP {
 				if patStr, okS := pat.val.(string); okS {
-					if q, ok := buildLikeDSLPredicateR72(c.name, patStr, e.negate, mappedFields); ok {
+					if q, ok := buildLikeDSLPredicateWithConverterCaseR75(c.name, patStr, e.negate, e.caseInsensitive, mappedFields, convertSQLLikeToLuceneWildcardR72); ok {
 						return []any{q}, true
 					}
+				}
+			}
+		}
+	case *sqlFuncExpr:
+		upFn := strings.ToUpper(strings.TrimSpace(e.name))
+		switch upFn {
+		case "MATCH":
+			if len(e.args) == 1 {
+				if qLit, okQ := e.args[0].(*sqlLitExpr); okQ && qLit.val != nil {
+					return []any{map[string]any{"query_string": map[string]any{"query": fmt.Sprintf("%v", qLit.val)}}}, true
+				}
+			} else if len(e.args) >= 2 {
+				var fieldName string
+				switch fNode := e.args[0].(type) {
+				case *sqlColExpr:
+					fieldName = fNode.name
+				case *sqlLitExpr:
+					if fNode.val != nil {
+						fieldName = fmt.Sprintf("%v", fNode.val)
+					}
+				}
+				if qLit, okQ := e.args[1].(*sqlLitExpr); okQ && fieldName != "" && qLit.val != nil {
+					if len(mappedFields) == 0 || mappedFields[fieldName] != "" {
+						return []any{map[string]any{"match": map[string]any{fieldName: fmt.Sprintf("%v", qLit.val)}}}, true
+					}
+				}
+			}
+		case "QUERY":
+			if len(e.args) >= 1 {
+				if qLit, okQ := e.args[0].(*sqlLitExpr); okQ && qLit.val != nil {
+					return []any{map[string]any{"query_string": map[string]any{"query": fmt.Sprintf("%v", qLit.val)}}}, true
 				}
 			}
 		}
@@ -1145,12 +1189,14 @@ func buildSQLSearchPushdownR72(stmt *sqlSelectStmt, body map[string]any, isGroup
 	searchDSL["query"] = combineESQueryANDR72(andClauses, true)
 
 	if !isGrouped && !stmt.distinct && stmt.having == nil && fullWherePushed {
+		aliasMap := sqlSelectAliasExprMapR74(stmt.items)
 		canPushLimit := len(stmt.orderBy) == 0
 		if len(stmt.orderBy) > 0 {
 			var sortSpec []any
 			allSortOK := true
 			for _, ord := range stmt.orderBy {
-				c, okC := ord.expr.(*sqlColExpr)
+				resolvedOrd := resolveSQLAliasExprR74(ord.expr, aliasMap)
+				c, okC := resolvedOrd.(*sqlColExpr)
 				if !okC {
 					allSortOK = false
 					break
@@ -1200,11 +1246,13 @@ func buildSQLSearchPushdownR72(stmt *sqlSelectStmt, body map[string]any, isGroup
 }
 
 type pushdownAggMetricSpecR73 struct {
-	fn       string // COUNT_STAR, COUNT, SUM, AVG, MIN, MAX, COUNT_DISTINCT
-	field    string
-	outCol   string
-	esqlArg  string
-	wantType string
+	fn            string // COUNT_STAR, COUNT, SUM, AVG, MIN, MAX, COUNT_DISTINCT, STD_DEV, VARIANCE, MEDIAN, PERCENTILE
+	field         string
+	outCol        string
+	esqlArg       string
+	wantType      string
+	percentilePct float64
+	filterDSL     any
 }
 
 type esqlStatsPushdownPlanR73 struct {
@@ -1240,7 +1288,7 @@ func resolveAggTermOrMetricFieldR73(col string, colTypes map[string]string, forG
 	}
 	if forGroup {
 		switch ft {
-		case "keyword", "boolean", "byte", "short", "integer", "long", "unsigned_long", "date", "ip":
+		case "keyword", "boolean", "byte", "short", "integer", "long", "unsigned_long", "date", "date_nanos", "ip":
 			return col, ft, true
 		default:
 			return "", "", false
@@ -1263,22 +1311,42 @@ func buildAggMetricDSLMapR73(metrics []pushdownAggMetricSpecR73) map[string]any 
 	aggs := make(map[string]any, len(metrics)*2)
 	for i, m := range metrics {
 		key := fmt.Sprintf("a%d", i)
+		subAggs := make(map[string]any, 2)
 		switch m.fn {
 		case "COUNT_STAR":
-			// Top-level hits.total.value or bucket doc_count serves COUNT(*).
+			// Top-level hits.total.value or bucket doc_count serves COUNT(*) unless filtered.
 		case "COUNT":
-			aggs[key] = map[string]any{"value_count": map[string]any{"field": m.field}}
+			subAggs[key] = map[string]any{"value_count": map[string]any{"field": m.field}}
 		case "COUNT_DISTINCT":
-			aggs[key] = map[string]any{"cardinality": map[string]any{"field": m.field}}
+			subAggs[key] = map[string]any{"cardinality": map[string]any{"field": m.field}}
 		case "SUM":
-			aggs[key] = map[string]any{"sum": map[string]any{"field": m.field}}
-			aggs[key+"_vc"] = map[string]any{"value_count": map[string]any{"field": m.field}}
+			subAggs[key] = map[string]any{"sum": map[string]any{"field": m.field}}
+			subAggs[key+"_vc"] = map[string]any{"value_count": map[string]any{"field": m.field}}
 		case "AVG":
-			aggs[key] = map[string]any{"avg": map[string]any{"field": m.field}}
+			subAggs[key] = map[string]any{"avg": map[string]any{"field": m.field}}
 		case "MIN":
-			aggs[key] = map[string]any{"min": map[string]any{"field": m.field}}
+			subAggs[key] = map[string]any{"min": map[string]any{"field": m.field}}
 		case "MAX":
-			aggs[key] = map[string]any{"max": map[string]any{"field": m.field}}
+			subAggs[key] = map[string]any{"max": map[string]any{"field": m.field}}
+		case "STD_DEV", "VARIANCE":
+			subAggs[key] = map[string]any{"extended_stats": map[string]any{"field": m.field}}
+		case "MEDIAN", "PERCENTILE":
+			pct := m.percentilePct
+			if m.fn == "MEDIAN" {
+				pct = 50
+			}
+			subAggs[key] = map[string]any{"percentiles": map[string]any{"field": m.field, "percents": []float64{pct}}}
+		}
+		if m.filterDSL != nil {
+			filtBody := map[string]any{"filter": m.filterDSL}
+			if len(subAggs) > 0 {
+				filtBody["aggs"] = subAggs
+			}
+			aggs[key+"_filt"] = filtBody
+		} else {
+			for k, v := range subAggs {
+				aggs[k] = v
+			}
 		}
 	}
 	return aggs
@@ -1550,22 +1618,65 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 			if rawA == "" {
 				continue
 			}
-			outCol, callStr, hasEq := splitESQLAssignment(rawA)
+			outCol, callStr, hasEq := splitESQLStatsItemAssignmentR75(rawA)
 			if !hasEq || outCol == "" {
 				outCol = rawA
 				callStr = rawA
 			}
-			fn, arg := parseESQLAggCall(callStr)
+			aggExprStr, whereCond := splitESQLStatsAggWhereR75(callStr)
+			var filterDSL any
+			if whereCond != "" {
+				if summary.hasFLS {
+					return out
+				}
+				whereCond = rewriteESQLDoubleColonCastsRound63(whereCond)
+				if esqlCheckAmbiguousExprR64(whereCond, summary) != "" || esqlFindBareCounterColumnR64(whereCond, summary.colTypes) != "" {
+					return out
+				}
+				wp := &esqlPushdownParserR72{toks: tokenizeESQLExpr(whereCond), summary: summary}
+				dsl, okW := wp.parseWhereExpr()
+				if !okW {
+					return out
+				}
+				filterDSL = dsl
+			}
+			fn, arg := parseESQLAggCall(aggExprStr)
 			arg = rewriteESQLDoubleColonCastsRound63(arg)
-			argClean := unquoteESQLIdent(arg)
 			upFn := strings.ToUpper(strings.TrimSpace(fn))
+			if upFn == "PERCENTILE" {
+				pctParts := splitESQLTopLevel(arg, ',')
+				if len(pctParts) != 2 {
+					return out
+				}
+				fClean := unquoteESQLIdent(strings.TrimSpace(pctParts[0]))
+				if !summary.allowsFieldR73(fClean) || summary.ambiguousError[fClean] != "" || (strings.HasPrefix(fClean, "@") && fClean != "@timestamp") {
+					return out
+				}
+				if _, isConst := summary.constVals[fClean]; isConst {
+					return out
+				}
+				if strings.ContainsAny(strings.TrimSpace(pctParts[0]), "()+-*/'\"") {
+					return out
+				}
+				pctVal, pctErr := strconv.ParseFloat(strings.TrimSpace(pctParts[1]), 64)
+				if pctErr != nil || math.IsNaN(pctVal) || math.IsInf(pctVal, 0) || pctVal < 0 || pctVal > 100 {
+					return out
+				}
+				esField, ft, okF := resolveAggTermOrMetricFieldR73(fClean, summary.colTypes, false)
+				if !okF || !isNumericOrDateAggTypeR73(ft, false) {
+					return out
+				}
+				metrics = append(metrics, pushdownAggMetricSpecR73{fn: "PERCENTILE", field: esField, outCol: outCol, esqlArg: fClean, wantType: "double", percentilePct: pctVal, filterDSL: filterDSL})
+				continue
+			}
+			argClean := unquoteESQLIdent(arg)
 			if (upFn != "COUNT" || (arg != "" && arg != "*")) && strings.ContainsAny(arg, "()+-*/'\"") {
 				return out
 			}
 			switch upFn {
 			case "COUNT":
 				if arg == "" || arg == "*" {
-					metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT_STAR", outCol: outCol, esqlArg: "*", wantType: "long"})
+					metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT_STAR", outCol: outCol, esqlArg: "*", wantType: "long", filterDSL: filterDSL})
 					continue
 				}
 				if !summary.allowsFieldR73(argClean) || summary.ambiguousError[argClean] != "" || (strings.HasPrefix(argClean, "@") && argClean != "@timestamp") {
@@ -1578,7 +1689,7 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 				if !okF {
 					return out
 				}
-				metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT", field: esField, outCol: outCol, esqlArg: argClean, wantType: "long"})
+				metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT", field: esField, outCol: outCol, esqlArg: argClean, wantType: "long", filterDSL: filterDSL})
 			case "COUNT_DISTINCT":
 				if !summary.allowsFieldR73(argClean) || summary.ambiguousError[argClean] != "" || (strings.HasPrefix(argClean, "@") && argClean != "@timestamp") {
 					return out
@@ -1590,8 +1701,8 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 				if !okF {
 					return out
 				}
-				metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT_DISTINCT", field: esField, outCol: outCol, esqlArg: argClean, wantType: "long"})
-			case "SUM", "AVG", "MIN", "MAX":
+				metrics = append(metrics, pushdownAggMetricSpecR73{fn: "COUNT_DISTINCT", field: esField, outCol: outCol, esqlArg: argClean, wantType: "long", filterDSL: filterDSL})
+			case "SUM", "AVG", "MIN", "MAX", "STD_DEV", "VARIANCE", "MEDIAN":
 				if !summary.allowsFieldR73(argClean) || summary.ambiguousError[argClean] != "" || (strings.HasPrefix(argClean, "@") && argClean != "@timestamp") {
 					return out
 				}
@@ -1605,12 +1716,16 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 				}
 				wantT := ft
 				switch upFn {
-				case "AVG":
+				case "AVG", "STD_DEV", "VARIANCE", "MEDIAN":
 					wantT = "double"
 				case "SUM":
 					wantT = esqlStaticSumTypeR64(argClean, summary.colTypes)
 				}
-				metrics = append(metrics, pushdownAggMetricSpecR73{fn: upFn, field: esField, outCol: outCol, esqlArg: argClean, wantType: wantT})
+				pct := 0.0
+				if upFn == "MEDIAN" {
+					pct = 50.0
+				}
+				metrics = append(metrics, pushdownAggMetricSpecR73{fn: upFn, field: esField, outCol: outCol, esqlArg: argClean, wantType: wantT, percentilePct: pct, filterDSL: filterDSL})
 			default:
 				return out
 			}
@@ -1674,7 +1789,7 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 				},
 			})
 			groupCols = append(groupCols, outCol)
-			groupIsDate = append(groupIsDate, false)
+			groupIsDate = append(groupIsDate, ft == "date" || ft == "date_nanos")
 			out.groupTypes[outCol] = ft
 		}
 	}
@@ -1690,14 +1805,66 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 }
 
 func extractMetricValueFromESAggsR73(aggs map[string]any, docCount int64, idx int, spec pushdownAggMetricSpecR73) any {
-	if spec.fn == "COUNT_STAR" {
-		return docCount
-	}
 	key := fmt.Sprintf("a%d", idx)
-	aggObj, _ := aggs[key].(map[string]any)
+	srcAggs := aggs
+	effectiveDocCount := docCount
+	if spec.filterDSL != nil {
+		filtObj, _ := aggs[key+"_filt"].(map[string]any)
+		if filtObj == nil {
+			if spec.fn == "COUNT_STAR" || spec.fn == "COUNT" || spec.fn == "COUNT_DISTINCT" {
+				return int64(0)
+			}
+			return nil
+		}
+		effectiveDocCount, _ = normalizeESQLNumber(filtObj["doc_count"]).(int64)
+		srcAggs = filtObj
+	}
+	if spec.fn == "COUNT_STAR" {
+		return effectiveDocCount
+	}
+	aggObj, _ := srcAggs[key].(map[string]any)
 	if aggObj == nil {
 		if spec.fn == "COUNT" || spec.fn == "COUNT_DISTINCT" {
 			return int64(0)
+		}
+		return nil
+	}
+	switch spec.fn {
+	case "STD_DEV", "VARIANCE":
+		if cnt, okC := normalizeESQLNumber(aggObj["count"]).(int64); okC && cnt == 0 {
+			return nil
+		}
+		fieldKey := "std_deviation"
+		if spec.fn == "VARIANCE" {
+			fieldKey = "variance"
+		}
+		if aggObj[fieldKey] == nil {
+			return nil
+		}
+		return normalizeESQLNumber(aggObj[fieldKey])
+	case "MEDIAN", "PERCENTILE":
+		pct := spec.percentilePct
+		if spec.fn == "MEDIAN" {
+			pct = 50.0
+		}
+		valsMap, _ := aggObj["values"].(map[string]any)
+		if len(valsMap) == 0 {
+			return nil
+		}
+		pctKey := strconv.FormatFloat(pct, 'f', -1, 64)
+		if !strings.Contains(pctKey, ".") {
+			pctKey += ".0"
+		}
+		if rawV, ok := valsMap[pctKey]; ok {
+			if rawV == nil {
+				return nil
+			}
+			return normalizeESQLNumber(rawV)
+		}
+		for _, rawV := range valsMap {
+			if rawV != nil {
+				return normalizeESQLNumber(rawV)
+			}
 		}
 		return nil
 	}
@@ -1709,13 +1876,19 @@ func extractMetricValueFromESAggsR73(aggs map[string]any, docCount int64, idx in
 		return nil
 	}
 	if spec.fn == "SUM" {
-		if vcObj, _ := aggs[key+"_vc"].(map[string]any); vcObj != nil {
+		if vcObj, _ := srcAggs[key+"_vc"].(map[string]any); vcObj != nil {
 			if vc, ok := normalizeESQLNumber(vcObj["value"]).(int64); ok && vc == 0 {
 				return nil
 			}
 		}
 	}
 	nv := normalizeESQLNumber(rawVal)
+	if (spec.fn == "MIN" || spec.fn == "MAX") && (spec.wantType == "date" || spec.wantType == "date_nanos") {
+		if vas, okS := aggObj["value_as_string"].(string); okS && vas != "" {
+			return formatPushedDateBucketKeyR74(vas)
+		}
+		return formatPushedDateBucketKeyR74(nv)
+	}
 	switch spec.wantType {
 	case "integer", "long":
 		switch tv := nv.(type) {
@@ -1895,6 +2068,20 @@ func sqlExprReferencesOnlyPushedR73(e sqlExpr, groupSet map[string]bool, mappedF
 	case *sqlLikeExpr:
 		return sqlExprReferencesOnlyPushedR73(n.left, groupSet, mappedFields, colTypes, metrics, seenMetric) &&
 			sqlExprReferencesOnlyPushedR73(n.pattern, groupSet, mappedFields, colTypes, metrics, seenMetric)
+	case *sqlCaseExpr:
+		if !sqlExprReferencesOnlyPushedR73(n.subject, groupSet, mappedFields, colTypes, metrics, seenMetric) ||
+			!sqlExprReferencesOnlyPushedR73(n.elseExpr, groupSet, mappedFields, colTypes, metrics, seenMetric) {
+			return false
+		}
+		for _, w := range n.whens {
+			if !sqlExprReferencesOnlyPushedR73(w.cond, groupSet, mappedFields, colTypes, metrics, seenMetric) ||
+				!sqlExprReferencesOnlyPushedR73(w.result, groupSet, mappedFields, colTypes, metrics, seenMetric) {
+				return false
+			}
+		}
+		return true
+	case *sqlCastExpr:
+		return sqlExprReferencesOnlyPushedR73(n.expr, groupSet, mappedFields, colTypes, metrics, seenMetric)
 	case *sqlFuncExpr:
 		if groupSet[n.sqlExprLabel()] {
 			return true
@@ -1950,7 +2137,7 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 		if !ok || colE == nil {
 			return nil
 		}
-		esField, _, okG := resolveAggTermOrMetricFieldR73(colE.name, colTypes, true)
+		esField, ft, okG := resolveAggTermOrMetricFieldR73(colE.name, colTypes, true)
 		if !okG {
 			return nil
 		}
@@ -1969,7 +2156,7 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 		groupCols = append(groupCols, colE.name)
 		groupKeys = append(groupKeys, ge.sqlExprLabel())
 		groupResolvedKeys = append(groupResolvedKeys, resolvedGE.sqlExprLabel())
-		groupIsDate = append(groupIsDate, false)
+		groupIsDate = append(groupIsDate, ft == "date" || ft == "date_nanos")
 	}
 
 	var metrics []pushdownAggMetricSpecR73
@@ -2052,7 +2239,25 @@ func bindSQLPushedMetricsWithRepR74(e sqlExpr, rep map[string]any, metrics map[s
 			negate: n.negate,
 		}
 	case *sqlLikeExpr:
-		return &sqlLikeExpr{left: bindSQLPushedMetricsWithRepR74(n.left, rep, metrics), pattern: bindSQLPushedMetricsWithRepR74(n.pattern, rep, metrics), negate: n.negate}
+		return &sqlLikeExpr{left: bindSQLPushedMetricsWithRepR74(n.left, rep, metrics), pattern: bindSQLPushedMetricsWithRepR74(n.pattern, rep, metrics), negate: n.negate, caseInsensitive: n.caseInsensitive}
+	case *sqlCaseExpr:
+		whens := make([]sqlCaseWhen, len(n.whens))
+		for i, w := range n.whens {
+			whens[i] = sqlCaseWhen{
+				cond:   bindSQLPushedMetricsWithRepR74(w.cond, rep, metrics),
+				result: bindSQLPushedMetricsWithRepR74(w.result, rep, metrics),
+			}
+		}
+		return &sqlCaseExpr{
+			subject:  bindSQLPushedMetricsWithRepR74(n.subject, rep, metrics),
+			whens:    whens,
+			elseExpr: bindSQLPushedMetricsWithRepR74(n.elseExpr, rep, metrics),
+		}
+	case *sqlCastExpr:
+		return &sqlCastExpr{
+			expr:       bindSQLPushedMetricsWithRepR74(n.expr, rep, metrics),
+			targetType: n.targetType,
+		}
 	default:
 		return e
 	}
@@ -2173,10 +2378,13 @@ func executeESQLShowFunctionsR73() ([]map[string]any, []string, map[string]strin
 		{"LOWER", "LOWER(str)"},
 		{"MATCH", "MATCH(field, query)"},
 		{"MAX", "MAX(field)"},
+		{"MEDIAN", "MEDIAN(field)"},
 		{"MIN", "MIN(field)"},
 		{"NOW", "NOW()"},
+		{"PERCENTILE", "PERCENTILE(field, percentile)"},
 		{"QSTR", "QSTR(query)"},
 		{"ROUND", "ROUND(num, decimals)"},
+		{"STD_DEV", "STD_DEV(field)"},
 		{"SUBSTRING", "SUBSTRING(str, start, len)"},
 		{"SUM", "SUM(field)"},
 		{"TO_DOUBLE", "TO_DOUBLE(val)"},
@@ -2185,6 +2393,7 @@ func executeESQLShowFunctionsR73() ([]map[string]any, []string, map[string]strin
 		{"TO_STRING", "TO_STRING(val)"},
 		{"TRIM", "TRIM(str)"},
 		{"UPPER", "UPPER(str)"},
+		{"VARIANCE", "VARIANCE(field)"},
 	}
 	rows := make([]map[string]any, 0, len(fnList))
 	for _, fn := range fnList {

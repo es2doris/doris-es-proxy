@@ -1079,7 +1079,17 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 			}
 		}
 		delete(s.sqlAsyncSearches, cursor)
-		delete(s.sqlAsyncSearches, cursor+"_cursor")
+		nextCur := cursor
+		for guard := 0; guard < 1000 && nextCur != ""; guard++ {
+			cKey := nextCur + "_cursor"
+			entry := s.sqlAsyncSearches[cKey]
+			delete(s.sqlAsyncSearches, cKey)
+			if entry == nil {
+				break
+			}
+			nc, _ := entry["cursor"].(string)
+			nextCur = strings.TrimSpace(nc)
+		}
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"succeeded": true})
 		return
@@ -1192,35 +1202,45 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 		return
 	}
 	if cursorStr, _ := body["cursor"].(string); strings.TrimSpace(cursorStr) != "" {
-		caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
-		s.mu.Lock()
-		curEntry, exists := s.sqlAsyncSearches[cursorStr+"_cursor"]
-		var curCopy map[string]any
-		forbidden := false
-		if exists && curEntry != nil {
-			if owner, _ := curEntry["__owner_principal"].(string); owner != "" && !callerIsAdmin && caller != owner {
-				forbidden = true
-			} else {
-				curCopy = deepCloneDocMap(curEntry)
-				delete(curCopy, "__owner_principal")
-				delete(s.sqlAsyncSearches, cursorStr+"_cursor")
-			}
-		}
-		s.mu.Unlock()
-		if forbidden {
-			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("sql cursor [%s] not found", cursorStr))
-			return
-		}
-		if curCopy == nil {
-			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
-				"rows": []any{},
-			})
-			return
-		}
-		writeJSONWithRequest(w, r, http.StatusOK, curCopy)
+		s.handleSQLCursorFetchR75(w, r, cursorStr, false)
 		return
 	}
 	s.handleSQLQueryRound57(w, r, body)
+}
+
+func (s *Server) handleSQLCursorFetchR75(w http.ResponseWriter, r *http.Request, cursorStr string, includeOSColumns bool) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
+	s.mu.Lock()
+	curEntry, exists := s.sqlAsyncSearches[cursorStr+"_cursor"]
+	var curCopy map[string]any
+	forbidden := false
+	if exists && curEntry != nil {
+		if owner, _ := curEntry["__owner_principal"].(string); owner != "" && !callerIsAdmin && caller != owner {
+			forbidden = true
+		} else {
+			curCopy = deepCloneDocMap(curEntry)
+			delete(curCopy, "__owner_principal")
+			delete(s.sqlAsyncSearches, cursorStr+"_cursor")
+		}
+	}
+	s.mu.Unlock()
+	if forbidden {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("sql cursor [%s] not found", cursorStr))
+		return
+	}
+	if curCopy == nil {
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"rows": []any{},
+		})
+		return
+	}
+	if includeOSColumns {
+		if osCols, hasOSCols := curCopy["__os_columns"]; hasOSCols {
+			curCopy["columns"] = osCols
+		}
+	}
+	delete(curCopy, "__os_columns")
+	writeJSONWithRequest(w, r, http.StatusOK, curCopy)
 }
 
 // handleEQLSearchAPI implements `/{index}/_eql/search`, `/_eql/search`, `/_eql/search/{id}`, `/_eql/search/status/{id}`, and `DELETE /_eql/search/{id}` (Round 55 F4 / Round 57 F4).

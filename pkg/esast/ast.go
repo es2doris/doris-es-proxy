@@ -1917,12 +1917,14 @@ func (kq *KNNQuery) UnmarshalJSON(data []byte) error {
 	_, hasK := rawMap["k"]
 	_, hasNC := rawMap["num_candidates"]
 	_, hasSim := rawMap["similarity"]
+	_, hasMinScore := rawMap["min_score"]
+	_, hasMaxDist := rawMap["max_distance"]
 	_, hasFilter := rawMap["filter"]
 	_, hasInnerHits := rawMap["inner_hits"]
-	if hasField || hasQV || hasQVB || hasVec || hasK || hasNC || hasSim || hasFilter || hasInnerHits {
+	if hasField || hasQV || hasQVB || hasVec || hasK || hasNC || hasSim || hasMinScore || hasMaxDist || hasFilter || hasInnerHits {
 		for k := range rawMap {
 			switch k {
-			case "field", "query_vector", "query_vector_builder", "vector", "k", "num_candidates", "filter", "similarity", "boost", "inner_hits", "_name":
+			case "field", "query_vector", "query_vector_builder", "vector", "k", "num_candidates", "filter", "similarity", "min_score", "max_distance", "boost", "inner_hits", "_name":
 			default:
 				return fmt.Errorf("parsing_exception: [knn] unknown field [%s]", k)
 			}
@@ -1935,6 +1937,8 @@ func (kq *KNNQuery) UnmarshalJSON(data []byte) error {
 			K                  int             `json:"k,omitempty"`
 			NumCandidates      int             `json:"num_candidates,omitempty"`
 			Similarity         *float64        `json:"similarity,omitempty"`
+			MinScore           *float64        `json:"min_score,omitempty"`
+			MaxDistance        *float64        `json:"max_distance,omitempty"`
 			Boost              json.RawMessage `json:"boost,omitempty"`
 			Filter             QuerySlice      `json:"filter,omitempty"`
 			InnerHits          *InnerHitsSpec  `json:"inner_hits,omitempty"`
@@ -1962,9 +1966,20 @@ func (kq *KNNQuery) UnmarshalJSON(data []byte) error {
 			NumCandidates:      std.NumCandidates,
 			HasNumCandidates:   hasNC,
 			Similarity:         std.Similarity,
+			MinScore:           std.MinScore,
+			MaxDistance:        std.MaxDistance,
 			Filter:             std.Filter,
 			InnerHits:          std.InnerHits,
 			Name:               std.Name,
+		}
+		if kq.MinScore != nil && (math.IsNaN(*kq.MinScore) || math.IsInf(*kq.MinScore, 0)) {
+			return fmt.Errorf("illegal_argument_exception: [knn] [min_score] must be a finite number")
+		}
+		if kq.MaxDistance != nil && (math.IsNaN(*kq.MaxDistance) || math.IsInf(*kq.MaxDistance, 0) || *kq.MaxDistance < 0) {
+			return fmt.Errorf("illegal_argument_exception: [knn] [max_distance] must be a finite non-negative number")
+		}
+		if kq.MinScore != nil && kq.MaxDistance != nil {
+			return fmt.Errorf("illegal_argument_exception: [knn] cannot specify both [min_score] and [max_distance]")
 		}
 		if len(std.Boost) > 0 {
 			b, err := parseOptionalNonNegativeBoost(std.Boost)
@@ -2063,8 +2078,14 @@ func (kq *KNNQuery) UnmarshalJSON(data []byte) error {
 		kq.Similarity = spec.Similarity
 		kq.MinScore = spec.MinScore
 		kq.MaxDistance = spec.MaxDistance
-		if kq.Similarity == nil && spec.MinScore != nil {
-			kq.Similarity = spec.MinScore
+		if kq.MinScore != nil && (math.IsNaN(*kq.MinScore) || math.IsInf(*kq.MinScore, 0)) {
+			return fmt.Errorf("illegal_argument_exception: [knn] [min_score] must be a finite number")
+		}
+		if kq.MaxDistance != nil && (math.IsNaN(*kq.MaxDistance) || math.IsInf(*kq.MaxDistance, 0) || *kq.MaxDistance < 0) {
+			return fmt.Errorf("illegal_argument_exception: [knn] [max_distance] must be a finite non-negative number")
+		}
+		if kq.MinScore != nil && kq.MaxDistance != nil {
+			return fmt.Errorf("illegal_argument_exception: [knn] cannot specify both [min_score] and [max_distance]")
 		}
 		kq.InnerHits = spec.InnerHits
 		if len(spec.Boost) > 0 {

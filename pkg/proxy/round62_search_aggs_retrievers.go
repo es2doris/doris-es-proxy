@@ -998,31 +998,6 @@ func (s *Server) executeRRFSearchR62Search(
 		globalFilter = &cpF
 	}
 	if rrfRet := unwrapRRFRetrieverR62Search(req.Retriever); rrfRet != nil {
-		combineFilter := func(base, extra *esast.Query) *esast.Query {
-			if base == nil {
-				return extra
-			}
-			if extra == nil {
-				return base
-			}
-			return &esast.Query{
-				Bool: &esast.BoolQuery{
-					Must:   esast.QuerySlice{*base},
-					Filter: esast.QuerySlice{*extra},
-				},
-			}
-		}
-		sliceToFilter := func(qs esast.QuerySlice) *esast.Query {
-			if len(qs) == 0 {
-				return nil
-			}
-			if len(qs) == 1 {
-				f0 := qs[0]
-				return &f0
-			}
-			cp := append([]esast.Query(nil), qs...)
-			return &esast.Query{Bool: &esast.BoolQuery{Filter: esast.QuerySlice(cp)}}
-		}
 		if len(rrfRet.Filter) == 1 {
 			f0 := rrfRet.Filter[0]
 			globalFilter = &f0
@@ -1030,8 +1005,7 @@ func (s *Server) executeRRFSearchR62Search(
 			cpSlice := append([]esast.Query(nil), rrfRet.Filter...)
 			globalFilter = &esast.Query{Bool: &esast.BoolQuery{Filter: esast.QuerySlice(cpSlice)}}
 		}
-		var collectRet func(node *esast.RetrieverSpec, activeFilter *esast.Query, depth int) error
-		collectRet = func(node *esast.RetrieverSpec, activeFilter *esast.Query, depth int) error {
+		collectRet := func(node *esast.RetrieverSpec, activeFilter *esast.Query, depth int) error {
 			if node == nil {
 				return nil
 			}
@@ -1092,34 +1066,27 @@ func (s *Server) executeRRFSearchR62Search(
 					knn:      &knnSpec,
 					name:     strings.TrimSpace(k.Name),
 				})
-			case node.RRF != nil:
-				nextFilter := combineFilter(activeFilter, sliceToFilter(node.RRF.Filter))
-				for i := range node.RRF.Retrievers {
-					if err := collectRet(&node.RRF.Retrievers[i], nextFilter, depth+1); err != nil {
-						return err
-					}
-				}
-			case node.Linear != nil:
-				linCopy := *node.Linear
+			case node.RRF != nil, node.Linear != nil, node.Rule != nil, node.TextSimilarityReranker != nil:
+				var extraF esast.QuerySlice
 				if activeFilter != nil {
-					filtCopy := make(esast.QuerySlice, len(node.Linear.Filter)+1)
-					copy(filtCopy, node.Linear.Filter)
-					filtCopy[len(node.Linear.Filter)] = *activeFilter
-					linCopy.Filter = filtCopy
+					extraF = esast.QuerySlice{*activeFilter}
+				}
+				childRet := cloneRetrieverWithFilterR70(node, extraF)
+				childName := "sub_retriever"
+				switch {
+				case node.RRF != nil:
+					childName = "rrf"
+				case node.Linear != nil:
+					childName = "linear"
+				case node.Rule != nil:
+					childName = "rule"
+				case node.TextSimilarityReranker != nil:
+					childName = "text_similarity_reranker"
 				}
 				subs = append(subs, rrfSubRetrieverSpecR62Search{
-					retriever: &esast.RetrieverSpec{Linear: &linCopy},
-					name:      "linear",
+					retriever: childRet,
+					name:      childName,
 				})
-			case node.Rule != nil:
-				if err := collectRet(node.Rule.Retriever, activeFilter, depth+1); err != nil {
-					return err
-				}
-			case node.TextSimilarityReranker != nil:
-				nextFilter := combineFilter(activeFilter, sliceToFilter(node.TextSimilarityReranker.Filter))
-				if err := collectRet(node.TextSimilarityReranker.Retriever, nextFilter, depth+1); err != nil {
-					return err
-				}
 			}
 			return nil
 		}
@@ -1444,30 +1411,13 @@ func (s *Server) executeRRFSearchR62Search(
 	totalMatched := int64(len(seenGlobalDocKeys))
 	var aggsOut map[string]any
 	if len(req.EffectiveAggs()) > 0 {
-		var allIDs []string
-		for _, ids := range allMatchedIDsByIndex {
-			allIDs = append(allIDs, ids...)
-		}
-		zero := 0
-		aggReq := *req
-		aggReq.Retriever = nil
-		aggReq.Rank = nil
-		aggReq.SubSearches = nil
-		aggReq.KNN = nil
-		aggReq.Explain = false
-		aggReq.Profile = false
-		aggReq.From = &zero
-		aggReq.Size = &zero
-		if len(allIDs) == 0 {
-			aggReq.Query = &esast.Query{MatchNone: map[string]any{}}
-		} else {
-			aggReq.Query = &esast.Query{Ids: &esast.IdsQuery{Values: allIDs}}
-		}
-		aggResp, st, eType, eReason := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, &aggReq)
+		var aggResp map[string]any
+		var st int
+		var eType, eReason string
+		aggsOut, aggResp, st, eType, eReason = s.executeMergedAggsForMatchedByIndexR75(ctx, rawIndexPattern, targets, req, allMatchedIDsByIndex)
 		if st != http.StatusOK {
 			return aggResp, st, eType, eReason
 		}
-		aggsOut, _ = aggResp["aggregations"].(map[string]any)
 	}
 
 	totalTargetShards := 0

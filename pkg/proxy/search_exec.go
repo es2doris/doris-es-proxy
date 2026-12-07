@@ -939,32 +939,33 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 
 		var msearchPipeline map[string]any
 		hdrPipe := strings.TrimSpace(hdr.SearchPipeline)
-		if hdrPipe != "_none" && (r.URL == nil || !r.URL.Query().Has("search_pipeline") || strings.TrimSpace(r.URL.Query().Get("search_pipeline")) != "_none") {
-			var spID string
-			var explicitNone bool
-			if r.URL != nil && r.URL.Query().Has("search_pipeline") {
-				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, nil)
-			} else if hdrPipe != "" {
-				spID = hdrPipe
-			} else {
-				var spTargets []string
-				resolvedSPTargets := s.resolveTargetIndices(targetIdx)
-				if len(resolvedSPTargets) > 0 {
-					if authSP, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, targetIdx, resolvedSPTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
-						spTargets = authSP
-					}
+		var spID string
+		var explicitNone bool
+		switch {
+		case hdrPipe == "_none":
+			explicitNone = true
+		case hdrPipe != "":
+			spID = hdrPipe
+		case r.URL != nil && r.URL.Query().Has("search_pipeline"):
+			spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, nil)
+		default:
+			var spTargets []string
+			resolvedSPTargets := s.resolveTargetIndices(targetIdx)
+			if len(resolvedSPTargets) > 0 {
+				if authSP, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, targetIdx, resolvedSPTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
+					spTargets = authSP
 				}
-				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, spTargets)
 			}
-			if !explicitNone && spID != "" {
-				pl := s.getSearchPipelineCopyR71(spID)
-				if pl == nil {
-					responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", spID), ""))
-					continue
-				}
-				msearchPipeline = pl
-				bodyLine = applySearchPipelineRequestProcessorsR71(pl, bodyLine)
+			spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, spTargets)
+		}
+		if !explicitNone && spID != "" {
+			pl := s.getSearchPipelineCopyR71(spID)
+			if pl == nil {
+				responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", spID), ""))
+				continue
 			}
+			msearchPipeline = pl
+			bodyLine = applySearchPipelineRequestProcessorsR71(pl, bodyLine)
 		}
 
 		var req esast.SearchRequest
@@ -1154,14 +1155,18 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			emitESDeprecationWarningRound61(w, s, r, depWarn)
 		}
 		recordSearchFieldUsageRound61(s, resolvedMSTargets, bodyLine)
+		itemReq := r
+		if hdrPipe != "" {
+			itemReq = r.Clone(context.WithValue(r.Context(), searchPipelineCtxKeyR72{}, hdrPipe))
+		}
 		msExecMeta := &searchExecMetaR61Search{
-			httpReq:                  r,
+			httpReq:                  itemReq,
 			isES8:                    s.isES8Mode(r),
 			forceSyntheticSource:     forceSynSrc,
 			includeNamedQueriesScore: isTruthyBoolQueryParam(r, "include_named_queries_score"),
 			rawBody:                  bodyLine,
 		}
-		msCtx := withSearchExecMetaR61Search(r.Context(), msExecMeta)
+		msCtx := withSearchExecMetaR61Search(itemReq.Context(), msExecMeta)
 		resp, status, errType, errReason := s.executeSearchRequest(msCtx, targetIdx, &req)
 		if msExecMeta.errPayload != nil {
 			if _, hasSt := msExecMeta.errPayload["status"]; !hasSt {
@@ -1198,7 +1203,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				if len(filteredProcs) > 0 {
-					applySearchPipelineResponseProcessorsR71(filteredProcs, resp)
+					applySearchPipelineResponseProcessorsWithBodyR75(filteredProcs, bodyLine, resp)
 				}
 			}
 		}

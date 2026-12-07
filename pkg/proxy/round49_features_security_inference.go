@@ -983,12 +983,14 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			})
 			return
 		}
-		if _, nameErr := validateSecurityEntityNameR75("role", roleName); nameErr != "" {
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
-			return
-		}
 		switch r.Method {
 		case http.MethodPut, http.MethodPost:
+			cleanRole, nameErr := validateSecurityEntityNameR75("role", roleName)
+			if nameErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+				return
+			}
+			roleName = cleanRole
 			if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
 				writeESError(w, pSt, "security_exception", pReason)
 				return
@@ -1041,26 +1043,68 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			})
 
 		case http.MethodGet, http.MethodHead:
+			reqNames := strings.Split(roleName, ",")
+			for _, rawRN := range reqNames {
+				if strings.TrimSpace(rawRN) != "" {
+					if _, nameErr := validateSecurityEntityNameR75("role", rawRN); nameErr != "" {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+						return
+					}
+				}
+			}
 			s.mu.RLock()
-			roleObj, exists := s.securityRoles[roleName]
-			if !exists {
-				s.mu.RUnlock()
+			outRoles := make(map[string]any, len(reqNames))
+			for _, rawRN := range reqNames {
+				rn := strings.TrimSpace(rawRN)
+				if rn == "" {
+					continue
+				}
+				roleObj, exists := s.securityRoles[rn]
+				if !exists {
+					if len(reqNames) == 1 {
+						s.mu.RUnlock()
+						if r.Method == http.MethodHead {
+							w.WriteHeader(http.StatusNotFound)
+							return
+						}
+						writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("role [%s] not found", rn))
+						return
+					}
+					continue
+				}
+				cp := deepCloneDocMap(roleObj)
+				for _, arrKey := range []string{"cluster", "indices", "run_as", "applications"} {
+					if cp[arrKey] == nil {
+						cp[arrKey] = []any{}
+					}
+				}
+				if cp["metadata"] == nil {
+					cp["metadata"] = map[string]any{}
+				}
+				outRoles[rn] = cp
+			}
+			s.mu.RUnlock()
+			if len(outRoles) == 0 {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("role [%s] not found", roleName))
 				return
 			}
-			cp := deepCloneDocMap(roleObj)
-			for _, arrKey := range []string{"cluster", "indices", "run_as", "applications"} {
-				if cp[arrKey] == nil {
-					cp[arrKey] = []any{}
-				}
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
 			}
-			if cp["metadata"] == nil {
-				cp["metadata"] = map[string]any{}
-			}
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{roleName: cp})
+			writeJSON(w, http.StatusOK, outRoles)
 
 		case http.MethodDelete:
+			cleanRole, nameErr := validateSecurityEntityNameR75("role", roleName)
+			if nameErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+				return
+			}
+			roleName = cleanRole
 			if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
 				writeESError(w, pSt, "security_exception", pReason)
 				return

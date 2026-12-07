@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/schema"
 )
 
 type searchPipelineCtxKeyR72 struct{}
@@ -362,8 +363,8 @@ func (s *Server) executeHybridQuerySearchR72(
 	}
 	docMap := make(map[string]*docEntry)
 	var ordered []*docEntry
-	allMatchedIDs := make([]string, 0)
-	seenIDSet := make(map[string]bool)
+	allMatchedByIndex := make(map[string][]string)
+	seenIdxDoc := make(map[string]bool)
 	zero := 0
 	numSubs := len(hyb.Queries)
 
@@ -416,9 +417,9 @@ func (s *Server) executeHybridQuerySearchR72(
 			idxName, _ := hm["_index"].(string)
 			docID, _ := hm["_id"].(string)
 			key := idxName + "\x00" + docID
-			if !seenIDSet[docID] && docID != "" {
-				seenIDSet[docID] = true
-				allMatchedIDs = append(allMatchedIDs, docID)
+			if docID != "" && !seenIdxDoc[key] {
+				seenIdxDoc[key] = true
+				allMatchedByIndex[idxName] = append(allMatchedByIndex[idxName], docID)
 			}
 			ent, ok := docMap[key]
 			if !ok {
@@ -458,12 +459,15 @@ func (s *Server) executeHybridQuerySearchR72(
 			}
 		}
 		ordered = filtered
-		allMatchedIDs = make([]string, 0, len(ordered))
-		seenFilteredID := make(map[string]bool, len(ordered))
+		allMatchedByIndex = make(map[string][]string)
+		seenFilteredKey := make(map[string]bool, len(ordered))
 		for _, ent := range ordered {
-			if id, _ := ent.hitMap["_id"].(string); id != "" && !seenFilteredID[id] {
-				seenFilteredID[id] = true
-				allMatchedIDs = append(allMatchedIDs, id)
+			idxName, _ := ent.hitMap["_index"].(string)
+			docID, _ := ent.hitMap["_id"].(string)
+			key := idxName + "\x00" + docID
+			if docID != "" && !seenFilteredKey[key] {
+				seenFilteredKey[key] = true
+				allMatchedByIndex[idxName] = append(allMatchedByIndex[idxName], docID)
 			}
 		}
 	}
@@ -474,29 +478,38 @@ func (s *Server) executeHybridQuerySearchR72(
 		return ordered[i].firstSeenOrder < ordered[j].firstSeenOrder
 	})
 
-	var maxScore any
-	if len(ordered) > 0 {
-		maxScore = ordered[0].combinedScore
-	}
-	var paged []*docEntry
-	if from < len(ordered) && size > 0 {
-		end := from + size
-		if end > len(ordered) {
-			end = len(ordered)
-		}
-		paged = ordered[from:end]
-	}
-	outHits := make([]map[string]any, 0, len(paged))
-	for _, ent := range paged {
+	orderedHits := make([]map[string]any, 0, len(ordered))
+	for _, ent := range ordered {
 		ent.hitMap["_score"] = ent.combinedScore
-		outHits = append(outHits, ent.hitMap)
+		orderedHits = append(orderedHits, ent.hitMap)
 	}
+	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
 
-	aggsOut, aggResp, aggSt, aggEType, aggEReason := s.executeMergedAggsForMatchedIDsR72(ctx, rawIndexPattern, req, allMatchedIDs)
+	var maxScore any
+	if len(orderedHits) > 0 {
+		maxScore = orderedHits[0]["_score"]
+	}
+	var outHits []map[string]any
+	if from < len(orderedHits) && size > 0 {
+		end := from + size
+		if end > len(orderedHits) {
+			end = len(orderedHits)
+		}
+		outHits = orderedHits[from:end]
+	} else {
+		outHits = []map[string]any{}
+	}
+	subHighlightQueries := append([]esast.Query(nil), hyb.Queries...)
+	if hyb.Filter != nil {
+		subHighlightQueries = append(subHighlightQueries, *hyb.Filter)
+	}
+	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
+
+	aggsOut, aggResp, aggSt, aggEType, aggEReason := s.executeMergedAggsForMatchedByIndexR75(ctx, rawIndexPattern, targets, req, allMatchedByIndex)
 	if aggSt != http.StatusOK {
 		return aggResp, aggSt, aggEType, aggEReason
 	}
-	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, int64(len(ordered)), maxScore, aggsOut, start), http.StatusOK, "", ""
+	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, int64(len(orderedHits)), maxScore, aggsOut, start), http.StatusOK, "", ""
 }
 
 func (s *Server) executeLinearRetrieverSearchR72(
@@ -547,12 +560,14 @@ func (s *Server) executeLinearRetrieverSearchR72(
 	}
 	docMap := make(map[string]*docEntry)
 	var ordered []*docEntry
-	allMatchedIDs := make([]string, 0)
-	seenIDs := make(map[string]bool)
+	allMatchedByIndex := make(map[string][]string)
+	seenIdxDoc := make(map[string]bool)
+	var subHighlightQueries []esast.Query
 	zero := 0
 
 	for subIdx, sub := range lin.Retrievers {
 		subRet := cloneRetrieverWithFilterR70(sub.Retriever, lin.Filter)
+		collectHighlightQueriesFromRetrieverR75(subRet, &subHighlightQueries)
 		subReq := req.CloneWithRetriever(subRet)
 		subReq.Aggs = nil
 		subReq.Aggregations = nil
@@ -597,9 +612,9 @@ func (s *Server) executeLinearRetrieverSearchR72(
 			idxName, _ := hm["_index"].(string)
 			docID, _ := hm["_id"].(string)
 			key := idxName + "\x00" + docID
-			if docID != "" && !seenIDs[docID] {
-				seenIDs[docID] = true
-				allMatchedIDs = append(allMatchedIDs, docID)
+			if docID != "" && !seenIdxDoc[key] {
+				seenIdxDoc[key] = true
+				allMatchedByIndex[idxName] = append(allMatchedByIndex[idxName], docID)
 			}
 			ent, ok := docMap[key]
 			if !ok {
@@ -641,23 +656,10 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		ordered = ordered[:windowSize]
 	}
 
-	var maxScore any
-	if len(ordered) > 0 {
-		maxScore = ordered[0].score
-	}
-	var paged []*docEntry
-	if from < len(ordered) && size > 0 {
-		end := from + size
-		if end > len(ordered) {
-			end = len(ordered)
-		}
-		paged = ordered[from:end]
-	}
-	outHits := make([]map[string]any, 0, len(paged))
-	for i, ent := range paged {
+	orderedHits := make([]map[string]any, 0, len(ordered))
+	for _, ent := range ordered {
 		hm := ent.hitMap
 		hm["_score"] = ent.score
-		hm["_rank"] = from + i + 1
 		if req.Explain {
 			details := make([]map[string]any, 0, len(lin.Retrievers))
 			for m := range lin.Retrievers {
@@ -673,18 +675,153 @@ func (s *Server) executeLinearRetrieverSearchR72(
 				"details":     details,
 			}
 		}
-		outHits = append(outHits, hm)
+		orderedHits = append(orderedHits, hm)
 	}
+	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
 
-	aggsOut, aggResp, aggSt, aggEType, aggEReason := s.executeMergedAggsForMatchedIDsR72(ctx, rawIndexPattern, req, allMatchedIDs)
+	var maxScore any
+	if len(orderedHits) > 0 {
+		maxScore = orderedHits[0]["_score"]
+	}
+	var outHits []map[string]any
+	if from < len(orderedHits) && size > 0 {
+		end := from + size
+		if end > len(orderedHits) {
+			end = len(orderedHits)
+		}
+		outHits = orderedHits[from:end]
+	} else {
+		outHits = []map[string]any{}
+	}
+	for i, hm := range outHits {
+		hm["_rank"] = from + i + 1
+	}
+	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
+
+	// Isolate linear.min_score from aggregations: aggs run over all docs matched before min_score.
+	aggsOut, aggResp, aggSt, aggEType, aggEReason := s.executeMergedAggsForMatchedByIndexR75(ctx, rawIndexPattern, targets, req, allMatchedByIndex)
 	if aggSt != http.StatusOK {
 		return aggResp, aggSt, aggEType, aggEReason
 	}
 	_ = httpReq
-	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, int64(len(ordered)), maxScore, aggsOut, start), http.StatusOK, "", ""
+	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, int64(len(orderedHits)), maxScore, aggsOut, start), http.StatusOK, "", ""
 }
 
-func (s *Server) executeMergedAggsForMatchedIDsR72(ctx context.Context, rawIndexPattern string, req *esast.SearchRequest, allIDs []string) (map[string]any, map[string]any, int, string, string) {
+func collectHighlightQueriesFromRetrieverR75(ret *esast.RetrieverSpec, out *[]esast.Query) {
+	if ret == nil {
+		return
+	}
+	if ret.Standard != nil && ret.Standard.Query != nil {
+		*out = append(*out, *ret.Standard.Query)
+	}
+	if ret.Rule != nil {
+		collectHighlightQueriesFromRetrieverR75(ret.Rule.Retriever, out)
+	}
+	if ret.TextSimilarityReranker != nil {
+		collectHighlightQueriesFromRetrieverR75(ret.TextSimilarityReranker.Retriever, out)
+	}
+	if ret.RRF != nil {
+		for i := range ret.RRF.Retrievers {
+			collectHighlightQueriesFromRetrieverR75(&ret.RRF.Retrievers[i], out)
+		}
+	}
+	if ret.Linear != nil {
+		for i := range ret.Linear.Retrievers {
+			collectHighlightQueriesFromRetrieverR75(ret.Linear.Retrievers[i].Retriever, out)
+		}
+	}
+}
+
+func (s *Server) applyFusedCollapseOnHitsR75(ctx context.Context, targets []string, req *esast.SearchRequest, orderedHits []map[string]any) []map[string]any {
+	if req == nil || req.Collapse == nil || req.Collapse.Field == "" || len(orderedHits) == 0 {
+		return orderedHits
+	}
+	schemaCache := make(map[string]*schema.IndexSchema, len(targets))
+	getSchema := func(idxName string) *schema.IndexSchema {
+		if sc, ok := schemaCache[idxName]; ok {
+			return sc
+		}
+		sc := s.getOrCompileReadOnlySchema(ctx, idxName)
+		schemaCache[idxName] = sc
+		return sc
+	}
+	var primarySchema *schema.IndexSchema
+	if len(targets) > 0 {
+		primarySchema = getSchema(targets[0])
+	}
+	collapseSort := []esast.SortSpec{{Entry: esast.SortEntry{Field: req.Collapse.Field}}}
+	seenCollapse := make(map[string]struct{}, len(orderedHits))
+	deduped := make([]map[string]any, 0, len(orderedHits))
+	for _, hm := range orderedHits {
+		if hm == nil {
+			continue
+		}
+		idxName, _ := hm["_index"].(string)
+		docID, _ := hm["_id"].(string)
+		srcBytes, _ := json.Marshal(hm["_source"])
+		hitSchema := getSchema(idxName)
+		if hitSchema == nil {
+			hitSchema = primarySchema
+		}
+		hr := HitRow{Index: idxName, ID: docID, Source: srcBytes}
+		vals := extractHitSortValues(hr, collapseSort, hitSchema)
+		if len(vals) > 0 && vals[0] != nil {
+			ck := normalizeCollapseGroupKey(vals[0], req.Collapse.Field, primarySchema, hitSchema)
+			if _, exists := seenCollapse[ck]; exists {
+				continue
+			}
+			seenCollapse[ck] = struct{}{}
+			fm, _ := hm["fields"].(map[string][]any)
+			if fm == nil {
+				if fmAny, okF := hm["fields"].(map[string]any); okF && fmAny != nil {
+					if _, exists := fmAny[req.Collapse.Field]; !exists {
+						fmAny[req.Collapse.Field] = []any{vals[0]}
+					}
+				} else {
+					hm["fields"] = map[string]any{req.Collapse.Field: []any{vals[0]}}
+				}
+			} else if _, exists := fm[req.Collapse.Field]; !exists {
+				fm[req.Collapse.Field] = []any{vals[0]}
+			}
+		}
+		deduped = append(deduped, hm)
+	}
+	return deduped
+}
+
+func (s *Server) applyFusedHighlightOnHitsR75(ctx context.Context, req *esast.SearchRequest, fallbackQueries []esast.Query, outHits []map[string]any) {
+	if req == nil || req.Highlight == nil || len(req.Highlight.Fields) == 0 || len(outHits) == 0 {
+		return
+	}
+	hlReq := *req
+	if len(fallbackQueries) > 0 {
+		hlReq.Query = &esast.Query{Bool: &esast.BoolQuery{Should: esast.QuerySlice(fallbackQueries)}}
+	}
+	schemaCache := make(map[string]*schema.IndexSchema)
+	for _, hm := range outHits {
+		if hm == nil {
+			continue
+		}
+		idxName, _ := hm["_index"].(string)
+		hitSchema, okS := schemaCache[idxName]
+		if !okS {
+			hitSchema = s.getOrCompileReadOnlySchema(ctx, idxName)
+			schemaCache[idxName] = hitSchema
+		}
+		srcBytes, _ := json.Marshal(hm["_source"])
+		if hl := buildHighlightMapWithSchemaAndServerWave3R63(s, idxName, srcBytes, &hlReq, hitSchema); len(hl) > 0 {
+			hm["highlight"] = hl
+		}
+	}
+}
+
+func (s *Server) executeMergedAggsForMatchedByIndexR75(
+	ctx context.Context,
+	rawIndexPattern string,
+	targets []string,
+	req *esast.SearchRequest,
+	matchedByIndex map[string][]string,
+) (map[string]any, map[string]any, int, string, string) {
 	if len(req.EffectiveAggs()) == 0 {
 		return nil, nil, http.StatusOK, "", ""
 	}
@@ -694,14 +831,46 @@ func (s *Server) executeMergedAggsForMatchedIDsR72(ctx context.Context, rawIndex
 	aggReq.Rank = nil
 	aggReq.SubSearches = nil
 	aggReq.KNN = nil
+	aggReq.MinScore = nil
 	aggReq.Explain = false
 	aggReq.Profile = false
 	aggReq.From = &zero
 	aggReq.Size = &zero
-	if len(allIDs) == 0 {
+	if len(matchedByIndex) == 0 {
 		aggReq.Query = &esast.Query{MatchNone: map[string]any{}}
+	} else if len(matchedByIndex) == 1 && len(targets) <= 1 {
+		for _, ids := range matchedByIndex {
+			aggReq.Query = &esast.Query{Ids: &esast.IdsQuery{Values: ids}}
+		}
 	} else {
-		aggReq.Query = &esast.Query{Ids: &esast.IdsQuery{Values: allIDs}}
+		idxNames := make([]string, 0, len(matchedByIndex))
+		for idxName, ids := range matchedByIndex {
+			if len(ids) > 0 {
+				idxNames = append(idxNames, idxName)
+			}
+		}
+		sort.Strings(idxNames)
+		if len(idxNames) == 0 {
+			aggReq.Query = &esast.Query{MatchNone: map[string]any{}}
+		} else {
+			shouldClauses := make(esast.QuerySlice, 0, len(idxNames))
+			for _, idxName := range idxNames {
+				shouldClauses = append(shouldClauses, esast.Query{
+					Bool: &esast.BoolQuery{
+						Filter: esast.QuerySlice{
+							{Term: map[string]esast.TermEntry{"_index": {Value: idxName}}},
+							{Ids: &esast.IdsQuery{Values: matchedByIndex[idxName]}},
+						},
+					},
+				})
+			}
+			aggReq.Query = &esast.Query{
+				Bool: &esast.BoolQuery{
+					Should:             shouldClauses,
+					MinimumShouldMatch: "1",
+				},
+			}
+		}
 	}
 	aggResp, st, eType, eReason := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, &aggReq)
 	if st != http.StatusOK {
@@ -995,6 +1164,7 @@ func splitPPLSearchSourcePrefixR73(rest string) (string, string, bool) {
 }
 
 func rewritePPLWhereR73(cond string) string {
+	cond = rewritePPLNullChecksR75(cond)
 	var b strings.Builder
 	b.Grow(len(cond) + 8)
 	n := len(cond)
@@ -1127,6 +1297,14 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			outStages = append(outStages, rareStages...)
 		case strings.HasPrefix(upper, "EVAL "), strings.HasPrefix(upper, "RENAME "), strings.HasPrefix(upper, "DEDUP "):
 			outStages = append(outStages, st)
+		case strings.HasPrefix(upper, "FILLNULL "):
+			evalStage, err := translatePPLFillNullStageR75(st[len("FILLNULL "):])
+			if err != nil {
+				return "", err
+			}
+			if evalStage != "" {
+				outStages = append(outStages, evalStage)
+			}
 		default:
 			cmdTok := st
 			if fields := strings.Fields(st); len(fields) > 0 {
@@ -1606,9 +1784,247 @@ func translatePPLStatsStageR74(rest string) string {
 	}
 	out := "STATS " + strings.Join(outItems, ", ")
 	if strings.TrimSpace(byPart) != "" {
-		out += " BY " + strings.TrimSpace(byPart)
+		byItems := splitESQLTopLevel(strings.TrimSpace(byPart), ',')
+		outBy := make([]string, 0, len(byItems))
+		for _, bi := range byItems {
+			bt := strings.TrimSpace(bi)
+			if bt == "" {
+				continue
+			}
+			alias := ""
+			if loc := reAS.FindStringSubmatchIndex(bt); loc != nil {
+				alias = strings.TrimSpace(bt[loc[2]:loc[3]])
+				bt = strings.TrimSpace(bt[:loc[0]])
+			}
+			bt = translatePPLSpanExprR75(bt)
+			if alias != "" {
+				bt = alias + " = " + bt
+			}
+			outBy = append(outBy, bt)
+		}
+		if len(outBy) > 0 {
+			out += " BY " + strings.Join(outBy, ", ")
+		}
 	}
 	return out
+}
+
+func translatePPLSpanExprR75(expr string) string {
+	trimmed := strings.TrimSpace(expr)
+	if len(trimmed) < 6 || !strings.EqualFold(trimmed[:5], "span(") || !strings.HasSuffix(trimmed, ")") {
+		return trimmed
+	}
+	inner := strings.TrimSpace(trimmed[5 : len(trimmed)-1])
+	args := splitESQLTopLevel(inner, ',')
+	if len(args) != 2 {
+		return trimmed
+	}
+	field := strings.TrimSpace(args[0])
+	interval := strings.TrimSpace(args[1])
+	if field == "" || interval == "" {
+		return trimmed
+	}
+	// Quote time duration spans like 1h, 5m, 1d so ES|QL BUCKET() parses them cleanly.
+	if len(interval) >= 2 && interval[0] >= '0' && interval[0] <= '9' {
+		last := interval[len(interval)-1]
+		if (last >= 'a' && last <= 'z') || (last >= 'A' && last <= 'Z') {
+			interval = `"` + interval + `"`
+		}
+	}
+	return fmt.Sprintf("BUCKET(%s, %s)", field, interval)
+}
+
+func rewritePPLNullChecksR75(cond string) string {
+	var b strings.Builder
+	b.Grow(len(cond) + 16)
+	n := len(cond)
+	for i := 0; i < n; {
+		ch := cond[i]
+		if ch == '"' || ch == '\'' || ch == '`' {
+			q := ch
+			b.WriteByte(ch)
+			i++
+			for i < n {
+				c := cond[i]
+				b.WriteByte(c)
+				i++
+				if c == '\\' && i < n {
+					b.WriteByte(cond[i])
+					i++
+					continue
+				}
+				if c == q {
+					break
+				}
+			}
+			continue
+		}
+		var fnLen int
+		var suffix string
+		prevOK := i == 0 || (!isIdentByteR75(cond[i-1]))
+		if prevOK && i+10 <= n && strings.EqualFold(cond[i:i+9], "isnotnull") {
+			fnLen = 9
+			suffix = " IS NOT NULL"
+		} else if prevOK && i+7 <= n && strings.EqualFold(cond[i:i+6], "isnull") {
+			fnLen = 6
+			suffix = " IS NULL"
+		}
+		if fnLen > 0 {
+			j := i + fnLen
+			for j < n && (cond[j] == ' ' || cond[j] == '\t') {
+				j++
+			}
+			if j < n && cond[j] == '(' {
+				depth := 0
+				inQ := byte(0)
+				k := j
+				for k < n {
+					c := cond[k]
+					if inQ != 0 {
+						if c == '\\' && k+1 < n {
+							k += 2
+							continue
+						}
+						if c == inQ {
+							inQ = 0
+						}
+						k++
+						continue
+					}
+					if c == '"' || c == '\'' || c == '`' {
+						inQ = c
+						k++
+						continue
+					}
+					if c == '(' {
+						depth++
+					} else if c == ')' {
+						depth--
+						if depth == 0 {
+							break
+						}
+					}
+					k++
+				}
+				if depth == 0 && k < n {
+					inner := strings.TrimSpace(cond[j+1 : k])
+					b.WriteString("(")
+					b.WriteString(rewritePPLNullChecksR75(inner))
+					b.WriteString(suffix)
+					b.WriteString(")")
+					i = k + 1
+					continue
+				}
+			}
+		}
+		b.WriteByte(ch)
+		i++
+	}
+	return b.String()
+}
+
+func isIdentByteR75(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func translatePPLFillNullStageR75(rest string) (string, error) {
+	trimmed := strings.TrimSpace(rest)
+	if trimmed == "" {
+		return "", fmt.Errorf("PPL fillnull requires arguments")
+	}
+	upper := strings.ToUpper(trimmed)
+	formatFillLit := func(v string) string {
+		tv := strings.TrimSpace(v)
+		if tv == "" {
+			return `""`
+		}
+		if (strings.HasPrefix(tv, `"`) && strings.HasSuffix(tv, `"`)) ||
+			(strings.HasPrefix(tv, `'`) && strings.HasSuffix(tv, `'`)) {
+			return tv
+		}
+		if strings.EqualFold(tv, "true") || strings.EqualFold(tv, "false") || strings.EqualFold(tv, "null") {
+			return tv
+		}
+		if _, err := strconv.ParseFloat(tv, 64); err == nil {
+			return tv
+		}
+		return `"` + strings.ReplaceAll(tv, `"`, `\"`) + `"`
+	}
+	// Form 1: fillnull using f1 = v1, f2 = v2
+	if strings.HasPrefix(upper, "USING ") {
+		assigns := splitESQLTopLevel(strings.TrimSpace(trimmed[6:]), ',')
+		var evals []string
+		for _, a := range assigns {
+			lhs, rhs, okEq := splitESQLAssignment(strings.TrimSpace(a))
+			if !okEq || lhs == "" {
+				return "", fmt.Errorf("PPL fillnull using requires <field> = <value>")
+			}
+			evals = append(evals, fmt.Sprintf("%s = COALESCE(%s, %s)", lhs, lhs, formatFillLit(rhs)))
+		}
+		if len(evals) == 0 {
+			return "", fmt.Errorf("PPL fillnull using requires at least one assignment")
+		}
+		return "EVAL " + strings.Join(evals, ", "), nil
+	}
+	// Form 2: fillnull with <val> in <f1>, <f2>
+	if strings.HasPrefix(upper, "WITH ") {
+		afterWith := strings.TrimSpace(trimmed[5:])
+		toks, err := parseESQLStageTokens(afterWith)
+		if err != nil || len(toks) < 3 {
+			return "", fmt.Errorf("PPL fillnull with requires <value> in <fields>")
+		}
+		inIdx := -1
+		for i, tok := range toks {
+			if i > 0 && strings.EqualFold(tok, "IN") {
+				inIdx = i
+				break
+			}
+		}
+		if inIdx <= 0 || inIdx >= len(toks)-1 {
+			return "", fmt.Errorf("PPL fillnull with requires IN <fields>")
+		}
+		valLit := formatFillLit(strings.Join(toks[:inIdx], " "))
+		fieldsRaw := strings.Join(toks[inIdx+1:], " ")
+		var evals []string
+		for _, seg := range splitESQLTopLevel(fieldsRaw, ',') {
+			for _, f := range strings.Fields(strings.TrimSpace(seg)) {
+				clean := strings.Trim(strings.TrimSpace(f), ",")
+				if clean != "" {
+					evals = append(evals, fmt.Sprintf("%s = COALESCE(%s, %s)", clean, clean, valLit))
+				}
+			}
+		}
+		if len(evals) == 0 {
+			return "", fmt.Errorf("PPL fillnull with requires at least one field")
+		}
+		return "EVAL " + strings.Join(evals, ", "), nil
+	}
+	// Form 3: fillnull value=<val> <f1> [<f2> ...]
+	if strings.HasPrefix(upper, "VALUE=") {
+		toks, err := parseESQLStageTokens(trimmed)
+		if err != nil || len(toks) < 2 {
+			return "", fmt.Errorf("PPL fillnull value=<val> requires at least one field")
+		}
+		valPart := strings.TrimSpace(toks[0][len("value="):])
+		if valPart == "" && len(toks) >= 2 && toks[1] == "=" {
+			return "", fmt.Errorf("invalid PPL fillnull value syntax")
+		}
+		valLit := formatFillLit(valPart)
+		var evals []string
+		for _, seg := range toks[1:] {
+			for _, f := range splitESQLTopLevel(seg, ',') {
+				clean := strings.Trim(strings.TrimSpace(f), ",")
+				if clean != "" {
+					evals = append(evals, fmt.Sprintf("%s = COALESCE(%s, %s)", clean, clean, valLit))
+				}
+			}
+		}
+		if len(evals) == 0 {
+			return "", fmt.Errorf("PPL fillnull value=<val> requires at least one field")
+		}
+		return "EVAL " + strings.Join(evals, ", "), nil
+	}
+	return "", fmt.Errorf("unsupported PPL fillnull syntax [%s]", trimmed)
 }
 
 func translatePPLTopRareStageR74(rest string, isTop bool) ([]string, error) {

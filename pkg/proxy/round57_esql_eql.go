@@ -735,6 +735,18 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		}
 		return nil, true
 
+	case "ISNULL":
+		if len(args) == 0 || args[0] == nil {
+			return true, true
+		}
+		return false, true
+
+	case "ISNOTNULL":
+		if len(args) == 0 || args[0] == nil {
+			return false, true
+		}
+		return true, true
+
 	case "CIDR_MATCH":
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
 			return nil, true
@@ -1057,8 +1069,19 @@ func (s *Server) executeESQLExtraStageWithBody(
 			writeESError(w, http.StatusBadRequest, "verification_exception", fmt.Sprintf("invalid DISSECT pattern [%s]", pattern))
 			return nil, nil, nil, true, false
 		}
+		// Extract static pattern output column names upfront so 0-match rows still expose expected columns.
+		patternKeys := extractDissectOutputKeysR75(pattern)
 		var newCols []string
 		seenNew := make(map[string]bool)
+		for _, k := range patternKeys {
+			if !seenNew[k] {
+				seenNew[k] = true
+				newCols = append(newCols, k)
+			}
+			if colTypes[k] == "" {
+				colTypes[k] = "keyword"
+			}
+		}
 		for _, row := range rows {
 			rawVal := getESQLFieldVal(row, field)
 			if rawVal == nil {
@@ -1517,7 +1540,9 @@ func (s *Server) executeESQLExtraStageWithBody(
 					}
 					normEl := normalizeESQLNumber(el)
 					cp[field] = normEl
-					colTypes[field] = inferESQLValueType(normEl)
+					if colTypes[field] == "" || colTypes[field] == "keyword" {
+						colTypes[field] = inferESQLValueType(normEl)
+					}
 					expanded = append(expanded, cp)
 				}
 			} else {
@@ -1531,6 +1556,47 @@ func (s *Server) executeESQLExtraStageWithBody(
 		return expanded, colOrder, colTypes, true, true
 	}
 	return rows, colOrder, colTypes, false, true
+}
+
+func extractDissectOutputKeysR75(pattern string) []string {
+	var keys []string
+	seen := make(map[string]bool)
+	rem := pattern
+	for {
+		idx := strings.Index(rem, "%{")
+		if idx < 0 {
+			break
+		}
+		rem = rem[idx+2:]
+		end := strings.IndexByte(rem, '}')
+		if end < 0 {
+			break
+		}
+		inner := rem[:end]
+		rem = rem[end+1:]
+		if strings.HasSuffix(inner, "->") {
+			inner = strings.TrimRight(strings.TrimSuffix(inner, "->"), "-")
+		}
+		inner = strings.TrimSpace(inner)
+		if inner == "" || strings.HasPrefix(inner, "?") || strings.HasPrefix(inner, "*") {
+			continue
+		}
+		if strings.HasPrefix(inner, "&") || strings.Contains(inner, "&") {
+			continue
+		}
+		if strings.HasPrefix(inner, "+") {
+			inner = strings.TrimPrefix(inner, "+")
+			if slash := strings.IndexByte(inner, '/'); slash > 0 {
+				inner = inner[:slash]
+			}
+		}
+		inner = strings.TrimSpace(inner)
+		if inner != "" && !seen[inner] {
+			seen[inner] = true
+			keys = append(keys, inner)
+		}
+	}
+	return keys
 }
 
 // ============================================================================

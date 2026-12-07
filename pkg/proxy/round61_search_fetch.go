@@ -94,6 +94,15 @@ func validateSingleKNNClauseR61Search(kq *esast.KNNQuery) (int, string, string) 
 			return http.StatusBadRequest, "illegal_argument_exception", "[num_candidates] cannot be greater than [10000]"
 		}
 	}
+	if kq.MinScore != nil && (math.IsNaN(*kq.MinScore) || math.IsInf(*kq.MinScore, 0)) {
+		return http.StatusBadRequest, "illegal_argument_exception", "[knn] [min_score] must be a finite number"
+	}
+	if kq.MaxDistance != nil && (math.IsNaN(*kq.MaxDistance) || math.IsInf(*kq.MaxDistance, 0) || *kq.MaxDistance < 0) {
+		return http.StatusBadRequest, "illegal_argument_exception", "[knn] [max_distance] must be a finite non-negative number"
+	}
+	if kq.MinScore != nil && kq.MaxDistance != nil {
+		return http.StatusBadRequest, "illegal_argument_exception", "[knn] cannot specify both [min_score] and [max_distance]"
+	}
 	if hasK && hasNC && kq.K > kq.NumCandidates {
 		return http.StatusBadRequest, "illegal_argument_exception", "[num_candidates] cannot be less than [k]"
 	}
