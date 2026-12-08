@@ -1943,6 +1943,9 @@ func (s *Server) Handler() http.Handler {
 		case segs[0] == "_security":
 			s.handleSecurityAPI(w, r, segs)
 			return
+		case len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security":
+			s.handleSecurityAPI(w, r, append([]string{"_security"}, segs[2:]...))
+			return
 		case segs[0] == "_logstash":
 			s.handleLogstashPipeline(w, r, segs)
 			return
@@ -4305,7 +4308,14 @@ func (s *Server) handleCatAliases(w http.ResponseWriter, r *http.Request) {
 		}
 		targets := s.aliases[alias]
 		metaByIdx := s.aliasMeta[alias]
+		catPrivs := []string{"monitor", "view_index_metadata", "read", "manage"}
+		okAliasAuth, _ := s.callerAuthorizedForTargetLockedR69(r, alias, catPrivs, true)
 		for _, idx := range targets {
+			if !okAliasAuth {
+				if okIdxAuth, _ := s.callerAuthorizedForTargetLockedR69(r, idx, catPrivs, true); !okIdxAuth {
+					continue
+				}
+			}
 			isClosed := s.closedIndices[idx]
 			isIdxHidden := s.isIndexExplicitlyHiddenLocked(idx) || strings.HasPrefix(idx, ".")
 			if ewHidden && !ewOpen && !ewClosed {

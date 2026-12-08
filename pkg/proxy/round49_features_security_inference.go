@@ -4720,13 +4720,11 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				writeJSON(w, http.StatusOK, renderedMap)
 				return
 			}
-			var idxList []string
-			if rawIndices, ok := appObj["indices"].([]any); ok {
-				for _, item := range rawIndices {
-					if sIdx, ok := item.(string); ok && sIdx != "" {
-						idxList = append(idxList, sIdx)
-					}
-				}
+			idxList := extractSearchAppIndicesR76(appObj["indices"])
+			if len(idxList) == 0 {
+				writeESError(w, http.StatusBadRequest, "action_request_validation_exception",
+					fmt.Sprintf("search application [%s] has no configured indices", appName))
+				return
 			}
 			r2 := r.Clone(withSearchAppAuthorizedCtxR68(r.Context()))
 			r2.SetPathValue("index", strings.Join(idxList, ","))

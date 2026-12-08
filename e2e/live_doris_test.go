@@ -102,6 +102,8 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 	}`
 	var createBody []byte
 	var createStatus int
+	retryTicker := time.NewTicker(3 * time.Second)
+	defer retryTicker.Stop()
 	for attempt := 1; attempt <= 15; attempt++ {
 		req, _ := http.NewRequest(http.MethodPut, ts.URL+"/live_table_index", strings.NewReader(createJSON))
 		resp, reqErr := http.DefaultClient.Do(req)
@@ -116,7 +118,7 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		}
 		if strings.Contains(string(createBody), "Failed to find enough backend") && attempt < 15 {
 			t.Logf("Waiting for Doris BE disk report before tablet creation (attempt %d/15)...", attempt)
-			time.Sleep(3 * time.Second)
+			<-retryTicker.C
 			continue
 		}
 		break
@@ -2441,12 +2443,19 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		}
 		synced := false
 		deadline := time.Now().Add(5 * time.Second)
+		syncTicker := time.NewTicker(100 * time.Millisecond)
+		defer syncTicker.Stop()
+	syncLoop:
 		for time.Now().Before(deadline) {
 			if code, _ := doR67Req(st, tsSync2.URL, http.MethodGet, "/r67_sync_idx/_mapping", ""); code == http.StatusOK {
 				synced = true
 				break
 			}
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				break syncLoop
+			case <-syncTicker.C:
+			}
 		}
 		if !synced {
 			st.Fatalf("srvSync2 failed to incrementally sync r67_sync_idx via _es_catalog within 5s")
@@ -2712,6 +2721,9 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		}
 		syncedCount := false
 		deadline := time.Now().Add(5 * time.Second)
+		syncTicker := time.NewTicker(100 * time.Millisecond)
+		defer syncTicker.Stop()
+	syncCountLoop:
 		for time.Now().Before(deadline) {
 			if mCode, _ := doR69Req(st, tsReplica2.URL, http.MethodGet, "/r69_sync_seq/_mapping", ""); mCode == http.StatusOK {
 				if cCode, cRaw := doR69Req(st, tsReplica2.URL, http.MethodGet, "/r69_sync_seq/_count", ""); cCode == http.StatusOK && strings.Contains(string(cRaw), `"count":2`) {
@@ -2719,7 +2731,11 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 					break
 				}
 			}
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				break syncCountLoop
+			case <-syncTicker.C:
+			}
 		}
 		if !syncedCount {
 			st.Fatalf("srvReplica2 did not sync r69_sync_seq with count=2 within 5s")
@@ -2729,12 +2745,19 @@ func TestLiveApacheDoris_E2E(t *testing.T) {
 		}
 		deletedSynced := false
 		delDeadline := time.Now().Add(5 * time.Second)
+		delTicker := time.NewTicker(100 * time.Millisecond)
+		defer delTicker.Stop()
+	delSyncLoop:
 		for time.Now().Before(delDeadline) {
 			if mCode, _ := doR69Req(st, tsReplica2.URL, http.MethodGet, "/r69_sync_seq/_mapping", ""); mCode == http.StatusNotFound {
 				deletedSynced = true
 				break
 			}
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				break delSyncLoop
+			case <-delTicker.C:
+			}
 		}
 		if !deletedSynced {
 			st.Fatalf("srvReplica2 did not propagate delete of r69_sync_seq within 5s")

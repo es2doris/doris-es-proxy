@@ -2313,7 +2313,9 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		return false
 	}
 	if (r.Method == http.MethodPost || r.Method == http.MethodPut) &&
-		len(segs) == 3 && segs[0] == "_security" && segs[1] == "user" && segs[2] == "_password" {
+		len(segs) >= 3 && segs[0] == "_security" && segs[1] == "user" &&
+		((len(segs) == 3 && segs[2] == "_password") ||
+			(len(segs) == 4 && segs[3] == "_password" && !strings.EqualFold(p.authType, "token") && p.username != "" && segs[2] == p.username)) {
 		return true
 	}
 	s.mu.RLock()
@@ -2579,8 +2581,35 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 							s.mu.RUnlock()
 							return true
 						}
-						if appObj := s.searchApplications[appN]; appObj != nil {
-							if _, hasAppRead := roleIndexEntriesMatchingTargetLockedR67(rm, appN, s.aliases, []string{"read", "manage"}); hasAppRead {
+					}
+					if appObj := s.searchApplications[appN]; appObj != nil {
+						rawAppIndices := extractSearchAppIndicesR76(appObj["indices"])
+						var resolvedAppTargets []string
+						if len(rawAppIndices) > 0 {
+							resolvedAppTargets = resolveRBACTargetsLockedR67(s.indices, s.aliases, strings.Join(rawAppIndices, ","))
+						}
+						if len(resolvedAppTargets) > 0 {
+							for _, rm := range roleMaps {
+								if _, hasAppRead := roleIndexEntriesMatchingTargetLockedR67(rm, appN, s.aliases, []string{"read", "manage"}); hasAppRead {
+									s.mu.RUnlock()
+									return true
+								}
+							}
+							allTargetsOK := true
+							for _, tgt := range resolvedAppTargets {
+								tgtOK := false
+								for _, rm := range roleMaps {
+									if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, tgt, []string{"read", "manage"}); ok {
+										tgtOK = true
+										break
+									}
+								}
+								if !tgtOK {
+									allTargetsOK = false
+									break
+								}
+							}
+							if allTargetsOK {
 								s.mu.RUnlock()
 								return true
 							}
@@ -2844,6 +2873,26 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
+		case "_disk_usage", "_field_usage_stats":
+			for _, rm := range roleMaps {
+				if roleHasClusterPrivilegeR67(rm, []string{"monitor", "manage", "read"}) ||
+					s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"read", "view_index_metadata", "manage"}) {
+					s.mu.RUnlock()
+					return true
+				}
+			}
+			return denyRBAC()
+
+		case "_reload_search_analyzers":
+			for _, rm := range roleMaps {
+				if roleHasClusterPrivilegeR67(rm, []string{"manage"}) ||
+					s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, []string{"manage"}) {
+					s.mu.RUnlock()
+					return true
+				}
+			}
+			return denyRBAC()
+
 		case "_all":
 			needed := []string{"write", "index", "create_index", "delete", "delete_index", "manage"}
 			if isReadMethod {
@@ -2900,14 +2949,16 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		return denyRBAC()
 	}
 	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias" || segs[1] == "_aliases")))) ||
-		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze"))
+		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze" || segs[1] == "_disk_usage" || segs[1] == "_field_usage_stats"))
 	isMetadataWriteOp := len(segs) >= 2 && (segs[1] == "_alias" || segs[1] == "_aliases" ||
 		segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" ||
 		segs[1] == "_open" || segs[1] == "_close" || segs[1] == "_freeze" ||
 		segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
-		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split")
+		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split" ||
+		segs[1] == "_reload_search_analyzers")
 	isDocReadOp := isReadMethod ||
-		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval"))
+		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
+		(len(segs) == 3 && (segs[1] == "_doc" || !isReservedActionEndpointSegment(segs[1])) && (segs[2] == "_search" || segs[2] == "_msearch" || segs[2] == "_percolate" || segs[2] == "_mpercolate" || segs[2] == "_mget" || segs[2] == "_count" || segs[2] == "_mtermvectors" || segs[2] == "_mtermvector"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
 	var needed []string
 	switch {
@@ -3055,6 +3106,68 @@ type flsRuleR68 struct {
 }
 
 func (s *Server) resolveFLSRulesByTargetForRawLockedR71(roleMaps []map[string]any, targets []string, requestedRawTarget string) map[string]flsRuleR68 {
+	return s.resolveFLSRulesByTargetForRawWithSearchAppLockedR76(roleMaps, targets, requestedRawTarget, "")
+}
+
+func searchAppNameFromAuthorizedRequestR76(r *http.Request) string {
+	if !isSearchAppAuthorizedCtxR68(r) || r == nil {
+		return ""
+	}
+	segs := parseRequestRouteSegsR75(r)
+	if len(segs) >= 4 && segs[0] == "_application" && segs[1] == "search_application" {
+		return segs[2]
+	}
+	return ""
+}
+
+func (s *Server) searchAppCoversTargetLockedR76(searchAppName, tgt string) bool {
+	if s == nil || searchAppName == "" || tgt == "" {
+		return false
+	}
+	appObj := s.searchApplications[searchAppName]
+	if appObj == nil {
+		return false
+	}
+	rawAppIndices := extractSearchAppIndicesR76(appObj["indices"])
+	if len(rawAppIndices) == 0 {
+		return false
+	}
+	for _, resolved := range resolveRBACTargetsLockedR67(s.indices, s.aliases, strings.Join(rawAppIndices, ",")) {
+		if resolved == tgt {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) roleIndexEntriesForSearchTargetLockedR76(role map[string]any, targetIdx, requestedRawTarget, searchAppName string, neededPrivs []string) ([]map[string]any, bool) {
+	matched, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(role, targetIdx, requestedRawTarget, neededPrivs)
+	if searchAppName != "" && s.searchAppCoversTargetLockedR76(searchAppName, targetIdx) {
+		if appMatched, okApp := roleIndexEntriesMatchingTargetLockedR67(role, searchAppName, s.aliases, neededPrivs); okApp {
+			seen := make(map[uintptr]struct{}, len(matched))
+			for _, ent := range matched {
+				if ent != nil {
+					seen[reflect.ValueOf(ent).Pointer()] = struct{}{}
+				}
+			}
+			for _, ent := range appMatched {
+				if ent == nil {
+					continue
+				}
+				ptr := reflect.ValueOf(ent).Pointer()
+				if _, dup := seen[ptr]; dup {
+					continue
+				}
+				seen[ptr] = struct{}{}
+				matched = append(matched, ent)
+				ok = true
+			}
+		}
+	}
+	return matched, ok
+}
+
+func (s *Server) resolveFLSRulesByTargetForRawWithSearchAppLockedR76(roleMaps []map[string]any, targets []string, requestedRawTarget, searchAppName string) map[string]flsRuleR68 {
 	rulesByIdx := make(map[string]flsRuleR68)
 	for _, tgt := range targets {
 		hasUnrestricted := false
@@ -3064,7 +3177,7 @@ func (s *Server) resolveFLSRulesByTargetForRawLockedR71(roleMaps []map[string]an
 		foundRule := false
 		matchedAnyEntry := false
 		for _, rm := range roleMaps {
-			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, requestedRawTarget, []string{"read"})
+			entries, ok := s.roleIndexEntriesForSearchTargetLockedR76(rm, tgt, requestedRawTarget, searchAppName, []string{"read"})
 			if !ok {
 				continue
 			}
@@ -3569,7 +3682,7 @@ func redactAggsTreeWithFLSRulesR68(aggsMap map[string]any, targets []string, rul
 // applyDynamicFLSOnHitMapR68 applies FLS redaction to a single hit map (including _source, fields, highlight, inner_hits).
 func (s *Server) resolveFLSRulesForRequestR70(r *http.Request, targets []string) map[string]flsRuleR68 {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || len(targets) == 0 {
+	if s == nil || p == nil || p.isStaticAdmin || len(targets) == 0 {
 		return nil
 	}
 	s.mu.RLock()
@@ -3581,7 +3694,7 @@ func (s *Server) resolveFLSRulesForRequestR70(r *http.Request, targets []string)
 	if isSuper || len(roleMaps) == 0 {
 		return nil
 	}
-	rules := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r))
+	rules := s.resolveFLSRulesByTargetForRawWithSearchAppLockedR76(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r), searchAppNameFromAuthorizedRequestR76(r))
 	if len(rules) == 0 {
 		return nil
 	}
@@ -3664,7 +3777,7 @@ func resolveFLSRulesForHitsR70(s *Server, r *http.Request, hits []HitRow, extraT
 
 func (s *Server) applyDynamicFLSOnHitMapR68(r *http.Request, targets []string, hm map[string]any) {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || hm == nil {
+	if s == nil || p == nil || p.isStaticAdmin || hm == nil {
 		return
 	}
 	s.mu.RLock()
@@ -3677,7 +3790,7 @@ func (s *Server) applyDynamicFLSOnHitMapR68(r *http.Request, targets []string, h
 		s.mu.RUnlock()
 		return
 	}
-	rulesByIdx := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r))
+	rulesByIdx := s.resolveFLSRulesByTargetForRawWithSearchAppLockedR76(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r), searchAppNameFromAuthorizedRequestR76(r))
 	s.mu.RUnlock()
 	redactHitMapWithFLSRulesR68(hm, targets, rulesByIdx, nil)
 }
@@ -3797,13 +3910,14 @@ func (s *Server) applyDynamicDLSFiltersR67(r *http.Request, targets []string, al
 
 func (s *Server) applyDynamicDLSFiltersWithPrivsR72(r *http.Request, targets []string, aliasFilters map[string]*esast.Query, neededPrivs []string) map[string]*esast.Query {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || len(targets) == 0 {
+	if s == nil || p == nil || p.isStaticAdmin || len(targets) == 0 {
 		return aliasFilters
 	}
 	if len(neededPrivs) == 0 {
 		neededPrivs = []string{"read"}
 	}
 	requestedRawTarget := requestedRawTargetFromHTTPRequestR71(r)
+	searchAppName := searchAppNameFromAuthorizedRequestR76(r)
 	type dlsTargetSnap struct {
 		tgt             string
 		hasUnrestricted bool
@@ -3822,7 +3936,7 @@ func (s *Server) applyDynamicDLSFiltersWithPrivsR72(r *http.Request, targets []s
 	for _, tgt := range targets {
 		snap := dlsTargetSnap{tgt: tgt}
 		for _, rm := range roleMaps {
-			entries, ok := s.roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(rm, tgt, requestedRawTarget, neededPrivs)
+			entries, ok := s.roleIndexEntriesForSearchTargetLockedR76(rm, tgt, requestedRawTarget, searchAppName, neededPrivs)
 			if !ok {
 				continue
 			}
@@ -4350,7 +4464,7 @@ func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.Ag
 
 func (s *Server) applyDynamicFLSOnResponseWithSortAndAggsR69(r *http.Request, targets []string, resp map[string]any, sortFields []string, aggSpecs map[string]esast.AggSpec) {
 	p := securityPrincipalFromRequestR67(r)
-	if s == nil || p == nil || p.isStaticAdmin || isSearchAppAuthorizedCtxR68(r) || resp == nil {
+	if s == nil || p == nil || p.isStaticAdmin || resp == nil {
 		return
 	}
 	s.mu.RLock()
@@ -4363,7 +4477,7 @@ func (s *Server) applyDynamicFLSOnResponseWithSortAndAggsR69(r *http.Request, ta
 		s.mu.RUnlock()
 		return
 	}
-	rulesByIdx := s.resolveFLSRulesByTargetForRawLockedR71(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r))
+	rulesByIdx := s.resolveFLSRulesByTargetForRawWithSearchAppLockedR76(roleMaps, targets, requestedRawTargetFromHTTPRequestR71(r), searchAppNameFromAuthorizedRequestR76(r))
 	s.mu.RUnlock()
 	if len(rulesByIdx) == 0 {
 		return
@@ -4603,4 +4717,30 @@ func (t *SlowQueryTracker) recordWithThreshold(entry SlowQueryEntry, threshold i
 		}
 	}
 	return promoteFields
+}
+
+func extractSearchAppIndicesR76(raw any) []string {
+	var out []string
+	appendTokens := func(s string) {
+		for _, part := range strings.Split(s, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+	}
+	switch iv := raw.(type) {
+	case []any:
+		for _, item := range iv {
+			if s, ok := item.(string); ok {
+				appendTokens(s)
+			}
+		}
+	case []string:
+		for _, s := range iv {
+			appendTokens(s)
+		}
+	case string:
+		appendTokens(iv)
+	}
+	return out
 }

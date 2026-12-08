@@ -108,11 +108,180 @@ func validatePPLSourceTargetR74(srcIdx string) error {
 	return nil
 }
 
-func flsRuleAllowsFieldR74(field string, rule flsRuleR68) bool {
-	if field == "" || strings.HasPrefix(field, "_") {
+const maxFLSGlobPatternLenR76 = 128
+
+func collapseGlobStarsR76(p string) string {
+	if !strings.Contains(p, "**") {
+		return p
+	}
+	var sb strings.Builder
+	sb.Grow(len(p))
+	prevStar := false
+	for i := 0; i < len(p); i++ {
+		if p[i] == '*' {
+			if !prevStar {
+				sb.WriteByte('*')
+				prevStar = true
+			}
+		} else {
+			prevStar = false
+			sb.WriteByte(p[i])
+		}
+	}
+	return sb.String()
+}
+
+func globPatternsIntersectR76(p1, p2 string) bool {
+	if p1 == "*" || p1 == "_all" || p2 == "*" || p2 == "_all" {
 		return true
 	}
-	return fieldOrBaseAllowedByFLSR68(field, rule.grants, rule.excepts)
+	p1 = collapseGlobStarsR76(p1)
+	p2 = collapseGlobStarsR76(p2)
+	n, m := len(p1), len(p2)
+	if n > maxFLSGlobPatternLenR76 || m > maxFLSGlobPatternLenR76 {
+		return true
+	}
+	memo := make([]uint8, (n+1)*(m+1))
+	var dfs func(i, j int) bool
+	dfs = func(i, j int) bool {
+		idx := i*(m+1) + j
+		if v := memo[idx]; v != 0 {
+			return v == 2
+		}
+		var res bool
+		switch {
+		case i == n && j == m:
+			res = true
+		case i < n && p1[i] == '*':
+			res = dfs(i+1, j) || (j < m && dfs(i, j+1))
+		case j < m && p2[j] == '*':
+			res = dfs(i, j+1) || (i < n && dfs(i+1, j))
+		case i < n && j < m:
+			if p1[i] == p2[j] || p1[i] == '?' || p2[j] == '?' {
+				res = dfs(i+1, j+1)
+			}
+		}
+		if res {
+			memo[idx] = 2
+		} else {
+			memo[idx] = 1
+		}
+		return res
+	}
+	return dfs(0, 0)
+}
+
+func globPatternSubsetR76(sub, sup string) bool {
+	if sup == "*" || sup == "_all" || sub == sup {
+		return true
+	}
+	if !strings.ContainsAny(sub, "*?") {
+		return matchWildcardPattern(sup, sub)
+	}
+	sub = collapseGlobStarsR76(sub)
+	sup = collapseGlobStarsR76(sup)
+	n, m := len(sub), len(sup)
+	if n > maxFLSGlobPatternLenR76 || m > maxFLSGlobPatternLenR76 {
+		return false
+	}
+	allStars := func(s string) bool {
+		for k := 0; k < len(s); k++ {
+			if s[k] != '*' {
+				return false
+			}
+		}
+		return true
+	}
+	memo := make([]uint8, (n+1)*(m+1))
+	var dfs func(i, j int) bool
+	dfs = func(i, j int) bool {
+		idx := i*(m+1) + j
+		if v := memo[idx]; v != 0 {
+			return v == 2
+		}
+		var res bool
+		switch {
+		case i == n:
+			res = allStars(sup[j:])
+		case j == m:
+			res = false
+		case sub[i] == '*':
+			if sup[j] == '*' {
+				res = dfs(i+1, j)
+			}
+		case sub[i] == '?':
+			switch sup[j] {
+			case '*':
+				res = dfs(i, j+1) || dfs(i+1, j)
+			case '?':
+				res = dfs(i+1, j+1)
+			}
+		default:
+			switch sup[j] {
+			case '*':
+				res = dfs(i, j+1) || dfs(i+1, j)
+			case '?', sub[i]:
+				res = dfs(i+1, j+1)
+			}
+		}
+		if res {
+			memo[idx] = 2
+		} else {
+			memo[idx] = 1
+		}
+		return res
+	}
+	return dfs(0, 0)
+}
+
+func flsRuleAllowsFieldR74(field string, rule flsRuleR68) bool {
+	if field == "" {
+		return true
+	}
+	if field == "_all" || field == "_all_text" {
+		field = "*"
+	}
+	if strings.HasPrefix(field, "_") && !strings.ContainsAny(field, "*?") {
+		return true
+	}
+	if rule.hasGrant && len(rule.grants) == 0 {
+		return false
+	}
+	if !strings.ContainsAny(field, "*?") {
+		return fieldOrBaseAllowedByFLSR68(field, rule.grants, rule.excepts)
+	}
+	checkWildcard := func(pat string) bool {
+		if len(rule.excepts) > 0 && (matchWildcardPattern(pat, "_all") || matchWildcardPattern(pat, "_all_text")) {
+			return false
+		}
+		for _, ex := range rule.excepts {
+			if ex == "" {
+				continue
+			}
+			if globPatternsIntersectR76(pat, ex) || globPatternsIntersectR76(pat, ex+".*") {
+				return false
+			}
+		}
+		if rule.grants != nil {
+			for _, g := range rule.grants {
+				if g != "" && globPatternSubsetR76(pat, g) {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	}
+	if !checkWildcard(field) {
+		return false
+	}
+	if strings.HasSuffix(field, ".keyword") {
+		base := strings.TrimSuffix(field, ".keyword")
+		if !checkWildcard(base) {
+			return false
+		}
+	}
+	return true
 }
 
 func redactSearchRequestForFLSR74(req *esast.SearchRequest, target string, rulesByIdx map[string]flsRuleR68, targets []string) *esast.SearchRequest {
@@ -242,31 +411,167 @@ func isASCIIAllDigitsR75(s string) bool {
 	return true
 }
 
+func unescapeLuceneTokenR74(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
+}
+
+func findFirstUnescapedColonR76(s string) int {
+	if len(s) == 0 || s[0] == '"' || s[0] == '\'' || s[0] == '(' || s[0] == '[' || s[0] == '{' || s[0] == '/' || s[0] == '~' {
+		return -1
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' {
+			i++
+			continue
+		}
+		if c == '"' || c == '\'' || c == '(' || c == '[' || c == '{' || c == '~' {
+			return -1
+		}
+		if c == ':' && i > 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+func stripLuceneTrailingBoostR76(s string) string {
+	idx := strings.LastIndexByte(s, '^')
+	if idx <= 0 {
+		return s
+	}
+	backslashes := 0
+	for i := idx - 1; i >= 0 && s[i] == '\\'; i-- {
+		backslashes++
+	}
+	if backslashes%2 == 1 {
+		return s
+	}
+	suffix := strings.TrimSpace(s[idx+1:])
+	if suffix == "" {
+		return s
+	}
+	hasDigit := false
+	hasDot := false
+	for i := 0; i < len(suffix); i++ {
+		c := suffix[i]
+		if c >= '0' && c <= '9' {
+			hasDigit = true
+			continue
+		}
+		if c == '.' && !hasDot {
+			hasDot = true
+			continue
+		}
+		return s
+	}
+	if !hasDigit {
+		return s
+	}
+	return s[:idx]
+}
+
+func isExistsOrMissingFieldPrefixR76(tok string) bool {
+	tok = strings.TrimLeft(tok, "+-!(")
+	if !strings.HasSuffix(tok, ":") {
+		return false
+	}
+	field := unescapeLuceneTokenR74(strings.TrimSpace(tok[:len(tok)-1]))
+	return field == "_exists_" || field == "_missing_"
+}
+
+func extractExistsTargetFieldR76(raw string) string {
+	val := strings.TrimSpace(raw)
+	val = strings.TrimSpace(stripLuceneTrailingBoostR76(val))
+	val = strings.TrimLeft(val, "+-!")
+	val = strings.Trim(strings.TrimSpace(val), `"'`)
+	val = strings.TrimLeft(strings.TrimSpace(val), "+-!")
+	return unescapeLuceneTokenR74(strings.TrimSpace(val))
+}
+
+func isRegexStartPrefixR76(curTok string) bool {
+	return curTok == "" || curTok == "+" || curTok == "-" || curTok == "!" ||
+		strings.HasSuffix(curTok, ":") || strings.HasSuffix(curTok, ":+") ||
+		strings.HasSuffix(curTok, ":-") || strings.HasSuffix(curTok, ":!")
+}
+
 func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 	if q == "" {
 		return false
 	}
 	inDouble := false
 	inSingle := false
+	inRegex := false
+	existsQuoted := false
+	existsQuoteStart := -1
+	pendingExistsTarget := false
 	escaped := false
 	bracketDepth := 0
 	braceDepth := 0
+	parenDepth := 0
+	var existsParenDepths []int
 	tokStart := -1
 	checkToken := func(tok string) bool {
 		if strings.HasPrefix(tok, "/") {
+			pendingExistsTarget = false
 			return false
 		}
 		tok = strings.TrimLeft(tok, "+-!(")
-		colon := strings.IndexByte(tok, ':')
+		colon := findFirstUnescapedColonR76(tok)
 		if colon <= 0 {
+			if pendingExistsTarget {
+				pendingExistsTarget = false
+				clean := extractExistsTargetFieldR76(tok)
+				upper := strings.ToUpper(clean)
+				if clean != "" && upper != "AND" && upper != "OR" && upper != "NOT" {
+					if !flsRuleAllowsFieldR74(clean, rule) {
+						return true
+					}
+				}
+				return false
+			}
+			if len(existsParenDepths) > 0 && parenDepth >= existsParenDepths[len(existsParenDepths)-1] {
+				clean := extractExistsTargetFieldR76(tok)
+				upper := strings.ToUpper(clean)
+				if clean != "" && upper != "AND" && upper != "OR" && upper != "NOT" {
+					if !flsRuleAllowsFieldR74(clean, rule) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		pendingExistsTarget = false
+		field := unescapeLuceneTokenR74(strings.TrimSpace(tok[:colon]))
+		if field == "" {
+			return false
+		}
+		if isASCIIAllDigitsR75(field) && !isExceptedByFLSRulesR69(field, rule.excepts) && (!rule.hasGrant || len(rule.grants) > 0) {
 			return false
 		}
 		if len(tok) > colon+2 && tok[colon+1] == '/' && tok[colon+2] == '/' {
-			return false
+			if (field == "http" || field == "https") && !isExceptedByFLSRulesR69(field, rule.excepts) && (!rule.hasGrant || len(rule.grants) > 0) {
+				return false
+			}
 		}
-		field := strings.TrimSpace(tok[:colon])
-		if field == "" || isASCIIAllDigitsR75(field) {
-			return false
+		if field == "_exists_" || field == "_missing_" {
+			targetField := extractExistsTargetFieldR76(tok[colon+1:])
+			if targetField == "" {
+				pendingExistsTarget = true
+				return false
+			}
+			return !flsRuleAllowsFieldR74(targetField, rule)
 		}
 		return !flsRuleAllowsFieldR74(field, rule)
 	}
@@ -278,25 +583,119 @@ func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 		}
 		if ch == '\\' {
 			escaped = true
+			if tokStart < 0 && !inDouble && !inSingle && !inRegex && bracketDepth == 0 && braceDepth == 0 && existsQuoteStart < 0 {
+				tokStart = i
+			}
+			continue
+		}
+		if ch == '/' && !inDouble && !inSingle && bracketDepth == 0 && braceDepth == 0 {
+			if inRegex {
+				inRegex = false
+				continue
+			}
+			curTok := ""
+			if tokStart >= 0 {
+				curTok = q[tokStart:i]
+			}
+			if strings.ContainsRune(q[i+1:], '/') && isRegexStartPrefixR76(curTok) {
+				inRegex = true
+				pendingExistsTarget = false
+				if tokStart < 0 {
+					tokStart = i
+				}
+				continue
+			}
+		}
+		if inRegex {
 			continue
 		}
 		if ch == '"' && !inSingle && bracketDepth == 0 && braceDepth == 0 {
-			inDouble = !inDouble
-			if tokStart >= 0 {
-				if checkToken(q[tokStart:i]) {
-					return true
+			if !inDouble {
+				if tokStart >= 0 && isExistsOrMissingFieldPrefixR76(q[tokStart:i]) {
+					inDouble = true
+					existsQuoted = true
+					pendingExistsTarget = false
+					continue
 				}
-				tokStart = -1
+				if pendingExistsTarget && tokStart < 0 {
+					inDouble = true
+					existsQuoted = true
+					existsQuoteStart = i + 1
+					pendingExistsTarget = false
+					continue
+				}
+				inDouble = true
+				pendingExistsTarget = false
+				if tokStart >= 0 {
+					if checkToken(q[tokStart:i]) {
+						return true
+					}
+					tokStart = -1
+				}
+			} else {
+				inDouble = false
+				if existsQuoted {
+					existsQuoted = false
+					if existsQuoteStart >= 0 {
+						targetField := extractExistsTargetFieldR76(q[existsQuoteStart:i])
+						existsQuoteStart = -1
+						if targetField != "" && !flsRuleAllowsFieldR74(targetField, rule) {
+							return true
+						}
+					}
+					continue
+				}
+				if tokStart >= 0 {
+					if checkToken(q[tokStart:i]) {
+						return true
+					}
+					tokStart = -1
+				}
 			}
 			continue
 		}
 		if ch == '\'' && !inDouble && bracketDepth == 0 && braceDepth == 0 {
-			inSingle = !inSingle
-			if tokStart >= 0 {
-				if checkToken(q[tokStart:i]) {
-					return true
+			if !inSingle {
+				if tokStart >= 0 && isExistsOrMissingFieldPrefixR76(q[tokStart:i]) {
+					inSingle = true
+					existsQuoted = true
+					pendingExistsTarget = false
+					continue
 				}
-				tokStart = -1
+				if pendingExistsTarget && tokStart < 0 {
+					inSingle = true
+					existsQuoted = true
+					existsQuoteStart = i + 1
+					pendingExistsTarget = false
+					continue
+				}
+				inSingle = true
+				pendingExistsTarget = false
+				if tokStart >= 0 {
+					if checkToken(q[tokStart:i]) {
+						return true
+					}
+					tokStart = -1
+				}
+			} else {
+				inSingle = false
+				if existsQuoted {
+					existsQuoted = false
+					if existsQuoteStart >= 0 {
+						targetField := extractExistsTargetFieldR76(q[existsQuoteStart:i])
+						existsQuoteStart = -1
+						if targetField != "" && !flsRuleAllowsFieldR74(targetField, rule) {
+							return true
+						}
+					}
+					continue
+				}
+				if tokStart >= 0 {
+					if checkToken(q[tokStart:i]) {
+						return true
+					}
+					tokStart = -1
+				}
 			}
 			continue
 		}
@@ -304,6 +703,7 @@ func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 			continue
 		}
 		if ch == '[' {
+			pendingExistsTarget = false
 			if tokStart >= 0 {
 				if checkToken(q[tokStart:i]) {
 					return true
@@ -318,6 +718,7 @@ func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 			continue
 		}
 		if ch == '{' {
+			pendingExistsTarget = false
 			if tokStart >= 0 {
 				if checkToken(q[tokStart:i]) {
 					return true
@@ -334,10 +735,249 @@ func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 		if bracketDepth > 0 || braceDepth > 0 {
 			continue
 		}
-		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '(' || ch == ')' {
+		if ch == '(' {
+			isExistsGroup := (tokStart >= 0 && isExistsOrMissingFieldPrefixR76(q[tokStart:i])) || (pendingExistsTarget && tokStart < 0)
+			pendingExistsTarget = false
 			if tokStart >= 0 {
 				if checkToken(q[tokStart:i]) {
 					return true
+				}
+				tokStart = -1
+			}
+			parenDepth++
+			if isExistsGroup {
+				existsParenDepths = append(existsParenDepths, parenDepth)
+				pendingExistsTarget = false
+			}
+			continue
+		}
+		if ch == ')' {
+			if tokStart >= 0 {
+				if checkToken(q[tokStart:i]) {
+					return true
+				}
+				tokStart = -1
+			}
+			pendingExistsTarget = false
+			if len(existsParenDepths) > 0 && parenDepth == existsParenDepths[len(existsParenDepths)-1] {
+				existsParenDepths = existsParenDepths[:len(existsParenDepths)-1]
+			}
+			if parenDepth > 0 {
+				parenDepth--
+			}
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '|' || ch == '&' {
+			if tokStart >= 0 {
+				if checkToken(q[tokStart:i]) {
+					return true
+				}
+				tokStart = -1
+			}
+			if ch == '|' || ch == '&' {
+				pendingExistsTarget = false
+			}
+			continue
+		}
+		if tokStart < 0 {
+			tokStart = i
+		}
+	}
+	if existsQuoteStart >= 0 {
+		targetField := extractExistsTargetFieldR76(q[existsQuoteStart:])
+		if targetField != "" && !flsRuleAllowsFieldR74(targetField, rule) {
+			return true
+		}
+	}
+	if tokStart >= 0 {
+		if checkToken(q[tokStart:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func queryStringAllTermsExplicitlyFieldedR76(q string) bool {
+	trimmed := strings.TrimSpace(q)
+	if trimmed == "" || trimmed == "*" || trimmed == "*:*" {
+		return false
+	}
+	inDouble := false
+	inSingle := false
+	inRegex := false
+	escaped := false
+	bracketDepth := 0
+	braceDepth := 0
+	parenDepth := 0
+	var fieldScopedDepths []int
+	tokStart := -1
+	sawClause := false
+	expectFieldedLiteral := false
+	isFieldQualifierPrefix := func(tok string) bool {
+		tok = strings.TrimLeft(tok, "+-!(")
+		if !strings.HasSuffix(tok, ":") {
+			return false
+		}
+		colon := findFirstUnescapedColonR76(tok)
+		if colon <= 0 || colon != len(tok)-1 {
+			return false
+		}
+		field := unescapeLuceneTokenR74(strings.TrimSpace(tok[:colon]))
+		return field != "" && field != "*" && field != "_all"
+	}
+	checkNonScopedToken := func(tok string) bool {
+		if len(fieldScopedDepths) > 0 && parenDepth >= fieldScopedDepths[len(fieldScopedDepths)-1] {
+			sawClause = true
+			return true
+		}
+		tok = strings.TrimLeft(tok, "+-!(")
+		if tok == "" {
+			return true
+		}
+		upper := strings.ToUpper(tok)
+		if upper == "AND" || upper == "OR" || upper == "NOT" {
+			return true
+		}
+		if strings.HasPrefix(tok, "/") {
+			return false
+		}
+		colon := findFirstUnescapedColonR76(tok)
+		if colon <= 0 {
+			return false
+		}
+		field := unescapeLuceneTokenR74(strings.TrimSpace(tok[:colon]))
+		if field == "" || field == "*" || field == "_all" || isASCIIAllDigitsR75(field) {
+			return false
+		}
+		sawClause = true
+		return true
+	}
+	for i := 0; i < len(q); i++ {
+		ch := q[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			if tokStart < 0 && !inDouble && !inSingle && !inRegex && bracketDepth == 0 && braceDepth == 0 {
+				tokStart = i
+			}
+			continue
+		}
+		if ch == '/' && !inDouble && !inSingle && bracketDepth == 0 && braceDepth == 0 {
+			if inRegex {
+				inRegex = false
+				continue
+			}
+			curTok := ""
+			if tokStart >= 0 {
+				curTok = q[tokStart:i]
+			}
+			if strings.ContainsRune(q[i+1:], '/') && isRegexStartPrefixR76(curTok) {
+				inRegex = true
+				if tokStart < 0 {
+					tokStart = i
+				}
+				continue
+			}
+		}
+		if inRegex {
+			continue
+		}
+		if (ch == '"' && !inSingle || ch == '\'' && !inDouble) && bracketDepth == 0 && braceDepth == 0 {
+			opening := (!inDouble && ch == '"') || (!inSingle && ch == '\'')
+			if opening {
+				inFieldScope := len(fieldScopedDepths) > 0 && parenDepth >= fieldScopedDepths[len(fieldScopedDepths)-1]
+				hasPrefix := tokStart >= 0 && isFieldQualifierPrefix(q[tokStart:i])
+				if !inFieldScope && !hasPrefix {
+					return false
+				}
+				if tokStart >= 0 {
+					if !checkNonScopedToken(q[tokStart:i]) {
+						return false
+					}
+					tokStart = -1
+				}
+				expectFieldedLiteral = true
+			} else {
+				expectFieldedLiteral = false
+				sawClause = true
+			}
+			if ch == '"' {
+				inDouble = !inDouble
+			} else {
+				inSingle = !inSingle
+			}
+			continue
+		}
+		if inDouble || inSingle {
+			continue
+		}
+		if ch == '[' || ch == '{' {
+			inFieldScope := len(fieldScopedDepths) > 0 && parenDepth >= fieldScopedDepths[len(fieldScopedDepths)-1]
+			hasPrefix := tokStart >= 0 && isFieldQualifierPrefix(q[tokStart:i])
+			if !inFieldScope && !hasPrefix {
+				return false
+			}
+			if tokStart >= 0 {
+				if !checkNonScopedToken(q[tokStart:i]) {
+					return false
+				}
+				tokStart = -1
+			}
+			if ch == '[' {
+				bracketDepth++
+			} else {
+				braceDepth++
+			}
+			sawClause = true
+			continue
+		}
+		if ch == ']' && bracketDepth > 0 {
+			bracketDepth--
+			continue
+		}
+		if ch == '}' && braceDepth > 0 {
+			braceDepth--
+			continue
+		}
+		if bracketDepth > 0 || braceDepth > 0 {
+			continue
+		}
+		if ch == '(' {
+			scopedGroup := tokStart >= 0 && isFieldQualifierPrefix(q[tokStart:i])
+			if tokStart >= 0 {
+				if !checkNonScopedToken(q[tokStart:i]) {
+					return false
+				}
+				tokStart = -1
+			}
+			parenDepth++
+			if scopedGroup {
+				fieldScopedDepths = append(fieldScopedDepths, parenDepth)
+			}
+			continue
+		}
+		if ch == ')' {
+			if tokStart >= 0 {
+				if !checkNonScopedToken(q[tokStart:i]) {
+					return false
+				}
+				tokStart = -1
+			}
+			if len(fieldScopedDepths) > 0 && parenDepth == fieldScopedDepths[len(fieldScopedDepths)-1] {
+				fieldScopedDepths = fieldScopedDepths[:len(fieldScopedDepths)-1]
+			}
+			if parenDepth > 0 {
+				parenDepth--
+			}
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '|' || ch == '&' {
+			if tokStart >= 0 {
+				if !checkNonScopedToken(q[tokStart:i]) {
+					return false
 				}
 				tokStart = -1
 			}
@@ -347,12 +987,15 @@ func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 			tokStart = i
 		}
 	}
+	if inDouble || inSingle || inRegex || expectFieldedLiteral || bracketDepth > 0 || braceDepth > 0 || parenDepth > 0 {
+		return false
+	}
 	if tokStart >= 0 {
-		if checkToken(q[tokStart:]) {
-			return true
+		if !checkNonScopedToken(q[tokStart:]) {
+			return false
 		}
 	}
-	return false
+	return sawClause
 }
 
 func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Query {
@@ -451,10 +1094,18 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 		}
 	}
 	if cp.MultiMatch != nil {
-		if len(cp.MultiMatch.Fields) == 0 && len(rule.grants) > 0 {
-			nm := *cp.MultiMatch
-			nm.Fields = append([]string(nil), rule.grants...)
-			cp.MultiMatch = &nm
+		if len(cp.MultiMatch.Fields) == 0 {
+			if len(rule.grants) > 0 {
+				if kept, allDenied := filterFieldListByFLSR74(rule.grants, rule); allDenied {
+					return matchNoneQueryWithNameR74(cp.Name)
+				} else {
+					nm := *cp.MultiMatch
+					nm.Fields = kept
+					cp.MultiMatch = &nm
+				}
+			} else if rule.hasGrant || len(rule.excepts) > 0 {
+				return matchNoneQueryWithNameR74(cp.Name)
+			}
 		} else if kept, allDenied := filterFieldListByFLSR74(cp.MultiMatch.Fields, rule); allDenied {
 			return matchNoneQueryWithNameR74(cp.Name)
 		} else if len(kept) > 0 {
@@ -464,7 +1115,19 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 		}
 	}
 	if cp.CombinedFields != nil {
-		if kept, allDenied := filterFieldListByFLSR74(cp.CombinedFields.Fields, rule); allDenied {
+		if len(cp.CombinedFields.Fields) == 0 {
+			if len(rule.grants) > 0 {
+				if kept, allDenied := filterFieldListByFLSR74(rule.grants, rule); allDenied {
+					return matchNoneQueryWithNameR74(cp.Name)
+				} else {
+					nc := *cp.CombinedFields
+					nc.Fields = kept
+					cp.CombinedFields = &nc
+				}
+			} else if rule.hasGrant || len(rule.excepts) > 0 {
+				return matchNoneQueryWithNameR74(cp.Name)
+			}
+		} else if kept, allDenied := filterFieldListByFLSR74(cp.CombinedFields.Fields, rule); allDenied {
 			return matchNoneQueryWithNameR74(cp.Name)
 		} else if len(kept) > 0 {
 			nc := *cp.CombinedFields
@@ -477,8 +1140,13 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 		if queryStringHasDeniedFieldR75(nq.Query, rule) {
 			return matchNoneQueryWithNameR74(cp.Name)
 		}
-		if nq.DefaultField != "" && !flsRuleAllowsFieldR74(nq.DefaultField, rule) {
-			return matchNoneQueryWithNameR74(cp.Name)
+		if nq.DefaultField != "" {
+			cleanDF := strings.SplitN(strings.TrimSuffix(nq.DefaultField, "^"), "^", 2)[0]
+			if (cleanDF == "*" || cleanDF == "_all") && (len(nq.Fields) > 0 || len(rule.grants) > 0) {
+				nq.DefaultField = ""
+			} else if !flsRuleAllowsFieldR74(cleanDF, rule) {
+				return matchNoneQueryWithNameR74(cp.Name)
+			}
 		}
 		if len(nq.Fields) > 0 {
 			if kept, allDenied := filterFieldListByFLSR74(nq.Fields, rule); allDenied {
@@ -486,8 +1154,18 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 			} else if len(kept) > 0 {
 				nq.Fields = kept
 			}
-		} else if nq.DefaultField == "" && len(rule.grants) > 0 {
-			nq.Fields = append([]string(nil), rule.grants...)
+		} else if nq.DefaultField == "" {
+			if len(rule.grants) > 0 {
+				if kept, allDenied := filterFieldListByFLSR74(rule.grants, rule); allDenied {
+					return matchNoneQueryWithNameR74(cp.Name)
+				} else {
+					nq.Fields = kept
+				}
+			} else if rule.hasGrant || len(rule.excepts) > 0 {
+				if !queryStringAllTermsExplicitlyFieldedR76(nq.Query) {
+					return matchNoneQueryWithNameR74(cp.Name)
+				}
+			}
 		}
 		cp.QueryString = &nq
 	}
@@ -503,7 +1181,13 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 				nq.Fields = kept
 			}
 		} else if len(rule.grants) > 0 {
-			nq.Fields = append([]string(nil), rule.grants...)
+			if kept, allDenied := filterFieldListByFLSR74(rule.grants, rule); allDenied {
+				return matchNoneQueryWithNameR74(cp.Name)
+			} else {
+				nq.Fields = kept
+			}
+		} else if rule.hasGrant || len(rule.excepts) > 0 {
+			return matchNoneQueryWithNameR74(cp.Name)
 		}
 		cp.SimpleQueryString = &nq
 	}
@@ -607,7 +1291,19 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 		cp.FieldMaskingSpan = &nf
 	}
 	if cp.MoreLikeThis != nil {
-		if kept, allDenied := filterFieldListByFLSR74(cp.MoreLikeThis.Fields, rule); allDenied {
+		if len(cp.MoreLikeThis.Fields) == 0 {
+			if len(rule.grants) > 0 {
+				if kept, allDenied := filterFieldListByFLSR74(rule.grants, rule); allDenied {
+					return matchNoneQueryWithNameR74(cp.Name)
+				} else {
+					nm := *cp.MoreLikeThis
+					nm.Fields = kept
+					cp.MoreLikeThis = &nm
+				}
+			} else if rule.hasGrant || len(rule.excepts) > 0 {
+				return matchNoneQueryWithNameR74(cp.Name)
+			}
+		} else if kept, allDenied := filterFieldListByFLSR74(cp.MoreLikeThis.Fields, rule); allDenied {
 			return matchNoneQueryWithNameR74(cp.Name)
 		} else if len(kept) > 0 {
 			nm := *cp.MoreLikeThis

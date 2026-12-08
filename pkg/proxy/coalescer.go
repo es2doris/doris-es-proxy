@@ -96,10 +96,19 @@ type StreamLoadCoalescer struct {
 	bgMu              sync.Mutex
 	bgClosing         bool
 	bgWg              sync.WaitGroup
+	semOnce           sync.Once
+	sem               chan struct{}
 	loadFn            func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error
 	coalescedRequests int64
 	coalescedFlushes  int64
 	inflightWaiters   atomic.Int64
+}
+
+func (c *StreamLoadCoalescer) flushSem() chan struct{} {
+	c.semOnce.Do(func() {
+		c.sem = make(chan struct{}, maxConcurrentCoalescerFlushes)
+	})
+	return c.sem
 }
 
 // Enabled reports whether background micro-batch coalescing is currently active.
@@ -115,6 +124,7 @@ func newStreamLoadCoalescer(loadFn func(ctx context.Context, table string, ndjso
 		inflight: make(map[*coalesceBatch]string),
 		loadFn:   loadFn,
 	}
+	c.flushSem()
 	c.maxBytesAtom.Store(int64(DefaultBulkCoalesceMaxBytes))
 	return c
 }
@@ -365,6 +375,9 @@ func (c *StreamLoadCoalescer) SubmitWithDocIDs(ctx context.Context, table string
 			prior = append(prior, ib)
 		}
 		b.flushing = true
+		if b.done == nil {
+			b.done = make(chan struct{})
+		}
 		sh.batch = nil
 		sh.inflight[b] = struct{}{}
 		sh.mu.Unlock()
@@ -376,7 +389,9 @@ func (c *StreamLoadCoalescer) SubmitWithDocIDs(ctx context.Context, table string
 		if len(prior) > 0 {
 			c.inflightWaiters.Add(int64(len(prior)))
 			for _, pb := range prior {
-				<-pb.done
+				if pb != nil && pb.done != nil {
+					<-pb.done
+				}
 			}
 		}
 		flushCtx, cancel := deriveCoalescerFlushContext(ctx)
@@ -531,6 +546,11 @@ func (c *StreamLoadCoalescer) FlushTableIfAnyDocPending(ctx context.Context, tab
 // batch, and waits for any in-flight flush to complete so subsequent point-lookups observe all
 // previously submitted writes.
 func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, hasDL := ctx.Deadline()
+	sem := c.flushSem()
 	var firstErr error
 	var waitBatches []*coalesceBatch
 
@@ -546,6 +566,9 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 				b.timer.Stop()
 			}
 			b.flushing = true
+			if b.done == nil {
+				b.done = make(chan struct{})
+			}
 			sh.batch = nil
 			sh.inflight[b] = struct{}{}
 		}
@@ -556,6 +579,10 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 			c.inflightWaiters.Add(int64(len(waitBatches)))
 		}
 		for i, ib := range waitBatches {
+			if ib == nil || ib.done == nil {
+				waitBatches[i] = nil
+				continue
+			}
 			select {
 			case <-ib.done:
 				if ib.err != nil && firstErr == nil {
@@ -566,10 +593,12 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 					remaining := append([]*coalesceBatch(nil), waitBatches[i:]...)
 					runDetached := func() {
 						for _, rem := range remaining {
-							if rem != nil {
+							if rem != nil && rem.done != nil {
 								<-rem.done
 							}
 						}
+						sem <- struct{}{}
+						defer func() { <-sem }()
 						bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 						c.executeBatch(bgCtx, sh, table, b, true)
 						cancel()
@@ -587,14 +616,48 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 		}
 
 		if b != nil {
-			flushCtx, cancel := deriveCoalescerFlushContext(ctx)
-			c.executeBatch(flushCtx, sh, table, b, true)
-			cancel()
-			sh.mu.Lock()
-			delete(sh.inflight, b)
-			sh.mu.Unlock()
-			if b.err != nil && firstErr == nil {
-				firstErr = b.err
+			runSync := func() {
+				flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+				c.executeBatch(flushCtx, sh, table, b, true)
+				cancel()
+				<-sem
+				sh.mu.Lock()
+				delete(sh.inflight, b)
+				sh.mu.Unlock()
+				if b.err != nil && firstErr == nil {
+					firstErr = b.err
+				}
+			}
+			execShardDetached := func() {
+				runDetached := func() {
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					c.executeBatch(bgCtx, sh, table, b, true)
+					cancel()
+					sh.mu.Lock()
+					delete(sh.inflight, b)
+					sh.mu.Unlock()
+				}
+				if !c.startBgTask(runDetached) {
+					runDetached()
+				}
+			}
+			if hasDL {
+				if ctx.Err() != nil {
+					execShardDetached()
+					return ctx.Err()
+				}
+				select {
+				case sem <- struct{}{}:
+					runSync()
+				case <-ctx.Done():
+					execShardDetached()
+					return ctx.Err()
+				}
+			} else {
+				sem <- struct{}{}
+				runSync()
 			}
 		}
 	}
@@ -612,20 +675,57 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 			legacyBatch.timer.Stop()
 		}
 		legacyBatch.flushing = true
+		if legacyBatch.done == nil {
+			legacyBatch.done = make(chan struct{})
+		}
 		delete(c.batches, table)
 		c.inflight[legacyBatch] = table
 	}
 	c.mu.Unlock()
 
 	if legacyExists {
-		flushCtx, cancel := deriveCoalescerFlushContext(ctx)
-		c.executeBatch(flushCtx, nil, table, legacyBatch, true)
-		cancel()
-		c.mu.Lock()
-		delete(c.inflight, legacyBatch)
-		c.mu.Unlock()
-		if legacyBatch.err != nil && firstErr == nil {
-			firstErr = legacyBatch.err
+		runLegacySync := func() {
+			flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+			c.executeBatch(flushCtx, nil, table, legacyBatch, true)
+			cancel()
+			<-sem
+			c.mu.Lock()
+			delete(c.inflight, legacyBatch)
+			c.mu.Unlock()
+			if legacyBatch.err != nil && firstErr == nil {
+				firstErr = legacyBatch.err
+			}
+		}
+		execLegacyDetached := func() {
+			runDetached := func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				c.executeBatch(bgCtx, nil, table, legacyBatch, true)
+				cancel()
+				c.mu.Lock()
+				delete(c.inflight, legacyBatch)
+				c.mu.Unlock()
+			}
+			if !c.startBgTask(runDetached) {
+				runDetached()
+			}
+		}
+		if hasDL {
+			if ctx.Err() != nil {
+				execLegacyDetached()
+				return ctx.Err()
+			}
+			select {
+			case sem <- struct{}{}:
+				runLegacySync()
+			case <-ctx.Done():
+				execLegacyDetached()
+				return ctx.Err()
+			}
+		} else {
+			sem <- struct{}{}
+			runLegacySync()
 		}
 	}
 
@@ -633,7 +733,7 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 		c.inflightWaiters.Add(int64(len(waitBatches)))
 	}
 	for _, ib := range waitBatches {
-		if ib == nil {
+		if ib == nil || ib.done == nil {
 			continue
 		}
 		select {
@@ -678,6 +778,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 				b.timer.Stop()
 			}
 			b.flushing = true
+			if b.done == nil {
+				b.done = make(chan struct{})
+			}
 			sh.batch = nil
 			sh.inflight[b] = struct{}{}
 			pending = append(pending, pendingFlushWork{shard: sh, table: item.table, batch: b, wait: shardWait})
@@ -703,6 +806,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 			}
 		}
 		b.flushing = true
+		if b.done == nil {
+			b.done = make(chan struct{})
+		}
 		c.inflight[b] = tbl
 		pending = append(pending, pendingFlushWork{shard: nil, table: tbl, batch: b, wait: tblWait})
 	}
@@ -728,41 +834,51 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 	}
 
 	if len(pending) > 0 {
-		sem := make(chan struct{}, maxConcurrentCoalescerFlushes)
+		sem := c.flushSem()
 	flushLoop:
 		for _, w := range pending {
+			dispatchLoopDetached := func(workCopy pendingFlushWork) {
+				recordErr(ctx.Err())
+				if workCopy.batch.timer != nil {
+					workCopy.batch.timer.Stop()
+				}
+				// Hand off already-detached inflight batch to tracked background execution;
+				// clean up inflight bookkeeping upon completion.
+				detachedParent := context.WithoutCancel(ctx)
+				runDetached := func() {
+					for _, ib := range workCopy.wait {
+						if ib != nil && ib.done != nil {
+							<-ib.done
+						}
+					}
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
+					defer bgCancel()
+					c.executeBatch(bgCtx, workCopy.shard, workCopy.table, workCopy.batch, true)
+					if workCopy.shard != nil {
+						workCopy.shard.mu.Lock()
+						delete(workCopy.shard.inflight, workCopy.batch)
+						workCopy.shard.mu.Unlock()
+					} else {
+						c.mu.Lock()
+						delete(c.inflight, workCopy.batch)
+						c.mu.Unlock()
+					}
+				}
+				if !c.startBgTask(runDetached) {
+					runDetached()
+				}
+			}
 			if hasDL {
+				if ctx.Err() != nil {
+					dispatchLoopDetached(w)
+					continue flushLoop
+				}
 				select {
 				case sem <- struct{}{}:
 				case <-ctx.Done():
-					recordErr(ctx.Err())
-					if w.batch.timer != nil {
-						w.batch.timer.Stop()
-					}
-					// Hand off already-detached inflight batch to tracked background execution;
-					// clean up inflight bookkeeping upon completion.
-					detachedParent := context.WithoutCancel(ctx)
-					workCopy := w
-					runDetached := func() {
-						for _, ib := range workCopy.wait {
-							<-ib.done
-						}
-						bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
-						defer bgCancel()
-						c.executeBatch(bgCtx, workCopy.shard, workCopy.table, workCopy.batch, true)
-						if workCopy.shard != nil {
-							workCopy.shard.mu.Lock()
-							delete(workCopy.shard.inflight, workCopy.batch)
-							workCopy.shard.mu.Unlock()
-						} else {
-							c.mu.Lock()
-							delete(c.inflight, workCopy.batch)
-							c.mu.Unlock()
-						}
-					}
-					if !c.startBgTask(runDetached) {
-						runDetached()
-					}
+					dispatchLoopDetached(w)
 					continue flushLoop
 				}
 			} else {
@@ -772,40 +888,73 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 			wg.Add(1)
 			go func(work pendingFlushWork) {
 				defer wg.Done()
-				defer func() { <-sem }()
+				semHeld := true
+				releaseSem := func() {
+					if semHeld {
+						semHeld = false
+						<-sem
+					}
+				}
+				defer releaseSem()
+
+				dispatchDetached := func(remWait []*coalesceBatch) {
+					releaseSem()
+					detachedParent := context.WithoutCancel(ctx)
+					runDetached := func() {
+						for _, rib := range remWait {
+							if rib != nil && rib.done != nil {
+								<-rib.done
+							}
+						}
+						sem <- struct{}{}
+						defer func() { <-sem }()
+						bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
+						defer bgCancel()
+						c.executeBatch(bgCtx, work.shard, work.table, work.batch, true)
+						if work.shard != nil {
+							work.shard.mu.Lock()
+							delete(work.shard.inflight, work.batch)
+							work.shard.mu.Unlock()
+						} else {
+							c.mu.Lock()
+							delete(c.inflight, work.batch)
+							c.mu.Unlock()
+						}
+					}
+					if !c.startBgTask(runDetached) {
+						runDetached()
+					}
+				}
+
 				if len(work.wait) > 0 {
+					releaseSem()
 					c.inflightWaiters.Add(int64(len(work.wait)))
 					for wi, ib := range work.wait {
+						if ib == nil || ib.done == nil {
+							continue
+						}
 						select {
 						case <-ib.done:
 							recordErr(ib.err)
 						case <-ctx.Done():
-							rem := work
-							remWait := append([]*coalesceBatch(nil), rem.wait[wi:]...)
-							detachedParent := context.WithoutCancel(ctx)
-							runDetached := func() {
-								for _, rib := range remWait {
-									<-rib.done
-								}
-								bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
-								defer bgCancel()
-								c.executeBatch(bgCtx, rem.shard, rem.table, rem.batch, true)
-								if rem.shard != nil {
-									rem.shard.mu.Lock()
-									delete(rem.shard.inflight, rem.batch)
-									rem.shard.mu.Unlock()
-								} else {
-									c.mu.Lock()
-									delete(c.inflight, rem.batch)
-									c.mu.Unlock()
-								}
-							}
-							if !c.startBgTask(runDetached) {
-								runDetached()
-							}
+							remWait := append([]*coalesceBatch(nil), work.wait[wi:]...)
+							dispatchDetached(remWait)
 							recordErr(ctx.Err())
 							return
 						}
+					}
+					if hasDL {
+						select {
+						case sem <- struct{}{}:
+							semHeld = true
+						case <-ctx.Done():
+							dispatchDetached(nil)
+							recordErr(ctx.Err())
+							return
+						}
+					} else {
+						sem <- struct{}{}
+						semHeld = true
 					}
 				}
 				flushCtx, cancel := deriveCoalescerFlushContext(ctx)
@@ -830,6 +979,9 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 		c.inflightWaiters.Add(int64(len(waitBatches)))
 	}
 	for _, ib := range waitBatches {
+		if ib == nil || ib.done == nil {
+			continue
+		}
 		select {
 		case <-ib.done:
 			recordErr(ib.err)
@@ -882,7 +1034,9 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 	sh.batch = nil
 	if atomic.LoadInt64(&target.activeWaiters) <= 0 {
 		target.err = context.Canceled
-		close(target.done)
+		if target.done != nil {
+			close(target.done)
+		}
 		sh.mu.Unlock()
 		return
 	}
@@ -891,6 +1045,9 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 		prior = append(prior, ib)
 	}
 	target.flushing = true
+	if target.done == nil {
+		target.done = make(chan struct{})
+	}
 	sh.inflight[target] = struct{}{}
 	sh.mu.Unlock()
 	defer func() {
@@ -899,7 +1056,9 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 		sh.mu.Unlock()
 	}()
 	for _, pb := range prior {
-		<-pb.done
+		if pb != nil && pb.done != nil {
+			<-pb.done
+		}
 	}
 
 	flushCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

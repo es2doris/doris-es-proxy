@@ -1882,16 +1882,28 @@ func (s *Server) handleGetAliasesR62Search(w http.ResponseWriter, r *http.Reques
 	rec := newBufferedResponseWriter()
 	s.handleGetAliasesR61CRUD(rec, r)
 	copyRecorderHeadersSetR63(w, rec.Header())
+	if rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden {
+		w.WriteHeader(rec.Code)
+		// #nosec G705 -- re-emitting already-encoded proxy JSON error response bytes
+		_, _ = w.Write(rec.Body.Bytes())
+		return
+	}
 	// Augment GET /_alias response with data-stream alias entries (`data_stream/140_data_stream_aliases.yml`)!
 	rawAliasPat := strings.TrimSpace(r.PathValue("name"))
+	aliasPrivs := []string{"read", "view_index_metadata", "manage"}
 	s.mu.RLock()
 	hasDS := len(s.dataStreams) > 0
 	dsAliasesOut := make(map[string]map[string]any)
 	if hasDS {
 		for dsName := range s.dataStreams {
+			okDS, _ := s.callerAuthorizedForTargetLockedR69(r, dsName, aliasPrivs, true)
 			matchedAl := make(map[string]any)
 			for al, targets := range s.aliases {
 				if rawAliasPat != "" && rawAliasPat != "*" && rawAliasPat != "_all" && !matchMultiWildcardWithExclusions(rawAliasPat, al) {
+					continue
+				}
+				okAl, _ := s.callerAuthorizedForTargetLockedR69(r, al, aliasPrivs, true)
+				if !okDS && !okAl {
 					continue
 				}
 				for _, t := range targets {

@@ -41,5 +41,8 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
+      {{- if .Values.tls.enabled }}
+      appProtocol: https
+      {{- end }}
   selector:
     {{- include "doris-es-proxy.selectorLabels" . | nindent 4 }}

@@ -2268,6 +2268,13 @@ func (s *Server) handleIndexStatsRound60(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	if forbidClosed {
 		if closedIdx := s.findClosedTargetIndex(r, rawIndex); closedIdx != "" && !isTruthyBoolQueryParam(r, "ignore_unavailable") {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx))

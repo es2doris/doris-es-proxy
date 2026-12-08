@@ -18,7 +18,7 @@
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
-ARG VERSION=v0.31.0
+ARG VERSION=v0.32.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

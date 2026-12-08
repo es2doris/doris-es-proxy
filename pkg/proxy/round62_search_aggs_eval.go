@@ -1498,6 +1498,12 @@ func (s *Server) EvalRuntimeMappingsOnHitRowsLazyR62Search(
 		return "", nil
 	}
 
+	var extraTargets []string
+	if idxSchema != nil && idxSchema.IndexName != "" {
+		extraTargets = []string{idxSchema.IndexName}
+	}
+	flsRules, flsTargets := resolveFLSRulesForHitsR70(s, r, hits, extraTargets)
+
 	isES8 := s == nil || s.isES8Mode(r)
 	for i := range hits {
 		h := &hits[i]
@@ -1510,6 +1516,13 @@ func (s *Server) EvalRuntimeMappingsOnHitRowsLazyR62Search(
 		}
 		if doc == nil {
 			doc = make(map[string]any)
+		}
+		if len(flsRules) > 0 {
+			hitIdx := h.Index
+			if hitIdx == "" && idxSchema != nil {
+				hitIdx = idxSchema.IndexName
+			}
+			doc = redactDocMapForFLSR70(doc, hitIdx, flsTargets, flsRules)
 		}
 		doc["__meta_id"] = h.ID
 		if h.Index != "" {

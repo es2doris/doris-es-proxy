@@ -1095,6 +1095,8 @@ func TestSDKWireCompatDynamicMappingAutoPromoteAndPIT_E2E(t *testing.T) {
 		HitsSQL string `json:"hits_sql"`
 	}
 	deadline := time.Now().Add(2 * time.Second)
+	ticker := time.NewTicker(2 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		afterPromoteExplain, err := http.Post(ts.URL+"/schemaless_events/_doris/explain", "application/json", strings.NewReader(`{"query":{"term":{"late_added_tag":"hot"}}}`))
 		if err != nil {
@@ -1109,7 +1111,7 @@ func TestSDKWireCompatDynamicMappingAutoPromoteAndPIT_E2E(t *testing.T) {
 		if strings.Contains(afterExplainObj.HitsSQL, "`f__late_added_tag`") || time.Now().After(deadline) {
 			break
 		}
-		time.Sleep(2 * time.Millisecond)
+		<-ticker.C
 	}
 	if !strings.Contains(afterExplainObj.HitsSQL, "`f__late_added_tag`") {
 		t.Fatalf("expected auto-promote daemon to promote `late_added_tag` to `f__late_added_tag` after 2 queries, got SQL: %s", afterExplainObj.HitsSQL)

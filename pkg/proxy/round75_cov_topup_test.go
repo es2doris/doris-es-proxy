@@ -834,17 +834,24 @@ func TestRound75CovTopup_CoalescerEnabledAndFlushAll(t *testing.T) {
 	blockSemCh := make(chan struct{})
 	var unblockSemOnce sync.Once
 	var semActive atomic.Int32
+	var semInFlight atomic.Int32
+	var semMaxSeen atomic.Int32
+	var semFlushed atomic.Int32
 	ctxSem, cancelSem := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelSem()
 
 	cSem := newStreamLoadCoalescer(func(_ context.Context, table string, _ []byte, _ bool) error {
-		n := semActive.Add(1)
-		if n == int32(maxConcurrentCoalescerFlushes) {
+		cur := semInFlight.Add(1)
+		for {
+			prev := semMaxSeen.Load()
+			if cur <= prev || semMaxSeen.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer semInFlight.Add(-1)
+		semFlushed.Add(1)
+		if semActive.Add(1) == int32(maxConcurrentCoalescerFlushes) {
 			cancelSem()
-		} else if n == int32(maxConcurrentCoalescerFlushes)+1 {
-			// Only reached by runDetached after FlushAll hits <-ctxSem.Done() on sem.
-			unblockSemOnce.Do(func() { close(blockSemCh) })
-			return nil
 		}
 		<-blockSemCh
 		return nil
@@ -875,12 +882,22 @@ func TestRound75CovTopup_CoalescerEnabledAndFlushAll(t *testing.T) {
 	}
 	cSem.mu.Unlock()
 
+	stopSemWatch := context.AfterFunc(ctxSem, func() {
+		unblockSemOnce.Do(func() { close(blockSemCh) })
+	})
+	defer stopSemWatch()
 	errSem := cSem.FlushAll(ctxSem)
 	if !errors.Is(errSem, context.Canceled) {
 		t.Fatalf("expected context.Canceled from sem FlushAll, got %v", errSem)
 	}
 	unblockSemOnce.Do(func() { close(blockSemCh) })
 	_ = cSem.Close(context.Background())
+	if semMaxSeen.Load() > int32(maxConcurrentCoalescerFlushes) {
+		t.Fatalf("FlushAll exceeded maxConcurrentCoalescerFlushes=%d: got %d", maxConcurrentCoalescerFlushes, semMaxSeen.Load())
+	}
+	if semFlushed.Load() != int32(maxConcurrentCoalescerFlushes+3) {
+		t.Fatalf("expected all %d batches flushed, got %d", maxConcurrentCoalescerFlushes+3, semFlushed.Load())
+	}
 
 	// 3. FlushAll: worker blocked on <-ib.done hitting <-ctx.Done() (remWait detached background task) + bgClosing inline fallback
 	ctxWait, cancelWait := context.WithTimeout(context.Background(), 10*time.Second)
@@ -941,26 +958,47 @@ func TestRound75CovTopup_CoalescerEnabledAndFlushAll(t *testing.T) {
 	ctxBg, cancelBg := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelBg()
 	var active2 atomic.Int32
+	var inFlight2 atomic.Int32
+	var maxSeen2 atomic.Int32
+	var flushed2 atomic.Int32
 	cClosedBg.loadFn = func(context.Context, string, []byte, bool) error {
-		n := active2.Add(1)
-		if n == int32(maxConcurrentCoalescerFlushes) {
+		cur := inFlight2.Add(1)
+		for {
+			prev := maxSeen2.Load()
+			if cur <= prev || maxSeen2.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight2.Add(-1)
+		flushed2.Add(1)
+		if active2.Add(1) == int32(maxConcurrentCoalescerFlushes) {
 			cancelBg()
-		} else if n == int32(maxConcurrentCoalescerFlushes)+1 {
-			unblock2Once.Do(func() { close(blockSem2) })
-			return nil
 		}
 		<-blockSem2
 		return nil
 	}
-	for i := 0; i < maxConcurrentCoalescerFlushes+1; i++ {
+	for i := 0; i < maxConcurrentCoalescerFlushes+2; i++ {
 		sh := cClosedBg.getOrCreateShard(fmt.Sprintf("tbl_bg_%d", i))
 		sh.mu.Lock()
 		sh.batch = &coalesceBatch{submissions: []*coalesceSubmission{{data: []byte("{}\n")}}, done: make(chan struct{})}
 		sh.mu.Unlock()
 	}
-	_ = cClosedBg.FlushAll(ctxBg)
+	stopBgWatch := context.AfterFunc(ctxBg, func() {
+		unblock2Once.Do(func() { close(blockSem2) })
+	})
+	defer stopBgWatch()
+	errBg := cClosedBg.FlushAll(ctxBg)
+	if !errors.Is(errBg, context.Canceled) {
+		t.Fatalf("expected context.Canceled from bgClosing FlushAll, got %v", errBg)
+	}
 	unblock2Once.Do(func() { close(blockSem2) })
 	_ = cClosedBg.Close(context.Background())
+	if maxSeen2.Load() > int32(maxConcurrentCoalescerFlushes) {
+		t.Fatalf("bgClosing FlushAll exceeded maxConcurrentCoalescerFlushes=%d: got %d", maxConcurrentCoalescerFlushes, maxSeen2.Load())
+	}
+	if flushed2.Load() != int32(maxConcurrentCoalescerFlushes+2) {
+		t.Fatalf("expected all %d batches flushed in bgClosing fallback, got %d", maxConcurrentCoalescerFlushes+2, flushed2.Load())
+	}
 }
 
 func TestRound75CovTopup_CatalogSyncerSyncOnce(t *testing.T) {

@@ -1109,13 +1109,21 @@ func TestRound69Cov2Server_ReindexScrollDeleteIndexAndCoalescer(t *testing.T) {
 	unblockCh := make(chan struct{})
 	var unblockOnce sync.Once
 	var activeCount atomic.Int32
+	var inFlight atomic.Int32
+	var maxSeen atomic.Int32
+	var flushedCount atomic.Int32
 	ctxDL, cancelDL := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelDL()
 	c := newStreamLoadCoalescer(func(_ context.Context, table string, _ []byte, _ bool) error {
-		if table == "tbl_legacy_r69" {
-			unblockOnce.Do(func() { close(unblockCh) })
-			return nil
+		cur := inFlight.Add(1)
+		for {
+			prev := maxSeen.Load()
+			if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
+				break
+			}
 		}
+		defer inFlight.Add(-1)
+		flushedCount.Add(1)
 		if activeCount.Add(1) == int32(maxConcurrentCoalescerFlushes) {
 			cancelDL()
 		}
@@ -1127,14 +1135,25 @@ func TestRound69Cov2Server_ReindexScrollDeleteIndexAndCoalescer(t *testing.T) {
 		tbl := "tbl_shard_r69_" + string(rune('a'+i))
 		sh := c.getOrCreateShard(tbl)
 		sh.mu.Lock()
-		sh.batch = &coalesceBatch{buf: *bytes.NewBufferString("{}\n"), timer: time.NewTimer(time.Hour)}
+		sh.batch = &coalesceBatch{buf: *bytes.NewBufferString("{}\n"), done: make(chan struct{}), timer: time.NewTimer(time.Hour)}
 		sh.mu.Unlock()
 	}
 	c.mu.Lock()
-	c.batches["tbl_legacy_r69"] = &coalesceBatch{buf: *bytes.NewBufferString("{}\n"), timer: time.NewTimer(time.Hour)}
+	c.batches["tbl_legacy_r69"] = &coalesceBatch{buf: *bytes.NewBufferString("{}\n"), done: make(chan struct{}), timer: time.NewTimer(time.Hour)}
 	c.mu.Unlock()
+	stopWatch := context.AfterFunc(ctxDL, func() {
+		unblockOnce.Do(func() { close(unblockCh) })
+	})
+	defer stopWatch()
 	_ = c.FlushAll(ctxDL)
 	unblockOnce.Do(func() { close(unblockCh) })
+	_ = c.Close(context.Background())
+	if maxSeen.Load() > int32(maxConcurrentCoalescerFlushes) {
+		t.Fatalf("coalescer exceeded maxConcurrentCoalescerFlushes=%d: got %d", maxConcurrentCoalescerFlushes, maxSeen.Load())
+	}
+	if flushedCount.Load() != int32(maxConcurrentCoalescerFlushes+2) {
+		t.Fatalf("expected all %d batches flushed, got %d", maxConcurrentCoalescerFlushes+2, flushedCount.Load())
+	}
 	_ = s
 }
 
