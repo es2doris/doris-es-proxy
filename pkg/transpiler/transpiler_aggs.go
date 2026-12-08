@@ -605,8 +605,8 @@ func (t *Transpiler) appendAggBranches(
 						}
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s",
-							quoteStr(subFull), quoteStr(pctKey), numExpr, q, corrCol, nWhere,
+								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s HAVING COUNT(%s) > 0",
+							quoteStr(subFull), quoteStr(pctKey), numExpr, q, corrCol, nWhere, numExpr,
 						))
 					}
 					*branches = append(*branches, sqlCollectRawValuesBranch(
@@ -708,8 +708,8 @@ func (t *Transpiler) appendAggBranches(
 						pctKey := fmt.Sprintf("%.1f", pct)
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s",
-							quoteStr(subFull), quoteStr(pctKey), numExpr, q, corrCol, nWhere,
+								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s HAVING COUNT(%s) > 0",
+							quoteStr(subFull), quoteStr(pctKey), numExpr, q, corrCol, nWhere, numExpr,
 						))
 					}
 					*branches = append(*branches, sqlCollectRawValuesBranch(
@@ -1418,8 +1418,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` LATERAL VIEW EXPLODE(%s) `_nt` AS `_nel`%s",
-						quoteStr(fullAggName), quoteStr(pctKey), valExpr, q, explodeExpr, wCond,
+							"FROM `base_matched` LATERAL VIEW EXPLODE(%s) `_nt` AS `_nel`%s HAVING COUNT(%s) > 0",
+						quoteStr(fullAggName), quoteStr(pctKey), valExpr, q, explodeExpr, wCond, valExpr,
 					))
 					if !emittedRawPct {
 						emittedRawPct = true
@@ -1452,8 +1452,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched`%s",
-						quoteStr(fullAggName), quoteStr(pctKey), col, q, wClause,
+							"FROM `base_matched`%s HAVING COUNT(%s) > 0",
+						quoteStr(fullAggName), quoteStr(pctKey), col, q, wClause, col,
 					))
 					if !emittedRawPct {
 						emittedRawPct = true
@@ -3155,8 +3155,8 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM %s WHERE %s GROUP BY `_bucket_key`",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, q, subFrom, subWhere,
+							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, q, subFrom, subWhere, valExpr,
 					))
 					if !emittedSubPctRaw {
 						emittedSubPctRaw = true
@@ -3194,8 +3194,8 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM %s WHERE %s GROUP BY `_bucket_key`",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, q, fromClause, subWhere,
+							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, q, fromClause, subWhere, col,
 					))
 					if !emittedSubPctRaw {
 						emittedSubPctRaw = true
@@ -3248,8 +3248,8 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM %s WHERE %s GROUP BY `_bucket_key`",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, q, subFrom, subWhere,
+							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, q, subFrom, subWhere, valExpr,
 					))
 					if !emittedSubBpRaw {
 						emittedSubBpRaw = true
@@ -3287,8 +3287,8 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM %s WHERE %s GROUP BY `_bucket_key`",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, q, fromClause, subWhere,
+							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, q, fromClause, subWhere, col,
 					))
 					if !emittedSubBpRaw {
 						emittedSubBpRaw = true

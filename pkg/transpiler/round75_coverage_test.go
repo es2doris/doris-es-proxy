@@ -2046,4 +2046,29 @@ func TestRound75Cov_Pass8Over350(t *testing.T) {
 	})
 	_, _ = CompileLuceneRegexpToSQLPredicates("a|", "", false)
 	_, _ = CompileLuceneRegexpToSQLPredicates("|b", "", false)
+
+	// 11) Percentiles HAVING COUNT > 0 on top-level & composite sub-aggs (all-null Doris buckets emit null, not 0)
+	pctTopPlan, err := trRF.BuildSearchPlan(&esast.SearchRequest{
+		Aggs: map[string]esast.AggSpec{
+			"med": {Percentiles: &esast.PercentilesAggSpec{Field: "score", Percents: []float64{50}}},
+		},
+	})
+	if err != nil || !strings.Contains(pctTopPlan.AggsSQL, "PERCENTILE_APPROX(") || !strings.Contains(pctTopPlan.AggsSQL, " HAVING COUNT(") {
+		t.Fatalf("expected top-level percentiles AggsSQL to emit HAVING COUNT(...) > 0, err=%v sql=%s", err, pctTopPlan.AggsSQL)
+	}
+	pctCompPlan, err := trRF.BuildSearchPlan(&esast.SearchRequest{
+		Aggs: map[string]esast.AggSpec{
+			"groupby": {
+				Composite: &esast.CompositeAggSpec{
+					Sources: []map[string]esast.AggSpec{{"k": {Terms: &esast.TermsAggSpec{Field: "title"}}}},
+				},
+				Aggs: map[string]esast.AggSpec{
+					"med": {Percentiles: &esast.PercentilesAggSpec{Field: "score", Percents: []float64{50}}},
+				},
+			},
+		},
+	})
+	if err != nil || !strings.Contains(pctCompPlan.AggsSQL, "GROUP BY `_bucket_key` HAVING COUNT(") {
+		t.Fatalf("expected composite percentiles sub-agg AggsSQL to emit GROUP BY _bucket_key HAVING COUNT(...) > 0, err=%v sql=%s", err, pctCompPlan.AggsSQL)
+	}
 }
