@@ -221,6 +221,7 @@ func r68TopCoreUnmarshal[T any](t *testing.T, raw string) T {
 }
 
 func TestR68TopCore_HandlerRoutingAndErrors(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68TopCoreSrv(t, "")
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/idx_rt", `{"mappings":{"properties":{"name":{"type":"keyword"},"val":{"type":"long"},"loc":{"type":"geo_point"}}}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/idx_rt/_doc/1?refresh=true", `{"name":"a","val":10,"loc":"10.0,20.0"}`, http.StatusCreated)
@@ -569,6 +570,7 @@ func TestR68TopCore_HandlerRoutingAndErrors(t *testing.T) {
 }
 
 func TestR68TopCore_CreateIndexPutDocUpdateDoc(t *testing.T) {
+	t.Parallel()
 	// 1. handleCreateIndex branches
 	srv, be := newR68TopCoreSrv(t, "")
 	// Invalid JSON body
@@ -710,6 +712,7 @@ func TestR68TopCore_CreateIndexPutDocUpdateDoc(t *testing.T) {
 }
 
 func TestR68TopCore_BulkAndMSearch(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68TopCoreSrv(t, "")
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/b_idx", `{"mappings":{"properties":{"k":{"type":"keyword"},"n":{"type":"long"}}}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/b_idx2", `{"mappings":{"properties":{"k":{"type":"keyword"},"n":{"type":"long"}}}}`, http.StatusOK)
@@ -842,6 +845,7 @@ func TestR68TopCore_BulkAndMSearch(t *testing.T) {
 }
 
 func TestR68TopCore_UpdateAndDeleteByQuery(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68TopCoreSrv(t, "")
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/bq_idx", `{"mappings":{"properties":{"tag":{"type":"keyword"},"n":{"type":"long"}}}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/bq_idx2", `{"mappings":{"properties":{"tag":{"type":"keyword"},"n":{"type":"long"}}}}`, http.StatusOK)
@@ -906,6 +910,7 @@ func TestR68TopCore_UpdateAndDeleteByQuery(t *testing.T) {
 }
 
 func TestR68TopCore_ExecuteSearchRequestAndRRF(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68TopCoreSrv(t, "8.15.5")
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/sr_idx1", `{"settings":{"index.max_result_window":100},"mappings":{"properties":{"cat":{"type":"keyword"},"val":{"type":"long"},"txt":{"type":"text"},"vec":{"type":"dense_vector","dims":2,"index":true,"similarity":"cosine"}}}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/sr_idx2", `{"settings":{"index.max_result_window":100},"mappings":{"properties":{"cat":{"type":"keyword"},"val":{"type":"double"},"txt":{"type":"text"},"vec":{"type":"dense_vector","dims":2,"index":true,"similarity":"cosine"}}}}`, http.StatusOK)
@@ -954,6 +959,7 @@ func TestR68TopCore_ExecuteSearchRequestAndRRF(t *testing.T) {
 	// Script score with size=0 (validation over hits)
 	mustR68TopCoreHTTP(t, srv, http.MethodPost, "/sr_idx1/_search", `{"size":0,"query":{"script_score":{"query":{"match_all":{}},"script":{"source":"doc['val'].value + 1"}}}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/_query_rules/rrf_rs1", `{"rules":[{"rule_id":"r1","type":"pinned","criteria":[{"type":"exact","metadata":"q","values":["never_match"]}],"actions":{"ids":["nonexistent"]}}]}`, http.StatusCreated)
+	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/_inference/rerank/rerank-1", `{"service":"test_reranking_service","service_settings":{}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/sr_idx1/_settings", `{"index":{"max_result_window":20000}}`, http.StatusOK)
 
 	// RRF search: error case + full retriever tree + sub_searches + knn + aggs + explain + profile
@@ -1000,6 +1006,7 @@ func TestR68TopCore_ExecuteSearchRequestAndRRF(t *testing.T) {
 }
 
 func TestR68TopCore_SimulateIngestAndProcessors(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68TopCoreSrv(t, "")
 	// Validation errors in handleSimulateIngestPipeline
 	doR68TopCoreHTTP(t, srv, http.MethodDelete, "/_ingest/pipeline/_simulate", "", nil)
@@ -1061,6 +1068,7 @@ func TestR68TopCore_SimulateIngestAndProcessors(t *testing.T) {
 }
 
 func TestR68TopCore_ReindexRolloverExplainDownsampleFieldCapsDataStream(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68TopCoreSrv(t, "8.15.5")
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/src_a", `{"mappings":{"properties":{"tag":{"type":"keyword"},"n":{"type":"long"},"txt":{"type":"text"}}}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/src_b", `{"mappings":{"properties":{"tag":{"type":"keyword"},"n":{"type":"long"},"txt":{"type":"text"}}}}`, http.StatusOK)
@@ -1197,6 +1205,7 @@ func TestR68TopCore_ReindexRolloverExplainDownsampleFieldCapsDataStream(t *testi
 }
 
 func TestR68TopCore_UnitSearchSortScriptAggsAndMemBackend(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68TopCoreSrv(t, "8.15.5")
 	mapping := r68TopCoreUnmarshal[esast.MappingSpec](t, `{
 		"properties":{

@@ -384,8 +384,8 @@ func TestRound62CLISecurityHardening(t *testing.T) {
 	if strings.Contains(fallbackRedacted, "topsecret") || strings.ContainsAny(fallbackRedacted, "\r\n") {
 		t.Fatalf("expected fallback redaction and CR/LF stripping, got %q", fallbackRedacted)
 	}
-	if got := escapeDorisBacktickIdent("es`db"); strings.Contains(got, "`") && !strings.Contains(got, "``") {
-		t.Fatalf("expected unescaped backticks never present in escapeDorisBacktickIdent, got %q", got)
+	if got := schema.EscapeDorisBacktickIdent("es`db"); strings.Contains(got, "`") && !strings.Contains(got, "``") {
+		t.Fatalf("expected unescaped backticks never present in EscapeDorisBacktickIdent, got %q", got)
 	}
 
 	t.Setenv("DORIS_ES_REINDEX_REMOTE_WHITELIST", "es1.prod:9200,es2.prod:9200")

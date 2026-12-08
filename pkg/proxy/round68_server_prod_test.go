@@ -115,6 +115,7 @@ func doR68ServerReq(t *testing.T, h http.Handler, method, path, body string, hdr
 }
 
 func TestRound68_BatchedIndexSeqStateAndAutoIDBulkFastPath(t *testing.T) {
+	t.Parallel()
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
 	h := s.Handler()
@@ -165,6 +166,7 @@ func TestRound68_BatchedIndexSeqStateAndAutoIDBulkFastPath(t *testing.T) {
 }
 
 func TestRound68_CloseTwoPhaseDrainAndSeqFlush(t *testing.T) {
+	t.Parallel()
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
 	h := s.Handler()
@@ -197,6 +199,7 @@ func TestRound68_CloseTwoPhaseDrainAndSeqFlush(t *testing.T) {
 }
 
 func TestRound68_BoundedParallelMultiIndexSearchAndSkipRawDoc(t *testing.T) {
+	t.Parallel()
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
 	h := s.Handler()
@@ -253,6 +256,7 @@ func TestRound68_BoundedParallelMultiIndexSearchAndSkipRawDoc(t *testing.T) {
 }
 
 func TestRound68_IndexTimeScriptPreservesRawDocProjection(t *testing.T) {
+	t.Parallel()
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
 	h := s.Handler()
@@ -287,6 +291,7 @@ func TestRound68_IndexTimeScriptPreservesRawDocProjection(t *testing.T) {
 }
 
 func TestRound68_RootHandshakeCustomESVersionAndOpenSearchDist(t *testing.T) {
+	t.Parallel()
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
 	h := s.Handler()
@@ -320,6 +325,7 @@ func TestRound68_RootHandshakeCustomESVersionAndOpenSearchDist(t *testing.T) {
 }
 
 func TestRound68_SecP04_CountGetMGetBulkScrollEnforcement(t *testing.T) {
+	t.Parallel()
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
 	h := s.Handler()
@@ -469,6 +475,7 @@ func TestRound68_SecP04_CountGetMGetBulkScrollEnforcement(t *testing.T) {
 }
 
 func TestRound68_ArrayPromotionUsesFreshSchemaUnderLock(t *testing.T) {
+	t.Parallel()
 	b := newR68SpyBackend()
 	s := NewServer("es_compat", b, transpiler.TranspilerOptions{})
 	h := s.Handler()

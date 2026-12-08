@@ -209,6 +209,7 @@ func mustAdminR70Cov(t *testing.T, h http.Handler, hdr map[string]string, method
 }
 
 func TestRound70Cov_Server_Round63MemAndMemSmallHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. containsSQLArrowOutsideLiteralsR66Mem
 	if containsSQLArrowOutsideLiteralsR66Mem(`'it''s -> ok' AND "esc \" -> ok" AND ` + "`id``->ok`") {
 		t.Fatalf("expected false when -> is inside literals")
@@ -341,6 +342,7 @@ func TestRound70Cov_Server_Round63MemAndMemSmallHelpers(t *testing.T) {
 }
 
 func TestRound70Cov_Server_MemEvalAggBranchAndResolveColumnValue(t *testing.T) {
+	t.Parallel()
 	rows := []map[string]any{
 		{
 			"_id":      "1",
@@ -1129,6 +1131,7 @@ func TestRound70Cov_Server_ServerUnitHelpers(t *testing.T) {
 }
 
 func TestRound70Cov_Server_CreateIndexAndPutDocPaths(t *testing.T) {
+	t.Parallel()
 	s, be, h, adminHdr := newR70CovServerWithAuth(t)
 
 	// 1. handleCreateIndex missing branches
@@ -1370,6 +1373,7 @@ func TestRound70Cov_Server_CreateIndexAndPutDocPaths(t *testing.T) {
 }
 
 func TestRound70Cov_Server_UpdateDocAndByQueryPaths(t *testing.T) {
+	t.Parallel()
 	s, be, h, adminHdr := newR70CovServerWithAuth(t)
 
 	// Seed docs for update / update_by_query / delete_by_query
@@ -1819,6 +1823,7 @@ func TestRound70Cov_Server_UpdateDocAndByQueryPaths(t *testing.T) {
 }
 
 func TestRound70Cov_Server_BulkPaths(t *testing.T) {
+	t.Parallel()
 	sBlk, be, h, adminHdr := newR70CovServerWithAuth(t)
 
 	mustAdminR70Cov(t, h, adminHdr, http.MethodPut, "/r70_blk_idx", `{
@@ -2144,6 +2149,7 @@ func TestRound70Cov_Server_BulkPaths(t *testing.T) {
 }
 
 func TestRound70Cov_Server_ExecuteSearchPaths(t *testing.T) {
+	t.Parallel()
 	s, be, h, adminHdr := newR70CovServerWithAuth(t)
 
 	// Setup two indices + alias + RBAC + downsampled index

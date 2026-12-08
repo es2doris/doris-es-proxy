@@ -88,6 +88,7 @@ func r68TopAPIKeyHeader(encoded string) [2]string {
 }
 
 func TestRound68TopAPI_SecurityAPIUncoveredBranches(t *testing.T) {
+	t.Parallel()
 	s, h := newR68TopAPIServer(t)
 
 	// Open-mode checks before any user is created (oauth2 DELETE before init, _has_privileges open default, /_security 404).
@@ -804,6 +805,7 @@ func TestRound68TopAPI_SecurityAPIUncoveredBranches(t *testing.T) {
 }
 
 func TestRound68TopAPI_ConnectorAPIUncoveredBranches(t *testing.T) {
+	t.Parallel()
 	_, h := newR68TopAPIServer(t)
 
 	// 1. Connector CRUD & validation error branches
@@ -1569,6 +1571,7 @@ func TestRound68TopAPI_QueryRulesSynonymsTransformSnapshot(t *testing.T) {
 }
 
 func TestRound68TopAPI_ESQLAndSQLAndEQLRound56Round57(t *testing.T) {
+	t.Parallel()
 	_, h := newR68TopAPIServer(t)
 
 	// Seed indices & enrich policy
@@ -1746,6 +1749,7 @@ func TestRound68TopAPI_ESQLAndSQLAndEQLRound56Round57(t *testing.T) {
 }
 
 func TestRound68TopAPI_MLRound56AndPainlessRound48(t *testing.T) {
+	t.Parallel()
 	_, h := newR68TopAPIServer(t)
 
 	// 1. ML Anomaly Detectors & SubRoutes (handleMLAnomalySubRoutes)

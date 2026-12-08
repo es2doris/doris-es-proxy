@@ -2001,17 +2001,20 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 	}
 	// Form 3: fillnull value=<val> <f1> [<f2> ...]
 	if strings.HasPrefix(upper, "VALUE=") {
-		toks, err := parseESQLStageTokens(trimmed)
+		afterEq := strings.TrimSpace(trimmed[len("value="):])
+		toks, err := parseESQLStageTokens(afterEq)
 		if err != nil || len(toks) < 2 {
 			return "", fmt.Errorf("PPL fillnull value=<val> requires at least one field")
 		}
-		valPart := strings.TrimSpace(toks[0][len("value="):])
-		if valPart == "" && len(toks) >= 2 && toks[1] == "=" {
-			return "", fmt.Errorf("invalid PPL fillnull value syntax")
+		valPart := toks[0]
+		fieldToks := toks[1:]
+		if (toks[0] == "-" || toks[0] == "+") && len(toks) >= 3 {
+			valPart = toks[0] + toks[1]
+			fieldToks = toks[2:]
 		}
 		valLit := formatFillLit(valPart)
 		var evals []string
-		for _, seg := range toks[1:] {
+		for _, seg := range fieldToks {
 			for _, f := range splitESQLTopLevel(seg, ',') {
 				clean := strings.Trim(strings.TrimSpace(f), ",")
 				if clean != "" {

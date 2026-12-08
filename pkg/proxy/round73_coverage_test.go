@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound73_Cov_SecurityHelpersAndHybridBounds(t *testing.T) {
+	t.Parallel()
 	if err := validateHybridQueryDepthAndFanoutR73(nil); err != nil {
 		t.Fatalf("expected nil query valid, got %v", err)
 	}
@@ -123,6 +124,7 @@ func TestRound73_Cov_SecurityHelpersAndHybridBounds(t *testing.T) {
 }
 
 func TestRound73_Cov_ESQLSQLPushdownAndCompositePages(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -199,6 +201,7 @@ func TestRound73_Cov_ESQLSQLPushdownAndCompositePages(t *testing.T) {
 }
 
 func TestRound73_Cov_EcosystemParityAndDorisExplainErrors(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -303,6 +306,7 @@ func TestRound73_Cov_EcosystemParityAndDorisExplainErrors(t *testing.T) {
 }
 
 func TestRound73_Cov_Pass2_DeepSQLBindingsAndSecurityBounds(t *testing.T) {
+	t.Parallel()
 	// 1. validateHybridQueryDepthAndFanoutR73 error propagation across every wrapper query type + totalNodes cap
 	deepLeaf := esast.Query{Term: map[string]esast.TermEntry{"env": {Value: "prod"}}}
 	for i := 0; i < maxHybridQueryDepthR73+1; i++ {

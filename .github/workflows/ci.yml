@@ -76,7 +76,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 93.0%)
+      - name: Merged coverage gate (>= 93.5%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -85,7 +85,7 @@ jobs:
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 93.0) { printf "Coverage %.1f%% is below 93.0%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 93.5) { printf "Coverage %.1f%% is below 93.5%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -116,6 +116,17 @@ jobs:
             echo "$GOFMT_OUTPUT"
             exit 1
           fi
+
+      - name: Check ASF-2.0 license headers on Go files
+        run: |
+          missing=0
+          for f in $(git ls-files '*.go'); do
+            if ! head -n 10 "$f" | grep -q "Apache License, Version 2.0"; then
+              echo "Missing ASF-2.0 header: $f"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0

@@ -389,6 +389,7 @@ func TestRound70CovTopup_Core_ReindexAndRollover(t *testing.T) {
 // ============================================================================
 
 func TestRound70CovTopup_Core_IngestProcessorsAndSimulate(t *testing.T) {
+	t.Parallel()
 	s, h, _ := newTopupCoreServerR70(t)
 
 	// Recursive ingest template depth & processor error paths across executeSingleIngestProcessor
@@ -643,6 +644,7 @@ func TestRound70CovTopup_Core_IngestProcessorsAndSimulate(t *testing.T) {
 // ============================================================================
 
 func TestRound70CovTopup_Core_ExplainTermsEnumResolveAndRBAC(t *testing.T) {
+	t.Parallel()
 	s, h, _ := newTopupCoreServerR70(t)
 
 	doTopupCoreHTTPR70(t, h, http.MethodPut, "/r70c_exp",
@@ -810,6 +812,7 @@ func TestRound70CovTopup_Core_ExplainTermsEnumResolveAndRBAC(t *testing.T) {
 // ============================================================================
 
 func TestRound70CovTopup_Core_HandlerSettingsBulkAndCRUD(t *testing.T) {
+	t.Parallel()
 	s, h, _ := newTopupCoreServerR70(t)
 
 	// Handler routes uncovered
@@ -933,6 +936,7 @@ func TestRound70CovTopup_Core_HandlerSettingsBulkAndCRUD(t *testing.T) {
 // ============================================================================
 
 func TestRound70CovTopup_Core_SearchAggsAndScriptScore(t *testing.T) {
+	t.Parallel()
 	s, h, _ := newTopupCoreServerR70(t)
 
 	doTopupCoreHTTPR70(t, h, http.MethodPut, "/r70c_srch", `{

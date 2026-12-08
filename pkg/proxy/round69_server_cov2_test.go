@@ -80,6 +80,7 @@ func mustAdminCov2ServerR69(t *testing.T, h http.Handler, hdr map[string]string,
 }
 
 func TestRound69Cov2Server_BulkTSDBRBACAndErrors(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2ServerR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"
@@ -268,6 +269,7 @@ func TestRound69Cov2Server_BulkTSDBRBACAndErrors(t *testing.T) {
 }
 
 func TestRound69Cov2Server_CreateIndexPutDocUpdateDocPaths(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2ServerR69(t)
 
 	// handleCreateIndex error branches
@@ -435,6 +437,7 @@ func TestRound69Cov2Server_CreateIndexPutDocUpdateDocPaths(t *testing.T) {
 }
 
 func TestRound69Cov2Server_UpdateAndDeleteByQueryEdgeCases(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2ServerR69(t)
 
 	mustAdminCov2ServerR69(t, h, nil, http.MethodPut, "/bq_src_r69", `{"mappings":{"properties":{"k":{"type":"keyword"},"n":{"type":"long"}}}}`)
@@ -514,6 +517,7 @@ func TestRound69Cov2Server_UpdateAndDeleteByQueryEdgeCases(t *testing.T) {
 }
 
 func TestRound69Cov2Server_SearchSortHighlightMatrixAndResolveTargets(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2ServerR69(t)
 
 	// Index with alias field, multi-field, unsigned_long (with null_value), boolean, date, nested, TSDB
@@ -751,6 +755,7 @@ func TestRound69Cov2Server_SearchSortHighlightMatrixAndResolveTargets(t *testing
 func boolPtrR69Cov2(b bool) *bool { return &b }
 
 func TestRound69Cov2Server_MGetMSearchAndIndexSettings(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2ServerR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"
@@ -867,6 +872,7 @@ func TestRound69Cov2Server_MGetMSearchAndIndexSettings(t *testing.T) {
 }
 
 func TestRound69Cov2Server_PipelineAggsCompositeSuggestAndRuntime(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2ServerR69(t)
 
 	mustAdminCov2ServerR69(t, h, nil, http.MethodPut, "/pipe_cov2", `{
@@ -1010,6 +1016,7 @@ func TestRound69Cov2Server_PipelineAggsCompositeSuggestAndRuntime(t *testing.T) 
 }
 
 func TestRound69Cov2Server_ReindexScrollDeleteIndexAndCoalescer(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2ServerR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"
@@ -1132,6 +1139,7 @@ func TestRound69Cov2Server_ReindexScrollDeleteIndexAndCoalescer(t *testing.T) {
 }
 
 func TestRound69Cov2Server_SearchDeepAggsAndScriptErrors(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2ServerR69(t)
 
 	mustAdminCov2ServerR69(t, h, nil, http.MethodPut, "/deep_cov2", `{
@@ -1200,6 +1208,7 @@ func TestRound69Cov2Server_SearchDeepAggsAndScriptErrors(t *testing.T) {
 }
 
 func TestRound69Cov2Server_ExplainIngestRRFAndDownsample(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2ServerR69(t)
 
 	// Index for _explain, RRF, and _ingest/_simulate
@@ -1280,6 +1289,7 @@ func TestRound69Cov2Server_ExplainIngestRRFAndDownsample(t *testing.T) {
 }
 
 func TestRound69Cov2Server_AdminSettingsCatTasksILMSnapshotsAndML(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2ServerR69(t)
 
 	mustAdminCov2ServerR69(t, h, nil, http.MethodPut, "/adm_cov2", `{"mappings":{"properties":{"k":{"type":"keyword"},"dt":{"type":"date"},"b":{"type":"boolean"}}}}`)
@@ -1368,6 +1378,7 @@ func TestRound69Cov2Server_AdminSettingsCatTasksILMSnapshotsAndML(t *testing.T) 
 }
 
 func TestRound69Cov2Server_IngestTemplatesTermVecWatcherSLMAndMappings(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2ServerR69(t)
 
 	// Ingest template (#join, #toJson) + convert processor across numeric/string/bool types
@@ -1480,6 +1491,7 @@ func TestRound69Cov2Server_IngestTemplatesTermVecWatcherSLMAndMappings(t *testin
 }
 
 func TestRound69Cov2Server_FinalTargetedBranches(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2ServerR69(t)
 
 	// serveNodesStatsRound60 fallback when adminSt.clients is empty (round60_features.go L3194-3233)
@@ -1621,6 +1633,7 @@ func TestRound69Cov2Server_FinalTargetedBranches(t *testing.T) {
 }
 
 func TestRound69Cov2Server_FinalPush(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2ServerR69(t)
 
 	// handleReindex L16608-16691: auto-created dest, alias-resolved dest, closed/blocked/ds errors, multi-page batch

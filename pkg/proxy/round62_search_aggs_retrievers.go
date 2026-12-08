@@ -1067,6 +1067,10 @@ func (s *Server) executeRRFSearchR62Search(
 					name:     strings.TrimSpace(k.Name),
 				})
 			case node.RRF != nil, node.Linear != nil, node.Rule != nil, node.TextSimilarityReranker != nil:
+				if (node.Rule != nil && node.Rule.Retriever == nil) ||
+					(node.TextSimilarityReranker != nil && node.TextSimilarityReranker.Retriever == nil) {
+					return nil
+				}
 				var extraF esast.QuerySlice
 				if activeFilter != nil {
 					extraF = esast.QuerySlice{*activeFilter}

@@ -64,6 +64,7 @@ func seedRound73EcosystemIndex(t *testing.T, h http.Handler, idx string) {
 }
 
 func TestRound73_ESQLStatsKeepTimestampDescribeShowFunctions(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -131,6 +132,7 @@ func TestRound73_ESQLStatsKeepTimestampDescribeShowFunctions(t *testing.T) {
 }
 
 func TestRound73_SQLGroupByPushdown(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -153,6 +155,7 @@ func TestRound73_SQLGroupByPushdown(t *testing.T) {
 }
 
 func TestRound73_HybridLinearPipelineAndBoolHybrid(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -309,6 +312,7 @@ func TestRound73_HybridLinearPipelineAndBoolHybrid(t *testing.T) {
 }
 
 func TestRound73_NeuralKNN_PPL_Security_FilterPath_And_Zstd(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	seedRound73EcosystemIndex(t, s.Handler(), "r73_vec")

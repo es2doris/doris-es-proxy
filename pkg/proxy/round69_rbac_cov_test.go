@@ -67,6 +67,7 @@ func basicHdrCovRBACR69(user, pass string) map[string]string {
 }
 
 func TestRound69CovRBAC_AggSpecReferencedFieldsAndFLS(t *testing.T) {
+	t.Parallel()
 	fullSpec := esast.AggSpec{
 		Terms:                  &esast.TermsAggSpec{Field: "f_terms"},
 		CountedTerms:           &esast.TermsAggSpec{Field: "f_counted"},
@@ -257,6 +258,7 @@ func TestRound69CovRBAC_AggSpecReferencedFieldsAndFLS(t *testing.T) {
 }
 
 func TestRound69CovRBAC_RoleAppPrivsAndSchemaUnmapped(t *testing.T) {
+	t.Parallel()
 	if roleCanManageAppPrivilegesR69(nil, []string{"app1"}) {
 		t.Fatalf("expected false for nil role")
 	}
@@ -337,6 +339,7 @@ func TestRound69CovRBAC_RoleAppPrivsAndSchemaUnmapped(t *testing.T) {
 }
 
 func TestRound69CovRBAC_DynamicRBACRoutesAndTargetsStatus(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovRBACR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"

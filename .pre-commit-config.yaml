@@ -26,3 +26,10 @@ repos:
         language: system
         types: [go]
         pass_filenames: false
+
+      - id: asf-headers
+        name: ASF-2.0 license header check
+        entry: bash -c 'missing=0; for f in $(git ls-files "*.go"); do [ -f "$f" ] || continue; head -n 10 "$f" | grep -q "Apache License, Version 2.0" || { echo "Missing ASF-2.0 header: $f"; missing=1; }; done; exit "$missing"'
+        language: system
+        types: [go]
+        pass_filenames: false

@@ -61,6 +61,7 @@ func setupR70AdminAndIndices(t *testing.T) (*Server, http.Handler, map[string]st
 }
 
 func TestRound70Security_P0_1_WildcardSecurityPrefixAndAdminHandlerRBAC(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR70AdminAndIndices(t)
 
 	for _, idx := range []string{"public-logs", "victim-index", ".security-7"} {
@@ -143,6 +144,7 @@ func TestRound70Security_P0_1_WildcardSecurityPrefixAndAdminHandlerRBAC(t *testi
 }
 
 func TestRound70Security_P0_2_AliasAndDataStreamDLSFLSAndFailClosed(t *testing.T) {
+	t.Parallel()
 	s, h, adminHdr := setupR70AdminAndIndices(t)
 
 	// Index + alias + data stream setup.
@@ -276,6 +278,7 @@ func TestRound70Security_P0_2_AliasAndDataStreamDLSFLSAndFailClosed(t *testing.T
 }
 
 func TestRound70Security_P0_3_4_5_WatcherSecretsRecursionMustacheAndCaps(t *testing.T) {
+	t.Parallel()
 	s, h, adminHdr := setupR70AdminAndIndices(t)
 
 	// Store watch with sensitive auth + headers.
@@ -376,6 +379,7 @@ func TestRound70Security_P0_3_4_5_WatcherSecretsRecursionMustacheAndCaps(t *test
 }
 
 func TestRound70Security_P0_6_P1_1_P1_4_P1_5_P1_6_And_P2s(t *testing.T) {
+	t.Parallel()
 	s, h, adminHdr := setupR70AdminAndIndices(t)
 
 	// P0-6: Inference oversized dimensions rejected (400), no OOM.

@@ -101,6 +101,7 @@ func (b *r73CountingBatchBackend) ExecDDL(ctx context.Context, ddl string) error
 }
 
 func TestRound73_ShowDataTelemetryCacheAndDoris41Fallback(t *testing.T) {
+	t.Parallel()
 	var useSeen atomic.Bool
 	var showDataQueries atomic.Int64
 	db := openR65MockDB(t, func(kind, query string, _ []driver.NamedValue) r65SQLMockSpec {
@@ -171,6 +172,7 @@ func TestRound73_ShowDataTelemetryCacheAndDoris41Fallback(t *testing.T) {
 }
 
 func TestRound73_GetDocByIDSourceFalseAndTableColCaps(t *testing.T) {
+	t.Parallel()
 	// 1. _source: false (empty _source) + valid _raw_doc without delete column is NOT a tombstone.
 	db1 := openR65MockDB(t, func(_ string, query string, _ []driver.NamedValue) r65SQLMockSpec {
 		if strings.Contains(query, "__DORIS_DELETE_SIGN__") {
@@ -235,6 +237,7 @@ func TestRound73_GetDocByIDSourceFalseAndTableColCaps(t *testing.T) {
 }
 
 func TestRound73_StreamLoadSaltErrorsIsAndFilteredRows(t *testing.T) {
+	t.Parallel()
 	// 1. Unique crypto/rand process salt suffix included in batch labels.
 	lbl1 := buildStreamLoadBatchLabelR68("tbl_a")
 	if len(streamLoadInstanceSaltR73) < 6 || !strings.Contains(lbl1, "_"+streamLoadInstanceSaltR73+"_") {
@@ -275,6 +278,7 @@ func TestRound73_StreamLoadSaltErrorsIsAndFilteredRows(t *testing.T) {
 }
 
 func TestRound73_ESQLLimitOrderAndObservabilityImplicit200(t *testing.T) {
+	t.Parallel()
 	// 1. ES|QL LIMIT before WHERE/SORT must not be reordered past LIMIT.
 	summary := esqlIndexFieldSummaryRound63{
 		colTypes: map[string]string{
@@ -312,6 +316,7 @@ func TestRound73_ESQLLimitOrderAndObservabilityImplicit200(t *testing.T) {
 }
 
 func TestRound73_QueryCachePrefixInvalidationAndRawFastPath(t *testing.T) {
+	t.Parallel()
 	qc := newQueryResultCache()
 	qc.Configure(10*time.Second, 64)
 	req := &esast.SearchRequest{}
@@ -344,6 +349,7 @@ func TestRound73_QueryCachePrefixInvalidationAndRawFastPath(t *testing.T) {
 }
 
 func TestRound73_AsyncAutoPromoteDrainBackfillVersionAndBatching(t *testing.T) {
+	t.Parallel()
 	be := &r73CountingBatchBackend{
 		MemoryBackend:  NewMemoryBackend(false),
 		promoteStarted: make(chan struct{}, 1),
@@ -441,6 +447,7 @@ func TestRound73_AsyncAutoPromoteDrainBackfillVersionAndBatching(t *testing.T) {
 }
 
 func TestRound73_CatalogPersistenceSyncAndTargetedInvalidation(t *testing.T) {
+	t.Parallel()
 	sharedBE := &r73CountingBatchBackend{MemoryBackend: NewMemoryBackend(false)}
 	var logBuf bytes.Buffer
 	logHandler := slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})

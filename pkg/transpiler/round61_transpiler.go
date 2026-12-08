@@ -1374,37 +1374,6 @@ func buildZeroVectorLiteralR61(dim int) string {
 	return fmt.Sprintf("CAST([%s] AS ARRAY<FLOAT>)", strings.Join(parts, ", "))
 }
 
-func lookupRawFieldPropertyR67(props map[string]esast.FieldProperty, parts []string) (esast.FieldProperty, bool) {
-	if len(props) == 0 || len(parts) == 0 {
-		return esast.FieldProperty{}, false
-	}
-	if fp, ok := props[parts[0]]; ok {
-		if len(parts) == 1 {
-			return fp, true
-		}
-		if sub, okSub := lookupRawFieldPropertyR67(fp.Properties, parts[1:]); okSub {
-			return sub, true
-		}
-		if len(parts) == 2 && len(fp.Fields) > 0 {
-			if sfp, okF := fp.Fields[parts[1]]; okF {
-				return sfp, true
-			}
-		}
-	}
-	for i := len(parts); i >= 2; i-- {
-		joined := strings.Join(parts[:i], ".")
-		if fp, ok := props[joined]; ok {
-			if i == len(parts) {
-				return fp, true
-			}
-			if sub, okSub := lookupRawFieldPropertyR67(fp.Properties, parts[i:]); okSub {
-				return sub, true
-			}
-		}
-	}
-	return esast.FieldProperty{}, false
-}
-
 func isQuantizedVectorForANNR67(s *schema.IndexSchema, resolvedField string, b schema.FieldBinding) bool {
 	if b.VectorIndexOptions == nil {
 		return false
@@ -1419,7 +1388,7 @@ func isQuantizedVectorForANNR67(s *schema.IndexSchema, resolvedField string, b s
 		if s == nil || s.RawMapping == nil {
 			return true
 		}
-		if prop, ok := lookupRawFieldPropertyR67(s.RawMapping.Properties, strings.Split(resolvedField, ".")); ok {
+		if prop, ok := esast.LookupFieldPropertyByPath(s.RawMapping.Properties, resolvedField); ok {
 			return prop.IndexOptions != nil
 		}
 		return true

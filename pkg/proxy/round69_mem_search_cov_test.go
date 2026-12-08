@@ -57,6 +57,7 @@ func doHTTPCov2MemR69(t *testing.T, h http.Handler, method, target, body string)
 }
 
 func TestRound69Cov2MemSearch_EvalAggBranchAndColumnFuncs(t *testing.T) {
+	t.Parallel()
 	rows := []map[string]any{
 		{
 			"_id":      "1",
@@ -221,6 +222,7 @@ func TestRound69Cov2MemSearch_EvalAggBranchAndColumnFuncs(t *testing.T) {
 }
 
 func TestRound69Cov2MemSearch_EmitFieldsCollapseInnerHitsAndTopHits(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2MemR69(t)
 
 	// Index with alias to _id, flattened, constant_keyword, geo_point, geo_shape, long_range, aggregate_metric_double, nested
@@ -407,6 +409,7 @@ func TestRound69Cov2MemSearch_EmitFieldsCollapseInnerHitsAndTopHits(t *testing.T
 }
 
 func TestRound69Cov2MemSearch_FieldCapsEdgeCases(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2MemR69(t)
 
 	// TSDB + nested + object + search_as_you_type + alias + meta + dynamic fields
@@ -518,6 +521,7 @@ func TestRound69Cov2MemSearch_FieldCapsEdgeCases(t *testing.T) {
 }
 
 func TestRound69Cov2MemSearch_MonitoringAuthSynonymsStatsAndHealth(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2MemR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"
@@ -618,6 +622,7 @@ func TestRound69Cov2MemSearch_MonitoringAuthSynonymsStatsAndHealth(t *testing.T)
 }
 
 func TestRound69Cov2MemSearch_MovingFunctionsAndDirectHelpers(t *testing.T) {
+	t.Parallel()
 	vals := []float64{10, 20, 30, 40}
 	for _, fn := range []string{"sum", "min", "max", "unweightedAvg", "linearWeightedAvg"} {
 		if _, err := evalSingleMovingFunctionsBuiltinR61Search(fn, []string{"values"}, vals, nil); err != nil {
@@ -639,6 +644,7 @@ func TestRound69Cov2MemSearch_MovingFunctionsAndDirectHelpers(t *testing.T) {
 }
 
 func TestRound69Cov2MemSearch_ESQLSQLGeoSecurityStatsAndMovingWindow(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2MemR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"
@@ -746,6 +752,7 @@ func TestRound69Cov2MemSearch_ESQLSQLGeoSecurityStatsAndMovingWindow(t *testing.
 }
 
 func TestRound69Cov2MemSearch_SQLSynonymsEQLSecurityAndRollup(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2MemR69(t)
 
 	// Index for SQL & EQL
@@ -829,6 +836,7 @@ func TestRound69Cov2MemSearch_SQLSynonymsEQLSecurityAndRollup(t *testing.T) {
 }
 
 func TestRound69Cov2MemSearch_IntervalsMetaFieldsAndMemTimeFuncs(t *testing.T) {
+	t.Parallel()
 	// membackend.go time & IPv6 helpers
 	row := map[string]any{
 		"unix_s": 1700000000.5,
@@ -907,6 +915,7 @@ func TestRound69Cov2MemSearch_IntervalsMetaFieldsAndMemTimeFuncs(t *testing.T) {
 }
 
 func TestRound69Cov2MemSearch_SigTextRuntimeSimulatePreResolveAndESQL(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2MemR69(t)
 
 	mustPut := func(target, body string) {
@@ -1001,6 +1010,7 @@ func mustJSONStrCov2MemR69(s string) string {
 }
 
 func TestRound69Cov2MemSearch_FinalTargetedBranches(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCov2MemR69(t)
 
 	// Create index for _ingest/_simulate & ES|QL multi-field paths
@@ -1157,6 +1167,7 @@ func TestRound69Cov2MemSearch_FinalTargetedBranches(t *testing.T) {
 }
 
 func TestRound69Cov2MemSearch_FinalPush(t *testing.T) {
+	t.Parallel()
 	_, h := newServerCov2MemR69(t)
 
 	// membackend.go: evalAggBranch cardinality & value_count array/scalar branches (L1551-1596)

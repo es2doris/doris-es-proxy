@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound69_APMLenientLimit(t *testing.T) {
+	t.Parallel()
 	srv, handler := newRound61AdminTestServer(t, "8.15.5")
 
 	reqPut := httptest.NewRequest(http.MethodPut, "/_component_template/logs-apm.app@custom", strings.NewReader(`{

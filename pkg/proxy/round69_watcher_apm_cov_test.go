@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound69CovWatcher_SettingsValidationThrottleAndSecrets(t *testing.T) {
+	t.Parallel()
 	// 1. buildNestedSettingsMapR69 & applyWatcherSettingsUpdateR69
 	flat := map[string]any{
 		"a.b.c":       123,
@@ -209,6 +210,7 @@ func TestRound69CovWatcher_SettingsValidationThrottleAndSecrets(t *testing.T) {
 }
 
 func TestRound69CovWatcher_ScriptValidationAndTimeHelpers(t *testing.T) {
+	t.Parallel()
 	srv, _ := newRound61AdminTestServer(t, "8.15.5")
 
 	// collectWatcherInlineScriptsR69 + validateWatcherScriptsAtPutR69
@@ -296,6 +298,7 @@ func TestRound69CovWatcher_ScriptValidationAndTimeHelpers(t *testing.T) {
 }
 
 func TestRound69CovWatcher_MustacheRendering(t *testing.T) {
+	t.Parallel()
 	// Direct helper checks
 	if _, ok := resolveMustachePathR69(nil, "."); ok {
 		t.Fatalf("expected nil scope to return false")
@@ -755,6 +758,7 @@ func TestRound69CovWatcher_HTTPTransformScriptAndConditions(t *testing.T) {
 }
 
 func TestRound69CovWatcher_ActionsAndExecutionLifecycle(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// Create target index for index action
@@ -1004,6 +1008,7 @@ func jsonNumberStr(v any) string {
 }
 
 func TestRound69CovAPM_DataStreamsTemplatesAndPipelines(t *testing.T) {
+	t.Parallel()
 	srv, _ := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. builtinAPMIndexTemplatesR69 & builtinAPMIndexTemplateR69 & buildAPMMappingForSpecR69

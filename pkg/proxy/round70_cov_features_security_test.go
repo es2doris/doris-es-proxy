@@ -253,6 +253,7 @@ func TestRound70Cov_FeaturesSec_ReindexBranches(t *testing.T) {
 }
 
 func TestRound70Cov_FeaturesSec_IngestValidationAndExecution(t *testing.T) {
+	t.Parallel()
 	s, h := newR70FeatSecServer(t)
 
 	// 1. Direct helper tests: docMapHasFieldPathR67
@@ -454,6 +455,7 @@ func TestRound70Cov_FeaturesSec_IngestValidationAndExecution(t *testing.T) {
 }
 
 func TestRound70Cov_FeaturesSec_DynamicRBACAndFLSAndExplain(t *testing.T) {
+	t.Parallel()
 	s, h := newR70FeatSecServer(t)
 
 	// 1. Direct unit tests for redactDocMapForFLSR70
@@ -667,6 +669,7 @@ func TestRound70Cov_FeaturesSec_DynamicRBACAndFLSAndExplain(t *testing.T) {
 }
 
 func TestRound70Cov_FeaturesSec_Round49SecurityAPI(t *testing.T) {
+	t.Parallel()
 	s, h := newR70FeatSecServer(t)
 
 	// Seed a superuser + normal user
@@ -851,6 +854,7 @@ func TestRound70Cov_FeaturesSec_Round49SecurityAPI(t *testing.T) {
 }
 
 func TestRound70Cov_FeaturesSec_Round49RollupSnapshotAppMLSLM(t *testing.T) {
+	t.Parallel()
 	s, h := newR70FeatSecServer(t)
 
 	// Setup indices, alias, and data stream
@@ -1169,6 +1173,7 @@ func TestRound70Cov_FeaturesSec_Round49RollupSnapshotAppMLSLM(t *testing.T) {
 }
 
 func TestRound70Cov_FeaturesSec_Round48MustacheAndQueries(t *testing.T) {
+	t.Parallel()
 	s, h := newR70FeatSecServer(t)
 
 	// 1. evalMustacheBlockBounded direct unit tests
@@ -1374,6 +1379,7 @@ func TestRound70Cov_FeaturesSec_Round48MustacheAndQueries(t *testing.T) {
 }
 
 func TestRound70Cov_FeaturesSec_Round56ESQLSecurityML(t *testing.T) {
+	t.Parallel()
 	_, h := newR70FeatSecServer(t)
 
 	// 1. Direct unit tests for splitESQLStatsByClause & computeESQLAggregateWithSummaryR64
@@ -1626,6 +1632,7 @@ func TestRound70Cov_FeaturesSec_Round56ESQLSecurityML(t *testing.T) {
 }
 
 func TestRound70Cov_FeaturesSec_AdditionalFeaturesAndAdmin(t *testing.T) {
+	t.Parallel()
 	_, h := newR70FeatSecServer(t)
 
 	// Setup source index & data stream

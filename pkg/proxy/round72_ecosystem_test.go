@@ -109,6 +109,7 @@ func TestRound72_OpenSearch30CompatCORSAndCapabilities(t *testing.T) {
 }
 
 func TestRound72_ESQLAndSQLPushdown(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -202,6 +203,7 @@ func TestRound72_ESQLAndSQLPushdown(t *testing.T) {
 }
 
 func TestRound72_OpenSearchHybridQueryAndNormalization(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	s.SetESDistribution("opensearch")
@@ -284,6 +286,7 @@ func TestRound72_OpenSearchHybridQueryAndNormalization(t *testing.T) {
 }
 
 func TestRound72_LinearRetrieverExecution(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -344,6 +347,7 @@ func TestRound72_LinearRetrieverExecution(t *testing.T) {
 }
 
 func TestRound72_OpenSearchPITPluginsAndAsyncTTL(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	s.SetESDistribution("opensearch")

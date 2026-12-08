@@ -242,6 +242,7 @@ func r68Top2SrvUnmarshal[T any](t *testing.T, raw string) T {
 }
 
 func TestR68Top2Srv_ExecuteSearchRequestAndRRF(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68Top2Srv(t, "8.15.5")
 
 	// Setup indices with snapshot store.type, tsdb, nested, geo_point, dense_vector, synthetic source, max_slices_per_scroll
@@ -413,6 +414,7 @@ func TestR68Top2Srv_ExecuteSearchRequestAndRRF(t *testing.T) {
 }
 
 func TestR68Top2Srv_AggsFilterSortAttachBuildAndPipelineVal(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 	mapping := r68Top2SrvUnmarshal[esast.MappingSpec](t, `{
 		"properties":{
@@ -669,6 +671,7 @@ func TestR68Top2Srv_AggsFilterSortAttachBuildAndPipelineVal(t *testing.T) {
 }
 
 func TestR68Top2Srv_MemBackendResolveColumnValueAndEval(t *testing.T) {
+	t.Parallel()
 	nowRow := map[string]any{
 		"_id":       "r1",
 		"_source":   `{"a":1,"arr":["x","y"],"b":"true","n":"42","missing_inner":null}`,
@@ -825,6 +828,7 @@ func TestR68Top2Srv_MemBackendResolveColumnValueAndEval(t *testing.T) {
 }
 
 func TestR68Top2Srv_NestedInnerHitsFieldsIntervalsScriptScoreRuntime(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 	mapping := r68Top2SrvUnmarshal[esast.MappingSpec](t, `{
 		"_source":{"enabled":false},
@@ -1060,6 +1064,7 @@ func TestR68Top2Srv_NestedInnerHitsFieldsIntervalsScriptScoreRuntime(t *testing.
 }
 
 func TestR68Top2Srv_CRUDIndicesScrollMappingPutUpdateBulk(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68Top2Srv(t, "8.15.5")
 
 	// 1. handleGetMappingsWithTypesR61CRUD & handlePutMappingR61CRUD
@@ -1290,6 +1295,7 @@ func TestR68Top2Srv_CRUDIndicesScrollMappingPutUpdateBulk(t *testing.T) {
 }
 
 func TestR68Top2Srv_CreatePutUpdateDocAndBulkExtra(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "")
 	// 1. handleCreateIndex extra branches: template legacy type mismatch, template pipelines cleared by "", TSDB RawMapping nil, custom settings
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/_ingest/pipeline/p_tpl", `{"processors":[{"set":{"field":"x","value":1}}]}`, http.StatusOK)
@@ -1407,6 +1413,7 @@ func TestR68Top2Srv_CreatePutUpdateDocAndBulkExtra(t *testing.T) {
 }
 
 func TestR68Top2Srv_ReindexRolloverExplainTermsEnum(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/rx_src", `{"mappings":{"properties":{"tag":{"type":"keyword"},"n":{"type":"long"},"ver":{"type":"version"},"flat":{"type":"flattened"}}}}`, http.StatusOK)
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/rx_dst", `{"mappings":{"_routing":{"required":true},"properties":{"tag":{"type":"keyword"},"n":{"type":"long"}}}}`, http.StatusOK)
@@ -1527,6 +1534,7 @@ func TestR68Top2Srv_ReindexRolloverExplainTermsEnum(t *testing.T) {
 }
 
 func TestR68Top2Srv_FieldCapsTemplatesMSearchAndMappingDirect(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/fc_idx1", `{
 		"mappings":{"properties":{
@@ -1627,6 +1635,7 @@ func TestR68Top2Srv_FieldCapsTemplatesMSearchAndMappingDirect(t *testing.T) {
 }
 
 func TestR68Top2Srv_ScrollAndTargetFuncsTopup(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/st_idx", `{"mappings":{"properties":{"v":{"type":"long"}}}}`, http.StatusOK)
 	for i := 1; i <= 4; i++ {
@@ -1687,6 +1696,7 @@ func TestR68Top2Srv_ScrollAndTargetFuncsTopup(t *testing.T) {
 }
 
 func TestR68Top2Srv_SearchAggsMemBackendTopup(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/s2_main", `{
 		"settings":{"number_of_shards":2,"number_of_replicas":0,"index.max_result_window":50},
@@ -1877,6 +1887,7 @@ func TestR68Top2Srv_SearchAggsMemBackendTopup(t *testing.T) {
 }
 
 func TestR68Top2Srv_CRUDBulkUBQDBQAnalyzeDownsample(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/c2_idx", `{
 		"mappings":{"properties":{"k":{"type":"keyword"},"n":{"type":"long"},"t":{"type":"text"}}}
@@ -2059,6 +2070,7 @@ func TestR68Top2Srv_CRUDBulkUBQDBQAnalyzeDownsample(t *testing.T) {
 }
 
 func TestR68Top2Srv_FieldCapsTemplatesHealthMappingsAndValidate(t *testing.T) {
+	t.Parallel()
 	srv, be := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/f2_main", `{
 		"settings":{"index.highlight.max_analyzed_offset":100},
@@ -2192,6 +2204,7 @@ func TestR68Top2Srv_FieldCapsTemplatesHealthMappingsAndValidate(t *testing.T) {
 }
 
 func TestR68Top2Srv_MoreServerCrudSearchMemTopup(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 
 	// Setup indices, closed index, hidden data stream, TSDB template & lookup join tables
@@ -2273,6 +2286,7 @@ func TestR68Top2Srv_MoreServerCrudSearchMemTopup(t *testing.T) {
 }
 
 func TestR68Top2Srv_PromptTargetsFinalPolish(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/p2_idx", `{
 		"mappings":{"properties":{
@@ -2346,6 +2360,7 @@ func TestR68Top2Srv_PromptTargetsFinalPolish(t *testing.T) {
 }
 
 func TestR68Top2Srv_IngestSimulateAndSearchExtraTopup(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 
 	// 1. Ingest processor coverage via POST /_ingest/pipeline/_simulate (hits executeSingleIngestProcessor branches)
@@ -2413,6 +2428,7 @@ func TestR68Top2Srv_IngestSimulateAndSearchExtraTopup(t *testing.T) {
 }
 
 func TestR68Top2Srv_SQL_ESQL_EQL_And_DirectIngestTopup(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 
 	// 1. Direct executeSingleIngestProcessor unit coverage (all processor branches & errors)
@@ -2564,6 +2580,7 @@ func TestR68Top2Srv_SQL_ESQL_EQL_And_DirectIngestTopup(t *testing.T) {
 }
 
 func TestR68Top2Srv_SecurityAndDataStreamRolloverTopup(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 
 	// 1. Data stream handleRollover coverage (pipeline, custom settings, aliases, generation, dry_run error)
@@ -2625,6 +2642,7 @@ func TestR68Top2Srv_SecurityAndDataStreamRolloverTopup(t *testing.T) {
 }
 
 func TestR68Top2Srv_TransformMLDatafeedsTextStructAndEnrichTopup(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/t2_src", `{
 		"mappings":{"properties":{"@timestamp":{"type":"date"},"k":{"type":"keyword"},"v":{"type":"long"},"role":{"type":"keyword"}}}
@@ -2709,6 +2727,7 @@ func TestR68Top2Srv_TransformMLDatafeedsTextStructAndEnrichTopup(t *testing.T) {
 }
 
 func TestR68Top2Srv_CCRObservabilityMonitoringAndExplainTopup(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR68Top2Srv(t, "8.15.5")
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/c3_idx", `{"mappings":{"properties":{"k":{"type":"keyword"},"n":{"type":"long"}}}}`, http.StatusOK)
 	mustR68Top2SrvHTTP(t, srv, http.MethodPut, "/c3_idx/_doc/1?refresh=true", `{"k":"alpha","n":5}`, http.StatusCreated)

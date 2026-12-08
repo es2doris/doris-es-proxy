@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound71MLSearchAndAggsHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. bucket_correlation: length mismatch + valid correlation
 	bcSpec := &esast.BucketCorrelationAggSpec{
 		BucketsPath: "ranged_cost>_count",
@@ -198,6 +199,7 @@ func TestRound71MLSearchAndAggsHelpers(t *testing.T) {
 }
 
 func TestRound71SparsePruningE2EDebug(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 	createBody := `{"settings":{"number_of_shards":1},"mappings":{"properties":{"source_text":{"type":"keyword"},"ml.tokens":{"type":"sparse_vector"}}}}`

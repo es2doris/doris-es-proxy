@@ -77,6 +77,7 @@ func r68BasicHdr(user, pass string) map[string]string {
 }
 
 func TestRound68_SecP0_1_RunAsAuthorization(t *testing.T) {
+	t.Parallel()
 	s, h := newR68SecurityServer(t)
 
 	s.mu.Lock()
@@ -153,6 +154,7 @@ func TestRound68_SecP0_1_RunAsAuthorization(t *testing.T) {
 }
 
 func TestRound68_SecP0_2_PreventAPIKeyPrivilegeEscalation(t *testing.T) {
+	t.Parallel()
 	s, h := newR68SecurityServer(t)
 
 	s.mu.Lock()
@@ -248,6 +250,7 @@ func TestRound68_SecP0_2_PreventAPIKeyPrivilegeEscalation(t *testing.T) {
 }
 
 func TestRound68_SecP0_3_DefaultDenyRBAC(t *testing.T) {
+	t.Parallel()
 	s, h := newR68SecurityServer(t)
 
 	s.mu.Lock()
@@ -336,6 +339,7 @@ func TestRound68_SecP0_3_DefaultDenyRBAC(t *testing.T) {
 }
 
 func TestRound68_SecP0_4_RBACHelpersDLSFLSAndAsyncPrincipal(t *testing.T) {
+	t.Parallel()
 	s, h := newR68SecurityServer(t)
 
 	s.mu.Lock()
@@ -467,6 +471,7 @@ func TestRound68_SecP0_4_RBACHelpersDLSFLSAndAsyncPrincipal(t *testing.T) {
 }
 
 func TestRound68_SecP1_PBKDF2UnlockedIndexAndDeepClone(t *testing.T) {
+	t.Parallel()
 	// 1. Verify stdlib crypto/pbkdf2 matches RFC 6070 HMAC-SHA256 vector (iter=2, "password", "salt", dkLen=32).
 	dk := pbkdf2HMACSHA256R67([]byte("password"), []byte("salt"), 2, 32)
 	const wantHex = "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
@@ -546,6 +551,7 @@ func TestRound68_SecP1_PBKDF2UnlockedIndexAndDeepClone(t *testing.T) {
 }
 
 func TestRound68_Compat9_AsyncAutoPromote_CapsAndSafeRegex(t *testing.T) {
+	t.Parallel()
 	// 1. Wire compatibility compatible-with=9
 	s, h := newR68SecurityServer(t)
 	code, hdr, _, raw := doR68HTTP(t, h, http.MethodGet, "/", "", map[string]string{

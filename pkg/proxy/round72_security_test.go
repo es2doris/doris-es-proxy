@@ -41,6 +41,7 @@ func setupR72SecurityServer(t *testing.T) (*Server, http.Handler, map[string]str
 }
 
 func TestRound72Security_P0_1_DorisExplainRBACDLSAndTermsLookup(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR72SecurityServer(t)
 
 	for _, call := range []struct {
@@ -105,6 +106,7 @@ func TestRound72Security_P0_1_DorisExplainRBACDLSAndTermsLookup(t *testing.T) {
 }
 
 func TestRound72Security_P0_2_P1_7_ConcurrentMLUsagePostDataAndCleanup(t *testing.T) {
+	t.Parallel()
 	s, h, adminHdr := setupR72SecurityServer(t)
 
 	jobBody := `{
@@ -162,6 +164,7 @@ func TestRound72Security_P0_2_P1_7_ConcurrentMLUsagePostDataAndCleanup(t *testin
 }
 
 func TestRound72Security_P0_3_EnrichProcessorRBACAndNoRawFallback(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR72SecurityServer(t)
 
 	for _, call := range []struct {
@@ -201,6 +204,7 @@ func TestRound72Security_P0_3_EnrichProcessorRBACAndNoRawFallback(t *testing.T) 
 }
 
 func TestRound72Security_P0_4_5_MLDataFrameEvaluateAndStartRBAC(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR72SecurityServer(t)
 
 	for _, call := range []struct {
@@ -251,6 +255,7 @@ func TestRound72Security_P0_4_5_MLDataFrameEvaluateAndStartRBAC(t *testing.T) {
 }
 
 func TestRound72Security_P0_6_P1_10_11_AggFLSSafeRegexAndBounds(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR72SecurityServer(t)
 
 	for _, call := range []struct {
@@ -322,6 +327,7 @@ func TestRound72Security_P0_6_P1_10_11_AggFLSSafeRegexAndBounds(t *testing.T) {
 }
 
 func TestRound72Security_P1_8_P2_16_CRUD_DLS_FLS_MGet_MSearch(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR72SecurityServer(t)
 
 	for _, call := range []struct {
@@ -425,6 +431,7 @@ func TestRound72Security_P1_8_P2_16_CRUD_DLS_FLS_MGet_MSearch(t *testing.T) {
 }
 
 func TestRound72Security_P2_13_14_15_SparsePruningDLSAndSQLRBACFLS(t *testing.T) {
+	t.Parallel()
 	s, h, adminHdr := setupR72SecurityServer(t)
 
 	for _, call := range []struct {

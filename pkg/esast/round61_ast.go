@@ -163,8 +163,8 @@ type esWireError string
 
 func (e esWireError) Error() string { return string(e) }
 
-// DecodeHexSignedByteVector decodes an even-length hex string into signed int8 values as float64s.
-func DecodeHexSignedByteVector(hexStr string) ([]float64, error) {
+// DecodeHexSignedByteVectorBytes decodes an even-length hex string into signed int8 values.
+func DecodeHexSignedByteVectorBytes(hexStr string) ([]int8, error) {
 	if len(hexStr) == 0 {
 		return nil, fmt.Errorf("illegal_argument_exception: [byte] vector hex string cannot be empty")
 	}
@@ -175,11 +175,70 @@ func DecodeHexSignedByteVector(hexStr string) ([]float64, error) {
 	if err != nil {
 		return nil, fmt.Errorf("illegal_argument_exception: invalid hex string for [byte] vector: %w", err)
 	}
-	out := make([]float64, len(rawBytes))
+	out := make([]int8, len(rawBytes))
 	for i, b := range rawBytes {
-		out[i] = float64(int8(b)) // #nosec G115 -- intentional two's-complement signed-byte vector decoding
+		out[i] = int8(b) // #nosec G115 -- intentional two's-complement signed-byte vector decoding
 	}
 	return out, nil
+}
+
+// DecodeHexSignedByteVector decodes an even-length hex string into signed int8 values as float64s.
+func DecodeHexSignedByteVector(hexStr string) ([]float64, error) {
+	rawSigned, err := DecodeHexSignedByteVectorBytes(hexStr)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]float64, len(rawSigned))
+	for i, sb := range rawSigned {
+		out[i] = float64(sb)
+	}
+	return out, nil
+}
+
+// LookupFieldPropertyByPath looks up a field or sub-field property by dotted path across
+// nested `properties`, multi-field `.fields`, and flattened dotted property keys.
+func LookupFieldPropertyByPath(props map[string]FieldProperty, fieldPath string) (FieldProperty, bool) {
+	if len(props) == 0 || fieldPath == "" {
+		return FieldProperty{}, false
+	}
+	return LookupFieldPropertyBySegments(props, strings.Split(fieldPath, "."))
+}
+
+// LookupFieldPropertyBySegments resolves segmented path parts against mapping properties.
+func LookupFieldPropertyBySegments(props map[string]FieldProperty, segs []string) (FieldProperty, bool) {
+	if len(segs) == 0 || len(props) == 0 {
+		return FieldProperty{}, false
+	}
+	if fp, ok := props[segs[0]]; ok {
+		if len(segs) == 1 {
+			return fp, true
+		}
+		if sub, okSub := LookupFieldPropertyBySegments(fp.Properties, segs[1:]); okSub {
+			return sub, true
+		}
+		if len(segs) == 2 && len(fp.Fields) > 0 {
+			if mfp, okM := fp.Fields[segs[1]]; okM {
+				return mfp, true
+			}
+		}
+	}
+	for i := len(segs); i >= 2; i-- {
+		joined := strings.Join(segs[:i], ".")
+		if fp, ok := props[joined]; ok {
+			if i == len(segs) {
+				return fp, true
+			}
+			if sub, okSub := LookupFieldPropertyBySegments(fp.Properties, segs[i:]); okSub {
+				return sub, true
+			}
+			if i == len(segs)-1 && len(fp.Fields) > 0 {
+				if mfp, okM := fp.Fields[segs[len(segs)-1]]; okM {
+					return mfp, true
+				}
+			}
+		}
+	}
+	return FieldProperty{}, false
 }
 
 func parseKNNQueryVectorRawV2(raw json.RawMessage) ([]float64, string, bool, error) {

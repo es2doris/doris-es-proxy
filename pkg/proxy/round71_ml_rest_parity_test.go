@@ -1,3 +1,20 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
 package proxy
 
 import (
@@ -32,6 +49,7 @@ func doMLParityReq(t *testing.T, s *Server, method, path, body string) (int, map
 }
 
 func TestRound71MLRestParityHelpers(t *testing.T) {
+	t.Parallel()
 	if b, err := parseMLByteSize("512mb"); err != nil || b != 512*1024*1024 {
 		t.Fatalf("parseMLByteSize(512mb) = %d, %v", b, err)
 	}
@@ -81,6 +99,7 @@ func TestRound71MLRestParityHelpers(t *testing.T) {
 }
 
 func TestRound71MLRestParityLifecycleAndEvaluate(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -140,6 +159,7 @@ func TestRound71MLRestParityLifecycleAndEvaluate(t *testing.T) {
 }
 
 func TestRound71MLBatch3Parity(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -185,6 +205,7 @@ func TestRound71MLBatch3Parity(t *testing.T) {
 }
 
 func TestRound71EvaluateDataFrameExactEmpiricalAucRoc(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	if code, out, _ := doMLParityReq(t, srv, http.MethodPut, "/utopia_auc", `{"mappings":{"properties":{"ml.top_classes":{"type":"nested"}}}}`); code != http.StatusOK {
 		t.Fatalf("create utopia_auc failed: %d %+v", code, out)
@@ -241,6 +262,7 @@ func TestRound71EvaluateDataFrameExactEmpiricalAucRoc(t *testing.T) {
 }
 
 func TestValidateTSDBSearchConstraints_LTRNilQueryRescore(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	st, et, er := srv.validateTSDBSearchConstraintsR61CRUD(nil, "store", &esast.SearchRequest{
 		Query: &esast.Query{Term: map[string]esast.TermEntry{"product": {Value: "Speaker"}}},
