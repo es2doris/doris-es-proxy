@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound74_Cov2_ESQLPushdownAndEcosystemEdges(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 	srv.SetESDistribution("opensearch")
 	srv.SetTargetESVersion("2.15.0")
@@ -127,6 +128,7 @@ func TestRound74_Cov2_ESQLPushdownAndEcosystemEdges(t *testing.T) {
 }
 
 func TestRound74_Cov2_ScrollBulkMappingAsyncSearchSecurity(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// Index setup

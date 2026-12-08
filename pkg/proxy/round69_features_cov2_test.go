@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound69Cov2Feat_FeaturesReindexExplainCatAndHelpers(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovCoreR69(t)
 
 	// 1. Seed source index + docs
@@ -223,6 +224,7 @@ func TestRound69Cov2Feat_FeaturesReindexExplainCatAndHelpers(t *testing.T) {
 }
 
 func TestRound69Cov2Feat_Round49SecurityWatcherSLMSynonymsMLSnapshot(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovCoreR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"
@@ -449,6 +451,7 @@ func TestRound69Cov2Feat_Round49SecurityWatcherSLMSynonymsMLSnapshot(t *testing.
 }
 
 func TestRound69Cov2Feat_Round56ESQLSecurityAndMLDataFrame(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovCoreR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"

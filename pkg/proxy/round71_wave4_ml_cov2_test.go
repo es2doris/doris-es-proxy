@@ -54,6 +54,7 @@ func doMLCov2RawReq(t *testing.T, s *Server, method, path, body string, hdrs map
 }
 
 func TestRound71Wave4_MLCov2_UtilityParsersAndHelpers(t *testing.T) {
+	t.Parallel()
 	// parseMLByteSize branches
 	validByteCases := []struct {
 		in   any
@@ -444,6 +445,7 @@ func TestRound71Wave4_MLCov2_UtilityParsersAndHelpers(t *testing.T) {
 }
 
 func TestRound71Wave4_MLCov2_JobValidationAndMemoryEstimation(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -555,6 +557,7 @@ func TestRound71Wave4_MLCov2_JobValidationAndMemoryEstimation(t *testing.T) {
 }
 
 func TestRound71Wave4_MLCov2_EvaluateDataFrame(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -742,6 +745,7 @@ func TestRound71Wave4_MLCov2_EvaluateDataFrame(t *testing.T) {
 }
 
 func TestRound71Wave4_MLCov2_AnomalyDetectorsSubRoutesResultsSnapshots(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -1022,6 +1026,7 @@ func TestRound71Wave4_MLCov2_AnomalyDetectorsSubRoutesResultsSnapshots(t *testin
 }
 
 func TestRound71Wave4_MLCov2_DatafeedsPreviewDFAAndAdminRoutes(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -1434,6 +1439,7 @@ func TestRound71Wave4_MLCov2_DatafeedsPreviewDFAAndAdminRoutes(t *testing.T) {
 }
 
 func TestRound71Wave4_MLCov2_MLSearchAggsAndOpenSearchWire(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -1812,6 +1818,7 @@ func TestRound71Wave4_MLCov2_MLSearchAggsAndOpenSearchWire(t *testing.T) {
 }
 
 func TestRound71Wave4_MLCov2_PostDataClosedIndexAndRemainingEdges(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -2118,6 +2125,7 @@ func TestRound71Wave4_MLCov2_PostDataClosedIndexAndRemainingEdges(t *testing.T) 
 }
 
 func TestRound71Wave4_MLCov2_DeepTailAndSLM(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })

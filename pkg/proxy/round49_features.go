@@ -4414,7 +4414,7 @@ func (s *Server) dropSingleIndexIfExistsR65(ctx context.Context, indexName strin
 		s.persistAlias(ctx, alias, targets)
 	}
 	if idxSchema != nil && idxSchema.DorisDB != "" && idxSchema.DorisTable != "" {
-		ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", idxSchema.DorisDB, idxSchema.DorisTable)
+		ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", schema.EscapeDorisBacktickIdent(idxSchema.DorisDB), schema.EscapeDorisBacktickIdent(idxSchema.DorisTable))
 		_ = s.backend.ExecDDL(ctx, ddl)
 	}
 	s.purgeShardRequestCacheIndicesR63([]string{indexName})

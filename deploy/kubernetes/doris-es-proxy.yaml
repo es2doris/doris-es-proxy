@@ -37,11 +37,13 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: doris-es-proxy
-          image: ghcr.io/es2doris/doris-es-proxy:v0.30.0
+          image: ghcr.io/es2doris/doris-es-proxy:v0.31.0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

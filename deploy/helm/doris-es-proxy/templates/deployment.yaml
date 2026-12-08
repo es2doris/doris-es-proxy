@@ -1,3 +1,22 @@
+{{- /*
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+*/ -}}
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,6 +43,10 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- if or .Values.serviceAccount.create .Values.serviceAccount.name }}
       serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . }}
       {{- end }}
@@ -32,6 +55,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -93,8 +118,14 @@ spec:
             {{- if .Values.doris.reindexRemoteWhitelist }}
             - "--reindex-remote-whitelist={{ .Values.doris.reindexRemoteWhitelist }}"
             {{- end }}
+            {{- if .Values.doris.reindexRemoteAllowPrivate }}
+            - "--reindex-remote-allow-private=true"
+            {{- end }}
             {{- if .Values.doris.pathRepo }}
             - "--path-repo={{ .Values.doris.pathRepo }}"
+            {{- end }}
+            {{- if .Values.doris.repositoriesURLAllowedURLs }}
+            - "--repositories-url-allowed-urls={{ .Values.doris.repositoriesURLAllowedURLs }}"
             {{- end }}
             - "--catalog-sync-interval={{ .Values.catalogSync.interval }}"
             - "--doris-max-open-conns={{ int .Values.doris.maxOpenConns }}"
@@ -102,6 +133,15 @@ spec:
             - "--doris-conn-max-lifetime={{ .Values.doris.connMaxLifetime }}"
             {{- if .Values.doris.streamLoadTimeout }}
             - "--doris-stream-load-timeout={{ .Values.doris.streamLoadTimeout }}"
+            {{- end }}
+            {{- if .Values.doris.httpReadTimeout }}
+            - "--http-read-timeout={{ .Values.doris.httpReadTimeout }}"
+            {{- end }}
+            {{- if .Values.doris.httpWriteTimeout }}
+            - "--http-write-timeout={{ .Values.doris.httpWriteTimeout }}"
+            {{- end }}
+            {{- if .Values.doris.httpIdleTimeout }}
+            - "--http-idle-timeout={{ .Values.doris.httpIdleTimeout }}"
             {{- end }}
             - "--log-format={{ .Values.logging.format }}"
             - "--log-level={{ .Values.logging.level }}"
@@ -156,6 +196,9 @@ spec:
                   key: {{ .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}
                   optional: true
             {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
@@ -199,11 +242,16 @@ spec:
               exec:
                 command: ["/doris-es-proxy", "sleep", "{{ int .Values.lifecycle.preStopSleepSeconds }}s"]
           {{- end }}
-          {{- if .Values.tls.enabled }}
+          {{- if or .Values.tls.enabled .Values.extraVolumeMounts }}
           volumeMounts:
+            {{- if .Values.tls.enabled }}
             - name: tls-certs
               mountPath: /etc/doris-es-proxy/tls
               readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -213,11 +261,16 @@ spec:
                 - ALL
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- if .Values.tls.enabled }}
+      {{- if or .Values.tls.enabled .Values.extraVolumes }}
       volumes:
+        {{- if .Values.tls.enabled }}
         - name: tls-certs
           secret:
             secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" .)) }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

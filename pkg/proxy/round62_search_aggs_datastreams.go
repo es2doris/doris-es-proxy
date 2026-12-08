@@ -1106,7 +1106,7 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 			s.persistAlias(r.Context(), alias, aliasTargets)
 		}
 		for _, idx := range tablesToDrop {
-			ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", idx.DorisDB, idx.DorisTable)
+			ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", schema.EscapeDorisBacktickIdent(idx.DorisDB), schema.EscapeDorisBacktickIdent(idx.DorisTable))
 			_ = s.backend.ExecDDL(r.Context(), ddl)
 		}
 		s.queryCache.InvalidateAll()

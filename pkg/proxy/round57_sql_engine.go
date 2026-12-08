@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -431,12 +432,46 @@ type sqlBetweenExpr struct {
 func (e *sqlBetweenExpr) sqlExprLabel() string { return e.val.sqlExprLabel() + " BETWEEN ..." }
 
 type sqlLikeExpr struct {
-	left    sqlExpr
-	pattern sqlExpr
-	negate  bool
+	left            sqlExpr
+	pattern         sqlExpr
+	negate          bool
+	caseInsensitive bool
 }
 
-func (e *sqlLikeExpr) sqlExprLabel() string { return e.left.sqlExprLabel() + " LIKE ..." }
+func (e *sqlLikeExpr) sqlExprLabel() string {
+	op := " LIKE ..."
+	if e.caseInsensitive {
+		op = " ILIKE ..."
+	}
+	if e.negate {
+		return e.left.sqlExprLabel() + " NOT" + op
+	}
+	return e.left.sqlExprLabel() + op
+}
+
+type sqlCaseWhen struct {
+	cond   sqlExpr
+	result sqlExpr
+}
+
+type sqlCaseExpr struct {
+	subject  sqlExpr
+	whens    []sqlCaseWhen
+	elseExpr sqlExpr
+}
+
+func (e *sqlCaseExpr) sqlExprLabel() string {
+	return "CASE"
+}
+
+type sqlCastExpr struct {
+	expr       sqlExpr
+	targetType string
+}
+
+func (e *sqlCastExpr) sqlExprLabel() string {
+	return fmt.Sprintf("CAST(%s AS %s)", e.expr.sqlExprLabel(), strings.ToUpper(e.targetType))
+}
 
 type sqlFuncExpr struct {
 	name     string
@@ -711,7 +746,7 @@ func (p *sqlParser) parseSelect() (*sqlSelectStmt, error) {
 
 func isSQLClauseKeyword(s string) bool {
 	switch strings.ToUpper(s) {
-	case "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH", "UNION", "JOIN", "INNER", "LEFT", "RIGHT":
+	case "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH", "UNION", "JOIN", "INNER", "LEFT", "RIGHT", "WHEN", "THEN", "ELSE", "END":
 		return true
 	}
 	return false
@@ -867,12 +902,13 @@ func (p *sqlParser) parsePredicate() (sqlExpr, error) {
 		}
 		return &sqlBetweenExpr{val: left, low: low, high: high, negate: negPred}, nil
 	}
-	if p.matchKw("LIKE") || p.matchKw("ILIKE") {
+	isILIKE := p.matchKw("ILIKE")
+	if isILIKE || p.matchKw("LIKE") {
 		pat, err := p.parseAdditive()
 		if err != nil {
 			return nil, err
 		}
-		return &sqlLikeExpr{left: left, pattern: pat, negate: negPred}, nil
+		return &sqlLikeExpr{left: left, pattern: pat, negate: negPred, caseInsensitive: isILIKE}, nil
 	}
 	t := p.cur()
 	if t.kind == sqlTokOp && (t.val == "=" || t.val == "!=" || t.val == "<" || t.val == "<=" || t.val == ">" || t.val == ">=") {
@@ -985,6 +1021,83 @@ func (p *sqlParser) parsePrimary() (sqlExpr, error) {
 			p.pos++
 			return &sqlLitExpr{val: false, raw: "FALSE"}, nil
 		}
+		if upper == "CASE" {
+			p.pos++
+			ce := &sqlCaseExpr{}
+			if !p.peekKw("WHEN") {
+				subj, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				ce.subject = subj
+			}
+			for p.matchKw("WHEN") {
+				condExpr, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				if !p.matchKw("THEN") {
+					return nil, fmt.Errorf("expected THEN in CASE expression")
+				}
+				resExpr, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				ce.whens = append(ce.whens, sqlCaseWhen{cond: condExpr, result: resExpr})
+			}
+			if len(ce.whens) == 0 {
+				return nil, fmt.Errorf("expected WHEN in CASE expression")
+			}
+			if p.matchKw("ELSE") {
+				elExpr, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				ce.elseExpr = elExpr
+			}
+			if !p.matchKw("END") {
+				return nil, fmt.Errorf("expected END in CASE expression")
+			}
+			return ce, nil
+		}
+		if upper == "CAST" {
+			p.pos++
+			if p.cur().kind != sqlTokLParen {
+				return nil, fmt.Errorf("expected '(' after CAST")
+			}
+			p.pos++
+			inner, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			if !p.matchKw("AS") {
+				return nil, fmt.Errorf("expected AS in CAST")
+			}
+			tt := p.cur()
+			if tt.kind != sqlTokIdent && tt.kind != sqlTokQuotedIdent {
+				return nil, fmt.Errorf("expected target type after AS in CAST, got [%s]", tt.raw)
+			}
+			targetType := strings.ToUpper(strings.TrimSpace(tt.val))
+			p.pos++
+			// Consume optional precision/length e.g. VARCHAR(64) or DECIMAL(10, 2)
+			if p.cur().kind == sqlTokLParen {
+				depth := 1
+				p.pos++
+				for p.cur().kind != sqlTokEOF && depth > 0 {
+					if p.cur().kind == sqlTokLParen {
+						depth++
+					} else if p.cur().kind == sqlTokRParen {
+						depth--
+					}
+					p.pos++
+				}
+			}
+			if p.cur().kind != sqlTokRParen {
+				return nil, fmt.Errorf("expected ')' in CAST expression")
+			}
+			p.pos++
+			return &sqlCastExpr{expr: inner, targetType: targetType}, nil
+		}
 		p.pos++
 		if p.cur().kind == sqlTokLParen {
 			p.pos++
@@ -1055,6 +1168,17 @@ func sqlExprHasAggregate(ex sqlExpr) bool {
 		return sqlExprHasAggregate(e.val) || sqlExprHasAggregate(e.low) || sqlExprHasAggregate(e.high)
 	case *sqlLikeExpr:
 		return sqlExprHasAggregate(e.left) || sqlExprHasAggregate(e.pattern)
+	case *sqlCaseExpr:
+		if sqlExprHasAggregate(e.subject) || sqlExprHasAggregate(e.elseExpr) {
+			return true
+		}
+		for _, w := range e.whens {
+			if sqlExprHasAggregate(w.cond) || sqlExprHasAggregate(w.result) {
+				return true
+			}
+		}
+	case *sqlCastExpr:
+		return sqlExprHasAggregate(e.expr)
 	}
 	return false
 }
@@ -1071,7 +1195,13 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 	case *sqlLitExpr:
 		return e.val
 	case *sqlColExpr:
-		return getNestedOrArrayDocValRound63(row, e.name)
+		if v := getNestedOrArrayDocValRound63(row, e.name); v != nil {
+			return v
+		}
+		if strings.HasSuffix(e.name, ".keyword") {
+			return getNestedOrArrayDocValRound63(row, strings.TrimSuffix(e.name, ".keyword"))
+		}
+		return nil
 	case *sqlUnaryExpr:
 		op := strings.TrimSpace(strings.ToUpper(e.op))
 		v := evalSQLExprOnRowDepthR74(e.sub, row, grpRows, depth+1)
@@ -1136,11 +1266,35 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		if lv == nil || pv == nil {
 			return false
 		}
-		matched := matchSQLLikeExact(fmt.Sprintf("%v", lv), fmt.Sprintf("%v", pv))
+		matched := matchSQLLikeWithCaseR75(fmt.Sprintf("%v", lv), fmt.Sprintf("%v", pv), e.caseInsensitive)
 		if e.negate {
 			return !matched
 		}
 		return matched
+	case *sqlCaseExpr:
+		if e.subject != nil {
+			subj := evalSQLExprOnRowDepthR74(e.subject, row, grpRows, depth+1)
+			for _, w := range e.whens {
+				wv := evalSQLExprOnRowDepthR74(w.cond, row, grpRows, depth+1)
+				if subj != nil && wv != nil && sqlValuesEqual(subj, wv) {
+					return evalSQLExprOnRowDepthR74(w.result, row, grpRows, depth+1)
+				}
+			}
+		} else {
+			for _, w := range e.whens {
+				cv := evalSQLExprOnRowDepthR74(w.cond, row, grpRows, depth+1)
+				if b, ok := toSQLBool(cv); ok && b {
+					return evalSQLExprOnRowDepthR74(w.result, row, grpRows, depth+1)
+				}
+			}
+		}
+		if e.elseExpr != nil {
+			return evalSQLExprOnRowDepthR74(e.elseExpr, row, grpRows, depth+1)
+		}
+		return nil
+	case *sqlCastExpr:
+		v := evalSQLExprOnRowDepthR74(e.expr, row, grpRows, depth+1)
+		return evalSQLCastValueR75(v, e.targetType)
 	case *sqlBinaryExpr:
 		switch e.op {
 		case "AND":
@@ -1324,6 +1478,29 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 				}
 			}
 			return best
+		case "MATCH":
+			if len(e.args) == 1 {
+				qv := evalSQLExprOnRowDepthR74(e.args[0], row, grpRows, depth+1)
+				if qv == nil {
+					return false
+				}
+				return evalSQLQueryStringOnRowR75(fmt.Sprintf("%v", qv), row)
+			}
+			if len(e.args) >= 2 {
+				fv := evalSQLExprOnRowDepthR74(e.args[0], row, grpRows, depth+1)
+				qv := evalSQLExprOnRowDepthR74(e.args[1], row, grpRows, depth+1)
+				return evalSQLMatchFieldQueryR75(fv, qv)
+			}
+			return false
+		case "QUERY":
+			if len(e.args) >= 1 {
+				qv := evalSQLExprOnRowDepthR74(e.args[0], row, grpRows, depth+1)
+				if qv == nil {
+					return false
+				}
+				return evalSQLQueryStringOnRowR75(fmt.Sprintf("%v", qv), row)
+			}
+			return false
 		default:
 			evalArgs := make([]any, len(e.args))
 			for i, a := range e.args {
@@ -1576,8 +1753,16 @@ func toSQLBool(v any) (bool, bool) {
 }
 
 func matchSQLLikeExact(val, pattern string) bool {
+	return matchSQLLikeWithCaseR75(val, pattern, false)
+}
+
+func matchSQLLikeWithCaseR75(val, pattern string, caseInsensitive bool) bool {
 	var rb strings.Builder
-	rb.WriteString("^(?s)")
+	if caseInsensitive {
+		rb.WriteString("^(?is)")
+	} else {
+		rb.WriteString("^(?s)")
+	}
 	for i := 0; i < len(pattern); i++ {
 		ch := pattern[i]
 		if ch == '\\' && i+1 < len(pattern) {
@@ -1598,6 +1783,239 @@ func matchSQLLikeExact(val, pattern string) bool {
 	re, err := painless.CompileBoundedRawRegex(rb.String())
 	return err == nil && re.MatchString(val)
 }
+
+func evalSQLCastValueR75(v any, targetType string) any {
+	if v == nil {
+		return nil
+	}
+	switch strings.ToUpper(strings.TrimSpace(targetType)) {
+	case "INT", "INTEGER", "BIGINT", "LONG", "SMALLINT", "TINYINT", "SHORT", "BYTE":
+		if iv, ok := esqlAsInt64Exact(v); ok {
+			return iv
+		}
+		if fv, ok := toESQLNumber(v); ok {
+			return int64(fv)
+		}
+		if b, ok := v.(bool); ok {
+			if b {
+				return int64(1)
+			}
+			return int64(0)
+		}
+		if iv, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprintf("%v", v)), 10, 64); err == nil {
+			return iv
+		}
+		if fv, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprintf("%v", v)), 64); err == nil {
+			return int64(fv)
+		}
+		return nil
+	case "DOUBLE", "FLOAT", "REAL", "NUMERIC", "DECIMAL":
+		if fv, ok := toESQLNumber(v); ok {
+			return fv
+		}
+		if fv, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprintf("%v", v)), 64); err == nil {
+			return fv
+		}
+		return nil
+	case "VARCHAR", "CHAR", "TEXT", "STRING", "KEYWORD":
+		return fmt.Sprintf("%v", v)
+	case "BOOLEAN", "BOOL":
+		if b, ok := v.(bool); ok {
+			return b
+		}
+		if fv, ok := toESQLNumber(v); ok {
+			return fv != 0
+		}
+		s := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", v)))
+		switch s {
+		case "true", "1", "t", "yes":
+			return true
+		case "false", "0", "f", "no":
+			return false
+		}
+		return nil
+	case "TIMESTAMP", "DATETIME", "DATE":
+		if t, ok := parseESQLDateTime(v); ok {
+			if strings.ToUpper(strings.TrimSpace(targetType)) == "DATE" {
+				return t.UTC().Format("2006-01-02")
+			}
+			return t.UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		return nil
+	default:
+		return v
+	}
+}
+
+func sqlCollectRowTextValuesR75(v any) []string {
+	switch tv := v.(type) {
+	case nil:
+		return nil
+	case string:
+		return []string{strings.ToLower(tv)}
+	case []any:
+		var out []string
+		for _, el := range tv {
+			out = append(out, sqlCollectRowTextValuesR75(el)...)
+		}
+		return out
+	case []string:
+		out := make([]string, 0, len(tv))
+		for _, el := range tv {
+			out = append(out, strings.ToLower(el))
+		}
+		return out
+	default:
+		return []string{strings.ToLower(fmt.Sprintf("%v", tv))}
+	}
+}
+
+func sqlTextMatchesTokensR75(texts []string, queryLower string) bool {
+	if len(texts) == 0 || queryLower == "" {
+		return false
+	}
+	trimmed := strings.TrimSpace(queryLower)
+	if len(trimmed) >= 2 && ((trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"') || (trimmed[0] == '\'' && trimmed[len(trimmed)-1] == '\'')) {
+		phrase := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		for _, txt := range texts {
+			if strings.Contains(txt, phrase) {
+				return true
+			}
+		}
+		return false
+	}
+	tokens := strings.Fields(trimmed)
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, txt := range texts {
+		for _, tok := range tokens {
+			tok = strings.Trim(tok, `"'+-()`)
+			if tok != "" && strings.Contains(txt, tok) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func evalSQLMatchFieldQueryR75(fieldVal, queryVal any) bool {
+	if fieldVal == nil || queryVal == nil {
+		return false
+	}
+	qStr := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", queryVal)))
+	return sqlTextMatchesTokensR75(sqlCollectRowTextValuesR75(fieldVal), qStr)
+}
+
+func evalSQLQueryStringOnRowR75(qStr string, row map[string]any) bool {
+	if len(row) == 0 {
+		return false
+	}
+	q := strings.TrimSpace(qStr)
+	if q == "" {
+		return false
+	}
+	if q == "*" {
+		return true
+	}
+	// Evaluate top-level OR disjunctions; within each OR branch, split AND conjunctions.
+	orParts := splitSQLKeywordTopLevelR75(q, "OR")
+	for _, orPart := range orParts {
+		andParts := splitSQLKeywordTopLevelR75(orPart, "AND")
+		allMatch := true
+		for _, term := range andParts {
+			term = strings.TrimSpace(term)
+			if term == "" {
+				continue
+			}
+			neg := false
+			if len(term) > 4 && strings.EqualFold(term[:4], "NOT ") {
+				neg = true
+				term = strings.TrimSpace(term[4:])
+			}
+			var hit bool
+			if colon := strings.IndexByte(term, ':'); colon > 0 {
+				fName := strings.TrimSpace(term[:colon])
+				pat := strings.ToLower(strings.Trim(strings.TrimSpace(term[colon+1:]), `"`))
+				val := getNestedOrArrayDocValRound63(row, fName)
+				if strings.ContainsAny(pat, "*?") {
+					for _, txt := range sqlCollectRowTextValuesR75(val) {
+						if matchSQLLikeWithCaseR75(txt, strings.ReplaceAll(strings.ReplaceAll(pat, "*", "%"), "?", "_"), true) {
+							hit = true
+							break
+						}
+					}
+				} else {
+					hit = sqlTextMatchesTokensR75(sqlCollectRowTextValuesR75(val), pat)
+				}
+			} else {
+				var allTexts []string
+				for _, rv := range row {
+					allTexts = append(allTexts, sqlCollectRowTextValuesR75(rv)...)
+				}
+				hit = sqlTextMatchesTokensR75(allTexts, strings.ToLower(term))
+			}
+			if neg {
+				hit = !hit
+			}
+			if !hit {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
+			return true
+		}
+	}
+	return false
+}
+
+func splitSQLKeywordTopLevelR75(s, kw string) []string {
+	var out []string
+	var cur strings.Builder
+	inQuote := byte(0)
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inQuote != 0 {
+			cur.WriteByte(ch)
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+			} else if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			inQuote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '(' {
+			depth++
+		} else if ch == ')' && depth > 0 {
+			depth--
+		}
+		if depth == 0 && i+len(kw) <= len(s) && s[i:i+len(kw)] == kw {
+			prevOK := i == 0 || unicode.IsSpace(rune(s[i-1]))
+			nextOK := i+len(kw) == len(s) || unicode.IsSpace(rune(s[i+len(kw)]))
+			if prevOK && nextOK {
+				out = append(out, strings.TrimSpace(cur.String()))
+				cur.Reset()
+				i += len(kw) - 1
+				continue
+			}
+		}
+		cur.WriteByte(ch)
+	}
+	if strings.TrimSpace(cur.String()) != "" || len(out) > 0 {
+		out = append(out, strings.TrimSpace(cur.String()))
+	}
+	return out
+}
+
+var _ = time.UTC
 
 func mapESFieldTypeToSQLAndMapping(esType string) (string, string) {
 	s := strings.ToLower(strings.TrimSpace(esType))
@@ -1754,11 +2172,44 @@ func translateSQLWhereToDSL(ex sqlExpr) map[string]any {
 		if col, okC := e.left.(*sqlColExpr); okC {
 			if pat, okP := e.pattern.(*sqlLitExpr); okP && pat.val != nil {
 				wc := strings.ReplaceAll(strings.ReplaceAll(fmt.Sprintf("%v", pat.val), "%", "*"), "_", "?")
-				wq := map[string]any{"wildcard": map[string]any{col.name: map[string]any{"wildcard": wc}}}
+				wcBody := map[string]any{"wildcard": wc}
+				if e.caseInsensitive {
+					wcBody["case_insensitive"] = true
+				}
+				wq := map[string]any{"wildcard": map[string]any{col.name: wcBody}}
 				if e.negate {
 					return map[string]any{"bool": map[string]any{"must_not": []any{wq}}}
 				}
 				return wq
+			}
+		}
+	case *sqlFuncExpr:
+		upFn := strings.ToUpper(strings.TrimSpace(e.name))
+		switch upFn {
+		case "MATCH":
+			if len(e.args) == 1 {
+				if qLit, okQ := e.args[0].(*sqlLitExpr); okQ && qLit.val != nil {
+					return map[string]any{"query_string": map[string]any{"query": fmt.Sprintf("%v", qLit.val)}}
+				}
+			} else if len(e.args) >= 2 {
+				var fieldName string
+				switch fNode := e.args[0].(type) {
+				case *sqlColExpr:
+					fieldName = fNode.name
+				case *sqlLitExpr:
+					if fNode.val != nil {
+						fieldName = fmt.Sprintf("%v", fNode.val)
+					}
+				}
+				if qLit, okQ := e.args[1].(*sqlLitExpr); okQ && fieldName != "" && qLit.val != nil {
+					return map[string]any{"match": map[string]any{fieldName: fmt.Sprintf("%v", qLit.val)}}
+				}
+			}
+		case "QUERY":
+			if len(e.args) >= 1 {
+				if qLit, okQ := e.args[0].(*sqlLitExpr); okQ && qLit.val != nil {
+					return map[string]any{"query_string": map[string]any{"query": fmt.Sprintf("%v", qLit.val)}}
+				}
 			}
 		}
 	}
@@ -2445,9 +2896,19 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			if !okS {
 				continue
 			}
-			normDoc := make(map[string]any, len(src))
+			normDoc := make(map[string]any, len(src)+2)
 			for k, v := range src {
 				normDoc[k] = normalizeESQLNumber(v)
+			}
+			if _, hasID := normDoc["_id"]; !hasID {
+				if idV, okID := hm["_id"]; okID && idV != nil {
+					normDoc["_id"] = idV
+				}
+			}
+			if _, hasIdx := normDoc["_index"]; !hasIdx {
+				if idxV, okIdx := hm["_index"]; okIdx && idxV != nil {
+					normDoc["_index"] = idxV
+				}
 			}
 			if postRedactFilterQ != nil && !evalBranchMatchesDoc(nil, normDoc, postRedactFilterQ) {
 				continue
@@ -2490,6 +2951,9 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 			for _, d := range docs {
 				for k := range d {
+					if k == "_id" || k == "_index" {
+						continue
+					}
 					colSet[k] = true
 				}
 			}
@@ -2707,27 +3171,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			if colName == "" {
 				colName = it.expr.sqlExprLabel()
 			}
-			colType := ""
-			if cExpr, okC := it.expr.(*sqlColExpr); okC {
-				switch strings.ToLower(mappedFields[cExpr.name]) {
-				case "integer", "short", "byte":
-					colType = strings.ToLower(mappedFields[cExpr.name])
-				case "long":
-					colType = "long"
-				case "double", "float", "half_float", "scaled_float":
-					colType = strings.ToLower(mappedFields[cExpr.name])
-				case "boolean":
-					colType = "boolean"
-				case "date", "date_nanos":
-					colType = "datetime"
-				case "text":
-					colType = "text"
-				case "keyword", "constant_keyword":
-					colType = "keyword"
-				case "ip":
-					colType = "ip"
-				}
-			}
+			colType := inferSQLSelectExprTypeR75(it.expr, mappedFields)
 			if colType == "" {
 				colType = "keyword"
 				for _, rec := range records {
@@ -2785,7 +3229,9 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				pageRows = rem
 				rem = nil
 			}
-			curObj := map[string]any{}
+			curObj := map[string]any{
+				"__os_columns": columns,
+			}
 			if columnar {
 				curObj["values"] = transposeRowsToColumnar(columns, pageRows)
 			} else {
@@ -2870,6 +3316,76 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		return
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, resp)
+}
+
+func inferSQLFieldSchemaTypeR75(esType string) string {
+	switch strings.ToLower(strings.TrimSpace(esType)) {
+	case "integer", "short", "byte":
+		return strings.ToLower(strings.TrimSpace(esType))
+	case "long", "unsigned_long":
+		return "long"
+	case "double", "float", "half_float", "scaled_float":
+		return strings.ToLower(strings.TrimSpace(esType))
+	case "boolean":
+		return "boolean"
+	case "date", "date_nanos":
+		return "datetime"
+	case "text":
+		return "text"
+	case "keyword", "constant_keyword":
+		return "keyword"
+	case "ip":
+		return "ip"
+	}
+	return ""
+}
+
+func inferSQLSelectExprTypeR75(ex sqlExpr, mappedFields map[string]string) string {
+	switch n := ex.(type) {
+	case *sqlColExpr:
+		return inferSQLFieldSchemaTypeR75(mappedFields[n.name])
+	case *sqlCastExpr:
+		switch strings.ToUpper(strings.TrimSpace(n.targetType)) {
+		case "INT", "INTEGER":
+			return "integer"
+		case "BIGINT", "LONG":
+			return "long"
+		case "SHORT", "SMALLINT":
+			return "short"
+		case "BYTE", "TINYINT":
+			return "byte"
+		case "DOUBLE", "NUMERIC", "DECIMAL":
+			return "double"
+		case "FLOAT", "REAL":
+			return "float"
+		case "BOOLEAN", "BOOL":
+			return "boolean"
+		case "TIMESTAMP", "DATETIME", "DATE":
+			return "datetime"
+		case "VARCHAR", "CHAR", "TEXT", "STRING", "KEYWORD":
+			return "keyword"
+		}
+	case *sqlFuncExpr:
+		switch strings.ToUpper(strings.TrimSpace(n.name)) {
+		case "COUNT":
+			return "long"
+		case "AVG":
+			return "double"
+		case "MIN", "MAX", "SUM":
+			if len(n.args) >= 1 {
+				if c, okC := n.args[0].(*sqlColExpr); okC {
+					return inferSQLFieldSchemaTypeR75(mappedFields[c.name])
+				}
+			}
+		case "HISTOGRAM", "BUCKET", "DATE_TRUNC":
+			if len(n.args) >= 1 {
+				if c, okC := n.args[0].(*sqlColExpr); okC {
+					return inferSQLFieldSchemaTypeR75(mappedFields[c.name])
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func inferSQLResultType(v any) string {

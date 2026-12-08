@@ -159,8 +159,14 @@ func (s *Server) resolveEffectiveSearchPipelineIDR73(r *http.Request, targets []
 		return "", false
 	}
 	if r != nil {
-		if ctxID, ok := r.Context().Value(searchPipelineCtxKeyR72{}).(string); ok && strings.TrimSpace(ctxID) != "" {
-			return strings.TrimSpace(ctxID), false
+		if ctxID, ok := r.Context().Value(searchPipelineCtxKeyR72{}).(string); ok {
+			ctxID = strings.TrimSpace(ctxID)
+			if ctxID == "_none" {
+				return "", true
+			}
+			if ctxID != "" {
+				return ctxID, false
+			}
 		}
 		if r.URL != nil && r.URL.Query().Has("search_pipeline") {
 			qID := strings.TrimSpace(r.URL.Query().Get("search_pipeline"))
@@ -236,7 +242,7 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 					}
 				}
 				if len(filteredProcs) > 0 {
-					applySearchPipelineResponseProcessorsR71(filteredProcs, respMap)
+					applySearchPipelineResponseProcessorsWithBodyR75(filteredProcs, reqBody, respMap)
 					writeJSONWithRequest(w, rSub, http.StatusOK, respMap)
 					return true
 				}
@@ -272,6 +278,9 @@ func applySearchPipelineRequestProcessorsR71(pl map[string]any, bodyBytes []byte
 		}
 	}
 	for _, rawProc := range procs {
+		if nqCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "neural_query_enricher"); ok {
+			enrichNeuralQueriesWithDefaultModelsR75(bodyMap, nqCfg)
+		}
 		if fqCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "filter_query"); ok {
 			filterClause := fqCfg["query"]
 			if filterClause == nil {
@@ -351,11 +360,29 @@ func renameQueryMapFieldDepthR74(node any, oldF, newF string, depth int) {
 }
 
 func applySearchPipelineResponseProcessorsR71(procs []any, respMap map[string]any) {
+	applySearchPipelineResponseProcessorsWithBodyR75(procs, nil, respMap)
+}
+
+func applySearchPipelineResponseProcessorsWithBodyR75(procs []any, reqBody []byte, respMap map[string]any) {
 	hitsWrapper, _ := respMap["hits"].(map[string]any)
 	if hitsWrapper == nil {
 		return
 	}
-	hitsList, _ := hitsWrapper["hits"].([]any)
+	var hitsList []any
+	switch ht := hitsWrapper["hits"].(type) {
+	case []any:
+		hitsList = ht
+	case []map[string]any:
+		hitsList = make([]any, len(ht))
+		for i, hm := range ht {
+			hitsList[i] = hm
+		}
+		hitsWrapper["hits"] = hitsList
+	}
+	var reqMap map[string]any
+	if len(bytes.TrimSpace(reqBody)) > 0 {
+		_ = json.Unmarshal(reqBody, &reqMap)
+	}
 	for _, rawProc := range procs {
 		if rnCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "rename_field"); ok {
 			oldF, _ := rnCfg["field"].(string)
@@ -384,7 +411,275 @@ func applySearchPipelineResponseProcessorsR71(procs []any, respMap map[string]an
 		if _, ok := unwrapSearchProcessorConfigR71(rawProc, "normalization-processor"); ok {
 			normalizeSearchHitScoresR71(hitsWrapper, hitsList)
 		}
+		if rrCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "rerank"); ok {
+			hitsList = rerankSearchHitScoresR75(rrCfg, reqMap, hitsWrapper, hitsList)
+		}
+		if trCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "truncate_hits"); ok {
+			hitsList = truncateSearchHitsR75(trCfg, hitsWrapper, hitsList)
+		}
 	}
+}
+
+func enrichNeuralQueriesWithDefaultModelsR75(bodyMap, nqCfg map[string]any) {
+	if len(bodyMap) == 0 || len(nqCfg) == 0 {
+		return
+	}
+	defaultModelID, _ := nqCfg["default_model_id"].(string)
+	defaultModelID = strings.TrimSpace(defaultModelID)
+	fieldDefaultsRaw, _ := nqCfg["neural_field_default_id"].(map[string]any)
+	var walk func(node any, depth int)
+	walk = func(node any, depth int) {
+		if depth > maxExprDepthR74 {
+			return
+		}
+		switch t := node.(type) {
+		case map[string]any:
+			for _, qKey := range []string{"neural", "neural_sparse"} {
+				if nMap, okN := t[qKey].(map[string]any); okN && nMap != nil {
+					for fieldName, specRaw := range nMap {
+						spec, okS := specRaw.(map[string]any)
+						if !okS || spec == nil {
+							continue
+						}
+						if existingMID, _ := spec["model_id"].(string); strings.TrimSpace(existingMID) != "" {
+							continue
+						}
+						targetMID := ""
+						if fieldDefaultsRaw != nil {
+							if fm, okF := fieldDefaultsRaw[fieldName].(string); okF && strings.TrimSpace(fm) != "" {
+								targetMID = strings.TrimSpace(fm)
+							}
+						}
+						if targetMID == "" {
+							targetMID = defaultModelID
+						}
+						if targetMID != "" {
+							spec["model_id"] = targetMID
+						}
+					}
+				}
+			}
+			for _, child := range t {
+				walk(child, depth+1)
+			}
+		case []any:
+			for _, child := range t {
+				walk(child, depth+1)
+			}
+		}
+	}
+	if q, okQ := bodyMap["query"]; okQ {
+		walk(q, 0)
+	}
+}
+
+func truncateSearchHitsR75(cfg, hitsWrapper map[string]any, hitsList []any) []any {
+	targetSize := 10
+	hasSize := false
+	if ts, okT := toInt64(cfg["target_size"]); okT {
+		targetSize = int(ts)
+		hasSize = true
+	} else if sz, okS := toInt64(cfg["size"]); okS {
+		targetSize = int(sz)
+		hasSize = true
+	}
+	if !hasSize {
+		targetSize = 10
+	}
+	if targetSize < 0 {
+		targetSize = 0
+	}
+	if len(hitsList) > targetSize {
+		hitsList = hitsList[:targetSize]
+		hitsWrapper["hits"] = hitsList
+	}
+	if len(hitsList) == 0 {
+		hitsWrapper["max_score"] = nil
+	} else {
+		var maxSc *float64
+		for _, rawHit := range hitsList {
+			if hm, _ := rawHit.(map[string]any); hm != nil {
+				if sc, okSc := extractNumericScoreR72(hm["_score"]); okSc {
+					if maxSc == nil || sc > *maxSc {
+						v := sc
+						maxSc = &v
+					}
+				}
+			}
+		}
+		if maxSc != nil {
+			hitsWrapper["max_score"] = *maxSc
+		}
+	}
+	return hitsList
+}
+
+func rerankSearchHitScoresR75(cfg, reqMap, hitsWrapper map[string]any, hitsList []any) []any {
+	if len(hitsList) == 0 {
+		return hitsList
+	}
+	if byFieldCfg, okBF := cfg["by_field"].(map[string]any); okBF && byFieldCfg != nil {
+		if targetField, _ := byFieldCfg["target_field"].(string); strings.TrimSpace(targetField) != "" {
+			tf := strings.TrimSpace(targetField)
+			type bfItem struct {
+				hit   map[string]any
+				score float64
+				idx   int
+			}
+			items := make([]bfItem, 0, len(hitsList))
+			for i, rawHit := range hitsList {
+				hm, _ := rawHit.(map[string]any)
+				if hm == nil {
+					continue
+				}
+				sc := 0.0
+				if src, okS := hm["_source"].(map[string]any); okS && src != nil {
+					if v := getNestedOrArrayDocValRound63(src, tf); v != nil {
+						if fv, okF := toFloat64(v); okF && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+							sc = fv
+						}
+					}
+				}
+				hm["_score"] = sc
+				items = append(items, bfItem{hit: hm, score: sc, idx: i})
+			}
+			sort.SliceStable(items, func(i, j int) bool {
+				if items[i].score != items[j].score {
+					return items[i].score > items[j].score
+				}
+				return items[i].idx < items[j].idx
+			})
+			out := make([]any, len(items))
+			for i, it := range items {
+				out[i] = it.hit
+			}
+			hitsWrapper["hits"] = out
+			if len(items) > 0 {
+				hitsWrapper["max_score"] = items[0].score
+			}
+			return out
+		}
+	}
+
+	queryText, _ := cfg["query_text"].(string)
+	if strings.TrimSpace(queryText) == "" && reqMap != nil {
+		if ext, okE := reqMap["ext"].(map[string]any); okE {
+			if rr, okR := ext["rerank"].(map[string]any); okR {
+				if qc, okQ := rr["query_context"].(map[string]any); okQ {
+					queryText, _ = qc["query_text"].(string)
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(queryText) == "" && reqMap != nil {
+		queryText = extractSearchQueryTextR75(reqMap["query"], 0)
+	}
+	var docFields []string
+	if ctxCfg, okC := cfg["context"].(map[string]any); okC && ctxCfg != nil {
+		if rawDF, okDF := ctxCfg["document_fields"].([]any); okDF {
+			for _, f := range rawDF {
+				if fs, okS := f.(string); okS && strings.TrimSpace(fs) != "" {
+					docFields = append(docFields, strings.TrimSpace(fs))
+				}
+			}
+		}
+	}
+	qLower := strings.ToLower(strings.TrimSpace(queryText))
+	qTokens := strings.Fields(qLower)
+
+	type rrItem struct {
+		hit   map[string]any
+		score float64
+		idx   int
+	}
+	items := make([]rrItem, 0, len(hitsList))
+	for i, rawHit := range hitsList {
+		hm, _ := rawHit.(map[string]any)
+		if hm == nil {
+			continue
+		}
+		origScore, _ := extractNumericScoreR72(hm["_score"])
+		var docTextBuilder strings.Builder
+		if src, okS := hm["_source"].(map[string]any); okS && src != nil {
+			if len(docFields) > 0 {
+				for _, df := range docFields {
+					if val := getNestedOrArrayDocValRound63(src, df); val != nil {
+						_, _ = fmt.Fprintf(&docTextBuilder, " %v", val)
+					}
+				}
+			} else {
+				keys := make([]string, 0, len(src))
+				for k := range src {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					_, _ = fmt.Fprintf(&docTextBuilder, " %v", src[k])
+				}
+			}
+		}
+		docLower := strings.ToLower(docTextBuilder.String())
+		newScore := origScore
+		if len(qTokens) > 0 {
+			matches := 0
+			for _, tok := range qTokens {
+				if strings.Contains(docLower, tok) {
+					matches++
+				}
+			}
+			overlap := float64(matches) / float64(len(qTokens))
+			phraseBonus := 0.0
+			if qLower != "" && strings.Contains(docLower, qLower) {
+				phraseBonus = 0.5
+			}
+			newScore = overlap + phraseBonus + 0.01*origScore
+		}
+		hm["_score"] = newScore
+		items = append(items, rrItem{hit: hm, score: newScore, idx: i})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].score != items[j].score {
+			return items[i].score > items[j].score
+		}
+		return items[i].idx < items[j].idx
+	})
+	out := make([]any, len(items))
+	for i, it := range items {
+		out[i] = it.hit
+	}
+	hitsWrapper["hits"] = out
+	if len(items) > 0 {
+		hitsWrapper["max_score"] = items[0].score
+	}
+	return out
+}
+
+func extractSearchQueryTextR75(node any, depth int) string {
+	if depth > maxExprDepthR74 || node == nil {
+		return ""
+	}
+	m, ok := node.(map[string]any)
+	if !ok {
+		if arr, okA := node.([]any); okA {
+			for _, el := range arr {
+				if s := extractSearchQueryTextR75(el, depth+1); s != "" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	for _, k := range []string{"query", "query_text", "inference_text", "model_text"} {
+		if s, okS := m[k].(string); okS && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	for _, child := range m {
+		if s := extractSearchQueryTextR75(child, depth+1); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func normalizeSearchHitScoresR71(hitsWrapper map[string]any, hitsList []any) {
@@ -473,11 +768,15 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if len(segs) == 3 && segs[2] == "close" {
-		if r.Method != http.MethodPost {
+		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
-		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"succeeded": true})
+		if r.ContentLength == 0 {
+			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"succeeded": true})
+			return
+		}
+		s.handleSQLAPI(w, r, []string{"_sql", "close"})
 		return
 	}
 	if len(segs) != 2 {
@@ -493,7 +792,11 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	rec := newBufferedResponseWriter()
-	s.handleSQLQueryRound57(rec, r, body)
+	if cursorStr, _ := body["cursor"].(string); strings.TrimSpace(cursorStr) != "" {
+		s.handleSQLCursorFetchR75(rec, r, cursorStr, true)
+	} else {
+		s.handleSQLQueryRound57(rec, r, body)
+	}
 	copyRecorderHeadersSetR63(w, rec.Header())
 	if rec.Code >= 400 {
 		w.WriteHeader(rec.Code)
@@ -516,13 +819,17 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 	if rows == nil {
 		rows = []any{}
 	}
-	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+	osResp := map[string]any{
 		"schema":   cols,
 		"datarows": rows,
 		"total":    len(rows),
 		"size":     len(rows),
 		"status":   200,
-	})
+	}
+	if nextCur, _ := esSQL["cursor"].(string); strings.TrimSpace(nextCur) != "" {
+		osResp["cursor"] = strings.TrimSpace(nextCur)
+	}
+	writeJSONWithRequest(w, r, http.StatusOK, osResp)
 }
 
 func (s *Server) handleOpenSearchISMR71(w http.ResponseWriter, r *http.Request, segs []string) {

@@ -82,6 +82,7 @@ func basicAuthHdrR70(user, pass string) map[string]string {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_EQLAndESQLStages(t *testing.T) {
+	t.Parallel()
 	// unquoteESQLStringToken
 	if got := unquoteESQLStringToken(`  "a\nb\tc\rd\\e"  `); got != "a\nb\tc\rd\\e" {
 		t.Fatalf("unexpected unquoted double-quoted string: %q", got)
@@ -486,6 +487,7 @@ func TestRound70Cov_AdminOps_EQLAndESQLStages(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_SQLQueryAndFreeze(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 	st, _, _, raw := doAdminOpsHTTPR70(t, h, http.MethodPut, "/r70_sql_idx", `{
 		"aliases":{"r70_sql_alias":{}},
@@ -695,6 +697,7 @@ func buildMinimalOLE2BytesR70(wordDocData, summaryData []byte) []byte {
 }
 
 func TestRound70Cov_AdminOps_ModulesIngest(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. adjustSynonymReloadShardsLockedRound63
@@ -920,6 +923,7 @@ func TestRound70Cov_AdminOps_ModulesIngest(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_CRUDAndIndices(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. probeEndpointCapabilityR61Admin
@@ -1457,6 +1461,7 @@ func TestRound70Cov_AdminOps_TasksReindexAndBulk(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_CatStatsTemplatesAndAdmin(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. computeIndexUncommittedTranslogRound61
@@ -2043,6 +2048,7 @@ func TestRound70Cov_AdminOps_CatalogSyncerStreamLoadAndReadyz(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_SQLTranslatePreprocessInferenceSLM(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	_, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodPut, "/r70_tr_idx", `{
@@ -2252,6 +2258,7 @@ func TestRound70Cov_AdminOps_SQLTranslatePreprocessInferenceSLM(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_MVTILMLookupAndWeekDates(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. serveMVTRound63
@@ -2427,6 +2434,7 @@ func TestRound70Cov_AdminOps_MVTILMLookupAndWeekDates(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_CapabilitiesScrollPITAndReadyzCache(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. handleCapabilitiesR61Admin
@@ -2633,6 +2641,7 @@ func TestRound70Cov_AdminOps_CapabilitiesScrollPITAndReadyzCache(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_ExtraHighYieldBranches(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. round57_features.go: handleSnapshotRepoAnalyzeRound57, handleConnectorSyncJobClaimRound57
@@ -2906,6 +2915,7 @@ func TestRound70Cov_AdminOps_ExtraHighYieldBranches(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_AnalyzeHealthCatSynonymsAndBounds(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. round62_admin_features.go: boundInt64DocMapLockedR62Admin, boundBoolDocMapLockedR62Admin, boundStringDocMapLockedR62Admin
@@ -3029,6 +3039,7 @@ func TestRound70Cov_AdminOps_AnalyzeHealthCatSynonymsAndBounds(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_SnapshotRestoreSAMLMLTHealthFieldMap(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. round57_features.go: restoreSnapshotIndexArtifacts
@@ -3420,6 +3431,7 @@ func TestRound70Cov_AdminOps_StreamLoadRetryAndSQLEval(t *testing.T) {
 }
 
 func TestRound70Cov_AdminOps_FieldCapsPITWordClxAndMappings(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. round61_admin_cat_stats.go: handleFieldCapsRound61 (time_series, composite runtime, dynamic fields, search_as_you_type)
@@ -3733,6 +3745,7 @@ func TestRound70Cov_AdminOps_RemoteReindexScriptDownsampleAndHooks(t *testing.T)
 }
 
 func TestRound70Cov_AdminOps_ScrollPaginationCatAndAnalyze(t *testing.T) {
+	t.Parallel()
 	_, h := newAdminOpsTestServerR70(t)
 
 	// 1. round61_server_crud_indices.go: executeStatefulScrollR61CRUD multi-page & EOF

@@ -20,7 +20,6 @@ package painless
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +35,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
@@ -2610,24 +2610,15 @@ func evalChronoOrIsoFieldOnTimeRound61(tm time.Time, fieldExpr string) (int64, b
 // DecodeHexSignedByteVector decodes an even-length hex string (e.g. "02fe09")
 // into signed int8 values ([2, -2, 9]) and float32 equivalents.
 func DecodeHexSignedByteVector(hexStr string) ([]int8, []float32, error) {
-	if len(hexStr) == 0 || len(hexStr)%2 != 0 {
-		return nil, nil, &painlessExceptionError{
-			exType:  "IllegalArgumentException",
-			message: fmt.Sprintf("hex-encoded byte vector must have non-zero even length, got %d", len(hexStr)),
-		}
-	}
-	raw, err := hex.DecodeString(hexStr)
+	i8, err := esast.DecodeHexSignedByteVectorBytes(hexStr)
 	if err != nil {
 		return nil, nil, &painlessExceptionError{
 			exType:  "IllegalArgumentException",
-			message: fmt.Sprintf("invalid hex-encoded byte vector: %v", err),
+			message: strings.TrimPrefix(err.Error(), "illegal_argument_exception: "),
 		}
 	}
-	i8 := make([]int8, len(raw))
-	f32 := make([]float32, len(raw))
-	for i, b := range raw {
-		sb := int8(b) // #nosec G115 -- intentional two's-complement signed-byte vector decoding
-		i8[i] = sb
+	f32 := make([]float32, len(i8))
+	for i, sb := range i8 {
 		f32[i] = float32(sb)
 	}
 	return i8, f32, nil

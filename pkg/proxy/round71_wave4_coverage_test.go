@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound71Wave4_MLJobsDatafeedsResultsSnapshotsAndCat(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -309,6 +310,7 @@ func TestRound71Wave4_MLJobsDatafeedsResultsSnapshotsAndCat(t *testing.T) {
 }
 
 func TestRound71Wave4_OpenSearchMLSearchAggsReindexBulk(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -425,6 +427,7 @@ func TestRound71Wave4_OpenSearchMLSearchAggsReindexBulk(t *testing.T) {
 }
 
 func TestRound71Wave4_SearchJoiningPipelineSliceAndCatEdges(t *testing.T) {
+	t.Parallel()
 	// Joining & inner_hits & empty agg meta helpers (round62_search_aggs_runtime.go)
 	qWrap := func(sub esast.Query) *esast.Query {
 		return &esast.Query{

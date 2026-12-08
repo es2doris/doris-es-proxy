@@ -107,6 +107,7 @@ func basicHdrR69(u, p string) map[string]string {
 }
 
 func TestRound69WildcardPatternSubsumptionMatrix(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		sup, sub string
 		want     bool
@@ -157,6 +158,7 @@ func TestRound69WildcardPatternSubsumptionMatrix(t *testing.T) {
 }
 
 func TestRound69RestrictedAPIKeySelfEscalationBlocked(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR69SecCluster(t)
 	// Grant bob manage_own_api_key too so bob can manage his keys, or admin creates restricted key for bob:
 	st, _, parsed, raw := doR68HTTP(t, h, http.MethodPost, "/_security/api_key", `{
@@ -209,6 +211,7 @@ func TestRound69RestrictedAPIKeySelfEscalationBlocked(t *testing.T) {
 }
 
 func TestRound69CrossEndpointRBACDLSFLSAndSubqueries(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR69SecCluster(t)
 	aliceHdr := basicHdrR69("alice", "alice-pw")
 	bobHdr := basicHdrR69("bob", "bob-pw")
@@ -369,6 +372,7 @@ func TestRound69CrossEndpointRBACDLSFLSAndSubqueries(t *testing.T) {
 }
 
 func TestRound69RBACRoutesServiceAccountsSQLAsyncAndSecurityHardening(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR69SecCluster(t)
 	aliceHdr := basicHdrR69("alice", "alice-pw")
 	bobHdr := basicHdrR69("bob", "bob-pw")
@@ -543,6 +547,7 @@ func TestRound69RBACRoutesServiceAccountsSQLAsyncAndSecurityHardening(t *testing
 }
 
 func TestRound69EntSearchRBACAndConcurrencyRaces(t *testing.T) {
+	t.Parallel()
 	// 1. entsearch restriction fail-closed unknown workflow / paths
 	pRestricted := &securityPrincipalR67{
 		username:        "app_user",

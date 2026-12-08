@@ -140,6 +140,7 @@ func r68Top2FeatAPIKey(encoded string) [2]string {
 }
 
 func TestR68Top2Feat_IngestProcessorsAndApplyMeta(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// 1. Direct applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta edge branches
@@ -517,6 +518,7 @@ func TestR68Top2Feat_IngestProcessorsAndApplyMeta(t *testing.T) {
 }
 
 func TestR68Top2Feat_EnrichAPIAndProcessor(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewES8Server(t)
 
 	// Setup source indices for match, range, geo_match enrich policies
@@ -635,6 +637,7 @@ func TestR68Top2Feat_EnrichAPIAndProcessor(t *testing.T) {
 }
 
 func TestR68Top2Feat_Reindex(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// Setup source indices + closed/blocked indices + data stream + pipeline
@@ -730,6 +733,7 @@ func TestR68Top2Feat_Reindex(t *testing.T) {
 }
 
 func TestR68Top2Feat_Rollover_TermsEnum_ExplainDoc(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewES8Server(t)
 
 	// ---- handleRollover ----
@@ -820,6 +824,7 @@ func TestR68Top2Feat_Rollover_TermsEnum_ExplainDoc(t *testing.T) {
 }
 
 func TestR68Top2Feat_SecurityAPI_RBAC_QueryDSL(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// Open mode checks before security is configured
@@ -993,6 +998,7 @@ func TestR68Top2Feat_SecurityAPI_RBAC_QueryDSL(t *testing.T) {
 }
 
 func TestR68Top2Feat_Transform_CCR_TextStructure_ML(t *testing.T) {
+	t.Parallel()
 	_, h := r68Top2FeatNewServer(t)
 
 	// ---- Transform & TransformAction ----
@@ -1131,6 +1137,7 @@ func TestR68Top2Feat_Transform_CCR_TextStructure_ML(t *testing.T) {
 }
 
 func TestR68Top2Feat_FieldCaps_Templates_Downsample_ESQL(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewES8Server(t)
 
 	// ---- handleFieldCapsRound61 ----
@@ -1487,6 +1494,7 @@ func TestR68Top2Feat_ExtraCoverage(t *testing.T) {
 }
 
 func TestR68Top2Feat_Autoscaling_XPack_MPercolate(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// ---- handleAutoscaling ----
@@ -1768,6 +1776,7 @@ func TestR68Top2Feat_RemoteReindex_Analyze_Mappings_Scroll(t *testing.T) {
 }
 
 func TestR68Top2Feat_ByQuery_SQL_RemainingTargets(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 	r68Top2FeatMustHTTP(t, h, http.MethodPut, "/r68_bq_idx", `{"mappings":{"properties":{"cat":{"type":"keyword"},"score":{"type":"integer"},"note":{"type":"text"}}}}`, http.StatusOK)
 	r68Top2FeatMustHTTP(t, h, http.MethodPut, "/r68_bq_idx2", `{"mappings":{"properties":{"cat":{"type":"keyword"},"score":{"type":"integer"}}}}`, http.StatusOK)
@@ -1885,6 +1894,7 @@ func TestR68Top2Feat_ByQuery_SQL_RemainingTargets(t *testing.T) {
 }
 
 func TestR68Top2Feat_HighYieldTargets(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// 1. handleReindex remaining validation & execution branches
@@ -2023,6 +2033,7 @@ func TestR68Top2Feat_HighYieldTargets(t *testing.T) {
 }
 
 func TestR68Top2Feat_MoreFeatureHandlers(t *testing.T) {
+	t.Parallel()
 	_, h := r68Top2FeatNewServer(t)
 	_, h8 := r68Top2FeatNewES8Server(t)
 
@@ -2212,6 +2223,7 @@ func TestR68Top2Feat_MoreFeatureHandlers(t *testing.T) {
 }
 
 func TestR68Top2Feat_DeepFeatureBranches(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// 1. handleSLMAction (_slm/...)
@@ -2359,6 +2371,7 @@ func TestR68Top2Feat_DeepFeatureBranches(t *testing.T) {
 }
 
 func TestR68Top2Feat_SurgicalUncovered(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// Setup sample indices & data stream
@@ -2491,6 +2504,7 @@ func TestR68Top2Feat_SurgicalUncovered(t *testing.T) {
 }
 
 func TestR68Top2Feat_Over1000(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// 1. restoreSnapshotIndexArtifacts (default_pipeline, final_pipeline, ignore_index_settings wildcard + _none override)
@@ -2594,6 +2608,7 @@ func TestR68Top2Feat_Over1000(t *testing.T) {
 }
 
 func TestR68Top2Feat_FinalTopUp1050(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewServer(t)
 
 	// 1. handleIngestPipeline & validateIngestPipelineProcessors

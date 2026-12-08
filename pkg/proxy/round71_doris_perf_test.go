@@ -76,6 +76,7 @@ func doR71HTTP(t *testing.T, h http.Handler, method, path, body string, hdrs ...
 }
 
 func TestRound71_ArrayPromotionAbortsCleanlyOnExecDDLErrorAndProtectsGeoPoint(t *testing.T) {
+	t.Parallel()
 	baseBe := NewMemoryBackend(false)
 	be := &r71FailAlterBackend{MemoryBackend: baseBe}
 	srv := newR71PerfServer(t, be)
@@ -117,6 +118,7 @@ func TestRound71_ArrayPromotionAbortsCleanlyOnExecDDLErrorAndProtectsGeoPoint(t 
 }
 
 func TestRound71_SteadyStateBulkSkipsLockAndTracksTableKeyModel(t *testing.T) {
+	t.Parallel()
 	be := NewMemoryBackend(false)
 	srv := newR71PerfServer(t, be)
 	srv.SetDorisDDLOptions(schema.DorisDDLOptions{TableKeyModel: "duplicate"})
@@ -155,6 +157,7 @@ func TestRound71_SteadyStateBulkSkipsLockAndTracksTableKeyModel(t *testing.T) {
 }
 
 func TestRound71_ConcurrentProbeFEHealthAndLoadStateVisibility(t *testing.T) {
+	t.Parallel()
 	okFE1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/bootstrap" || r.URL.Path == "/api/health" {
 			w.WriteHeader(http.StatusOK)
@@ -231,6 +234,7 @@ func TestRound71_ConcurrentProbeFEHealthAndLoadStateVisibility(t *testing.T) {
 }
 
 func TestRound71_CatalogSyncSecurityAndStaleEvictionAndServerCloseFlush(t *testing.T) {
+	t.Parallel()
 	be := NewMemoryBackend(false)
 	srvA := newR71PerfServer(t, be)
 	hA := srvA.Handler()
@@ -325,6 +329,7 @@ func TestRound71_CatalogSyncSecurityAndStaleEvictionAndServerCloseFlush(t *testi
 }
 
 func TestRound71_PointLookupSQLRetryAndQueryCacheAndMetrics(t *testing.T) {
+	t.Parallel()
 	b := NewDorisSQLBackend(nil, nil)
 	cands := b.buildPointLookupCandidates(context.Background(), "`es_r71`", "`r71_pt`", "WHERE `_id` = ? LIMIT 1")
 	if len(cands) < 4 || strings.Contains(cands[0], "__DORIS_DELETE_SIGN__") || strings.Contains(cands[1], "__DORIS_DELETE_SIGN__") {

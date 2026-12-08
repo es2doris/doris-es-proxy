@@ -213,8 +213,9 @@ func TestRound74_Cov_SecurityFLSRewriteAndHelpers(t *testing.T) {
 	if redacted == nil || redacted.KNN[0].Field != "__fls_denied_vector_field__" || redacted.PostFilter.MatchNone == nil {
 		t.Fatalf("unexpected redacted request: %+v", redacted)
 	}
-	if rewriteQueryForFLSR74(&esast.Query{}, rule, maxExprDepthR74+1) == nil {
-		t.Fatal("expected depth-capped query returned verbatim")
+	depthRedacted := rewriteQueryForFLSR74(&esast.Query{}, rule, maxExprDepthR74+1)
+	if depthRedacted == nil || depthRedacted.MatchNone == nil {
+		t.Fatalf("expected depth-capped query to fail closed to match_none, got %+v", depthRedacted)
 	}
 }
 

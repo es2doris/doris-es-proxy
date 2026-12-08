@@ -93,6 +93,7 @@ func r68CovAPIKeyHeader(encoded string) [2]string {
 }
 
 func TestRound68Cov_FeaturesPBKDF2AndAuthResolution(t *testing.T) {
+	t.Parallel()
 	// 1. verifyESNativePBKDF2R68 branches
 	salt := []byte("0123456789abcdef")
 	dk, err := pbkdf2.Key(sha512.New, "my-secret-pw", salt, 100, 64)
@@ -424,6 +425,7 @@ func TestRound68Cov_FeaturesPBKDF2AndAuthResolution(t *testing.T) {
 }
 
 func TestRound68Cov_FeaturesRBACIntersectionAndFLS(t *testing.T) {
+	t.Parallel()
 	s, h := newR68CovSecServer(t)
 
 	// 1. extractIndexEntriesSliceR68
@@ -844,6 +846,7 @@ func TestRound68Cov_FeaturesRBACIntersectionAndFLS(t *testing.T) {
 }
 
 func TestRound68Cov_EntsearchHelpersAndBehavioralAnalytics(t *testing.T) {
+	t.Parallel()
 	// 1. Monotonic millis & timestamps
 	m1 := nextEntsearchMillisR68()
 	m2 := nextEntsearchMillisR68()
@@ -1150,6 +1153,7 @@ func TestRound68Cov_EntsearchHelpersAndBehavioralAnalytics(t *testing.T) {
 }
 
 func TestRound68Cov_StackBuiltinsAndDateRangeAST(t *testing.T) {
+	t.Parallel()
 	s, _ := newR68CovSecServer(t)
 
 	dateSchema := &schema.IndexSchema{
@@ -1294,6 +1298,7 @@ func TestRound68Cov_StackBuiltinsAndDateRangeAST(t *testing.T) {
 }
 
 func TestRound68Cov_ConnectorSyncJobFleetAndSearchApp(t *testing.T) {
+	t.Parallel()
 	s, h := newR68CovSecServer(t)
 
 	// 1. Connector CRUD, filtering, pagination, actions, and cascade delete
@@ -1671,6 +1676,7 @@ func TestRound68Cov_ConnectorSyncJobFleetAndSearchApp(t *testing.T) {
 }
 
 func TestRound68Cov_SecurityAPIsRound49Round56Round57(t *testing.T) {
+	t.Parallel()
 	s, h := newR68CovSecServer(t)
 
 	// 1. Users CRUD, password, enable/disable, privileges

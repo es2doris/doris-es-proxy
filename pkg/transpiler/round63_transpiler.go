@@ -110,7 +110,7 @@ func sqlRuntimeSourceDateMillisExpr(scalarStr string) string {
 	noZ := fmt.Sprintf("REPLACE(REPLACE(%s, 'Z', ''), 'z', '')", scalarStr)
 	dt6 := fmt.Sprintf("TRY_CAST(REPLACE(SUBSTRING(%s, 1, 26), 'T', ' ') AS DATETIMEV2(6))", noZ)
 	isoMillis := fmt.Sprintf(
-		"CAST(CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT) AS BIGINT)",
+		"CAST(CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT) AS BIGINT)",
 		dt6, dt6,
 	)
 	return fmt.Sprintf("COALESCE(TRY_CAST(%s AS BIGINT), %s)", scalarStr, isoMillis)
@@ -126,7 +126,7 @@ func sqlRuntimeSourceDateNanosExpr(scalarStr string) string {
 		noZ,
 	)
 	isoNanos := fmt.Sprintf(
-		"CAST(CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000000000 + CAST(MICROSECOND(%s) AS BIGINT) * 1000 + %s AS BIGINT)",
+		"CAST(CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000000000 + CAST(MICROSECOND(%s) AS BIGINT) * 1000 + %s AS BIGINT)",
 		dt6, dt6, subNanoTail,
 	)
 	return fmt.Sprintf("COALESCE(TRY_CAST(%s AS BIGINT), %s)", scalarStr, isoNanos)

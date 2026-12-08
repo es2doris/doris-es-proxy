@@ -104,6 +104,7 @@ func (b *r70TopErrQueryBackend) QueryHits(context.Context, string) ([]HitRow, er
 
 // 1. handleSecurityAPI & handleSecurityRound56
 func TestRound70CovTopup_Features_SecurityAPIAndRound56(t *testing.T) {
+	t.Parallel()
 	s, h := newR70TopFeatServer(t)
 
 	// Unauthenticated requests when auth configured
@@ -339,6 +340,7 @@ func TestRound70CovTopup_Features_SecurityAPIAndRound56(t *testing.T) {
 
 // 2. Snapshot, Rollup, Connector, ML Anomaly/TrainedModels/DataFrame
 func TestRound70CovTopup_Features_AdminMLSnapshotRollupConnector(t *testing.T) {
+	t.Parallel()
 	s, h := newR70TopFeatServer(t)
 
 	// --- Snapshot _restore & _status ---
@@ -616,6 +618,7 @@ func TestRound70CovTopup_Features_AdminMLSnapshotRollupConnector(t *testing.T) {
 
 // 3. FieldCaps, IndexStats, ClusterState, PIT, Wire Decompression
 func TestRound70CovTopup_Features_FieldCapsStatsClusterPITWire(t *testing.T) {
+	t.Parallel()
 	s, h := newR70TopFeatServer(t)
 
 	// --- FieldCaps ---
@@ -802,6 +805,7 @@ func TestRound70CovTopup_Features_FieldCapsStatsClusterPITWire(t *testing.T) {
 
 // 4. ESQL, EQL, RankEval, Special Queries, RRF, SearchLimits, DataStreamsStats, SigText
 func TestRound70CovTopup_Features_QuerySearchAndAggs(t *testing.T) {
+	t.Parallel()
 	s, h := newR70TopFeatServer(t)
 
 	// Setup index with docs
@@ -1252,6 +1256,7 @@ func TestRound70CovTopup_Features_RuntimeHelpersAndEdgePaths(t *testing.T) {
 
 // 6. Deep uncovered branches across SecurityAPI, FieldCaps, SigText, MLT, SearchFields, Downsample
 func TestRound70CovTopup_Features_DeepBranches(t *testing.T) {
+	t.Parallel()
 	s, h := newR70TopFeatServer(t)
 
 	// --- Direct handleSecurityAPI: client_credentials ---

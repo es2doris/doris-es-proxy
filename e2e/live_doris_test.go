@@ -3127,4 +3127,31 @@ func TestLiveApacheDoris_EcosystemWorkflows_E2E(t *testing.T) {
 	if code, body, _ := doHTTP(http.MethodPost, "/_plugins/_ppl", `{"query":"search source=eco_metrics | dedup service | stats dc(service) as svcs"}`, nil); code != http.StatusOK || !strings.Contains(body, `"svcs"`) {
 		t.Fatalf("live PPL dedup + dc failed: %d %s", code, body)
 	}
+
+	// 5. Round 75 Wave 2/3: ES|QL STATS ... WHERE & STD_DEV + CSV, SQL ILIKE/CASE/CAST, OpenSearch cursor + PPL span/fillnull, DROP INDEX mapping update
+	srv.SetESDistribution("elasticsearch")
+	srv.SetTargetESVersion("8.15.5")
+	if code, body, _ := doHTTP(http.MethodPost, "/_query", `{
+		"query": "FROM eco_metrics | STATS total = COUNT(*), fast = COUNT(*) WHERE latency_ms <= 20, sd = STD_DEV(latency_ms) BY service | SORT service ASC"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, `"fast"`) || !strings.Contains(body, `"sd"`) {
+		t.Fatalf("live Round 75 ES|QL STATS WHERE + STD_DEV failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/_query?format=csv", `{
+		"query": "FROM eco_metrics | KEEP service, latency_ms | SORT latency_ms ASC"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, "service,latency_ms") {
+		t.Fatalf("live Round 75 ES|QL CSV failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/_sql", `{
+		"query": "SELECT service, CASE WHEN latency_ms > 20 THEN 'slow' ELSE 'fast' END AS tier, CAST(latency_ms AS BIGINT) AS lat_i FROM eco_metrics WHERE service ILIKE 'AP%' ORDER BY lat_i ASC"
+	}`, nil); code != http.StatusOK || !strings.Contains(body, `"fast"`) {
+		t.Fatalf("live Round 75 SQL ILIKE/CASE/CAST failed: %d %s", code, body)
+	}
+	srv.SetESDistribution("opensearch")
+	srv.SetTargetESVersion("2.15.0")
+	if code, body, _ := doHTTP(http.MethodPost, "/_plugins/_sql", `{"query":"SELECT service FROM eco_metrics ORDER BY service ASC","fetch_size":1}`, nil); code != http.StatusOK || !strings.Contains(body, `"cursor"`) {
+		t.Fatalf("live Round 75 OpenSearch _plugins/_sql cursor failed: %d %s", code, body)
+	}
+	if code, body, _ := doHTTP(http.MethodPost, "/_plugins/_ppl", `{"query":"search source=eco_metrics | fillnull with \"default\" in service | stats count() as cnt by span(latency_ms, 50)"}`, nil); code != http.StatusOK || !strings.Contains(body, `"cnt"`) {
+		t.Fatalf("live Round 75 PPL fillnull+span failed: %d %s", code, body)
+	}
 }

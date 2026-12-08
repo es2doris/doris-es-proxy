@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -4760,14 +4761,85 @@ func matchESQLLike(val, pattern string) bool {
 }
 
 type esqlAggSpec struct {
-	outCol string
-	fn     string
-	arg    string
+	outCol    string
+	fn        string
+	arg       string
+	whereCond string
 }
 
 type esqlGroupSpec struct {
 	outCol string
 	expr   string
+}
+
+// splitESQLStatsAggWhereR75 separates `<aggExpr> WHERE <cond>` at top-level depth outside quotes.
+func splitESQLStatsAggWhereR75(s string) (string, string) {
+	depth := 0
+	inS, inD, inB := false, false, false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inS {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+			} else if ch == '\'' {
+				inS = false
+			}
+			continue
+		}
+		if inD {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+			} else if ch == '"' {
+				inD = false
+			}
+			continue
+		}
+		if inB {
+			if ch == '`' {
+				inB = false
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inS = true
+		case '"':
+			inD = true
+		case '`':
+			inB = true
+		case '(', '[':
+			depth++
+		case ')', ']':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && i+5 <= len(s) && strings.EqualFold(s[i:i+5], "WHERE") {
+				prevOK := i == 0 || unicode.IsSpace(rune(s[i-1])) || s[i-1] == ')'
+				nextOK := i+5 == len(s) || unicode.IsSpace(rune(s[i+5])) || s[i+5] == '('
+				if prevOK && nextOK {
+					return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+5:])
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(s), ""
+}
+
+func splitESQLStatsItemAssignmentR75(rawA string) (string, string, bool) {
+	lhs, rhs, hasEq := splitESQLAssignment(rawA)
+	if !hasEq || lhs == "" {
+		return "", rawA, false
+	}
+	// Guard against unaliased `<agg> WHERE field = val`: an assignment LHS is a column name, not a call/WHERE clause.
+	eqIdx := strings.IndexByte(rawA, '=')
+	if eqIdx > 0 {
+		rawLHS := strings.TrimSpace(rawA[:eqIdx])
+		if len(rawLHS) > 0 && rawLHS[0] != '`' && rawLHS[0] != '"' && strings.ContainsAny(rawLHS, " \t\n\r()") {
+			return "", rawA, false
+		}
+	}
+	return lhs, rhs, true
 }
 
 func splitESQLStatsByClause(s string) (string, string) {
@@ -4974,6 +5046,43 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		return vals, elemType
 
+	case "STD_DEV", "VARIANCE":
+		var nums []float64
+		for _, r := range grpRows {
+			v := evalESQLExpr(arg, r)
+			switch tv := v.(type) {
+			case nil:
+			case []any:
+				for _, el := range tv {
+					if fv, ok := toFloat64(el); ok {
+						nums = append(nums, fv)
+					}
+				}
+			default:
+				if fv, ok := toFloat64(tv); ok {
+					nums = append(nums, fv)
+				}
+			}
+		}
+		if len(nums) == 0 {
+			return nil, "double"
+		}
+		var sum float64
+		for _, x := range nums {
+			sum += x
+		}
+		mean := sum / float64(len(nums))
+		var m2 float64
+		for _, x := range nums {
+			d := x - mean
+			m2 += d * d
+		}
+		variance := m2 / float64(len(nums))
+		if fn == "VARIANCE" {
+			return variance, "double"
+		}
+		return math.Sqrt(variance), "double"
+
 	case "MEDIAN", "PERCENTILE", "MEDIAN_ABSOLUTE_DEVIATION":
 		if v, t, ok := computeESQLMedianOrPercentile(fn, arg, grpRows); ok {
 			return v, t
@@ -5014,7 +5123,7 @@ func computeESQLAggregateWithSummaryR64(fn, arg string, grpRows []map[string]any
 			return val, "unsigned_long"
 		}
 		return val, tName
-	case "AVG", "MEDIAN", "PERCENTILE", "MEDIAN_ABSOLUTE_DEVIATION":
+	case "AVG", "STD_DEV", "VARIANCE", "MEDIAN", "PERCENTILE", "MEDIAN_ABSOLUTE_DEVIATION":
 		return val, "double"
 	case "VALUES", "MIN", "MAX":
 		if staticArgT != "" && staticArgT != "null" && staticArgT != "unsupported" {
@@ -5401,12 +5510,24 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 					if rawA == "" {
 						continue
 					}
-					outCol, callStr, hasEq := splitESQLAssignment(rawA)
+					outCol, callStr, hasEq := splitESQLStatsItemAssignmentR75(rawA)
 					if !hasEq || outCol == "" {
 						outCol = rawA
 						callStr = rawA
 					}
-					fn, arg := parseESQLAggCall(callStr)
+					aggExprStr, whereCond := splitESQLStatsAggWhereR75(callStr)
+					if whereCond != "" {
+						whereCond = rewriteESQLDoubleColonCastsRound63(whereCond)
+						if ambMsg := esqlCheckAmbiguousExprR64(whereCond, fromSummary); ambMsg != "" {
+							writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: "+ambMsg)
+							return
+						}
+						if cntMsg := esqlFindBareCounterColumnR64(whereCond, colTypes); cntMsg != "" {
+							writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: "+cntMsg)
+							return
+						}
+					}
+					fn, arg := parseESQLAggCall(aggExprStr)
 					arg = rewriteESQLDoubleColonCastsRound63(arg)
 					argClean := unquoteESQLIdent(arg)
 					if argClean == "_source" && strings.EqualFold(fn, "COUNT_DISTINCT") {
@@ -5444,7 +5565,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 							fmt.Sprintf("Found 1 problem\nline 1:1: Unknown column [%s]", argClean))
 						return
 					}
-					aggSpecs = append(aggSpecs, esqlAggSpec{outCol: outCol, fn: fn, arg: arg})
+					aggSpecs = append(aggSpecs, esqlAggSpec{outCol: outCol, fn: fn, arg: arg, whereCond: whereCond})
 				}
 			}
 			var grpSpecs []esqlGroupSpec
@@ -5534,7 +5655,18 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				b := buckets[bk]
 				outRow := make(map[string]any, len(aggSpecs)+len(grpSpecs))
 				for _, as := range aggSpecs {
-					val, tName := computeESQLAggregateWithSummaryR64(as.fn, as.arg, b.rows, colTypes, fromSummary)
+					aggRows := b.rows
+					if as.whereCond != "" {
+						filteredRows := make([]map[string]any, 0, len(b.rows))
+						for _, rRow := range b.rows {
+							evalRow := esqlRowWithRawAmbiguousForExprR64(as.whereCond, rRow, fromSummary.ambiguousError)
+							if evalESQLCond(as.whereCond, evalRow) {
+								filteredRows = append(filteredRows, rRow)
+							}
+						}
+						aggRows = filteredRows
+					}
+					val, tName := computeESQLAggregateWithSummaryR64(as.fn, as.arg, aggRows, colTypes, fromSummary)
 					outRow[as.outCol] = val
 					if newColTypes[as.outCol] == "" || (val != nil && tName != "") {
 						newColTypes[as.outCol] = tName
@@ -5977,20 +6109,40 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			format = strings.ToLower(strings.TrimSpace(fStr))
 		}
 	}
-	if format == "csv" || format == "tsv" || format == "txt" {
-		sep := ","
+	if format == "csv" || format == "tsv" {
 		contentType := "text/csv; charset=utf-8"
-		switch format {
-		case "tsv":
-			sep = "\t"
+		var b strings.Builder
+		cw := csv.NewWriter(&b)
+		if format == "tsv" {
 			contentType = "text/tab-separated-values; charset=utf-8"
-		case "txt":
-			sep = " | "
-			contentType = "text/plain; charset=utf-8"
+			cw.Comma = '\t'
+		} else if delim, okD := body["delimiter"].(string); okD && delim != "" {
+			if runes := []rune(delim); len(runes) == 1 {
+				cw.Comma = runes[0]
+			}
 		}
-		if delim, okD := body["delimiter"].(string); okD && delim != "" && format == "csv" {
-			sep = delim
+		_ = cw.Write(activeColOrder)
+		for _, row := range rows {
+			parts := make([]string, 0, len(activeColOrder))
+			for _, c := range activeColOrder {
+				if row[c] == nil {
+					parts = append(parts, "")
+				} else {
+					parts = append(parts, fmt.Sprintf("%v", row[c]))
+				}
+			}
+			_ = cw.Write(parts)
 		}
+		cw.Flush()
+		ensureESCompatHeaders(w, r)
+		w.Header().Set("Content-Type", contentType)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(b.String()))
+		return
+	}
+	if format == "txt" {
+		sep := " | "
+		contentType := "text/plain; charset=utf-8"
 		var b strings.Builder
 		b.WriteString(strings.Join(activeColOrder, sep) + "\n")
 		for _, row := range rows {

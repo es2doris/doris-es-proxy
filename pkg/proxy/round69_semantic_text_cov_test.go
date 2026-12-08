@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound69CovSemanticText_EmbeddingsAndSettingsHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. computeEndpointTextEmbeddingR69: task_settings dims, element_type=byte quantization, non-test_service
 	epByte := map[string]any{
 		"service":       "hugging_face",
@@ -133,6 +134,7 @@ func TestRound69CovSemanticText_EmbeddingsAndSettingsHelpers(t *testing.T) {
 }
 
 func TestRound69CovSemanticText_MappingAndPathHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. indexHasSemanticTextFieldsR69 & mappingPropsHaveSemanticTextR69
 	if indexHasSemanticTextFieldsR69(nil) {
 		t.Fatalf("expected false for nil schema")
@@ -271,6 +273,7 @@ func TestRound69CovSemanticText_MappingAndPathHelpers(t *testing.T) {
 }
 
 func TestRound69CovSemanticText_ValidateMappingSpecsAndChunking(t *testing.T) {
+	t.Parallel()
 	srv, _ := newRound61AdminTestServer(t, "8.15.5")
 	srv.mu.Lock()
 	srv.inferenceEndpoints["dense-4"] = map[string]any{
@@ -529,6 +532,7 @@ func TestRound69CovSemanticText_ValidateMappingSpecsAndChunking(t *testing.T) {
 }
 
 func TestRound69CovSemanticText_ValueCollectionAndPrecomputedValidation(t *testing.T) {
+	t.Parallel()
 	// 1. collectStringsFromFieldValueR69 all branches
 	if _, isNull, err := collectStringsFromFieldValueR69(nil, "f"); !isNull || err != "" {
 		t.Fatalf("expected null=true for nil")
@@ -630,6 +634,7 @@ func TestRound69CovSemanticText_ValueCollectionAndPrecomputedValidation(t *testi
 }
 
 func TestRound69CovSemanticText_DocAndUpdateProcessing(t *testing.T) {
+	t.Parallel()
 	srv, handler := newRound61AdminTestServer(t, "8.15.5")
 	code, _ := doReqR69Semantic(t, handler, http.MethodPut, "/_inference/text_embedding/dense-cov",
 		`{"service":"test_service","service_settings":{"dimensions":4}}`, "")
@@ -810,6 +815,7 @@ func TestRound69CovSemanticText_DocAndUpdateProcessing(t *testing.T) {
 }
 
 func TestRound69CovSemanticText_PreprocessSemanticQueries(t *testing.T) {
+	t.Parallel()
 	srv, handler := newRound61AdminTestServer(t, "8.15.5")
 	code, _ := doReqR69Semantic(t, handler, http.MethodPut, "/_inference/text_embedding/q-dense",
 		`{"service":"test_service","service_settings":{"dimensions":4}}`, "")

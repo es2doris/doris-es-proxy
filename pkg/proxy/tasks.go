@@ -331,6 +331,30 @@ func (tr *taskRegistry) register(action, description string, rps float64, header
 	return entry
 }
 
+func (tr *taskRegistry) cancelAllActiveR75() {
+	if tr == nil {
+		return
+	}
+	tr.mu.RLock()
+	entries := make([]*taskEntry, 0, len(tr.tasks))
+	for _, e := range tr.tasks {
+		entries = append(entries, e)
+	}
+	tr.mu.RUnlock()
+	for _, e := range entries {
+		e.mu.Lock()
+		completed := e.completed
+		cancelFn := e.cancelFn
+		if !completed && e.cancellable {
+			e.cancelled = true
+		}
+		e.mu.Unlock()
+		if !completed && cancelFn != nil {
+			cancelFn()
+		}
+	}
+}
+
 func (tr *taskRegistry) lookup(taskID string) (*taskEntry, bool) {
 	now := time.Now()
 	tr.mu.RLock()
@@ -1190,11 +1214,19 @@ func (s *Server) validateReindexRemoteWhitelistRound60(remoteObj map[string]any)
 // launchAsyncTaskRound60 spawns a background task for wait_for_completion=false on _reindex,
 // _update_by_query, or _delete_by_query after synchronous pre-flight validation has passed.
 func (s *Server) launchAsyncTaskRound60(w http.ResponseWriter, r *http.Request, bodyBytes []byte, action, description string, rps float64, execSync func(http.ResponseWriter, *http.Request)) {
+	if s.IsReadyzDraining() {
+		writeESError(w, http.StatusServiceUnavailable, "es_rejected_execution_exception", "rejected execution of async task: node is shutting down")
+		return
+	}
 	if !s.acquireAsyncTaskSlot() {
 		writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "rejected execution of async task: maximum concurrent async tasks reached")
 		return
 	}
-	bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	baseCtx := s.shutdownCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	bgCtx, cancel := context.WithTimeout(baseCtx, 15*time.Minute)
 	if meta, ok := TraceMetaFromContext(r.Context()); ok {
 		bgCtx = WithTraceMeta(bgCtx, meta)
 	}

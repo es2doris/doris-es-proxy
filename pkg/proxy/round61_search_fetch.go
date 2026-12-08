@@ -94,6 +94,15 @@ func validateSingleKNNClauseR61Search(kq *esast.KNNQuery) (int, string, string) 
 			return http.StatusBadRequest, "illegal_argument_exception", "[num_candidates] cannot be greater than [10000]"
 		}
 	}
+	if kq.MinScore != nil && (math.IsNaN(*kq.MinScore) || math.IsInf(*kq.MinScore, 0)) {
+		return http.StatusBadRequest, "illegal_argument_exception", "[knn] [min_score] must be a finite number"
+	}
+	if kq.MaxDistance != nil && (math.IsNaN(*kq.MaxDistance) || math.IsInf(*kq.MaxDistance, 0) || *kq.MaxDistance < 0) {
+		return http.StatusBadRequest, "illegal_argument_exception", "[knn] [max_distance] must be a finite non-negative number"
+	}
+	if kq.MinScore != nil && kq.MaxDistance != nil {
+		return http.StatusBadRequest, "illegal_argument_exception", "[knn] cannot specify both [min_score] and [max_distance]"
+	}
 	if hasK && hasNC && kq.K > kq.NumCandidates {
 		return http.StatusBadRequest, "illegal_argument_exception", "[num_candidates] cannot be less than [k]"
 	}
@@ -1184,44 +1193,7 @@ func lookupRawPropertyWithMultiFieldR61Search(idxSchema *schema.IndexSchema, fie
 	if idxSchema == nil || idxSchema.RawMapping == nil {
 		return esast.FieldProperty{}, false
 	}
-	parts := strings.Split(fieldPath, ".")
-	var walk func(props map[string]esast.FieldProperty, segs []string) (esast.FieldProperty, bool)
-	walk = func(props map[string]esast.FieldProperty, segs []string) (esast.FieldProperty, bool) {
-		if len(segs) == 0 || len(props) == 0 {
-			return esast.FieldProperty{}, false
-		}
-		if fp, ok := props[segs[0]]; ok {
-			if len(segs) == 1 {
-				return fp, true
-			}
-			if len(segs) == 2 && len(fp.Fields) > 0 {
-				if mfp, okM := fp.Fields[segs[1]]; okM {
-					return mfp, true
-				}
-			}
-			if sub, okSub := walk(fp.Properties, segs[1:]); okSub {
-				return sub, true
-			}
-		}
-		for i := len(segs); i >= 2; i-- {
-			joined := strings.Join(segs[:i], ".")
-			if fp, ok := props[joined]; ok {
-				if i == len(segs) {
-					return fp, true
-				}
-				if i == len(segs)-1 && len(fp.Fields) > 0 {
-					if mfp, okM := fp.Fields[segs[len(segs)-1]]; okM {
-						return mfp, true
-					}
-				}
-				if sub, okSub := walk(fp.Properties, segs[i:]); okSub {
-					return sub, true
-				}
-			}
-		}
-		return esast.FieldProperty{}, false
-	}
-	return walk(idxSchema.RawMapping.Properties, parts)
+	return esast.LookupFieldPropertyByPath(idxSchema.RawMapping.Properties, fieldPath)
 }
 
 // extractHitIgnoredFieldsR61Search extracts sorted `_ignored` field names recorded during shredding

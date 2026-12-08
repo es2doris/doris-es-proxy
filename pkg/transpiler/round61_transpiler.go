@@ -659,6 +659,66 @@ func PassesESVectorSimilarity(docVec, queryVec []float64, metric, elemType strin
 	}
 }
 
+// PassesKNNRadialThresholdsR75 checks whether `(docVec, queryVec)` satisfies ES `similarity`
+// and OpenSearch radial `min_score` / `max_distance` bounds.
+func PassesKNNRadialThresholdsR75(docVec, queryVec []float64, metric, elemType string, similarity, minScore, maxDistance *float64) bool {
+	if similarity != nil && !PassesESVectorSimilarity(docVec, queryVec, metric, elemType, *similarity) {
+		return false
+	}
+	if minScore != nil {
+		sc, ok := ComputeESVectorScore(docVec, queryVec, metric, elemType)
+		if !ok || sc < *minScore {
+			return false
+		}
+	}
+	if maxDistance != nil {
+		if len(docVec) == 0 || len(docVec) != len(queryVec) {
+			return false
+		}
+		et := strings.ToLower(strings.TrimSpace(elemType))
+		m := strings.ToLower(strings.TrimSpace(metric))
+		if m == "" {
+			if et == "bit" {
+				m = "l2_norm"
+			} else {
+				m = "cosine"
+			}
+		}
+		dim := len(queryVec)
+		switch {
+		case et == "bit", m == "l2_norm", m == "l2":
+			var l2Sq float64
+			for i := 0; i < dim; i++ {
+				d := docVec[i] - queryVec[i]
+				l2Sq += d * d
+			}
+			if et == "bit" {
+				return l2Sq <= *maxDistance
+			}
+			return math.Sqrt(l2Sq) <= *maxDistance
+		case m == "dot_product", m == "max_inner_product":
+			var ip float64
+			for i := 0; i < dim; i++ {
+				ip += docVec[i] * queryVec[i]
+			}
+			return (1.0 - ip) <= *maxDistance
+		default: // cosine distance = 1 - cosine_similarity
+			var dot, normA, normB float64
+			for i := 0; i < dim; i++ {
+				dot += docVec[i] * queryVec[i]
+				normA += docVec[i] * docVec[i]
+				normB += queryVec[i] * queryVec[i]
+			}
+			if normA == 0 || normB == 0 {
+				return false
+			}
+			dist := 1.0 - (dot / (math.Sqrt(normA) * math.Sqrt(normB)))
+			return dist <= *maxDistance
+		}
+	}
+	return true
+}
+
 // NestedKNNChildHit represents one matched nested child vector and its similarity score.
 type NestedKNNChildHit struct {
 	Offset int
@@ -677,6 +737,19 @@ func EvaluateNestedKNNParentScore(
 	similarity *float64,
 	boost float64,
 ) (bestScore float64, matched bool, childHits []NestedKNNChildHit) {
+	return EvaluateNestedKNNParentScoreWithRadialR75(children, relVectorField, queryVec, metric, elemType, similarity, nil, nil, boost)
+}
+
+// EvaluateNestedKNNParentScoreWithRadialR75 evaluates nested/flat vectors with similarity,
+// min_score, and max_distance radial filters applied.
+func EvaluateNestedKNNParentScoreWithRadialR75(
+	children []map[string]any,
+	relVectorField string,
+	queryVec []float64,
+	metric, elemType string,
+	similarity, minScore, maxDistance *float64,
+	boost float64,
+) (bestScore float64, matched bool, childHits []NestedKNNChildHit) {
 	for idx, ch := range children {
 		if ch == nil {
 			continue
@@ -689,7 +762,7 @@ func EvaluateNestedKNNParentScore(
 		if !ok || len(docVec) != len(queryVec) {
 			continue
 		}
-		if similarity != nil && !PassesESVectorSimilarity(docVec, queryVec, metric, elemType, *similarity) {
+		if !PassesKNNRadialThresholdsR75(docVec, queryVec, metric, elemType, similarity, minScore, maxDistance) {
 			continue
 		}
 		sc, ok := ComputeESVectorScore(docVec, queryVec, metric, elemType)
@@ -797,6 +870,7 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 	}
 
 	// Validate k / num_candidates limits and compute effective top-k bound.
+	isRadialWithoutK := !kq.HasK && kq.K == 0 && (kq.MinScore != nil || kq.MaxDistance != nil)
 	topLimit := 0
 	if t.inTopLevelKNN {
 		if kq.K < 0 {
@@ -829,7 +903,9 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 			}
 			return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
 		}
-		topLimit = effK
+		if !isRadialWithoutK {
+			topLimit = effK
+		}
 	} else {
 		if kq.K < 0 {
 			if t.searchErr == nil {
@@ -855,7 +931,7 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 				return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
 			}
 			topLimit = kq.K
-		} else {
+		} else if !isRadialWithoutK {
 			effSize := t.activeRequestSize
 			if effSize <= 0 {
 				effSize = 10
@@ -1039,12 +1115,35 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 	buildScoreAndSimSQL := func(colExpr string) (baseCond, rawScoreExpr, simCond string) {
 		baseCond = fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) = %d)", colExpr, colExpr, dim)
 		safeCol := fmt.Sprintf("IF(array_size(%s) = %d, %s, %s)", colExpr, dim, colExpr, vecLit)
+		var simParts []string
+		addRadialPredicates := func(distOrIPExpr string, isCosine, isL2, isIP, isBit bool) {
+			if kq.MinScore != nil {
+				simParts = append(simParts, fmt.Sprintf("(%s >= %s)", rawScoreExpr, strconv.FormatFloat(*kq.MinScore, 'f', -1, 64)))
+			}
+			if kq.MaxDistance != nil {
+				switch {
+				case isBit:
+					simParts = append(simParts, fmt.Sprintf("(POW(%s, 2) <= %s)", distOrIPExpr, strconv.FormatFloat(*kq.MaxDistance, 'f', -1, 64)))
+				case isL2:
+					effDist := quantizedL2SimThresholdR65(*kq.MaxDistance, b)
+					simParts = append(simParts, fmt.Sprintf("(%s <= %s)", distOrIPExpr, strconv.FormatFloat(effDist, 'f', -1, 64)))
+				case isIP:
+					simParts = append(simParts, fmt.Sprintf("((1.0 - (%s)) <= %s)", distOrIPExpr, strconv.FormatFloat(*kq.MaxDistance, 'f', -1, 64)))
+				case isCosine:
+					simParts = append(simParts, fmt.Sprintf("(%s <= %s)", distOrIPExpr, strconv.FormatFloat(*kq.MaxDistance, 'f', -1, 64)))
+				}
+			}
+			if len(simParts) > 0 {
+				simCond = strings.Join(simParts, " AND ")
+			}
+		}
 		if elemType == "bit" {
 			l2Expr := fmt.Sprintf("L2_DISTANCE(%s, %s)", safeCol, vecLit)
 			rawScoreExpr = fmt.Sprintf("((%d.0 - POW(%s, 2)) / %d.0)", dim, l2Expr, dim)
 			if kq.Similarity != nil {
-				simCond = fmt.Sprintf("(%s >= %s)", rawScoreExpr, strconv.FormatFloat(*kq.Similarity, 'f', -1, 64))
+				simParts = append(simParts, fmt.Sprintf("(%s >= %s)", rawScoreExpr, strconv.FormatFloat(*kq.Similarity, 'f', -1, 64)))
 			}
+			addRadialPredicates(l2Expr, false, false, false, true)
 			return baseCond, rawScoreExpr, simCond
 		}
 		switch metric {
@@ -1056,8 +1155,9 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 			rawScoreExpr = fmt.Sprintf("(1.0 / (1.0 + POW(%s, 2)))", dExpr)
 			if kq.Similarity != nil {
 				effSim := quantizedL2SimThresholdR65(*kq.Similarity, b)
-				simCond = fmt.Sprintf("(%s <= %s)", dExpr, strconv.FormatFloat(effSim, 'f', -1, 64))
+				simParts = append(simParts, fmt.Sprintf("(%s <= %s)", dExpr, strconv.FormatFloat(effSim, 'f', -1, 64)))
 			}
+			addRadialPredicates(dExpr, false, true, false, false)
 		case "dot_product":
 			if nctx == nil && t.isANNVectorColumnR70(b) {
 				baseCond = t.vectorFieldExistsPredR70(resolvedField, b)
@@ -1070,8 +1170,9 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 				rawScoreExpr = fmt.Sprintf("GREATEST((1.0 + (%s)) / 2.0, 0.0)", ipExpr)
 			}
 			if kq.Similarity != nil {
-				simCond = fmt.Sprintf("(%s >= %s)", ipExpr, strconv.FormatFloat(*kq.Similarity, 'f', -1, 64))
+				simParts = append(simParts, fmt.Sprintf("(%s >= %s)", ipExpr, strconv.FormatFloat(*kq.Similarity, 'f', -1, 64)))
 			}
+			addRadialPredicates(ipExpr, false, false, true, false)
 		case "max_inner_product":
 			if nctx == nil && t.isANNVectorColumnR70(b) {
 				baseCond = t.vectorFieldExistsPredR70(resolvedField, b)
@@ -1079,16 +1180,18 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 			ipExpr := fmt.Sprintf("INNER_PRODUCT(%s, %s)", safeCol, vecLit)
 			rawScoreExpr = fmt.Sprintf("IF(%s < 0, 1.0 / (1.0 - (%s)), (%s) + 1.0)", ipExpr, ipExpr, ipExpr)
 			if kq.Similarity != nil {
-				simCond = fmt.Sprintf("(%s >= %s)", ipExpr, strconv.FormatFloat(*kq.Similarity, 'f', -1, 64))
+				simParts = append(simParts, fmt.Sprintf("(%s >= %s)", ipExpr, strconv.FormatFloat(*kq.Similarity, 'f', -1, 64)))
 			}
+			addRadialPredicates(ipExpr, false, false, true, false)
 		default: // cosine: guard against zero-norm dynamic/unindexed vectors
 			baseCond, safeCol = buildCosineSafeExprsR61(colExpr, vecLit, dim)
 			cdExpr := fmt.Sprintf("COSINE_DISTANCE(%s, %s)", safeCol, vecLit)
 			rawScoreExpr = fmt.Sprintf("GREATEST((2.0 - (%s)) / 2.0, 0.0)", cdExpr)
 			if kq.Similarity != nil {
 				maxDist := 1.0 - *kq.Similarity
-				simCond = fmt.Sprintf("(%s <= %s)", cdExpr, strconv.FormatFloat(maxDist, 'f', -1, 64))
+				simParts = append(simParts, fmt.Sprintf("(%s <= %s)", cdExpr, strconv.FormatFloat(maxDist, 'f', -1, 64)))
 			}
+			addRadialPredicates(cdExpr, true, false, false, false)
 		}
 		return baseCond, rawScoreExpr, simCond
 	}
@@ -1271,37 +1374,6 @@ func buildZeroVectorLiteralR61(dim int) string {
 	return fmt.Sprintf("CAST([%s] AS ARRAY<FLOAT>)", strings.Join(parts, ", "))
 }
 
-func lookupRawFieldPropertyR67(props map[string]esast.FieldProperty, parts []string) (esast.FieldProperty, bool) {
-	if len(props) == 0 || len(parts) == 0 {
-		return esast.FieldProperty{}, false
-	}
-	if fp, ok := props[parts[0]]; ok {
-		if len(parts) == 1 {
-			return fp, true
-		}
-		if sub, okSub := lookupRawFieldPropertyR67(fp.Properties, parts[1:]); okSub {
-			return sub, true
-		}
-		if len(parts) == 2 && len(fp.Fields) > 0 {
-			if sfp, okF := fp.Fields[parts[1]]; okF {
-				return sfp, true
-			}
-		}
-	}
-	for i := len(parts); i >= 2; i-- {
-		joined := strings.Join(parts[:i], ".")
-		if fp, ok := props[joined]; ok {
-			if i == len(parts) {
-				return fp, true
-			}
-			if sub, okSub := lookupRawFieldPropertyR67(fp.Properties, parts[i:]); okSub {
-				return sub, true
-			}
-		}
-	}
-	return esast.FieldProperty{}, false
-}
-
 func isQuantizedVectorForANNR67(s *schema.IndexSchema, resolvedField string, b schema.FieldBinding) bool {
 	if b.VectorIndexOptions == nil {
 		return false
@@ -1316,7 +1388,7 @@ func isQuantizedVectorForANNR67(s *schema.IndexSchema, resolvedField string, b s
 		if s == nil || s.RawMapping == nil {
 			return true
 		}
-		if prop, ok := lookupRawFieldPropertyR67(s.RawMapping.Properties, strings.Split(resolvedField, ".")); ok {
+		if prop, ok := esast.LookupFieldPropertyByPath(s.RawMapping.Properties, resolvedField); ok {
 			return prop.IndexOptions != nil
 		}
 		return true
@@ -2359,7 +2431,7 @@ func (t *Transpiler) compileMoreLikeThisRound61(mlt *esast.MoreLikeThisQuery, in
 			for _, id := range excludedIDs {
 				quotedIDs = append(quotedIDs, quoteStr(id))
 			}
-			w := fmt.Sprintf("`_id` NOT IN (%s)", strings.Join(quotedIDs, ", "))
+			w := formatChunkedInListR75("`_id`", quotedIDs, true)
 			return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: "1.0"}
 		}
 		return CompiledQuery{WhereSQL: "TRUE", SafeWhereSQL: "TRUE", ScoreSQL: "1.0"}
@@ -2441,7 +2513,7 @@ func (t *Transpiler) compileMoreLikeThisRound61(mlt *esast.MoreLikeThisQuery, in
 		for _, id := range excludedIDs {
 			quotedIDs = append(quotedIDs, quoteStr(id))
 		}
-		exclCond := fmt.Sprintf("`_id` NOT IN (%s)", strings.Join(quotedIDs, ", "))
+		exclCond := formatChunkedInListR75("`_id`", quotedIDs, true)
 		whereSQL = fmt.Sprintf("(%s AND %s)", whereSQL, exclCond)
 		safeWhereSQL = fmt.Sprintf("(%s AND %s)", safeWhereSQL, exclCond)
 	}

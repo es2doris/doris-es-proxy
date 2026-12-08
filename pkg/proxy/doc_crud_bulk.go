@@ -1853,6 +1853,10 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 	} else {
 		updReq.MetaVersion = 1
 	}
+	if updReq.Script != nil && len(s.effectiveFLSRulesForTargetsR73(r, []string{indexName}, rawReqIndex)) > 0 {
+		writeESError(w, http.StatusForbidden, "security_exception", "scripted updates are unauthorized when field-level security is active on ["+indexName+"]")
+		return
+	}
 	if found && updReq.Script != nil {
 		scCopy := *updReq.Script
 		nextParams := make(map[string]any, len(scCopy.Params)+1)
@@ -2414,7 +2418,12 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 	if !okAuthUBQ {
 		return
 	}
-	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+	aliasFilters = s.applyDynamicDLSFiltersWithPrivsR72(r, targets, aliasFilters, []string{"write", "index", "manage", "all", "read"})
+	ubqFLSRules := s.effectiveFLSRulesForTargetsR73(r, targets, lookupIndex)
+	if body.Script != nil && len(ubqFLSRules) > 0 {
+		writeESError(w, http.StatusForbidden, "security_exception", "scripted _update_by_query is unauthorized when field-level security is active")
+		return
+	}
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -2555,6 +2564,9 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 		tr := transpiler.NewTranspiler(idxSchema, s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, nil))
 		var searchAfter []any
 		effQuery := combineQueryWithAliasFilter(body.Query, aliasFilters[indexName])
+		if len(ubqFLSRules) > 0 && effQuery != nil {
+			effQuery = redactSearchRequestForFLSR74(&esast.SearchRequest{Query: effQuery}, indexName, ubqFLSRules, []string{indexName}).Query
+		}
 		hasRuntimeQueryScript := queryHasRuntimeScript(effQuery)
 		urlRouting := strings.TrimSpace(r.URL.Query().Get("routing"))
 		effSearchRouting := s.resolveEffectiveReadRouting(rawIndex, indexName, urlRouting)
@@ -3255,7 +3267,8 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 	if !okAuthDBQ {
 		return
 	}
-	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+	aliasFilters = s.applyDynamicDLSFiltersWithPrivsR72(r, targets, aliasFilters, []string{"delete", "write", "manage", "all", "read"})
+	dbqFLSRules := s.effectiveFLSRulesForTargetsR73(r, targets, lookupIndex)
 	for _, idx := range targets {
 		if s.isIndexClosed(idx) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", idx))
@@ -3378,6 +3391,9 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 		tr := transpiler.NewTranspiler(idxSchema, s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, nil))
 		var searchAfter []any
 		effQuery := combineQueryWithAliasFilter(body.Query, aliasFilters[indexName])
+		if len(dbqFLSRules) > 0 && effQuery != nil {
+			effQuery = redactSearchRequestForFLSR74(&esast.SearchRequest{Query: effQuery}, indexName, dbqFLSRules, []string{indexName}).Query
+		}
 		hasRuntimeQueryScript := queryHasRuntimeScript(effQuery)
 		effSearchRouting := s.resolveEffectiveReadRouting(rawIndex, indexName, strings.TrimSpace(r.URL.Query().Get("routing")))
 		idxBatches := 0
@@ -3996,7 +4012,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	fetchErrByIndex := make(map[string]error)
 	for idxName, ids := range idsToFetchByIndex {
 		idxSchema := s.getOrCompileReadOnlySchema(r.Context(), idxName)
-		_ = s.coalescer.FlushTable(r.Context(), idxSchema.DorisTable)
+		_ = s.coalescer.FlushTableIfAnyDocPending(r.Context(), idxSchema.DorisTable, ids)
 		tombMap := make(map[string]int64)
 		for _, id := range ids {
 			if extVer, hasExt := s.getDocExternalTombstone(idxName, id); hasExt {
@@ -4021,6 +4037,78 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			existingByIndex[idxName] = m
 			initialExistingByIndex[idxName] = initCopy
+		}
+	}
+
+	checkedTSDBIDs := make(map[string]map[string]bool)
+	tsdbIDsByIdx := make(map[string][]string)
+	tsdbSchemaByIdx := make(map[string]*schema.IndexSchema)
+	for opIdx, op := range ops {
+		if opErrStatus[opIdx] != 0 || op.ParseErr != "" || op.Index == "" || (op.Action != "index" && op.Action != "create") {
+			continue
+		}
+		tIdx, _, wErr := s.resolveWriteIndexWithFilter(op.Index)
+		if wErr != nil || tIdx == "" || s.isIndexClosed(tIdx) {
+			continue
+		}
+		sc := preEvolvedBatchSchemas[tIdx]
+		if sc == nil {
+			sc = s.getOrCompileReadOnlySchema(r.Context(), tIdx)
+		}
+		if sc == nil || sc.IndexMode != "time_series" {
+			continue
+		}
+		explicitOpID := ""
+		if hadExplicitID[opIdx] {
+			explicitOpID = op.ID
+		}
+		opRouting := strings.TrimSpace(op.Routing)
+		if opRouting == "" {
+			opRouting = strings.TrimSpace(r.URL.Query().Get("routing"))
+		}
+		tsID, _, tsSt, _, _ := s.prepareTSDBDocWriteR61CRUD(sc, tIdx, explicitOpID, opRouting, op.Source)
+		if tsSt != 0 || tsID == "" {
+			continue
+		}
+		if _, cached := existingByIndex[tIdx][tsID]; cached {
+			continue
+		}
+		if checkedTSDBIDs[tIdx] == nil {
+			checkedTSDBIDs[tIdx] = make(map[string]bool)
+		}
+		if checkedTSDBIDs[tIdx][tsID] {
+			continue
+		}
+		checkedTSDBIDs[tIdx][tsID] = true
+		tsdbIDsByIdx[tIdx] = append(tsdbIDsByIdx[tIdx], tsID)
+		tsdbSchemaByIdx[tIdx] = sc
+	}
+	for tIdx, tsIDs := range tsdbIDsByIdx {
+		sc := tsdbSchemaByIdx[tIdx]
+		if sc == nil || len(tsIDs) == 0 {
+			continue
+		}
+		_ = s.coalescer.FlushTableIfAnyDocPending(r.Context(), sc.DorisTable, tsIDs)
+		if m, err := s.backend.GetDocsByIDs(r.Context(), sc.DorisDB, sc.DorisTable, tsIDs); err == nil {
+			if len(m) > 0 {
+				if existingByIndex[tIdx] == nil {
+					existingByIndex[tIdx] = make(map[string]HitRow, len(m))
+				}
+				if initialExistingByIndex[tIdx] == nil {
+					initialExistingByIndex[tIdx] = make(map[string]HitRow, len(m))
+				}
+				for id, hr := range m {
+					if rt := s.getDocRouting(tIdx, id); rt != "" {
+						hr.Routing = rt
+					}
+					hr.SeqNo = s.getDocSeqNo(tIdx, id, hr.Version)
+					hr.HasSeqNo = true
+					existingByIndex[tIdx][id] = hr
+					initialExistingByIndex[tIdx][id] = hr
+				}
+			}
+		} else if !isDorisMissingTableErrorR72(err) {
+			delete(checkedTSDBIDs, tIdx)
 		}
 	}
 
@@ -4479,7 +4567,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			op.AutoGeneratedID = false
 			effRouting = tsRHash
 			roSchema = preEvolvedSchema
-			if _, cached := existingByIndex[targetIndex][op.ID]; !cached {
+			if _, cached := existingByIndex[targetIndex][op.ID]; !cached && !checkedTSDBIDs[targetIndex][op.ID] {
 				if dbHit, dbFound, dbErr := s.backend.GetDocByID(r.Context(), preEvolvedSchema.DorisDB, preEvolvedSchema.DorisTable, op.ID); dbErr == nil && dbFound && dbHit != nil {
 					if existingByIndex[targetIndex] == nil {
 						existingByIndex[targetIndex] = make(map[string]HitRow)
@@ -4739,6 +4827,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			if effRouting == "" && found {
 				effRouting = getPendingOrStoredRouting(targetIndex, op.ID)
+			}
+			if upd.Script != nil && len(s.effectiveFLSRulesForTargetsR73(r, []string{targetIndex}, targetIndex)) > 0 {
+				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", "scripted bulk updates are unauthorized when field-level security is active on ["+targetIndex+"]")
+				continue
 			}
 			var baseSrc json.RawMessage
 			upd.MetaID = op.ID
@@ -5098,7 +5190,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				op.ID = tsID
 				op.AutoGeneratedID = false
 				effRouting = tsRHash
-				if _, cached := existingByIndex[targetIndex][op.ID]; !cached {
+				if _, cached := existingByIndex[targetIndex][op.ID]; !cached && !checkedTSDBIDs[targetIndex][op.ID] {
 					if dbHit, dbFound, dbErr := s.backend.GetDocByID(r.Context(), idxSchema.DorisDB, idxSchema.DorisTable, op.ID); dbErr == nil && dbFound && dbHit != nil {
 						if existingByIndex[targetIndex] == nil {
 							existingByIndex[targetIndex] = make(map[string]HitRow)
@@ -5456,7 +5548,17 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		totalBufBytes := 0
+		for _, pr := range preparedRows {
+			if pr.deleted && physHandled {
+				continue
+			}
+			totalBufBytes += len(pr.line) + 1
+		}
 		var buf bytes.Buffer
+		if totalBufBytes > 0 {
+			buf.Grow(totalBufBytes)
+		}
 		preparedDocIDs := make([]string, 0, len(preparedRows))
 		for _, pr := range preparedRows {
 			if pr.deleted && physHandled {

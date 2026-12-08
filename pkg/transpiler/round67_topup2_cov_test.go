@@ -305,14 +305,14 @@ func TestRound67TopUp2Tr_PredicatesGeoSortAndScripts(t *testing.T) {
 	lambdaCtx := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}
 	nestedArrCtx := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: false}
 
-	// 1. lookupRawFieldPropertyR67 dotted properties
+	// 1. esast.LookupFieldPropertyBySegments dotted properties
 	props := map[string]esast.FieldProperty{
 		"a.b": {Type: "keyword", Properties: map[string]esast.FieldProperty{"c": {Type: "long"}}},
 	}
-	if fp, ok := lookupRawFieldPropertyR67(props, []string{"a", "b"}); !ok || fp.Type != "keyword" {
+	if fp, ok := esast.LookupFieldPropertyBySegments(props, []string{"a", "b"}); !ok || fp.Type != "keyword" {
 		t.Fatalf("expected dotted match a.b, got (%+v, %v)", fp, ok)
 	}
-	if fp, ok := lookupRawFieldPropertyR67(props, []string{"a", "b", "c"}); !ok || fp.Type != "long" {
+	if fp, ok := esast.LookupFieldPropertyBySegments(props, []string{"a", "b", "c"}); !ok || fp.Type != "long" {
 		t.Fatalf("expected dotted nested match a.b.c, got (%+v, %v)", fp, ok)
 	}
 

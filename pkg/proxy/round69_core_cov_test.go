@@ -67,6 +67,7 @@ func basicHdrCovCoreR69(user, pass string) map[string]string {
 }
 
 func TestRound69CovCore_BulkTSDBSemanticRBACAndUpdateConflicts(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovCoreR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"
@@ -204,6 +205,7 @@ func TestRound69CovCore_BulkTSDBSemanticRBACAndUpdateConflicts(t *testing.T) {
 }
 
 func TestRound69CovCore_SearchScriptsInnerHitsDataStreamAndResolve(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovCoreR69(t)
 
 	// Index with nested, token_count, constant_keyword, alias, runtime fields

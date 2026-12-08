@@ -1,3 +1,22 @@
+{{- /*
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+*/ -}}
+
 {{- if .Values.serviceMonitor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -17,9 +36,17 @@ spec:
       path: /metrics
       {{- if .Values.tls.enabled }}
       scheme: https
-      {{- if and .Values.serviceMonitor.tlsConfig .Values.serviceMonitor.tlsConfig.insecureSkipVerify }}
+      {{- if and .Values.serviceMonitor.tlsConfig (or .Values.serviceMonitor.tlsConfig.insecureSkipVerify .Values.serviceMonitor.tlsConfig.caFile .Values.serviceMonitor.tlsConfig.serverName) }}
       tlsConfig:
+        {{- if .Values.serviceMonitor.tlsConfig.insecureSkipVerify }}
         insecureSkipVerify: true
+        {{- end }}
+        {{- if .Values.serviceMonitor.tlsConfig.caFile }}
+        caFile: {{ .Values.serviceMonitor.tlsConfig.caFile | quote }}
+        {{- end }}
+        {{- if .Values.serviceMonitor.tlsConfig.serverName }}
+        serverName: {{ .Values.serviceMonitor.tlsConfig.serverName | quote }}
+        {{- end }}
       {{- end }}
       {{- end }}
       {{- $authSecretName := default (include "doris-es-proxy.fullname" .) .Values.auth.existingSecret }}
@@ -44,11 +71,13 @@ spec:
           name: {{ $authSecretName }}
           key: {{ $apiKeyKey }}
       {{- else if .Values.auth.existingSecret }}
-      authorization:
-        type: ApiKey
-        credentials:
+      basicAuth:
+        username:
           name: {{ $authSecretName }}
-          key: {{ $apiKeyKey }}
+          key: {{ $basicUserKey }}
+        password:
+          name: {{ $authSecretName }}
+          key: {{ $basicPassKey }}
       {{- end }}
       interval: {{ .Values.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}

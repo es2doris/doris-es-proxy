@@ -384,8 +384,8 @@ func TestRound62CLISecurityHardening(t *testing.T) {
 	if strings.Contains(fallbackRedacted, "topsecret") || strings.ContainsAny(fallbackRedacted, "\r\n") {
 		t.Fatalf("expected fallback redaction and CR/LF stripping, got %q", fallbackRedacted)
 	}
-	if got := escapeDorisBacktickIdent("es`db"); strings.Contains(got, "`") && !strings.Contains(got, "``") {
-		t.Fatalf("expected unescaped backticks never present in escapeDorisBacktickIdent, got %q", got)
+	if got := schema.EscapeDorisBacktickIdent("es`db"); strings.Contains(got, "`") && !strings.Contains(got, "``") {
+		t.Fatalf("expected unescaped backticks never present in EscapeDorisBacktickIdent, got %q", got)
 	}
 
 	t.Setenv("DORIS_ES_REINDEX_REMOTE_WHITELIST", "es1.prod:9200,es2.prod:9200")
@@ -1178,14 +1178,14 @@ func TestRound67_SleepSubcommand(t *testing.T) {
 }
 
 func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
-	if version != "v0.30.0" {
-		t.Fatalf("expected version v0.30.0, got %q", version)
+	if version != "v0.31.0" {
+		t.Fatalf("expected version v0.31.0, got %q", version)
 	}
 	var verBuf bytes.Buffer
 	if err := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &verBuf, &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("version subcommand failed: %v", err)
 	}
-	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.30.0" {
+	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.31.0" {
 		t.Fatalf("unexpected version output: %q", verBuf.String())
 	}
 

@@ -939,32 +939,33 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 
 		var msearchPipeline map[string]any
 		hdrPipe := strings.TrimSpace(hdr.SearchPipeline)
-		if hdrPipe != "_none" && (r.URL == nil || !r.URL.Query().Has("search_pipeline") || strings.TrimSpace(r.URL.Query().Get("search_pipeline")) != "_none") {
-			var spID string
-			var explicitNone bool
-			if r.URL != nil && r.URL.Query().Has("search_pipeline") {
-				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, nil)
-			} else if hdrPipe != "" {
-				spID = hdrPipe
-			} else {
-				var spTargets []string
-				resolvedSPTargets := s.resolveTargetIndices(targetIdx)
-				if len(resolvedSPTargets) > 0 {
-					if authSP, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, targetIdx, resolvedSPTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
-						spTargets = authSP
-					}
+		var spID string
+		var explicitNone bool
+		switch {
+		case hdrPipe == "_none":
+			explicitNone = true
+		case hdrPipe != "":
+			spID = hdrPipe
+		case r.URL != nil && r.URL.Query().Has("search_pipeline"):
+			spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, nil)
+		default:
+			var spTargets []string
+			resolvedSPTargets := s.resolveTargetIndices(targetIdx)
+			if len(resolvedSPTargets) > 0 {
+				if authSP, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, targetIdx, resolvedSPTargets, []string{"read", "manage", "all"}); rbacSt == 0 {
+					spTargets = authSP
 				}
-				spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, spTargets)
 			}
-			if !explicitNone && spID != "" {
-				pl := s.getSearchPipelineCopyR71(spID)
-				if pl == nil {
-					responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", spID), ""))
-					continue
-				}
-				msearchPipeline = pl
-				bodyLine = applySearchPipelineRequestProcessorsR71(pl, bodyLine)
+			spID, explicitNone = s.resolveEffectiveSearchPipelineIDR73(r, spTargets)
+		}
+		if !explicitNone && spID != "" {
+			pl := s.getSearchPipelineCopyR71(spID)
+			if pl == nil {
+				responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("search pipeline [%s] not found", spID), ""))
+				continue
 			}
+			msearchPipeline = pl
+			bodyLine = applySearchPipelineRequestProcessorsR71(pl, bodyLine)
 		}
 
 		var req esast.SearchRequest
@@ -1154,14 +1155,18 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			emitESDeprecationWarningRound61(w, s, r, depWarn)
 		}
 		recordSearchFieldUsageRound61(s, resolvedMSTargets, bodyLine)
+		itemReq := r
+		if hdrPipe != "" {
+			itemReq = r.Clone(context.WithValue(r.Context(), searchPipelineCtxKeyR72{}, hdrPipe))
+		}
 		msExecMeta := &searchExecMetaR61Search{
-			httpReq:                  r,
+			httpReq:                  itemReq,
 			isES8:                    s.isES8Mode(r),
 			forceSyntheticSource:     forceSynSrc,
 			includeNamedQueriesScore: isTruthyBoolQueryParam(r, "include_named_queries_score"),
 			rawBody:                  bodyLine,
 		}
-		msCtx := withSearchExecMetaR61Search(r.Context(), msExecMeta)
+		msCtx := withSearchExecMetaR61Search(itemReq.Context(), msExecMeta)
 		resp, status, errType, errReason := s.executeSearchRequest(msCtx, targetIdx, &req)
 		if msExecMeta.errPayload != nil {
 			if _, hasSt := msExecMeta.errPayload["status"]; !hasSt {
@@ -1198,7 +1203,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				if len(filteredProcs) > 0 {
-					applySearchPipelineResponseProcessorsR71(filteredProcs, resp)
+					applySearchPipelineResponseProcessorsWithBodyR75(filteredProcs, bodyLine, resp)
 				}
 			}
 		}
@@ -2258,8 +2263,15 @@ func (s *Server) executeSearchRequest(
 				evalReq = &cp
 			}
 			if queryContainsScriptScoreR61Search(evalReq.Query) {
+				var scriptHTTPReq *http.Request
+				if m := searchExecMetaFromCtxR61Search(ctx); m != nil {
+					scriptHTTPReq = m.httpReq
+				}
 				for _, h := range hits {
 					doc := decodeHitDocMapRound60(h)
+					if scriptHTTPReq != nil {
+						doc = s.redactDocumentByFLSR68(scriptHTTPReq, indexName, doc)
+					}
 					baseSc := h.Score
 					if math.IsNaN(baseSc) || math.IsInf(baseSc, 0) || baseSc <= -1e307 {
 						baseSc = 1.0
@@ -2704,28 +2716,7 @@ func (s *Server) executeSearchRequest(
 
 	effSorts := transpiler.EffectiveSortsForRequest(req)
 	if len(targets) > 1 {
-		sort.SliceStable(allHits, func(i, j int) bool {
-			if len(effSorts) > 0 {
-				sI := schemasByIndex[allHits[i].Index]
-				if sI == nil {
-					sI = primarySchema
-				}
-				sJ := schemasByIndex[allHits[j].Index]
-				if sJ == nil {
-					sJ = primarySchema
-				}
-				if cmp := compareHitRowsBySortWithSchemas(allHits[i], allHits[j], effSorts, sI, sJ); cmp != 0 {
-					return cmp < 0
-				}
-			}
-			if allHits[i].Score != allHits[j].Score {
-				return allHits[i].Score > allHits[j].Score
-			}
-			if (req == nil || len(req.Sort) == 0) && allHits[i].Index != allHits[j].Index {
-				return allHits[i].Index < allHits[j].Index
-			}
-			return allHits[i].ID < allHits[j].ID
-		})
+		sortHitRowsSchwartzianR75(allHits, effSorts, schemasByIndex, primarySchema, req == nil || len(req.Sort) == 0)
 		collapseBeforeRescore := isES8 && s.hasExplicitTargetESVersion()
 		if !collapseBeforeRescore && rescoreWin > 0 && len(allHits) > 0 {
 			allHits = s.applyRescoreToHits(req, allHits, schemasByIndex, primarySchema, from+size)
@@ -3022,6 +3013,25 @@ func (s *Server) executeSearchRequest(
 		}
 		return enrichHitRow(h)
 	}
+	hitLookupByIdxID := make(map[string]*HitRow, len(allHits)+len(allFetchedHits))
+	hitLookupByBareID := make(map[string]*HitRow, len(allHits)+len(allFetchedHits))
+	for i := range allHits {
+		hPtr := &allHits[i]
+		hitLookupByIdxID[hPtr.Index+"\x00"+hPtr.ID] = hPtr
+		if _, exists := hitLookupByBareID[hPtr.ID]; !exists {
+			hitLookupByBareID[hPtr.ID] = hPtr
+		}
+	}
+	for i := range allFetchedHits {
+		hPtr := &allFetchedHits[i]
+		k := hPtr.Index + "\x00" + hPtr.ID
+		if _, exists := hitLookupByIdxID[k]; !exists {
+			hitLookupByIdxID[k] = hPtr
+		}
+		if _, exists := hitLookupByBareID[hPtr.ID]; !exists {
+			hitLookupByBareID[hPtr.ID] = hPtr
+		}
+	}
 	docLookup := func(id string) *HitRow {
 		if id == r63DocLookupScopeSentinel {
 			return &HitRow{SearchScope: searchScope}
@@ -3032,15 +3042,12 @@ func (s *Server) executeSearchRequest(
 			targetIdx = id[:nul]
 			docID = id[nul+1:]
 		}
-		for i := range allHits {
-			if allHits[i].ID == docID && (targetIdx == "" || allHits[i].Index == targetIdx) {
-				return enrichHitRow(&allHits[i])
+		if targetIdx != "" {
+			if hPtr, ok := hitLookupByIdxID[targetIdx+"\x00"+docID]; ok {
+				return enrichHitRow(hPtr)
 			}
-		}
-		for i := range allFetchedHits {
-			if allFetchedHits[i].ID == docID && (targetIdx == "" || allFetchedHits[i].Index == targetIdx) {
-				return enrichHitRow(&allFetchedHits[i])
-			}
+		} else if hPtr, ok := hitLookupByBareID[docID]; ok {
+			return enrichHitRow(hPtr)
 		}
 		for _, tName := range targets {
 			if targetIdx != "" && tName != targetIdx {
@@ -4276,9 +4283,66 @@ func hitIsAfterSearchAfter(h HitRow, sorts []esast.SortSpec, searchAfter []any, 
 	return false
 }
 
+type preparedSortHitR75 struct {
+	hit  HitRow
+	vals []any
+}
+
+func sortHitRowsSchwartzianR75(
+	hits []HitRow,
+	effSorts []esast.SortSpec,
+	schemasByIndex map[string]*schema.IndexSchema,
+	primarySchema *schema.IndexSchema,
+	tieBreakByIndex bool,
+) {
+	if len(hits) <= 1 {
+		return
+	}
+	if len(effSorts) == 0 {
+		sort.SliceStable(hits, func(i, j int) bool {
+			if hits[i].Score != hits[j].Score {
+				return hits[i].Score > hits[j].Score
+			}
+			if tieBreakByIndex && hits[i].Index != hits[j].Index {
+				return hits[i].Index < hits[j].Index
+			}
+			return hits[i].ID < hits[j].ID
+		})
+		return
+	}
+	prepared := make([]preparedSortHitR75, len(hits))
+	for i := range hits {
+		sc := schemasByIndex[hits[i].Index]
+		if sc == nil {
+			sc = primarySchema
+		}
+		prepared[i] = preparedSortHitR75{
+			hit:  hits[i],
+			vals: extractHitSortValues(hits[i], effSorts, sc),
+		}
+	}
+	sort.SliceStable(prepared, func(i, j int) bool {
+		if cmp := comparePreparedSortKeysR75(prepared[i].vals, prepared[j].vals, effSorts); cmp != 0 {
+			return cmp < 0
+		}
+		if prepared[i].hit.Score != prepared[j].hit.Score {
+			return prepared[i].hit.Score > prepared[j].hit.Score
+		}
+		if tieBreakByIndex && prepared[i].hit.Index != prepared[j].hit.Index {
+			return prepared[i].hit.Index < prepared[j].hit.Index
+		}
+		return prepared[i].hit.ID < prepared[j].hit.ID
+	})
+	for i := range prepared {
+		hits[i] = prepared[i].hit
+	}
+}
+
 func compareHitRowsBySortWithSchemas(a, b HitRow, sorts []esast.SortSpec, schemaA, schemaB *schema.IndexSchema) int {
-	valsA := extractHitSortValues(a, sorts, schemaA)
-	valsB := extractHitSortValues(b, sorts, schemaB)
+	return comparePreparedSortKeysR75(extractHitSortValues(a, sorts, schemaA), extractHitSortValues(b, sorts, schemaB), sorts)
+}
+
+func comparePreparedSortKeysR75(valsA, valsB []any, sorts []esast.SortSpec) int {
 	for idx, s := range sorts {
 		if idx >= len(valsA) || idx >= len(valsB) {
 			break
@@ -6450,6 +6514,11 @@ func (s *Server) populateCollapseInnerHits(
 			idxSchema = s.augmentSchemaWithRuntimeMappings(idxSchema, req.RuntimeMappings)
 		}
 		hasRuntimeMappings := len(effectiveRuntimeMappings(rawIdxSchema, req.RuntimeMappings)) > 0
+		var collapseHTTPReq *http.Request
+		if m := searchExecMetaFromCtxR61Search(ctx); m != nil {
+			collapseHTTPReq = m.httpReq
+		}
+		collapseFLSRules := s.effectiveFLSRulesForTargetsR73(collapseHTTPReq, []string{indexName}, indexName)
 		subReq := *req
 		subReq.Collapse = nil
 		subReq.Aggs = nil
@@ -6458,7 +6527,7 @@ func (s *Server) populateCollapseInnerHits(
 		subReq.TerminateAfter = nil
 		subReq.From = &zero
 		subReq.Size = &fetchLimit
-		subReqPtr := applyIndexAliasFilter(&subReq, aliasFilters[indexName])
+		subReqPtr := redactSearchRequestForFLSR74(applyIndexAliasFilter(&subReq, aliasFilters[indexName]), indexName, collapseFLSRules, []string{indexName})
 		needsScript := hasRuntimeMappings ||
 			queryHasRuntimeScript(subReqPtr.Query) ||
 			queryHasNestedScoring(subReqPtr.Query) ||
@@ -6511,7 +6580,7 @@ func (s *Server) populateCollapseInnerHits(
 			_ = s.EvalRuntimeMappingsOnHitRowsTopologicalRound61(httpReq, idxSchema, req.RuntimeMappings, rows)
 		}
 		if needsScript {
-			evalReq := *applyIndexAliasFilter(req, aliasFilters[indexName])
+			evalReq := *redactSearchRequestForFLSR74(applyIndexAliasFilter(req, aliasFilters[indexName]), indexName, collapseFLSRules, []string{indexName})
 			evalReq.Collapse = nil
 			evalReq.Aggs = nil
 			evalReq.Aggregations = nil
@@ -6525,25 +6594,7 @@ func (s *Server) populateCollapseInnerHits(
 	}
 	if len(targets) > 1 && len(uncollapsed) > 1 {
 		effSorts := transpiler.EffectiveSortsForRequest(req)
-		sort.SliceStable(uncollapsed, func(i, j int) bool {
-			if len(effSorts) > 0 {
-				sI := schemasByIndex[uncollapsed[i].Index]
-				if sI == nil {
-					sI = primarySchema
-				}
-				sJ := schemasByIndex[uncollapsed[j].Index]
-				if sJ == nil {
-					sJ = primarySchema
-				}
-				if cmp := compareHitRowsBySortWithSchemas(uncollapsed[i], uncollapsed[j], effSorts, sI, sJ); cmp != 0 {
-					return cmp < 0
-				}
-			}
-			if uncollapsed[i].Score != uncollapsed[j].Score {
-				return uncollapsed[i].Score > uncollapsed[j].Score
-			}
-			return uncollapsed[i].ID < uncollapsed[j].ID
-		})
+		sortHitRowsSchwartzianR75(uncollapsed, effSorts, schemasByIndex, primarySchema, false)
 	}
 	if (!s.hasExplicitTargetESVersion() || !strings.HasPrefix(s.getTargetESVersion(), "8.")) && len(req.Rescore) > 0 && len(uncollapsed) > 0 {
 		defaultWin := 10

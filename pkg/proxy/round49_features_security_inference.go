@@ -227,6 +227,53 @@ func redactInferenceEndpointCopyR67(ep map[string]any) map[string]any {
 	return cp
 }
 
+func validateSecurityEntityNameR75(kind, raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Sprintf("%s name must not be empty", kind)
+	}
+	if len(trimmed) > 256 || strings.HasPrefix(trimmed, "_") || strings.Contains(trimmed, "..") || strings.ContainsAny(trimmed, "/\\*\t\r\n ?,") {
+		return "", fmt.Sprintf("invalid %s name [%s]", kind, trimmed)
+	}
+	return trimmed, ""
+}
+
+func (s *Server) callerHasSecurityManagePrivR75(r *http.Request) (bool, int, string) {
+	callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+	if !configured {
+		if authSt != 0 {
+			return false, authSt, authReason
+		}
+		return true, 0, ""
+	}
+	if callerP == nil {
+		if authSt == 0 {
+			authSt = http.StatusUnauthorized
+			authReason = "missing authentication credentials"
+		}
+		return false, authSt, authReason
+	}
+	if callerP.isStaticAdmin {
+		return true, 0, ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.principalIsSuperuserLockedR67(callerP) {
+		return true, 0, ""
+	}
+	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+	if isSuper {
+		return true, 0, ""
+	}
+	needed := []string{"manage_security", "manage", "all"}
+	for _, rm := range roleMaps {
+		if roleHasClusterPrivilegeR67(rm, needed) {
+			return true, 0, ""
+		}
+	}
+	return false, http.StatusForbidden, fmt.Sprintf("action [cluster:admin/xpack/security] is unauthorized for user [%s]", callerP.username)
+}
+
 // handleSecurityAPI implements Elasticsearch `/_security/*` management endpoints (users, roles, privileges, API keys, OAuth2 tokens, service accounts) (F8).
 func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs []string) {
 	if len(segs) < 2 {
@@ -395,13 +442,27 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		}
 		if len(segs) == 4 {
 			action := strings.TrimSpace(segs[3])
+			cleanTarget, nameErr := validateSecurityEntityNameR75("user", target)
+			if nameErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+				return
+			}
+			target = cleanTarget
 			if r.Method != http.MethodPut && r.Method != http.MethodPost {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
-			var callerP *securityPrincipalR67
-			if action == "_disable" {
-				callerP, _, _, _ = s.requestPrincipalAndConfiguredR67(r)
+			callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+			if configured && callerP == nil {
+				writeESError(w, authSt, "security_exception", authReason)
+				return
+			}
+			isSelfPassword := action == "_password" && callerP != nil && callerP.username == target
+			if !isSelfPassword {
+				if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+					writeESError(w, pSt, "security_exception", pReason)
+					return
+				}
 			}
 			s.mu.Lock()
 			userObj, exists := s.securityUsers[target]
@@ -504,6 +565,16 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		}
 		switch r.Method {
 		case http.MethodPut, http.MethodPost:
+			if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+				writeESError(w, pSt, "security_exception", pReason)
+				return
+			}
+			cleanTarget, nameErr := validateSecurityEntityNameR75("user", target)
+			if nameErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+				return
+			}
+			target = cleanTarget
 			bodyBytes, ok := readRequestBody(w, r)
 			if !ok {
 				return
@@ -584,6 +655,14 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		case http.MethodGet, http.MethodHead:
 			withProfUID := isTruthyBoolQueryParam(r, "with_profile_uid")
 			reqNames := strings.Split(target, ",")
+			for _, rawN := range reqNames {
+				if strings.TrimSpace(rawN) != "" {
+					if _, nameErr := validateSecurityEntityNameR75("user", rawN); nameErr != "" {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+						return
+					}
+				}
+			}
 			s.mu.RLock()
 			outUsers := make(map[string]any, len(reqNames))
 			for _, rawN := range reqNames {
@@ -637,6 +716,16 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			writeJSON(w, http.StatusOK, outUsers)
 
 		case http.MethodDelete:
+			if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+				writeESError(w, pSt, "security_exception", pReason)
+				return
+			}
+			cleanTarget, nameErr := validateSecurityEntityNameR75("user", target)
+			if nameErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+				return
+			}
+			target = cleanTarget
 			s.mu.Lock()
 			_, exists := s.securityUsers[target]
 			if exists {
@@ -671,6 +760,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				return
 
 			case http.MethodPost:
+				if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+					writeESError(w, pSt, "security_exception", pReason)
+					return
+				}
 				body, ok := parseJSONBody(w, r)
 				if !ok {
 					return
@@ -724,6 +817,15 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						}
 						continue
 					}
+					cleanRN, nameErr := validateSecurityEntityNameR75("role", trimmedRN)
+					if nameErr != "" {
+						errDetails[rn] = map[string]any{
+							"type":   "illegal_argument_exception",
+							"reason": nameErr,
+						}
+						continue
+					}
+					trimmedRN = cleanRN
 					nextObj, normErr := normalizeAndValidateRoleDescriptorR68(descMap)
 					if normErr != "" {
 						s.mu.Unlock()
@@ -857,6 +959,18 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		}
 		roleName := strings.TrimSpace(segs[2])
 		if len(segs) == 4 && segs[3] == "_clear_cache" {
+			if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+				writeESError(w, pSt, "security_exception", pReason)
+				return
+			}
+			for _, rawRN := range strings.Split(roleName, ",") {
+				if strings.TrimSpace(rawRN) != "" {
+					if _, nameErr := validateSecurityEntityNameR75("role", rawRN); nameErr != "" {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+						return
+					}
+				}
+			}
 			if r.Method != http.MethodPost && r.Method != http.MethodPut {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
@@ -871,6 +985,16 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 		}
 		switch r.Method {
 		case http.MethodPut, http.MethodPost:
+			cleanRole, nameErr := validateSecurityEntityNameR75("role", roleName)
+			if nameErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+				return
+			}
+			roleName = cleanRole
+			if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+				writeESError(w, pSt, "security_exception", pReason)
+				return
+			}
 			bodyBytes, ok := readRequestBody(w, r)
 			if !ok {
 				return
@@ -919,26 +1043,72 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			})
 
 		case http.MethodGet, http.MethodHead:
+			reqNames := strings.Split(roleName, ",")
+			for _, rawRN := range reqNames {
+				if strings.TrimSpace(rawRN) != "" {
+					if _, nameErr := validateSecurityEntityNameR75("role", rawRN); nameErr != "" {
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+						return
+					}
+				}
+			}
 			s.mu.RLock()
-			roleObj, exists := s.securityRoles[roleName]
-			if !exists {
-				s.mu.RUnlock()
+			outRoles := make(map[string]any, len(reqNames))
+			for _, rawRN := range reqNames {
+				rn := strings.TrimSpace(rawRN)
+				if rn == "" {
+					continue
+				}
+				roleObj, exists := s.securityRoles[rn]
+				if !exists {
+					if len(reqNames) == 1 {
+						s.mu.RUnlock()
+						if r.Method == http.MethodHead {
+							w.WriteHeader(http.StatusNotFound)
+							return
+						}
+						writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("role [%s] not found", rn))
+						return
+					}
+					continue
+				}
+				cp := deepCloneDocMap(roleObj)
+				for _, arrKey := range []string{"cluster", "indices", "run_as", "applications"} {
+					if cp[arrKey] == nil {
+						cp[arrKey] = []any{}
+					}
+				}
+				if cp["metadata"] == nil {
+					cp["metadata"] = map[string]any{}
+				}
+				outRoles[rn] = cp
+			}
+			s.mu.RUnlock()
+			if len(outRoles) == 0 {
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("role [%s] not found", roleName))
 				return
 			}
-			cp := deepCloneDocMap(roleObj)
-			for _, arrKey := range []string{"cluster", "indices", "run_as", "applications"} {
-				if cp[arrKey] == nil {
-					cp[arrKey] = []any{}
-				}
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
 			}
-			if cp["metadata"] == nil {
-				cp["metadata"] = map[string]any{}
-			}
-			s.mu.RUnlock()
-			writeJSON(w, http.StatusOK, map[string]any{roleName: cp})
+			writeJSON(w, http.StatusOK, outRoles)
 
 		case http.MethodDelete:
+			cleanRole, nameErr := validateSecurityEntityNameR75("role", roleName)
+			if nameErr != "" {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", nameErr)
+				return
+			}
+			roleName = cleanRole
+			if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+				writeESError(w, pSt, "security_exception", pReason)
+				return
+			}
 			s.mu.Lock()
 			_, exists := s.securityRoles[roleName]
 			if exists {
@@ -4786,11 +4956,23 @@ func (s *Server) handleTextStructureAPI(w http.ResponseWriter, r *http.Request, 
 			indexPat := strings.TrimSpace(r.URL.Query().Get("index"))
 			fieldName := strings.TrimSpace(r.URL.Query().Get("field"))
 			if indexPat != "" && fieldName != "" {
-				docs, _ := s.collectSourceDocsForJob(r.Context(), []string{indexPat}, nil, nil)
-				for _, doc := range docs {
-					for _, val := range extractDocFieldValues(doc, fieldName) {
-						if val != nil {
-							lines = append(lines, fmt.Sprintf("%v", val))
+				rawTargets := s.resolveTargetIndices(indexPat)
+				if len(rawTargets) == 0 && !hasExclusionOrWildcard(indexPat) {
+					rawTargets = []string{s.resolveIndexName(indexPat)}
+				}
+				authTargets, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, indexPat, rawTargets, []string{"read"})
+				if !okAuth {
+					return
+				}
+				tsDLS := s.applyDynamicDLSFiltersR67(r, authTargets, nil)
+				for _, tsIdx := range authTargets {
+					docs, _ := s.collectSourceDocsForJob(r.Context(), []string{tsIdx}, tsDLS[tsIdx], nil)
+					for _, doc := range docs {
+						doc = s.redactDocumentByFLSR68(r, tsIdx, doc)
+						for _, val := range extractDocFieldValues(doc, fieldName) {
+							if val != nil {
+								lines = append(lines, fmt.Sprintf("%v", val))
+							}
 						}
 					}
 				}
@@ -5181,6 +5363,11 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
+		authProfTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, "profiling-stackframes", []string{"profiling-stackframes"}, []string{"read"})
+		if !okProf {
+			return
+		}
+		profDLS := s.applyDynamicDLSFiltersR67(r, authProfTargets, nil)
 		// Compute node list from stackframes if present; default Size=47 matches standard 1-trace flamegraph tree.
 		size := 47
 		symbols := []any{"root"}
@@ -5188,23 +5375,26 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 		selfArr := []any{0}
 		totalArr := []any{1}
 		parentArr := []any{-1}
-		if docs, dErr := s.collectSourceDocsForJob(r.Context(), []string{"profiling-stackframes"}, nil, nil); dErr == nil && len(docs) > 0 {
-			for _, d := range docs {
-				fn := ""
-				if vals := extractDocFieldValues(d, "Stackframe.function.name"); len(vals) > 0 && vals[0] != nil {
-					fn = fmt.Sprintf("%v", vals[0])
-				}
-				if fn != "" {
-					symbols = append(symbols, fn)
-					types = append(types, "native")
-					selfArr = append(selfArr, 1)
-					totalArr = append(totalArr, 1)
-					parentArr = append(parentArr, 0)
+		for _, pIdx := range authProfTargets {
+			if docs, dErr := s.collectSourceDocsForJob(r.Context(), []string{pIdx}, profDLS[pIdx], nil); dErr == nil && len(docs) > 0 {
+				for _, d := range docs {
+					d = s.redactDocumentByFLSR68(r, pIdx, d)
+					fn := ""
+					if vals := extractDocFieldValues(d, "Stackframe.function.name"); len(vals) > 0 && vals[0] != nil {
+						fn = fmt.Sprintf("%v", vals[0])
+					}
+					if fn != "" {
+						symbols = append(symbols, fn)
+						types = append(types, "native")
+						selfArr = append(selfArr, 1)
+						totalArr = append(totalArr, 1)
+						parentArr = append(parentArr, 0)
+					}
 				}
 			}
-			if len(symbols) > size {
-				size = len(symbols)
-			}
+		}
+		if len(symbols) > size {
+			size = len(symbols)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"Size":       size,
@@ -5222,28 +5412,36 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		targetIndices, idsField, _ := extractProfilingQueryOpts()
+		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, strings.Join(targetIndices, ","), targetIndices, []string{"read"})
+		if !okProf {
+			return
+		}
+		profDLS := s.applyDynamicDLSFiltersR67(r, authTargets, nil)
 		stackTraces := make(map[string]any)
 		frames := make(map[string]any)
-		if docs, dErr := s.collectSourceDocsForJob(r.Context(), targetIndices, nil, nil); dErr == nil {
-			for _, d := range docs {
-				cnt := int64(1)
-				if cVals := extractDocFieldValues(d, "Stacktrace.count"); len(cVals) > 0 {
-					if cf, okC := toInt64(cVals[0]); okC && cf > 0 {
-						cnt = cf
+		for _, pIdx := range authTargets {
+			if docs, dErr := s.collectSourceDocsForJob(r.Context(), []string{pIdx}, profDLS[pIdx], nil); dErr == nil {
+				for _, d := range docs {
+					d = s.redactDocumentByFLSR68(r, pIdx, d)
+					cnt := int64(1)
+					if cVals := extractDocFieldValues(d, "Stacktrace.count"); len(cVals) > 0 {
+						if cf, okC := toInt64(cVals[0]); okC && cf > 0 {
+							cnt = cf
+						}
 					}
-				}
-				for _, sv := range extractDocFieldValues(d, idsField) {
-					sid := strings.TrimSpace(fmt.Sprintf("%v", sv))
-					if sid == "" || sid == "<nil>" {
-						continue
-					}
-					existing, _ := stackTraces[sid].(map[string]any)
-					prevCnt := int64(0)
-					if existing != nil {
-						prevCnt, _ = toInt64(existing["count"])
-					}
-					stackTraces[sid] = map[string]any{
-						"count": prevCnt + cnt,
+					for _, sv := range extractDocFieldValues(d, idsField) {
+						sid := strings.TrimSpace(fmt.Sprintf("%v", sv))
+						if sid == "" || sid == "<nil>" {
+							continue
+						}
+						existing, _ := stackTraces[sid].(map[string]any)
+						prevCnt := int64(0)
+						if existing != nil {
+							prevCnt, _ = toInt64(existing["count"])
+						}
+						stackTraces[sid] = map[string]any{
+							"count": prevCnt + cnt,
+						}
 					}
 				}
 			}
@@ -5258,7 +5456,11 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		_, _, limit := extractProfilingQueryOpts()
-		topn := buildProfilingTopNFunctionsR65(r.Context(), s, limit)
+		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, "profiling-stackframes", []string{"profiling-stackframes"}, []string{"read"})
+		if !okProf {
+			return
+		}
+		topn := buildProfilingTopNFunctionsR65(r.Context(), r, s, authTargets, limit)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"topn":           topn,
 			"topn_functions": topn,
@@ -5273,7 +5475,11 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		_, _, limit := extractProfilingQueryOpts()
-		topn := buildProfilingTopNFunctionsR65(r.Context(), s, limit)
+		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, "profiling-stackframes", []string{"profiling-stackframes"}, []string{"read"})
+		if !okProf {
+			return
+		}
+		topn := buildProfilingTopNFunctionsR65(r.Context(), r, s, authTargets, limit)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"topn":           topn,
 			"topn_functions": topn,
@@ -5283,19 +5489,23 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 	}
 }
 
-func buildProfilingTopNFunctionsR65(ctx context.Context, s *Server, limit int) []any {
+func buildProfilingTopNFunctionsR65(ctx context.Context, r *http.Request, s *Server, targets []string, limit int) []any {
 	if limit <= 0 {
 		limit = 10
 	}
 	seen := make(map[string]bool)
 	var funcs []string
-	if docs, err := s.collectSourceDocsForJob(ctx, []string{"profiling-stackframes"}, nil, nil); err == nil {
-		for _, d := range docs {
-			for _, v := range extractDocFieldValues(d, "Stackframe.function.name") {
-				fn := strings.TrimSpace(fmt.Sprintf("%v", v))
-				if fn != "" && fn != "<nil>" && !seen[fn] {
-					seen[fn] = true
-					funcs = append(funcs, fn)
+	profDLS := s.applyDynamicDLSFiltersR67(r, targets, nil)
+	for _, pIdx := range targets {
+		if docs, err := s.collectSourceDocsForJob(ctx, []string{pIdx}, profDLS[pIdx], nil); err == nil {
+			for _, d := range docs {
+				d = s.redactDocumentByFLSR68(r, pIdx, d)
+				for _, v := range extractDocFieldValues(d, "Stackframe.function.name") {
+					fn := strings.TrimSpace(fmt.Sprintf("%v", v))
+					if fn != "" && fn != "<nil>" && !seen[fn] {
+						seen[fn] = true
+						funcs = append(funcs, fn)
+					}
 				}
 			}
 		}

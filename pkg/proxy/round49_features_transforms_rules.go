@@ -737,7 +737,23 @@ func (s *Server) handleTransformPreview(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	matDocs, inferredProps, _, err := s.materializeTransformConfig(r.Context(), cfg)
+	if srcMap, okSrc := cfg["source"].(map[string]any); okSrc && srcMap != nil {
+		srcIdxs := extractTransformSourceIndices(srcMap)
+		rawPat := strings.Join(srcIdxs, ",")
+		resolvedSrc := s.resolveTargetIndices(rawPat)
+		if len(resolvedSrc) == 0 && len(srcIdxs) > 0 && !hasExclusionOrWildcard(rawPat) {
+			for _, si := range srcIdxs {
+				resolvedSrc = append(resolvedSrc, s.resolveIndexName(si))
+			}
+		}
+		if len(resolvedSrc) > 0 {
+			if _, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, resolvedSrc, []string{"read"}); !okAuth {
+				return
+			}
+		}
+	}
+	previewCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{httpReq: r, isES8: s.isES8Mode(r)})
+	matDocs, inferredProps, _, err := s.materializeTransformConfig(previewCtx, cfg)
 	if err != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 		return
@@ -3236,6 +3252,11 @@ func (s *Server) handleRollupSearch(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "Must specify at least one concrete index")
 		return
 	}
+	var okAuthRollup bool
+	targets, okAuthRollup = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read"})
+	if !okAuthRollup {
+		return
+	}
 	if len(targets) > 1 {
 		s.mu.RLock()
 		rollupHitCount := 0
@@ -3267,7 +3288,8 @@ func (s *Server) handleRollupSearch(w http.ResponseWriter, r *http.Request) {
 	mutatedBytes, _ := json.Marshal(body)
 	var sReq esast.SearchRequest
 	if err := json.Unmarshal(mutatedBytes, &sReq); err == nil {
-		if rollupResp, evaluated := s.tryEvaluateRollupSearchAggs(r.Context(), rawIndex, &sReq); evaluated {
+		rollupCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{httpReq: r, isES8: s.isES8Mode(r)})
+		if rollupResp, evaluated := s.tryEvaluateRollupSearchAggs(rollupCtx, rawIndex, &sReq); evaluated {
 			if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
 				if hitsMap, okH := rollupResp["hits"].(map[string]any); okH && hitsMap != nil {
 					hitsMap["total"] = 0

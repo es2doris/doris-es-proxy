@@ -1079,7 +1079,17 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 			}
 		}
 		delete(s.sqlAsyncSearches, cursor)
-		delete(s.sqlAsyncSearches, cursor+"_cursor")
+		nextCur := cursor
+		for guard := 0; guard < 1000 && nextCur != ""; guard++ {
+			cKey := nextCur + "_cursor"
+			entry := s.sqlAsyncSearches[cKey]
+			delete(s.sqlAsyncSearches, cKey)
+			if entry == nil {
+				break
+			}
+			nc, _ := entry["cursor"].(string)
+			nextCur = strings.TrimSpace(nc)
+		}
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"succeeded": true})
 		return
@@ -1192,35 +1202,45 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 		return
 	}
 	if cursorStr, _ := body["cursor"].(string); strings.TrimSpace(cursorStr) != "" {
-		caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
-		s.mu.Lock()
-		curEntry, exists := s.sqlAsyncSearches[cursorStr+"_cursor"]
-		var curCopy map[string]any
-		forbidden := false
-		if exists && curEntry != nil {
-			if owner, _ := curEntry["__owner_principal"].(string); owner != "" && !callerIsAdmin && caller != owner {
-				forbidden = true
-			} else {
-				curCopy = deepCloneDocMap(curEntry)
-				delete(curCopy, "__owner_principal")
-				delete(s.sqlAsyncSearches, cursorStr+"_cursor")
-			}
-		}
-		s.mu.Unlock()
-		if forbidden {
-			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("sql cursor [%s] not found", cursorStr))
-			return
-		}
-		if curCopy == nil {
-			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
-				"rows": []any{},
-			})
-			return
-		}
-		writeJSONWithRequest(w, r, http.StatusOK, curCopy)
+		s.handleSQLCursorFetchR75(w, r, cursorStr, false)
 		return
 	}
 	s.handleSQLQueryRound57(w, r, body)
+}
+
+func (s *Server) handleSQLCursorFetchR75(w http.ResponseWriter, r *http.Request, cursorStr string, includeOSColumns bool) {
+	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
+	s.mu.Lock()
+	curEntry, exists := s.sqlAsyncSearches[cursorStr+"_cursor"]
+	var curCopy map[string]any
+	forbidden := false
+	if exists && curEntry != nil {
+		if owner, _ := curEntry["__owner_principal"].(string); owner != "" && !callerIsAdmin && caller != owner {
+			forbidden = true
+		} else {
+			curCopy = deepCloneDocMap(curEntry)
+			delete(curCopy, "__owner_principal")
+			delete(s.sqlAsyncSearches, cursorStr+"_cursor")
+		}
+	}
+	s.mu.Unlock()
+	if forbidden {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("sql cursor [%s] not found", cursorStr))
+		return
+	}
+	if curCopy == nil {
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"rows": []any{},
+		})
+		return
+	}
+	if includeOSColumns {
+		if osCols, hasOSCols := curCopy["__os_columns"]; hasOSCols {
+			curCopy["columns"] = osCols
+		}
+	}
+	delete(curCopy, "__os_columns")
+	writeJSONWithRequest(w, r, http.StatusOK, curCopy)
 }
 
 // handleEQLSearchAPI implements `/{index}/_eql/search`, `/_eql/search`, `/_eql/search/{id}`, `/_eql/search/status/{id}`, and `DELETE /_eql/search/{id}` (Round 55 F4 / Round 57 F4).
@@ -3924,11 +3944,17 @@ func mlJobUsesFilter(job map[string]any, filterID string) bool {
 // handleFleetAPI implements `/_fleet/*` and `/{index}/_fleet/*` (Round 55 F8).
 func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []string) {
 	action := ""
+	isIndexScoped := false
 	if segs[0] == "_fleet" && len(segs) >= 2 {
 		action = segs[1]
 	} else if len(segs) == 3 && segs[1] == "_fleet" {
+		isIndexScoped = true
 		r.SetPathValue("index", segs[0])
 		action = segs[2]
+	}
+	if isIndexScoped && (action == "secrets" || action == "secret") {
+		writeESError(w, http.StatusForbidden, "security_exception", "action [cluster:admin/xpack/fleet/secrets] is unauthorized on index-scoped route")
+		return
 	}
 	validateFleetCheckpoints := func(rawTarget string, rawCPs string) (int, string, string) {
 		rawCPs = strings.TrimSpace(rawCPs)
@@ -3953,6 +3979,12 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []s
 		targets := s.resolveTargetIndices(rawTarget)
 		if len(targets) == 0 {
 			return http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", rawTarget)
+		}
+		var cpAuthSt int
+		var cpAuthType, cpAuthReason string
+		targets, cpAuthSt, cpAuthType, cpAuthReason = s.filterAuthorizedTargetsStatusR68(r, rawTarget, targets, []string{"read"})
+		if cpAuthSt != 0 {
+			return cpAuthSt, cpAuthType, cpAuthReason
 		}
 		for _, tName := range targets {
 			numShards, _, _ := s.getIndexShardAndReplicaCounts(tName)
@@ -4188,14 +4220,21 @@ func (s *Server) handleGraphExplore(w http.ResponseWriter, r *http.Request, segs
 		return
 	}
 	var targets []string
+	rawGraphTarget := "_all"
 	if len(segs) == 3 {
 		var ok bool
+		rawGraphTarget = segs[0]
 		targets, ok = s.resolveMaintenanceTargetIndices(w, segs[0])
 		if !ok {
 			return
 		}
 	} else {
 		targets = s.resolveTargetIndices("_all")
+	}
+	var okAuthGraph bool
+	targets, okAuthGraph = s.filterAuthorizedTargetsForRequestR68(w, r, rawGraphTarget, targets, []string{"read"})
+	if !okAuthGraph {
+		return
 	}
 	body, ok := parseJSONBody(w, r)
 	if !ok {
@@ -4224,7 +4263,8 @@ func (s *Server) handleGraphExplore(w http.ResponseWriter, r *http.Request, segs
 					sampleSize = int(ss)
 				}
 			}
-			docs, _ := s.collectSourceDocsForJob(r.Context(), targets, body["query"], nil)
+			graphCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{httpReq: r, isES8: s.isES8Mode(r)})
+			docs, _ := s.collectSourceDocsForJob(graphCtx, targets, body["query"], nil)
 			if len(docs) > sampleSize {
 				docs = docs[:sampleSize]
 			}

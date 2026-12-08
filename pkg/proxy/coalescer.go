@@ -93,6 +93,8 @@ type StreamLoadCoalescer struct {
 	windowNs          atomic.Int64
 	maxBytesAtom      atomic.Int64
 	closedFlag        atomic.Bool
+	bgMu              sync.Mutex
+	bgClosing         bool
 	bgWg              sync.WaitGroup
 	loadFn            func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error
 	coalescedRequests int64
@@ -267,15 +269,24 @@ func extractDocIDsFromNDJSON(ndjson []byte) []string {
 }
 
 func deriveCoalescerFlushContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	now := time.Now()
-	defaultDL := now.Add(30 * time.Second)
-	if dl, hasDL := ctx.Deadline(); hasDL {
-		if dl.Before(defaultDL) {
-			defaultDL = dl
-		}
-		return context.WithDeadline(context.WithoutCancel(ctx), defaultDL)
-	}
+	// Never clamp a shared group-commit batch to a single caller's tight deadline;
+	// preserve context values only and allow up to 30s for Doris Stream Load.
 	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+}
+
+func (c *StreamLoadCoalescer) startBgTask(fn func()) bool {
+	c.bgMu.Lock()
+	if c.bgClosing {
+		c.bgMu.Unlock()
+		return false
+	}
+	c.bgWg.Add(1)
+	c.bgMu.Unlock()
+	go func() {
+		defer c.bgWg.Done()
+		fn()
+	}()
+	return true
 }
 
 // Submit enqueues `ndjson` for `table`. When coalescing is disabled (`window <= 0`), it executes
@@ -444,18 +455,66 @@ func (c *StreamLoadCoalescer) FlushTableIfDocPending(ctx context.Context, table,
 	if docID == "" {
 		return c.FlushTable(ctx, table)
 	}
+	return c.FlushTableIfAnyDocPending(ctx, table, []string{docID})
+}
+
+func batchContainsAnyDocID(b *coalesceBatch, docIDs []string, idSet map[string]struct{}) bool {
+	if b == nil || len(docIDs) == 0 {
+		return false
+	}
+	if b.pendingDocIDs != nil {
+		if len(b.pendingDocIDs) < len(docIDs) && len(idSet) > 0 {
+			for id, cnt := range b.pendingDocIDs {
+				if cnt > 0 {
+					if _, ok := idSet[id]; ok {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		for _, id := range docIDs {
+			if b.pendingDocIDs[id] > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range docIDs {
+		if batchContainsDocID(b, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// FlushTableIfAnyDocPending flushes buffered or in-flight batches for `table` only when at least one
+// ID from `docIDs` is present in that table's pending or in-flight submissions.
+func (c *StreamLoadCoalescer) FlushTableIfAnyDocPending(ctx context.Context, table string, docIDs []string) error {
+	if c == nil || len(docIDs) == 0 {
+		return nil
+	}
 	sh := c.getShard(table)
 	if sh == nil {
 		return nil
 	}
+	var idSet map[string]struct{}
+	if len(docIDs) > 4 {
+		idSet = make(map[string]struct{}, len(docIDs))
+		for _, id := range docIDs {
+			if id != "" {
+				idSet[id] = struct{}{}
+			}
+		}
+	}
 	needFlush := false
 	sh.mu.Lock()
-	if sh.batch != nil && batchContainsDocID(sh.batch, docID) {
+	if sh.batch != nil && batchContainsAnyDocID(sh.batch, docIDs, idSet) {
 		needFlush = true
 	}
 	if !needFlush {
 		for ib := range sh.inflight {
-			if batchContainsDocID(ib, docID) {
+			if batchContainsAnyDocID(ib, docIDs, idSet) {
 				needFlush = true
 				break
 			}
@@ -504,16 +563,23 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 				}
 			case <-ctx.Done():
 				if b != nil {
-					c.bgWg.Add(1)
-					go func(parentCtx context.Context, pendingBatch *coalesceBatch) {
-						defer c.bgWg.Done()
-						bgCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), 30*time.Second)
-						c.executeBatch(bgCtx, sh, table, pendingBatch, true)
+					remaining := append([]*coalesceBatch(nil), waitBatches[i:]...)
+					runDetached := func() {
+						for _, rem := range remaining {
+							if rem != nil {
+								<-rem.done
+							}
+						}
+						bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+						c.executeBatch(bgCtx, sh, table, b, true)
 						cancel()
 						sh.mu.Lock()
-						delete(sh.inflight, pendingBatch)
+						delete(sh.inflight, b)
 						sh.mu.Unlock()
-					}(ctx, b)
+					}
+					if !c.startBgTask(runDetached) {
+						runDetached()
+					}
 				}
 				return ctx.Err()
 			}
@@ -674,18 +740,29 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 						w.batch.timer.Stop()
 					}
 					// Hand off already-detached inflight batch to tracked background execution;
-					// executeBatch owns inflight cleanup upon completion.
+					// clean up inflight bookkeeping upon completion.
 					detachedParent := context.WithoutCancel(ctx)
-					c.bgWg.Add(1)
-					go func(parent context.Context, work pendingFlushWork) {
-						defer c.bgWg.Done()
-						for _, ib := range work.wait {
+					workCopy := w
+					runDetached := func() {
+						for _, ib := range workCopy.wait {
 							<-ib.done
 						}
-						bgCtx, bgCancel := context.WithTimeout(parent, 30*time.Second)
+						bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
 						defer bgCancel()
-						c.executeBatch(bgCtx, work.shard, work.table, work.batch, true)
-					}(detachedParent, w)
+						c.executeBatch(bgCtx, workCopy.shard, workCopy.table, workCopy.batch, true)
+						if workCopy.shard != nil {
+							workCopy.shard.mu.Lock()
+							delete(workCopy.shard.inflight, workCopy.batch)
+							workCopy.shard.mu.Unlock()
+						} else {
+							c.mu.Lock()
+							delete(c.inflight, workCopy.batch)
+							c.mu.Unlock()
+						}
+					}
+					if !c.startBgTask(runDetached) {
+						runDetached()
+					}
 					continue flushLoop
 				}
 			} else {
@@ -698,21 +775,34 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 				defer func() { <-sem }()
 				if len(work.wait) > 0 {
 					c.inflightWaiters.Add(int64(len(work.wait)))
-					for _, ib := range work.wait {
+					for wi, ib := range work.wait {
 						select {
 						case <-ib.done:
 							recordErr(ib.err)
 						case <-ctx.Done():
-							c.bgWg.Add(1)
-							go func(parent context.Context, rem pendingFlushWork) {
-								defer c.bgWg.Done()
-								for _, rib := range rem.wait {
+							rem := work
+							remWait := append([]*coalesceBatch(nil), rem.wait[wi:]...)
+							detachedParent := context.WithoutCancel(ctx)
+							runDetached := func() {
+								for _, rib := range remWait {
 									<-rib.done
 								}
-								bgCtx, bgCancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+								bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
 								defer bgCancel()
 								c.executeBatch(bgCtx, rem.shard, rem.table, rem.batch, true)
-							}(ctx, work)
+								if rem.shard != nil {
+									rem.shard.mu.Lock()
+									delete(rem.shard.inflight, rem.batch)
+									rem.shard.mu.Unlock()
+								} else {
+									c.mu.Lock()
+									delete(c.inflight, rem.batch)
+									c.mu.Unlock()
+								}
+							}
+							if !c.startBgTask(runDetached) {
+								runDetached()
+							}
 							recordErr(ctx.Err())
 							return
 						}
@@ -761,6 +851,9 @@ func (c *StreamLoadCoalescer) Close(ctx context.Context) error {
 	c.closed = true
 	c.mu.Unlock()
 	err := c.FlushAll(ctx)
+	c.bgMu.Lock()
+	c.bgClosing = true
+	c.bgMu.Unlock()
 	waitCh := make(chan struct{})
 	go func() {
 		c.bgWg.Wait()

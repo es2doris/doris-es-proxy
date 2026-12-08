@@ -1396,7 +1396,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					return nil
 				}
 				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
-				if pollState == "VISIBLE" {
+				if pollState == "VISIBLE" && attempt > 1 {
 					if resp.Request != nil && resp.Request.URL != nil &&
 						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
 						c.recordDiscoveredRedirectBE(streamLoadNormalizedBase(resp.Request.URL), feBaseSet)
@@ -1408,7 +1408,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					lastErr = fmt.Errorf("doris stream load aborted after label exists status %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
 					continue
 				}
-				if attempt < maxAttempts {
+				if pollState != "VISIBLE" && attempt < maxAttempts {
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
 					continue
 				}
@@ -1743,8 +1743,15 @@ func (c *StreamLoadClient) fetchErrorURLDetail(ctx context.Context, errURL strin
 	}
 	httpCli := c.errHTTPClient
 	if httpCli == nil {
+		var tr http.RoundTripper
+		if c.httpClient != nil && c.httpClient.Transport != nil {
+			tr = c.httpClient.Transport
+		} else {
+			tr = &http.Transport{Proxy: nil}
+		}
 		httpCli = &http.Client{
-			Timeout: 5 * time.Second,
+			Timeout:   5 * time.Second,
+			Transport: tr,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

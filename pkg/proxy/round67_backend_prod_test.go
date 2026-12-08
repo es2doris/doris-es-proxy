@@ -973,6 +973,7 @@ func TestRound67_DorisSQLBackend_CatalogHealthVersionDDLAndErrorGates(t *testing
 	}
 
 	// Doris 4.1.3 [INTERNAL_ERROR]Nullable mismatch skips remaining _raw_doc candidates in 2 SQL calls for GetDocByID and GetDocsByIDs.
+	bGate.clearTableColCaps()
 	errMode.Store(4)
 	qCalls.Store(0)
 	docHit, found, err := bGate.GetDocByID(ctx, "es_compat", "t", "id1")

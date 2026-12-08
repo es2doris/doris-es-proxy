@@ -81,6 +81,7 @@ func r71w4ReqNDJSON(t *testing.T, s *Server, method, path, body string, headers 
 }
 
 func TestRound71Wave4_ProxyCov2_MLDataFrameAndTrainedModels(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// Setup source index with numeric, keyword, text+keyword, and date fields.
@@ -358,6 +359,7 @@ func TestRound71Wave4_ProxyCov2_MLDataFrameAndTrainedModels(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_BulkCrudAndByQuery(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. Bulk batch schema evolution + dynamic_templates + require_alias + routing_missing
@@ -486,6 +488,7 @@ func TestRound71Wave4_ProxyCov2_BulkCrudAndByQuery(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_SearchTemplatesRankEvalScriptsSegments(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	r71w4Req(t, s, http.MethodPut, "/w4c2_tpl_idx", `{"mappings":{"properties":{"title":{"type":"text"},"num":{"type":"long"}}}}`)
@@ -614,6 +617,7 @@ func TestRound71Wave4_ProxyCov2_SearchTemplatesRankEvalScriptsSegments(t *testin
 }
 
 func TestRound71Wave4_ProxyCov2_RRF_Rerank_DataStreams_Aliases_Suggest(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// Index with dense_vector, text, keyword, geo_point, completion+context, collapse field
@@ -799,6 +803,7 @@ func TestRound71Wave4_ProxyCov2_RRF_Rerank_DataStreams_Aliases_Suggest(t *testin
 }
 
 func TestRound71Wave4_ProxyCov2_Round57SynonymsInferenceEQLSLMSAML(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. Direct unit tests for parseSynonymRuleStrings, collectSynonymRulesFromFilterDefLocked,
@@ -1091,6 +1096,7 @@ func buildTestOLE2WithWordAndSummaryR71W4() []byte {
 }
 
 func TestRound71Wave4_ProxyCov2_Round63OLE2DownsampleMVTAndILM(t *testing.T) {
+	t.Parallel()
 	// 1. Direct OLE2 / Word CLX / SummaryInfo / PrintableRuns unit tests
 	oleRaw := buildTestOLE2WithWordAndSummaryR71W4()
 	streams := parseOLE2StreamsRound63(oleRaw)
@@ -1180,6 +1186,7 @@ func TestRound71Wave4_ProxyCov2_Round63OLE2DownsampleMVTAndILM(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Round61SearchAndRuntimeEval(t *testing.T) {
+	t.Parallel()
 	// 1. Direct unit tests for MovingFunctions builtins (round61_server_search.go)
 	vals := []float64{10, 20, 30, 40, 50, 60}
 	for _, tc := range []struct {
@@ -1360,6 +1367,7 @@ func TestRound71Wave4_ProxyCov2_Round61SearchAndRuntimeEval(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_SQLSecurityAndExtraBranches(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. Setup index for SQL, rescore, t_test, and update/versioning branches
@@ -1430,6 +1438,7 @@ func TestRound71Wave4_ProxyCov2_SQLSecurityAndExtraBranches(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_UnitPureHelpersAllFiles(t *testing.T) {
+	t.Parallel()
 	// 1. round62_search_aggs_runtime.go: validateDataStreamNameR62Search, selectAutoDateCandR62Search,
 	//    collectQueryFieldRefsR62Search, collectReferencedRuntimeRootFieldsR62Search, findNamedDynamicTemplatePropR62Search
 	for _, tc := range []struct {
@@ -1668,6 +1677,7 @@ func TestRound71Wave4_ProxyCov2_UnitPureHelpersAllFiles(t *testing.T) {
 func ptrFloat64(v float64) *float64 { return &v }
 
 func TestRound71Wave4_ProxyCov2_Round48TemplatesScriptsSegments(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 	r71w4Req(t, s, http.MethodPut, "/w4c2_r48", `{"mappings":{"properties":{"msg":{"type":"text"},"k":{"type":"keyword"}}}}`)
 	r71w4Req(t, s, http.MethodPut, "/w4c2_r48/_doc/1?refresh=true", `{"msg":"alpha beta","k":"v1"}`)
@@ -1743,6 +1753,7 @@ func TestRound71Wave4_ProxyCov2_Round48TemplatesScriptsSegments(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Round56MLAndRound57SecuritySQLSnapshot(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// Setup index for ML DFA & SQL & Snapshot
@@ -1810,6 +1821,7 @@ func TestRound71Wave4_ProxyCov2_Round56MLAndRound57SecuritySQLSnapshot(t *testin
 }
 
 func TestRound71Wave4_ProxyCov2_Round62AndRound61AndSearchExecEdges(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. Cluster setting rewrite_to_filter_by_filter=false + annotated_text significant_text + profile + auto_date_histogram
@@ -1865,6 +1877,7 @@ func TestRound71Wave4_ProxyCov2_Round62AndRound61AndSearchExecEdges(t *testing.T
 }
 
 func TestRound71Wave4_ProxyCov2_DocCrudBulkAndRound63IngestEdges(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. Setup index with _source disabled + routing required + RBAC
@@ -1924,6 +1937,7 @@ func TestRound71Wave4_ProxyCov2_DocCrudBulkAndRound63IngestEdges(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave3UnitPureAllNineFiles(t *testing.T) {
+	t.Parallel()
 	// 1. round62_search_aggs_runtime.go pure helpers
 	_, _ = extractAndStripBulkExtendedMetaR62Search([]byte("\n{bad\n{\"delete\":{\"_index\":\"i\",\"_id\":\"1\"}}\n{\"index\":{\"_index\":\"i\",\"_id\":\"2\",\"dynamic_templates\":{\"a\":\"t\"},\"require_alias\":true}}\n{\"a\":1}\n"))
 	for _, kind := range []string{"jlh", "percentage", "chi_square", "gnd", "mutual_information", "script", "other"} {
@@ -2071,6 +2085,7 @@ func TestRound71Wave4_ProxyCov2_Wave3UnitPureAllNineFiles(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave3RBACSecurityAndDocCrud(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// Create admin + restricted user (read-only on w4c2_rbac, NO delete/manage, NO access to .security-7 or w4c2_other)
@@ -2116,6 +2131,7 @@ func TestRound71Wave4_ProxyCov2_Wave3RBACSecurityAndDocCrud(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave3SearchRuntimeAndAggs(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	r71w4Req(t, s, http.MethodPut, "/w4c2_agg_rt", `{
@@ -2165,6 +2181,7 @@ func TestRound71Wave4_ProxyCov2_Wave3SearchRuntimeAndAggs(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave4DirectHandlersAndRuntime(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// Setup indices, TSDB, roles, users for direct handler & RBAC coverage
@@ -2300,6 +2317,7 @@ func TestRound71Wave4_ProxyCov2_Wave4DirectHandlersAndRuntime(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave4Round61AndRound63AndRound57(t *testing.T) {
+	t.Parallel()
 	// 1. round61_server_search.go direct helpers
 	var ihSpec esast.InnerHitsSpec
 	_ = json.Unmarshal([]byte(`{"stored_fields":["_source","items.tag"]}`), &ihSpec)
@@ -2411,6 +2429,7 @@ func TestRound71Wave4_ProxyCov2_Wave4Round61AndRound63AndRound57(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave5DirectOLE2ESQLSecurityAndML(t *testing.T) {
+	t.Parallel()
 	// 1. round63_modules_ingest.go: Construct valid 512B-sector OLE2 compound binary + miniFAT + SummaryInfo + Clx piece table
 	oleBuf := make([]byte, 512*7)
 	copy(oleBuf[0:8], []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1})
@@ -2645,6 +2664,7 @@ func TestRound71Wave4_ProxyCov2_Wave5DirectOLE2ESQLSecurityAndML(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave5SearchRuntimeRound61Round62AndBulk(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round62_search_aggs_runtime.go: collectQueryFieldRefsR62Search + collectReferencedRuntimeRootFieldsR62Search + SignificantText + RRF + Reranker
@@ -2833,6 +2853,7 @@ func TestRound71Wave4_ProxyCov2_Wave5SearchRuntimeRound61Round62AndBulk(t *testi
 }
 
 func TestRound71Wave4_ProxyCov2_Wave6Round57SynInfRound48AndDocCrud(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round57_features.go L6691-6940: Synonyms + Embeddings + preprocessSearchBodyRound57 + analytics tracker
@@ -2937,6 +2958,7 @@ func TestRound71Wave4_ProxyCov2_Wave6Round57SynInfRound48AndDocCrud(t *testing.T
 }
 
 func TestRound71Wave4_ProxyCov2_Wave7Round48AndRound57DirectHandlers(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 	r71w4Req(t, s, http.MethodPut, "/w7_a", `{"mappings":{"properties":{"msg":{"type":"text"},"n":{"type":"long"},"k":{"type":"keyword"}}}}`)
 	r71w4Req(t, s, http.MethodPut, "/w7_b", `{}`)
@@ -3128,6 +3150,7 @@ func TestRound71Wave4_ProxyCov2_Wave7Round48AndRound57DirectHandlers(t *testing.
 }
 
 func TestRound71Wave4_ProxyCov2_Wave7DocCrudBulkRound56AndRound63(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 	r71w4Req(t, s, http.MethodPut, "/w7_crud", `{"mappings":{"properties":{"msg":{"type":"text"},"n":{"type":"long"},"k":{"type":"keyword"}}}}`)
 	r71w4Req(t, s, http.MethodPut, "/w7_denied", `{}`)
@@ -3441,6 +3464,7 @@ func TestRound71Wave4_ProxyCov2_Wave7SearchExecRuntimeRound61Round62(t *testing.
 }
 
 func TestRound71Wave4_ProxyCov2_Wave8DeepPipelineBulkAndSearchErrors(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. doc_crud_bulk.go L3745-3845: Bulk with ingest drop, reroute, set _id, failure, require_alias, dynamic_templates
@@ -3624,6 +3648,7 @@ func TestRound71Wave4_ProxyCov2_Wave9RuntimeSubAggsRolloverGetIdxExplainAndSecPr
 }
 
 func TestRound71Wave4_ProxyCov2_Wave10TSDBConflictParsersAndSurgicalEdges(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. doc_crud_bulk.go: TSDB (time_series) handlePutDoc + handleBulk duplicate create (L443-457, L4999-5023) & routing missing
@@ -3796,6 +3821,7 @@ func TestRound71Wave4_ProxyCov2_Wave10TSDBConflictParsersAndSurgicalEdges(t *tes
 }
 
 func TestRound71Wave4_ProxyCov2_Wave11ReroutesLazyRolloverRescoreAndRecovery(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. doc_crud_bulk.go L1985-2040 & L2865-2935: ctx._id rerouting in handleUpdateDoc + handleUpdateByQuery + alias filter rejection
@@ -3899,6 +3925,7 @@ func TestRound71Wave4_ProxyCov2_Wave11ReroutesLazyRolloverRescoreAndRecovery(t *
 }
 
 func TestRound71Wave4_ProxyCov2_Wave12DeepSurgicalBranchesAllNineFiles(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. doc_crud_bulk.go L4968-5067 & L412-458: Piped TSDB bulk conflict & auto-created TSDB template PutDoc
@@ -4063,6 +4090,7 @@ func TestRound71Wave4_ProxyCov2_Wave12DeepSurgicalBranchesAllNineFiles(t *testin
 }
 
 func TestRound71Wave4_ProxyCov2_Wave13DateMathMovingFnQuantilesEQLAndInf(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round62_search_aggs_runtime.go: parseESDateMathBaseAndOpsR62Search + queryContainsInnerHitsR62Search + aggsHaveAutoDateOrSignificantTextR62Search + compareGeotileStringsR62Search
@@ -4344,6 +4372,7 @@ func TestRound71Wave4_ProxyCov2_Wave14MassiveBranchSweepAllNineFiles(t *testing.
 }
 
 func TestRound71Wave4_ProxyCov2_Wave15PureAndSearchHelpersSweep(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round57_features.go pure helpers + script/connector handlers
@@ -4746,6 +4775,7 @@ func TestRound71Wave4_ProxyCov2_Wave15PureAndSearchHelpersSweep(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave16UncoveredClustersSweep(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round63_modules_ingest.go: OLE2 + Word Clx piece table + Downsample overlay + ESQL ambiguity & group tuples + jsonTreeContainsNameKey
@@ -4979,6 +5009,7 @@ func TestRound71Wave4_ProxyCov2_Wave16UncoveredClustersSweep(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave17SurgicalUncoveredSweep(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. doc_crud_bulk.go TSDB put + bulk create conflict / overwrite / delete-recreate + routing_missing bulk (L443-479, L5000-5052)
@@ -5258,6 +5289,7 @@ func TestRound71Wave4_ProxyCov2_Wave17SurgicalUncoveredSweep(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave18DeepRuntimeAndAggHelpers(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 	s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/w18_idx", strings.NewReader(`{
 		"settings":{"number_of_replicas":1},
@@ -5467,6 +5499,7 @@ func TestRound71Wave4_ProxyCov2_Wave18DeepRuntimeAndAggHelpers(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave19CrossTargetTopoff(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round62_search_aggs_runtime.go: extractAndStripBulkExtendedMetaR62Search, handleClusterHealthR62Search level=indices, selectAutoDateCandR62Search, significant_text fallback analyzer
@@ -5587,6 +5620,7 @@ func TestRound71Wave4_ProxyCov2_Wave19CrossTargetTopoff(t *testing.T) {
 }
 
 func TestRound71Wave4_ProxyCov2_Wave20PureEdgeCaseSweep(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round61_server_search.go pure helpers (#48-#56)

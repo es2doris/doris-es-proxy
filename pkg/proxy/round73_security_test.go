@@ -87,6 +87,7 @@ func setupRound73DynamicRBACServer(t *testing.T) (*Server, http.Handler) {
 }
 
 func TestRound73_Security_ESQL_SQL_FLSAndCrossTenantSchemaLeak(t *testing.T) {
+	t.Parallel()
 	_, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
@@ -179,6 +180,7 @@ func TestRound73_Security_ESQL_SQL_FLSAndCrossTenantSchemaLeak(t *testing.T) {
 }
 
 func TestRound73_Security_ESQL_ParamsAndParserDepthCaps(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -220,6 +222,7 @@ func TestRound73_Security_ESQL_ParamsAndParserDepthCaps(t *testing.T) {
 }
 
 func TestRound73_Security_HybridLinearBoundsAndShardCacheIsolation(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()
@@ -290,6 +293,7 @@ func TestRound73_Security_HybridLinearBoundsAndShardCacheIsolation(t *testing.T)
 }
 
 func TestRound73_Security_PluginsRBACAndPPLPassthrough(t *testing.T) {
+	t.Parallel()
 	_, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
@@ -340,6 +344,7 @@ func TestRound73_Security_PluginsRBACAndPPLPassthrough(t *testing.T) {
 }
 
 func TestRound73_Security_CryptoIDsQuotasAndKeepAliveLimits(t *testing.T) {
+	t.Parallel()
 	s, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
@@ -394,6 +399,7 @@ func TestRound73_Security_CryptoIDsQuotasAndKeepAliveLimits(t *testing.T) {
 }
 
 func TestRound73_Security_MLHardeningAndBM25DLSFailClosed(t *testing.T) {
+	t.Parallel()
 	s, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),

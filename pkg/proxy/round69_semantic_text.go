@@ -1526,12 +1526,12 @@ func (s *Server) preprocessSemanticQueriesR69(w http.ResponseWriter, r *http.Req
 		return v
 	}
 
-	if q, okQ := root["query"]; okQ {
-		root["query"] = walkQueryObj(q)
-	}
-	if errSt == 0 {
-		if pf, okPF := root["post_filter"]; okPF {
-			root["post_filter"] = walkQueryObj(pf)
+	for _, topKey := range []string{"query", "post_filter", "retriever", "sub_searches", "rescore", "aggs", "aggregations"} {
+		if errSt != 0 {
+			break
+		}
+		if subVal, hasTop := root[topKey]; hasTop {
+			root[topKey] = walkQueryObj(subVal)
 		}
 	}
 	if errSt != 0 {

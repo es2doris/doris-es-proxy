@@ -18,9 +18,12 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
@@ -63,24 +66,41 @@ func FuzzRound72SQLTranslateAndMSearchRBAC(f *testing.F) {
 	f.Add("SELECT k FROM allowed_idx", "*")
 
 	f.Fuzz(func(t *testing.T, sqlQuery, targetIdx string) {
-		if len(sqlQuery) > 1024 || len(targetIdx) > 128 {
+		if len(sqlQuery) > 1024 || len(targetIdx) > 128 || strings.ContainsAny(targetIdx, "\r\n\x00") {
 			return
 		}
 		mb := NewMemoryBackend(false)
 		s := NewServer("es_fuzz_r72", mb, transpiler.TranspilerOptions{})
 		defer func() { _ = s.Close(context.Background()) }()
 		s.mu.Lock()
+		s.securityUsers["fuzz_u"] = map[string]any{
+			"username": "fuzz_u",
+			"roles":    []string{"reader"},
+			"enabled":  true,
+		}
 		s.securityRoles["reader"] = map[string]any{
 			"indices": []any{map[string]any{"names": []any{"allowed_idx"}, "privileges": []any{"read"}}},
 		}
 		s.mu.Unlock()
-		req := syntheticRequestWithPrincipalR72(t.Context(), http.MethodPost, "/_sql/translate", &securityPrincipalR67{
+		h := s.Handler()
+		sqlBody, _ := json.Marshal(map[string]any{"query": sqlQuery})
+		sqlReq := syntheticRequestWithPrincipalR72(t.Context(), http.MethodPost, "/_sql/translate", &securityPrincipalR67{
 			username: "fuzz_u",
 			roles:    []string{"reader"},
 		})
-		if req != nil {
-			targets := s.resolveTargetIndices(targetIdx)
-			_, _, _, _ = s.filterAuthorizedTargetsStatusR68(req, targetIdx, targets, []string{"read", "manage", "all"})
+		sqlReq.Body = http.NoBody
+		if len(sqlBody) > 0 {
+			sqlReq = httptest.NewRequest(http.MethodPost, "/_sql/translate", bytes.NewReader(sqlBody)).WithContext(sqlReq.Context())
+			sqlReq.Header.Set("Content-Type", "application/json")
 		}
+		sqlRec := httptest.NewRecorder()
+		h.ServeHTTP(sqlRec, sqlReq)
+
+		hdr, _ := json.Marshal(map[string]any{"index": targetIdx})
+		ndjson := append(hdr, []byte("\n{\"query\":{\"match_all\":{}}}\n")...)
+		msReq := httptest.NewRequest(http.MethodPost, "/_msearch", bytes.NewReader(ndjson)).WithContext(sqlReq.Context())
+		msReq.Header.Set("Content-Type", "application/x-ndjson")
+		msRec := httptest.NewRecorder()
+		h.ServeHTTP(msRec, msReq)
 	})
 }

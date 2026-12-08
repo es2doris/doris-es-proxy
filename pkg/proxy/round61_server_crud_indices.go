@@ -2512,7 +2512,7 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 		s.persistAlias(r.Context(), alias, aliasTargets)
 	}
 	for _, idx := range tablesToDrop {
-		ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", idx.DorisDB, idx.DorisTable)
+		ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", schema.EscapeDorisBacktickIdent(idx.DorisDB), schema.EscapeDorisBacktickIdent(idx.DorisTable))
 		_ = s.backend.ExecDDL(r.Context(), ddl)
 	}
 	s.emitSystemIndexTasksWarningIfNeededRound61(w, r, append(append([]string(nil), targets...), rawIndex))
@@ -3256,38 +3256,7 @@ func isFieldExplicitlyStoredInSchemaR61CRUD(idxSchema *schema.IndexSchema, field
 	if idxSchema == nil || idxSchema.RawMapping == nil {
 		return false
 	}
-	var lookup func(props map[string]esast.FieldProperty, parts []string) (esast.FieldProperty, bool)
-	lookup = func(props map[string]esast.FieldProperty, parts []string) (esast.FieldProperty, bool) {
-		if len(props) == 0 || len(parts) == 0 {
-			return esast.FieldProperty{}, false
-		}
-		if p, ok := props[parts[0]]; ok {
-			if len(parts) == 1 {
-				return p, true
-			}
-			if sp, okS := lookup(p.Properties, parts[1:]); okS {
-				return sp, true
-			}
-			if len(parts) == 2 && len(p.Fields) > 0 {
-				if sf, okF := p.Fields[parts[1]]; okF {
-					return sf, true
-				}
-			}
-		}
-		for i := len(parts); i >= 2; i-- {
-			joined := strings.Join(parts[:i], ".")
-			if p, ok := props[joined]; ok {
-				if i == len(parts) {
-					return p, true
-				}
-				if sp, okS := lookup(p.Properties, parts[i:]); okS {
-					return sp, true
-				}
-			}
-		}
-		return esast.FieldProperty{}, false
-	}
-	prop, ok := lookup(idxSchema.RawMapping.Properties, strings.Split(fieldPath, "."))
+	prop, ok := esast.LookupFieldPropertyByPath(idxSchema.RawMapping.Properties, fieldPath)
 	if !ok {
 		return false
 	}
@@ -4167,22 +4136,10 @@ func decodeSampleDocMapsR71(sampleDocs []json.RawMessage) []map[string]any {
 }
 
 func rawPropAtPathR71(spec *esast.MappingSpec, path string) (esast.FieldProperty, bool) {
-	if spec == nil || len(spec.Properties) == 0 || path == "" {
+	if spec == nil {
 		return esast.FieldProperty{}, false
 	}
-	props := spec.Properties
-	segs := strings.Split(path, ".")
-	for i, seg := range segs {
-		p, ok := props[seg]
-		if !ok {
-			return esast.FieldProperty{}, false
-		}
-		if i == len(segs)-1 {
-			return p, true
-		}
-		props = p.Properties
-	}
-	return esast.FieldProperty{}, false
+	return esast.LookupFieldPropertyByPath(spec.Properties, path)
 }
 
 func isDynamicParentBlockedR71(idx *schema.IndexSchema, dotPath string) bool {

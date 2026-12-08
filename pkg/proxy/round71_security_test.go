@@ -41,6 +41,7 @@ func setupR71SecurityServer(t *testing.T) (*Server, http.Handler, map[string]str
 }
 
 func TestRound71Security_P0_1_2_AliasIsolationManageAndResizeBypass(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR71SecurityServer(t)
 
 	// Index + two aliases + unrestricted sibling alias role.
@@ -156,6 +157,7 @@ func TestRound71Security_P0_1_2_AliasIsolationManageAndResizeBypass(t *testing.T
 }
 
 func TestRound71Security_P0_3_4_SecondaryEndpointsAndPipelineReroute(t *testing.T) {
+	t.Parallel()
 	_, h, adminHdr := setupR71SecurityServer(t)
 
 	for _, call := range []struct {
@@ -227,6 +229,7 @@ func TestRound71Security_P0_3_4_SecondaryEndpointsAndPipelineReroute(t *testing.
 }
 
 func TestRound71Security_P1_And_P2_Hardening(t *testing.T) {
+	t.Parallel()
 	s, h, adminHdr := setupR71SecurityServer(t)
 
 	for _, call := range []struct {

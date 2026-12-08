@@ -52,6 +52,7 @@ func doReqR69Semantic(t *testing.T, handler http.Handler, method, path, body, co
 }
 
 func TestRound69_SemanticTextLifecycle(t *testing.T) {
+	t.Parallel()
 	_, handler := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Register sparse & dense test_service inference endpoints

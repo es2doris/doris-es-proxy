@@ -22,7 +22,7 @@ under the License.
 | Field | Value |
 | :--- | :--- |
 | **DSIP ID** | `DSIP-XXX` (Proposed for `apache/doris-*` ecosystem donation) |
-| **Status** | Production-Verified (`v0.15.0`) / Ready for `dev@doris.apache.org` Discussion |
+| **Status** | Production-Verified (`v0.31.0`) / Ready for `dev@doris.apache.org` Discussion |
 | **Author(s)** | `es2doris` Contributors |
 | **Mailing List Thread** | `dev@doris.apache.org` |
 | **Repository** | [`https://github.com/es2doris/doris-es-proxy`](https://github.com/es2doris/doris-es-proxy) |

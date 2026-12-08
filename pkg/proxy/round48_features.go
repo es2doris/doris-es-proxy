@@ -4959,7 +4959,7 @@ func evalTopLevelKNNMatchesDocR63(idxSchema *schema.IndexSchema, docMap map[stri
 		}
 		relField = strings.TrimPrefix(kq.Field, b.NestedPath+".")
 	}
-	_, matched, _ := transpiler.EvaluateNestedKNNParentScore(cands, relField, qVec, vecMetric, vecElemType, kq.Similarity, 1.0)
+	_, matched, _ := transpiler.EvaluateNestedKNNParentScoreWithRadialR75(cands, relField, qVec, vecMetric, vecElemType, kq.Similarity, kq.MinScore, kq.MaxDistance, 1.0)
 	return matched
 }
 

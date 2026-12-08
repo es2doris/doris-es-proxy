@@ -3,6 +3,7 @@ repos:
     rev: v2.15.0
     hooks:
       - id: golangci-lint-full
+        args: [--concurrency=2, --timeout=5m]
 
   - repo: local
     hooks:
@@ -21,7 +22,14 @@ repos:
 
       - id: go-mod-tidy
         name: go mod tidy check
-        entry: go mod tidy -diff
+        entry: bash -c 'go mod tidy -diff && go -C e2e/sdkconformance mod tidy -diff'
+        language: system
+        types: [go]
+        pass_filenames: false
+
+      - id: asf-headers
+        name: ASF-2.0 license header check
+        entry: bash -c 'missing=0; for f in $(git ls-files "*.go"); do [ -f "$f" ] || continue; head -n 10 "$f" | grep -q "Apache License, Version 2.0" || { echo "Missing ASF-2.0 header: $f"; missing=1; }; done; exit "$missing"'
         language: system
         types: [go]
         pass_filenames: false

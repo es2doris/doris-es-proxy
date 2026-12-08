@@ -38,6 +38,7 @@ import (
 )
 
 func TestRound74Security_DecompressionZstdDeflateAndGzipPool(t *testing.T) {
+	t.Parallel()
 	// 1. Zstd bounded decoder accepts normal search payload and rejects garbage
 	var zBuf bytes.Buffer
 	zw, err := zstd.NewWriter(&zBuf)
@@ -113,6 +114,7 @@ func TestRound74Security_DecompressionZstdDeflateAndGzipPool(t *testing.T) {
 }
 
 func TestRound74Security_FLSQueryOracleDirectSearchAndSQLFilter(t *testing.T) {
+	t.Parallel()
 	s, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
@@ -170,6 +172,7 @@ func TestRound74Security_FLSQueryOracleDirectSearchAndSQLFilter(t *testing.T) {
 }
 
 func TestRound74Security_ViewIndexMetadataDeniedOnSearch(t *testing.T) {
+	t.Parallel()
 	_, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
@@ -194,6 +197,7 @@ func TestRound74Security_ViewIndexMetadataDeniedOnSearch(t *testing.T) {
 }
 
 func TestRound74Security_DLSWriteAndPostMergeUpdate(t *testing.T) {
+	t.Parallel()
 	_, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
@@ -256,6 +260,7 @@ func TestRound74Security_DLSWriteAndPostMergeUpdate(t *testing.T) {
 }
 
 func TestRound74Security_RecursionDepthAndPPLBounds(t *testing.T) {
+	t.Parallel()
 	// 1. Deeply nested sqlParser expression returns error instead of stack overflow
 	deepSQL := strings.Repeat("(", 90) + "a = 1" + strings.Repeat(")", 90)
 	toks, tokErr := tokenizeRound57SQL("SELECT a FROM tbl WHERE " + deepSQL)
@@ -308,6 +313,7 @@ func TestRound74Security_RecursionDepthAndPPLBounds(t *testing.T) {
 }
 
 func TestRound74Security_AuthorizedPipelineRRFTSRandCloseRace(t *testing.T) {
+	t.Parallel()
 	s, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
@@ -351,6 +357,7 @@ func TestRound74Security_AuthorizedPipelineRRFTSRandCloseRace(t *testing.T) {
 }
 
 func TestRound74Security_ScrollESQLAsyncQuotasCompositeAndCatalogCap(t *testing.T) {
+	t.Parallel()
 	s, h := setupRound73DynamicRBACServer(t)
 	admHdr := map[string]string{
 		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:admin-pass")),
