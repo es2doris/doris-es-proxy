@@ -3872,7 +3872,15 @@ func (s *Server) handleCatRecovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
-	targets := s.resolveTargetIndices(r.PathValue("index"))
+	rawRecoveryIdx := strings.TrimSpace(r.PathValue("index"))
+	targets := s.resolveTargetIndices(rawRecoveryIdx)
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawRecoveryIdx, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	list := make([]map[string]any, 0, len(targets))
 	if !isTruthyBoolQueryParam(r, "active_only") {
 		bytesStr := "0"
@@ -3976,6 +3984,13 @@ func (s *Server) handleCatSegments(w http.ResponseWriter, r *http.Request) {
 	targets, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex)
 	if !ok {
 		return
+	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+		if !okAuth {
+			return
+		}
 	}
 	nodeID := "dori"
 	if isTruthyBoolQueryParam(r, "full_id") {
@@ -4290,6 +4305,13 @@ func (s *Server) handleIndexRecovery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	activeOnly := isTruthyBoolQueryParam(r, "active_only")
 	detailed := isTruthyBoolQueryParam(r, "detailed")
 	human := isTruthyBoolQueryParam(r, "human")
@@ -4438,6 +4460,13 @@ func (s *Server) handleIndexSegments(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	verbose := isTruthyBoolQueryParam(r, "verbose")
 	indicesMap := make(map[string]any, len(targets))
 	shardTotal := 0
@@ -4537,6 +4566,13 @@ func (s *Server) handleIndexShardStores(w http.ResponseWriter, r *http.Request) 
 		if len(targets) == 0 && r != nil && r.URL != nil && r.URL.Query().Has("allow_no_indices") && !isTruthyBoolQueryParam(r, "allow_no_indices") {
 			writeESError(w, http.StatusNotFound, "index_not_found_exception", "no such index [_all]")
 			return
+		}
+		if len(targets) > 0 {
+			var okAuth bool
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+			if !okAuth {
+				return
+			}
 		}
 	}
 	indicesOut := make(map[string]any)

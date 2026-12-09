@@ -548,6 +548,13 @@ func (s *Server) handlePITRound58(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read"})
+		if !okAuth {
+			return
+		}
+	}
 	for _, t := range targets {
 		if s.isIndexClosed(t) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", t))

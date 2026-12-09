@@ -821,6 +821,9 @@ func TestOfficialElasticGoSDKv8_Conformance(t *testing.T) {
 	}
 
 	var createErr error
+	retryTicker := time.NewTicker(2 * time.Second)
+	defer retryTicker.Stop()
+retryLoop:
 	for attempt := 1; attempt <= 10; attempt++ {
 		createRes, cErr := typedClient.Indices.Create(idx).Mappings(mapping).Do(ctx)
 		if cErr == nil && createRes != nil && createRes.Acknowledged {
@@ -829,8 +832,13 @@ func TestOfficialElasticGoSDKv8_Conformance(t *testing.T) {
 		}
 		createErr = cErr
 		if createErr != nil && strings.Contains(createErr.Error(), "Failed to find enough backend") && attempt < 10 {
-			time.Sleep(2 * time.Second)
-			continue
+			select {
+			case <-ctx.Done():
+				createErr = ctx.Err()
+				break retryLoop
+			case <-retryTicker.C:
+				continue
+			}
 		}
 		break
 	}

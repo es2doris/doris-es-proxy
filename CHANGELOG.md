@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-08
+
+### Security
+- **Search Application RBAC/DLS/FLS, Query-String FLS, Metadata Target Filtering & Coalescer Concurrency Hardening:** Enforced non-empty resolved `appObj["indices"]` validation and removed DLS/FLS bypasses on `/_application/search_application/{app}/_search` (`pkg/proxy/security_rbac.go`, `pkg/proxy/round49_features_security_inference.go`), while preserving `manage_search_application` target access; closed FLS `query_string`/`simple_query_string` bypasses across Lucene `|`/`||`/`&`/`&&` operators, backslash-escaped field names, `_exists_`/`_missing_`/`_all`/`_all_text`, wildcard field prefixes, `DefaultField: "*"` narrowing, grant-less `except` (`len(rule.grants) == 0 && len(rule.excepts) > 0`) fail-closed handling, and `runtime_mappings` FLS doc redaction (`pkg/proxy/round74_security.go`); enforced target-expansion RBAC and `_field_usage_stats` FLS masking across maintenance endpoints (`pkg/proxy/round49_features_license_ml.go`); enforced target RBAC across `_cat/aliases`, `_cat/shards`, `_cat/recovery`, `_cat/segments`, `_recovery`, `_segments`, `_shard_stores`, `_pit`, `_stats`, and `_alias` data streams while zeroing `_shards` for unauthorized `_terms_enum` requests (`pkg/proxy/server.go`, `pkg/proxy/features.go`, `pkg/proxy/round48_features.go`, `pkg/proxy/round58_features.go`, `pkg/proxy/round60_features.go`, `pkg/proxy/round62_search_aggs_runtime.go`); fixed legacy 3-segment read routes (`POST /{index}/{type}/_search`, `_msearch`, `_mget`, `_count`, etc.) for `read`-role callers and 4-segment self-password changes on `/_security/user/{caller}/_password` and `/_xpack/security/*`; and lifted `StreamLoadCoalescer.sem` onto `StreamLoadCoalescer` to bound concurrency across both `FlushTable` and `FlushAll` including detached cancellation paths (`pkg/proxy/coalescer.go`).
+
+### Added
+- **Doris 4.1.x DDL/Pushdown, ES|QL/SQL/Retriever & Helm TLS Alignment:** Added regression verification for Doris 4.1.x `SEARCH()`, `search_after` tie-breakers, `USING ANN` (HNSW/IVF), chunked `IN` (> 4096), `AUTO PARTITION BY RANGE`, and `VARIANT` subcolumns (`pkg/transpiler/round76_doris41_pushdown_test.go`), verified ES|QL/SQL pushdown, `text_similarity_reranker`, `RRF`/`Linear`/`Rule`, `semantic_text`, and OpenSearch search-pipeline depth-bounded field rename parity (`pkg/proxy/round76_doris41_parity_test.go`, `pkg/proxy/round71_opensearch_wire.go`), and aligned Helm `service.yaml` (`appProtocol: https` when `tls.enabled`) alongside `networkpolicy.yaml` and `servicemonitor.yaml` verification (`deploy/helm/doris-es-proxy/templates/service.yaml`).
+
+### Fixed & Hygiene
+- **Determinism, Fuzz Shard Rebalancing & CI Coverage Gate (`>= 93.5%`):** Eliminated all `7` remaining `time.Sleep` waits in `e2e/` using bounded `time.NewTicker` polling (`e2e/datahub_workflow_test.go`, `e2e/sdkconformance/sdk_conformance_test.go`, `e2e/live_doris_test.go`, `e2e/live_doris_yaml_conformance_test.go`), rebalanced overloaded `pkg/proxy` shards in `.github/workflows/fuzz.yml` across `6` shards and added `2` Round 76 fuzz targets (`FuzzRound76QueryStringFLS`, `FuzzRound76RBACRouteClassify` in `pkg/proxy/round76_fls_coalescer_test.go`), held `100.00%` upstream conformance, and maintained the `>= 93.5%` offline statement coverage CI gate.
+
 ## [0.31.0] - 2026-12-07
 
 ### Security

@@ -318,14 +318,28 @@ func applySearchPipelineRequestProcessorsR71(pl map[string]any, bodyBytes []byte
 }
 
 func renameSearchRequestFieldR71(m map[string]any, oldF, newF string) {
+	if m == nil {
+		return
+	}
 	if q, ok := m["query"].(map[string]any); ok {
 		renameQueryMapFieldR71(q, oldF, newF)
 	}
-	if src, ok := m["_source"].([]any); ok {
-		for i, v := range src {
+	renameSlice := func(arr []any) {
+		for i, v := range arr {
 			if s, okS := v.(string); okS && s == oldF {
-				src[i] = newF
+				arr[i] = newF
 			}
+		}
+	}
+	switch src := m["_source"].(type) {
+	case []any:
+		renameSlice(src)
+	case map[string]any:
+		if inc, ok := src["includes"].([]any); ok {
+			renameSlice(inc)
+		}
+		if exc, ok := src["excludes"].([]any); ok {
+			renameSlice(exc)
 		}
 	}
 }
@@ -348,6 +362,17 @@ func renameQueryMapFieldDepthR74(node any, oldF, newF string, depth int) {
 		}
 		if fStr, ok := t["field"].(string); ok && fStr == oldF {
 			t["field"] = newF
+		}
+		if fArr, ok := t["fields"].([]any); ok {
+			for i, fv := range fArr {
+				if fs, okS := fv.(string); okS {
+					if fs == oldF {
+						fArr[i] = newF
+					} else if strings.HasPrefix(fs, oldF+"^") {
+						fArr[i] = newF + fs[len(oldF):]
+					}
+				}
+			}
 		}
 		for _, child := range t {
 			renameQueryMapFieldDepthR74(child, oldF, newF, depth+1)
@@ -476,39 +501,49 @@ func enrichNeuralQueriesWithDefaultModelsR75(bodyMap, nqCfg map[string]any) {
 func truncateSearchHitsR75(cfg, hitsWrapper map[string]any, hitsList []any) []any {
 	targetSize := 10
 	hasSize := false
+	var rawSize int64
 	if ts, okT := toInt64(cfg["target_size"]); okT {
-		targetSize = int(ts)
+		rawSize = ts
 		hasSize = true
 	} else if sz, okS := toInt64(cfg["size"]); okS {
-		targetSize = int(sz)
+		rawSize = sz
 		hasSize = true
 	}
-	if !hasSize {
-		targetSize = 10
-	}
-	if targetSize < 0 {
-		targetSize = 0
+	if hasSize {
+		if rawSize < 0 {
+			targetSize = 0
+		} else if rawSize > int64(len(hitsList)) {
+			targetSize = len(hitsList)
+		} else {
+			targetSize = int(rawSize)
+		}
 	}
 	if len(hitsList) > targetSize {
 		hitsList = hitsList[:targetSize]
-		hitsWrapper["hits"] = hitsList
+		if hitsWrapper != nil {
+			hitsWrapper["hits"] = hitsList
+		}
 	}
-	if len(hitsList) == 0 {
-		hitsWrapper["max_score"] = nil
-	} else {
-		var maxSc *float64
-		for _, rawHit := range hitsList {
-			if hm, _ := rawHit.(map[string]any); hm != nil {
-				if sc, okSc := extractNumericScoreR72(hm["_score"]); okSc {
-					if maxSc == nil || sc > *maxSc {
-						v := sc
-						maxSc = &v
+	if hitsWrapper != nil {
+		if len(hitsList) == 0 {
+			hitsWrapper["max_score"] = nil
+		} else {
+			var maxSc *float64
+			for _, rawHit := range hitsList {
+				if hm, _ := rawHit.(map[string]any); hm != nil {
+					if sc, okSc := extractNumericScoreR72(hm["_score"]); okSc {
+						if maxSc == nil || sc > *maxSc {
+							v := sc
+							maxSc = &v
+						}
 					}
 				}
 			}
-		}
-		if maxSc != nil {
-			hitsWrapper["max_score"] = *maxSc
+			if maxSc != nil {
+				hitsWrapper["max_score"] = *maxSc
+			} else {
+				hitsWrapper["max_score"] = nil
+			}
 		}
 	}
 	return hitsList
@@ -553,9 +588,13 @@ func rerankSearchHitScoresR75(cfg, reqMap, hitsWrapper map[string]any, hitsList 
 			for i, it := range items {
 				out[i] = it.hit
 			}
-			hitsWrapper["hits"] = out
-			if len(items) > 0 {
-				hitsWrapper["max_score"] = items[0].score
+			if hitsWrapper != nil {
+				hitsWrapper["hits"] = out
+				if len(items) > 0 {
+					hitsWrapper["max_score"] = items[0].score
+				} else {
+					hitsWrapper["max_score"] = nil
+				}
 			}
 			return out
 		}
@@ -647,9 +686,13 @@ func rerankSearchHitScoresR75(cfg, reqMap, hitsWrapper map[string]any, hitsList 
 	for i, it := range items {
 		out[i] = it.hit
 	}
-	hitsWrapper["hits"] = out
-	if len(items) > 0 {
-		hitsWrapper["max_score"] = items[0].score
+	if hitsWrapper != nil {
+		hitsWrapper["hits"] = out
+		if len(items) > 0 {
+			hitsWrapper["max_score"] = items[0].score
+		} else {
+			hitsWrapper["max_score"] = nil
+		}
 	}
 	return out
 }
@@ -736,7 +779,7 @@ func normalizeSearchHitScoresR71(hitsWrapper map[string]any, hitsList []any) {
 			topNorm = norm
 		}
 	}
-	if hitsWrapper["max_score"] != nil {
+	if hitsWrapper != nil && hitsWrapper["max_score"] != nil {
 		hitsWrapper["max_score"] = topNorm
 	}
 }

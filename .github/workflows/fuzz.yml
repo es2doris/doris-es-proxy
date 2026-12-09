@@ -61,11 +61,17 @@ jobs:
           - pkg: ./pkg/transpiler
             filter: "^Fuzz"
           - pkg: ./pkg/proxy
-            filter: "^Fuzz[A-I]"
+            filter: "^Fuzz[A-D]"
           - pkg: ./pkg/proxy
-            filter: "^Fuzz[J-Q]"
+            filter: "^Fuzz[E-I]"
           - pkg: ./pkg/proxy
-            filter: "^Fuzz[R-Z]"
+            filter: "^Fuzz([J-Q]|R([^o]|o[^u]|ou[^n]|oun[^d]|ound[^7]))"
+          - pkg: ./pkg/proxy
+            filter: "^FuzzRound7[0-4]"
+          - pkg: ./pkg/proxy
+            filter: "^FuzzRound7[5-9]"
+          - pkg: ./pkg/proxy
+            filter: "^Fuzz[S-Z]"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -1918,6 +1918,8 @@ func waitForLiveDorisBEReady(t *testing.T, db *sql.DB, dorisDB string) {
 		escapedDB,
 	)
 	dropDDL := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`_be_ready_probe` FORCE", escapedDB)
+	retryTicker := time.NewTicker(3 * time.Second)
+	defer retryTicker.Stop()
 	for attempt := 1; attempt <= 15; attempt++ {
 		_, err := db.Exec(probeDDL)
 		if err == nil {
@@ -1926,7 +1928,7 @@ func waitForLiveDorisBEReady(t *testing.T, db *sql.DB, dorisDB string) {
 		}
 		if strings.Contains(err.Error(), "Failed to find enough backend") && attempt < 15 {
 			t.Logf("Waiting for Doris BE heartbeat/disk report before YAML conformance (attempt %d/15)...", attempt)
-			time.Sleep(3 * time.Second)
+			<-retryTicker.C
 			continue
 		}
 		t.Fatalf("live Doris BE readiness probe failed: %v", err)

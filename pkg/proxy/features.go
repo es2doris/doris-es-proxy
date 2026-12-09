@@ -1954,6 +1954,13 @@ func (s *Server) handleCatShards(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Strings(names)
+	if len(names) > 0 {
+		var okAuth bool
+		names, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, names, []string{"monitor", "view_index_metadata", "read", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	isES8 := s.isES8Mode(r)
 	rows := make([]map[string]any, 0, len(names))
 	for _, name := range names {
@@ -3447,7 +3454,7 @@ func (s *Server) handleTermsEnum(w http.ResponseWriter, r *http.Request) {
 	allowedTargets, effAliasFilters := s.resolveAuthorizedTermsEnumTargetsAndFiltersR66(r, rawIndex, targets, aliasFilters, req.Field)
 	if len(allowedTargets) == 0 && len(targets) > 0 {
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
-			"_shards":  map[string]any{"total": len(targets), "successful": len(targets), "failed": 0},
+			"_shards":  map[string]any{"total": 0, "successful": 0, "failed": 0},
 			"terms":    []any{},
 			"complete": true,
 		})

@@ -1311,6 +1311,106 @@ func (s *Server) resolveMaintenanceTargetIndices(w http.ResponseWriter, rawIndex
 	return matched, true
 }
 
+func (s *Server) resolveMaintenanceTargetIndicesForRequestR76(w http.ResponseWriter, r *http.Request, rawIndex string, neededPrivs []string) ([]string, bool) {
+	targets, ok := s.resolveMaintenanceTargetIndices(w, rawIndex)
+	if !ok {
+		return nil, false
+	}
+	if r == nil {
+		return targets, true
+	}
+	return s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, neededPrivs)
+}
+
+func (s *Server) maskFieldUsageStatsByFLSR76(r *http.Request, idxName string, stats map[string]any) map[string]any {
+	if s == nil || r == nil || stats == nil || idxName == "" {
+		return stats
+	}
+	rulesByIdx := s.resolveFLSRulesForRequestR70(r, []string{idxName})
+	if len(rulesByIdx) == 0 {
+		return stats
+	}
+	rule, hasRule := rulesByIdx[idxName]
+	if !hasRule {
+		return stats
+	}
+	shardsList, okSh := stats["shards"].([]any)
+	if !okSh {
+		return stats
+	}
+	for _, shAny := range shardsList {
+		shMap, okM := shAny.(map[string]any)
+		if !okM || shMap == nil {
+			continue
+		}
+		stMap, okSt := shMap["stats"].(map[string]any)
+		if !okSt || stMap == nil {
+			continue
+		}
+		fieldsMap, okF := stMap["fields"].(map[string]any)
+		if !okF {
+			continue
+		}
+		filteredFields := make(map[string]any, len(fieldsMap))
+		var allCounters round61FieldUsageCounters
+		for fn, rawEntry := range fieldsMap {
+			if !fieldOrBaseAllowedByFLSR68(fn, rule.grants, rule.excepts) {
+				continue
+			}
+			filteredFields[fn] = rawEntry
+			if em, okE := rawEntry.(map[string]any); okE && em != nil {
+				if v, okV := toInt64(em["any"]); okV {
+					allCounters.anyCount += v
+				}
+				if inv, okInv := em["inverted_index"].(map[string]any); okInv && inv != nil {
+					if v, okV := toInt64(inv["terms"]); okV {
+						allCounters.terms += v
+					}
+					if v, okV := toInt64(inv["postings"]); okV {
+						allCounters.postings += v
+					}
+					if v, okV := toInt64(inv["proximity"]); okV {
+						allCounters.proximity += v
+					}
+					if v, okV := toInt64(inv["term_frequencies"]); okV {
+						allCounters.termFrequencies += v
+					}
+					if v, okV := toInt64(inv["positions"]); okV {
+						allCounters.positions += v
+					}
+					if v, okV := toInt64(inv["offsets"]); okV {
+						allCounters.offsets += v
+					}
+					if v, okV := toInt64(inv["payloads"]); okV {
+						allCounters.payloads += v
+					}
+				}
+				if v, okV := toInt64(em["stored_fields"]); okV {
+					allCounters.storedFields += v
+				}
+				if v, okV := toInt64(em["doc_values"]); okV {
+					allCounters.docValues += v
+				}
+				if v, okV := toInt64(em["points"]); okV {
+					allCounters.points += v
+				}
+				if v, okV := toInt64(em["norms"]); okV {
+					allCounters.norms += v
+				}
+				if v, okV := toInt64(em["term_vectors"]); okV {
+					allCounters.termVectors += v
+				}
+				if v, okV := toInt64(em["knn_vectors"]); okV {
+					allCounters.knnVectors += v
+				}
+			}
+		}
+		stMap["fields"] = filteredFields
+		stMap["all_fields"] = formatFieldUsageEntryRound61(allCounters)
+	}
+	return stats
+}
+
 // handleReloadSearchAnalyzers implements `POST/GET /_reload_search_analyzers` and `/{index}/_reload_search_analyzers` (Round 55 F5 / Round 61 F8).
 func (s *Server) handleReloadSearchAnalyzers(w http.ResponseWriter, r *http.Request, segs []string) {
 	if r.Method != http.MethodPost && r.Method != http.MethodGet {
@@ -1321,7 +1421,7 @@ func (s *Server) handleReloadSearchAnalyzers(w http.ResponseWriter, r *http.Requ
 	if len(segs) == 2 {
 		rawIndex = segs[0]
 	}
-	indices, ok := s.resolveMaintenanceTargetIndices(w, rawIndex)
+	indices, ok := s.resolveMaintenanceTargetIndicesForRequestR76(w, r, rawIndex, []string{"manage"})
 	if !ok {
 		return
 	}
@@ -1378,7 +1478,7 @@ func (s *Server) handleIndexDiskUsage(w http.ResponseWriter, r *http.Request, se
 	if len(segs) == 2 {
 		rawIndex = segs[0]
 	}
-	indices, ok := s.resolveMaintenanceTargetIndices(w, rawIndex)
+	indices, ok := s.resolveMaintenanceTargetIndicesForRequestR76(w, r, rawIndex, []string{"read", "view_index_metadata", "manage"})
 	if !ok {
 		return
 	}
@@ -1414,7 +1514,7 @@ func (s *Server) handleIndexFieldUsageStats(w http.ResponseWriter, r *http.Reque
 	if len(segs) == 2 {
 		rawIndex = segs[0]
 	}
-	indices, ok := s.resolveMaintenanceTargetIndices(w, rawIndex)
+	indices, ok := s.resolveMaintenanceTargetIndicesForRequestR76(w, r, rawIndex, []string{"read", "view_index_metadata", "manage"})
 	if !ok {
 		return
 	}
@@ -1439,7 +1539,7 @@ func (s *Server) handleIndexFieldUsageStats(w http.ResponseWriter, r *http.Reque
 		},
 	}
 	for _, idx := range indices {
-		resp[idx] = s.computeIndexFieldUsageStatsRound61(r.Context(), idx)
+		resp[idx] = s.maskFieldUsageStatsByFLSR76(r, idx, s.computeIndexFieldUsageStatsRound61(r.Context(), idx))
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, resp)
 }
@@ -4155,8 +4255,11 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []s
 			return
 		}
 		rawIdx := strings.TrimSpace(r.PathValue("index"))
+		var cpTargets []string
 		if rawIdx != "" && rawIdx != "_all" && rawIdx != "*" {
-			if _, ok := s.resolveMaintenanceTargetIndices(w, rawIdx); !ok {
+			var okCP bool
+			cpTargets, okCP = s.resolveMaintenanceTargetIndicesForRequestR76(w, r, rawIdx, []string{"read", "view_index_metadata", "monitor", "manage"})
+			if !okCP {
 				return
 			}
 		}
@@ -4167,15 +4270,14 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request, segs []s
 		numShards := 1
 		curCP := int64(-1)
 		if rawIdx != "" && rawIdx != "_all" && rawIdx != "*" {
-			targets := s.resolveTargetIndices(rawIdx)
-			if len(targets) > 0 {
-				numShards, _, _ = s.getIndexShardAndReplicaCounts(targets[0])
+			if len(cpTargets) > 0 {
+				numShards, _, _ = s.getIndexShardAndReplicaCounts(cpTargets[0])
 				if numShards <= 0 {
 					numShards = 1
 				}
 				s.mu.RLock()
 				if s.indexNextSeqNo != nil {
-					curCP = s.indexNextSeqNo[targets[0]] - 1
+					curCP = s.indexNextSeqNo[cpTargets[0]] - 1
 				}
 				s.mu.RUnlock()
 			}

@@ -217,7 +217,7 @@ func TestRound74_StreamLoad_TimeoutRetry_HTTP408_500_And_ErrorURLRedaction(t *te
 		FEHTTPEndpoint: fe.URL,
 		User:           "root",
 		Database:       "es_db",
-		Timeout:        60 * time.Millisecond,
+		Timeout:        250 * time.Millisecond,
 		MaxRetries:     3,
 		BaseBackoff:    time.Millisecond,
 		MaxBackoff:     time.Millisecond,
