@@ -120,19 +120,20 @@ func matchConfiguredAPIKey(provided, expected string) bool {
 type securityPrincipalCtxKeyR67 struct{}
 
 type securityPrincipalR67 struct {
-	username        string
-	roles           []string
-	fullName        string
-	email           string
-	metadata        map[string]any
-	authType        string
-	realm           string
-	apiKeyID        string
-	apiKeyName      string
-	tokenName       string
-	roleDescriptors map[string]any
-	isStaticAdmin   bool
-	isServiceToken  bool
+	username           string
+	roles              []string
+	fullName           string
+	email              string
+	metadata           map[string]any
+	authType           string
+	realm              string
+	apiKeyID           string
+	apiKeyName         string
+	tokenName          string
+	roleDescriptors    map[string]any
+	hasRoleDescriptors bool
+	isStaticAdmin      bool
+	isServiceToken     bool
 }
 
 func pbkdf2HMACSHA256R67(password, salt []byte, iter, keyLen int) []byte {
@@ -588,8 +589,10 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 			ownerRoles = []string{}
 		}
 		var roleDescs map[string]any
+		hasRoleDescs, _ := kObj["__has_role_descriptors"].(bool)
 		if rd, okRD := kObj["role_descriptors"].(map[string]any); okRD && len(rd) > 0 {
 			roleDescs = cloneStringAnyMapR67(rd)
+			hasRoleDescs = true
 		}
 		kName, _ := kObj["name"].(string)
 		meta, _ := kObj["metadata"].(map[string]any)
@@ -602,14 +605,15 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 			return nil, false, http.StatusUnauthorized, "unable to authenticate ApiKey for REST request [" + r.URL.Path + "]"
 		}
 		return &securityPrincipalR67{
-			username:        owner,
-			roles:           ownerRoles,
-			metadata:        clonedMeta,
-			authType:        "api_key",
-			realm:           "_es_api_key",
-			apiKeyID:        keyID,
-			apiKeyName:      kName,
-			roleDescriptors: roleDescs,
+			username:           owner,
+			roles:              ownerRoles,
+			metadata:           clonedMeta,
+			authType:           "api_key",
+			realm:              "_es_api_key",
+			apiKeyID:           keyID,
+			apiKeyName:         kName,
+			roleDescriptors:    roleDescs,
+			hasRoleDescriptors: hasRoleDescs,
 		}, true, 0, ""
 
 	case "bearer":
@@ -843,7 +847,7 @@ func (s *Server) principalIsSuperuserLockedR67(p *securityPrincipalR67) bool {
 	if p.isServiceToken {
 		return false
 	}
-	if strings.EqualFold(p.authType, "api_key") && len(p.roleDescriptors) > 0 {
+	if strings.EqualFold(p.authType, "api_key") && (len(p.roleDescriptors) > 0 || p.hasRoleDescriptors) {
 		return false
 	}
 	return sliceContainsStrR67(p.roles, "superuser") || sliceContainsStrR67(p.roles, "admin")
@@ -1662,7 +1666,10 @@ func (s *Server) collectEffectiveRoleMapsLockedR67(p *securityPrincipalR67) ([]m
 	if p == nil || p.isStaticAdmin {
 		return nil, true
 	}
-	if strings.EqualFold(p.authType, "api_key") && len(p.roleDescriptors) > 0 {
+	if strings.EqualFold(p.authType, "api_key") && (len(p.roleDescriptors) > 0 || p.hasRoleDescriptors) {
+		if len(p.roleDescriptors) == 0 {
+			return nil, false
+		}
 		ownerIsSuper := false
 		var ownerRoleMaps []map[string]any
 		for _, rn := range p.roles {
@@ -2136,7 +2143,7 @@ func (s *Server) callerAuthorizedForTargetLockedR69(r *http.Request, target stri
 	if isSuper {
 		return true, false
 	}
-	if len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && len(p.roles) > 0 {
+	if len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors && len(p.roles) > 0 {
 		return true, false
 	}
 	if len(roleMaps) == 0 {
@@ -2328,7 +2335,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		s.mu.RUnlock()
 		return true
 	}
-	if !p.isServiceToken && len(p.roles) == 0 && len(p.roleDescriptors) == 0 {
+	if !p.isServiceToken && len(p.roles) == 0 && len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors {
 		s.mu.RUnlock()
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("action [%s %s] is unauthorized for user [%s] with no assigned roles", r.Method, r.URL.Path, p.username))
@@ -2345,7 +2352,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 		}
 	}
-	if !isExplicitUnprivFixtureR68 && !p.isServiceToken && len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 {
+	if !isExplicitUnprivFixtureR68 && !p.isServiceToken && len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors {
 		s.mu.RUnlock()
 		return true
 	}
@@ -2972,13 +2979,15 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		needed = []string{"delete_index", "manage"}
 	case r.Method == http.MethodPut && len(segs) == 1:
 		needed = []string{"create_index", "manage"}
-	case r.Method == http.MethodDelete && len(segs) >= 2 && (segs[1] == "_doc" || segs[1] == "_create"):
+	case r.Method == http.MethodDelete && len(segs) >= 2 && (segs[1] == "_doc" || segs[1] == "_create" || len(segs) >= 3):
 		needed = []string{"delete", "write", "manage"}
 	case len(segs) >= 2 && segs[1] == "_delete_by_query":
 		needed = []string{"delete", "write", "manage"}
-	case len(segs) >= 2 && (segs[1] == "_update" || segs[1] == "_update_by_query"):
+	case len(segs) >= 2 && (segs[1] == "_update" || segs[1] == "_update_by_query" || (len(segs) >= 4 && segs[3] == "_update")):
 		needed = []string{"write", "index", "manage"}
 	case len(segs) >= 3 && segs[1] == "_doc" && opTypeParam != "create":
+		needed = []string{"write", "index", "manage"}
+	case len(segs) >= 3 && segs[1] != "_create" && (len(segs) < 4 || segs[3] != "_create") && opTypeParam != "create":
 		needed = []string{"write", "index", "manage"}
 	case len(segs) >= 2 && segs[1] == "_doc" && opTypeParam == "index":
 		needed = []string{"write", "index", "manage"}
@@ -3279,7 +3288,7 @@ func (s *Server) filterAuthorizedTargetsStatusR68(r *http.Request, rawTarget str
 		s.mu.RUnlock()
 		return targets, 0, "", ""
 	}
-	if len(roleMaps) == 0 && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && len(p.roles) > 0 {
+	if len(roleMaps) == 0 && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors && len(p.roles) > 0 {
 		s.mu.RUnlock()
 		return targets, 0, "", ""
 	}
@@ -3404,7 +3413,7 @@ func (s *Server) checkItemRBACLockedR70(r *http.Request, indexName string, neede
 	if isSuper {
 		return true
 	}
-	if len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && len(p.roles) > 0 {
+	if len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors && len(p.roles) > 0 {
 		return true
 	}
 	if len(roleMaps) == 0 {
@@ -4319,6 +4328,18 @@ func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 		for _, mv := range spec.TopMetrics.Metrics {
 			add(mv.Field)
 		}
+		for _, ss := range spec.TopMetrics.Sort {
+			add(ss.Entry.Field)
+		}
+	}
+	if spec.Nested != nil {
+		add(spec.Nested.Path)
+	}
+	if spec.DiversifiedSampler != nil {
+		add(spec.DiversifiedSampler.Field)
+	}
+	if spec.IPPrefix != nil {
+		add(spec.IPPrefix.Field)
 	}
 	if spec.Rate != nil {
 		add(spec.Rate.Field)
@@ -4335,6 +4356,12 @@ func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 	if spec.CartesianCentroid != nil {
 		add(spec.CartesianCentroid.Field)
 	}
+	if spec.GeoLine != nil {
+		add(spec.GeoLine.Point.Field)
+		if spec.GeoLine.Sort != nil {
+			add(spec.GeoLine.Sort.Field)
+		}
+	}
 	if spec.GeoDistance != nil {
 		add(spec.GeoDistance.Field)
 	}
@@ -4343,6 +4370,9 @@ func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 	}
 	if spec.GeotileGrid != nil {
 		add(spec.GeotileGrid.Field)
+	}
+	if spec.GeoHexGrid != nil {
+		add(spec.GeoHexGrid.Field)
 	}
 	if spec.CategorizeText != nil {
 		add(spec.CategorizeText.Field)
@@ -4438,26 +4468,27 @@ func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.Ag
 			zeroOutFLSDeniedAggNodeR69(node)
 			continue
 		}
-		if len(spec.Aggregations) > 0 {
+		subAggs := spec.SubAggs()
+		if len(subAggs) > 0 {
 			switch buckets := node["buckets"].(type) {
 			case []map[string]any:
 				for _, b := range buckets {
-					redactAggsWithSpecsR69(b, spec.Aggregations, targets, rulesByIdx)
+					redactAggsWithSpecsR69(b, subAggs, targets, rulesByIdx)
 				}
 			case []any:
 				for _, item := range buckets {
 					if b, okB := item.(map[string]any); okB {
-						redactAggsWithSpecsR69(b, spec.Aggregations, targets, rulesByIdx)
+						redactAggsWithSpecsR69(b, subAggs, targets, rulesByIdx)
 					}
 				}
 			case map[string]any:
 				for _, item := range buckets {
 					if b, okB := item.(map[string]any); okB {
-						redactAggsWithSpecsR69(b, spec.Aggregations, targets, rulesByIdx)
+						redactAggsWithSpecsR69(b, subAggs, targets, rulesByIdx)
 					}
 				}
 			}
-			redactAggsWithSpecsR69(node, spec.Aggregations, targets, rulesByIdx)
+			redactAggsWithSpecsR69(node, subAggs, targets, rulesByIdx)
 		}
 	}
 }
@@ -4586,6 +4617,7 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				cp.email = ""
 				cp.metadata = map[string]any{}
 				cp.roleDescriptors = nil
+				cp.hasRoleDescriptors = false
 				cp.apiKeyID = ""
 				cp.apiKeyName = ""
 				cp.authType = "basic"
@@ -4623,6 +4655,7 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 					cp.metadata = map[string]any{}
 				}
 				cp.roleDescriptors = nil
+				cp.hasRoleDescriptors = false
 				cp.isServiceToken = false
 				cp.isStaticAdmin = false
 				principal = &cp

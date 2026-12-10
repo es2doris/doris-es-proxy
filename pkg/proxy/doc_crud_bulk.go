@@ -1496,6 +1496,11 @@ func (s *Server) handleDeleteDoc(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureConcreteIndexExists(w, r, rawReqIndex, indexName) {
 		return
 	}
+	if !s.checkItemRBACR68(r, indexName, []string{"delete", "write", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/write/delete] is unauthorized on index [%s]", indexName))
+		return
+	}
 	if !s.isES8Mode(r) {
 		if _, tSt, tET, tER := s.validateTypedDocWriteR61CRUD(r, indexName, ""); tSt != 0 {
 			writeESError(w, tSt, tET, tER)

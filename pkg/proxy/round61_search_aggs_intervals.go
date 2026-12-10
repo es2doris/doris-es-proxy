@@ -1773,13 +1773,34 @@ func evalAndScoreIntervalsQueryOnDocR61Search(
 	q *esast.Query,
 	isES8 bool,
 ) (matched bool, score float64, err error) {
+	return evalAndScoreIntervalsQueryOnDocWithServerR77(nil, idxSchema, doc, q, isES8)
+}
+
+func evalAndScoreIntervalsQueryOnDocWithServerR77(
+	srv *Server,
+	idxSchema *schema.IndexSchema,
+	doc map[string]any,
+	q *esast.Query,
+	isES8 bool,
+) (matched bool, score float64, err error) {
 	if q == nil {
 		return true, 1.0, nil
 	}
-	return evalIntervalsCompoundQueryR61Search(idxSchema, doc, q, isES8, true)
+	return evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, q, isES8, true)
 }
 
 func evalIntervalsCompoundQueryR61Search(
+	idxSchema *schema.IndexSchema,
+	doc map[string]any,
+	q *esast.Query,
+	isES8 bool,
+	inScoring bool,
+) (bool, float64, error) {
+	return evalIntervalsCompoundQueryWithServerR77(nil, idxSchema, doc, q, isES8, inScoring)
+}
+
+func evalIntervalsCompoundQueryWithServerR77(
+	srv *Server,
 	idxSchema *schema.IndexSchema,
 	doc map[string]any,
 	q *esast.Query,
@@ -1844,11 +1865,14 @@ func evalIntervalsCompoundQueryR61Search(
 			src := sc.Source
 			params := sc.Params
 			if strings.TrimSpace(src) == "" && strings.TrimSpace(sc.ID) != "" {
-				activeStoredScriptsServerMu.RLock()
-				srv := activeStoredScriptsServer
-				activeStoredScriptsServerMu.RUnlock()
-				if srv != nil {
-					if stored, ok := srv.lookupStoredScript(sc.ID); ok {
+				effSrv := srv
+				if effSrv == nil {
+					activeStoredScriptsServerMu.RLock()
+					effSrv = activeStoredScriptsServer
+					activeStoredScriptsServerMu.RUnlock()
+				}
+				if effSrv != nil {
+					if stored, ok := effSrv.lookupStoredScript(sc.ID); ok {
 						if sStr, okS := stored["source"].(string); okS {
 							src = sStr
 						}
@@ -1873,11 +1897,14 @@ func evalIntervalsCompoundQueryR61Search(
 		var idxAnCfg *analysis.IndexAnalysisConfig
 		var idxAnOpts analysis.Options
 		if idxSchema != nil && idxSchema.IndexName != "" {
-			activeStoredScriptsServerMu.RLock()
-			srv := activeStoredScriptsServer
-			activeStoredScriptsServerMu.RUnlock()
-			if srv != nil {
-				idxAnCfg, idxAnOpts = srv.buildIndexAnalysisConfigR62Admin(idxSchema.IndexName)
+			effSrv := srv
+			if effSrv == nil {
+				activeStoredScriptsServerMu.RLock()
+				effSrv = activeStoredScriptsServer
+				activeStoredScriptsServerMu.RUnlock()
+			}
+			if effSrv != nil {
+				idxAnCfg, idxAnOpts = effSrv.buildIndexAnalysisConfigR62Admin(idxSchema.IndexName)
 			}
 		}
 
@@ -1918,7 +1945,7 @@ func evalIntervalsCompoundQueryR61Search(
 
 	if q.Bool != nil {
 		for i := range q.Bool.MustNot {
-			m, _, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.Bool.MustNot[i], isES8, false)
+			m, _, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.Bool.MustNot[i], isES8, false)
 			if evalErr != nil {
 				return false, 0, evalErr
 			}
@@ -1927,7 +1954,7 @@ func evalIntervalsCompoundQueryR61Search(
 			}
 		}
 		for i := range q.Bool.Filter {
-			m, _, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.Bool.Filter[i], isES8, false)
+			m, _, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.Bool.Filter[i], isES8, false)
 			if evalErr != nil {
 				return false, 0, evalErr
 			}
@@ -1938,7 +1965,7 @@ func evalIntervalsCompoundQueryR61Search(
 		var totalScore float64
 		hasScored := false
 		for i := range q.Bool.Must {
-			m, sc, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.Bool.Must[i], isES8, inScoring)
+			m, sc, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.Bool.Must[i], isES8, inScoring)
 			if evalErr != nil {
 				return false, 0, evalErr
 			}
@@ -1950,7 +1977,7 @@ func evalIntervalsCompoundQueryR61Search(
 		}
 		matchedShould := 0
 		for i := range q.Bool.Should {
-			m, sc, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.Bool.Should[i], isES8, inScoring)
+			m, sc, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.Bool.Should[i], isES8, inScoring)
 			if evalErr != nil {
 				return false, 0, evalErr
 			}
@@ -1978,7 +2005,7 @@ func evalIntervalsCompoundQueryR61Search(
 	}
 
 	if q.ConstantScore != nil {
-		m, _, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.ConstantScore.Filter, isES8, false)
+		m, _, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.ConstantScore.Filter, isES8, false)
 		if evalErr != nil || !m {
 			return false, 0, evalErr
 		}
@@ -1993,11 +2020,11 @@ func evalIntervalsCompoundQueryR61Search(
 	}
 
 	if q.Boosting != nil {
-		posM, posScore, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.Boosting.Positive, isES8, inScoring)
+		posM, posScore, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.Boosting.Positive, isES8, inScoring)
 		if evalErr != nil || !posM {
 			return false, 0, evalErr
 		}
-		negM, _, negErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.Boosting.Negative, isES8, false)
+		negM, _, negErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.Boosting.Negative, isES8, false)
 		if negErr != nil {
 			return false, 0, negErr
 		}
@@ -2014,7 +2041,7 @@ func evalIntervalsCompoundQueryR61Search(
 	if q.DisMax != nil {
 		var scores []float64
 		for i := range q.DisMax.Queries {
-			m, sc, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, &q.DisMax.Queries[i], isES8, inScoring)
+			m, sc, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, &q.DisMax.Queries[i], isES8, inScoring)
 			if evalErr != nil {
 				return false, 0, evalErr
 			}
@@ -2051,7 +2078,7 @@ func evalIntervalsCompoundQueryR61Search(
 				continue
 			}
 			elemDoc := buildSingleNestedElementDoc(nestedSegs, ch)
-			m, sc, evalErr := evalIntervalsCompoundQueryR61Search(nestedSchema, elemDoc, &q.Nested.Query, isES8, inScoring)
+			m, sc, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, nestedSchema, elemDoc, &q.Nested.Query, isES8, inScoring)
 			if evalErr != nil {
 				return false, 0, evalErr
 			}
@@ -2098,7 +2125,7 @@ func evalIntervalsCompoundQueryR61Search(
 	}
 
 	if q.FunctionScore != nil && q.FunctionScore.Query != nil && queryNeedsIntervalsEvalR61Search(q.FunctionScore.Query) {
-		m, baseSc, evalErr := evalIntervalsCompoundQueryR61Search(idxSchema, doc, q.FunctionScore.Query, isES8, true)
+		m, baseSc, evalErr := evalIntervalsCompoundQueryWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query, isES8, true)
 		if evalErr != nil || !m {
 			return false, 0, evalErr
 		}

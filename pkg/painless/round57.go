@@ -1747,6 +1747,10 @@ func applyJavaMatcherReplacement(re *regexp.Regexp, s, repl string, firstOnly bo
 		if err != nil {
 			return "", err
 		}
+		outLen := int64(loc[0]) + int64(len(expanded)) + int64(len(s)-loc[1])
+		if outLen > int64(MaxPainlessStringBytes) {
+			return "", fmt.Errorf("replaceFirst output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+		}
 		return s[:loc[0]] + expanded + s[loc[1]:], nil
 	}
 	locs := re.FindAllStringSubmatchIndex(s, -1)
@@ -1754,14 +1758,18 @@ func applyJavaMatcherReplacement(re *regexp.Regexp, s, repl string, firstOnly bo
 		return s, nil
 	}
 	var out strings.Builder
-	out.Grow(len(s) + len(repl))
+	out.Grow(min(len(s)+len(repl), MaxPainlessStringBytes))
 	lastEnd := 0
 	for _, loc := range locs {
-		out.WriteString(s[lastEnd:loc[0]])
+		gap := loc[0] - lastEnd
 		expanded, err := expandJavaReplacementForMatchRound57(re, s, loc, repl)
 		if err != nil {
 			return "", err
 		}
+		if int64(out.Len())+int64(gap)+int64(len(expanded))+int64(len(s)-loc[1]) > int64(MaxPainlessStringBytes) {
+			return "", fmt.Errorf("replaceAll output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+		}
+		out.WriteString(s[lastEnd:loc[0]])
 		out.WriteString(expanded)
 		lastEnd = loc[1]
 	}

@@ -2279,7 +2279,7 @@ func (s *Server) executeSearchRequest(
 					if evalReq.Query != nil && ((evalReq.Query.ScriptScore != nil && evalReq.Query.ScriptScore.Query == nil) || (evalReq.Query.FunctionScore != nil && evalReq.Query.FunctionScore.Query == nil)) {
 						baseSc = 1.0
 					}
-					if _, _, scSt, scPayload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, evalReq.Query, baseSc, isES8); scSt != 0 {
+					if _, _, scSt, scPayload := evalAndValidateSearchScriptScoreWithServerR77(s, idxSchema, doc, evalReq.Query, baseSc, isES8); scSt != 0 {
 						return errRes(scSt, "search_phase_execution_exception", "all shards failed", scPayload)
 					}
 				}
@@ -2714,27 +2714,35 @@ func (s *Server) executeSearchRequest(
 		}
 	}
 
-	effSorts := transpiler.EffectiveSortsForRequest(req)
+	effReqForMulti := req
+	if len(flsRules) > 0 && req != nil {
+		for _, t := range targets {
+			if _, ok := flsRules[t]; ok {
+				effReqForMulti = redactSearchRequestForFLSR74(effReqForMulti, t, flsRules, targets)
+			}
+		}
+	}
+	effSorts := transpiler.EffectiveSortsForRequest(effReqForMulti)
 	if len(targets) > 1 {
-		sortHitRowsSchwartzianR75(allHits, effSorts, schemasByIndex, primarySchema, req == nil || len(req.Sort) == 0)
+		sortHitRowsSchwartzianR75(allHits, effSorts, schemasByIndex, primarySchema, effReqForMulti == nil || len(effReqForMulti.Sort) == 0)
 		collapseBeforeRescore := isES8 && s.hasExplicitTargetESVersion()
 		if !collapseBeforeRescore && rescoreWin > 0 && len(allHits) > 0 {
-			allHits = s.applyRescoreToHits(req, allHits, schemasByIndex, primarySchema, from+size)
+			allHits = s.applyRescoreToHits(effReqForMulti, allHits, schemasByIndex, primarySchema, from+size)
 			allPostFilterHits = append([]HitRow(nil), allHits...)
-			if req.PostFilter == nil {
+			if effReqForMulti.PostFilter == nil {
 				allFetchedHits = append([]HitRow(nil), allHits...)
 			}
 		}
-		if req.Collapse != nil && req.Collapse.Field != "" && len(allHits) > 0 {
+		if effReqForMulti.Collapse != nil && effReqForMulti.Collapse.Field != "" && len(allHits) > 0 {
 			if collapseBeforeRescore || rescoreWin == 0 {
 				allPostFilterHits = append([]HitRow(nil), allHits...)
-				if req.PostFilter == nil {
+				if effReqForMulti.PostFilter == nil {
 					allFetchedHits = append([]HitRow(nil), allHits...)
 				}
 			}
 			seenCollapse := make(map[string]struct{}, len(allHits))
 			deduped := make([]HitRow, 0, len(allHits))
-			collapseSort := []esast.SortSpec{{Entry: esast.SortEntry{Field: req.Collapse.Field}}}
+			collapseSort := []esast.SortSpec{{Entry: esast.SortEntry{Field: effReqForMulti.Collapse.Field}}}
 			for _, h := range allHits {
 				hSchema := schemasByIndex[h.Index]
 				if hSchema == nil {
@@ -2742,7 +2750,7 @@ func (s *Server) executeSearchRequest(
 				}
 				vals := extractHitSortValues(h, collapseSort, hSchema)
 				if len(vals) > 0 && vals[0] != nil {
-					ck := normalizeCollapseGroupKey(vals[0], req.Collapse.Field, primarySchema, hSchema)
+					ck := normalizeCollapseGroupKey(vals[0], effReqForMulti.Collapse.Field, primarySchema, hSchema)
 					if _, exists := seenCollapse[ck]; exists {
 						continue
 					}
@@ -2753,10 +2761,10 @@ func (s *Server) executeSearchRequest(
 			allHits = deduped
 		}
 		if collapseBeforeRescore && rescoreWin > 0 && len(allHits) > 0 {
-			allHits = s.applyRescoreToHits(req, allHits, schemasByIndex, primarySchema, from+size)
-			if req.Collapse == nil || req.Collapse.Field == "" {
+			allHits = s.applyRescoreToHits(effReqForMulti, allHits, schemasByIndex, primarySchema, from+size)
+			if effReqForMulti.Collapse == nil || effReqForMulti.Collapse.Field == "" {
 				allPostFilterHits = append([]HitRow(nil), allHits...)
-				if req.PostFilter == nil {
+				if effReqForMulti.PostFilter == nil {
 					allFetchedHits = append([]HitRow(nil), allHits...)
 				}
 			}
@@ -3889,6 +3897,9 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 		for field, lookup := range q.Terms.Lookups {
 			var resolvedVals []any
 			lookupIdx, aliasFilter, readErr := s.resolveReadDocIndexWithFilter(lookup.Index)
+			if readErr == nil && s.hasAuthConfiguredR68() && lookupHTTPReq == nil {
+				readErr = fmt.Errorf("security_exception: unauthorized terms lookup on index [%s]", lookupIdx)
+			}
 			if readErr == nil && lookupHTTPReq != nil && !s.checkItemRBACR68(lookupHTTPReq, lookupIdx, []string{"read"}) {
 				readErr = fmt.Errorf("security_exception: unauthorized terms lookup on index [%s]", lookupIdx)
 			}
@@ -4886,6 +4897,17 @@ func (s *Server) evaluateSearchSuggest(
 		doc    map[string]any
 		schema *schema.IndexSchema
 	}
+	var suggestHTTPReq *http.Request
+	if m := searchExecMetaFromCtxR61Search(ctx); m != nil && m.httpReq != nil {
+		suggestHTTPReq = m.httpReq
+	} else {
+		suggestHTTPReq = httpRequestFromContextR69(ctx)
+	}
+	if s != nil && s.hasAuthConfiguredR68() && suggestHTTPReq == nil {
+		return map[string]any{}, 0, "", ""
+	}
+	suggestFLSRules := s.resolveFLSRulesForRequestR70(suggestHTTPReq, targets)
+
 	parsedDocs := make([]docParsed, 0, len(candHits))
 	for _, h := range candHits {
 		var dm map[string]any
@@ -4907,9 +4929,29 @@ func (s *Server) evaluateSearchSuggest(
 				continue
 			}
 		}
+		if len(suggestFLSRules) > 0 {
+			dm = redactDocMapForFLSR70(dm, h.Index, targets, suggestFLSRules)
+		}
 		parsedDocs = append(parsedDocs, docParsed{hit: h, doc: dm, schema: hs})
 	}
+	fieldAllowedBySuggestFLS := func(hitIdx, field string) bool {
+		if len(suggestFLSRules) == 0 || field == "" {
+			return true
+		}
+		if rule, ok := suggestFLSRules[hitIdx]; ok {
+			return flsRuleAllowsFieldR74(field, rule)
+		}
+		for _, t := range targets {
+			if rule, ok := suggestFLSRules[t]; ok {
+				return flsRuleAllowsFieldR74(field, rule)
+			}
+		}
+		return true
+	}
 	extractFieldStrings := func(dp docParsed, field string) []string {
+		if !fieldAllowedBySuggestFLS(dp.hit.Index, field) {
+			return nil
+		}
 		clean := strings.TrimSuffix(strings.TrimSuffix(field, ".keyword"), ".ngram")
 		segs := strings.Split(clean, ".")
 		if dp.schema != nil {
@@ -6592,35 +6634,51 @@ func (s *Server) populateCollapseInnerHits(
 		}
 		uncollapsed = append(uncollapsed, rows...)
 	}
+	effCollapseReq := req
+	var collapseReqHTTP *http.Request
+	if m := searchExecMetaFromCtxR61Search(ctx); m != nil {
+		collapseReqHTTP = m.httpReq
+	}
+	effCollapseFLSRules := s.resolveFLSRulesForRequestR70(collapseReqHTTP, targets)
+	if len(effCollapseFLSRules) > 0 && effCollapseReq != nil {
+		for _, t := range targets {
+			if _, ok := effCollapseFLSRules[t]; ok {
+				effCollapseReq = redactSearchRequestForFLSR74(effCollapseReq, t, effCollapseFLSRules, targets)
+			}
+		}
+	}
+	if effCollapseReq == nil || effCollapseReq.Collapse == nil || effCollapseReq.Collapse.Field == "" {
+		return
+	}
 	if len(targets) > 1 && len(uncollapsed) > 1 {
-		effSorts := transpiler.EffectiveSortsForRequest(req)
+		effSorts := transpiler.EffectiveSortsForRequest(effCollapseReq)
 		sortHitRowsSchwartzianR75(uncollapsed, effSorts, schemasByIndex, primarySchema, false)
 	}
-	if (!s.hasExplicitTargetESVersion() || !strings.HasPrefix(s.getTargetESVersion(), "8.")) && len(req.Rescore) > 0 && len(uncollapsed) > 0 {
+	if (!s.hasExplicitTargetESVersion() || !strings.HasPrefix(s.getTargetESVersion(), "8.")) && len(effCollapseReq.Rescore) > 0 && len(uncollapsed) > 0 {
 		defaultWin := 10
-		if req.Size != nil {
+		if effCollapseReq.Size != nil {
 			from := 0
-			if req.From != nil && *req.From > 0 {
-				from = *req.From
+			if effCollapseReq.From != nil && *effCollapseReq.From > 0 {
+				from = *effCollapseReq.From
 			}
-			defaultWin = from + *req.Size
+			defaultWin = from + *effCollapseReq.Size
 		}
-		uncollapsed = s.applyRescoreToHits(req, uncollapsed, schemasByIndex, primarySchema, defaultWin)
+		uncollapsed = s.applyRescoreToHits(effCollapseReq, uncollapsed, schemasByIndex, primarySchema, defaultWin)
 	}
-	collapseSort := []esast.SortSpec{{Entry: esast.SortEntry{Field: req.Collapse.Field}}}
+	collapseSort := []esast.SortSpec{{Entry: esast.SortEntry{Field: effCollapseReq.Collapse.Field}}}
 	byGroup := make(map[string][]HitRow)
 	for _, cand := range uncollapsed {
 		cSchema := schemasByIndex[cand.Index]
 		if cSchema == nil {
 			cSchema = primarySchema
 		}
-		allVals := collectCollapseCandidateValues(cand, req.Collapse.Field, cSchema)
+		allVals := collectCollapseCandidateValues(cand, effCollapseReq.Collapse.Field, cSchema)
 		seenGroup := make(map[string]struct{}, len(allVals))
 		for _, v := range allVals {
 			if v == nil {
 				continue
 			}
-			gk := normalizeCollapseGroupKey(v, req.Collapse.Field, primarySchema, cSchema)
+			gk := normalizeCollapseGroupKey(v, effCollapseReq.Collapse.Field, primarySchema, cSchema)
 			if _, dup := seenGroup[gk]; dup {
 				continue
 			}
@@ -6629,12 +6687,12 @@ func (s *Server) populateCollapseInnerHits(
 		}
 	}
 
-	collapseForIH := *req.Collapse
-	if req.TrackScores != nil && *req.TrackScores && len(collapseForIH.InnerHits) > 0 {
+	collapseForIH := *effCollapseReq.Collapse
+	if effCollapseReq.TrackScores != nil && *effCollapseReq.TrackScores && len(collapseForIH.InnerHits) > 0 {
 		copiedIH := append(collapseForIH.InnerHits[:0:0], collapseForIH.InnerHits...)
 		for i := range copiedIH {
 			if copiedIH[i].TrackScores == nil {
-				copiedIH[i].TrackScores = req.TrackScores
+				copiedIH[i].TrackScores = effCollapseReq.TrackScores
 			}
 		}
 		collapseForIH.InnerHits = copiedIH
@@ -6651,12 +6709,12 @@ func (s *Server) populateCollapseInnerHits(
 		cVals := extractHitSortValues(h, collapseSort, hSchema)
 		var groupCands []HitRow
 		if len(cVals) > 0 && cVals[0] != nil {
-			gk := normalizeCollapseGroupKey(cVals[0], req.Collapse.Field, primarySchema, hSchema)
+			gk := normalizeCollapseGroupKey(cVals[0], effCollapseReq.Collapse.Field, primarySchema, hSchema)
 			groupCands = byGroup[gk]
 		}
 		ihMap, _ := esHits[hitPos]["inner_hits"].(map[string]any)
 		if ihMap == nil {
-			ihMap = make(map[string]any, len(req.Collapse.InnerHits))
+			ihMap = make(map[string]any, len(effCollapseReq.Collapse.InnerHits))
 		}
 		for k, v := range expandCollapseInnerHitsAndSecondLevelR61Search(h, groupCands, &collapseForIH, hSchema, s) {
 			ihMap[k] = v

@@ -3445,6 +3445,94 @@ const (
 	MaxPainlessStringBytes = MaxPainlessSliceItems * 100
 )
 
+func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
+	const maxFmtWidth = 65536
+	for i := 0; i < len(fmtStr); i++ {
+		if fmtStr[i] != '%' {
+			continue
+		}
+		i++
+		if i >= len(fmtStr) {
+			break
+		}
+		if fmtStr[i] == '%' {
+			continue
+		}
+		hasHash := false
+		for i < len(fmtStr) {
+			c := fmtStr[i]
+			if c == '+' || c == '-' || c == '#' || c == '0' || c == ' ' {
+				if c == '#' {
+					hasHash = true
+				}
+				i++
+				continue
+			}
+			break
+		}
+		if i < len(fmtStr) && fmtStr[i] == '[' {
+			for i < len(fmtStr) && fmtStr[i] != ']' {
+				i++
+			}
+			if i < len(fmtStr) {
+				i++
+			}
+		}
+		width := 0
+		for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
+			width = width*10 + int(fmtStr[i]-'0')
+			if width > maxFmtWidth {
+				return "", fmt.Errorf("painless string format width exceeds maximum allowed (%d)", maxFmtWidth)
+			}
+			i++
+		}
+		if i < len(fmtStr) && fmtStr[i] == '*' {
+			return "", fmt.Errorf("painless dynamic format width '*' is not allowed")
+		}
+		if i < len(fmtStr) && fmtStr[i] == '.' {
+			i++
+			if i < len(fmtStr) && fmtStr[i] == '[' {
+				for i < len(fmtStr) && fmtStr[i] != ']' {
+					i++
+				}
+				if i < len(fmtStr) {
+					i++
+				}
+			}
+			prec := 0
+			for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
+				prec = prec*10 + int(fmtStr[i]-'0')
+				if prec > maxFmtWidth {
+					return "", fmt.Errorf("painless string format precision exceeds maximum allowed (%d)", maxFmtWidth)
+				}
+				i++
+			}
+			if i < len(fmtStr) && fmtStr[i] == '*' {
+				return "", fmt.Errorf("painless dynamic format precision '*' is not allowed")
+			}
+		}
+		if i < len(fmtStr) && fmtStr[i] == '[' {
+			for i < len(fmtStr) && fmtStr[i] != ']' {
+				i++
+			}
+			if i < len(fmtStr) {
+				i++
+			}
+		}
+		if i < len(fmtStr) {
+			verb := fmtStr[i]
+			if verb == 'p' || (verb == 'v' && hasHash) {
+				return "", fmt.Errorf("painless format verb %%%c is not allowed", verb)
+			}
+		}
+	}
+	out := fmt.Sprintf(fmtStr, args...)
+	if len(out) > MaxPainlessStringBytes {
+		return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
+	}
+	return out, nil
+}
+
 type painlessUserFunc struct {
 	name       string
 	returnType string
@@ -11054,7 +11142,17 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					oldVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
 					newVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
 					if s, ok := recVal.(string); ok && oldVal != nil && newVal != nil {
-						return strings.ReplaceAll(s, fmt.Sprintf("%v", oldVal), fmt.Sprintf("%v", newVal)), nil
+						oldStr := fmt.Sprintf("%v", oldVal)
+						newStr := fmt.Sprintf("%v", newVal)
+						cnt := strings.Count(s, oldStr)
+						if oldStr == "" {
+							cnt = len([]rune(s)) + 1
+						}
+						outLen := int64(len(s)) + int64(cnt)*int64(len(newStr)-len(oldStr))
+						if outLen > int64(MaxPainlessStringBytes) {
+							return nil, fmt.Errorf("string replace output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+						}
+						return strings.ReplaceAll(s, oldStr, newStr), nil
 					}
 				}
 				return recVal, nil
@@ -11701,7 +11799,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 					fmtArgs = append(fmtArgs, av)
 				}
-				return fmt.Sprintf(fmtStr, fmtArgs...), nil
+				return safePainlessSprintfR77(fmtStr, fmtArgs)
 			case ".floorKey(", ".ceilingKey(", ".lowerKey(", ".higherKey(", ".floorEntry(", ".ceilingEntry(", ".lowerEntry(", ".higherEntry(", ".headMap(", ".tailMap(", ".subMap(",
 				".floor(", ".ceiling(", ".lower(", ".higher(", ".headSet(", ".tailSet(", ".subSet(",
 				".offerFirst(", ".offerLast(", ".offer(", ".addFirst(", ".addLast(", ".push(", ".removeFirstOccurrence(", ".removeLastOccurrence(":
@@ -12203,8 +12301,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						sep = fmt.Sprintf("%v", argVal)
 					}
 					parts := make([]string, len(tv))
+					totalLen := int64(0)
 					for i, item := range tv {
 						parts[i] = fmt.Sprintf("%v", item)
+						totalLen += int64(len(parts[i]))
+						if i > 0 {
+							totalLen += int64(len(sep))
+						}
+						if totalLen > int64(MaxPainlessStringBytes) {
+							return nil, fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+						}
 					}
 					return strings.Join(parts, sep), nil
 				}
@@ -17096,13 +17202,32 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				}
 				fmtArgs = append(fmtArgs, av)
 			}
-			return fmt.Sprintf(fmtStr, fmtArgs...), true, nil
+			formatted, fErr := safePainlessSprintfR77(fmtStr, fmtArgs)
+			if fErr != nil {
+				return "", true, fErr
+			}
+			return formatted, true, nil
 		}
 		return "", true, nil
 	case "String.join":
 		if len(args) >= 2 {
 			sepVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
 			sepStr := fmt.Sprintf("%v", sepVal)
+			joinBounded := func(items []any) (string, error) {
+				parts := make([]string, len(items))
+				totalLen := int64(0)
+				for i, item := range items {
+					parts[i] = formatValueForStringPainless(item)
+					totalLen += int64(len(parts[i]))
+					if i > 0 {
+						totalLen += int64(len(sepStr))
+					}
+					if totalLen > int64(MaxPainlessStringBytes) {
+						return "", fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+					}
+				}
+				return strings.Join(parts, sepStr), nil
+			}
 			if len(args) == 2 {
 				colExpr := strings.TrimSpace(args[1])
 				var colVal any
@@ -17115,30 +17240,29 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					colVal, _ = evalRHSExprDepth(sourceMap, colExpr, params, depth+1)
 				}
 				if tv, ok := colVal.([]any); ok {
-					parts := make([]string, len(tv))
-					for i, item := range tv {
-						parts[i] = formatValueForStringPainless(item)
-					}
-					return strings.Join(parts, sepStr), true, nil
+					res, jErr := joinBounded(tv)
+					return res, true, jErr
 				}
 				if fv, isFV := colVal.(*FieldVal); isFV && fv != nil {
-					parts := make([]string, len(fv.Values))
-					for i, item := range fv.Values {
-						parts[i] = formatValueForStringPainless(item)
-					}
-					return strings.Join(parts, sepStr), true, nil
+					res, jErr := joinBounded(fv.Values)
+					return res, true, jErr
 				}
 				if colVal != nil {
-					return formatValueForStringPainless(colVal), true, nil
+					sOut := formatValueForStringPainless(colVal)
+					if len(sOut) > MaxPainlessStringBytes {
+						return "", true, fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+					}
+					return sOut, true, nil
 				}
 				return "", true, nil
 			}
-			parts := make([]string, len(args)-1)
+			items := make([]any, 0, len(args)-1)
 			for i := 1; i < len(args); i++ {
 				itemVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[i]), params, depth+1)
-				parts[i-1] = formatValueForStringPainless(itemVal)
+				items = append(items, itemVal)
 			}
-			return strings.Join(parts, sepStr), true, nil
+			res, jErr := joinBounded(items)
+			return res, true, jErr
 		}
 		return "", true, nil
 	case "Encoding.encodeBase64":

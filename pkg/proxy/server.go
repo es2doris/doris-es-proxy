@@ -3439,7 +3439,7 @@ func (s *Server) handleIndexSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		neededSettingsPrivs := []string{"read", "view_index_metadata", "manage"}
 		if r.Method == http.MethodPut {
-			neededSettingsPrivs = []string{"write", "index", "create_doc", "manage"}
+			neededSettingsPrivs = []string{"manage"}
 		}
 		var okAuth bool
 		validTargets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, validTargets, neededSettingsPrivs)

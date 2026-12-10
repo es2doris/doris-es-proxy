@@ -46,9 +46,6 @@ import (
 // ============================================================================
 
 func (s *Server) persistStoredScript(ctx context.Context, id string, scriptObj map[string]any) {
-	activeStoredScriptsServerMu.Lock()
-	activeStoredScriptsServer = s
-	activeStoredScriptsServerMu.Unlock()
 	s.recordCatalogLocalWriteR71("script", id)
 	if cb, ok := s.backend.(CatalogBackend); ok {
 		if raw, err := json.Marshal(scriptObj); err == nil {
@@ -5226,11 +5223,6 @@ func hasSpecialLookupInQuery(q *esast.Query) bool {
 }
 
 func (s *Server) preResolveSpecialQueriesInSearchRequest(ctx context.Context, targets []string, req *esast.SearchRequest) error {
-	if s != nil {
-		activeStoredScriptsServerMu.Lock()
-		activeStoredScriptsServer = s
-		activeStoredScriptsServerMu.Unlock()
-	}
 	if s == nil || req == nil || !hasSpecialLookupInSearchRequest(req) {
 		return nil
 	}
@@ -5503,19 +5495,40 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 			if idx == "" {
 				idx = defaultIdx
 			}
-			if idx != "" && s.backend != nil {
-				resolvedIdx, _, _ := s.resolveReadDocIndexWithFilter(idx)
+			var percHTTPReq *http.Request
+			if m := searchExecMetaFromCtxR61Search(ctx); m != nil && m.httpReq != nil {
+				percHTTPReq = m.httpReq
+			} else {
+				percHTTPReq = httpRequestFromContextR69(ctx)
+			}
+			authBlocked := s.hasAuthConfiguredR68() && percHTTPReq == nil
+			if idx != "" && s.backend != nil && !authBlocked {
+				resolvedIdx, af, readErr := s.resolveReadDocIndexWithFilter(idx)
 				if resolvedIdx == "" {
 					resolvedIdx = idx
 				}
-				roSchema := s.getOrCompileReadOnlySchema(ctx, resolvedIdx)
-				_ = s.coalescer.FlushTable(ctx, roSchema.DorisTable)
-				if existing, found, err := s.backend.GetDocByID(ctx, roSchema.DorisDB, roSchema.DorisTable, perc.ID); err == nil && found && existing != nil {
-					var docMap map[string]any
-					dec := json.NewDecoder(bytes.NewReader(existing.Source))
-					dec.UseNumber()
-					if dec.Decode(&docMap) == nil && docMap != nil {
-						perc.Document = docMap
+				if readErr == nil && (percHTTPReq == nil || s.checkItemRBACR68(percHTTPReq, resolvedIdx, []string{"read"})) {
+					if percHTTPReq != nil {
+						dlsFilters := s.applyDynamicDLSFiltersR67(percHTTPReq, []string{resolvedIdx}, map[string]*esast.Query{resolvedIdx: af})
+						if len(dlsFilters) > 0 {
+							af = dlsFilters[resolvedIdx]
+						}
+					}
+					if roSchema := s.getOrCompileReadOnlySchema(ctx, resolvedIdx); roSchema != nil {
+						_ = s.coalescer.FlushTable(ctx, roSchema.DorisTable)
+						if existing, found, err := s.backend.GetDocByID(ctx, roSchema.DorisDB, roSchema.DorisTable, perc.ID); err == nil && found && existing != nil {
+							if af == nil || s.docMatchesAliasFilter(ctx, resolvedIdx, perc.ID, existing.Source, af) {
+								var docMap map[string]any
+								dec := json.NewDecoder(bytes.NewReader(existing.Source))
+								dec.UseNumber()
+								if dec.Decode(&docMap) == nil && docMap != nil {
+									if percHTTPReq != nil {
+										docMap = s.redactDocumentByFLSR68(percHTTPReq, resolvedIdx, docMap)
+									}
+									perc.Document = docMap
+								}
+							}
+						}
 					}
 				}
 			}
@@ -6260,7 +6273,7 @@ func evalMoreLikeThisOnDoc(_ *schema.IndexSchema, docMap map[string]any, mlt *es
 }
 
 func evalPercolateQueryOnDoc(idxSchema *schema.IndexSchema, docMap map[string]any, perc *esast.PercolateQuery) (bool, float64, []int) {
-	matched, bestScore, matchedSlots, _ := evalMultiDocPercolateR61Search(idxSchema, docMap, perc)
+	matched, bestScore, matchedSlots, _ := evalMultiDocPercolateWithServerR77(nil, idxSchema, docMap, perc)
 	return matched, bestScore, matchedSlots
 }
 

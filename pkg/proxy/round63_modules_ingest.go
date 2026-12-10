@@ -539,16 +539,37 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 	if len(targets) > 0 {
 		defaultIdx = targets[0]
 	}
+	var mltHTTPReq *http.Request
+	if m := searchExecMetaFromCtxR61Search(ctx); m != nil && m.httpReq != nil {
+		mltHTTPReq = m.httpReq
+	} else {
+		mltHTTPReq = httpRequestFromContextR69(ctx)
+	}
 	fetchDoc := func(idxName, docID, routing string) (map[string]any, bool) {
+		if s.hasAuthConfiguredR68() && mltHTTPReq == nil {
+			return nil, false
+		}
 		if idxName == "" {
 			idxName = defaultIdx
 		}
 		if idxName == "" || docID == "" {
 			return nil, false
 		}
-		resolvedIdx, _, _ := s.resolveReadDocIndexWithFilter(idxName)
+		resolvedIdx, af, readErr := s.resolveReadDocIndexWithFilter(idxName)
+		if readErr != nil {
+			return nil, false
+		}
 		if resolvedIdx == "" {
 			resolvedIdx = idxName
+		}
+		if mltHTTPReq != nil && !s.checkItemRBACR68(mltHTTPReq, resolvedIdx, []string{"read"}) {
+			return nil, false
+		}
+		if mltHTTPReq != nil {
+			dlsFilters := s.applyDynamicDLSFiltersR67(mltHTTPReq, []string{resolvedIdx}, map[string]*esast.Query{resolvedIdx: af})
+			if len(dlsFilters) > 0 {
+				af = dlsFilters[resolvedIdx]
+			}
 		}
 		roSchema := s.getOrCompileReadOnlySchema(ctx, resolvedIdx)
 		if roSchema == nil {
@@ -563,8 +584,14 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 		if len(rawBytes) == 0 {
 			rawBytes = existing.Source
 		}
+		if af != nil && !s.docMatchesAliasFilter(ctx, resolvedIdx, docID, rawBytes, af) {
+			return nil, false
+		}
 		var dm map[string]any
 		if json.Unmarshal(rawBytes, &dm) == nil && dm != nil {
+			if mltHTTPReq != nil {
+				dm = s.redactDocumentByFLSR68(mltHTTPReq, resolvedIdx, dm)
+			}
 			return dm, true
 		}
 		return nil, false
@@ -1040,10 +1067,30 @@ func (s *Server) preResolveMultiTargetPercolateRound63(
 	}
 
 	var shouldClauses []esast.Query
+	var percHTTPReq *http.Request
+	if m := searchExecMetaFromCtxR61Search(ctx); m != nil && m.httpReq != nil {
+		percHTTPReq = m.httpReq
+	} else {
+		percHTTPReq = httpRequestFromContextR69(ctx)
+	}
+	if s.hasAuthConfiguredR68() && percHTTPReq == nil {
+		return nil, false, nil
+	}
+	var percDLS map[string]*esast.Query
+	if percHTTPReq != nil {
+		percDLS = s.applyDynamicDLSFiltersR67(percHTTPReq, percTargets, nil)
+	}
 	for _, pt := range percTargets {
+		if percHTTPReq != nil && !s.checkItemRBACR68(percHTTPReq, pt, []string{"read"}) {
+			continue
+		}
 		sch := s.getOrCompileReadOnlySchema(ctx, pt)
 		if sch == nil {
 			continue
+		}
+		var ptFilter *esast.Query
+		if percDLS != nil {
+			ptFilter = percDLS[pt]
 		}
 		_ = s.coalescer.FlushTable(ctx, sch.DorisTable)
 		opts := s.transpileOpts
@@ -1052,12 +1099,13 @@ func (s *Server) preResolveMultiTargetPercolateRound63(
 		batchSize := 1000
 		var sa []any
 		for {
-			plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
+			subPercReq := applyIndexAliasFilter(&esast.SearchRequest{
 				Size:           &batchSize,
 				TrackTotalHits: false,
 				Sort:           esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}},
 				SearchAfter:    sa,
-			})
+			}, ptFilter)
+			plan, err := tr.BuildSearchPlan(subPercReq)
 			if err != nil {
 				break
 			}
@@ -1070,14 +1118,20 @@ func (s *Server) preResolveMultiTargetPercolateRound63(
 				if len(rawB) == 0 {
 					rawB = h.Source
 				}
+				if ptFilter != nil && !s.docMatchesAliasFilter(ctx, pt, h.ID, rawB, ptFilter) {
+					continue
+				}
 				var qDoc map[string]any
 				if json.Unmarshal(rawB, &qDoc) != nil || qDoc == nil {
 					continue
 				}
+				if percHTTPReq != nil {
+					qDoc = s.redactDocumentByFLSR68(percHTTPReq, pt, qDoc)
+				}
 				if !hasNonPercTarget && storedPercolatorQueryHasNamesRound63(qDoc, field) {
 					return nil, false, nil
 				}
-				matched, bestScore, _, _ := evalMultiDocPercolateR61Search(sch, qDoc, perc)
+				matched, bestScore, _, _ := evalMultiDocPercolateWithServerR77(s, sch, qDoc, perc)
 				if !matched {
 					continue
 				}
@@ -3266,7 +3320,7 @@ func (s *Server) resolveAuthorizedTermsEnumTargetsAndFiltersR66(r *http.Request,
 		if isSuper {
 			return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
 		}
-		if len(rm) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(authPrincipal.roleDescriptors) == 0 && len(authPrincipal.roles) > 0 {
+		if len(rm) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(authPrincipal.roleDescriptors) == 0 && !authPrincipal.hasRoleDescriptors && len(authPrincipal.roles) > 0 {
 			return append([]string(nil), targets...), cloneAliasFiltersMapR66(aliasFilters)
 		}
 		preResolvedRoleMaps = rm

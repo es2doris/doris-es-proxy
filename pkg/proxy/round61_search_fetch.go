@@ -1094,9 +1094,14 @@ func extractStoredFieldsOnlyR61Search(
 		if pat == "_routing" {
 			routingVal := h.Routing
 			if routingVal == "" && hitIdx != "" {
-				activeStoredScriptsServerMu.RLock()
-				srv := activeStoredScriptsServer
-				activeStoredScriptsServerMu.RUnlock()
+				var srv *Server
+				if h.SearchScope != nil && h.SearchScope.srv != nil {
+					srv = h.SearchScope.srv
+				} else {
+					activeStoredScriptsServerMu.RLock()
+					srv = activeStoredScriptsServer
+					activeStoredScriptsServerMu.RUnlock()
+				}
 				if srv != nil {
 					routingVal = srv.getDocRouting(hitIdx, h.ID)
 				}

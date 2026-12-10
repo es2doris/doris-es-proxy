@@ -618,9 +618,9 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 		if b != nil {
 			runSync := func() {
 				flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+				defer cancel()
+				defer func() { <-sem }()
 				c.executeBatch(flushCtx, sh, table, b, true)
-				cancel()
-				<-sem
 				sh.mu.Lock()
 				delete(sh.inflight, b)
 				sh.mu.Unlock()
@@ -686,9 +686,9 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 	if legacyExists {
 		runLegacySync := func() {
 			flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+			defer cancel()
+			defer func() { <-sem }()
 			c.executeBatch(flushCtx, nil, table, legacyBatch, true)
-			cancel()
-			<-sem
 			c.mu.Lock()
 			delete(c.inflight, legacyBatch)
 			c.mu.Unlock()

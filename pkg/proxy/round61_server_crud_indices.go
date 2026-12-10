@@ -1454,6 +1454,20 @@ func (s *Server) handleGetFieldMappingR61CRUD(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	rawPat := rawIndex
+	if rawPat == "" {
+		rawPat = "*"
+	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, targets, []string{"read", "view_index_metadata", "manage"})
+		if !okAuth {
+			return
+		}
+	}
+	flsReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawPat))
+	fieldMapFLSRules := s.resolveFLSRulesForRequestR70(flsReq, targets)
+
 	rawFields := r.PathValue("fields")
 	if rawFields == "" {
 		rawFields = "*"
@@ -1493,11 +1507,15 @@ func (s *Server) handleGetFieldMappingR61CRUD(w http.ResponseWriter, r *http.Req
 			anyTypeMatched = true
 		}
 
+		idxRule, hasIdxFLS := fieldMapFLSRules[idxName]
 		augSchema := s.augmentSchemaWithRuntimeMappings(idxSchema, nil)
 		mappingsOut := make(map[string]any)
 
 		// Metadata fields (`_id`, `_source`, `_routing`, `_index`, `_field_names`, `_ignored`, `_type`).
 		for _, mf := range metaCandidates {
+			if hasIdxFLS && !flsRuleAllowsFieldR74(mf, idxRule) {
+				continue
+			}
 			explicitMetaMatch := false
 			for _, pat := range fieldPatterns {
 				pat = strings.TrimSpace(pat)
@@ -1517,6 +1535,9 @@ func (s *Server) handleGetFieldMappingR61CRUD(w http.ResponseWriter, r *http.Req
 		}
 
 		for esPath, fb := range augSchema.Fields {
+			if hasIdxFLS && !flsRuleAllowsFieldR74(esPath, idxRule) {
+				continue
+			}
 			if matchesFieldCapsPatterns(esPath, fieldPatterns) {
 				esType := fb.ESType
 				if esType == "" {
@@ -1560,6 +1581,9 @@ func (s *Server) handleGetFieldMappingR61CRUD(w http.ResponseWriter, r *http.Req
 			}
 			if fb.KeywordCompanion != "" && fb.AliasTarget == "" {
 				kwPath := esPath + ".keyword"
+				if hasIdxFLS && !flsRuleAllowsFieldR74(kwPath, idxRule) {
+					continue
+				}
 				if _, explicitKW := augSchema.Fields[kwPath]; !explicitKW && matchesFieldCapsPatterns(kwPath, fieldPatterns) {
 					kwDef := map[string]any{"type": "keyword"}
 					applyFieldMappingEntryRound60(kwDef, schema.FieldBinding{ESType: "keyword", IgnoreAbove: 256}, includeDefaults)
@@ -1574,6 +1598,9 @@ func (s *Server) handleGetFieldMappingR61CRUD(w http.ResponseWriter, r *http.Req
 			if fb.ESType == "search_as_you_type" && fb.AliasTarget == "" {
 				for _, suffix := range searchAsYouTypeSubfieldsRound58(fb) {
 					subPath := esPath + suffix
+					if hasIdxFLS && !flsRuleAllowsFieldR74(subPath, idxRule) {
+						continue
+					}
 					subName := strings.TrimPrefix(suffix, ".")
 					if _, explicitSub := augSchema.Fields[subPath]; !explicitSub && matchesFieldCapsPatterns(subPath, fieldPatterns) {
 						subDef := map[string]any{"type": "search_as_you_type"}
@@ -1588,7 +1615,7 @@ func (s *Server) handleGetFieldMappingR61CRUD(w http.ResponseWriter, r *http.Req
 				}
 			}
 		}
-		if matchesFieldCapsPatterns("@timestamp", fieldPatterns) && mappingsOut["@timestamp"] == nil && s.isDataStreamOrBackingIndexLocked(idxName) {
+		if matchesFieldCapsPatterns("@timestamp", fieldPatterns) && mappingsOut["@timestamp"] == nil && (!hasIdxFLS || flsRuleAllowsFieldR74("@timestamp", idxRule)) && s.isDataStreamOrBackingIndexLocked(idxName) {
 			tsDef := map[string]any{"type": "date"}
 			applyFieldMappingEntryRound60(tsDef, schema.FieldBinding{ESType: "date"}, includeDefaults)
 			mappingsOut["@timestamp"] = map[string]any{

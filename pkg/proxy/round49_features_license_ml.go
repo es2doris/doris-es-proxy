@@ -1210,13 +1210,57 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 
 func (s *Server) handleSQLCursorFetchR75(w http.ResponseWriter, r *http.Request, cursorStr string, includeOSColumns bool) {
 	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
+	nowMS := time.Now().UTC().UnixMilli()
 	s.mu.Lock()
+	for k, v := range s.sqlAsyncSearches {
+		if v == nil {
+			delete(s.sqlAsyncSearches, k)
+			continue
+		}
+		if expMS, hasExp := toInt64(v["__expiration_ms"]); hasExp && expMS > 0 && nowMS > expMS {
+			delete(s.sqlAsyncSearches, k)
+		}
+	}
 	curEntry, exists := s.sqlAsyncSearches[cursorStr+"_cursor"]
 	var curCopy map[string]any
 	forbidden := false
 	if exists && curEntry != nil {
 		if owner, _ := curEntry["__owner_principal"].(string); owner != "" && !callerIsAdmin && caller != owner {
 			forbidden = true
+		} else if allRows, hasPagedRows := curEntry["__all_rows"].([]any); hasPagedRows {
+			offset, _ := curEntry["__offset"].(int)
+			fetchSize, _ := curEntry["__fetch_size"].(int)
+			columnar, _ := curEntry["__columnar"].(bool)
+			cols, _ := curEntry["__os_columns"].([]any)
+			if fetchSize <= 0 {
+				fetchSize = len(allRows)
+			}
+			end := offset + fetchSize
+			if end > len(allRows) {
+				end = len(allRows)
+			}
+			var pageRows []any
+			if offset < end {
+				pageRows = allRows[offset:end]
+			}
+			curCopy = map[string]any{}
+			if includeOSColumns && cols != nil {
+				curCopy["columns"] = append([]any(nil), cols...)
+			}
+			if columnar {
+				curCopy["values"] = transposeRowsToColumnar(cols, pageRows)
+			} else {
+				if pageRows == nil {
+					pageRows = []any{}
+				}
+				curCopy["rows"] = pageRows
+			}
+			if end >= len(allRows) {
+				delete(s.sqlAsyncSearches, cursorStr+"_cursor")
+			} else {
+				curEntry["__offset"] = end
+				curCopy["cursor"] = cursorStr
+			}
 		} else {
 			curCopy = deepCloneDocMap(curEntry)
 			delete(curCopy, "__owner_principal")

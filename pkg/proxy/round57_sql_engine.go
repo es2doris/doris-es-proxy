@@ -3201,11 +3201,35 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 
 	hasWaitTimeout := body["wait_for_completion_timeout"] != nil || (r.URL != nil && r.URL.Query().Has("wait_for_completion_timeout"))
 	explicitTargetVer := s.hasExplicitTargetESVersion()
-	ownerPrincipal, _ := s.requestPrincipalIdentityR67(r)
+	ownerPrincipal, callerIsAdmin := s.requestPrincipalIdentityR67(r)
+	nowMS := time.Now().UTC().UnixMilli()
+	const sqlAsyncTTLMillis = int64(24 * time.Hour / time.Millisecond)
 
 	s.mu.Lock()
 	if s.sqlAsyncSearches == nil {
 		s.sqlAsyncSearches = make(map[string]map[string]any)
+	}
+	for k, v := range s.sqlAsyncSearches {
+		if v == nil {
+			delete(s.sqlAsyncSearches, k)
+			continue
+		}
+		if expMS, hasExp := toInt64(v["__expiration_ms"]); hasExp && expMS > 0 && nowMS > expMS {
+			delete(s.sqlAsyncSearches, k)
+		}
+	}
+	if ownerPrincipal != "" && !callerIsAdmin {
+		activeSQL := 0
+		for _, v := range s.sqlAsyncSearches {
+			if owner, _ := v["__owner_principal"].(string); owner == ownerPrincipal {
+				activeSQL++
+			}
+		}
+		if qSt, qET, qER := checkPrincipalSessionQuotaLockedR73(ownerPrincipal, callerIsAdmin, activeSQL, "sql_async"); qSt != 0 {
+			s.mu.Unlock()
+			writeESError(w, qSt, qET, qER)
+			return
+		}
 	}
 	sqlID := nextSQLAsyncSearchIDR64()
 	for s.sqlAsyncSearches[sqlID] != nil {
@@ -3215,37 +3239,24 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 	if fetchSize > 0 && len(rows) > fetchSize {
 		rem := rows[fetchSize:]
 		rows = rows[:fetchSize]
-		nextCurID := "sqlcur_" + randomCryptoTokenB64R67(24)
-		cursorID = nextCurID
-		for len(rem) > 0 {
-			curID := nextCurID
-			var pageRows []any
-			nextCurID = ""
-			if len(rem) > fetchSize {
-				pageRows = rem[:fetchSize]
-				rem = rem[fetchSize:]
-				nextCurID = "sqlcur_" + randomCryptoTokenB64R67(24)
-			} else {
-				pageRows = rem
-				rem = nil
-			}
-			curObj := map[string]any{
-				"__os_columns": columns,
-			}
-			if columnar {
-				curObj["values"] = transposeRowsToColumnar(columns, pageRows)
-			} else {
-				curObj["rows"] = pageRows
-			}
-			if nextCurID != "" {
-				curObj["cursor"] = nextCurID
-			}
-			if ownerPrincipal != "" {
-				curObj["__owner_principal"] = ownerPrincipal
-			}
-			evictBoundedAsyncRegistryLockedR62Admin(s.sqlAsyncSearches)
-			s.sqlAsyncSearches[curID+"_cursor"] = curObj
+		cursorID = "sqlcur_" + randomCryptoTokenB64R67(24)
+		for s.sqlAsyncSearches[cursorID+"_cursor"] != nil {
+			cursorID = "sqlcur_" + randomCryptoTokenB64R67(24)
 		}
+		curObj := map[string]any{
+			"__os_columns":         columns,
+			"__all_rows":           rem,
+			"__offset":             0,
+			"__fetch_size":         fetchSize,
+			"__columnar":           columnar,
+			"start_time_in_millis": nowMS,
+			"__expiration_ms":      nowMS + sqlAsyncTTLMillis,
+		}
+		if ownerPrincipal != "" {
+			curObj["__owner_principal"] = ownerPrincipal
+		}
+		evictBoundedAsyncRegistryLockedR62Admin(s.sqlAsyncSearches)
+		s.sqlAsyncSearches[cursorID+"_cursor"] = curObj
 	}
 	resp := map[string]any{
 		"columns": columns,
@@ -3262,6 +3273,8 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 	asyncStored["id"] = sqlID
 	asyncStored["is_partial"] = false
 	asyncStored["is_running"] = false
+	asyncStored["start_time_in_millis"] = nowMS
+	asyncStored["__expiration_ms"] = nowMS + sqlAsyncTTLMillis
 	if ownerPrincipal != "" {
 		asyncStored["__owner_principal"] = ownerPrincipal
 	}
