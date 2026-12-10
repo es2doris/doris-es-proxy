@@ -1299,8 +1299,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` LATERAL VIEW EXPLODE(%s) `_nt` AS `_nel`%s",
-						quoteStr(fullAggName), quoteStr(bp.key), valExpr, bp.q, explodeExpr, wCond,
+							"FROM `base_matched` LATERAL VIEW EXPLODE(%s) `_nt` AS `_nel`%s HAVING COUNT(%s) > 0",
+						quoteStr(fullAggName), quoteStr(bp.key), valExpr, bp.q, explodeExpr, wCond, valExpr,
 					))
 				} else {
 					col := t.sqlNumericColumnRef(effBpField, nil)
@@ -1329,8 +1329,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched`%s",
-						quoteStr(fullAggName), quoteStr(bp.key), col, bp.q, wClause,
+							"FROM `base_matched`%s HAVING COUNT(%s) > 0",
+						quoteStr(fullAggName), quoteStr(bp.key), col, bp.q, wClause, col,
 					))
 					if bp.key == "0.0" {
 						*branches = append(*branches, sqlCollectRawValuesBranch(fullAggName, col, "`base_matched`", fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, col)))
@@ -3425,8 +3425,8 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 			*branches = append(*branches, fmt.Sprintf(
 				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, 0.5000), 0) AS DOUBLE) AS `_doc_count` "+
-					"FROM %s WHERE %s GROUP BY `_bucket_key`",
-				quoteStr(subFull), parentBucketExpr, col, fromClause, subWhere,
+					"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
+				quoteStr(subFull), parentBucketExpr, col, fromClause, subWhere, col,
 			))
 			*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, fromClause, subWhere))
 		case subSpec.StringStats != nil:

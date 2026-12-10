@@ -554,8 +554,8 @@ func startLazyDorisBootstrapAndProbe(
 			case <-ticker.C:
 				if needDBInit && sqlDB != nil && strings.TrimSpace(dorisDB) != "" {
 					dbCtx, dbCancel := context.WithTimeout(probeCtx, 2*time.Second)
-					// #nosec G201 -- identifier is sanitized and backtick-escaped
-					createDBSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(dorisDB)))
+					// #nosec G201 -- identifier is sanitized and backtick-escaped preserving case
+					createDBSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", schema.EscapeDorisDatabaseIdent(dorisDB))
 					if _, err := sqlDB.ExecContext(dbCtx, createDBSQL); err == nil {
 						needDBInit = false
 						if logger != nil {
@@ -609,7 +609,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	ddlFlags := registerCommonDDLFlags(fs)
 	var (
 		listenAddr                 = fs.String("listen", envOrDefault("LISTEN_ADDR", ":9200"), "Elasticsearch HTTP REST listen address (env: LISTEN_ADDR)")
-		dorisDSN                   = fs.String("doris-dsn", envOrDefault("DORIS_DSN", "root:@tcp(127.0.0.1:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s"), "Apache Doris FE MySQL wire protocol DSN (env: DORIS_DSN)")
+		dorisDSN                   = fs.String("doris-dsn", envOrDefault("DORIS_DSN", "root:@tcp(127.0.0.1:9030)/?interpolateParams=true&timeout=5s&readTimeout=120s&writeTimeout=60s"), "Apache Doris FE MySQL wire protocol DSN (env: DORIS_DSN)")
 		dorisHTTP                  = fs.String("doris-http", envOrDefault("DORIS_HTTP", "http://127.0.0.1:8030"), "Apache Doris FE HTTP endpoint for Stream Load (env: DORIS_HTTP)")
 		dorisUser                  = fs.String("doris-user", envOrDefault("DORIS_USER", "root"), "Apache Doris username (env: DORIS_USER)")
 		dorisPassword              = fs.String("doris-password", envOrDefault("DORIS_PASSWORD", ""), "Apache Doris password (env: DORIS_PASSWORD)")
@@ -783,8 +783,8 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 			sqlDB.SetConnMaxLifetime(*dorisConnMaxLifetime)
 
 			dbCtx, dbCancel := context.WithTimeout(ctx, 5*time.Second)
-			// #nosec G201 -- identifier is strictly sanitized via schema.SanitizeDorisIdentifier and backtick-escaped
-			createDBSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(*dorisDB)))
+			// #nosec G201 -- identifier is escaped preserving case via schema.EscapeDorisDatabaseIdent
+			createDBSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", schema.EscapeDorisDatabaseIdent(*dorisDB))
 			if _, err := sqlDB.ExecContext(dbCtx, createDBSQL); err != nil {
 				needLazyDBInit = true
 				logger.Warn("initial Doris database bootstrap deferred until cluster is reachable",
@@ -870,6 +870,11 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		srv.SetAutoPromoteThreshold(3)
 		logger.Info("auto-promote enabled: unindexed _doc[...] fields queried >= 3 times will be promoted to f__* columns")
 	}
+	coalescerTimeout := *dorisStreamLoadTimeout * 2
+	if coalescerTimeout < 60*time.Second {
+		coalescerTimeout = 60 * time.Second
+	}
+	srv.SetCoalescerFlushTimeout(coalescerTimeout)
 	if *bulkCoalesceMs > 0 {
 		srv.SetBulkCoalesce(time.Duration(*bulkCoalesceMs)*time.Millisecond, *bulkCoalesceBytes)
 		logger.Info("group-commit Stream Load coalescer enabled",
@@ -1232,12 +1237,12 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 				}
 
 				// 4. _es_catalog presence & readability (non-fatal if fresh uninitialized cluster)
-				safeDB := schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(*dorisDB))
+				safeDB := schema.EscapeDorisDatabaseIdent(*dorisDB)
 				_, _ = fmt.Fprintf(stdout, "  4. Checking Doris catalog (`%s`.`_es_catalog`)... ", safeDB)
 				if strings.TrimSpace(*dorisDB) == "" {
 					_, _ = fmt.Fprintf(stdout, "SKIPPED (--doris-db empty)\n")
 				} else {
-					// #nosec G201 -- identifier is strictly sanitized via schema.SanitizeDorisIdentifier and backtick-escaped
+					// #nosec G201 -- identifier is sanitized and backtick-escaped preserving case
 					catalogSQL := fmt.Sprintf("SELECT COUNT(*) FROM `%s`.`_es_catalog`", safeDB)
 					var catalogCount int64
 					if catErr := db.QueryRowContext(ctx, catalogSQL).Scan(&catalogCount); catErr != nil {
@@ -1282,7 +1287,7 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 			_, _ = fmt.Fprintf(stdout, "  3. Checking Doris Backends (SHOW BACKENDS)... SKIPPED (MySQL unreachable)\n")
 
 			// 4. _es_catalog
-			safeDB := schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(*dorisDB))
+			safeDB := schema.EscapeDorisDatabaseIdent(*dorisDB)
 			_, _ = fmt.Fprintf(stdout, "  4. Checking Doris catalog (`%s`.`_es_catalog`)... SKIPPED (MySQL unreachable)\n", safeDB)
 
 			// 5. Vector ANN capability
@@ -1521,7 +1526,7 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 		if err := os.MkdirAll(cleanDir, 0o750); err != nil {
 			return fmt.Errorf("failed to create --out-dir %s: %w", cleanDir, err)
 		}
-		dbSQL := fmt.Sprintf("-- Generated by doris-es-proxy %s migrate-schema\nCREATE DATABASE IF NOT EXISTS `%s`;\n", version, schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(*dorisDB)))
+		dbSQL := fmt.Sprintf("-- Generated by doris-es-proxy %s migrate-schema\nCREATE DATABASE IF NOT EXISTS `%s`;\n", version, schema.EscapeDorisDatabaseIdent(*dorisDB))
 		if err := os.WriteFile(filepath.Join(cleanDir, "00_create_database.sql"), []byte(dbSQL), 0o600); err != nil {
 			return fmt.Errorf("failed to write 00_create_database.sql: %w", err)
 		}
@@ -1539,7 +1544,7 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 	}
 
 	_, _ = fmt.Fprintf(stdout, "-- Generated by doris-es-proxy %s migrate-schema\n", version)
-	_, _ = fmt.Fprintf(stdout, "CREATE DATABASE IF NOT EXISTS `%s`;\n\n", schema.EscapeDorisBacktickIdent(schema.SanitizeDorisIdentifier(*dorisDB)))
+	_, _ = fmt.Fprintf(stdout, "CREATE DATABASE IF NOT EXISTS `%s`;\n\n", schema.EscapeDorisDatabaseIdent(*dorisDB))
 	for _, idxName := range idxNames {
 		entry := byIndex[idxName]
 		compiled := schema.CompileIndexSchema(*dorisDB, idxName, entry.Mappings)

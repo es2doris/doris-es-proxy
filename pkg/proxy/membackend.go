@@ -56,6 +56,7 @@ import (
 // `LATERAL VIEW EXPLODE`, `array_exists`, `array_contains`, and `MATCH_*` predicates).
 type MemoryBackend struct {
 	mu              sync.RWMutex
+	histMu          sync.Mutex
 	logSQL          bool
 	ddls            []string
 	hitsSQLs        []string
@@ -152,14 +153,10 @@ func (m *MemoryBackend) ExecDDL(_ context.Context, ddl string) error {
 }
 
 func (m *MemoryBackend) StreamLoad(_ context.Context, table string, ndjson []byte, _ bool) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.tables[table] == nil {
-		m.tables[table] = make(map[string]map[string]any)
-	}
+	initCap := min(max(len(ndjson), 4096), 1024*1024)
 	scanner := bufio.NewScanner(bytes.NewReader(ndjson))
-	scanner.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
-	rowsLoaded := 0
+	scanner.Buffer(make([]byte, 0, initCap), 16*1024*1024)
+	var decodedRows []map[string]any
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
@@ -171,6 +168,19 @@ func (m *MemoryBackend) StreamLoad(_ context.Context, table string, ndjson []byt
 		if err := dec.Decode(&row); err != nil {
 			return err
 		}
+		decodedRows = append(decodedRows, row)
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tables[table] == nil {
+		m.tables[table] = make(map[string]map[string]any)
+	}
+	rowsLoaded := 0
+	for _, row := range decodedRows {
 		coerceRowStringColumnsR63Mem(row, m.stringCols[table])
 		id := fmt.Sprintf("%v", row["_id"])
 		if m.duplicateTables[table] {
@@ -195,7 +205,7 @@ func (m *MemoryBackend) StreamLoad(_ context.Context, table string, ndjson []byt
 		// #nosec G706 -- table name is sanitized and only logged when --log-sql is enabled
 		log.Printf("[Doris Stream Load] table=%s rows=%d merge_type=MERGE", table, rowsLoaded)
 	}
-	return scanner.Err()
+	return nil
 }
 
 func isTombstoneRow(row map[string]any) bool {
@@ -559,10 +569,10 @@ func splitHitsWhereBody(whereBody string) (mainWhere, postWhere string) {
 }
 
 func (m *MemoryBackend) QueryHits(ctx context.Context, sqlStr string) ([]HitRow, error) {
-	m.mu.Lock()
+	m.histMu.Lock()
 	m.hitsSQLs = appendBoundedSQL(m.hitsSQLs, sqlStr)
+	m.histMu.Unlock()
 	logSQL := m.logSQL
-	m.mu.Unlock()
 
 	if logSQL {
 		log.Printf("[Doris HitsSQL]\n%s", sqlStr)
@@ -808,10 +818,10 @@ func (m *MemoryBackend) QueryRows(ctx context.Context, sqlStr string) ([]map[str
 }
 
 func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, error) {
-	m.mu.Lock()
+	m.histMu.Lock()
 	m.aggsSQLs = appendBoundedSQL(m.aggsSQLs, sqlStr)
+	m.histMu.Unlock()
 	logSQL := m.logSQL
-	m.mu.Unlock()
 
 	if logSQL {
 		log.Printf("[Doris AggsSQL (Nereids Multi-Cast CTE)]\n%s", sqlStr)
@@ -895,8 +905,8 @@ var (
 	reAggDateHist               = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((?:TRY_)?CAST\\(FLOOR\\((?:\\((.+?) \\+ (-?\\d+)\\)|(.+?)) / (\\d+)\\) \\* \\d+(?: - -?\\d+)? AS BIGINT\\) AS STRING\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched`(?: LATERAL VIEW EXPLODE\\((?:CASE WHEN .+ END|`[^`]+`)\\) `_(?:t|ht|rng_t)` AS `_(?:elem|helem|bidx|off)`)?) WHERE (?:(?:\\((.+)\\) AND )?(?:`[^`]+`|(?:TRY_CAST|CAST)\\([^)]+\\)|`_doc`\\[[^\\]]+\\]) IS NOT NULL|(.+?)) GROUP BY `_bucket_key` ORDER BY (?:TRY_)?CAST\\(`_bucket_key` AS BIGINT\\) ASC")
 	reAggDateHistGeneric        = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+?) WHERE (.+?) GROUP BY `_bucket_key` ORDER BY (?:TRY_)?CAST\\(`_bucket_key` AS BIGINT\\) ASC")
 	reAggHist                   = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((?:\\()?(?:(?:TRY_)?CAST\\()?FLOOR\\(\\((.+?) - ([^)]+)\\) / ([^)]+)\\)(?: AS LARGEINT\\))? \\* [^)]+ \\+ [^)]+(?:\\))? AS STRING\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)|COALESCE\\(SUM\\((.+?)\\), 0\\)) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched`(?: LATERAL VIEW EXPLODE\\(.+?\\) `_(?:t|ht|rng_t)` AS `_(?:elem|helem|bidx|off)`)?) WHERE (?:(?:\\((.+)\\) AND )?(?:`[^`]+`|(?:TRY_CAST|CAST)\\([^)]+\\)|`_doc`\\[[^\\]]+\\]) IS NOT NULL|(.+?)) GROUP BY `_bucket_key` ORDER BY (?:TRY_)?CAST\\(`_bucket_key` AS DOUBLE\\) ASC")
-	reAggRawValues              = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\('_vals:', (?:IF\\(COUNT\\(.+?\\) <= 50000, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
-	reAggSubRawValues           = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\(CAST\\((.+?) AS STRING\\), '\\\\x1f(?:', '_vals:|_vals:)', (?:IF\\(COUNT\\(.+?\\) <= 50000, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
+	reAggRawValues              = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\('_vals:', (?:IF\\(COUNT\\(.+?\\) <= 50000, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)(?:, \\d+)?\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
+	reAggSubRawValues           = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\(CAST\\((.+?) AS STRING\\), '\\\\x1f(?:', '_vals:|_vals:)', (?:IF\\(COUNT\\(.+?\\) <= 50000, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)(?:, \\d+)?\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
 	reAggRange                  = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '([^']+)' AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM (`base_matched`(?: LATERAL VIEW EXPLODE\\(`[^`]+`\\) `_t` AS `_elem`)?) WHERE (.+)$")
 	reAggRangeHistR65           = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '([^']+)' AS `_bucket_key`, CAST\\(COALESCE\\(SUM\\(TRY_CAST\\(SPLIT_PART\\(`_helem`, ',', 2\\) AS DOUBLE\\)\\), 0\\) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_ht` AS `_helem`) WHERE (.+)$")
 	reAggSubMetric              = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\((?:COALESCE\\((AVG|SUM|MIN|MAX|COUNT|STDDEV_POP)\\((.+?)\\), 0\\)|(COUNT)\\((DISTINCT )?(.+?)\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+) WHERE (.+?) GROUP BY `_bucket_key`$")
@@ -1812,6 +1822,9 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 			}
 		}
 		sort.Float64s(nums)
+		if len(nums) == 0 && hasHavingCountGtZero {
+			return nil
+		}
 		var res float64
 		var w int64 = -1
 		if len(nums) > 0 {

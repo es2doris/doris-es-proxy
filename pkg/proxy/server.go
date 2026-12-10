@@ -1088,8 +1088,20 @@ func (s *Server) invalidateQueryCacheForTableR72(table string) {
 	s.clearShardRequestCacheEntriesR63(matched)
 }
 
+func (s *Server) SetCoalescerFlushTimeout(timeout time.Duration) {
+	if s == nil || s.coalescer == nil || timeout <= 0 {
+		return
+	}
+	s.coalescer.SetFlushTimeout(timeout)
+}
+
 func (s *Server) streamLoadWithDocIDs(ctx context.Context, table string, ndjson []byte, docIDs []string, syncRefresh bool) error {
+	coalesced := s.coalescer != nil && s.coalescer.Enabled()
 	err := s.coalescer.SubmitWithDocIDs(ctx, table, ndjson, docIDs, syncRefresh)
+	if !coalesced && err == nil {
+		// Synchronous loadFn already invalidated queryCache & BM25 caches inside SubmitWithDocIDs.
+		return nil
+	}
 	s.invalidateQueryCacheForTableR72(table)
 	s.invalidateBM25ForTableR67(s.dorisDB, table)
 	return err

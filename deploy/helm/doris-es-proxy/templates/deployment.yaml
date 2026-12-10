@@ -170,7 +170,7 @@ spec:
             {{- end }}
           env:
             - name: DORIS_DSN
-              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}"tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"{{ end }}
+              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}"tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout={{ .Values.doris.readTimeout | default "120s" }}&writeTimeout={{ .Values.doris.writeTimeout | default "60s" }}{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"{{ end }}
             - name: DORIS_PASSWORD
               valueFrom:
                 secretKeyRef:

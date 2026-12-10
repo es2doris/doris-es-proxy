@@ -557,7 +557,7 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
 	}
 
-	if err := s.streamLoad(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), syncRefresh); err != nil {
+	if err := s.streamLoadWithDocIDs(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), []string{docID}, syncRefresh); err != nil {
 		s.queryCache.InvalidateIndices(indexName)
 		writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 		return
@@ -569,7 +569,6 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		s.recordUnmergedOverwrittenSourceR66(indexName, existingHit.EffectiveSource())
 	}
 	s.clearTSDBTombstoneVersionR63(indexName, docID)
-	s.queryCache.InvalidateIndices(indexName)
 	if st := s.getOrCreateIndexLiveStats(indexName); st != nil {
 		st.indexTotal.Add(1)
 		if immediateForced {

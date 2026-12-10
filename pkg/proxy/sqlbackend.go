@@ -66,8 +66,7 @@ func sanitizeAndEscapeDorisIdent(ident string) string {
 }
 
 func escapeDorisDBIdent(db string) string {
-	clean := strings.ReplaceAll(strings.TrimSpace(db), "\x00", "")
-	return schema.EscapeDorisBacktickIdent(clean)
+	return schema.EscapeDorisDatabaseIdent(db)
 }
 
 // ApplyDSNAuth injects `user` and `password` into a go-sql-driver/mysql DSN when the DSN does
@@ -1821,7 +1820,15 @@ func extractDorisFromDBAndTableR73(sqlStr string) (string, string, bool) {
 		return "", "", false
 	}
 	tblName := tblPart[:endTbl]
-	return schema.SanitizeDorisIdentifier(dbName), schema.SanitizeDorisIdentifier(tblName), true
+	afterTblUpper := strings.ToUpper(tblPart[endTbl+1:])
+	if strings.Contains(afterTblUpper, "FROM `") || strings.Contains(afterTblUpper, "JOIN `") {
+		return "", "", false
+	}
+	cleanDB := strings.ReplaceAll(strings.TrimSpace(strings.ReplaceAll(dbName, "``", "`")), "\x00", "")
+	if cleanDB == "" {
+		return "", "", false
+	}
+	return cleanDB, schema.SanitizeDorisIdentifier(tblName), true
 }
 
 func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHits []HitRow, retErr error) {
@@ -2028,11 +2035,14 @@ func (b *DorisSQLBackend) QueryRows(ctx context.Context, querySQL string) (outRo
 		return nil, err
 	}
 	var out []map[string]any
+	vals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
 	for rows.Next() {
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
 		for i := range vals {
-			ptrs[i] = &vals[i]
+			vals[i] = nil
 		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
@@ -2760,11 +2770,14 @@ func scanDynamicStringRows(rows *sql.Rows) ([]map[string]string, error) {
 	}
 
 	var result []map[string]string
+	cells := make([]sql.NullString, len(cols))
+	dest := make([]any, len(cols))
+	for i := range cells {
+		dest[i] = &cells[i]
+	}
 	for rows.Next() {
-		cells := make([]sql.NullString, len(cols))
-		dest := make([]any, len(cols))
 		for i := range cells {
-			dest[i] = &cells[i]
+			cells[i] = sql.NullString{}
 		}
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err

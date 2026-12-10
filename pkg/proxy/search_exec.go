@@ -427,7 +427,6 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		forceSyntheticSource:     forceSynSrc,
 		includeNamedQueriesScore: includeNamedQueriesScore,
 		allowRawCacheJSON:        canServeRaw,
-		precomputedAuthDigest:    s.buildQueryCacheAuthScopeR66(r),
 		rawBody:                  origRawSearchBody,
 	}
 	searchCtx := withSearchExecMetaR61Search(r.Context(), execMeta)
@@ -1602,8 +1601,7 @@ func (s *Server) executeSearchRequest(
 	}
 	if shardReqCacheEnabled {
 		shardReqCacheKey = s.buildShardRequestCacheKeyWithAuthR71(httpReq, preAuthDigest, cacheTargets, targets, req, rawSearchBody)
-		if cachedRaw, cachedUnindexed, hit := s.lookupShardRequestCacheRawR63(shardReqCacheKey); hit {
-			s.recordShardRequestCacheHitR63(targets)
+		if cachedRaw, cachedUnindexed, hit := s.lookupAndRecordShardRequestCacheRawR77(shardReqCacheKey, targets); hit {
 			if len(cachedUnindexed) > 0 && len(targets) > 0 {
 				threshold := s.getAutoPromoteThreshold()
 				toPromote := s.slowTracker.recordWithThreshold(SlowQueryEntry{
@@ -1628,7 +1626,7 @@ func (s *Server) executeSearchRequest(
 				return cachedResp, http.StatusOK, "", ""
 			}
 		}
-	} else if !aliasHasNow && !bypassCache {
+	} else if !aliasHasNow && !bypassCache && s.queryCache != nil && s.queryCache.Enabled() {
 		queryCacheAuthScope = preAuthDigest
 		if queryCacheAuthScope == "" {
 			queryCacheAuthScope = s.buildQueryCacheAuthScopeR66(httpReq)
