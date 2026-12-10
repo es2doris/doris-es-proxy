@@ -524,6 +524,17 @@ func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
 				}
 				return buildLikeDSLPredicateWithConverterR72(col, patStr, true, p.summary.colTypes, convertESQLLikeToLuceneWildcardR72)
 			}
+			if p.matchIdentCI("RLIKE") {
+				patVal, okPat := p.parseScalarLiteral()
+				if !okPat {
+					return nil, false
+				}
+				patStr, okS := patVal.(string)
+				if !okS {
+					return nil, false
+				}
+				return buildRegexDSLPredicateR77(col, patStr, true, p.summary.colTypes)
+			}
 			return nil, false
 		}
 		if p.matchIdentCI("IN") {
@@ -539,6 +550,17 @@ func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
 				return nil, false
 			}
 			return buildLikeDSLPredicateWithConverterR72(col, patStr, false, p.summary.colTypes, convertESQLLikeToLuceneWildcardR72)
+		}
+		if p.matchIdentCI("RLIKE") {
+			patVal, okPat := p.parseScalarLiteral()
+			if !okPat {
+				return nil, false
+			}
+			patStr, okS := patVal.(string)
+			if !okS {
+				return nil, false
+			}
+			return buildRegexDSLPredicateR77(col, patStr, false, p.summary.colTypes)
 		}
 		t := p.peek()
 		if t.kind == esqlTokOp && (t.str == "==" || t.str == "=" || t.str == "!=" || t.str == "<" || t.str == "<=" || t.str == ">" || t.str == ">=") {
@@ -736,6 +758,48 @@ func buildLikeDSLPredicateWithConverterCaseR75(col, pat string, negate, caseInse
 		"bool": map[string]any{
 			"filter":   []any{map[string]any{"exists": map[string]any{"field": col}}},
 			"must_not": []any{wcQ},
+		},
+	}, true
+}
+
+func buildRegexDSLPredicateR77(col, pat string, negate bool, colTypes map[string]string) (any, bool) {
+	targetCol, ok := resolvePushdownStringFieldR72(col, colTypes)
+	if !ok || pat == "" {
+		return nil, false
+	}
+	if strings.Contains(pat, `(?`) || strings.Contains(pat, `\d`) || strings.Contains(pat, `\D`) ||
+		strings.Contains(pat, `\w`) || strings.Contains(pat, `\W`) || strings.Contains(pat, `\s`) ||
+		strings.Contains(pat, `\S`) || strings.Contains(pat, `\b`) || strings.Contains(pat, `\B`) {
+		return nil, false
+	}
+	lucenePat := pat
+	hasTopAlt := strings.Contains(pat, "|")
+	if !hasTopAlt {
+		anchoredStart := strings.HasPrefix(lucenePat, "^")
+		anchoredEnd := strings.HasSuffix(lucenePat, "$") && (len(lucenePat) < 2 || lucenePat[len(lucenePat)-2] != '\\')
+		if anchoredStart {
+			lucenePat = lucenePat[1:]
+		}
+		if anchoredEnd && len(lucenePat) > 0 {
+			lucenePat = lucenePat[:len(lucenePat)-1]
+		}
+		if !anchoredStart && !strings.HasPrefix(lucenePat, ".*") {
+			lucenePat = ".*" + lucenePat
+		}
+		if !anchoredEnd && !strings.HasSuffix(lucenePat, ".*") {
+			lucenePat = lucenePat + ".*"
+		}
+	} else if strings.ContainsAny(pat, "^$") {
+		return nil, false
+	}
+	rxQ := map[string]any{"regexp": map[string]any{targetCol: map[string]any{"value": lucenePat}}}
+	if !negate {
+		return rxQ, true
+	}
+	return map[string]any{
+		"bool": map[string]any{
+			"filter":   []any{map[string]any{"exists": map[string]any{"field": col}}},
+			"must_not": []any{rxQ},
 		},
 	}, true
 }
@@ -1137,7 +1201,11 @@ func translateSQLExprToESDSLDepthR74(expr sqlExpr, mappedFields map[string]strin
 		if c, okC := e.left.(*sqlColExpr); okC {
 			if pat, okP := e.pattern.(*sqlLitExpr); okP {
 				if patStr, okS := pat.val.(string); okS {
-					if q, ok := buildLikeDSLPredicateWithConverterCaseR75(c.name, patStr, e.negate, e.caseInsensitive, mappedFields, convertSQLLikeToLuceneWildcardR72); ok {
+					if e.isRegex {
+						if q, ok := buildRegexDSLPredicateR77(c.name, patStr, e.negate, mappedFields); ok {
+							return []any{q}, true
+						}
+					} else if q, ok := buildLikeDSLPredicateWithConverterCaseR75(c.name, patStr, e.negate, e.caseInsensitive, mappedFields, convertSQLLikeToLuceneWildcardR72); ok {
 						return []any{q}, true
 					}
 				}
@@ -1573,6 +1641,9 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 
 	statsIdx := -1
 	var statsClause string
+	var keepStages [][]string
+	var droppedPatterns []string
+	var keepDropIdxs []int
 	for i := 1; i < len(stages); i++ {
 		st := strings.TrimSpace(stages[i])
 		if st == "" {
@@ -1593,6 +1664,24 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 			}
 			andClauses = append(andClauses, dsl)
 			out.pushedWhereStages[i] = true
+		case esqlStageHasKeyword(upper, "KEEP") && len(st) > 4:
+			var nextKeep []string
+			for _, kc := range splitESQLTopLevel(strings.TrimSpace(st[4:]), ',') {
+				if pat := unquoteESQLIdent(kc); pat != "" {
+					nextKeep = append(nextKeep, pat)
+				}
+			}
+			if len(nextKeep) > 0 {
+				keepStages = append(keepStages, nextKeep)
+			}
+			keepDropIdxs = append(keepDropIdxs, i)
+		case esqlStageHasKeyword(upper, "DROP") && len(st) > 4:
+			for _, dc := range splitESQLTopLevel(strings.TrimSpace(st[4:]), ',') {
+				if pat := unquoteESQLIdent(dc); pat != "" {
+					droppedPatterns = append(droppedPatterns, pat)
+				}
+			}
+			keepDropIdxs = append(keepDropIdxs, i)
 		case esqlStageHasKeyword(upper, "STATS"):
 			if len(st) <= 5 {
 				return out
@@ -1608,6 +1697,29 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 	}
 	if statsIdx < 0 {
 		return out
+	}
+	colSurvivesKeepDropR77 := func(colName string) bool {
+		if colName == "" || colName == "*" {
+			return true
+		}
+		for _, ks := range keepStages {
+			matched := false
+			for _, pat := range ks {
+				if pat == colName || matchWildcardPattern(pat, colName) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
+		}
+		for _, pat := range droppedPatterns {
+			if pat == colName || matchWildcardPattern(pat, colName) {
+				return false
+			}
+		}
+		return true
 	}
 
 	aggPart, byPart := splitESQLStatsByClause(statsClause)
@@ -1774,6 +1886,9 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 			if _, isConst := summary.constVals[exprClean]; isConst {
 				return out
 			}
+			if !colSurvivesKeepDropR77(exprClean) {
+				return out
+			}
 			esField, ft, okG := resolveAggTermOrMetricFieldR73(exprClean, summary.colTypes, true)
 			if !okG {
 				return out
@@ -1792,6 +1907,15 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 			groupIsDate = append(groupIsDate, ft == "date" || ft == "date_nanos")
 			out.groupTypes[outCol] = ft
 		}
+	}
+
+	for _, m := range metrics {
+		if !colSurvivesKeepDropR77(m.esqlArg) {
+			return out
+		}
+	}
+	for _, kdi := range keepDropIdxs {
+		out.pushedWhereStages[kdi] = true
 	}
 
 	baseQ := combineESQueryANDR72(andClauses, true)
@@ -1991,6 +2115,25 @@ func extractSQLAggFuncCallR73(e sqlExpr, mappedFields map[string]string, colType
 		}
 		return pushdownAggMetricSpecR73{}, false
 	}
+	if upFn == "PERCENTILE" {
+		if len(fe.args) != 2 {
+			return pushdownAggMetricSpecR73{}, false
+		}
+		colArg, okCol := fe.args[0].(*sqlColExpr)
+		pctLit, okPct := fe.args[1].(*sqlLitExpr)
+		if !okCol || colArg == nil || !okPct || pctLit == nil {
+			return pushdownAggMetricSpecR73{}, false
+		}
+		pctVal, okFNum := toESQLNumber(pctLit.val)
+		if !okFNum || math.IsNaN(pctVal) || math.IsInf(pctVal, 0) || pctVal < 0 || pctVal > 100 {
+			return pushdownAggMetricSpecR73{}, false
+		}
+		esField, ft, okF := resolveAggTermOrMetricFieldR73(colArg.name, colTypes, false)
+		if !okF || !isNumericOrDateAggTypeR73(ft, false) {
+			return pushdownAggMetricSpecR73{}, false
+		}
+		return pushdownAggMetricSpecR73{fn: "PERCENTILE", field: esField, outCol: fe.sqlExprLabel(), wantType: "double", percentilePct: pctVal}, true
+	}
 	if len(fe.args) != 1 {
 		return pushdownAggMetricSpecR73{}, false
 	}
@@ -2015,7 +2158,7 @@ func extractSQLAggFuncCallR73(e sqlExpr, mappedFields map[string]string, colType
 			fnKind = "COUNT_DISTINCT"
 		}
 		return pushdownAggMetricSpecR73{fn: fnKind, field: esField, outCol: fe.sqlExprLabel(), wantType: "long"}, true
-	case "SUM", "AVG", "MIN", "MAX":
+	case "SUM", "AVG", "MIN", "MAX", "STDDEV_POP", "VAR_POP":
 		if fe.distinct || !okF {
 			return pushdownAggMetricSpecR73{}, false
 		}
@@ -2023,11 +2166,19 @@ func extractSQLAggFuncCallR73(e sqlExpr, mappedFields map[string]string, colType
 		if !isNumericOrDateAggTypeR73(ft, allowDate) {
 			return pushdownAggMetricSpecR73{}, false
 		}
+		fnKind := upFn
 		wantT := ft
-		if upFn == "AVG" {
+		switch upFn {
+		case "AVG":
+			wantT = "double"
+		case "STDDEV_POP":
+			fnKind = "STD_DEV"
+			wantT = "double"
+		case "VAR_POP":
+			fnKind = "VARIANCE"
 			wantT = "double"
 		}
-		return pushdownAggMetricSpecR73{fn: upFn, field: esField, outCol: fe.sqlExprLabel(), wantType: wantT}, true
+		return pushdownAggMetricSpecR73{fn: fnKind, field: esField, outCol: fe.sqlExprLabel(), wantType: wantT}, true
 	default:
 		return pushdownAggMetricSpecR73{}, false
 	}
@@ -2100,7 +2251,11 @@ func sqlExprReferencesOnlyPushedR73(e sqlExpr, groupSet map[string]bool, mappedF
 }
 
 func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mappedFields map[string]string, colTypes map[string]string) *sqlGroupedPushdownPlanR73 {
-	if stmt == nil || stmt.distinct {
+	if stmt == nil {
+		return nil
+	}
+	isDistinctSelect := stmt.distinct && len(stmt.groupBy) == 0
+	if isDistinctSelect && stmt.having != nil {
 		return nil
 	}
 	var andClauses []any
@@ -2114,12 +2269,66 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 	andClauses = append(andClauses, whereClauses...)
 
 	aliasMap := sqlSelectAliasExprMapR74(stmt.items)
-	groupSet := make(map[string]bool, len(stmt.groupBy)*2)
-	groupSpecs := make([]groupedSourceSpecR74, 0, len(stmt.groupBy))
-	groupCols := make([]string, 0, len(stmt.groupBy))
-	groupKeys := make([]string, 0, len(stmt.groupBy))
-	groupResolvedKeys := make([]string, 0, len(stmt.groupBy))
-	groupIsDate := make([]bool, 0, len(stmt.groupBy))
+	groupSet := make(map[string]bool, len(stmt.groupBy)*2+len(stmt.items))
+	groupSpecs := make([]groupedSourceSpecR74, 0, len(stmt.groupBy)+len(stmt.items))
+	groupCols := make([]string, 0, len(stmt.groupBy)+len(stmt.items))
+	groupKeys := make([]string, 0, len(stmt.groupBy)+len(stmt.items))
+	groupResolvedKeys := make([]string, 0, len(stmt.groupBy)+len(stmt.items))
+	groupIsDate := make([]bool, 0, len(stmt.groupBy)+len(stmt.items))
+	if isDistinctSelect {
+		if len(stmt.items) == 0 {
+			return nil
+		}
+		seenDistinct := make(map[string]bool, len(stmt.items))
+		for _, item := range stmt.items {
+			if item.star {
+				return nil
+			}
+			colE, ok := item.expr.(*sqlColExpr)
+			if !ok || colE == nil {
+				return nil
+			}
+			if seenDistinct[colE.name] {
+				groupSet[colE.name] = true
+				if item.alias != "" {
+					groupSet[item.alias] = true
+				}
+				continue
+			}
+			esField, ft, okG := resolveAggTermOrMetricFieldR73(colE.name, colTypes, true)
+			if !okG {
+				return nil
+			}
+			seenDistinct[colE.name] = true
+			srcKey := fmt.Sprintf("g%d", len(groupSpecs))
+			groupSet[colE.name] = true
+			if item.alias != "" {
+				groupSet[item.alias] = true
+			}
+			groupSpecs = append(groupSpecs, groupedSourceSpecR74{
+				source: map[string]any{
+					srcKey: map[string]any{
+						"terms": map[string]any{
+							"field":          esField,
+							"missing_bucket": true,
+						},
+					},
+				},
+			})
+			groupCols = append(groupCols, colE.name)
+			groupKeys = append(groupKeys, colE.name)
+			groupResolvedKeys = append(groupResolvedKeys, colE.name)
+			groupIsDate = append(groupIsDate, ft == "date" || ft == "date_nanos")
+		}
+		baseQ := combineESQueryANDR72(andClauses, true)
+		return &sqlGroupedPushdownPlanR73{
+			searchDSL:         buildGroupedCompositeOrMetricDSLR74(baseQ, groupSpecs, nil),
+			groupCols:         groupCols,
+			groupKeys:         groupKeys,
+			groupResolvedKeys: groupResolvedKeys,
+			groupIsDate:       groupIsDate,
+		}
+	}
 	for gi, ge := range stmt.groupBy {
 		resolvedGE := resolveSQLAliasExprR74(ge, aliasMap)
 		srcKey := fmt.Sprintf("g%d", gi)

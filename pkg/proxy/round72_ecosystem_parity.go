@@ -77,7 +77,7 @@ func normalizeSubScoresR72(raw []float64, technique string) []float64 {
 	case "none":
 		copy(out, raw)
 		return out
-	case "l2":
+	case "l2", "l2_norm":
 		var sumSq float64
 		for _, s := range raw {
 			sumSq += s * s
@@ -371,11 +371,20 @@ func (s *Server) executeHybridQuerySearchR72(
 	for subIdx, subQ := range hyb.Queries {
 		effectiveQ := subQ
 		if hyb.Filter != nil {
-			effectiveQ = esast.Query{
-				Bool: &esast.BoolQuery{
-					Must:   esast.QuerySlice{subQ},
-					Filter: esast.QuerySlice{*hyb.Filter},
-				},
+			if subQ.KNN != nil {
+				knnCopy := *subQ.KNN
+				knnCopy.Filter = append(append(esast.QuerySlice(nil), subQ.KNN.Filter...), *hyb.Filter)
+				effectiveQ = esast.Query{
+					Name: subQ.Name,
+					KNN:  &knnCopy,
+				}
+			} else {
+				effectiveQ = esast.Query{
+					Bool: &esast.BoolQuery{
+						Must:   esast.QuerySlice{subQ},
+						Filter: esast.QuerySlice{*hyb.Filter},
+					},
+				}
 			}
 		}
 		subReq := *req
@@ -484,21 +493,7 @@ func (s *Server) executeHybridQuerySearchR72(
 		orderedHits = append(orderedHits, ent.hitMap)
 	}
 	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
-
-	var maxScore any
-	if len(orderedHits) > 0 {
-		maxScore = orderedHits[0]["_score"]
-	}
-	var outHits []map[string]any
-	if from < len(orderedHits) && size > 0 {
-		end := from + size
-		if end > len(orderedHits) {
-			end = len(orderedHits)
-		}
-		outHits = orderedHits[from:end]
-	} else {
-		outHits = []map[string]any{}
-	}
+	outHits, totalAfterPost, maxScore := s.applyFusedPostProcessingR77(ctx, targets, req, orderedHits, from, size)
 	subHighlightQueries := append([]esast.Query(nil), hyb.Queries...)
 	if hyb.Filter != nil {
 		subHighlightQueries = append(subHighlightQueries, *hyb.Filter)
@@ -509,7 +504,7 @@ func (s *Server) executeHybridQuerySearchR72(
 	if aggSt != http.StatusOK {
 		return aggResp, aggSt, aggEType, aggEReason
 	}
-	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, int64(len(orderedHits)), maxScore, aggsOut, start), http.StatusOK, "", ""
+	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, totalAfterPost, maxScore, aggsOut, start), http.StatusOK, "", ""
 }
 
 func (s *Server) executeLinearRetrieverSearchR72(
@@ -678,23 +673,13 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		orderedHits = append(orderedHits, hm)
 	}
 	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
-
-	var maxScore any
-	if len(orderedHits) > 0 {
-		maxScore = orderedHits[0]["_score"]
-	}
-	var outHits []map[string]any
-	if from < len(orderedHits) && size > 0 {
-		end := from + size
-		if end > len(orderedHits) {
-			end = len(orderedHits)
-		}
-		outHits = orderedHits[from:end]
-	} else {
-		outHits = []map[string]any{}
+	outHits, totalAfterPost, maxScore := s.applyFusedPostProcessingR77(ctx, targets, req, orderedHits, from, size)
+	effFromRank := from
+	if len(req.SearchAfter) > 0 {
+		effFromRank = 0
 	}
 	for i, hm := range outHits {
-		hm["_rank"] = from + i + 1
+		hm["_rank"] = effFromRank + i + 1
 	}
 	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
 
@@ -704,7 +689,7 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		return aggResp, aggSt, aggEType, aggEReason
 	}
 	_ = httpReq
-	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, int64(len(orderedHits)), maxScore, aggsOut, start), http.StatusOK, "", ""
+	return s.buildCombinedSearchEnvelopeR72(targets, req, outHits, totalAfterPost, maxScore, aggsOut, start), http.StatusOK, "", ""
 }
 
 func collectHighlightQueriesFromRetrieverR75(ret *esast.RetrieverSpec, out *[]esast.Query) {
@@ -1295,8 +1280,24 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 				return "", err
 			}
 			outStages = append(outStages, rareStages...)
-		case strings.HasPrefix(upper, "EVAL "), strings.HasPrefix(upper, "RENAME "), strings.HasPrefix(upper, "DEDUP "):
+		case strings.HasPrefix(upper, "EVAL "), strings.HasPrefix(upper, "RENAME "), strings.HasPrefix(upper, "DEDUP "), strings.HasPrefix(upper, "GROK "):
 			outStages = append(outStages, st)
+		case strings.HasPrefix(upper, "DESCRIBE "):
+			srcIdx := strings.TrimSpace(st[len("DESCRIBE "):])
+			if eqIdx := strings.IndexByte(srcIdx, '='); eqIdx > 0 && strings.EqualFold(strings.TrimSpace(srcIdx[:eqIdx]), "source") {
+				srcIdx = strings.TrimSpace(srcIdx[eqIdx+1:])
+			}
+			srcIdx = unquoteESQLIdent(srcIdx)
+			if srcIdx == "" {
+				return "", fmt.Errorf("PPL describe requires index or source=<index>")
+			}
+			if srcErr := validatePPLSourceTargetR74(srcIdx); srcErr != nil {
+				return "", srcErr
+			}
+			outStages = append(outStages, "DESCRIBE "+srcIdx)
+		case strings.HasPrefix(upper, "PARSE "):
+			rest := strings.TrimSpace(st[len("PARSE "):])
+			outStages = append(outStages, "GROK "+rest)
 		case strings.HasPrefix(upper, "FILLNULL "):
 			evalStage, err := translatePPLFillNullStageR75(st[len("FILLNULL "):])
 			if err != nil {

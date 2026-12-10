@@ -907,6 +907,8 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			FilterPath         string `json:"filter_path"`
 			TerminateAfter     *int   `json:"terminate_after"`
 			IgnoreUnavailable  any    `json:"ignore_unavailable"`
+			AllowNoIndices     any    `json:"allow_no_indices"`
+			ExpandWildcards    string `json:"expand_wildcards"`
 		}
 		if err := json.Unmarshal(headerLine, &hdr); err != nil {
 			writeESError(w, http.StatusBadRequest, "parsing_exception", err.Error())
@@ -1121,18 +1123,72 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 				responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
 				continue
 			}
-			var ignOverride *bool
-			if b, okB := parseOptionalBoolAny(hdr.IgnoreUnavailable); okB {
-				ignOverride = &b
+			hdrIgn, hasHdrIgn := parseOptionalBoolAny(hdr.IgnoreUnavailable)
+			hdrAllowNo, hasHdrAllowNo := parseOptionalBoolAny(hdr.AllowNoIndices)
+			effAllowNoIndices := !r.URL.Query().Has("allow_no_indices") || isTruthyBoolQueryParam(r, "allow_no_indices")
+			if hasHdrAllowNo {
+				effAllowNoIndices = hdrAllowNo
 			}
-			if missingIdx := s.findMissingConcreteSearchIndexRound60(r.Context(), r, targetIdx, ignOverride); missingIdx != "" {
-				responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", missingIdx), missingIdx))
+			effEW := strings.TrimSpace(hdr.ExpandWildcards)
+			if effEW == "" && r.URL != nil {
+				effEW = strings.TrimSpace(r.URL.Query().Get("expand_wildcards"))
+			}
+			if ewOpen, ewClosed, ewHidden, ewNone, ewErr := parseExpandWildcardsFlags(effEW); ewErr != nil {
+				responses = append(responses, buildMSearchErrItem(http.StatusBadRequest, "illegal_argument_exception", ewErr.Error(), ""))
 				continue
+			} else {
+				var ignOverride *bool
+				if hasHdrIgn {
+					ignOverride = &hdrIgn
+				}
+				if missingIdx := s.findMissingConcreteSearchIndexRound60(r.Context(), r, targetIdx, ignOverride); missingIdx != "" {
+					responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", missingIdx), missingIdx))
+					continue
+				}
+				if (targetIdx == "" || hasExclusionOrWildcard(targetIdx) || targetIdx == "_all") && (effEW != "" || s.findClosedTargetIndex(r, targetIdx) != "") {
+					if ewNone {
+						if !effAllowNoIndices {
+							responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "index_not_found_exception", "no such index ["+targetIdx+"]", targetIdx))
+							continue
+						}
+						emptyResp := buildESResponse(targetIdx, nil, &req, nil, nil, 1, nil)
+						emptyResp["_shards"] = map[string]any{"total": 0, "successful": 0, "skipped": 0, "failed": 0}
+						emptyResp["status"] = http.StatusOK
+						responses = append(responses, emptyResp)
+						continue
+					}
+					expTargets, expFilters := s.resolveTargetIndicesWithOptions(targetIdx, ewHidden)
+					var stateFiltered []string
+					for _, t := range expTargets {
+						isClosed := s.isIndexClosed(t)
+						if (isClosed && ewClosed) || (!isClosed && ewOpen) {
+							stateFiltered = append(stateFiltered, t)
+						}
+					}
+					if len(stateFiltered) == 0 {
+						if !effAllowNoIndices {
+							responses = append(responses, buildMSearchErrItem(http.StatusNotFound, "index_not_found_exception", "no such index ["+targetIdx+"]", targetIdx))
+							continue
+						}
+						emptyResp := buildESResponse(targetIdx, nil, &req, nil, nil, 1, nil)
+						emptyResp["_shards"] = map[string]any{"total": 0, "successful": 0, "skipped": 0, "failed": 0}
+						emptyResp["status"] = http.StatusOK
+						responses = append(responses, emptyResp)
+						continue
+					}
+					if (ewHidden || len(stateFiltered) < len(expTargets)) && len(expFilters) == 0 {
+						targetIdx = strings.Join(stateFiltered, ",")
+					}
+				}
 			}
 		}
-		if closedIdx := s.findClosedTargetIndex(r, targetIdx); closedIdx != "" {
-			responses = append(responses, buildMSearchErrItem(http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx), closedIdx))
-			continue
+		hdrIgnClosed, hasHdrIgnClosed := parseOptionalBoolAny(hdr.IgnoreUnavailable)
+		effIgnoreUnavailForClosed := (hasHdrIgnClosed && hdrIgnClosed) || (!hasHdrIgnClosed && isTruthyBoolQueryParam(r, "ignore_unavailable"))
+		if !effIgnoreUnavailForClosed {
+			if closedIdx := s.findClosedTargetIndex(r, targetIdx); closedIdx != "" {
+				responses = append(responses, buildMSearchErrItem(http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx), closedIdx))
+				continue
+			}
 		}
 		if blockedIdx, blockReason := s.findReadBlockedTargetIndex(r, targetIdx); blockReason != "" {
 			responses = append(responses, buildMSearchErrItem(http.StatusForbidden, "cluster_block_exception", blockReason, blockedIdx))
@@ -1155,8 +1211,25 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		recordSearchFieldUsageRound61(s, resolvedMSTargets, bodyLine)
 		itemReq := r
+		if hasHdrIgnForReq, hdrIgnVal := func() (bool, bool) { b, ok := parseOptionalBoolAny(hdr.IgnoreUnavailable); return ok, b }(); hasHdrIgnForReq || hdr.AllowNoIndices != nil || hdr.ExpandWildcards != "" {
+			clonedURL := *r.URL
+			qv := clonedURL.Query()
+			if hasHdrIgnForReq {
+				qv.Set("ignore_unavailable", strconv.FormatBool(hdrIgnVal))
+			}
+			if bAllow, okA := parseOptionalBoolAny(hdr.AllowNoIndices); okA {
+				qv.Set("allow_no_indices", strconv.FormatBool(bAllow))
+			}
+			if hdr.ExpandWildcards != "" {
+				qv.Set("expand_wildcards", hdr.ExpandWildcards)
+			}
+			clonedURL.RawQuery = qv.Encode()
+			reqCopy := r.Clone(r.Context())
+			reqCopy.URL = &clonedURL
+			itemReq = reqCopy
+		}
 		if hdrPipe != "" {
-			itemReq = r.Clone(context.WithValue(r.Context(), searchPipelineCtxKeyR72{}, hdrPipe))
+			itemReq = itemReq.Clone(context.WithValue(itemReq.Context(), searchPipelineCtxKeyR72{}, hdrPipe))
 		}
 		msExecMeta := &searchExecMetaR61Search{
 			httpReq:                  itemReq,
@@ -1710,15 +1783,20 @@ func (s *Server) executeSearchRequest(
 	if req.Size != nil {
 		size = *req.Size
 	}
-	reqHasRuntimeMappings := len(req.RuntimeMappings) > 0
-	if !reqHasRuntimeMappings {
-		for _, indexName := range targets {
-			if sc := s.getOrCompileReadOnlySchema(ctx, indexName); sc != nil && sc.RawMapping != nil && len(sc.RawMapping.Runtime) > 0 {
-				reqHasRuntimeMappings = true
-				break
+	combinedRuntimeFields := make(map[string]esast.FieldProperty, len(req.RuntimeMappings))
+	for k, v := range req.RuntimeMappings {
+		combinedRuntimeFields[k] = v
+	}
+	for _, indexName := range targets {
+		if sc := s.getOrCompileReadOnlySchema(ctx, indexName); sc != nil && sc.RawMapping != nil {
+			for k, v := range sc.RawMapping.Runtime {
+				if _, exists := combinedRuntimeFields[k]; !exists {
+					combinedRuntimeFields[k] = v
+				}
 			}
 		}
 	}
+	reqHasRuntimeMappings := len(combinedRuntimeFields) > 0 && searchRequestUsesRuntimeFieldsR77(req, nil, aliasFilters, combinedRuntimeFields)
 	needsRuntimeScriptEval := req.Slice != nil || reqHasRuntimeMappings || queryHasRuntimeScript(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) || queryHasRuntimeScript(req.PostFilter) || sortsHaveScript(req.Sort) || aggsHaveRuntimeScript(req.EffectiveAggs()) || aggsHaveTSDBCounterRateR66(rawSchemasForVal, req.EffectiveAggs()) || aggsHaveAutoDateOrSignificantTextR62Search(req.EffectiveAggs()) || aggsHaveStringStatsR65(req.EffectiveAggs()) || aggsHaveHDRPercentilesRound60(req.EffectiveAggs()) || aggsHaveCumulativeCardinalityR65(req.EffectiveAggs()) || (schemasHaveDocCountOrDownsampleR66(rawSchemasForVal) && len(req.EffectiveAggs()) > 0) || searchReqNeedsSpatialEvalR64(targets, rawSchemasForVal, req, aliasFilters) || queryHasMinScore(req.Query) || aliasFiltersHaveMinScore(aliasFilters) || (req.MinScore != nil && (size == 0 || queryHasRuntimeScript(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) || queryHasNestedScoring(req.Query) || len(req.IndicesBoost) > 0)) || (queryHasNestedScoring(req.Query) && (req.Collapse != nil || len(req.SearchAfter) > 0))
 
 	var allHits []HitRow
@@ -1733,6 +1811,7 @@ func (s *Server) executeSearchRequest(
 	hasIdxTermsZero := req != nil && aggsHaveIndexTermsMinDocCountZeroR64(req.EffectiveAggs())
 	perIdxHasDocs := make(map[string]bool, len(targets))
 	var terminatedEarly bool
+	var singleTargetPushedOffset bool
 	var primarySchema *schema.IndexSchema
 	schemasByIndex := make(map[string]*schema.IndexSchema, len(targets))
 	var allUnindexedFields []string
@@ -1768,6 +1847,7 @@ func (s *Server) executeSearchRequest(
 		idxQueryTotal       int64
 		idxHasDocs          bool
 		terminatedEarly     bool
+		pushedOffset        bool
 		collapseMaxScore    float64
 		hasCollapseMaxScore bool
 		hasSlowEntry        bool
@@ -1814,7 +1894,8 @@ func (s *Server) executeSearchRequest(
 			return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 		}
 		idxSchema := s.augmentSchemaWithRuntimeMappings(rawIdxSchema, req.RuntimeMappings)
-		hasRuntimeMappings := len(effectiveRuntimeMappings(rawIdxSchema, req.RuntimeMappings)) > 0
+		effRT := effectiveRuntimeMappings(rawIdxSchema, req.RuntimeMappings)
+		hasRuntimeMappings := len(effRT) > 0 && searchRequestUsesRuntimeFieldsR77(req, aliasFilters[indexName], nil, effRT)
 		out.idxSchema = idxSchema
 		if vtFailedMapR65[indexName] != "" {
 			out.skippedByFailure = true
@@ -1936,13 +2017,21 @@ func (s *Server) executeSearchRequest(
 			subReq.From = &zero
 			subReq.Size = &fetchSize
 		} else if len(targets) == 1 && (from > 0 || queryHasNestedScoring(req.Query)) && size > 0 && len(req.SearchAfter) == 0 && req.TerminateAfter == nil {
-			zero := 0
-			fetchSize := from + size
-			if queryHasNestedScoring(req.Query) && (len(req.Sort) == 0 || sortSpecsUseScore(req.Sort)) && fetchSize < 1000 {
-				fetchSize = 1000
+			if !queryHasNestedScoring(req.Query) && from > 0 && len(req.IndicesBoost) == 0 && len(s.getUnrefreshedDocsForIndex(indexName)) == 0 {
+				fromCopy := from
+				sizeCopy := size
+				subReq.From = &fromCopy
+				subReq.Size = &sizeCopy
+				out.pushedOffset = true
+			} else {
+				zero := 0
+				fetchSize := from + size
+				if queryHasNestedScoring(req.Query) && (len(req.Sort) == 0 || sortSpecsUseScore(req.Sort)) && fetchSize < 1000 {
+					fetchSize = 1000
+				}
+				subReq.From = &zero
+				subReq.Size = &fetchSize
 			}
-			subReq.From = &zero
-			subReq.Size = &fetchSize
 		}
 		if len(subReq.Sort) == 0 && s.isSnapshotIndexWithDateTimestampR68(indexName, rawIdxSchema) {
 			subReq.Sort = []esast.SortSpec{{
@@ -2282,7 +2371,7 @@ func (s *Server) executeSearchRequest(
 					}
 				}
 			}
-			if err := validateCustomSearchScoresOnRuntimeHitsRound59(idxSchema, evalReq.Query, hits); err != nil {
+			if err := validateCustomSearchScoresOnRuntimeHitsWithServerR77(s, idxSchema, evalReq.Query, hits); err != nil {
 				return errRes(http.StatusBadRequest, "search_phase_execution_exception", err.Error(), nil)
 			}
 			if err := validateRuntimeSearchScriptsOnHitsRound60(idxSchema, evalReq, hits); err != nil {
@@ -2694,6 +2783,9 @@ func (s *Server) executeSearchRequest(
 		if res.terminatedEarly {
 			terminatedEarly = true
 		}
+		if res.pushedOffset {
+			singleTargetPushedOffset = true
+		}
 		allHits = append(allHits, res.hits...)
 		allFetchedHits = append(allFetchedHits, res.fetchedHits...)
 		allPostFilterHits = append(allPostFilterHits, res.postFilterHits...)
@@ -2857,14 +2949,18 @@ func (s *Server) executeSearchRequest(
 			allHits[i].TotalHits = totalHitsSum
 		}
 	} else if len(targets) == 1 && !needsRuntimeScriptEval && (from > 0 || queryHasNestedScoring(req.Query)) && size > 0 && len(req.SearchAfter) == 0 && req.TerminateAfter == nil {
-		if from >= len(allHits) {
-			allHits = nil
-		} else {
-			end := from + size
-			if end > len(allHits) {
-				end = len(allHits)
+		if !singleTargetPushedOffset {
+			if from >= len(allHits) {
+				allHits = nil
+			} else {
+				end := from + size
+				if end > len(allHits) {
+					end = len(allHits)
+				}
+				allHits = allHits[from:end]
 			}
-			allHits = allHits[from:end]
+		} else if size < len(allHits) {
+			allHits = allHits[:size]
 		}
 		for i := range allHits {
 			allHits[i].TotalHits = totalHitsSum

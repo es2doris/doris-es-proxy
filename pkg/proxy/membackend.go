@@ -8155,6 +8155,27 @@ func evalColumnFuncR62Mem(row map[string]any, colExpr string) (any, bool) {
 		}
 	}
 
+	// 4a. `LEFT(str, n)`
+	if (strings.HasPrefix(colExpr, "LEFT(") || strings.HasPrefix(colExpr, "left(")) && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("LEFT")) {
+		args := splitTopLevelArgs(colExpr[len("LEFT(") : len(colExpr)-1])
+		if len(args) == 2 {
+			sv := resolveColumnValue(row, strings.TrimSpace(args[0]))
+			n := int(evalNumericExpr(row, strings.TrimSpace(args[1])))
+			if sv == nil || n <= 0 {
+				if sv == nil {
+					return nil, true
+				}
+				return "", true
+			}
+			s := fmt.Sprintf("%v", sv)
+			if n >= len(s) {
+				return s, true
+			}
+			return s[:n], true
+		}
+		return nil, true
+	}
+
 	// 4. `RIGHT(str, n)`
 	if (strings.HasPrefix(colExpr, "RIGHT(") || strings.HasPrefix(colExpr, "right(")) && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("RIGHT")) {
 		args := splitTopLevelArgs(colExpr[len("RIGHT(") : len(colExpr)-1])

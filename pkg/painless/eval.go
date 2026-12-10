@@ -9028,9 +9028,10 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return out, nil
 			case ".getBytes()":
 				s := fmt.Sprintf("%v", recVal)
-				out := make([]any, len(s))
-				for i := 0; i < len(s); i++ {
-					out[i] = int64(s[i])
+				raw := encodeStringBytesPainlessR77(s, "")
+				out := make([]any, len(raw))
+				for i, b := range raw {
+					out[i] = int64(int8(b))
 				}
 				return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "byte[]"), nil
 			case ".withoutPadding()":
@@ -12026,9 +12027,14 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return recVal, nil
 			case ".getBytes(":
 				s := fmt.Sprintf("%v", recVal)
-				out := make([]any, len(s))
-				for i := 0; i < len(s); i++ {
-					out[i] = int64(s[i])
+				csName := ""
+				if argVal != nil {
+					csName = fmt.Sprintf("%v", argVal)
+				}
+				raw := encodeStringBytesPainlessR77(s, csName)
+				out := make([]any, len(raw))
+				for i, b := range raw {
+					out[i] = int64(int8(b))
 				}
 				return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "byte[]"), nil
 			case ".encodeToString(", ".encode(":
@@ -12552,16 +12558,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if s, ok := recVal.(string); ok && argVal != nil {
 					tokenStr := fmt.Sprintf("%v", argVal)
 					if tokenStr == "" {
-						return []any{}, nil
+						return markTypedArraySliceRound59(getOrInitEvalBudget(params), []any{}, "String[]"), nil
 					}
 					parts := strings.Split(s, tokenStr)
 					out := make([]any, 0, len(parts))
 					for _, p := range parts {
 						out = append(out, p)
 					}
-					return out, nil
+					return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "String[]"), nil
 				}
-				return []any{}, nil
+				return markTypedArraySliceRound59(getOrInitEvalBudget(params), []any{}, "String[]"), nil
 			case ".split(":
 				if pp, ok := recVal.(*painlessPattern); ok && pp != nil {
 					splitArgs := splitTopLevelCommaPainless(argExpr)
@@ -21734,6 +21740,50 @@ func resolveStringSearchNeedlePainless(subVal any) (string, bool) {
 		}
 	}
 	return fmt.Sprintf("%v", subVal), true
+}
+
+func encodeStringBytesPainlessR77(s, charset string) []byte {
+	cs := strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(charset, "StandardCharsets.")))
+	switch cs {
+	case "", "UTF-8", "UTF_8", "UTF8":
+		return []byte(s)
+	case "ISO-8859-1", "ISO_8859_1", "LATIN1":
+		out := make([]byte, 0, len(s))
+		for _, r := range s {
+			if r <= 0xFF {
+				out = append(out, byte(r))
+			} else {
+				out = append(out, '?')
+			}
+		}
+		return out
+	case "US-ASCII", "US_ASCII", "ASCII":
+		out := make([]byte, 0, len(s))
+		for _, r := range s {
+			if r <= 0x7F {
+				out = append(out, byte(r))
+			} else {
+				out = append(out, '?')
+			}
+		}
+		return out
+	case "UTF-16BE", "UTF_16BE":
+		u := utf16.Encode([]rune(s))
+		out := make([]byte, 0, len(u)*2)
+		for _, code := range u {
+			out = append(out, byte(code>>8), byte(code))
+		}
+		return out
+	case "UTF-16LE", "UTF_16LE":
+		u := utf16.Encode([]rune(s))
+		out := make([]byte, 0, len(u)*2)
+		for _, code := range u {
+			out = append(out, byte(code), byte(code>>8))
+		}
+		return out
+	default:
+		return []byte(s)
+	}
 }
 
 func toBytesPainless(v any) []byte {

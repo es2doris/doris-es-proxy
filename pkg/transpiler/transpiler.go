@@ -842,8 +842,8 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	nonScoreMainScoreSQL := "1.0"
 	if req.Query != nil {
 		prevTopLevelQueryKNN := t.topLevelQueryKNN
-		if len(req.KNN) == 0 && req.Query.KNN != nil {
-			t.topLevelQueryKNN = req.Query.KNN
+		if len(req.KNN) == 0 {
+			t.topLevelQueryKNN = extractSoleKNNQueryR77(req.Query)
 		} else {
 			t.topLevelQueryKNN = nil
 		}
@@ -1042,6 +1042,23 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				size,
 				from,
 			)
+		} else if saPred != "" && saPred != "TRUE" && !req.ShouldTrackTotalHits() && !strings.Contains(saPred, "`_score`") {
+			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL, saPred)
+			plan.HitsSQL = fmt.Sprintf(
+				"SELECT `_id`, `_version`, `_source`, CAST(%s AS DOUBLE) AS `_score`, "+
+					"%s "+
+					"FROM `%s`.`%s` "+
+					"WHERE %s "+
+					"ORDER BY %s "+
+					"LIMIT %d OFFSET 0",
+				scoreExpr,
+				totalHitsExpr,
+				escapedDB,
+				escapedTable,
+				whereClause,
+				orderBy,
+				size,
+			)
 		} else if saPred != "" && saPred != "TRUE" {
 			preAfterWhere := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
 			plan.HitsSQL = fmt.Sprintf(
@@ -1109,4 +1126,42 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	}
 
 	return plan, nil
+}
+
+func extractSoleKNNQueryR77(q *esast.Query) *esast.KNNQuery {
+	var found *esast.KNNQuery
+	var count int
+	var walk func(cur *esast.Query, depth int)
+	walk = func(cur *esast.Query, depth int) {
+		if cur == nil || depth > 16 || count > 1 {
+			return
+		}
+		if cur.KNN != nil {
+			found = cur.KNN
+			count++
+			return
+		}
+		if cur.ConstantScore != nil {
+			f := cur.ConstantScore.Filter
+			walk(&f, depth+1)
+			return
+		}
+		if cur.Bool != nil {
+			if len(cur.Bool.Should) > 0 {
+				count = 2
+				return
+			}
+			for i := range cur.Bool.Must {
+				walk(&cur.Bool.Must[i], depth+1)
+			}
+			for i := range cur.Bool.Filter {
+				walk(&cur.Bool.Filter[i], depth+1)
+			}
+		}
+	}
+	walk(q, 0)
+	if count == 1 {
+		return found
+	}
+	return nil
 }

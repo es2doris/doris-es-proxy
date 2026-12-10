@@ -249,9 +249,6 @@ func CanonicalIPPrefixSortHex(bucketKey string) string {
 func buildIPPrefixBucketKeySQL(colExpr string, ipSpec *esast.IPPrefixAggSpec) (keySQL, sortHexSQL, validCondSQL string) {
 	hex32 := sqlCanonicalIPHexExpr(colExpr)
 	validCondSQL = fmt.Sprintf("(%s IS NOT NULL)", hex32)
-	if !ipSpec.IsIPv6 {
-		validCondSQL = fmt.Sprintf("(%s IS NOT NULL AND LEFT(%s, 24) = '00000000000000000000FFFF')", hex32, hex32)
-	}
 	prefixLen := ipSpec.PrefixLength
 
 	var baseKeySQL string

@@ -2448,7 +2448,9 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 					continue
 				}
 				if hasRD {
-					kObj["role_descriptors"] = normalizeAPIKeyRoleDescriptorsR68(newRD)
+					normRD := normalizeAPIKeyRoleDescriptorsR68(newRD)
+					kObj["role_descriptors"] = normRD
+					kObj["__has_role_descriptors"] = len(normRD) > 0
 				}
 				if hasMeta {
 					kObj["metadata"] = deepCloneIngestValue(newMeta)
@@ -2517,7 +2519,9 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 			}
 			changed := false
 			if rd, hasRD := body["role_descriptors"]; hasRD {
-				kObj["role_descriptors"] = normalizeAPIKeyRoleDescriptorsR68(rd)
+				normRD := normalizeAPIKeyRoleDescriptorsR68(rd)
+				kObj["role_descriptors"] = normRD
+				kObj["__has_role_descriptors"] = len(normRD) > 0
 				changed = true
 			}
 			if md, hasMeta := body["metadata"]; hasMeta {

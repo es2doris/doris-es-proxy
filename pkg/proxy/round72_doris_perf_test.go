@@ -324,6 +324,7 @@ func TestRound72_StreamLoad_UnknownFastFail_Scheme_DBEscape_ZeroCopy(t *testing.
 	t.Parallel()
 
 	var seenPath string
+	var uploadCalls atomic.Int64
 	var pollCount atomic.Int64
 	var receivedChunks [][]byte
 	var chunkMu sync.Mutex
@@ -337,7 +338,11 @@ func TestRound72_StreamLoad_UnknownFastFail_Scheme_DBEscape_ZeroCopy(t *testing.
 			receivedChunks = append(receivedChunks, body)
 			chunkMu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Status":"Label Already Exists","ExistingJobStatus":"PREPARE","Message":"in prepare"}`))
+			if uploadCalls.Add(1) <= 2 {
+				_, _ = w.Write([]byte(`{"Status":"Label Already Exists","ExistingJobStatus":"PREPARE","Message":"in prepare"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"Status":"Success"}`))
 		case strings.Contains(r.URL.Path, "/get_load_state"):
 			n := pollCount.Add(1)
 			w.Header().Set("Content-Type", "application/json")

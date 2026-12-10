@@ -1054,6 +1054,8 @@ func (s *Server) executeRRFSearchR62Search(
 					HasNumCandidates:   k.HasNumCandidates,
 					Filter:             append(esast.QuerySlice(nil), k.Filter...),
 					Similarity:         k.Similarity,
+					MinScore:           k.MinScore,
+					MaxDistance:        k.MaxDistance,
 					Boost:              k.Boost,
 					InnerHits:          k.InnerHits,
 					Name:               k.Name,

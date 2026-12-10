@@ -1415,10 +1415,18 @@ func marshalDocAndExtractEvalID(doc map[string]any, defaultID string) ([]byte, s
 }
 
 func docMatchesNonScriptClause(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
-	return evalDocWithSpatialFallbackR64(idxSchema, doc, q)
+	return docMatchesNonScriptClauseWithServerR77(nil, idxSchema, doc, q)
+}
+
+func docMatchesNonScriptClauseWithServerR77(srv *Server, idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
+	return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, q)
 }
 
 func docMatchesNonScriptClauseNoSpatialR64(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
+	return docMatchesNonScriptClauseNoSpatialWithServerR77(nil, idxSchema, doc, q)
+}
+
+func docMatchesNonScriptClauseNoSpatialWithServerR77(srv *Server, idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
 	if q == nil {
 		return true
 	}
@@ -1442,9 +1450,11 @@ func docMatchesNonScriptClauseNoSpatialR64(idxSchema *schema.IndexSchema, doc ma
 	}
 	row["_doc"] = doc
 	trOpts := transpiler.TranspilerOptions{ES8Compat: effSchema == nil || effSchema.ES8Mode}
-	activeStoredScriptsServerMu.RLock()
-	srv := activeStoredScriptsServer
-	activeStoredScriptsServerMu.RUnlock()
+	if srv == nil {
+		activeStoredScriptsServerMu.RLock()
+		srv = activeStoredScriptsServer
+		activeStoredScriptsServerMu.RUnlock()
+	}
 	if srv != nil {
 		idxName := ""
 		if effSchema != nil {
@@ -1467,10 +1477,14 @@ func docMatchesNonScriptClauseNoSpatialR64(idxSchema *schema.IndexSchema, doc ma
 }
 
 func evalBranchMatchesDoc(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
+	return evalBranchMatchesDocWithServerR77(nil, idxSchema, doc, q)
+}
+
+func evalBranchMatchesDocWithServerR77(srv *Server, idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
 	if q == nil {
 		return true
 	}
-	if !docMatchesNonScriptClause(idxSchema, doc, q) {
+	if !docMatchesNonScriptClauseWithServerR77(srv, idxSchema, doc, q) {
 		return false
 	}
 	if (queryHasRuntimeScript(q) || queryHasMinScore(q)) && !evalQueryScriptFilterOnDocWithSchema(idxSchema, doc, q) {

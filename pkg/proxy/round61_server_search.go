@@ -2389,7 +2389,7 @@ func evalMultiDocPercolateWithServerR77(
 			m, sVal, err := evalAndScoreIntervalsQueryOnDocWithServerR77(srv, idxSchema, candDoc, &storedQuery, true)
 			slotMatched = err == nil && m
 			sc = sVal
-		} else if evalBranchMatchesDoc(idxSchema, candDoc, &storedQuery) {
+		} else if evalBranchMatchesDocWithServerR77(srv, idxSchema, candDoc, &storedQuery) {
 			slotMatched = true
 			sc = scoreNonScriptClauseOnDoc(idxSchema, candDoc, &storedQuery)
 			if queryHasRuntimeScript(&storedQuery) || queryHasNestedScoring(&storedQuery) || storedQuery.FunctionScore != nil || storedQuery.ScriptScore != nil {
@@ -2858,7 +2858,7 @@ func evalAndValidateSearchScriptScoreWithServerR77(
 				}
 				subBase = iScore
 			} else {
-				if !evalBranchMatchesDoc(idxSchema, doc, q.ScriptScore.Query) {
+				if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, q.ScriptScore.Query) {
 					return 0, false, 0, nil
 				}
 				if q.ScriptScore.Query.ScriptScore != nil || q.ScriptScore.Query.FunctionScore != nil {
@@ -2919,7 +2919,7 @@ func evalAndValidateSearchScriptScoreWithServerR77(
 				}
 				subBase = iScore
 			} else {
-				if !evalBranchMatchesDoc(idxSchema, doc, q.FunctionScore.Query) {
+				if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query) {
 					return 0, false, 0, nil
 				}
 				if q.FunctionScore.Query.ScriptScore != nil || q.FunctionScore.Query.FunctionScore != nil {
@@ -3008,7 +3008,7 @@ func evalAndValidateSearchScriptScoreWithServerR77(
 		}
 
 		for _, fn := range q.FunctionScore.Functions {
-			if fn.Filter != nil && !evalBranchMatchesDoc(idxSchema, doc, fn.Filter) {
+			if fn.Filter != nil && !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, fn.Filter) {
 				continue
 			}
 			hasVal := false
