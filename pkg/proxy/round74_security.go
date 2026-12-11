@@ -856,18 +856,6 @@ func filterFieldListByFLSR74(fields []string, rule flsRuleR68) (kept []string, a
 	return kept, len(kept) == 0
 }
 
-func isASCIIAllDigitsR75(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func unescapeLuceneTokenR74(s string) string {
 	if !strings.ContainsRune(s, '\\') {
 		return s
@@ -1014,7 +1002,7 @@ func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 		if field == "" {
 			return false
 		}
-		if isASCIIAllDigitsR75(field) && !isExceptedByFLSRulesR69(field, rule.excepts) && (!rule.hasGrant || len(rule.grants) > 0) {
+		if esast.IsAllASCIIDigits(field) && !isExceptedByFLSRulesR69(field, rule.excepts) && (!rule.hasGrant || len(rule.grants) > 0) {
 			return false
 		}
 		if len(tok) > colon+2 && tok[colon+1] == '/' && tok[colon+2] == '/' {
@@ -1303,7 +1291,7 @@ func queryStringAllTermsExplicitlyFieldedR76(q string) bool {
 			return false
 		}
 		field := unescapeLuceneTokenR74(strings.TrimSpace(tok[:colon]))
-		if field == "" || field == "*" || field == "_all" || isASCIIAllDigitsR75(field) {
+		if field == "" || field == "*" || field == "_all" || esast.IsAllASCIIDigits(field) {
 			return false
 		}
 		sawClause = true

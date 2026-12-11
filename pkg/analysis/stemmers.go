@@ -19,6 +19,7 @@ package analysis
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -441,7 +442,7 @@ func findR1(runes []rune, isVowel func(rune) bool) int {
 func stripLongestSuffixInRegion(runes []rune, minRoot int, suffixes []string) ([]rune, bool) {
 	for _, suf := range suffixes {
 		sr := []rune(suf)
-		if len(runes)-len(sr) >= minRoot && runesEqual(runes[len(runes)-len(sr):], sr) {
+		if len(runes)-len(sr) >= minRoot && slices.Equal(runes[len(runes)-len(sr):], sr) {
 			return runes[:len(runes)-len(sr)], true
 		}
 	}
@@ -492,7 +493,7 @@ func stemArabic(s string) string {
 	rs := []rune(norm)
 	for _, p := range arabicPrefixes {
 		pr := []rune(p)
-		if len(rs)-len(pr) >= 2 && runesEqual(rs[:len(pr)], pr) {
+		if len(rs)-len(pr) >= 2 && slices.Equal(rs[:len(pr)], pr) {
 			rs = rs[len(pr):]
 			break
 		}
@@ -861,7 +862,7 @@ func stemIndonesian(s string) string {
 	removedPeOrKe := false
 	for _, pref := range []string{"meng", "meny", "peng", "peny", "mem", "men", "pem", "pen", "ber", "ter", "per", "pe", "me", "di", "ke", "se"} {
 		pr := []rune(pref)
-		if len(rs)-len(pr) >= 3 && runesEqual(rs[:len(pr)], pr) {
+		if len(rs)-len(pr) >= 3 && slices.Equal(rs[:len(pr)], pr) {
 			rs = rs[len(pr):]
 			if strings.HasPrefix(pref, "pe") || pref == "ke" {
 				removedPeOrKe = true
@@ -900,7 +901,7 @@ func stemIrish(s string) string {
 	rs := []rune(s)
 	for _, pref := range []string{"d'", "m'", "b'", "n-", "t-", "h-"} {
 		pr := []rune(pref)
-		if len(rs) > len(pr)+2 && runesEqual(rs[:len(pr)], pr) {
+		if len(rs) > len(pr)+2 && slices.Equal(rs[:len(pr)], pr) {
 			rs = rs[len(pr):]
 			break
 		}

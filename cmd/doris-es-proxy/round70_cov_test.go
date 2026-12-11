@@ -106,6 +106,7 @@ func (c *r70CovConn) QueryContext(_ context.Context, query string, _ []driver.Na
 }
 
 func TestRound70Cov_CheckDoctorBEHTTP(t *testing.T) {
+	t.Parallel()
 	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/health" {
 			w.WriteHeader(http.StatusOK)
@@ -172,6 +173,7 @@ func TestRound70Cov_CheckDoctorBEHTTP(t *testing.T) {
 }
 
 func TestRound70Cov_CheckDoctorFEHTTP_And_DoctorDriverBranches(t *testing.T) {
+	t.Parallel()
 	// Empty endpoint
 	if _, err := checkDoctorFEHTTP(context.Background(), "  ", "root", ""); err == nil {
 		t.Fatalf("expected error for empty FE HTTP endpoint")
@@ -293,6 +295,7 @@ func TestRound70Cov_CheckDoctorFEHTTP_And_DoctorDriverBranches(t *testing.T) {
 }
 
 func TestRound70Cov_Helpers_And_Subcommands(t *testing.T) {
+	t.Parallel()
 	// probeDorisStartupVersion: nil backend and version_comment enrichment
 	if ver, err := probeDorisStartupVersion(context.Background(), nil, nil); err != nil || ver != "" {
 		t.Fatalf("expected empty version for nil backend, got %q %v", ver, err)
@@ -409,6 +412,7 @@ func TestRound70Cov_Helpers_And_Subcommands(t *testing.T) {
 }
 
 func TestRound70Cov_Wave10_DoctorHTTP_UnreachableAndInvalidURL(t *testing.T) {
+	t.Parallel()
 	_ = checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", []proxy.DorisBackendNodeTelemetry{
 		{Host: "bad host\x7f", HttpPort: 8040, Alive: true},
 	})

@@ -2438,20 +2438,8 @@ func isSiblingPipelineAggSpec(spec esast.AggSpec) bool {
 		spec.PercentilesBucket != nil || isMLSiblingPipelineAggSpecR71(spec)
 }
 
-func isAllASCIIDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func isSignedASCIIDigits(s string) bool {
-	return isAllASCIIDigits(strings.TrimPrefix(s, "-"))
+	return esast.IsAllASCIIDigits(strings.TrimPrefix(s, "-"))
 }
 
 // normalizeBucketsPath tokenizes an Elasticsearch pipeline aggregation `buckets_path`
@@ -2538,7 +2526,7 @@ func normalizeBucketsPath(raw string) []string {
 	out := make([]string, 0, len(tokens))
 	for i := 0; i < len(tokens); i++ {
 		if !tokens[i].bracketed && i+1 < len(tokens) && !tokens[i+1].bracketed &&
-			isSignedASCIIDigits(tokens[i].val) && isAllASCIIDigits(tokens[i+1].val) {
+			isSignedASCIIDigits(tokens[i].val) && esast.IsAllASCIIDigits(tokens[i+1].val) {
 			out = append(out, tokens[i].val+"."+tokens[i+1].val)
 			i++
 			continue

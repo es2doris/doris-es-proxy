@@ -2918,7 +2918,7 @@ func TestRound70Cov_AdminOps_AnalyzeHealthCatSynonymsAndBounds(t *testing.T) {
 	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
-	// 1. round62_admin_features.go: boundInt64DocMapLockedR62Admin, boundBoolDocMapLockedR62Admin, boundStringDocMapLockedR62Admin
+	// 1. round62_admin_features.go: boundDocMapLockedR62Admin
 	mI := make(map[string]int64, maxDocMetaPerIndexR62Admin+5)
 	mB := make(map[string]bool, maxDocMetaPerIndexR62Admin+5)
 	mS := make(map[string]string, maxDocMetaPerIndexR62Admin+5)
@@ -2928,9 +2928,9 @@ func TestRound70Cov_AdminOps_AnalyzeHealthCatSynonymsAndBounds(t *testing.T) {
 		mB[k] = true
 		mS[k] = k
 	}
-	boundInt64DocMapLockedR62Admin(mI, "k_0")
-	boundBoolDocMapLockedR62Admin(mB, "k_0")
-	boundStringDocMapLockedR62Admin(mS, "k_0")
+	boundDocMapLockedR62Admin(mI, "k_0")
+	boundDocMapLockedR62Admin(mB, "k_0")
+	boundDocMapLockedR62Admin(mS, "k_0")
 	if len(mI) > maxDocMetaPerIndexR62Admin || len(mB) > maxDocMetaPerIndexR62Admin || len(mS) > maxDocMetaPerIndexR62Admin {
 		t.Fatalf("expected bounded maps <= %d", maxDocMetaPerIndexR62Admin)
 	}

@@ -35,6 +35,7 @@ import (
 )
 
 func TestBuildActionRequest(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	cases := []struct {
@@ -589,6 +590,7 @@ func TestTrackCreatedResourcesAndCleanup(t *testing.T) {
 }
 
 func TestRunnerCleanTextFeatureAndMatch(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	skipMap := NewOrderedMap()
@@ -608,6 +610,7 @@ func TestRunnerCleanTextFeatureAndMatch(t *testing.T) {
 }
 
 func TestRound52BuildActionRequestF0(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	cases := []struct {
@@ -1252,6 +1255,7 @@ func TestRound52F1Features(t *testing.T) {
 }
 
 func TestRound53BuildActionRequestF0(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	cases := []struct {
@@ -2231,6 +2235,7 @@ func TestRound53TrackResourcesAndCleanupF0(t *testing.T) {
 }
 
 func TestRound53StashInPathAndExecLengthF1(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 	ctx.lastMethod = http.MethodGet
 	ctx.lastStatus = http.StatusOK
@@ -4205,6 +4210,7 @@ func TestRound57_RunnerWarningsArbitraryKeyStashAndNestedTransforms(t *testing.T
 }
 
 func TestRound58_F0_EscapeIDSegAndDateMathPaths(t *testing.T) {
+	t.Parallel()
 	if got := escapeIDSeg(""); got != "" {
 		t.Fatalf("escapeIDSeg empty: got %q", got)
 	}
@@ -4332,6 +4338,7 @@ func TestRound58_F0_EscapeIDSegAndDateMathPaths(t *testing.T) {
 }
 
 func TestRound58_F0_ActionBuildersAndFixes(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	// 1. mpercolate & monitoring.bulk NDJSON builders
@@ -4791,6 +4798,7 @@ uint_mid: 9223372036854775808
 }
 
 func TestRound58_F1_ExactNumbersNonCoercingStringsAndTruthiness(t *testing.T) {
+	t.Parallel()
 	// 1. normalizeJSONNumbers preserves uint64 > MaxInt64 and int64 > 2^53
 	parsed := parseResponsePayload(`{"u":18446744073709551615,"i":9007199254740993,"n":-9007199254740993,"s":"001"}`)
 	pm, ok := parsed.(map[string]any)
@@ -4979,6 +4987,7 @@ func TestRound58_F1_ExactNumbersNonCoercingStringsAndTruthiness(t *testing.T) {
 }
 
 func TestRound60_F0_PatternCommentsMatchVsCatchRegexes(t *testing.T) {
+	t.Parallel()
 	// 1. match: compiles /.../ with Java Pattern.COMMENTS | Pattern.DOTALL
 	commentedPattern := "/\n" +
 		"  ^health \\  status [ #] index   # header line comment\n" +
@@ -5018,6 +5027,7 @@ func TestRound60_F0_PatternCommentsMatchVsCatchRegexes(t *testing.T) {
 }
 
 func TestRound60_F1_RequiresCloseToExistsAndIsTruthy(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 	ctx.targetVersion = "8.15.5"
 	ctx.supportedClusterFeatures = DefaultSupportedClusterFeatures()
@@ -5159,6 +5169,7 @@ func TestRound60_F1_RequiresCloseToExistsAndIsTruthy(t *testing.T) {
 }
 
 func TestRound60_F1_SequenceNDJSONPutMappingTypedPathsAndNewActions(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	// 1. Sequence []any body serializes as NDJSON for ALL actions
@@ -5322,6 +5333,7 @@ func TestRound60_F1_ScorecardPanicRecoveryMarkdownAndWriteJSON(t *testing.T) {
 }
 
 func TestRound69_ConnectorCheckInAction(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 	reqSpec, err := ctx.buildActionRequest("connector.check_in", map[string]any{"connector_id": "conn-1"})
 	if err != nil {

@@ -3697,7 +3697,7 @@ func isValidFixedInterval(s string) bool {
 	}
 	if strings.HasSuffix(s, "ms") {
 		numPart := strings.TrimSuffix(s, "ms")
-		if !isPureASCIIDigits(numPart) {
+		if !IsAllASCIIDigits(numPart) {
 			return false
 		}
 		n, err := strconv.ParseInt(numPart, 10, 64)
@@ -3708,7 +3708,7 @@ func isValidFixedInterval(s string) bool {
 		switch unit {
 		case 's', 'm', 'h', 'd':
 			numPart := s[:len(s)-1]
-			if !isPureASCIIDigits(numPart) {
+			if !IsAllASCIIDigits(numPart) {
 				return false
 			}
 			n, err := strconv.ParseInt(numPart, 10, 64)
@@ -3861,21 +3861,21 @@ func ParseESTimeZone(tz string) (*time.Location, int64, bool, error) {
 		var h, m int64
 		var ok bool
 		if parts := strings.Split(rest, ":"); len(parts) == 2 {
-			if isPureASCIIDigits(parts[0]) && len(parts[0]) >= 1 && len(parts[0]) <= 2 &&
-				isPureASCIIDigits(parts[1]) && len(parts[1]) == 2 {
+			if IsAllASCIIDigits(parts[0]) && len(parts[0]) >= 1 && len(parts[0]) <= 2 &&
+				IsAllASCIIDigits(parts[1]) && len(parts[1]) == 2 {
 				h1, err1 := strconv.ParseInt(parts[0], 10, 64)
 				m1, err2 := strconv.ParseInt(parts[1], 10, 64)
 				if err1 == nil && err2 == nil && h1 >= 0 && h1 <= 23 && m1 >= 0 && m1 < 60 {
 					h, m, ok = h1, m1, true
 				}
 			}
-		} else if len(rest) == 4 && isPureASCIIDigits(rest) {
+		} else if len(rest) == 4 && IsAllASCIIDigits(rest) {
 			h1, err1 := strconv.ParseInt(rest[:2], 10, 64)
 			m1, err2 := strconv.ParseInt(rest[2:], 10, 64)
 			if err1 == nil && err2 == nil && h1 >= 0 && h1 <= 23 && m1 >= 0 && m1 < 60 {
 				h, m, ok = h1, m1, true
 			}
-		} else if (len(rest) == 1 || len(rest) == 2) && isPureASCIIDigits(rest) {
+		} else if (len(rest) == 1 || len(rest) == 2) && IsAllASCIIDigits(rest) {
 			h1, err1 := strconv.ParseInt(rest, 10, 64)
 			if err1 == nil && h1 >= 0 && h1 <= 23 {
 				h, m, ok = h1, 0, true

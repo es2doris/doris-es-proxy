@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -409,7 +410,7 @@ func applyMappingCharFilter(in charStream, pairs []mappingPair) (charStream, err
 		matched := false
 		for _, p := range pairs {
 			m := len(p.src)
-			if i+m <= n && runesEqual(in.runes[i:i+m], p.src) {
+			if i+m <= n && slices.Equal(in.runes[i:i+m], p.src) {
 				b.appendReplacement(p.dst, in.starts[i], in.ends[i+m-1])
 				i += m
 				matched = true
@@ -425,18 +426,6 @@ func applyMappingCharFilter(in charStream, pairs []mappingPair) (charStream, err
 		}
 	}
 	return b.build()
-}
-
-func runesEqual(a, b []rune) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func applyHTMLStrip(in charStream, escapedTags map[string]bool) (charStream, error) {
@@ -641,7 +630,7 @@ func indexRunes(haystack []rune, needle string) int {
 	}
 	limit := len(haystack) - len(nr)
 	for i := 0; i <= limit; i++ {
-		if runesEqual(haystack[i:i+len(nr)], nr) {
+		if slices.Equal(haystack[i:i+len(nr)], nr) {
 			return i
 		}
 	}

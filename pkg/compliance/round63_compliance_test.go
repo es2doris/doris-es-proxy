@@ -192,6 +192,7 @@ func TestRound63BodyStashLookupAndLHSNoRegression(t *testing.T) {
 }
 
 func TestRound63NotExistsOperator(t *testing.T) {
+	t.Parallel()
 	feats := DefaultSupportedTestRunnerFeatures()
 	if !feats["not_exists"] {
 		t.Fatal("expected DefaultSupportedTestRunnerFeatures() to include not_exists")
@@ -303,6 +304,7 @@ func (u round63UnwrapHandler) Unwrap() http.Handler {
 }
 
 func TestRound63BasicLicenseSkipAndRemoteReindexConfig(t *testing.T) {
+	t.Parallel()
 	// 1. Remote reindex handler unwrapping & hook tests
 	configureHandlerRemoteReindex(nil, http.DefaultTransport)
 
@@ -413,6 +415,7 @@ func TestRound63BasicLicenseSkipAndRemoteReindexConfig(t *testing.T) {
 }
 
 func TestRound63UpstreamStepOpsAndActions(t *testing.T) {
+	t.Parallel()
 	cacheBase := conformanceCacheBaseDir()
 	v7Dirs, v7Err := discoverRestAPISpecTestDirs(filepath.Join(cacheBase, "es-v7.10.2"))
 	v8Dirs, v8Err := discoverRestAPISpecTestDirs(filepath.Join(cacheBase, "es-v8.15.5"))

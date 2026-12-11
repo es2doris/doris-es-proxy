@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -243,7 +244,7 @@ func validateAggregateMetricDoubleUpdate(fullPath string, oldProp, newProp esast
 	if newProp.DefaultMetric != "" && oldProp.DefaultMetric != "" && newProp.DefaultMetric != oldProp.DefaultMetric {
 		return fmt.Errorf("illegal_argument_exception: Mapper for [%s] conflicts with existing mapper: Cannot update parameter [default_metric] from [%s] to [%s]", fullPath, oldProp.DefaultMetric, newProp.DefaultMetric)
 	}
-	if len(newProp.Metrics) > 0 && len(oldProp.Metrics) > 0 && !stringSlicesEqualExact(oldProp.Metrics, newProp.Metrics) {
+	if len(newProp.Metrics) > 0 && len(oldProp.Metrics) > 0 && !slices.Equal(oldProp.Metrics, newProp.Metrics) {
 		return fmt.Errorf("illegal_argument_exception: Mapper for [%s] conflicts with existing mapper: Cannot update parameter [metrics]", fullPath)
 	}
 	return nil

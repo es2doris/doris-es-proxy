@@ -4101,13 +4101,20 @@ func (p *esqlParser) next() esqlTok {
 	return t
 }
 
-func (p *esqlParser) matchIdentCI(word string) bool {
-	t := p.peek()
+func esqlMatchIdentCI(toks []esqlTok, pos *int, word string) bool {
+	if *pos >= len(toks) {
+		return false
+	}
+	t := toks[*pos]
 	if t.kind == esqlTokIdent && strings.EqualFold(t.str, word) {
-		p.pos++
+		*pos++
 		return true
 	}
 	return false
+}
+
+func (p *esqlParser) matchIdentCI(word string) bool {
+	return esqlMatchIdentCI(p.toks, &p.pos, word)
 }
 
 func getESQLFieldVal(row map[string]any, name string) any {

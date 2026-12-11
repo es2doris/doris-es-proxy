@@ -31,6 +31,7 @@ import (
 )
 
 func TestRunEmbeddedSuite(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetAllowTestFixtureAuth(true)

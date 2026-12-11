@@ -282,12 +282,7 @@ func (p *esqlPushdownParserR72) next() esqlTok {
 }
 
 func (p *esqlPushdownParserR72) matchIdentCI(word string) bool {
-	t := p.peek()
-	if t.kind == esqlTokIdent && strings.EqualFold(t.str, word) {
-		p.pos++
-		return true
-	}
-	return false
+	return esqlMatchIdentCI(p.toks, &p.pos, word)
 }
 
 func (p *esqlPushdownParserR72) columnPushable(col string) bool {

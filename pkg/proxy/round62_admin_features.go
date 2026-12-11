@@ -221,35 +221,7 @@ func purgeDeletedIndicesAdminStateR62Admin(s *Server, deleted []string) {
 	st.mu.Unlock()
 }
 
-func boundInt64DocMapLockedR62Admin(m map[string]int64, keepKey string) {
-	if len(m) <= maxDocMetaPerIndexR62Admin {
-		return
-	}
-	for k := range m {
-		if k != keepKey {
-			delete(m, k)
-			if len(m) <= maxDocMetaPerIndexR62Admin {
-				break
-			}
-		}
-	}
-}
-
-func boundBoolDocMapLockedR62Admin(m map[string]bool, keepKey string) {
-	if len(m) <= maxDocMetaPerIndexR62Admin {
-		return
-	}
-	for k := range m {
-		if k != keepKey {
-			delete(m, k)
-			if len(m) <= maxDocMetaPerIndexR62Admin {
-				break
-			}
-		}
-	}
-}
-
-func boundStringDocMapLockedR62Admin(m map[string]string, keepKey string) {
+func boundDocMapLockedR62Admin[V any](m map[string]V, keepKey string) {
 	if len(m) <= maxDocMetaPerIndexR62Admin {
 		return
 	}
