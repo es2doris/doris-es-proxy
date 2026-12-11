@@ -24,6 +24,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -6228,13 +6229,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				return out, nil
 			case ".getBytes()":
-				s := fmt.Sprintf("%v", recVal)
-				raw := encodeStringBytesPainlessR77(s, "")
-				out := make([]any, len(raw))
-				for i, b := range raw {
-					out[i] = int64(int8(b))
-				}
-				return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "byte[]"), nil
+				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), "", params), nil
 			case ".withoutPadding()":
 				if s, ok := recVal.(string); ok && strings.HasPrefix(s, "__base64_encoder:") {
 					if !strings.HasSuffix(s, ":nopad") {
@@ -9227,17 +9222,11 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				return recVal, nil
 			case ".getBytes(":
-				s := fmt.Sprintf("%v", recVal)
 				csName := ""
 				if argVal != nil {
 					csName = fmt.Sprintf("%v", argVal)
 				}
-				raw := encodeStringBytesPainlessR77(s, csName)
-				out := make([]any, len(raw))
-				for i, b := range raw {
-					out[i] = int64(int8(b))
-				}
-				return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "byte[]"), nil
+				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), csName, params), nil
 			case ".encodeToString(", ".encode(":
 				if s, ok := recVal.(string); ok && strings.HasPrefix(s, "__base64_encoder:") {
 					rawBytes := toBytesPainless(argVal)
@@ -16199,6 +16188,19 @@ func resolveStringSearchNeedlePainless(subVal any) (string, bool) {
 	return fmt.Sprintf("%v", subVal), true
 }
 
+func encodeStringBytesToPainlessByteSliceR77(s, charset string, params map[string]any) []any {
+	raw := encodeStringBytesPainlessR77(s, charset)
+	out := make([]any, len(raw))
+	for i, b := range raw {
+		if b < 128 {
+			out[i] = int64(b)
+		} else {
+			out[i] = int64(b) - 256
+		}
+	}
+	return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "byte[]")
+}
+
 func encodeStringBytesPainlessR77(s, charset string) []byte {
 	cs := strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(charset, "StandardCharsets.")))
 	switch cs {
@@ -16207,8 +16209,8 @@ func encodeStringBytesPainlessR77(s, charset string) []byte {
 	case "ISO-8859-1", "ISO_8859_1", "LATIN1":
 		out := make([]byte, 0, len(s))
 		for _, r := range s {
-			if r <= 0xFF {
-				out = append(out, byte(r))
+			if r >= 0 && r <= 0xFF {
+				out = append(out, byte(r)) // #nosec G115 -- bounds checked in 0..0xFF
 			} else {
 				out = append(out, '?')
 			}
@@ -16217,8 +16219,8 @@ func encodeStringBytesPainlessR77(s, charset string) []byte {
 	case "US-ASCII", "US_ASCII", "ASCII":
 		out := make([]byte, 0, len(s))
 		for _, r := range s {
-			if r <= 0x7F {
-				out = append(out, byte(r))
+			if r >= 0 && r <= 0x7F {
+				out = append(out, byte(r)) // #nosec G115 -- bounds checked in 0..0x7F
 			} else {
 				out = append(out, '?')
 			}
@@ -16228,14 +16230,14 @@ func encodeStringBytesPainlessR77(s, charset string) []byte {
 		u := utf16.Encode([]rune(s))
 		out := make([]byte, 0, len(u)*2)
 		for _, code := range u {
-			out = append(out, byte(code>>8), byte(code))
+			out = binary.BigEndian.AppendUint16(out, code)
 		}
 		return out
 	case "UTF-16LE", "UTF_16LE":
 		u := utf16.Encode([]rune(s))
 		out := make([]byte, 0, len(u)*2)
 		for _, code := range u {
-			out = append(out, byte(code), byte(code>>8))
+			out = binary.LittleEndian.AppendUint16(out, code)
 		}
 		return out
 	default:
