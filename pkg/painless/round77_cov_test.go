@@ -1938,7 +1938,7 @@ func TestRound77Cov_Wave13Tiny2StmtPainlessHelpers(t *testing.T) {
 		t.Fatal("expected false for unbalanced")
 	}
 
-	// 2. isNullUserMethodReceiverRound57, mulChecked overflow, evalComparatorKeyExtractPainless, evalVectorSimilarityRound61
+	// 2. Helper coverage: user method receiver, big decimal mul overflow, comparator lambda extraction, vector similarity.
 	bUser := &evalBudget{userClasses: map[string]*painlessUserClass{"MyC": {name: "MyC"}}}
 	if !isNullUserMethodReceiverRound57("u", "m", map[string]any{"__user_var_class_u": "MyC"}, bUser) {
 		t.Fatal("expected user var receiver true")
