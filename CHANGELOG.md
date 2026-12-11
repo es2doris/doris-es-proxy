@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-11
+
+### Security
+- **RBAC/DLS/FLS Hardening, Painless OOM Bounds, API Key Lifecycle & Concurrency Safety:** Hardened API key empty `role_descriptors` handling (`create_api_key` explicit `{}` zero-privilege vs `update_api_key`/`_bulk_update` resetting `__has_role_descriptors` to restore owner-role inheritance), enforced FLS/RBAC/DLS consistently across runtime script evaluation (`evalBranchMatchesDocWithServerR77` threading explicit `*Server` state instead of global `activeStoredScriptsServer`), completion suggest redaction, and query-string/agg FLS checks (`pkg/proxy/round74_security.go`, `pkg/proxy/round61_server_search.go`, `pkg/proxy/round57_features.go`, `pkg/proxy/search_runtime_eval.go`), bounded Painless allocations/recursion (`pkg/painless/round77_security_test.go`), and eliminated shared concurrency hazards (`pkg/proxy/round77_security_concurrency_test.go`).
+
+### Added
+- **Doris 4.1.x DDL/Pushdown, Conformance & Ecosystem Parity:** Added `EscapeDorisDatabaseIdent` and untokenized non-text inverted index gating (`pkg/schema/round62_schema.go`, `pkg/schema/ddl.go`), bounded `COLLECT_LIST(..., 50001)` + `HAVING COUNT(...) > 0`, `USING ANN` `ORDER BY _ann_dist` pushdown across wrapped queries, flat `search_after` and safe single-index `OFFSET` SQL pushdown (`pkg/transpiler/`, `pkg/proxy/search_exec.go`), dormant `mappings.runtime` SQL pushdown preservation with full AST traversal (`pkg/proxy/round77_pushdown_helpers.go`), hybrid `linear`/`l2` retriever `post_filter`/`rescore`/`sort`/`search_after` post-processing (`applyFusedPostProcessingR77`), ES|QL `KEEP`/`DROP` before `STATS` + `RLIKE`, SQL `STDDEV_POP`/`VAR_POP`/`PERCENTILE`/`SELECT DISTINCT` pushdown, `_msearch` header flag overrides, PPL `DEDUP`/`DESCRIBE`/`GROK`/`PARSE`, Painless `.getBytes()` & `.splitOnToken()`, and Helm/Kubernetes Doris database configuration alignment (`deploy/helm/doris-es-proxy/`, `deploy/kubernetes/doris-es-proxy.yaml`).
+
+### Fixed & Hygiene
+- **Deduplication, Painless Eval Split, Fuzzing, ASF Headers, CI & Coverage Ratchet (`>= 94.0%`):** Exported `esast.IsAllASCIIDigits` and deduplicated ASCII-digit, map-bounding (`boundDocMapLockedR62Admin[V any]`), `slices.Equal`, and `esqlMatchIdentCI` helpers; split `pkg/painless/eval.go` into `eval.go`, `eval_static.go`, and `eval_stmt.go`; replaced duplicate `FuzzParseBulkNDJSON` with 4 new fuzz targets (`FuzzRound77IngestPipelineProcessors`, `FuzzRound77ESQLQueryEngine`, `FuzzRound77StreamLoadResponseAndClassify` in `pkg/proxy/round77_fuzz_test.go`, `FuzzRound77AnalysisConfigJSON` in `pkg/analysis/round77_fuzz_test.go`) across 82 verified `.github/workflows/fuzz.yml` targets; added ASF-2.0 headers across CI/repo YAML configs and embedded specs; added `t.Parallel()` across stateless `cmd/doris-es-proxy` and `pkg/compliance` tests; held `100.00%` upstream conformance (`v7.10.2` `2,002 / 2,002`, `v8.15.5` `6,018 / 6,018`, `e2e/sdkconformance` PASS); bumped Live Doris E2E threshold `DORIS_LIVE_YAML_MIN_PASSED` to `1480`; and ratcheted the CI offline merged statement coverage gate from `93.5%` to **`94.0%`** (`94.7%` measured offline).
+
 ## [0.32.0] - 2026-12-08
 
 ### Security
