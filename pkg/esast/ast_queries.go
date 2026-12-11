@@ -4836,7 +4836,7 @@ func ValidateMinimumShouldMatch(v any) error {
 			}
 			kStr := part[:ltIdx]
 			spec := part[ltIdx+1:]
-			if !isPureASCIIDigits(kStr) {
+			if !IsAllASCIIDigits(kStr) {
 				return fmt.Errorf("illegal_argument_exception: invalid [minimum_should_match] condition [%s]", part)
 			}
 			k, err := strconv.Atoi(kStr)
@@ -4860,7 +4860,7 @@ func isValidSingleMSMSpec(spec string) bool {
 	}
 	spec = strings.TrimPrefix(spec, "-")
 	spec = strings.TrimSuffix(spec, "%")
-	if !isPureASCIIDigits(spec) {
+	if !IsAllASCIIDigits(spec) {
 		return false
 	}
 	_, err := strconv.Atoi(spec)
@@ -6210,7 +6210,8 @@ type QueryStringQuery struct {
 	Boost                           *float64 `json:"boost,omitempty"`
 }
 
-func isPureASCIIDigits(s string) bool {
+// IsAllASCIIDigits reports whether s is non-empty and consists solely of ASCII decimal digits.
+func IsAllASCIIDigits(s string) bool {
 	if len(s) == 0 {
 		return false
 	}
@@ -6250,7 +6251,7 @@ func validateFuzzinessValue(v any, queryName string) error {
 		}
 		if strings.HasPrefix(s, "AUTO:") {
 			parts := strings.Split(s[len("AUTO:"):], ",")
-			if len(parts) == 2 && isPureASCIIDigits(parts[0]) && isPureASCIIDigits(parts[1]) {
+			if len(parts) == 2 && IsAllASCIIDigits(parts[0]) && IsAllASCIIDigits(parts[1]) {
 				low, err1 := strconv.Atoi(parts[0])
 				high, err2 := strconv.Atoi(parts[1])
 				if err1 == nil && err2 == nil && low >= 0 && low <= high {

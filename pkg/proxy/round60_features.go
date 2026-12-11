@@ -714,7 +714,7 @@ func (s *Server) recordDocWriteMetaLockedR71(indexName, docID string, ver, seqNo
 		s.docVersions[indexName] = make(map[string]int64)
 	}
 	s.docVersions[indexName][docID] = ver
-	boundInt64DocMapLockedR62Admin(s.docVersions[indexName], docID)
+	boundDocMapLockedR62Admin(s.docVersions[indexName], docID)
 
 	if s.docSeqNos == nil {
 		s.docSeqNos = make(map[string]map[string]int64)
@@ -723,10 +723,10 @@ func (s *Server) recordDocWriteMetaLockedR71(indexName, docID string, ver, seqNo
 		s.docSeqNos[indexName] = make(map[string]int64)
 	}
 	s.docSeqNos[indexName][docID] = seqNo
-	boundInt64DocMapLockedR62Admin(s.docSeqNos[indexName], docID)
+	boundDocMapLockedR62Admin(s.docSeqNos[indexName], docID)
 
 	if s.docRouting != nil && s.docRouting[indexName] != nil {
-		boundStringDocMapLockedR62Admin(s.docRouting[indexName], docID)
+		boundDocMapLockedR62Admin(s.docRouting[indexName], docID)
 	}
 	if s.docDeleted != nil && s.docDeleted[indexName] != nil {
 		delete(s.docDeleted[indexName], docID)
@@ -759,7 +759,7 @@ func (s *Server) recordDocDeleteMetaLockedR71(indexName, docID string, delVer, s
 		s.docSeqNos[indexName] = make(map[string]int64)
 	}
 	s.docSeqNos[indexName][docID] = seqNo
-	boundInt64DocMapLockedR62Admin(s.docSeqNos[indexName], docID)
+	boundDocMapLockedR62Admin(s.docSeqNos[indexName], docID)
 
 	if s.docDeleted == nil {
 		s.docDeleted = make(map[string]map[string]bool)
@@ -768,7 +768,7 @@ func (s *Server) recordDocDeleteMetaLockedR71(indexName, docID string, delVer, s
 		s.docDeleted[indexName] = make(map[string]bool)
 	}
 	s.docDeleted[indexName][docID] = true
-	boundBoolDocMapLockedR62Admin(s.docDeleted[indexName], docID)
+	boundDocMapLockedR62Admin(s.docDeleted[indexName], docID)
 
 	if isExternal {
 		if s.docExtTombstones == nil {
@@ -778,7 +778,7 @@ func (s *Server) recordDocDeleteMetaLockedR71(indexName, docID string, delVer, s
 			s.docExtTombstones[indexName] = make(map[string]int64)
 		}
 		s.docExtTombstones[indexName][docID] = delVer
-		boundInt64DocMapLockedR62Admin(s.docExtTombstones[indexName], docID)
+		boundDocMapLockedR62Admin(s.docExtTombstones[indexName], docID)
 	} else if s.docExtTombstones != nil && s.docExtTombstones[indexName] != nil {
 		delete(s.docExtTombstones[indexName], docID)
 	}

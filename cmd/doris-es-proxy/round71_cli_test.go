@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound71_ProbeSubcommand(t *testing.T) {
+	t.Parallel()
 	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -70,6 +71,7 @@ func TestRound71_ProbeSubcommand(t *testing.T) {
 }
 
 func TestRound71_DoctorFEHTTPReportsAllUnhealthyEndpoints(t *testing.T) {
+	t.Parallel()
 	feOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))

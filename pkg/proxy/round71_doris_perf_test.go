@@ -174,7 +174,12 @@ func TestRound71_ConcurrentProbeFEHealthAndLoadStateVisibility(t *testing.T) {
 		case strings.HasPrefix(r.URL.Path, "/api/bootstrap") || strings.HasPrefix(r.URL.Path, "/api/health"):
 			w.WriteHeader(http.StatusOK)
 		case strings.HasSuffix(r.URL.Path, "/_stream_load"):
-			loadAttempts.Add(1)
+			nTry := loadAttempts.Add(1)
+			if nTry == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, "busy")
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"Status":"Label Already Exists","ExistingJobStatus":"PREPARE","Message":"label already exists"}`)
 		case strings.Contains(r.URL.Path, "/get_load_state"):
@@ -225,8 +230,8 @@ func TestRound71_ConcurrentProbeFEHealthAndLoadStateVisibility(t *testing.T) {
 	if err := slLoad.LoadNDJSON(context.Background(), "tbl_r71", []byte(`{"_id":"1"}`+"\n"), true); err != nil {
 		t.Fatalf("expected LoadNDJSON to wait until VISIBLE and succeed, got %v", err)
 	}
-	if loadAttempts.Load() != 1 || statePolls.Load() < 2 {
-		t.Fatalf("expected 1 stream load + >=2 get_load_state polls, got loads=%d polls=%d", loadAttempts.Load(), statePolls.Load())
+	if loadAttempts.Load() != 2 || statePolls.Load() < 2 {
+		t.Fatalf("expected 2 stream load attempts + >=2 get_load_state polls, got loads=%d polls=%d", loadAttempts.Load(), statePolls.Load())
 	}
 	if !isValidGetLoadStatePathR71("/api/es_r71/get_load_state") || isValidGetLoadStatePathR71("/evil/redirect") {
 		t.Fatalf("unexpected isValidGetLoadStatePathR71 behavior")

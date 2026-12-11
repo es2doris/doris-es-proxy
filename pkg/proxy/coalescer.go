@@ -92,6 +92,7 @@ type StreamLoadCoalescer struct {
 	inflight          map[*coalesceBatch]string
 	windowNs          atomic.Int64
 	maxBytesAtom      atomic.Int64
+	flushTimeoutNs    atomic.Int64
 	closedFlag        atomic.Bool
 	bgMu              sync.Mutex
 	bgClosing         bool
@@ -126,7 +127,25 @@ func newStreamLoadCoalescer(loadFn func(ctx context.Context, table string, ndjso
 	}
 	c.flushSem()
 	c.maxBytesAtom.Store(int64(DefaultBulkCoalesceMaxBytes))
+	c.flushTimeoutNs.Store(int64(60 * time.Second))
 	return c
+}
+
+// SetFlushTimeout sets the flush timeout budget for coalesced Stream Load batches.
+func (c *StreamLoadCoalescer) SetFlushTimeout(d time.Duration) {
+	if c == nil || d <= 0 {
+		return
+	}
+	c.flushTimeoutNs.Store(int64(d))
+}
+
+func (c *StreamLoadCoalescer) effectiveFlushTimeout() time.Duration {
+	if c != nil {
+		if ns := c.flushTimeoutNs.Load(); ns > 0 {
+			return time.Duration(ns)
+		}
+	}
+	return 60 * time.Second
 }
 
 // Configure sets the group-commit time window and maximum batch byte threshold.
@@ -278,10 +297,21 @@ func extractDocIDsFromNDJSON(ndjson []byte) []string {
 	return docIDs
 }
 
-func deriveCoalescerFlushContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func deriveCoalescerFlushContextWithTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
 	// Never clamp a shared group-commit batch to a single caller's tight deadline;
-	// preserve context values only and allow up to 30s for Doris Stream Load.
-	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	// preserve context values only and allow the full flush timeout budget for Doris Stream Load.
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+}
+
+func deriveCoalescerFlushContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return deriveCoalescerFlushContextWithTimeout(ctx, 60*time.Second)
+}
+
+func (c *StreamLoadCoalescer) deriveFlushContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return deriveCoalescerFlushContextWithTimeout(ctx, c.effectiveFlushTimeout())
 }
 
 func (c *StreamLoadCoalescer) startBgTask(fn func()) bool {
@@ -394,7 +424,7 @@ func (c *StreamLoadCoalescer) SubmitWithDocIDs(ctx context.Context, table string
 				}
 			}
 		}
-		flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+		flushCtx, cancel := c.deriveFlushContext(ctx)
 		defer cancel()
 		c.executeBatch(flushCtx, sh, table, b, syncRefresh)
 		return b.err
@@ -599,7 +629,7 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 						}
 						sem <- struct{}{}
 						defer func() { <-sem }()
-						bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+						bgCtx, cancel := c.deriveFlushContext(ctx)
 						c.executeBatch(bgCtx, sh, table, b, true)
 						cancel()
 						sh.mu.Lock()
@@ -617,10 +647,10 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 
 		if b != nil {
 			runSync := func() {
-				flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+				flushCtx, cancel := c.deriveFlushContext(ctx)
+				defer cancel()
+				defer func() { <-sem }()
 				c.executeBatch(flushCtx, sh, table, b, true)
-				cancel()
-				<-sem
 				sh.mu.Lock()
 				delete(sh.inflight, b)
 				sh.mu.Unlock()
@@ -632,7 +662,7 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 				runDetached := func() {
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					bgCtx, cancel := c.deriveFlushContext(ctx)
 					c.executeBatch(bgCtx, sh, table, b, true)
 					cancel()
 					sh.mu.Lock()
@@ -685,10 +715,10 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 
 	if legacyExists {
 		runLegacySync := func() {
-			flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+			flushCtx, cancel := c.deriveFlushContext(ctx)
+			defer cancel()
+			defer func() { <-sem }()
 			c.executeBatch(flushCtx, nil, table, legacyBatch, true)
-			cancel()
-			<-sem
 			c.mu.Lock()
 			delete(c.inflight, legacyBatch)
 			c.mu.Unlock()
@@ -700,7 +730,7 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 			runDetached := func() {
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				bgCtx, cancel := c.deriveFlushContext(ctx)
 				c.executeBatch(bgCtx, nil, table, legacyBatch, true)
 				cancel()
 				c.mu.Lock()
@@ -853,7 +883,7 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 					}
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
+					bgCtx, bgCancel := c.deriveFlushContext(detachedParent)
 					defer bgCancel()
 					c.executeBatch(bgCtx, workCopy.shard, workCopy.table, workCopy.batch, true)
 					if workCopy.shard != nil {
@@ -908,7 +938,7 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 						}
 						sem <- struct{}{}
 						defer func() { <-sem }()
-						bgCtx, bgCancel := context.WithTimeout(detachedParent, 30*time.Second)
+						bgCtx, bgCancel := c.deriveFlushContext(detachedParent)
 						defer bgCancel()
 						c.executeBatch(bgCtx, work.shard, work.table, work.batch, true)
 						if work.shard != nil {
@@ -957,7 +987,7 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 						semHeld = true
 					}
 				}
-				flushCtx, cancel := deriveCoalescerFlushContext(ctx)
+				flushCtx, cancel := c.deriveFlushContext(ctx)
 				c.executeBatch(flushCtx, work.shard, work.table, work.batch, true)
 				cancel()
 				if work.shard != nil {
@@ -1061,7 +1091,7 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 		}
 	}
 
-	flushCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	flushCtx, cancel := c.deriveFlushContext(context.Background())
 	defer cancel()
 	c.executeBatch(flushCtx, sh, table, target, false)
 }

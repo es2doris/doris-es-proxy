@@ -115,7 +115,7 @@ func sqlCollectRawValuesBranch(fullAggName, valExpr, fromClause, whereClause str
 		}
 	}
 	return fmt.Sprintf(
-		"SELECT %s AS `_agg_name`, CONCAT('_vals:', IF(COUNT(%s) <= 50000, COALESCE(ARRAY_JOIN(COLLECT_LIST(TRY_CAST(%s AS DOUBLE)), ','), ''), ':OVERFLOW:')) AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` FROM %s%s",
+		"SELECT %s AS `_agg_name`, CONCAT('_vals:', IF(COUNT(%s) <= 50000, COALESCE(ARRAY_JOIN(COLLECT_LIST(TRY_CAST(%s AS DOUBLE), 50001), ','), ''), ':OVERFLOW:')) AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` FROM %s%s",
 		quoteStr(RawValuesAggPrefix+fullAggName), valExpr, valExpr, valExpr, fromClause, w,
 	)
 }
@@ -125,7 +125,7 @@ func sqlCollectRawValuesBranch(fullAggName, valExpr, fromClause, whereClause str
 // `normalizeDorisSQL` rewrites `'\x1f'` -> `CHAR(31)` cleanly.
 func sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, valExpr, fromClause, whereClause string) string {
 	return fmt.Sprintf(
-		"SELECT %s AS `_agg_name`, CONCAT(CAST(%s AS STRING), '\\x1f', '_vals:', IF(COUNT(%s) <= 50000, COALESCE(ARRAY_JOIN(COLLECT_LIST(TRY_CAST(%s AS DOUBLE)), ','), ''), ':OVERFLOW:')) AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
+		"SELECT %s AS `_agg_name`, CONCAT(CAST(%s AS STRING), '\\x1f', '_vals:', IF(COUNT(%s) <= 50000, COALESCE(ARRAY_JOIN(COLLECT_LIST(TRY_CAST(%s AS DOUBLE), 50001), ','), ''), ':OVERFLOW:')) AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
 			"FROM %s WHERE %s GROUP BY %s",
 		quoteStr(RawValuesAggPrefix+subFull), parentBucketExpr, valExpr, valExpr, valExpr, fromClause, whereClause, parentBucketExpr,
 	)
@@ -1321,13 +1321,13 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 				annWhereParts = append(annWhereParts, fmt.Sprintf("(%s)", t.activeAliasWhere))
 			}
 			annFetchLimit := min(10000, max(topLimit*2, topLimit+32))
-			annSelectCols := fmt.Sprintf("`_id`, %s", annCol)
-			if !t.Schema.SourceDisabled() {
+			nonZeroPred := t.vectorFieldExistsPredR70(resolvedField, b)
+			annSelectCols := fmt.Sprintf("`_id`, %s, %s AS `_ann_dist`", annCol, annExpr)
+			if strings.Contains(nonZeroPred, "`_source`") {
 				annSelectCols += ", `_source`"
 			}
-			nonZeroPred := t.vectorFieldExistsPredR70(resolvedField, b)
 			topSubquery := fmt.Sprintf(
-				"`_id` IN (SELECT `_id` FROM (SELECT `_id` FROM (SELECT %s FROM `%s`.`%s` WHERE %s ORDER BY %s %s LIMIT %d) `_knn_ann` WHERE %s LIMIT %d) `_knn_top`)",
+				"`_id` IN (SELECT `_id` FROM (SELECT `_id`, `_ann_dist` FROM (SELECT %s FROM `%s`.`%s` WHERE %s ORDER BY %s %s LIMIT %d) `_knn_ann` WHERE %s ORDER BY `_ann_dist` %s LIMIT %d) `_knn_top`)",
 				annSelectCols,
 				escapedDB,
 				escapedTable,
@@ -1336,6 +1336,7 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 				annDir,
 				annFetchLimit,
 				nonZeroPred,
+				annDir,
 				topLimit,
 			)
 			conds = append(conds, topSubquery)

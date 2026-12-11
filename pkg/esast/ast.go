@@ -357,7 +357,7 @@ func (r *RetrieverSpec) UnmarshalJSON(data []byte) error {
 			}
 			for sk := range subMap {
 				switch sk {
-				case "field", "query_vector", "query_vector_builder", "k", "num_candidates", "filter", "similarity", "boost", "inner_hits", "_name":
+				case "field", "query_vector", "query_vector_builder", "k", "num_candidates", "filter", "similarity", "min_score", "max_distance", "boost", "inner_hits", "_name":
 				default:
 					return fmt.Errorf("parsing_exception: [knn] retriever unknown field [%s]", sk)
 				}
@@ -370,6 +370,8 @@ func (r *RetrieverSpec) UnmarshalJSON(data []byte) error {
 				NumCandidates      *int            `json:"num_candidates"`
 				Filter             QuerySlice      `json:"filter,omitempty"`
 				Similarity         *float64        `json:"similarity,omitempty"`
+				MinScore           *float64        `json:"min_score,omitempty"`
+				MaxDistance        *float64        `json:"max_distance,omitempty"`
 				Boost              json.RawMessage `json:"boost"`
 				InnerHits          *InnerHitsSpec  `json:"inner_hits,omitempty"`
 				Name               string          `json:"_name,omitempty"`
@@ -382,6 +384,8 @@ func (r *RetrieverSpec) UnmarshalJSON(data []byte) error {
 			knn.QueryVectorBuilder = rawKNN.QueryVectorBuilder
 			knn.Filter = rawKNN.Filter
 			knn.Similarity = rawKNN.Similarity
+			knn.MinScore = rawKNN.MinScore
+			knn.MaxDistance = rawKNN.MaxDistance
 			knn.InnerHits = rawKNN.InnerHits
 			knn.Name = rawKNN.Name
 			if len(bytes.TrimSpace(rawKNN.QueryVectorRaw)) > 0 && !bytes.Equal(bytes.TrimSpace(rawKNN.QueryVectorRaw), []byte("null")) {
@@ -538,7 +542,7 @@ func (r *RetrieverSpec) UnmarshalJSON(data []byte) error {
 					return fmt.Errorf("illegal_argument_exception: [linear] retriever [weight] must be a finite non-negative number")
 				}
 				switch strings.ToLower(strings.TrimSpace(sr.Normalizer)) {
-				case "", "none", "minmax", "min_max", "l2":
+				case "", "none", "minmax", "min_max", "l2", "l2_norm":
 				default:
 					return fmt.Errorf("illegal_argument_exception: [linear] retriever unknown [normalizer] [%s]", sr.Normalizer)
 				}
@@ -645,6 +649,8 @@ func lowerRetrieverNode(ret *RetrieverSpec, req *SearchRequest) {
 			HasNumCandidates:   k.HasNumCandidates,
 			Filter:             k.Filter,
 			Similarity:         k.Similarity,
+			MinScore:           k.MinScore,
+			MaxDistance:        k.MaxDistance,
 			Boost:              k.Boost,
 			InnerHits:          k.InnerHits,
 			Name:               k.Name,

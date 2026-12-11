@@ -812,6 +812,21 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		return
 	}
 
+	if req.Query == nil && len(req.Rescore) == 0 {
+		return
+	}
+	dbName := idxSchema.DorisDB
+	if dbName == "" {
+		dbName = s.dorisDB
+	}
+	now := time.Now()
+	if s.bm25Cache != nil && mode == BM25ModeAuto && req.AliasFilter == nil {
+		if totalRows, over := s.bm25Cache.getOverRowCap(bm25TablePrefixR67(dbName, idxSchema.DorisTable), now); over && totalRows <= 0 {
+			s.RecordBM25ScanMetric("skipped_over_row_cap")
+			return
+		}
+	}
+
 	rawReqs := transpiler.CollectBM25QueryRequirements(req, idxSchema, *opts)
 	if len(rawReqs) == 0 {
 		return
@@ -821,10 +836,6 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		return
 	}
 
-	dbName := idxSchema.DorisDB
-	if dbName == "" {
-		dbName = s.dorisDB
-	}
 	aliasWhere := extractAliasWherePredicateR67(idxSchema, req, *opts)
 	if req != nil && req.AliasFilter != nil && req.AliasFilter.MatchAll == nil && aliasWhere == "" {
 		// Fail-closed: if DLS/alias filter could not be translated to SQL, skip
@@ -834,7 +845,6 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 	tableFilterKey := bm25TablePrefixR67(dbName, idxSchema.DorisTable) + aliasWhere
 	cacheKey := buildBM25CacheKeyR67(dbName, idxSchema.DorisTable, aliasWhere, reqs)
 
-	now := time.Now()
 	if s.bm25Cache != nil {
 		if mode == BM25ModeAuto {
 			if totalRows, over := s.bm25Cache.getOverRowCap(tableFilterKey, now); over {

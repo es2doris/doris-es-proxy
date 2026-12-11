@@ -4101,13 +4101,20 @@ func (p *esqlParser) next() esqlTok {
 	return t
 }
 
-func (p *esqlParser) matchIdentCI(word string) bool {
-	t := p.peek()
+func esqlMatchIdentCI(toks []esqlTok, pos *int, word string) bool {
+	if *pos >= len(toks) {
+		return false
+	}
+	t := toks[*pos]
 	if t.kind == esqlTokIdent && strings.EqualFold(t.str, word) {
-		p.pos++
+		*pos++
 		return true
 	}
 	return false
+}
+
+func (p *esqlParser) matchIdentCI(word string) bool {
+	return esqlMatchIdentCI(p.toks, &p.pos, word)
 }
 
 func getESQLFieldVal(row map[string]any, name string) any {
@@ -5691,6 +5698,9 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			fromSummary.ambiguousError = make(map[string]string)
 
 		case esqlStageHasKeyword(upper, "KEEP") && len(st) > 4:
+			if pushedStatsStageIdx > 0 && idx < pushedStatsStageIdx {
+				continue
+			}
 			var nextCols []string
 			seenKeep := make(map[string]bool)
 			for _, kc := range splitESQLTopLevel(strings.TrimSpace(st[4:]), ',') {
@@ -5718,6 +5728,9 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			}
 
 		case esqlStageHasKeyword(upper, "DROP") && len(st) > 4:
+			if pushedStatsStageIdx > 0 && idx < pushedStatsStageIdx {
+				continue
+			}
 			var patterns []string
 			for _, dc := range splitESQLTopLevel(strings.TrimSpace(st[4:]), ',') {
 				p := unquoteESQLIdent(dc)
@@ -5790,6 +5803,8 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 		case esqlStageHasKeyword(upper, "DEDUP") && len(st) > 5:
 			argStr := strings.TrimSpace(st[5:])
 			keepN := 1
+			consecutive := false
+			keepEmpty := false
 			toks := strings.Fields(argStr)
 			if len(toks) > 0 {
 				if n, err := strconv.Atoi(toks[0]); err == nil && n > 0 {
@@ -5800,7 +5815,13 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			var keyFields []string
 			for _, part := range splitESQLTopLevel(argStr, ',') {
 				for _, tok := range strings.Fields(strings.TrimSpace(part)) {
-					if strings.HasPrefix(strings.ToUpper(tok), "CONSECUTIVE=") || strings.HasPrefix(strings.ToUpper(tok), "KEEPEMPTY=") {
+					upperTok := strings.ToUpper(tok)
+					if strings.HasPrefix(upperTok, "CONSECUTIVE=") {
+						consecutive = strings.EqualFold(strings.TrimPrefix(upperTok, "CONSECUTIVE="), "true")
+						continue
+					}
+					if strings.HasPrefix(upperTok, "KEEPEMPTY=") {
+						keepEmpty = strings.EqualFold(strings.TrimPrefix(upperTok, "KEEPEMPTY="), "true")
 						continue
 					}
 					if clean := unquoteESQLIdent(strings.TrimSpace(tok)); clean != "" {
@@ -5814,17 +5835,42 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			}
 			seenCounts := make(map[string]int, len(rows))
 			deduped := make([]map[string]any, 0, len(rows))
+			var prevKey string
+			hasPrev := false
+			prevCount := 0
 			for _, row := range rows {
+				allEmpty := true
 				var kb strings.Builder
 				for i, kf := range keyFields {
 					if i > 0 {
 						kb.WriteByte('\x00')
 					}
 					val := getESQLFieldVal(row, kf)
+					if val != nil && val != "" {
+						allEmpty = false
+					}
 					_, _ = fmt.Fprintf(&kb, "%T:%v", val, val)
 				}
+				if allEmpty && keepEmpty {
+					deduped = append(deduped, row)
+					hasPrev = false
+					prevCount = 0
+					continue
+				}
 				k := kb.String()
-				if seenCounts[k] < keepN {
+				if consecutive {
+					if hasPrev && k == prevKey {
+						if prevCount < keepN {
+							prevCount++
+							deduped = append(deduped, row)
+						}
+					} else {
+						prevKey = k
+						hasPrev = true
+						prevCount = 1
+						deduped = append(deduped, row)
+					}
+				} else if seenCounts[k] < keepN {
 					seenCounts[k]++
 					deduped = append(deduped, row)
 				}

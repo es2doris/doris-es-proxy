@@ -11,11 +11,11 @@ This repository uses a Nix flake (`flake.nix`) for reproducible tooling (`go`, `
 CONFORMANCE_CACHE_DIR=/nonexistent nix develop -c go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
 # Run linters
-nix develop -c golangci-lint run --concurrency=2 ./...
+GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" nix develop -c golangci-lint run --concurrency=2 ./...
 nix develop -c actionlint
 
-# Run full verification suite (gofmt, vet, race tests, SAST)
-nix develop -c make check
+# Run verification suite (gofmt, vet, golangci-lint, race tests) and security scans (SAST/secrets/vuln)
+nix develop -c make check security
 
 # Run live Apache Doris 4.x E2E test suite (requires Docker + DORIS_E2E_DSN / DORIS_E2E_HTTP)
 DORIS_E2E_DSN="root:@tcp(127.0.0.1:9030)/?interpolateParams=true" DORIS_E2E_HTTP="http://127.0.0.1:8030" \

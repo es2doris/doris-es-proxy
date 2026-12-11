@@ -20,6 +20,7 @@ package analysis
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -1274,7 +1275,7 @@ func compileSynonymEntries(lines []string, format string, expand, lenient bool, 
 		} else if keepOrig {
 			mr.keepOrig = true
 		}
-		if slicesEqualStr(src, dst) {
+		if slices.Equal(src, dst) {
 			if !mr.keepOrig {
 				mr.keepOrig = true
 			}
@@ -1527,18 +1528,6 @@ func unescapeSynonymPhrase(s string) string {
 		b.WriteByte(s[i])
 	}
 	return b.String()
-}
-
-func slicesEqualStr(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func applySynonymFilter(tokens []Token, entries []synonymEntry, isGraph bool, budget *tokenStreamBudget) ([]Token, error) {

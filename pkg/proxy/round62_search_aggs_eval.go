@@ -3766,10 +3766,43 @@ func (s *Server) resolveLookupRuntimeFieldFetchR62Search(
 		return nil, 0, "", ""
 	}
 
+	var httpReq *http.Request
+	if m := searchExecMetaFromCtxR61Search(ctx); m != nil && m.httpReq != nil {
+		httpReq = m.httpReq
+	} else if scope != nil {
+		if m := searchExecMetaFromCtxR61Search(scope.ctx); m != nil && m.httpReq != nil {
+			httpReq = m.httpReq
+		} else {
+			httpReq = httpRequestFromContextR69(scope.ctx)
+		}
+	}
+	if httpReq == nil {
+		httpReq = httpRequestFromContextR69(ctx)
+	}
+	if s.hasAuthConfiguredR68() && httpReq == nil {
+		return nil, 0, "", ""
+	}
+	if httpReq != nil && idxSchema != nil && idxSchema.IndexName != "" {
+		srcRules := s.resolveFLSRulesForRequestR70(httpReq, []string{idxSchema.IndexName})
+		if srcRule, hasSrcRule := srcRules[idxSchema.IndexName]; hasSrcRule && !flsRuleAllowsFieldR74(inputField, srcRule) {
+			return nil, 0, "", ""
+		}
+	}
+
 	targets, aliasFilters := s.resolveTargetIndicesWithFilters(targetIdx)
 	if len(targets) == 0 {
 		return nil, 0, "", ""
 	}
+	if httpReq != nil {
+		authTargets, authSt, _, _ := s.filterAuthorizedTargetsStatusR68(httpReq, targetIdx, targets, []string{"read"})
+		if authSt != 0 || len(authTargets) == 0 {
+			return nil, 0, "", ""
+		}
+		targets = authTargets
+		dlsReq := httpReq.WithContext(withRequestedTargetCtxR71(httpReq.Context(), targetIdx))
+		aliasFilters = s.applyDynamicDLSFiltersR67(dlsReq, targets, aliasFilters)
+	}
+	targetFLSRules := s.resolveFLSRulesForRequestR70(httpReq, targets)
 
 	fetchSize := 100
 	subReq := &esast.SearchRequest{
@@ -3788,6 +3821,25 @@ func (s *Server) resolveLookupRuntimeFieldFetchR62Search(
 	for _, tName := range targets {
 		if s.isIndexClosed(tName) {
 			continue
+		}
+		tRule, hasTRule := targetFLSRules[tName]
+		if hasTRule && !flsRuleAllowsFieldR74(targetField, tRule) {
+			continue
+		}
+		effSubReq := subReq
+		if hasTRule {
+			allowedFetch := make([]esast.FieldRequestSpec, 0, len(subReq.Fields))
+			for _, rf := range subReq.Fields {
+				if flsRuleAllowsFieldR74(rf.Field, tRule) {
+					allowedFetch = append(allowedFetch, rf)
+				}
+			}
+			if len(allowedFetch) == 0 {
+				continue
+			}
+			cpSub := *subReq
+			cpSub.Fields = allowedFetch
+			effSubReq = &cpSub
 		}
 		tSchema := s.getOrCompileReadOnlySchema(ctx, tName)
 		if tSchema == nil {
@@ -3822,8 +3874,8 @@ func (s *Server) resolveLookupRuntimeFieldFetchR62Search(
 				}
 			}
 		} else {
-			effSub := applyIndexAliasFilter(subReq, aliasFilters[tName])
-			trOpts := s.effectiveTranspileOptsForIndexR62Search(nil, tName, tSchema, nil)
+			effSub := applyIndexAliasFilter(effSubReq, aliasFilters[tName])
+			trOpts := s.effectiveTranspileOptsForIndexR62Search(httpReq, tName, tSchema, nil)
 			plan, pErr := transpiler.NewTranspiler(tSchema, trOpts).BuildSearchPlan(effSub)
 			if pErr != nil || plan.HitsSQL == "" {
 				continue
@@ -3832,10 +3884,40 @@ func (s *Server) resolveLookupRuntimeFieldFetchR62Search(
 			if hErr != nil {
 				continue
 			}
-			hits = qHits
+			af := aliasFilters[tName]
+			if af != nil && queryHasRuntimeScript(af) {
+				for _, qh := range qHits {
+					if s.docMatchesAliasFilter(ctx, tName, qh.ID, qh.EffectiveSource(), af) {
+						hits = append(hits, qh)
+					}
+				}
+			} else {
+				hits = qHits
+			}
 		}
 		for _, h := range hits {
-			fOut, st, _, _ := extractUnifiedFieldsR61Search(h, tName, subReq, tSchema, nil)
+			if hasTRule {
+				raw := h.EffectiveSource()
+				if len(raw) == 0 {
+					raw = h.Source
+				}
+				var dm map[string]any
+				if len(raw) > 0 {
+					dec := json.NewDecoder(bytes.NewReader(raw))
+					dec.UseNumber()
+					if dec.Decode(&dm) == nil && dm != nil {
+						dm = filterMapByFLSR67(dm, "", tRule.grants, tRule.excepts)
+						if encoded, errM := json.Marshal(dm); errM == nil {
+							h.Source = encoded
+							h.RawSource = nil
+						} else {
+							h.Source = json.RawMessage(`{}`)
+							h.RawSource = nil
+						}
+					}
+				}
+			}
+			fOut, st, _, _ := extractUnifiedFieldsR61Search(h, tName, effSubReq, tSchema, nil)
 			if st != 0 || len(fOut) == 0 {
 				continue
 			}

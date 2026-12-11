@@ -20,6 +20,7 @@ package analysis
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1440,7 +1441,7 @@ func tokenizeKuromoji(cs charStream, startPos int, mode string, discardPunct, di
 		matchedUser := ""
 		for _, uw := range userWords {
 			uwr := []rune(uw)
-			if len(uwr) > len([]rune(matchedUser)) && i+len(uwr) <= n && runesEqual(cs.runes[i:i+len(uwr)], uwr) {
+			if len(uwr) > len([]rune(matchedUser)) && i+len(uwr) <= n && slices.Equal(cs.runes[i:i+len(uwr)], uwr) {
 				matchedUser = uw
 			}
 		}
@@ -1459,7 +1460,7 @@ func tokenizeKuromoji(cs charStream, startPos int, mode string, discardPunct, di
 		bestRuneLen := 0
 		for idx, ent := range kuromojiLexicon {
 			er := []rune(ent.surface)
-			if len(er) > bestRuneLen && i+len(er) <= n && runesEqual(cs.runes[i:i+len(er)], er) {
+			if len(er) > bestRuneLen && i+len(er) <= n && slices.Equal(cs.runes[i:i+len(er)], er) {
 				bestIdx = idx
 				bestRuneLen = len(er)
 			}
@@ -1569,7 +1570,7 @@ func matchesKuromojiLexAt(runes []rune, idx int) bool {
 	n := len(runes)
 	for _, ent := range kuromojiLexicon {
 		er := []rune(ent.surface)
-		if idx+len(er) <= n && runesEqual(runes[idx:idx+len(er)], er) {
+		if idx+len(er) <= n && slices.Equal(runes[idx:idx+len(er)], er) {
 			return true
 		}
 	}
@@ -1856,7 +1857,7 @@ func tokenizeNori(cs charStream, startPos int, decompound string, discardPunct b
 		matchedUser := ""
 		for _, uw := range userWords {
 			uwr := []rune(uw)
-			if len(uwr) > len([]rune(matchedUser)) && i+len(uwr) <= n && runesEqual(cs.runes[i:i+len(uwr)], uwr) {
+			if len(uwr) > len([]rune(matchedUser)) && i+len(uwr) <= n && slices.Equal(cs.runes[i:i+len(uwr)], uwr) {
 				matchedUser = uw
 			}
 		}
@@ -1927,7 +1928,7 @@ func tokenizeNori(cs charStream, startPos int, decompound string, discardPunct b
 					splitDone := false
 					for _, pt := range koreanParticles {
 						ptr := []rune(pt)
-						if len(wordRunes) > len(ptr) && runesEqual(wordRunes[len(wordRunes)-len(ptr):], ptr) {
+						if len(wordRunes) > len(ptr) && slices.Equal(wordRunes[len(wordRunes)-len(ptr):], ptr) {
 							stemEnd := j - len(ptr)
 							if err := emit(i, stemEnd, string(cs.runes[i:stemEnd]), "NNG"); err != nil {
 								return nil, err
@@ -2149,7 +2150,7 @@ func segmentCJKByDict(runes []rune, dict [][]rune) []int {
 		best := 1
 		for _, dw := range dict {
 			m := len(dw)
-			if m > best && i+m <= n && runesEqual(runes[i:i+m], dw) {
+			if m > best && i+m <= n && slices.Equal(runes[i:i+m], dw) {
 				best = m
 			}
 		}
@@ -2271,7 +2272,7 @@ func stemPolish(word string) string {
 	}
 	for _, suf := range polishSuffixes {
 		sr := []rune(suf)
-		if len(rs)-len(sr) >= 3 && runesEqual(rs[len(rs)-len(sr):], sr) {
+		if len(rs)-len(sr) >= 3 && slices.Equal(rs[len(rs)-len(sr):], sr) {
 			return string(rs[:len(rs)-len(sr)])
 		}
 	}
@@ -2349,7 +2350,7 @@ func stemUkrainianFallback(w string) string {
 	}
 	for _, suf := range ukrainianSuffixes {
 		sr := []rune(suf)
-		if len(rs)-len(sr) >= 3 && runesEqual(rs[len(rs)-len(sr):], sr) {
+		if len(rs)-len(sr) >= 3 && slices.Equal(rs[len(rs)-len(sr):], sr) {
 			return string(rs[:len(rs)-len(sr)])
 		}
 	}

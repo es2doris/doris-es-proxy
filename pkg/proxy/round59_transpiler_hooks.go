@@ -847,16 +847,26 @@ func evalRuntimeSearchScoreWithErrorRound59(
 	q *esast.Query,
 	baseScore float64,
 ) (float64, error) {
+	return evalRuntimeSearchScoreWithErrorWithServerR77(nil, idxSchema, doc, q, baseScore)
+}
+
+func evalRuntimeSearchScoreWithErrorWithServerR77(
+	srv *Server,
+	idxSchema *schema.IndexSchema,
+	doc map[string]any,
+	q *esast.Query,
+	baseScore float64,
+) (float64, error) {
 	if q == nil {
 		return validateNonNegativeFiniteSearchScoreRound59(false, baseScore)
 	}
 	if q.ScriptScore != nil && q.ScriptScore.Script != nil {
 		if q.ScriptScore.Query != nil {
-			if !evalBranchMatchesDoc(idxSchema, doc, q.ScriptScore.Query) {
+			if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, q.ScriptScore.Query) {
 				return 0.0, nil
 			}
 			if queryProducesCustomScoreRound59(q.ScriptScore.Query) {
-				subScore, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, doc, q.ScriptScore.Query, baseScore)
+				subScore, err := evalRuntimeSearchScoreWithErrorWithServerR77(srv, idxSchema, doc, q.ScriptScore.Query, baseScore)
 				if err != nil {
 					return 0, err
 				}
@@ -888,11 +898,11 @@ func evalRuntimeSearchScoreWithErrorRound59(
 	}
 	if q.FunctionScore != nil {
 		if q.FunctionScore.Query != nil {
-			if !evalBranchMatchesDoc(idxSchema, doc, q.FunctionScore.Query) {
+			if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query) {
 				return 0.0, nil
 			}
 			if queryProducesCustomScoreRound59(q.FunctionScore.Query) {
-				subScore, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, doc, q.FunctionScore.Query, baseScore)
+				subScore, err := evalRuntimeSearchScoreWithErrorWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query, baseScore)
 				if err != nil {
 					return 0, err
 				}
@@ -948,7 +958,7 @@ func evalRuntimeSearchScoreWithErrorRound59(
 			fnScores = append(fnScores, *q.FunctionScore.Weight)
 		}
 		for _, fn := range q.FunctionScore.Functions {
-			if fn.Filter != nil && !evalBranchMatchesDoc(idxSchema, doc, fn.Filter) {
+			if fn.Filter != nil && !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, fn.Filter) {
 				continue
 			}
 			hasVal := false
@@ -1022,11 +1032,11 @@ func evalRuntimeSearchScoreWithErrorRound59(
 		var total float64
 		for i := range q.Bool.Must {
 			sub := &q.Bool.Must[i]
-			if !evalBranchMatchesDoc(idxSchema, doc, sub) {
+			if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, sub) {
 				return 0.0, nil
 			}
 			if queryProducesCustomScoreRound59(sub) {
-				sc, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, doc, sub, 1.0)
+				sc, err := evalRuntimeSearchScoreWithErrorWithServerR77(srv, idxSchema, doc, sub, 1.0)
 				if err != nil {
 					return 0, err
 				}
@@ -1037,9 +1047,9 @@ func evalRuntimeSearchScoreWithErrorRound59(
 		}
 		for i := range q.Bool.Should {
 			sub := &q.Bool.Should[i]
-			if evalBranchMatchesDoc(idxSchema, doc, sub) {
+			if evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, sub) {
 				if queryProducesCustomScoreRound59(sub) {
-					sc, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, doc, sub, 1.0)
+					sc, err := evalRuntimeSearchScoreWithErrorWithServerR77(srv, idxSchema, doc, sub, 1.0)
 					if err != nil {
 						return 0, err
 					}
@@ -1060,13 +1070,13 @@ func evalRuntimeSearchScoreWithErrorRound59(
 		hasMatch := false
 		for i := range q.DisMax.Queries {
 			sub := &q.DisMax.Queries[i]
-			if !evalBranchMatchesDoc(idxSchema, doc, sub) {
+			if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, sub) {
 				continue
 			}
 			var sc float64
 			if queryProducesCustomScoreRound59(sub) {
 				var err error
-				sc, err = evalRuntimeSearchScoreWithErrorRound59(idxSchema, doc, sub, 1.0)
+				sc, err = evalRuntimeSearchScoreWithErrorWithServerR77(srv, idxSchema, doc, sub, 1.0)
 				if err != nil {
 					return 0, err
 				}
@@ -1093,14 +1103,14 @@ func evalRuntimeSearchScoreWithErrorRound59(
 		return validateNonNegativeFiniteSearchScoreRound59(queryProducesCustomScoreRound59(q), res)
 	}
 	if q.Boosting != nil {
-		if !evalBranchMatchesDoc(idxSchema, doc, &q.Boosting.Positive) {
+		if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, &q.Boosting.Positive) {
 			return 0.0, nil
 		}
-		sc, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, doc, &q.Boosting.Positive, 1.0)
+		sc, err := evalRuntimeSearchScoreWithErrorWithServerR77(srv, idxSchema, doc, &q.Boosting.Positive, 1.0)
 		if err != nil {
 			return 0, err
 		}
-		if evalBranchMatchesDoc(idxSchema, doc, &q.Boosting.Negative) {
+		if evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, &q.Boosting.Negative) {
 			sc *= q.Boosting.NegativeBoost
 		}
 		if q.Boosting.Boost != nil {
@@ -1348,6 +1358,15 @@ func validateCustomSearchScoresOnRuntimeHitsRound59(
 	q *esast.Query,
 	hits []HitRow,
 ) error {
+	return validateCustomSearchScoresOnRuntimeHitsWithServerR77(nil, idxSchema, q, hits)
+}
+
+func validateCustomSearchScoresOnRuntimeHitsWithServerR77(
+	srv *Server,
+	idxSchema *schema.IndexSchema,
+	q *esast.Query,
+	hits []HitRow,
+) error {
 	if !queryProducesCustomScoreRound59(q) {
 		return nil
 	}
@@ -1369,7 +1388,7 @@ func validateCustomSearchScoresOnRuntimeHitsRound59(
 		if baseScore == 0 {
 			baseScore = 1.0
 		}
-		if _, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, docMap, q, baseScore); err != nil {
+		if _, err := evalRuntimeSearchScoreWithErrorWithServerR77(srv, idxSchema, docMap, q, baseScore); err != nil {
 			return err
 		}
 	}

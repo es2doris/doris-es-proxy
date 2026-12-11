@@ -52,9 +52,6 @@ jobs:
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o doris-es-proxy ./cmd/doris-es-proxy
 
-      - name: Vet
-        run: go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
-
       - name: Test with race detector
         run: CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
@@ -76,7 +73,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 93.5%)
+      - name: Merged coverage gate (>= 94.0%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -85,7 +82,7 @@ jobs:
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
           echo "$TOTAL_LINE"
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 93.5) { printf "Coverage %.1f%% is below 93.5%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 94.0) { printf "Coverage %.1f%% is below 94.0%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint

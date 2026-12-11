@@ -466,6 +466,10 @@ func (st *shardRequestCacheStoreR63) touchOrderLocked(key string) {
 }
 
 func (s *Server) lookupShardRequestCacheRawR63(key string) ([]byte, []string, bool) {
+	return s.lookupAndRecordShardRequestCacheRawR77(key, nil)
+}
+
+func (s *Server) lookupAndRecordShardRequestCacheRawR77(key string, targets []string) ([]byte, []string, bool) {
 	st := s.getOrCreateShardRequestCacheR63()
 	if st == nil || key == "" {
 		return nil, nil, false
@@ -506,10 +510,17 @@ func (s *Server) lookupShardRequestCacheRawR63(key string) ([]byte, []string, bo
 	}
 	needTouch := st.lruList != nil && st.lruList.Len() > 1 && st.lruIndex[key] != nil && st.lruIndex[key] != st.lruList.Back()
 	st.mu.RUnlock()
-	if needTouch {
+	if needTouch || len(targets) > 0 {
 		st.mu.Lock()
-		if _, still := st.entries[key]; still {
-			st.touchOrderLocked(key)
+		if needTouch {
+			if _, still := st.entries[key]; still {
+				st.touchOrderLocked(key)
+			}
+		}
+		for _, t := range targets {
+			if t != "" {
+				st.hitsByIdx[t]++
+			}
 		}
 		st.mu.Unlock()
 	}
@@ -528,20 +539,6 @@ func (s *Server) lookupShardRequestCacheR63(key string) (map[string]any, []strin
 		return nil, nil, false
 	}
 	return cloned, unindexed, true
-}
-
-func (s *Server) recordShardRequestCacheHitR63(targets []string) {
-	st := s.getOrCreateShardRequestCacheR63()
-	if st == nil || len(targets) == 0 {
-		return
-	}
-	st.mu.Lock()
-	for _, t := range targets {
-		if t != "" {
-			st.hitsByIdx[t]++
-		}
-	}
-	st.mu.Unlock()
 }
 
 func (s *Server) storeRawAndRecordShardRequestCacheMissR71(key string, targets []string, encoded []byte, unindexed []string) {

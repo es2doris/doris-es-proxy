@@ -127,6 +127,7 @@ func assertWildcardEndpointMatches(t *testing.T, v *compliance.SpecSchemaValidat
 }
 
 func TestSpecSchemaValidatorHeadPlainTextBinaryAndNodesUsageRound63(t *testing.T) {
+	t.Parallel()
 	specPath := resolveSchemaJSONForRound63Test(t)
 	if specPath == "" {
 		t.Skip("schema.json cache not present")

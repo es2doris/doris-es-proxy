@@ -20,6 +20,7 @@ package analysis
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1522,7 +1523,7 @@ func segmentThaiRun(runes []rune) []int {
 		bestLen := 0
 		for _, dw := range thaiDictRunes {
 			m := len(dw)
-			if m > bestLen && i+m <= n && runesEqual(runes[i:i+m], dw) {
+			if m > bestLen && i+m <= n && slices.Equal(runes[i:i+m], dw) {
 				// Don't split right before a dependent vowel/tone mark.
 				if i+m < n && isThaiCombiningOrDependent(runes[i+m]) {
 					continue
@@ -1560,7 +1561,7 @@ func matchAnyThaiDictAt(runes []rune, idx int) bool {
 	n := len(runes)
 	for _, dw := range thaiDictRunes {
 		m := len(dw)
-		if idx+m <= n && runesEqual(runes[idx:idx+m], dw) {
+		if idx+m <= n && slices.Equal(runes[idx:idx+m], dw) {
 			if idx+m < n && isThaiCombiningOrDependent(runes[idx+m]) {
 				continue
 			}

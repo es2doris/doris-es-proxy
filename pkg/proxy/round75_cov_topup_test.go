@@ -47,14 +47,14 @@ func (failingReaderR75) Read([]byte) (int, error) {
 func TestRound75CovTopup_SecurityFLSAndHelpers(t *testing.T) {
 	t.Parallel()
 
-	// isASCIIAllDigitsR75
-	if isASCIIAllDigitsR75("") {
+	// esast.IsAllASCIIDigits
+	if esast.IsAllASCIIDigits("") {
 		t.Fatalf("empty string should not be all digits")
 	}
-	if !isASCIIAllDigitsR75("0123456789") {
+	if !esast.IsAllASCIIDigits("0123456789") {
 		t.Fatalf("digits string should be true")
 	}
-	if isASCIIAllDigitsR75("12a4") {
+	if esast.IsAllASCIIDigits("12a4") {
 		t.Fatalf("mixed string should be false")
 	}
 

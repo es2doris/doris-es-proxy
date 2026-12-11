@@ -27,6 +27,7 @@ import (
 	"math"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2378,18 +2379,6 @@ func validateAndNormalizeMappingSourceSpec(src map[string]any) (normalizedMappin
 	return norm, nil
 }
 
-func stringSlicesEqualExact(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // ValidateMappingLimits enforces `index.mapping.total_fields.limit`, `nested_fields.limit`,
 // `depth.limit`, and `field_name_length.limit` against `spec`.
 func ValidateMappingLimits(s *IndexSchema, spec *esast.MappingSpec) error {
@@ -2840,8 +2829,8 @@ func ValidateMappingUpdateCompatibility(oldSpec, newSpec *esast.MappingSpec) err
 		allowedStoredToSynthetic := oldMode == "stored" && newMode == "synthetic"
 		if newSrcNorm.enabled != oldSrcNorm.enabled ||
 			(newMode != oldMode && !allowedStoredToSynthetic) ||
-			!stringSlicesEqualExact(newSrcNorm.includes, oldSrcNorm.includes) ||
-			!stringSlicesEqualExact(newSrcNorm.excludes, oldSrcNorm.excludes) ||
+			!slices.Equal(newSrcNorm.includes, oldSrcNorm.includes) ||
+			!slices.Equal(newSrcNorm.excludes, oldSrcNorm.excludes) ||
 			(newSrcNorm.hasCompress && newSrcNorm.compress != oldSrcNorm.compress) ||
 			(newSrcNorm.compressThreshold != "" && newSrcNorm.compressThreshold != oldSrcNorm.compressThreshold) {
 			return fmt.Errorf("illegal_argument_exception: Mapper for [_source] conflicts with existing mapper")

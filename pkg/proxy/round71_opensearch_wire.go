@@ -496,6 +496,12 @@ func enrichNeuralQueriesWithDefaultModelsR75(bodyMap, nqCfg map[string]any) {
 	if q, okQ := bodyMap["query"]; okQ {
 		walk(q, 0)
 	}
+	if ret, okR := bodyMap["retriever"]; okR {
+		walk(ret, 0)
+	}
+	if subs, okS := bodyMap["sub_searches"]; okS {
+		walk(subs, 0)
+	}
 }
 
 func truncateSearchHitsR75(cfg, hitsWrapper map[string]any, hitsList []any) []any {

@@ -1271,10 +1271,29 @@ func evaluateCompletionSuggestSpecWithAliasesR61Search(
 		contexts  map[string]any
 	}
 
+	var compHTTPReq *http.Request
+	if s != nil {
+		if m := searchExecMetaFromCtxR61Search(ctx); m != nil && m.httpReq != nil {
+			compHTTPReq = m.httpReq
+		} else {
+			compHTTPReq = httpRequestFromContextR69(ctx)
+		}
+	}
+	var compFLSRules map[string]flsRuleR68
+	if s != nil {
+		if s.hasAuthConfiguredR68() && compHTTPReq == nil {
+			return nil, 0, "", ""
+		}
+		compFLSRules = s.resolveFLSRulesForRequestR70(compHTTPReq, targets)
+	}
+
 	var candidates []scoredCompletionOptR61Search
 
 	for _, indexName := range targets {
 		if s == nil {
+			continue
+		}
+		if compRule, hasCompRule := compFLSRules[indexName]; hasCompRule && !flsRuleAllowsFieldR74(cs.Field, compRule) {
 			continue
 		}
 		idxSchema := s.getOrCompileReadOnlySchema(ctx, indexName)
@@ -1411,6 +1430,9 @@ func evaluateCompletionSuggestSpecWithAliasesR61Search(
 				if !matchedAF {
 					continue
 				}
+			}
+			if len(compFLSRules) > 0 {
+				doc = redactDocMapForFLSR70(doc, indexName, targets, compFLSRules)
 			}
 
 			entries := extractCompletionEntriesFromDocR61Search(doc, segs)
@@ -2293,6 +2315,15 @@ func evalMultiDocPercolateR61Search(
 	queryDoc map[string]any,
 	perc *esast.PercolateQuery,
 ) (matched bool, bestScore float64, slots []int, slotScores map[int]float64) {
+	return evalMultiDocPercolateWithServerR77(nil, idxSchema, queryDoc, perc)
+}
+
+func evalMultiDocPercolateWithServerR77(
+	srv *Server,
+	idxSchema *schema.IndexSchema,
+	queryDoc map[string]any,
+	perc *esast.PercolateQuery,
+) (matched bool, bestScore float64, slots []int, slotScores map[int]float64) {
 	if perc == nil || queryDoc == nil {
 		return false, 0, nil, nil
 	}
@@ -2323,9 +2354,11 @@ func evalMultiDocPercolateR61Search(
 		return false, 0, nil, nil
 	}
 
-	activeStoredScriptsServerMu.RLock()
-	srv := activeStoredScriptsServer
-	activeStoredScriptsServerMu.RUnlock()
+	if srv == nil {
+		activeStoredScriptsServerMu.RLock()
+		srv = activeStoredScriptsServer
+		activeStoredScriptsServerMu.RUnlock()
+	}
 	if srv != nil {
 		srv.resolveStoredScriptsInQuery(&storedQuery)
 	}
@@ -2353,10 +2386,10 @@ func evalMultiDocPercolateR61Search(
 		var slotMatched bool
 		var sc float64
 		if queryNeedsIntervalsEvalR61Search(&storedQuery) {
-			m, sVal, err := evalAndScoreIntervalsQueryOnDocR61Search(idxSchema, candDoc, &storedQuery, true)
+			m, sVal, err := evalAndScoreIntervalsQueryOnDocWithServerR77(srv, idxSchema, candDoc, &storedQuery, true)
 			slotMatched = err == nil && m
 			sc = sVal
-		} else if evalBranchMatchesDoc(idxSchema, candDoc, &storedQuery) {
+		} else if evalBranchMatchesDocWithServerR77(srv, idxSchema, candDoc, &storedQuery) {
 			slotMatched = true
 			sc = scoreNonScriptClauseOnDoc(idxSchema, candDoc, &storedQuery)
 			if queryHasRuntimeScript(&storedQuery) || queryHasNestedScoring(&storedQuery) || storedQuery.FunctionScore != nil || storedQuery.ScriptScore != nil {
@@ -2772,6 +2805,17 @@ func evalAndValidateSearchScriptScoreR61Search(
 	baseScore float64,
 	isES8 bool,
 ) (score float64, matched bool, status int, errPayload map[string]any) {
+	return evalAndValidateSearchScriptScoreWithServerR77(nil, idxSchema, doc, q, baseScore, isES8)
+}
+
+func evalAndValidateSearchScriptScoreWithServerR77(
+	srv *Server,
+	idxSchema *schema.IndexSchema,
+	doc map[string]any,
+	q *esast.Query,
+	baseScore float64,
+	isES8 bool,
+) (score float64, matched bool, status int, errPayload map[string]any) {
 	if q == nil {
 		return baseScore, true, 0, nil
 	}
@@ -2785,11 +2829,14 @@ func evalAndValidateSearchScriptScoreR61Search(
 		src, params := extractScriptSourceAndParams(q.ScriptScore.Script)
 		if src == "" {
 			if storedID, hasID := extractStoredScriptIDRound61(q.ScriptScore.Script); hasID {
-				activeStoredScriptsServerMu.RLock()
-				srv := activeStoredScriptsServer
-				activeStoredScriptsServerMu.RUnlock()
-				if srv != nil {
-					if storedObj, ok := srv.lookupStoredScript(storedID); ok {
+				effSrv := srv
+				if effSrv == nil {
+					activeStoredScriptsServerMu.RLock()
+					effSrv = activeStoredScriptsServer
+					activeStoredScriptsServerMu.RUnlock()
+				}
+				if effSrv != nil {
+					if storedObj, ok := effSrv.lookupStoredScript(storedID); ok {
 						src, _ = storedObj["source"].(string)
 					}
 				}
@@ -2805,17 +2852,17 @@ func evalAndValidateSearchScriptScoreR61Search(
 		subBase := baseScore
 		if q.ScriptScore.Query != nil {
 			if queryNeedsIntervalsEvalR61Search(q.ScriptScore.Query) {
-				m, iScore, iErr := evalAndScoreIntervalsQueryOnDocR61Search(idxSchema, doc, q.ScriptScore.Query, isES8)
+				m, iScore, iErr := evalAndScoreIntervalsQueryOnDocWithServerR77(srv, idxSchema, doc, q.ScriptScore.Query, isES8)
 				if iErr != nil || !m {
 					return 0, false, 0, nil
 				}
 				subBase = iScore
 			} else {
-				if !evalBranchMatchesDoc(idxSchema, doc, q.ScriptScore.Query) {
+				if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, q.ScriptScore.Query) {
 					return 0, false, 0, nil
 				}
 				if q.ScriptScore.Query.ScriptScore != nil || q.ScriptScore.Query.FunctionScore != nil {
-					innerSc, innerM, st, payload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, q.ScriptScore.Query, subBase, isES8)
+					innerSc, innerM, st, payload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, q.ScriptScore.Query, subBase, isES8)
 					if st != 0 {
 						return 0, false, st, payload
 					}
@@ -2866,17 +2913,17 @@ func evalAndValidateSearchScriptScoreR61Search(
 		subBase := baseScore
 		if q.FunctionScore.Query != nil {
 			if queryNeedsIntervalsEvalR61Search(q.FunctionScore.Query) {
-				m, iScore, iErr := evalAndScoreIntervalsQueryOnDocR61Search(idxSchema, doc, q.FunctionScore.Query, isES8)
+				m, iScore, iErr := evalAndScoreIntervalsQueryOnDocWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query, isES8)
 				if iErr != nil || !m {
 					return 0, false, 0, nil
 				}
 				subBase = iScore
 			} else {
-				if !evalBranchMatchesDoc(idxSchema, doc, q.FunctionScore.Query) {
+				if !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query) {
 					return 0, false, 0, nil
 				}
 				if q.FunctionScore.Query.ScriptScore != nil || q.FunctionScore.Query.FunctionScore != nil {
-					innerSc, innerM, st, payload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, q.FunctionScore.Query, subBase, isES8)
+					innerSc, innerM, st, payload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query, subBase, isES8)
 					if st != 0 {
 						return 0, false, st, payload
 					}
@@ -2895,11 +2942,14 @@ func evalAndValidateSearchScriptScoreR61Search(
 			src, params := extractScriptSourceAndParams(rawScript)
 			if src == "" {
 				if storedID, hasID := extractStoredScriptIDRound61(rawScript); hasID {
-					activeStoredScriptsServerMu.RLock()
-					srv := activeStoredScriptsServer
-					activeStoredScriptsServerMu.RUnlock()
-					if srv != nil {
-						if storedObj, ok := srv.lookupStoredScript(storedID); ok {
+					effSrv := srv
+					if effSrv == nil {
+						activeStoredScriptsServerMu.RLock()
+						effSrv = activeStoredScriptsServer
+						activeStoredScriptsServerMu.RUnlock()
+					}
+					if effSrv != nil {
+						if storedObj, ok := effSrv.lookupStoredScript(storedID); ok {
 							src, _ = storedObj["source"].(string)
 						}
 					}
@@ -2958,7 +3008,7 @@ func evalAndValidateSearchScriptScoreR61Search(
 		}
 
 		for _, fn := range q.FunctionScore.Functions {
-			if fn.Filter != nil && !evalBranchMatchesDoc(idxSchema, doc, fn.Filter) {
+			if fn.Filter != nil && !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, fn.Filter) {
 				continue
 			}
 			hasVal := false
@@ -3015,7 +3065,7 @@ func evalAndValidateSearchScriptScoreR61Search(
 	// 3. Compound `bool` / `boosting` / `dis_max` / `constant_score` containing nested `script_score`
 	if q.Bool != nil {
 		for i := range q.Bool.MustNot {
-			_, m, st, payload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, &q.Bool.MustNot[i], 1.0, isES8)
+			_, m, st, payload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, &q.Bool.MustNot[i], 1.0, isES8)
 			if st != 0 {
 				return 0, false, st, payload
 			}
@@ -3024,7 +3074,7 @@ func evalAndValidateSearchScriptScoreR61Search(
 			}
 		}
 		for i := range q.Bool.Filter {
-			_, m, st, payload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, &q.Bool.Filter[i], 0.0, isES8)
+			_, m, st, payload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, &q.Bool.Filter[i], 0.0, isES8)
 			if st != 0 {
 				return 0, false, st, payload
 			}
@@ -3035,7 +3085,7 @@ func evalAndValidateSearchScriptScoreR61Search(
 		var total float64
 		hasScored := false
 		for i := range q.Bool.Must {
-			sc, m, st, payload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, &q.Bool.Must[i], 1.0, isES8)
+			sc, m, st, payload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, &q.Bool.Must[i], 1.0, isES8)
 			if st != 0 {
 				return 0, false, st, payload
 			}
@@ -3047,7 +3097,7 @@ func evalAndValidateSearchScriptScoreR61Search(
 		}
 		matchedShould := 0
 		for i := range q.Bool.Should {
-			sc, m, st, payload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, &q.Bool.Should[i], 1.0, isES8)
+			sc, m, st, payload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, &q.Bool.Should[i], 1.0, isES8)
 			if st != 0 {
 				return 0, false, st, payload
 			}
@@ -3071,7 +3121,7 @@ func evalAndValidateSearchScriptScoreR61Search(
 	}
 
 	if q.ConstantScore != nil {
-		_, m, st, payload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, &q.ConstantScore.Filter, 0.0, isES8)
+		_, m, st, payload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, &q.ConstantScore.Filter, 0.0, isES8)
 		if st != 0 || !m {
 			return 0, false, st, payload
 		}

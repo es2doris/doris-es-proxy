@@ -2749,24 +2749,30 @@ func (s *Server) handleValidateQuery(w http.ResponseWriter, r *http.Request) {
 		targets = []string{"_all"}
 	}
 	s.resolveStoredScriptsInSearchRequest(&req)
-	_ = s.preResolveSpecialQueriesInSearchRequest(r.Context(), targets, &req)
-	aliasFilters = s.resolveTermsLookupsInAliasFilters(r.Context(), aliasFilters)
-	if resolved := s.resolveTermsLookupsInSearchRequest(r.Context(), &req); resolved != nil {
+	valCtx := withHTTPRequestCtxR69(r.Context(), r)
+	_ = s.preResolveSpecialQueriesInSearchRequest(valCtx, targets, &req)
+	aliasFilters = s.resolveTermsLookupsInAliasFilters(valCtx, aliasFilters)
+	if resolved := s.resolveTermsLookupsInSearchRequest(valCtx, &req); resolved != nil {
 		req = *resolved
 	}
+	flsRules := s.resolveFLSRulesForRequestR70(r, targets)
 
 	var explanations []map[string]any
 	for _, idxName := range targets {
-		idxSchema := s.getOrCompileReadOnlySchema(r.Context(), idxName)
+		idxSchema := s.getOrCompileReadOnlySchema(valCtx, idxName)
 		trOpts := s.effectiveTranspileOptsForIndexR62Search(r, idxName, idxSchema, req.RuntimeMappings)
 		tr := transpiler.NewTranspiler(idxSchema, trOpts)
-		subReq := applyIndexAliasFilter(&req, aliasFilters[idxName])
+		reqForIdx := &req
+		if len(flsRules) > 0 {
+			reqForIdx = redactSearchRequestForFLSR74(reqForIdx, idxName, flsRules, targets)
+		}
+		subReq := applyIndexAliasFilter(reqForIdx, aliasFilters[idxName])
 		plan, err := tr.BuildSearchPlan(subReq)
 		if err != nil {
 			writeInvalidResp(err.Error(), targets)
 			return
 		}
-		expl := s.formatValidateQueryExplanationR62Admin(r.Context(), idxName, idxSchema, subReq, aliasFilters[idxName], plan.HitsSQL, trOpts)
+		expl := s.formatValidateQueryExplanationR62Admin(valCtx, idxName, idxSchema, subReq, aliasFilters[idxName], plan.HitsSQL, trOpts)
 		explanations = append(explanations, map[string]any{
 			"index":       idxName,
 			"valid":       true,
@@ -3840,7 +3846,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 					(origQuery != nil && ((origQuery.ScriptScore != nil && origQuery.ScriptScore.Query == nil) || (origQuery.FunctionScore != nil && origQuery.FunctionScore.Query == nil))) {
 					baseScore = 1.0
 				}
-				scVal, scMatched, st, errPayload := evalAndValidateSearchScriptScoreR61Search(idxSchema, docMap, effQuery, baseScore, s.isES8Mode(r))
+				scVal, scMatched, st, errPayload := evalAndValidateSearchScriptScoreWithServerR77(s, idxSchema, docMap, effQuery, baseScore, s.isES8Mode(r))
 				if st != 0 && errPayload != nil {
 					writeJSONWithRequest(w, r, st, errPayload)
 					return

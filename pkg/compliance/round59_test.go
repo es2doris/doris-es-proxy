@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound59_F0_OpenPITNoForcedKeepAliveAndPITScrollCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	// 1. open_point_in_time must NOT inject keep_alive when omitted
@@ -206,6 +207,7 @@ func TestRound59_F0_OpenPITNoForcedKeepAliveAndPITScrollCleanup(t *testing.T) {
 }
 
 func TestRound59_F0_ActionBuilderPathsAndEscaping(t *testing.T) {
+	t.Parallel()
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 
 	// 1. transform.preview_transform with transform_id, id, and without ID
@@ -626,6 +628,7 @@ func TestRound59_F0_NDJSONContentTypeCatchRequestAndYAMLResponse(t *testing.T) {
 }
 
 func TestRound59_F1_DedicatedIsUnsetAndBodyRootPath(t *testing.T) {
+	t.Parallel()
 	// 1. Direct is_unset semantics: pass iff !exists || val == nil
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 	ctx.lastBodyRaw = `{"null_v":null,"false_v":false,"zero_v":0,"empty_s":"","empty_a":[],"empty_o":{},"nodes":{"n1":{"null_sub":null,"false_sub":false}}}`
@@ -773,6 +776,7 @@ func TestRound59_F1_DedicatedIsUnsetAndBodyRootPath(t *testing.T) {
 }
 
 func TestRound59_F1_CompileComplianceRegexDotallFlagsAndStash(t *testing.T) {
+	t.Parallel()
 	// 1. DOTALL default + flags i, m, s
 	reDotall, isRe, err := compileComplianceRegex("/header.*footer/")
 	if !isRe || err != nil {

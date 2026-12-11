@@ -41,6 +41,16 @@ func EscapeDorisBacktickIdent(ident string) string {
 	return strings.ReplaceAll(ident, "`", "``")
 }
 
+// EscapeDorisDatabaseIdent sanitizes and backtick-escapes an Apache Doris database name
+// while preserving case sensitivity (matching `IndexSchema.DorisDB` and Stream Load URLs).
+func EscapeDorisDatabaseIdent(db string) string {
+	clean := strings.ReplaceAll(strings.TrimSpace(db), "\x00", "")
+	if clean == "" {
+		clean = "es_compat"
+	}
+	return EscapeDorisBacktickIdent(clean)
+}
+
 // IndexFieldScriptEvaluatorFunc evaluates an index-time `mappings.properties.<f>.script`
 // against a read-only decoded `_source` document and returns the emitted field values.
 type IndexFieldScriptEvaluatorFunc func(fieldPath, esType string, scriptSpec any, onScriptError string, sourceDoc map[string]any) ([]any, error)

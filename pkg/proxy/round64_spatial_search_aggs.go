@@ -3253,6 +3253,10 @@ func queryNeedsRuntimeSpatialEvalR64(q *esast.Query, idxSchema *schema.IndexSche
 }
 
 func evalDocWithSpatialFallbackR64(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
+	return evalDocWithSpatialFallbackWithServerR77(nil, idxSchema, doc, q)
+}
+
+func evalDocWithSpatialFallbackWithServerR77(srv *Server, idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
 	if q == nil {
 		return true
 	}
@@ -3286,17 +3290,17 @@ func evalDocWithSpatialFallbackR64(idxSchema *schema.IndexSchema, doc map[string
 	}
 	if q.Bool != nil && queryHasSpatialLeafR64(q) {
 		for i := range q.Bool.Must {
-			if !evalDocWithSpatialFallbackR64(idxSchema, doc, &q.Bool.Must[i]) {
+			if !evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, &q.Bool.Must[i]) {
 				return false
 			}
 		}
 		for i := range q.Bool.Filter {
-			if !evalDocWithSpatialFallbackR64(idxSchema, doc, &q.Bool.Filter[i]) {
+			if !evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, &q.Bool.Filter[i]) {
 				return false
 			}
 		}
 		for i := range q.Bool.MustNot {
-			if evalDocWithSpatialFallbackR64(idxSchema, doc, &q.Bool.MustNot[i]) {
+			if evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, &q.Bool.MustNot[i]) {
 				return false
 			}
 		}
@@ -3305,7 +3309,7 @@ func evalDocWithSpatialFallbackR64(idxSchema *schema.IndexSchema, doc map[string
 			if reqMin > 0 {
 				matched := 0
 				for i := range q.Bool.Should {
-					if evalDocWithSpatialFallbackR64(idxSchema, doc, &q.Bool.Should[i]) {
+					if evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, &q.Bool.Should[i]) {
 						matched++
 					}
 				}
@@ -3317,46 +3321,46 @@ func evalDocWithSpatialFallbackR64(idxSchema *schema.IndexSchema, doc map[string
 		return true
 	}
 	if q.ConstantScore != nil && queryHasSpatialLeafR64(&q.ConstantScore.Filter) {
-		return evalDocWithSpatialFallbackR64(idxSchema, doc, &q.ConstantScore.Filter)
+		return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, &q.ConstantScore.Filter)
 	}
 	if q.DisMax != nil && queryHasSpatialLeafR64(q) {
 		for i := range q.DisMax.Queries {
-			if evalDocWithSpatialFallbackR64(idxSchema, doc, &q.DisMax.Queries[i]) {
+			if evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, &q.DisMax.Queries[i]) {
 				return true
 			}
 		}
 		return false
 	}
 	if q.Boosting != nil && queryHasSpatialLeafR64(&q.Boosting.Positive) {
-		return evalDocWithSpatialFallbackR64(idxSchema, doc, &q.Boosting.Positive)
+		return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, &q.Boosting.Positive)
 	}
 	if q.Nested != nil && queryHasSpatialLeafR64(&q.Nested.Query) {
 		pathSegs := strings.Split(q.Nested.Path, ".")
 		nestedSchema := deriveNestedEvalSchema(idxSchema, q.Nested.Path)
 		for _, cand := range extractNestedElementsAtPath(doc, pathSegs) {
 			elemDoc := buildSingleNestedElementDoc(pathSegs, cand.obj)
-			if evalDocWithSpatialFallbackR64(nestedSchema, elemDoc, &q.Nested.Query) {
+			if evalDocWithSpatialFallbackWithServerR77(srv, nestedSchema, elemDoc, &q.Nested.Query) {
 				return true
 			}
 		}
 		return false
 	}
 	if q.ScriptScore != nil && q.ScriptScore.Query != nil && queryHasSpatialLeafR64(q.ScriptScore.Query) {
-		return evalDocWithSpatialFallbackR64(idxSchema, doc, q.ScriptScore.Query)
+		return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, q.ScriptScore.Query)
 	}
 	if q.FunctionScore != nil && q.FunctionScore.Query != nil && queryHasSpatialLeafR64(q.FunctionScore.Query) {
-		return evalDocWithSpatialFallbackR64(idxSchema, doc, q.FunctionScore.Query)
+		return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, q.FunctionScore.Query)
 	}
 	if q.Wrapper != nil && q.Wrapper.Decoded != nil && queryHasSpatialLeafR64(q.Wrapper.Decoded) {
-		return evalDocWithSpatialFallbackR64(idxSchema, doc, q.Wrapper.Decoded)
+		return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, q.Wrapper.Decoded)
 	}
 	if q.Pinned != nil && q.Pinned.Organic != nil && queryHasSpatialLeafR64(q.Pinned.Organic) {
 		if _, ok := pinnedRankForDoc(idxSchema, doc, q.Pinned); ok {
 			return true
 		}
-		return evalDocWithSpatialFallbackR64(idxSchema, doc, q.Pinned.Organic)
+		return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, q.Pinned.Organic)
 	}
-	return docMatchesNonScriptClauseNoSpatialR64(idxSchema, doc, q)
+	return docMatchesNonScriptClauseNoSpatialWithServerR77(srv, idxSchema, doc, q)
 }
 
 func validateGeoGridQueryFieldsR64(idxSchema *schema.IndexSchema, q *esast.Query) (int, string, string) {

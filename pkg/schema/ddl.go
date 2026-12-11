@@ -846,7 +846,7 @@ func buildColumnAndIndexDDLWithOptionsInternal(b FieldBinding, opts DorisDDLOpti
 			// Apache Doris BKD inverted index does not support IEEE-754 floating-point columns.
 			return colDef, ""
 		}
-		if b.DorisType == DorisString {
+		if b.DorisType == DorisString && IsTextLikeESType(b.ESType) {
 			parser := mapESAnalyzerToDorisParser(b.Analyzer)
 			aLower := strings.ToLower(strings.TrimSpace(b.Analyzer))
 			if aLower == "english" || aLower == "stop" {

@@ -232,14 +232,7 @@ func tokenizeRound57SQL(input string) ([]sqlToken, error) {
 			start := i
 			for i < n {
 				r := rune(input[i])
-				if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.' || r == '@' || r == '-' {
-					// Stop at '-' if followed by space or digit outside identifier context unless part of index name
-					if r == '-' {
-						// Allow '-' inside table/field identifiers only when immediately followed by letter/digit without spaces
-						if i+1 >= n || (!unicode.IsLetter(rune(input[i+1])) && !unicode.IsDigit(rune(input[i+1]))) {
-							break
-						}
-					}
+				if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.' || r == '@' {
 					i++
 				} else {
 					break
@@ -436,11 +429,14 @@ type sqlLikeExpr struct {
 	pattern         sqlExpr
 	negate          bool
 	caseInsensitive bool
+	isRegex         bool
 }
 
 func (e *sqlLikeExpr) sqlExprLabel() string {
 	op := " LIKE ..."
-	if e.caseInsensitive {
+	if e.isRegex {
+		op = " RLIKE ..."
+	} else if e.caseInsensitive {
 		op = " ILIKE ..."
 	}
 	if e.negate {
@@ -858,7 +854,7 @@ func (p *sqlParser) parsePredicate() (sqlExpr, error) {
 	if p.peekKw("NOT") {
 		save := p.pos
 		p.pos++
-		if p.peekKw("IN") || p.peekKw("BETWEEN") || p.peekKw("LIKE") || p.peekKw("ILIKE") {
+		if p.peekKw("IN") || p.peekKw("BETWEEN") || p.peekKw("LIKE") || p.peekKw("ILIKE") || p.peekKw("RLIKE") {
 			negPred = true
 		} else {
 			p.pos = save
@@ -903,12 +899,13 @@ func (p *sqlParser) parsePredicate() (sqlExpr, error) {
 		return &sqlBetweenExpr{val: left, low: low, high: high, negate: negPred}, nil
 	}
 	isILIKE := p.matchKw("ILIKE")
-	if isILIKE || p.matchKw("LIKE") {
+	isRLIKE := !isILIKE && p.matchKw("RLIKE")
+	if isILIKE || isRLIKE || p.matchKw("LIKE") {
 		pat, err := p.parseAdditive()
 		if err != nil {
 			return nil, err
 		}
-		return &sqlLikeExpr{left: left, pattern: pat, negate: negPred, caseInsensitive: isILIKE}, nil
+		return &sqlLikeExpr{left: left, pattern: pat, negate: negPred, caseInsensitive: isILIKE, isRegex: isRLIKE}, nil
 	}
 	t := p.cur()
 	if t.kind == sqlTokOp && (t.val == "=" || t.val == "!=" || t.val == "<" || t.val == "<=" || t.val == ">" || t.val == ">=") {
@@ -1141,7 +1138,7 @@ func sqlExprHasAggregate(ex sqlExpr) bool {
 	switch e := ex.(type) {
 	case *sqlFuncExpr:
 		switch strings.ToUpper(e.name) {
-		case "COUNT", "SUM", "AVG", "MIN", "MAX":
+		case "COUNT", "SUM", "AVG", "MIN", "MAX", "STDDEV_POP", "VAR_POP", "PERCENTILE":
 			return true
 		}
 		for _, a := range e.args {
@@ -1266,7 +1263,13 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		if lv == nil || pv == nil {
 			return false
 		}
-		matched := matchSQLLikeWithCaseR75(fmt.Sprintf("%v", lv), fmt.Sprintf("%v", pv), e.caseInsensitive)
+		var matched bool
+		if e.isRegex {
+			re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pv))
+			matched = err == nil && re.MatchString(fmt.Sprintf("%v", lv))
+		} else {
+			matched = matchSQLLikeWithCaseR75(fmt.Sprintf("%v", lv), fmt.Sprintf("%v", pv), e.caseInsensitive)
+		}
 		if e.negate {
 			return !matched
 		}
@@ -1441,23 +1444,57 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 				return sumI
 			}
 			return sumF
-		case "AVG":
+		case "AVG", "STDDEV_POP", "VAR_POP":
 			if len(e.args) == 0 {
 				return nil
 			}
-			var cnt int
+			var vals []float64
 			var sumF float64
 			for _, gr := range grpRows {
 				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
 				if fv, ok := toESQLNumber(v); ok {
+					vals = append(vals, fv)
 					sumF += fv
-					cnt++
 				}
 			}
+			cnt := len(vals)
 			if cnt == 0 {
 				return nil
 			}
-			return sumF / float64(cnt)
+			mean := sumF / float64(cnt)
+			if fn == "AVG" {
+				return mean
+			}
+			var sqDiff float64
+			for _, v := range vals {
+				d := v - mean
+				sqDiff += d * d
+			}
+			variance := sqDiff / float64(cnt)
+			if fn == "VAR_POP" {
+				return variance
+			}
+			return math.Sqrt(variance)
+		case "PERCENTILE":
+			if len(e.args) < 2 {
+				return nil
+			}
+			pctV, okPct := toESQLNumber(evalSQLExprOnRowDepthR74(e.args[1], row, grpRows, depth+1))
+			if !okPct || pctV < 0 || pctV > 100 {
+				return nil
+			}
+			var vals []float64
+			for _, gr := range grpRows {
+				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
+				if fv, ok := toESQLNumber(v); ok {
+					vals = append(vals, fv)
+				}
+			}
+			if len(vals) == 0 {
+				return nil
+			}
+			sort.Float64s(vals)
+			return computeRuntimeInterpolatedPercentile(vals, pctV)
 		case "MIN", "MAX":
 			if len(e.args) == 0 {
 				return nil
@@ -2171,6 +2208,13 @@ func translateSQLWhereToDSL(ex sqlExpr) map[string]any {
 	case *sqlLikeExpr:
 		if col, okC := e.left.(*sqlColExpr); okC {
 			if pat, okP := e.pattern.(*sqlLitExpr); okP && pat.val != nil {
+				if e.isRegex {
+					rxQ := map[string]any{"regexp": map[string]any{col.name: map[string]any{"value": fmt.Sprintf("%v", pat.val)}}}
+					if e.negate {
+						return map[string]any{"bool": map[string]any{"must_not": []any{rxQ}}}
+					}
+					return rxQ
+				}
 				wc := strings.ReplaceAll(strings.ReplaceAll(fmt.Sprintf("%v", pat.val), "%", "*"), "_", "?")
 				wcBody := map[string]any{"wildcard": wc}
 				if e.caseInsensitive {
@@ -2375,6 +2419,16 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 				subAggs[aggKey] = map[string]any{"min": map[string]any{"field": colName}}
 			case "MAX":
 				subAggs[aggKey] = map[string]any{"max": map[string]any{"field": colName}}
+			case "STDDEV_POP", "VAR_POP":
+				subAggs[aggKey] = map[string]any{"extended_stats": map[string]any{"field": colName}}
+			case "PERCENTILE":
+				if len(fn.args) >= 2 {
+					if pLit, okP := fn.args[1].(*sqlLitExpr); okP {
+						if pVal, okN := toESQLNumber(pLit.val); okN {
+							subAggs[aggKey] = map[string]any{"percentiles": map[string]any{"field": colName, "percents": []float64{pVal}}}
+						}
+					}
+				}
 			}
 		}
 		if len(stmt.groupBy) > 0 {
@@ -2826,7 +2880,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 		}
 		var groupedPush *sqlGroupedPushdownPlanR73
-		if isGrouped && !hasActiveSQLFLS {
+		if !hasActiveSQLFLS && (isGrouped || (stmt.distinct && len(stmt.groupBy) == 0)) {
 			groupedPush = buildSQLGroupedPushdownR73(stmtForPush, pushBody, pushdownFieldTypes, pushdownFieldTypes)
 		}
 		searchDSL := buildSQLSearchPushdownR72(stmtForPush, pushBody, isGrouped, pushdownFieldTypes)
@@ -2982,7 +3036,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		}
 		var records []evalRecord
 
-		if isGrouped && groupedPush != nil {
+		if (isGrouped || stmt.distinct) && groupedPush != nil {
 			for _, pb := range pushedBuckets {
 				if stmt.having != nil {
 					hv := evalSQLPushedAggExprR73(stmt.having, pb.rep, pb.metricVals)
@@ -3201,11 +3255,35 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 
 	hasWaitTimeout := body["wait_for_completion_timeout"] != nil || (r.URL != nil && r.URL.Query().Has("wait_for_completion_timeout"))
 	explicitTargetVer := s.hasExplicitTargetESVersion()
-	ownerPrincipal, _ := s.requestPrincipalIdentityR67(r)
+	ownerPrincipal, callerIsAdmin := s.requestPrincipalIdentityR67(r)
+	nowMS := time.Now().UTC().UnixMilli()
+	const sqlAsyncTTLMillis = int64(24 * time.Hour / time.Millisecond)
 
 	s.mu.Lock()
 	if s.sqlAsyncSearches == nil {
 		s.sqlAsyncSearches = make(map[string]map[string]any)
+	}
+	for k, v := range s.sqlAsyncSearches {
+		if v == nil {
+			delete(s.sqlAsyncSearches, k)
+			continue
+		}
+		if expMS, hasExp := toInt64(v["__expiration_ms"]); hasExp && expMS > 0 && nowMS > expMS {
+			delete(s.sqlAsyncSearches, k)
+		}
+	}
+	if ownerPrincipal != "" && !callerIsAdmin {
+		activeSQL := 0
+		for _, v := range s.sqlAsyncSearches {
+			if owner, _ := v["__owner_principal"].(string); owner == ownerPrincipal {
+				activeSQL++
+			}
+		}
+		if qSt, qET, qER := checkPrincipalSessionQuotaLockedR73(ownerPrincipal, callerIsAdmin, activeSQL, "sql_async"); qSt != 0 {
+			s.mu.Unlock()
+			writeESError(w, qSt, qET, qER)
+			return
+		}
 	}
 	sqlID := nextSQLAsyncSearchIDR64()
 	for s.sqlAsyncSearches[sqlID] != nil {
@@ -3215,37 +3293,24 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 	if fetchSize > 0 && len(rows) > fetchSize {
 		rem := rows[fetchSize:]
 		rows = rows[:fetchSize]
-		nextCurID := "sqlcur_" + randomCryptoTokenB64R67(24)
-		cursorID = nextCurID
-		for len(rem) > 0 {
-			curID := nextCurID
-			var pageRows []any
-			nextCurID = ""
-			if len(rem) > fetchSize {
-				pageRows = rem[:fetchSize]
-				rem = rem[fetchSize:]
-				nextCurID = "sqlcur_" + randomCryptoTokenB64R67(24)
-			} else {
-				pageRows = rem
-				rem = nil
-			}
-			curObj := map[string]any{
-				"__os_columns": columns,
-			}
-			if columnar {
-				curObj["values"] = transposeRowsToColumnar(columns, pageRows)
-			} else {
-				curObj["rows"] = pageRows
-			}
-			if nextCurID != "" {
-				curObj["cursor"] = nextCurID
-			}
-			if ownerPrincipal != "" {
-				curObj["__owner_principal"] = ownerPrincipal
-			}
-			evictBoundedAsyncRegistryLockedR62Admin(s.sqlAsyncSearches)
-			s.sqlAsyncSearches[curID+"_cursor"] = curObj
+		cursorID = "sqlcur_" + randomCryptoTokenB64R67(24)
+		for s.sqlAsyncSearches[cursorID+"_cursor"] != nil {
+			cursorID = "sqlcur_" + randomCryptoTokenB64R67(24)
 		}
+		curObj := map[string]any{
+			"__os_columns":         columns,
+			"__all_rows":           rem,
+			"__offset":             0,
+			"__fetch_size":         fetchSize,
+			"__columnar":           columnar,
+			"start_time_in_millis": nowMS,
+			"__expiration_ms":      nowMS + sqlAsyncTTLMillis,
+		}
+		if ownerPrincipal != "" {
+			curObj["__owner_principal"] = ownerPrincipal
+		}
+		evictBoundedAsyncRegistryLockedR62Admin(s.sqlAsyncSearches)
+		s.sqlAsyncSearches[cursorID+"_cursor"] = curObj
 	}
 	resp := map[string]any{
 		"columns": columns,
@@ -3262,6 +3327,8 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 	asyncStored["id"] = sqlID
 	asyncStored["is_partial"] = false
 	asyncStored["is_running"] = false
+	asyncStored["start_time_in_millis"] = nowMS
+	asyncStored["__expiration_ms"] = nowMS + sqlAsyncTTLMillis
 	if ownerPrincipal != "" {
 		asyncStored["__owner_principal"] = ownerPrincipal
 	}
@@ -3369,7 +3436,7 @@ func inferSQLSelectExprTypeR75(ex sqlExpr, mappedFields map[string]string) strin
 		switch strings.ToUpper(strings.TrimSpace(n.name)) {
 		case "COUNT":
 			return "long"
-		case "AVG":
+		case "AVG", "STDDEV_POP", "VAR_POP", "PERCENTILE":
 			return "double"
 		case "MIN", "MAX", "SUM":
 			if len(n.args) >= 1 {

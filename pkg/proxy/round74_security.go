@@ -368,7 +368,464 @@ func redactSearchRequestForFLSR74(req *esast.SearchRequest, target string, rules
 		}
 		cp.Sort = keptSorts
 	}
+	if cp.Collapse != nil {
+		colCopy := *cp.Collapse
+		if colCopy.Field != "" && !strings.HasPrefix(colCopy.Field, "_") && !flsRuleAllowsFieldR74(colCopy.Field, effRule) {
+			cp.Collapse = nil
+		} else {
+			if len(colCopy.InnerHits) > 0 {
+				ihCopy := append(esast.CollapseInnerHits(nil), colCopy.InnerHits...)
+				for i := range ihCopy {
+					if len(ihCopy[i].Sort) > 0 {
+						keptIHSorts := make(esast.SortSlice, 0, len(ihCopy[i].Sort))
+						for _, ss := range ihCopy[i].Sort {
+							sf := strings.TrimSpace(ss.Entry.Field)
+							if sf == "_script" || ss.Entry.Script != nil {
+								continue
+							}
+							if sf != "" && sf != "_score" && sf != "_doc" && !strings.HasPrefix(sf, "_") && !flsRuleAllowsFieldR74(sf, effRule) {
+								continue
+							}
+							if ss.Entry.Nested != nil {
+								ns := *ss.Entry.Nested
+								if ns.Path != "" && !flsRuleAllowsFieldR74(ns.Path, effRule) {
+									continue
+								}
+								if ns.Filter != nil {
+									ns.Filter = rewriteQueryForFLSR74(ns.Filter, effRule, 0)
+								}
+								ss.Entry.Nested = &ns
+							}
+							keptIHSorts = append(keptIHSorts, ss)
+						}
+						ihCopy[i].Sort = keptIHSorts
+					}
+					ihCopy[i].ScriptFields = nil
+				}
+				colCopy.InnerHits = ihCopy
+			}
+			cp.Collapse = &colCopy
+		}
+	}
+	if len(cp.Aggs) > 0 {
+		cp.Aggs = redactAggMapForFLSR77(cp.Aggs, effRule, 0)
+	}
+	if len(cp.Aggregations) > 0 {
+		cp.Aggregations = redactAggMapForFLSR77(cp.Aggregations, effRule, 0)
+	}
 	return &cp
+}
+
+func redactAggMapForFLSR77(aggs map[string]esast.AggSpec, rule flsRuleR68, depth int) map[string]esast.AggSpec {
+	if len(aggs) == 0 || depth > maxExprDepthR74 {
+		return aggs
+	}
+	out := make(map[string]esast.AggSpec, len(aggs))
+	deniedAggNames := make(map[string]bool)
+	for name, spec := range aggs {
+		redacted, denied := redactSingleAggSpecForFLSR77(spec, rule, depth)
+		if denied {
+			deniedAggNames[name] = true
+		}
+		out[name] = redacted
+	}
+	if len(deniedAggNames) > 0 {
+		for name, spec := range out {
+			if spec.Terms != nil && spec.Terms.Order != nil {
+				switch ov := spec.Terms.Order.(type) {
+				case map[string]any:
+					cleaned := make(map[string]any, len(ov))
+					for okK, okV := range ov {
+						if !deniedAggNames[okK] {
+							cleaned[okK] = okV
+						}
+					}
+					if len(cleaned) != len(ov) {
+						nt := *spec.Terms
+						if len(cleaned) == 0 {
+							nt.Order = nil
+						} else {
+							nt.Order = cleaned
+						}
+						spec.Terms = &nt
+						out[name] = spec
+					}
+				case []any:
+					cleaned := make([]any, 0, len(ov))
+					for _, item := range ov {
+						if m, okM := item.(map[string]any); okM {
+							kept := true
+							for k := range m {
+								if deniedAggNames[k] {
+									kept = false
+									break
+								}
+							}
+							if kept {
+								cleaned = append(cleaned, item)
+							}
+						} else {
+							cleaned = append(cleaned, item)
+						}
+					}
+					if len(cleaned) != len(ov) {
+						nt := *spec.Terms
+						nt.Order = cleaned
+						spec.Terms = &nt
+						out[name] = spec
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func redactSingleAggSpecForFLSR77(spec esast.AggSpec, rule flsRuleR68, depth int) (esast.AggSpec, bool) {
+	cp := spec
+	if cp.Filter != nil {
+		cp.Filter = rewriteQueryForFLSR74(cp.Filter, rule, 0)
+	}
+	if cp.Filters != nil {
+		nf := *cp.Filters
+		if len(nf.Filters) > 0 {
+			m := make(map[string]esast.Query, len(nf.Filters))
+			for k, q := range nf.Filters {
+				m[k] = *rewriteQueryForFLSR74(&q, rule, 0)
+			}
+			nf.Filters = m
+		}
+		if len(nf.AnonymousFilters) > 0 {
+			nf.AnonymousFilters = redactQueryListForFLSR74(nf.AnonymousFilters, rule, 0)
+		}
+		cp.Filters = &nf
+	}
+	if cp.AdjacencyMatrix != nil {
+		nam := *cp.AdjacencyMatrix
+		if len(nam.Filters) > 0 {
+			m := make(map[string]esast.Query, len(nam.Filters))
+			for k, q := range nam.Filters {
+				m[k] = *rewriteQueryForFLSR74(&q, rule, 0)
+			}
+			nam.Filters = m
+		}
+		cp.AdjacencyMatrix = &nam
+	}
+	if cp.TTest != nil {
+		nt := *cp.TTest
+		if nt.A.Filter != nil {
+			nt.A.Filter = rewriteQueryForFLSR74(nt.A.Filter, rule, 0)
+		}
+		if nt.B.Filter != nil {
+			nt.B.Filter = rewriteQueryForFLSR74(nt.B.Filter, rule, 0)
+		}
+		cp.TTest = &nt
+	}
+	if cp.SignificantTerms != nil && cp.SignificantTerms.BackgroundFilter != nil {
+		nst := *cp.SignificantTerms
+		nst.BackgroundFilter = rewriteQueryForFLSR74(nst.BackgroundFilter, rule, 0)
+		cp.SignificantTerms = &nst
+	}
+	if cp.SignificantText != nil && cp.SignificantText.BackgroundFilter != nil {
+		nst := *cp.SignificantText
+		nst.BackgroundFilter = rewriteQueryForFLSR74(nst.BackgroundFilter, rule, 0)
+		cp.SignificantText = &nst
+	}
+	if cp.FrequentItemSets != nil && cp.FrequentItemSets.Filter != nil {
+		nfis := *cp.FrequentItemSets
+		nfis.Filter = rewriteQueryForFLSR74(nfis.Filter, rule, 0)
+		cp.FrequentItemSets = &nfis
+	}
+	denied := false
+	for _, f := range aggSpecReferencedFieldsR69(cp) {
+		if f != "" && !strings.HasPrefix(f, "_") && !flsRuleAllowsFieldR74(f, rule) {
+			denied = true
+			break
+		}
+	}
+	if !denied && (rule.hasGrant || len(rule.excepts) > 0) && aggSpecHasDirectDocScriptR77(cp) {
+		denied = true
+	}
+	if denied {
+		cp = neutralizeAggSpecForFLSR77(cp)
+	}
+	if len(cp.Aggs) > 0 {
+		cp.Aggs = redactAggMapForFLSR77(cp.Aggs, rule, depth+1)
+	}
+	if len(cp.Aggregations) > 0 {
+		cp.Aggregations = redactAggMapForFLSR77(cp.Aggregations, rule, depth+1)
+	}
+	return cp, denied
+}
+
+func aggSpecHasDirectDocScriptR77(spec esast.AggSpec) bool {
+	if spec.ScriptedMetric != nil {
+		return true
+	}
+	for _, m := range []*esast.MetricAggSpec{
+		spec.Cardinality, spec.ValueCount, spec.Avg, spec.Sum, spec.Min, spec.Max,
+		spec.MedianAbsoluteDeviation, spec.Stats, spec.ExtendedStats, spec.StringStats,
+		spec.Boxplot, spec.GeoCentroid, spec.CartesianCentroid,
+	} {
+		if m != nil && m.Script != nil {
+			return true
+		}
+	}
+	if spec.WeightedAvg != nil && (spec.WeightedAvg.Value.Script != nil || spec.WeightedAvg.Weight.Script != nil) {
+		return true
+	}
+	if spec.TTest != nil && (spec.TTest.A.Script != nil || spec.TTest.B.Script != nil) {
+		return true
+	}
+	if spec.Percentiles != nil && spec.Percentiles.Script != nil {
+		return true
+	}
+	if spec.PercentileRanks != nil && spec.PercentileRanks.Script != nil {
+		return true
+	}
+	for _, t := range []*esast.TermsAggSpec{spec.Terms, spec.CountedTerms, spec.SignificantTerms, spec.SignificantText} {
+		if t != nil && t.Script != nil {
+			return true
+		}
+	}
+	if spec.Histogram != nil && spec.Histogram.Script != nil {
+		return true
+	}
+	if spec.DateHistogram != nil && spec.DateHistogram.Script != nil {
+		return true
+	}
+	return false
+}
+
+func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
+	const deniedField = "__fls_denied_field__"
+	if spec.Terms != nil {
+		nt := *spec.Terms
+		nt.Field = deniedField
+		nt.Script = nil
+		nt.MissingBucket = false
+		spec.Terms = &nt
+	}
+	if spec.CountedTerms != nil {
+		nt := *spec.CountedTerms
+		nt.Field = deniedField
+		nt.Script = nil
+		spec.CountedTerms = &nt
+	}
+	if spec.MultiTerms != nil {
+		nm := *spec.MultiTerms
+		nm.Terms = []esast.MultiTermTermSpec{{Field: deniedField}}
+		spec.MultiTerms = &nm
+	}
+	if spec.RareTerms != nil {
+		nr := *spec.RareTerms
+		nr.Field = deniedField
+		spec.RareTerms = &nr
+	}
+	if spec.SignificantTerms != nil {
+		ns := *spec.SignificantTerms
+		ns.Field = deniedField
+		ns.Script = nil
+		spec.SignificantTerms = &ns
+	}
+	if spec.SignificantText != nil {
+		ns := *spec.SignificantText
+		ns.Field = deniedField
+		ns.Script = nil
+		spec.SignificantText = &ns
+	}
+	if spec.CategorizeText != nil {
+		nc := *spec.CategorizeText
+		nc.Field = deniedField
+		spec.CategorizeText = &nc
+	}
+	if spec.FrequentItemSets != nil {
+		nf := *spec.FrequentItemSets
+		nf.Fields = []esast.FrequentItemSetsFieldSpec{{Field: deniedField}}
+		spec.FrequentItemSets = &nf
+	}
+	if spec.DateHistogram != nil {
+		nd := *spec.DateHistogram
+		nd.Field = deniedField
+		nd.Script = nil
+		spec.DateHistogram = &nd
+	}
+	if spec.AutoDateHistogram != nil {
+		na := *spec.AutoDateHistogram
+		na.Field = deniedField
+		spec.AutoDateHistogram = &na
+	}
+	if spec.VariableWidthHistogram != nil {
+		nv := *spec.VariableWidthHistogram
+		nv.Field = deniedField
+		spec.VariableWidthHistogram = &nv
+	}
+	if spec.Histogram != nil {
+		nh := *spec.Histogram
+		nh.Field = deniedField
+		nh.Script = nil
+		spec.Histogram = &nh
+	}
+	if spec.Range != nil {
+		nr := *spec.Range
+		nr.Field = deniedField
+		spec.Range = &nr
+	}
+	if spec.DateRange != nil {
+		nr := *spec.DateRange
+		nr.Field = deniedField
+		spec.DateRange = &nr
+	}
+	if spec.IPRange != nil {
+		nr := *spec.IPRange
+		nr.Field = deniedField
+		spec.IPRange = &nr
+	}
+	if spec.Composite != nil {
+		nc := *spec.Composite
+		nc.Sources = []map[string]esast.AggSpec{{"_denied": {Terms: &esast.TermsAggSpec{Field: deniedField}}}}
+		spec.Composite = &nc
+	}
+	if spec.Missing != nil {
+		nm := *spec.Missing
+		nm.Field = deniedField
+		spec.Missing = &nm
+	}
+	if spec.Nested != nil {
+		nn := *spec.Nested
+		nn.Path = deniedField
+		spec.Nested = &nn
+	}
+	if spec.DiversifiedSampler != nil {
+		nds := *spec.DiversifiedSampler
+		nds.Field = deniedField
+		spec.DiversifiedSampler = &nds
+	}
+	neutralMetric := func(m *esast.MetricAggSpec) *esast.MetricAggSpec {
+		if m == nil {
+			return nil
+		}
+		nm := *m
+		nm.Field = deniedField
+		nm.Script = nil
+		nm.Missing = nil
+		return &nm
+	}
+	spec.Cardinality = neutralMetric(spec.Cardinality)
+	spec.ValueCount = neutralMetric(spec.ValueCount)
+	spec.Avg = neutralMetric(spec.Avg)
+	spec.Sum = neutralMetric(spec.Sum)
+	spec.Min = neutralMetric(spec.Min)
+	spec.Max = neutralMetric(spec.Max)
+	spec.MedianAbsoluteDeviation = neutralMetric(spec.MedianAbsoluteDeviation)
+	spec.Stats = neutralMetric(spec.Stats)
+	spec.ExtendedStats = neutralMetric(spec.ExtendedStats)
+	spec.StringStats = neutralMetric(spec.StringStats)
+	spec.Boxplot = neutralMetric(spec.Boxplot)
+	spec.GeoCentroid = neutralMetric(spec.GeoCentroid)
+	spec.CartesianCentroid = neutralMetric(spec.CartesianCentroid)
+	if spec.WeightedAvg != nil {
+		nw := *spec.WeightedAvg
+		nw.Value.Field = deniedField
+		nw.Value.Script = nil
+		nw.Value.Missing = nil
+		nw.Weight.Field = deniedField
+		nw.Weight.Script = nil
+		nw.Weight.Missing = nil
+		spec.WeightedAvg = &nw
+	}
+	if spec.MatrixStats != nil {
+		nm := *spec.MatrixStats
+		nm.Fields = []string{deniedField}
+		spec.MatrixStats = &nm
+	}
+	if spec.TTest != nil {
+		nt := *spec.TTest
+		nt.A.Field = deniedField
+		nt.A.Script = nil
+		nt.B.Field = deniedField
+		nt.B.Script = nil
+		spec.TTest = &nt
+	}
+	if spec.Percentiles != nil {
+		np := *spec.Percentiles
+		np.Field = deniedField
+		np.Script = nil
+		np.Missing = nil
+		spec.Percentiles = &np
+	}
+	if spec.PercentileRanks != nil {
+		np := *spec.PercentileRanks
+		np.Field = deniedField
+		np.Script = nil
+		np.Missing = nil
+		spec.PercentileRanks = &np
+	}
+	if spec.TopMetrics != nil {
+		ntm := *spec.TopMetrics
+		ntm.Metrics = []esast.TopMetricsValSpec{{Field: deniedField}}
+		ntm.Sort = nil
+		spec.TopMetrics = &ntm
+	}
+	if spec.Rate != nil {
+		nr := *spec.Rate
+		nr.Field = deniedField
+		spec.Rate = &nr
+	}
+	if spec.GeoBounds != nil {
+		ng := *spec.GeoBounds
+		ng.Field = deniedField
+		spec.GeoBounds = &ng
+	}
+	if spec.CartesianBounds != nil {
+		ng := *spec.CartesianBounds
+		ng.Field = deniedField
+		spec.CartesianBounds = &ng
+	}
+	if spec.GeoLine != nil {
+		ng := *spec.GeoLine
+		ng.Point.Field = deniedField
+		if ng.Sort != nil {
+			s := *ng.Sort
+			s.Field = deniedField
+			ng.Sort = &s
+		}
+		spec.GeoLine = &ng
+	}
+	if spec.GeoDistance != nil {
+		ng := *spec.GeoDistance
+		ng.Field = deniedField
+		spec.GeoDistance = &ng
+	}
+	if spec.GeohashGrid != nil {
+		ng := *spec.GeohashGrid
+		ng.Field = deniedField
+		spec.GeohashGrid = &ng
+	}
+	if spec.GeotileGrid != nil {
+		ng := *spec.GeotileGrid
+		ng.Field = deniedField
+		spec.GeotileGrid = &ng
+	}
+	if spec.GeoHexGrid != nil {
+		ng := *spec.GeoHexGrid
+		ng.Field = deniedField
+		spec.GeoHexGrid = &ng
+	}
+	if spec.IPPrefix != nil {
+		ni := *spec.IPPrefix
+		ni.Field = deniedField
+		spec.IPPrefix = &ni
+	}
+	if spec.ScriptedMetric != nil {
+		spec.ScriptedMetric = &esast.ScriptedMetricAggSpec{
+			InitScript:    map[string]any{"source": "state.empty = true"},
+			MapScript:     map[string]any{"source": ""},
+			CombineScript: map[string]any{"source": "return null"},
+			ReduceScript:  map[string]any{"source": "return null"},
+		}
+	}
+	return spec
 }
 
 func redactQueryListForFLSR74(qs esast.QuerySlice, rule flsRuleR68, depth int) esast.QuerySlice {
@@ -397,18 +854,6 @@ func filterFieldListByFLSR74(fields []string, rule flsRuleR68) (kept []string, a
 		}
 	}
 	return kept, len(kept) == 0
-}
-
-func isASCIIAllDigitsR75(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 func unescapeLuceneTokenR74(s string) string {
@@ -557,7 +1002,7 @@ func queryStringHasDeniedFieldR75(q string, rule flsRuleR68) bool {
 		if field == "" {
 			return false
 		}
-		if isASCIIAllDigitsR75(field) && !isExceptedByFLSRulesR69(field, rule.excepts) && (!rule.hasGrant || len(rule.grants) > 0) {
+		if esast.IsAllASCIIDigits(field) && !isExceptedByFLSRulesR69(field, rule.excepts) && (!rule.hasGrant || len(rule.grants) > 0) {
 			return false
 		}
 		if len(tok) > colon+2 && tok[colon+1] == '/' && tok[colon+2] == '/' {
@@ -846,7 +1291,7 @@ func queryStringAllTermsExplicitlyFieldedR76(q string) bool {
 			return false
 		}
 		field := unescapeLuceneTokenR74(strings.TrimSpace(tok[:colon]))
-		if field == "" || field == "*" || field == "_all" || isASCIIAllDigitsR75(field) {
+		if field == "" || field == "*" || field == "_all" || esast.IsAllASCIIDigits(field) {
 			return false
 		}
 		sawClause = true
@@ -1037,13 +1482,30 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 	if cp.FunctionScore != nil {
 		nf := *cp.FunctionScore
 		nf.Query = rewriteQueryForFLSR74(nf.Query, rule, depth+1)
+		checkFuncSpecDenied := func(sc *esast.ScriptScoreFunctionSpec, fvf *esast.FieldValueFactorSpec, rs *esast.RandomScoreSpec, g, e, l *esast.DecayFunctionSpec) bool {
+			if sc != nil {
+				return true
+			}
+			if fvf != nil && !flsRuleAllowsFieldR74(fvf.Field, rule) {
+				return true
+			}
+			if rs != nil && rs.Field != "" && !flsRuleAllowsFieldR74(rs.Field, rule) {
+				return true
+			}
+			for _, dec := range []*esast.DecayFunctionSpec{g, e, l} {
+				if dec != nil && dec.Field != "" && !flsRuleAllowsFieldR74(dec.Field, rule) {
+					return true
+				}
+			}
+			return false
+		}
+		if checkFuncSpecDenied(nf.ScriptScore, nf.FieldValueFactor, nf.RandomScore, nf.Gauss, nf.Exp, nf.Linear) {
+			return matchNoneQueryWithNameR74(cp.Name)
+		}
 		if len(nf.Functions) > 0 {
 			fns := append([]esast.ScoreFunctionSpec(nil), nf.Functions...)
 			for i := range fns {
-				if fns[i].ScriptScore != nil {
-					return matchNoneQueryWithNameR74(cp.Name)
-				}
-				if fns[i].FieldValueFactor != nil && !flsRuleAllowsFieldR74(fns[i].FieldValueFactor.Field, rule) {
+				if checkFuncSpecDenied(fns[i].ScriptScore, fns[i].FieldValueFactor, fns[i].RandomScore, fns[i].Gauss, fns[i].Exp, fns[i].Linear) {
 					return matchNoneQueryWithNameR74(cp.Name)
 				}
 				if fns[i].Filter != nil {
@@ -1232,6 +1694,13 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 		}
 		cp.Pinned = &np
 	}
+	if cp.Rule != nil {
+		nr := *cp.Rule
+		if nr.Organic != nil {
+			nr.Organic = rewriteQueryForFLSR74(nr.Organic, rule, depth+1)
+		}
+		cp.Rule = &nr
+	}
 	if cp.SpanNear != nil {
 		ns := *cp.SpanNear
 		if len(ns.Clauses) > 0 {
@@ -1326,8 +1795,14 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 			return matchNoneQueryWithNameR74(cp.Name)
 		}
 	}
-	for f := range cp.TermsSet {
+	for f, entry := range cp.TermsSet {
 		if !flsRuleAllowsFieldR74(f, rule) {
+			return matchNoneQueryWithNameR74(cp.Name)
+		}
+		if entry.MinimumShouldMatchField != "" && !flsRuleAllowsFieldR74(entry.MinimumShouldMatchField, rule) {
+			return matchNoneQueryWithNameR74(cp.Name)
+		}
+		if entry.MinimumShouldMatchScript != nil && (rule.hasGrant || len(rule.excepts) > 0) {
 			return matchNoneQueryWithNameR74(cp.Name)
 		}
 	}
@@ -1415,8 +1890,15 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 	if cp.Percolate != nil && !flsRuleAllowsFieldR74(cp.Percolate.Field, rule) {
 		return matchNoneQueryWithNameR74(cp.Name)
 	}
-	if cp.SparseVector != nil && !flsRuleAllowsFieldR74(cp.SparseVector.Field, rule) {
-		return matchNoneQueryWithNameR74(cp.Name)
+	if cp.SparseVector != nil {
+		if !flsRuleAllowsFieldR74(cp.SparseVector.Field, rule) {
+			return matchNoneQueryWithNameR74(cp.Name)
+		}
+		if cp.SparseVector.Filter != nil {
+			ns := *cp.SparseVector
+			ns.Filter = rewriteQueryForFLSR74(ns.Filter, rule, depth+1)
+			cp.SparseVector = &ns
+		}
 	}
 	return &cp
 }

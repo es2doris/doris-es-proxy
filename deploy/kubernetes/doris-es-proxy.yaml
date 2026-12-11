@@ -43,7 +43,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: doris-es-proxy
-          image: ghcr.io/es2doris/doris-es-proxy:v0.32.0
+          image: ghcr.io/es2doris/doris-es-proxy:v0.33.0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -60,7 +60,7 @@ spec:
             - name: DORIS_DB
               value: "es_compat"
             - name: DORIS_DSN
-              value: "root:@tcp(doris-fe-service:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s"
+              value: "root:@tcp(doris-fe-service:9030)/?interpolateParams=true&timeout=5s&readTimeout=120s&writeTimeout=60s"
             - name: DORIS_HTTP
               value: "http://doris-fe-service:8030"
             - name: DORIS4_SEARCH_FN

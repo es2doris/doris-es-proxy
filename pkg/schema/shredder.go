@@ -4140,7 +4140,7 @@ func roundUpPartialISODate(t time.Time, s string, unitDelta time.Duration) (time
 }
 
 func isASCIIDigits4(s string) bool {
-	return len(s) == 4 && s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9' && s[2] >= '0' && s[2] <= '9' && s[3] >= '0' && s[3] <= '9'
+	return len(s) == 4 && esast.IsAllASCIIDigits(s)
 }
 
 func parseISODateString(s string) (time.Time, bool) {

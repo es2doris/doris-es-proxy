@@ -1596,23 +1596,27 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 			}
 
+			rawRDVal, hasExplicitRDField := body["role_descriptors"]
+			_, hasExplicitRDMap := rawRDVal.(map[string]any)
+			hasRoleDescsFlag := hasExplicitRDField && hasExplicitRDMap
 			if hasAnySecurity && !ownerIsStatic {
-				isRestrictedKeyCaller := !isGrant && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && len(callerP.roleDescriptors) > 0
+				isRestrictedKeyCaller := !isGrant && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && (len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors)
 				if isRestrictedKeyCaller {
 					callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
 					if !callerEffSuper {
-						if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
+						if rdMap, okRD := rawRDVal.(map[string]any); okRD && len(rdMap) > 0 {
 							if s.roleDescriptorsExceedRoleMapsLockedR69(rdMap, callerEffMaps) {
 								s.mu.Unlock()
 								writeESError(w, http.StatusForbidden, "security_exception",
 									fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", ownerUsername))
 								return
 							}
-						} else {
+						} else if !hasExplicitRDMap {
 							body["role_descriptors"] = deepCloneAnyR68(callerP.roleDescriptors)
+							hasRoleDescsFlag = len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors
 						}
 					}
-				} else if rdMap, okRD := body["role_descriptors"].(map[string]any); okRD && len(rdMap) > 0 {
+				} else if rdMap, okRD := rawRDVal.(map[string]any); okRD && len(rdMap) > 0 {
 					if s.roleDescriptorsExceedOwnerLockedR68(rdMap, ownerRoles) {
 						s.mu.Unlock()
 						writeESError(w, http.StatusForbidden, "security_exception",
@@ -1644,6 +1648,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				"expiration":             expVal,
 				"metadata":               deepCloneIngestValue(body["metadata"]),
 				"role_descriptors":       normRDs,
+				"__has_role_descriptors": hasRoleDescsFlag,
 				"__owner_roles_snapshot": ownerRolesSnap,
 				"__secret_pbkdf2":        secretPBKDF2,
 			}

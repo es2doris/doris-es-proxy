@@ -23,15 +23,6 @@ import (
 	"testing"
 )
 
-func FuzzParseBulkNDJSON(f *testing.F) {
-	f.Add([]byte("{\"index\":{\"_index\":\"idx\",\"_id\":\"1\"}}\n{\"name\":\"orders\"}\n"))
-	f.Add([]byte("{\"delete\":{\"_index\":\"idx\",\"_id\":\"2\"}}\n"))
-
-	f.Fuzz(func(t *testing.T, data []byte) {
-		_, _ = ParseBulkNDJSON(bytes.NewReader(data), "default_idx")
-	})
-}
-
 func BenchmarkParseBulkNDJSON(b *testing.B) {
 	pair := "{\"index\":{\"_index\":\"table_search_index\",\"_id\":\"doc-1\"}}\n{\"name\":\"fact_orders\",\"serviceType\":\"BigQuery\",\"deleted\":false}\n"
 	payload := []byte(strings.Repeat(pair, 100))

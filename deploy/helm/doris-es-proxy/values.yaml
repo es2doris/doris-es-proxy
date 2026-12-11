@@ -72,6 +72,8 @@ doris:
   maxIdleConns: 10
   connMaxLifetime: "5m"
   streamLoadTimeout: "60s"
+  readTimeout: "120s"
+  writeTimeout: "60s"
   httpReadTimeout: "60s"
   httpWriteTimeout: "120s"
   httpIdleTimeout: "120s"
