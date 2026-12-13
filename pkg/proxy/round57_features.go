@@ -4379,23 +4379,5 @@ func (s *Server) authorizeAPIKeyUpdateLockedR78(callerP *securityPrincipalR67, k
 		}
 		return true, ""
 	}
-	if callerP != nil && !canManageAll && !s.principalIsSuperuserLockedR67(callerP) {
-		callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
-		if !callerEffSuper && s.roleDescriptorsExceedRoleMapsLockedR69(normRD, callerEffMaps) {
-			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", callerP.username)
-		}
-		return true, ""
-	}
-	if callerP != nil && !s.principalIsSuperuserLockedR67(callerP) {
-		var ownerRoles []string
-		if uObj := s.securityUsers[kOwner]; uObj != nil {
-			ownerRoles = extractRolesListFromAnyR67(uObj["roles"])
-		} else if kOwner == "elastic" || (s.AllowTestFixtureAuth() && (kOwner == "test_admin" || kOwner == "x_pack_rest_user")) {
-			ownerRoles = []string{"superuser"}
-		}
-		if s.roleDescriptorsExceedOwnerLockedR68(normRD, ownerRoles) {
-			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]: requested role_descriptors exceed owner privileges", kOwner)
-		}
-	}
 	return true, ""
 }

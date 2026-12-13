@@ -1834,6 +1834,12 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	subRet := cloneRetrieverWithFilterR70(tsr.Retriever, tsr.Filter)
 	subReq := req.CloneWithRetriever(subRet)
 	subReq.MinScore = nil
+	subReq.PostFilter = nil
+	subReq.Collapse = nil
+	subReq.SearchAfter = nil
+	subReq.Sort = nil
+	subReq.Rescore = nil
+	subReq.Highlight = nil
 	zero := 0
 	subReq.From = &zero
 	subReq.Size = &fetchSize
@@ -1883,6 +1889,9 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		if tsr.MinScore != nil && sc < *tsr.MinScore {
 			continue
 		}
+		if req.MinScore != nil && sc < *req.MinScore {
+			continue
+		}
 		scored = append(scored, scoredHit{hit: hm, score: sc, orig: i})
 	}
 	sort.SliceStable(scored, func(i, j int) bool {
@@ -1892,24 +1901,27 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		return scored[i].orig < scored[j].orig
 	})
 
-	startIdx := from
-	if startIdx > len(scored) {
-		startIdx = len(scored)
-	}
-	endIdx := startIdx + size
-	if endIdx > len(scored) {
-		endIdx = len(scored)
-	}
-	paged := scored[startIdx:endIdx]
-	outHits := make([]map[string]any, 0, len(paged))
-	for i, sh := range paged {
+	orderedHits := make([]map[string]any, 0, len(scored))
+	for _, sh := range scored {
 		sh.hit["_score"] = sh.score
-		sh.hit["_rank"] = startIdx + i + 1
+		orderedHits = append(orderedHits, sh.hit)
+	}
+	outHits, totalAfterPost, maxScore := s.applyFusedPostProcessingR77(ctx, targets, req, orderedHits, from, size)
+	var subHighlightQueries []esast.Query
+	collectHighlightQueriesFromRetrieverR75(req.Retriever, &subHighlightQueries)
+	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
+
+	effFromRank := from
+	if len(req.SearchAfter) > 0 {
+		effFromRank = 0
+	}
+	for i, hm := range outHits {
+		hm["_rank"] = effFromRank + i + 1
 		if hideSource {
-			delete(sh.hit, "_source")
+			delete(hm, "_source")
 		} else if reFilterSource {
 			var rawSrcBytes json.RawMessage
-			switch sVal := sh.hit["_source"].(type) {
+			switch sVal := hm["_source"].(type) {
 			case json.RawMessage:
 				rawSrcBytes = sVal
 			case []byte:
@@ -1921,27 +1933,22 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 			}
 			if len(rawSrcBytes) > 0 {
 				var sc *schema.IndexSchema
-				if idxName, _ := sh.hit["_index"].(string); idxName != "" {
+				if idxName, _ := hm["_index"].(string); idxName != "" {
 					sc = s.getOrCompileReadOnlySchema(ctx, idxName)
 				}
 				if filteredSrc, okF := filterDocumentSourceRound59(rawSrcBytes, sc, origSource); okF {
-					sh.hit["_source"] = filteredSrc
+					hm["_source"] = filteredSrc
 				} else {
-					delete(sh.hit, "_source")
+					delete(hm, "_source")
 				}
 			}
 		}
-		outHits = append(outHits, sh.hit)
 	}
 	hitsEnv["hits"] = outHits
-	if len(scored) > 0 {
-		hitsEnv["max_score"] = scored[0].score
-	} else {
-		hitsEnv["max_score"] = nil
-	}
-	if tsr.MinScore != nil {
+	hitsEnv["max_score"] = maxScore
+	if tsr.MinScore != nil || req.MinScore != nil || req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 {
 		if totMap, okT := hitsEnv["total"].(map[string]any); okT {
-			totMap["value"] = int64(len(scored))
+			totMap["value"] = totalAfterPost
 		}
 	}
 	_ = httpReq

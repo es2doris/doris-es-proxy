@@ -1433,7 +1433,7 @@ func (t *Transpiler) resolveKNNANNFuncR67(
 		return "", "", false
 	}
 	isTopKNN := t.inTopLevelKNN || (t.topLevelQueryKNN != nil && kq == t.topLevelQueryKNN)
-	if !isTopKNN || nctx != nil || t.activeHasRescoreOrMinScore || kq == nil || kq.Similarity != nil {
+	if !isTopKNN || nctx != nil || t.activeHasRescoreOrMinScore || kq == nil || kq.Similarity != nil || kq.MinScore != nil || kq.MaxDistance != nil {
 		return "", "", false
 	}
 	if !t.isANNVectorColumnR70(b) {

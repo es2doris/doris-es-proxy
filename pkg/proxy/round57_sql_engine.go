@@ -2865,6 +2865,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			stmtCopy := *stmt
 			stmtCopy.where = nil
 			stmtCopy.orderBy = nil
+			stmtCopy.offset = 0
 			stmtForPush = &stmtCopy
 			if rawFilter, okF := body["filter"].(map[string]any); okF && len(rawFilter) > 0 {
 				if fq, okQ := parseFilterMapToQueryR74(rawFilter); okQ {
@@ -2887,6 +2888,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		if groupedPush != nil {
 			searchDSL = groupedPush.searchDSL
 		}
+		_, sqlOffsetPushed := searchDSL["from"]
 		dslBytes, _ := json.Marshal(searchDSL)
 		subReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, "/"+url.PathEscape(stmt.from)+"/_search", bytes.NewReader(dslBytes))
 		if reqErr != nil {
@@ -3201,7 +3203,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			})
 		}
 
-		if stmt.offset > 0 {
+		if stmt.offset > 0 && !sqlOffsetPushed {
 			if stmt.offset >= len(records) {
 				records = nil
 			} else {

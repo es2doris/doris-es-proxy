@@ -5823,7 +5823,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 		".isIPv4()", ".isIPv6()", ".getHostAddress()", ".toCanonicalString()", ".getAddress()", ".isLoopbackAddress()", ".isMulticastAddress()", ".isSiteLocalAddress()", ".isLinkLocalAddress()",
 		".exists()", ".remove()", ".deduplicate()", ".asBigInteger()", ".asLong()", ".asDate()", ".asGeoPoint()", ".asDouble()", ".asString()", ".asStrings()", ".doc()", ".docs()", ".iterator()",
 		".getAsBoolean()", ".run()", ".getMonthEnum()", ".toOffsetDateTime()", ".getChronology()", ".minLength()", ".maxLength()", ".firstMonthOfQuarter()",
-		".sha1()", ".sha256()", ".md5()", ".sha384()", ".sha512()",
+		".sha1()", ".sha256()", ".md5()", ".sha384()", ".sha512()", ".encodeBase64()", ".decodeBase64()", ".sum()",
 		".hasNext()", ".next()",
 	} {
 		if strings.HasSuffix(rhs, mSuffix) {
@@ -6565,6 +6565,28 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					sum := sha512.Sum512(raw)
 					return hex.EncodeToString(sum[:]), nil
 				}
+			case ".encodeBase64()":
+				raw := fmt.Sprintf("%v", recVal)
+				if (len(raw)+2)/3*4 > MaxPainlessStringBytes {
+					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes)}
+				}
+				return base64.StdEncoding.EncodeToString([]byte(raw)), nil
+			case ".decodeBase64()":
+				s := strings.TrimSpace(fmt.Sprintf("%v", recVal))
+				if len(s) > MaxPainlessStringBytes*2 {
+					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes)}
+				}
+				for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+					if dec, dErr := enc.DecodeString(s); dErr == nil {
+						if len(dec) > MaxPainlessStringBytes {
+							return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes)}
+						}
+						return string(dec), nil
+					}
+				}
+				return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "illegal base64 character"}
+			case ".sum()":
+				return sumPainlessSliceR78(recVal, "", nil, nil, 0)
 			case ".iterator()":
 				switch tv := recVal.(type) {
 				case *painlessIterator:
@@ -6986,7 +7008,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 	}
 
 	for _, mName := range []string{
-		".startsWith(", ".endsWith(", ".regionMatches(", ".containsAll(", ".removeAll(", ".retainAll(", ".removeIf(", ".forEach(", ".compute(", ".computeIfAbsent(", ".computeIfPresent(", ".merge(", ".contains(", ".containsKey(", ".containsValue(", ".getOrDefault(", ".getLong(", ".get(",
+		".startsWith(", ".endsWith(", ".regionMatches(", ".containsAll(", ".removeAll(", ".retainAll(", ".removeIf(", ".forEach(", ".each(", ".findAll(", ".collect(", ".any(", ".every(", ".sum(", ".groupBy(", ".compute(", ".computeIfAbsent(", ".computeIfPresent(", ".merge(", ".contains(", ".containsKey(", ".containsValue(", ".getOrDefault(", ".getLong(", ".get(",
 		".indexOf(", ".lastIndexOf(", ".charAt(", ".codePointAt(", ".getBytes(", ".repeat(", ".matches(", ".matcher(", ".find(", ".reset(", ".group(", ".start(", ".end(", ".replaceAll(", ".replaceFirst(",
 		".appendReplacement(", ".appendTail(", ".region(",
 		".append(", ".insert(", ".deleteCharAt(", ".delete(", ".setLength(", ".setCharAt(", ".subSequence(", ".ensureCapacity(",
@@ -7078,11 +7100,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			if shortCircuit || preErr != nil {
 				return preRecVal, preErr
 			}
-			if mName == ".forEach(" {
+			if mName == ".forEach(" || mName == ".each(" {
 				if err := execPainlessForEachWithRec(recExpr, argExpr, preRecVal, true, sourceMap, params, depth+1); err != nil {
 					return nil, err
 				}
-				return nil, nil
+				return preRecVal, nil
+			}
+			if mName == ".find(" || mName == ".findAll(" || mName == ".collect(" || mName == ".any(" || mName == ".every(" || mName == ".sum(" || mName == ".groupBy(" {
+				if _, isMatcher := preRecVal.(*painlessMatcher); !isMatcher {
+					return evalPainlessGroovyCollectionMethodR78(mName, preRecVal, argExpr, sourceMap, params, depth+1)
+				}
 			}
 			if mName == ".replaceAll(" && (findNextUnquotedSubstr(argExpr, "->", 0) > 0 || findTopLevelSubstrPainless(argExpr, "::") > 0) && len(splitTopLevelCommaPainless(argExpr)) == 1 {
 				if handled, err := execPainlessListReplaceAllWithRec(recExpr, argExpr, preRecVal, true, sourceMap, params, depth+1); err != nil {
@@ -14040,6 +14067,287 @@ func execPainlessListReplaceAllWithRec(recExpr, argExpr string, preRecVal any, h
 	return true, nil
 }
 
+func painlessTruthyBoolR78(v any) bool {
+	b, ok := v.(bool)
+	return ok && b
+}
+
+func evalPainlessGroovyLambdaR78(body string, pNames []string, el any, sourceMap, params map[string]any, depth int) (any, error) {
+	restoreVar := func(name string, had bool, prev any, hadVT bool, prevVT any, hadUC bool, prevUC any) {
+		if had {
+			params[name] = prev
+		} else {
+			delete(params, name)
+		}
+		if hadVT {
+			params["__var_type_"+name] = prevVT
+		} else {
+			delete(params, "__var_type_"+name)
+		}
+		if hadUC {
+			params["__user_var_class_"+name] = prevUC
+		} else {
+			delete(params, "__user_var_class_"+name)
+		}
+	}
+	if len(pNames) == 2 {
+		if em, okM := el.(map[string]any); okM {
+			p0, p1 := pNames[0], pNames[1]
+			pv0, hv0 := params[p0]
+			pvt0, hvt0 := params["__var_type_"+p0]
+			puc0, huc0 := params["__user_var_class_"+p0]
+			pv1, hv1 := params[p1]
+			pvt1, hvt1 := params["__var_type_"+p1]
+			puc1, huc1 := params["__user_var_class_"+p1]
+			params[p0] = em["key"]
+			delete(params, "__var_type_"+p0)
+			delete(params, "__user_var_class_"+p0)
+			params[p1] = em["value"]
+			delete(params, "__var_type_"+p1)
+			delete(params, "__user_var_class_"+p1)
+			res, err := evalPainlessLambdaBody(body, sourceMap, params, depth+1)
+			restoreVar(p1, hv1, pv1, hvt1, pvt1, huc1, puc1)
+			restoreVar(p0, hv0, pv0, hvt0, pvt0, huc0, puc0)
+			return res, err
+		}
+	}
+	if len(pNames) >= 1 && pNames[0] != "" {
+		p0 := pNames[0]
+		pv0, hv0 := params[p0]
+		pvt0, hvt0 := params["__var_type_"+p0]
+		puc0, huc0 := params["__user_var_class_"+p0]
+		params[p0] = el
+		delete(params, "__var_type_"+p0)
+		delete(params, "__user_var_class_"+p0)
+		res, err := evalPainlessLambdaBody(body, sourceMap, params, depth+1)
+		restoreVar(p0, hv0, pv0, hvt0, pvt0, huc0, puc0)
+		return res, err
+	}
+	return evalPainlessLambdaBody(body, sourceMap, params, depth+1)
+}
+
+func evalPainlessGroovyCollectionMethodR78(mName string, recVal any, argExpr string, sourceMap, params map[string]any, depth int) (any, error) {
+	if mName == ".sum(" {
+		return sumPainlessSliceR78(recVal, argExpr, sourceMap, params, depth)
+	}
+	budget := getOrInitEvalBudget(params)
+	var items []any
+	switch rv := recVal.(type) {
+	case nil:
+		return nil, &painlessExceptionError{exType: "NullPointerException", message: "cannot invoke method on null"}
+	case []any:
+		items = rv
+	case []string:
+		items = make([]any, len(rv))
+		for i, s := range rv {
+			items[i] = s
+		}
+	case []int64:
+		items = make([]any, len(rv))
+		for i, v := range rv {
+			items[i] = v
+		}
+	case []float64:
+		items = make([]any, len(rv))
+		for i, v := range rv {
+			items[i] = v
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(rv))
+		for k := range rv {
+			if !strings.HasPrefix(k, "__") {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		items = make([]any, 0, len(keys))
+		for _, k := range keys {
+			items = append(items, map[string]any{"key": k, "value": rv[k], "__is_entry": true})
+		}
+	default:
+		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unsupported receiver for %s", mName)}
+	}
+	lam := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(argExpr), 1)
+	arrowIdx := findNextUnquotedSubstr(lam, "->", 0)
+	if arrowIdx <= 0 {
+		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("expected lambda argument in %s", mName)}
+	}
+	pNames := parsePainlessLambdaHeader(lam[:arrowIdx])
+	body := strings.TrimSpace(lam[arrowIdx+2:])
+	if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {
+		body = strings.TrimSpace(body[1 : len(body)-1])
+	}
+	evalOne := func(el any) (any, error) {
+		return evalPainlessGroovyLambdaR78(body, pNames, el, sourceMap, params, depth)
+	}
+	switch mName {
+	case ".find(":
+		for _, el := range items {
+			res, err := evalOne(el)
+			if err != nil {
+				return nil, err
+			}
+			if painlessTruthyBoolR78(res) {
+				return el, nil
+			}
+		}
+		return nil, nil
+	case ".findAll(":
+		out := make([]any, 0)
+		for _, el := range items {
+			res, err := evalOne(el)
+			if err != nil {
+				return nil, err
+			}
+			if painlessTruthyBoolR78(res) {
+				if err := chargeBoundedSliceAllocationR78(budget, 1, "List"); err != nil {
+					return nil, err
+				}
+				out = append(out, el)
+			}
+		}
+		return out, nil
+	case ".collect(":
+		if err := chargeBoundedSliceAllocationR78(budget, len(items), "List"); err != nil {
+			return nil, err
+		}
+		out := make([]any, 0, len(items))
+		for _, el := range items {
+			res, err := evalOne(el)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, res)
+		}
+		return out, nil
+	case ".any(":
+		for _, el := range items {
+			res, err := evalOne(el)
+			if err != nil {
+				return nil, err
+			}
+			if painlessTruthyBoolR78(res) {
+				return true, nil
+			}
+		}
+		return false, nil
+	case ".every(":
+		for _, el := range items {
+			res, err := evalOne(el)
+			if err != nil {
+				return nil, err
+			}
+			if !painlessTruthyBoolR78(res) {
+				return false, nil
+			}
+		}
+		return true, nil
+	case ".groupBy(":
+		groups := make(map[string]any)
+		for _, el := range items {
+			keyVal, err := evalOne(el)
+			if err != nil {
+				return nil, err
+			}
+			kStr := encodePainlessMapKeyRound57(keyVal)
+			bucket, _ := groups[kStr].([]any)
+			if err := chargeBoundedSliceAllocationR78(budget, 1, "groupBy"); err != nil {
+				return nil, err
+			}
+			groups[kStr] = append(bucket, el)
+		}
+		return groups, nil
+	}
+	return nil, nil
+}
+
+func sumPainlessSliceR78(recVal any, argExpr string, sourceMap, params map[string]any, depth int) (any, error) {
+	if recVal == nil {
+		return nil, &painlessExceptionError{exType: "NullPointerException", message: "cannot invoke sum on null"}
+	}
+	items, ok := recVal.([]any)
+	if !ok {
+		switch rv := recVal.(type) {
+		case []int64:
+			var total int64
+			for _, v := range rv {
+				total += v
+			}
+			return total, nil
+		case []float64:
+			var total float64
+			for _, v := range rv {
+				total += v
+			}
+			return total, nil
+		}
+		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "unsupported receiver for sum"}
+	}
+	budget := getOrInitEvalBudget(params)
+	var sumInt int64
+	var sumFloat float64
+	hasFloat := false
+	argTrim := strings.TrimSpace(argExpr)
+	var pNames []string
+	var body string
+	if argTrim != "" {
+		lam := normalizeMethodReferenceToLambdaPainless(argTrim, 1)
+		arrowIdx := findNextUnquotedSubstr(lam, "->", 0)
+		if arrowIdx <= 0 {
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "expected lambda argument in sum"}
+		}
+		pNames = parsePainlessLambdaHeader(lam[:arrowIdx])
+		body = strings.TrimSpace(lam[arrowIdx+2:])
+		if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {
+			body = strings.TrimSpace(body[1 : len(body)-1])
+		}
+	}
+	for _, el := range items {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+		v := el
+		if argTrim != "" {
+			var err error
+			v, err = evalPainlessGroovyLambdaR78(body, pNames, el, sourceMap, params, depth)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if v == nil {
+			continue
+		}
+		switch nv := v.(type) {
+		case float64:
+			if !hasFloat {
+				sumFloat = float64(sumInt)
+				hasFloat = true
+			}
+			sumFloat += nv
+		case float32:
+			if !hasFloat {
+				sumFloat = float64(sumInt)
+				hasFloat = true
+			}
+			sumFloat += float64(nv)
+		default:
+			if iv, okI := toInt64Painless(nv); okI && !hasFloat {
+				sumInt += iv
+			} else if fv, okF := toFloat64(nv); okF {
+				if !hasFloat {
+					sumFloat = float64(sumInt)
+					hasFloat = true
+				}
+				sumFloat += fv
+			}
+		}
+	}
+	if hasFloat {
+		return sumFloat, nil
+	}
+	return sumInt, nil
+}
+
 func execPainlessForEachWithRec(recExpr, argExpr string, preRecVal any, hasPreRec bool, sourceMap, params map[string]any, depth int) error {
 	argExpr = normalizeMethodReferenceToLambdaPainless(argExpr, 1)
 	arrowIdx := findNextUnquotedSubstr(argExpr, "->", 0)
@@ -14784,10 +15092,15 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 						case []any, *painlessRangeStream, *painlessConcatStream:
 							st, tr, ok := parseStreamChainStepsPainless(rhs[dotIdx:])
 							if ok && len(st) > 0 && isStreamStepMethodPainless(st[0].name) && (st[0].name != "peek" || strings.TrimSpace(st[0].args) != "") {
-								steps = st
-								tailRest = tr
-								srcStream = vVal
-								matchedStaticStream = true
+								_, isSliceRec := vVal.([]any)
+								isGroovyDirect := isSliceRec && ((st[0].name == "collect" && (findNextUnquotedSubstr(st[0].args, "->", 0) > 0 || findTopLevelSubstrPainless(st[0].args, "::") > 0)) ||
+									(st[0].name == "sum" && strings.TrimSpace(st[0].args) != ""))
+								if !isGroovyDirect {
+									steps = st
+									tailRest = tr
+									srcStream = vVal
+									matchedStaticStream = true
+								}
 							}
 						}
 					}

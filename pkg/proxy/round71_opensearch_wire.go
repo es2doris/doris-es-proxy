@@ -226,10 +226,9 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 	respBytes := rec.Body.Bytes()
 	if rec.Code == http.StatusOK {
 		if rawProcs, hasProcs := pl["response_processors"].([]any); hasProcs && len(rawProcs) > 0 {
-			var respMap map[string]any
-			if json.Unmarshal(respBytes, &respMap) == nil && respMap != nil {
+			if respMap, okResp := decodeJSONMapWithNumbersR78(respBytes); okResp {
 				filteredProcs := rawProcs
-				if bytes.Contains(reqBody, []byte(`"hybrid"`)) {
+				if requestBodyHasHybridQueryR78(reqBody) {
 					filteredProcs = make([]any, 0, len(rawProcs))
 					for _, rp := range rawProcs {
 						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); isNorm {
@@ -255,6 +254,59 @@ func (s *Server) interceptSearchWithPipelineR71(w http.ResponseWriter, r *http.R
 	return true
 }
 
+func decodeJSONMapWithNumbersR78(raw []byte) (map[string]any, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, false
+	}
+	var m map[string]any
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&m); err != nil || m == nil {
+		return nil, false
+	}
+	return m, true
+}
+
+func jsonQueryNodeHasHybridR78(node any, depth int) bool {
+	if depth > 64 || node == nil {
+		return false
+	}
+	switch v := node.(type) {
+	case map[string]any:
+		if _, hasHybrid := v["hybrid"]; hasHybrid {
+			return true
+		}
+		for _, subKey := range []string{"bool", "must", "filter", "should", "must_not", "constant_score", "function_score", "boosting", "positive", "negative", "dis_max", "queries", "query"} {
+			if child, ok := v[subKey]; ok && jsonQueryNodeHasHybridR78(child, depth+1) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if jsonQueryNodeHasHybridR78(item, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requestBodyHasHybridQueryR78(body []byte) bool {
+	if !bytes.Contains(body, []byte(`"hybrid"`)) {
+		return false
+	}
+	m, ok := decodeJSONMapWithNumbersR78(body)
+	if !ok {
+		return false
+	}
+	q, hasQ := m["query"]
+	if !hasQ || q == nil {
+		return false
+	}
+	return jsonQueryNodeHasHybridR78(q, 0)
+}
+
 func unwrapSearchProcessorConfigR71(raw any, expectedKey string) (map[string]any, bool) {
 	m, ok := raw.(map[string]any)
 	if !ok || m == nil {
@@ -273,9 +325,11 @@ func applySearchPipelineRequestProcessorsR71(pl map[string]any, bodyBytes []byte
 	}
 	bodyMap := make(map[string]any)
 	if len(bytes.TrimSpace(bodyBytes)) > 0 {
-		if err := json.Unmarshal(bodyBytes, &bodyMap); err != nil {
+		decoded, okDec := decodeJSONMapWithNumbersR78(bodyBytes)
+		if !okDec {
 			return bodyBytes
 		}
+		bodyMap = decoded
 	}
 	for _, rawProc := range procs {
 		if nqCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "neural_query_enricher"); ok {
@@ -404,10 +458,7 @@ func applySearchPipelineResponseProcessorsWithBodyR75(procs []any, reqBody []byt
 		}
 		hitsWrapper["hits"] = hitsList
 	}
-	var reqMap map[string]any
-	if len(bytes.TrimSpace(reqBody)) > 0 {
-		_ = json.Unmarshal(reqBody, &reqMap)
-	}
+	reqMap, _ := decodeJSONMapWithNumbersR78(reqBody)
 	for _, rawProc := range procs {
 		if rnCfg, ok := unwrapSearchProcessorConfigR71(rawProc, "rename_field"); ok {
 			oldF, _ := rnCfg["field"].(string)

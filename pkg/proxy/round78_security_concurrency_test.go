@@ -86,9 +86,9 @@ func TestRound78_Sec_APIKeyCannotMintOAuth2TokenAndUpdateOwnershipCeiling(t *tes
 		t.Fatalf("expected error_details rejection on cross-user _bulk_update, got st=%d resp=%+v", st, bulkResp)
 	}
 
-	// 3. Alice cannot escalate her own key beyond her owner role ceiling.
-	if st, _, _ := doWireTestReq(t, h, http.MethodPut, "/_security/api_key/"+aliceKeyID, `{"role_descriptors":{"esc":{"cluster":["all"],"indices":[{"names":["*"],"privileges":["all"]}]}}}`, aliceHdr); st != http.StatusForbidden {
-		t.Fatalf("expected 403 for privilege escalation on own api_key update, got %d", st)
+	// 3. Restricted API key cannot escalate its own role_descriptors beyond caller privileges.
+	if st, _, _ := doWireTestReq(t, h, http.MethodPut, "/_security/api_key/"+aliceKeyID, `{"role_descriptors":{"esc":{"cluster":["all"],"indices":[{"names":["*"],"privileges":["all"]}]}}}`, map[string]string{"Authorization": "ApiKey " + aliceKeyEnc}); st != http.StatusForbidden {
+		t.Fatalf("expected 403 when restricted API key tries to escalate role_descriptors, got %d", st)
 	}
 
 	// 4. Restricted API key cannot reset role_descriptors: {} to inherit owner's broader role.
@@ -96,7 +96,15 @@ func TestRound78_Sec_APIKeyCannotMintOAuth2TokenAndUpdateOwnershipCeiling(t *tes
 		t.Fatalf("expected 403 when restricted API key tries to clear role_descriptors, got %d", st)
 	}
 
-	// 5. Alice (password owner, non-restricted key) CAN still reset role_descriptors: {} on her own key.
+	// 5. Alice (password owner) can update role_descriptors including broader cluster=["all"], and effective key privileges stay intersected with Alice's owner role.
+	if st, _, _ := doWireTestReq(t, h, http.MethodPut, "/_security/api_key/"+aliceKeyID, `{"role_descriptors":{"own":{"cluster":["all"],"indices":[{"names":["pub_*"],"privileges":["all"]}]}}}`, aliceHdr); st != http.StatusOK {
+		t.Fatalf("expected 200 when password owner updates own key role_descriptors, got %d", st)
+	}
+	if st, hpResp, _ := doWireTestReq(t, h, http.MethodPost, "/_security/user/_has_privileges", `{"cluster":["all"]}`, map[string]string{"Authorization": "ApiKey " + aliceKeyEnc}); st != http.StatusOK || hpResp["has_all_requested"] != false {
+		t.Fatalf("expected owner-role intersection to cap updated API key privileges, got st=%d resp=%+v", st, hpResp)
+	}
+
+	// 6. Alice (password owner, non-restricted key) CAN still reset role_descriptors: {} on her own key.
 	if st, _, _ := doWireTestReq(t, h, http.MethodPut, "/_security/api_key/"+aliceKeyID, `{"role_descriptors":{}}`, aliceHdr); st != http.StatusOK {
 		t.Fatalf("expected 200 when non-restricted owner resets own role_descriptors, got %d", st)
 	}

@@ -69,7 +69,8 @@ func TestRound77_FlatSearchAfterAndBoolWrappedKNNANN(t *testing.T) {
 		t.Fatalf("expected LIMIT 5 OFFSET 0, got:\n%s", flatPlan.HitsSQL)
 	}
 
-	// 2. track_total_hits: true keeps _scored wrapper so _total_hits counts pre-after docs
+	// 2. Round 78: track_total_hits: true also uses flat search_after with CAST(-1 AS BIGINT) AS _total_hits (count runs in parallel),
+	// whereas sorting by _score keeps the _scored wrapper.
 	var trackedReq esast.SearchRequest
 	if err := json.Unmarshal([]byte(`{
 		"size": 5,
@@ -83,8 +84,24 @@ func TestRound77_FlatSearchAfterAndBoolWrappedKNNANN(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSearchPlan tracked search_after failed: %v", err)
 	}
-	if !strings.Contains(trackedPlan.HitsSQL, ") `_scored`") || !strings.Contains(trackedPlan.HitsSQL, "COUNT(*) OVER()") {
-		t.Fatalf("expected _scored wrapper when track_total_hits=true, got:\n%s", trackedPlan.HitsSQL)
+	if strings.Contains(trackedPlan.HitsSQL, ") `_scored`") || !strings.Contains(trackedPlan.HitsSQL, "CAST(-1 AS BIGINT) AS `_total_hits`") {
+		t.Fatalf("expected flat search_after with sentinel _total_hits when track_total_hits=true, got:\n%s", trackedPlan.HitsSQL)
+	}
+	var scoreTrackedReq esast.SearchRequest
+	if err := json.Unmarshal([]byte(`{
+		"size": 5,
+		"track_total_hits": true,
+		"sort": ["_score", {"_id": "asc"}],
+		"search_after": [1.0, "doc-2"]
+	}`), &scoreTrackedReq); err != nil {
+		t.Fatalf("unmarshal scoreTrackedReq: %v", err)
+	}
+	scoreTrackedPlan, err := tr.BuildSearchPlan(&scoreTrackedReq)
+	if err != nil {
+		t.Fatalf("BuildSearchPlan score tracked search_after failed: %v", err)
+	}
+	if !strings.Contains(scoreTrackedPlan.HitsSQL, ") `_scored`") || !strings.Contains(scoreTrackedPlan.HitsSQL, "COUNT(*) OVER()") {
+		t.Fatalf("expected _scored wrapper when sorting by _score with search_after, got:\n%s", scoreTrackedPlan.HitsSQL)
 	}
 
 	// 3. bool-wrapped knn uses l2_distance_approximate ANN pushdown
