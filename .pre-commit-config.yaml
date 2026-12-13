@@ -42,7 +42,7 @@ repos:
         name: go mod tidy check
         entry: bash -c 'go mod tidy -diff && go -C e2e/sdkconformance mod tidy -diff'
         language: system
-        types: [go]
+        files: '(^|/)go\.(mod|sum)$|\.go$'
         pass_filenames: false
 
       - id: asf-headers

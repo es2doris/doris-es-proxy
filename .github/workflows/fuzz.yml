@@ -69,9 +69,13 @@ jobs:
           - pkg: ./pkg/proxy
             filter: "^FuzzRound7[0-4]"
           - pkg: ./pkg/proxy
-            filter: "^FuzzRound7[5-9]"
+            filter: "^FuzzRound7[5-6]"
           - pkg: ./pkg/proxy
-            filter: "^Fuzz[S-Z]"
+            filter: "^FuzzRound7[7-9]"
+          - pkg: ./pkg/proxy
+            filter: "^FuzzS"
+          - pkg: ./pkg/proxy
+            filter: "^Fuzz[T-Z]"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
