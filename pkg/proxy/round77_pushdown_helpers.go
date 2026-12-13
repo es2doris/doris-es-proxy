@@ -21,6 +21,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
+	"math"
+	"net/http"
 	"strings"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
@@ -331,6 +334,19 @@ func searchRequestUsesRuntimeFieldsR77(
 		if runtimeFieldNameMatchesPatternR77(req.Collapse.Field, rtNames) {
 			return true
 		}
+		if innerHitsListUseRuntimeFieldR78(req.Collapse.InnerHits, rtNames) {
+			return true
+		}
+	}
+	for i := range req.KNN {
+		if runtimeFieldNameMatchesPatternR77(req.KNN[i].Field, rtNames) {
+			return true
+		}
+		for j := range req.KNN[i].Filter {
+			if queryUsesRuntimeFieldR77(&req.KNN[i].Filter[j], rtNames) {
+				return true
+			}
+		}
 	}
 	if req.Highlight != nil {
 		for f := range req.Highlight.Fields {
@@ -401,6 +417,72 @@ func searchRequestUsesRuntimeFieldsR77(
 	return aggsUseRuntimeFieldR77(req.EffectiveAggs(), rtNames)
 }
 
+func innerHitsListUseRuntimeFieldR78(ihs []esast.InnerHitsSpec, rtNames map[string]struct{}) bool {
+	for _, ih := range ihs {
+		for _, fSpec := range ih.Fields {
+			if runtimeFieldNameMatchesPatternR77(fSpec.Field, rtNames) {
+				return true
+			}
+		}
+		for _, dv := range ih.DocvalueFields {
+			if runtimeFieldNameMatchesPatternR77(dv.Field, rtNames) {
+				return true
+			}
+		}
+		if ih.Highlight != nil {
+			for f := range ih.Highlight.Fields {
+				if runtimeFieldNameMatchesPatternR77(f, rtNames) {
+					return true
+				}
+			}
+			if queryUsesRuntimeFieldR77(ih.Highlight.HighlightQuery, rtNames) {
+				return true
+			}
+		}
+		for _, sSpec := range ih.Sort {
+			if runtimeFieldNameMatchesPatternR77(sSpec.Entry.Field, rtNames) {
+				return true
+			}
+			if sSpec.Entry.Script != nil {
+				if raw, err := json.Marshal(sSpec.Entry.Script); err == nil {
+					var generic any
+					if json.Unmarshal(raw, &generic) == nil && jsonQueryNodeUsesRuntimeFieldR77(generic, rtNames, 0) {
+						return true
+					}
+				}
+				src, _ := extractScriptSourceAndParams(sSpec.Entry.Script)
+				if scriptMentionsAnyRuntimeFieldR77(src, "", rtNames) {
+					return true
+				}
+			}
+		}
+		for _, sf := range ih.ScriptFields {
+			if sf == nil {
+				continue
+			}
+			if raw, err := json.Marshal(sf); err == nil {
+				var generic any
+				if json.Unmarshal(raw, &generic) == nil && jsonQueryNodeUsesRuntimeFieldR77(generic, rtNames, 0) {
+					return true
+				}
+			}
+			src, _ := extractScriptSourceAndParams(sf)
+			if scriptMentionsAnyRuntimeFieldR77(src, "", rtNames) {
+				return true
+			}
+		}
+		if ih.Collapse != nil {
+			if runtimeFieldNameMatchesPatternR77(ih.Collapse.Field, rtNames) {
+				return true
+			}
+			if innerHitsListUseRuntimeFieldR78(ih.Collapse.InnerHits, rtNames) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Server) applyFusedPostProcessingR77(
 	ctx context.Context,
 	targets []string,
@@ -440,7 +522,7 @@ func (s *Server) applyFusedPostProcessingR77(
 		srcBytes, _ := json.Marshal(hm["_source"])
 		var docMap map[string]any
 		if m, okM := hm["_source"].(map[string]any); okM && m != nil {
-			docMap = m
+			docMap = maps.Clone(m)
 		} else if len(srcBytes) > 0 && string(srcBytes) != "null" {
 			dec := json.NewDecoder(bytes.NewReader(srcBytes))
 			dec.UseNumber()
@@ -513,10 +595,10 @@ func (s *Server) applyFusedPostProcessingR77(
 	}
 
 	effSorts := transpiler.EffectiveSortsForRequest(req)
-	if (len(req.Sort) > 0 || len(req.SearchAfter) > 0) && len(orderedHits) > 0 {
-		rows := make([]HitRow, 0, len(orderedHits))
-		queues := make(map[string][]map[string]any, len(orderedHits))
-		for _, hm := range orderedHits {
+	sortAndExtractHits := func(inputHits []map[string]any, applySearchAfter, computeSort bool) []map[string]any {
+		rows := make([]HitRow, 0, len(inputHits))
+		queues := make(map[string][]map[string]any, len(inputHits))
+		for _, hm := range inputHits {
 			if hm == nil {
 				continue
 			}
@@ -528,7 +610,7 @@ func (s *Server) applyFusedPostProcessingR77(
 		if len(req.Sort) > 0 {
 			sortHitRowsSchwartzianR75(rows, effSorts, schemaCache, primarySchema, false)
 		}
-		if len(req.SearchAfter) > 0 {
+		if applySearchAfter && len(req.SearchAfter) > 0 {
 			afterFiltered := make([]HitRow, 0, len(rows))
 			for _, hr := range rows {
 				hitSchema := hr.Schema
@@ -548,7 +630,7 @@ func (s *Server) applyFusedPostProcessingR77(
 			if hm == nil {
 				continue
 			}
-			if len(req.Sort) > 0 {
+			if computeSort && len(req.Sort) > 0 {
 				hitSchema := hr.Schema
 				if hitSchema == nil {
 					hitSchema = primarySchema
@@ -557,7 +639,21 @@ func (s *Server) applyFusedPostProcessingR77(
 			}
 			reordered = append(reordered, hm)
 		}
-		orderedHits = reordered
+		return reordered
+	}
+
+	if len(req.Sort) > 0 && len(orderedHits) > 0 {
+		hasAfterOrCollapse := len(req.SearchAfter) > 0 || (req.Collapse != nil && req.Collapse.Field != "")
+		if req.Collapse != nil && req.Collapse.Field != "" {
+			// Sort first so collapse keeps the highest-ranked hit per group; search_after runs after collapse.
+			orderedHits = sortAndExtractHits(orderedHits, false, false)
+		} else if !hasAfterOrCollapse {
+			orderedHits = sortAndExtractHits(orderedHits, false, true)
+		}
+	}
+	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
+	if (len(req.SearchAfter) > 0 || (len(req.Sort) > 0 && req.Collapse != nil && req.Collapse.Field != "")) && len(orderedHits) > 0 {
+		orderedHits = sortAndExtractHits(orderedHits, true, true)
 	}
 
 	totalAfterPost := int64(len(orderedHits))
@@ -580,4 +676,252 @@ func (s *Server) applyFusedPostProcessingR77(
 		outHits = []map[string]any{}
 	}
 	return outHits, totalAfterPost, maxScore
+}
+
+func (s *Server) canPushSliceRequestR78(
+	targets []string,
+	schemasByIndex map[string]*schema.IndexSchema,
+	req *esast.SearchRequest,
+) bool {
+	if s == nil || req == nil || req.Slice == nil || req.Slice.Max <= 1 || len(targets) == 0 {
+		return false
+	}
+	sf := strings.TrimSpace(req.Slice.Field)
+	for _, tName := range targets {
+		nShards, _, _ := s.getIndexShardAndReplicaCounts(tName)
+		if nShards >= req.Slice.Max {
+			return false
+		}
+		if len(s.getUnrefreshedDocsForIndex(tName)) > 0 {
+			return false
+		}
+		if sf != "" && sf != "_id" {
+			sc := schemasByIndex[tName]
+			if sc == nil {
+				return false
+			}
+			b := sc.ResolveEffectiveField(sf, false)
+			if b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" || sc.AutoPartitionColumn == b.ColumnName {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func aggsHaveOtherRuntimeOnlyFeaturesExceptTopAutoDateR78(aggs map[string]esast.AggSpec, isTopLevel bool) (hasTopAutoDate bool, hasOtherRuntime bool) {
+	for _, spec := range aggs {
+		if spec.AutoDateHistogram != nil {
+			if !isTopLevel {
+				return false, true
+			}
+			hasTopAutoDate = true
+		}
+		if spec.SignificantText != nil || spec.CategorizeText != nil || spec.FrequentItemSets != nil ||
+			(spec.IsSignificantTerms() && spec.EffectiveTerms() != nil && (spec.EffectiveTerms().BackgroundFilter != nil || spec.EffectiveTerms().PValue != nil)) {
+			return false, true
+		}
+		if spec.Composite != nil {
+			for _, sm := range spec.Composite.Sources {
+				for _, cs := range sm {
+					if cs.GeotileGrid != nil {
+						return false, true
+					}
+				}
+			}
+		}
+		if sub := spec.SubAggs(); len(sub) > 0 {
+			_, subOther := aggsHaveOtherRuntimeOnlyFeaturesExceptTopAutoDateR78(sub, false)
+			if subOther {
+				return false, true
+			}
+		}
+	}
+	return hasTopAutoDate, false
+}
+
+func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
+	ctx context.Context,
+	httpReq *http.Request,
+	targets []string,
+	req *esast.SearchRequest,
+	aliasFilters map[string]*esast.Query,
+	rawSchemas map[string]*schema.IndexSchema,
+) (*esast.SearchRequest, map[string]string) {
+	if s == nil || s.backend == nil || req == nil || len(targets) == 0 {
+		return nil, nil
+	}
+	effAggs := req.EffectiveAggs()
+	if len(effAggs) == 0 {
+		return nil, nil
+	}
+	hasTopAutoDate, hasOtherRuntime := aggsHaveOtherRuntimeOnlyFeaturesExceptTopAutoDateR78(effAggs, true)
+	if !hasTopAutoDate || hasOtherRuntime {
+		return nil, nil
+	}
+	autoAggs := make(map[string]*esast.AutoDateHistogramAggSpec)
+	boundsAggs := make(map[string]esast.AggSpec)
+	for aggName, spec := range effAggs {
+		if spec.AutoDateHistogram == nil {
+			continue
+		}
+		adh := spec.AutoDateHistogram
+		if adh.Field == "" || adh.Script != nil || strings.ContainsAny(adh.Field, "*?") {
+			return nil, nil
+		}
+		for _, tName := range targets {
+			sc := rawSchemas[tName]
+			if sc == nil || len(s.getUnrefreshedDocsForIndex(tName)) > 0 {
+				return nil, nil
+			}
+			b := sc.ResolveEffectiveField(adh.Field, false)
+			if b.ESType != "date" && b.ESType != "date_nanos" {
+				return nil, nil
+			}
+		}
+		autoAggs[aggName] = adh
+		boundsAggs["__r78_adh_min_"+aggName] = esast.AggSpec{Min: &esast.MetricAggSpec{Field: adh.Field}}
+		boundsAggs["__r78_adh_max_"+aggName] = esast.AggSpec{Max: &esast.MetricAggSpec{Field: adh.Field}}
+	}
+	if len(autoAggs) == 0 {
+		return nil, nil
+	}
+	zero := 0
+	minVals := make(map[string]float64, len(autoAggs))
+	maxVals := make(map[string]float64, len(autoAggs))
+	hasMin := make(map[string]bool, len(autoAggs))
+	hasMax := make(map[string]bool, len(autoAggs))
+	for _, tName := range targets {
+		sc := rawSchemas[tName]
+		boundsReq := &esast.SearchRequest{
+			From:           &zero,
+			Size:           &zero,
+			TrackTotalHits: false,
+			Query:          req.Query,
+			PostFilter:     req.PostFilter,
+			Aggs:           boundsAggs,
+		}
+		boundsPtr := applyIndexAliasFilter(boundsReq, aliasFilters[tName])
+		trOpts := s.effectiveTranspileOptsForIndexR62Search(httpReq, tName, sc, nil)
+		trOpts.CallerSize = 0
+		plan, err := transpiler.NewTranspiler(sc, trOpts).BuildSearchPlan(boundsPtr)
+		if err != nil || plan.AggsSQL == "" {
+			return nil, nil
+		}
+		rows, qErr := s.backend.QueryAggs(ctx, plan.AggsSQL)
+		if qErr != nil {
+			if isTableNotFoundError(qErr) {
+				continue
+			}
+			return nil, nil
+		}
+		for _, r := range rows {
+			if strings.HasPrefix(r.AggName, "__r78_adh_min_") {
+				name := strings.TrimPrefix(r.AggName, "__r78_adh_min_")
+				if !math.IsNaN(r.Value) && !hasMin[name] || r.Value < minVals[name] {
+					if !math.IsNaN(r.Value) && r.effectiveCount() > 0 {
+						minVals[name] = r.Value
+						hasMin[name] = true
+					}
+				}
+			} else if strings.HasPrefix(r.AggName, "__r78_adh_max_") {
+				name := strings.TrimPrefix(r.AggName, "__r78_adh_max_")
+				if !math.IsNaN(r.Value) && r.effectiveCount() > 0 && (!hasMax[name] || r.Value > maxVals[name]) {
+					maxVals[name] = r.Value
+					hasMax[name] = true
+				}
+			}
+		}
+	}
+
+	intervals := make(map[string]string, len(autoAggs))
+	newAggs := make(map[string]esast.AggSpec, len(effAggs))
+	for aggName, spec := range effAggs {
+		adh := spec.AutoDateHistogram
+		if adh == nil {
+			newAggs[aggName] = spec
+			continue
+		}
+		var minTS, maxTS int64
+		if hasMin[aggName] && hasMax[aggName] {
+			minTS = int64(minVals[aggName])
+			maxTS = int64(maxVals[aggName])
+		}
+		loc := resolveAutoDateTimeZoneLocR62Search(adh.TimeZone)
+		cand := selectAutoDateCandR62Search(minTS, maxTS, adh.EffectiveBuckets(), adh.MinimumInterval, loc)
+		if cand.calYear > 1 {
+			return nil, nil
+		}
+		dh := &esast.DateHistogramAggSpec{
+			Field:    adh.Field,
+			Format:   adh.Format,
+			TimeZone: adh.TimeZone,
+			Missing:  adh.Missing,
+		}
+		switch {
+		case cand.calMonth == 1:
+			dh.CalendarInterval = "month"
+		case cand.calMonth == 3:
+			dh.CalendarInterval = "quarter"
+		case cand.calYear == 1:
+			dh.CalendarInterval = "year"
+		default:
+			dh.FixedInterval = cand.label
+		}
+		specCopy := spec
+		specCopy.AutoDateHistogram = nil
+		specCopy.DateHistogram = dh
+		newAggs[aggName] = specCopy
+		intervals[aggName] = cand.label
+	}
+	rewrittenReq := *req
+	rewrittenReq.Aggs = newAggs
+	rewrittenReq.Aggregations = nil
+	return &rewrittenReq, intervals
+}
+
+func queryUsesFulltextBM25ScoringR78(q *esast.Query) bool {
+	if q == nil || q.ConstantScore != nil {
+		return false
+	}
+	if len(q.Match) > 0 || len(q.MatchPhrase) > 0 || len(q.MatchPhrasePrefix) > 0 ||
+		len(q.MatchBoolPrefix) > 0 || len(q.Common) > 0 || q.MultiMatch != nil ||
+		q.CombinedFields != nil || q.QueryString != nil || q.SimpleQueryString != nil ||
+		q.MoreLikeThis != nil || len(q.Intervals) > 0 || len(q.SpanTerm) > 0 ||
+		q.SpanNear != nil || q.SpanOr != nil || q.SpanNot != nil || q.SpanFirst != nil ||
+		q.SpanMulti != nil || q.SpanContaining != nil || q.SpanWithin != nil ||
+		q.FieldMaskingSpan != nil || len(q.Fuzzy) > 0 || len(q.TermsSet) > 0 {
+		return true
+	}
+	if q.Bool != nil {
+		for i := range q.Bool.Must {
+			if queryUsesFulltextBM25ScoringR78(&q.Bool.Must[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.Should {
+			if queryUsesFulltextBM25ScoringR78(&q.Bool.Should[i]) {
+				return true
+			}
+		}
+	}
+	if q.DisMax != nil {
+		for i := range q.DisMax.Queries {
+			if queryUsesFulltextBM25ScoringR78(&q.DisMax.Queries[i]) {
+				return true
+			}
+		}
+	}
+	if q.Boosting != nil {
+		if queryUsesFulltextBM25ScoringR78(&q.Boosting.Positive) || queryUsesFulltextBM25ScoringR78(&q.Boosting.Negative) {
+			return true
+		}
+	}
+	if q.FunctionScore != nil && queryUsesFulltextBM25ScoringR78(q.FunctionScore.Query) {
+		return true
+	}
+	if q.Nested != nil && queryUsesFulltextBM25ScoringR78(&q.Nested.Query) {
+		return true
+	}
+	return false
 }

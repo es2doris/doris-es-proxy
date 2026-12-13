@@ -1907,6 +1907,9 @@ func (s *Server) withSyncByQueryTaskRound61(
 	taskCtx, cancelFn := context.WithCancel(r.Context())
 	reg := s.getTaskRegistry()
 	entry := reg.register(action, desc, rps, hdrs, cancelFn)
+	if sp := securityPrincipalFromRequestR67(r); sp != nil {
+		entry.ownerUsername = sp.username
+	}
 	if slicesCount > 1 {
 		entry.mu.Lock()
 		entry.slices = buildInitialSliceProgressListRound61(slicesCount, rps)

@@ -246,7 +246,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	includeNamedQueriesScore := false
 	if r.URL.Query().Has("include_named_queries_score") {
 		rawINQS := r.URL.Query().Get("include_named_queries_score")
-		parsedINQS, okINQS := parseStrictESBoolR61Search(rawINQS)
+		parsedINQS, okINQS := parseStrictESBoolValueRound59(rawINQS)
 		if !okINQS {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Failed to parse value [%s] as only [true] or [false] are allowed.", rawINQS))
 			return
@@ -1110,7 +1110,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			if len(pitTargets) == 0 && targetIdx != "" && !hasExclusionOrWildcard(targetIdx) {
 				pitTargets = []string{s.resolveIndexName(targetIdx)}
 			}
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, pitTargets, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, pitTargets, []string{"read", "manage", "all"}); rbacSt != 0 {
 				responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
 				continue
 			}
@@ -1119,7 +1119,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			if len(earlyTargets) == 0 && targetIdx != "" && !hasExclusionOrWildcard(targetIdx) {
 				earlyTargets = []string{s.resolveIndexName(targetIdx)}
 			}
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, earlyTargets, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, earlyTargets, []string{"read", "manage", "all"}); rbacSt != 0 {
 				responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
 				continue
 			}
@@ -1164,6 +1164,12 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 						if (isClosed && ewClosed) || (!isClosed && ewOpen) {
 							stateFiltered = append(stateFiltered, t)
 						}
+					}
+					if authFiltered, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, stateFiltered, []string{"read", "manage", "all"}); rbacSt != 0 {
+						responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
+						continue
+					} else {
+						stateFiltered = authFiltered
 					}
 					if len(stateFiltered) == 0 {
 						if !effAllowNoIndices {
@@ -1262,7 +1268,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 		if msearchPipeline != nil {
 			if rawProcs, hasProcs := msearchPipeline["response_processors"].([]any); hasProcs && len(rawProcs) > 0 {
 				filteredProcs := rawProcs
-				if bytes.Contains(bodyLine, []byte(`"hybrid"`)) {
+				if requestBodyHasHybridQueryR78(bodyLine) {
 					filteredProcs = make([]any, 0, len(rawProcs))
 					for _, rp := range rawProcs {
 						if _, isNorm := unwrapSearchProcessorConfigR71(rp, "normalization-processor"); isNorm {
@@ -1787,17 +1793,33 @@ func (s *Server) executeSearchRequest(
 	for k, v := range req.RuntimeMappings {
 		combinedRuntimeFields[k] = v
 	}
+	rawSchemasByIdxR78 := make(map[string]*schema.IndexSchema, len(targets))
 	for _, indexName := range targets {
-		if sc := s.getOrCompileReadOnlySchema(ctx, indexName); sc != nil && sc.RawMapping != nil {
-			for k, v := range sc.RawMapping.Runtime {
-				if _, exists := combinedRuntimeFields[k]; !exists {
-					combinedRuntimeFields[k] = v
+		if sc := s.getOrCompileReadOnlySchema(ctx, indexName); sc != nil {
+			rawSchemasByIdxR78[indexName] = sc
+			if sc.RawMapping != nil {
+				for k, v := range sc.RawMapping.Runtime {
+					if _, exists := combinedRuntimeFields[k]; !exists {
+						combinedRuntimeFields[k] = v
+					}
 				}
 			}
 		}
 	}
+	var autoDateIntervalsR78 map[string]string
 	reqHasRuntimeMappings := len(combinedRuntimeFields) > 0 && searchRequestUsesRuntimeFieldsR77(req, nil, aliasFilters, combinedRuntimeFields)
-	needsRuntimeScriptEval := req.Slice != nil || reqHasRuntimeMappings || queryHasRuntimeScript(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) || queryHasRuntimeScript(req.PostFilter) || sortsHaveScript(req.Sort) || aggsHaveRuntimeScript(req.EffectiveAggs()) || aggsHaveTSDBCounterRateR66(rawSchemasForVal, req.EffectiveAggs()) || aggsHaveAutoDateOrSignificantTextR62Search(req.EffectiveAggs()) || aggsHaveStringStatsR65(req.EffectiveAggs()) || aggsHaveHDRPercentilesRound60(req.EffectiveAggs()) || aggsHaveCumulativeCardinalityR65(req.EffectiveAggs()) || (schemasHaveDocCountOrDownsampleR66(rawSchemasForVal) && len(req.EffectiveAggs()) > 0) || searchReqNeedsSpatialEvalR64(targets, rawSchemasForVal, req, aliasFilters) || queryHasMinScore(req.Query) || aliasFiltersHaveMinScore(aliasFilters) || (req.MinScore != nil && (size == 0 || queryHasRuntimeScript(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) || queryHasNestedScoring(req.Query) || len(req.IndicesBoost) > 0)) || (queryHasNestedScoring(req.Query) && (req.Collapse != nil || len(req.SearchAfter) > 0))
+	if !reqHasRuntimeMappings && !queryHasRuntimeScript(req.Query) && !aliasFiltersHaveRuntimeScript(aliasFilters) &&
+		!queryHasRuntimeScript(req.PostFilter) && !sortsHaveScript(req.Sort) && !searchReqNeedsSpatialEvalR64(targets, rawSchemasForVal, req, aliasFilters) &&
+		!aggsHaveRuntimeScript(req.EffectiveAggs()) && !aggsHaveTSDBCounterRateR66(rawSchemasForVal, req.EffectiveAggs()) &&
+		!aggsHaveStringStatsR65(req.EffectiveAggs()) && !aggsHaveHDRPercentilesRound60(req.EffectiveAggs()) &&
+		!aggsHaveCumulativeCardinalityR65(req.EffectiveAggs()) && (!schemasHaveDocCountOrDownsampleR66(rawSchemasForVal) || len(req.EffectiveAggs()) == 0) {
+		if rwReq, ivs := s.tryRewriteTwoPhaseAutoDateHistogramR78(ctx, httpReq, targets, req, aliasFilters, rawSchemasByIdxR78); rwReq != nil {
+			req = rwReq
+			autoDateIntervalsR78 = ivs
+		}
+	}
+	canPushSliceR78 := req.Slice != nil && s.canPushSliceRequestR78(targets, rawSchemasByIdxR78, req)
+	needsRuntimeScriptEval := (req.Slice != nil && !canPushSliceR78) || reqHasRuntimeMappings || queryHasRuntimeScript(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) || queryHasRuntimeScript(req.PostFilter) || sortsHaveScript(req.Sort) || aggsHaveRuntimeScript(req.EffectiveAggs()) || aggsHaveTSDBCounterRateR66(rawSchemasForVal, req.EffectiveAggs()) || aggsHaveAutoDateOrSignificantTextR62Search(req.EffectiveAggs()) || aggsHaveStringStatsR65(req.EffectiveAggs()) || aggsHaveHDRPercentilesRound60(req.EffectiveAggs()) || aggsHaveCumulativeCardinalityR65(req.EffectiveAggs()) || (schemasHaveDocCountOrDownsampleR66(rawSchemasForVal) && len(req.EffectiveAggs()) > 0) || searchReqNeedsSpatialEvalR64(targets, rawSchemasForVal, req, aliasFilters) || queryHasMinScore(req.Query) || aliasFiltersHaveMinScore(aliasFilters) || (req.MinScore != nil && ((size == 0 && queryUsesFulltextBM25ScoringR78(req.Query)) || queryHasRuntimeScript(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) || queryHasNestedScoring(req.Query) || len(req.IndicesBoost) > 0)) || (queryHasNestedScoring(req.Query) && (req.Collapse != nil || len(req.SearchAfter) > 0))
 
 	var allHits []HitRow
 	var allFetchedHits []HitRow
@@ -1943,6 +1965,7 @@ func (s *Server) executeSearchRequest(
 			subReq.Collapse = nil
 			subReq.PostFilter = nil
 			subReq.MinScore = nil
+			subReq.Slice = nil
 			if hasRuntimeMappings {
 				if aggsHaveTopMetricsR65(req.EffectiveAggs()) {
 					valAggReq := esast.SearchRequest{
@@ -2017,7 +2040,12 @@ func (s *Server) executeSearchRequest(
 			subReq.From = &zero
 			subReq.Size = &fetchSize
 		} else if len(targets) == 1 && (from > 0 || queryHasNestedScoring(req.Query)) && size > 0 && len(req.SearchAfter) == 0 && req.TerminateAfter == nil {
-			if !queryHasNestedScoring(req.Query) && from > 0 && len(req.IndicesBoost) == 0 && len(s.getUnrefreshedDocsForIndex(indexName)) == 0 {
+			effOffsetSorts := transpiler.EffectiveSortsForRequest(req)
+			trackScoresOffset := req != nil && req.TrackScores != nil && *req.TrackScores
+			omitScoresOffset := len(effOffsetSorts) > 0 && !sortSpecsUseScore(effOffsetSorts) && !trackScoresOffset
+			if !queryHasNestedScoring(req.Query) && from > 0 && len(req.IndicesBoost) == 0 && len(s.getUnrefreshedDocsForIndex(indexName)) == 0 &&
+				(omitScoresOffset || req.Query == nil || isPureMatchAllQueryR64(req.Query)) &&
+				len(req.Suggest) == 0 && !req.Profile && len(req.EffectiveAggs()) == 0 {
 				fromCopy := from
 				sizeCopy := size
 				subReq.From = &fromCopy
@@ -2123,12 +2151,16 @@ func (s *Server) executeSearchRequest(
 			}
 		}
 		var (
-			hits            []HitRow
-			aggRows         []AggRow
-			collapseMaxRows []map[string]any
-			hitsErr         error
-			aggsErr         error
-			collapseMaxErr  error
+			hits               []HitRow
+			aggRows            []AggRow
+			collapseMaxRows    []map[string]any
+			saCountRows        []AggRow
+			hitsErr            error
+			aggsErr            error
+			collapseMaxErr     error
+			saCountErr         error
+			saCountSQL         string
+			fetchedSACountSync bool
 		)
 		effReqSorts := transpiler.EffectiveSortsForRequest(req)
 		trackScoresReq := req != nil && req.TrackScores != nil && *req.TrackScores
@@ -2139,7 +2171,17 @@ func (s *Server) executeSearchRequest(
 				rowsBackend = rb
 			}
 		}
-		if plan.HitsSQL != "" && (plan.AggsSQL != "" || rowsBackend != nil) {
+		if len(req.SearchAfter) > 0 && plan.HitsSQL != "" && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings && !needsRuntimeScriptEval {
+			zeroCnt := 0
+			cntReq := *subReqPtr
+			cntReq.From = &zeroCnt
+			cntReq.Size = &zeroCnt
+			cntReq.SearchAfter = nil
+			if cntPlan, cErr := tr.BuildSearchPlan(&cntReq); cErr == nil && cntPlan.AggsSQL != "" {
+				saCountSQL = cntPlan.AggsSQL
+			}
+		}
+		if plan.HitsSQL != "" && (plan.AggsSQL != "" || rowsBackend != nil || saCountSQL != "") {
 			qCtx, qCancel := context.WithCancel(targetCtx)
 			qHitsCtx := WithSkipRawDocProjection(qCtx, true)
 			if rawIdxSchema == nil || rawIdxSchema.SyntheticSource || rawIdxSchema.SourceDisabled() || schemaHasDerivedDocFieldsR68(rawIdxSchema) {
@@ -2169,6 +2211,14 @@ func (s *Server) executeSearchRequest(
 					if aggsErr != nil && !isTableNotFoundError(aggsErr) {
 						qCancel()
 					}
+				}()
+			}
+			if saCountSQL != "" {
+				fetchedSACountSync = true
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					saCountRows, saCountErr = s.backend.QueryAggs(qCtx, saCountSQL)
 				}()
 			}
 			if rowsBackend != nil {
@@ -2208,18 +2258,27 @@ func (s *Server) executeSearchRequest(
 		if len(hits) > 0 {
 			s.mu.RLock()
 			rm := s.docRouting[indexName]
+			sm := s.docSeqNos[indexName]
 			for i := range hits {
 				if rm != nil {
 					if rt := rm[hits[i].ID]; rt != "" {
 						hits[i].Routing = rt
 					}
 				}
+				if sm != nil {
+					if seq, has := sm[hits[i].ID]; has {
+						hits[i].SeqNo = seq
+						continue
+					}
+				}
+				if hits[i].Version > 0 {
+					hits[i].SeqNo = hits[i].Version - 1
+				}
 			}
 			s.mu.RUnlock()
 		}
 		for i := range hits {
 			hits[i].Index = indexName
-			hits[i].SeqNo = s.getDocSeqNo(indexName, hits[i].ID, hits[i].Version)
 			hits[i].HasSeqNo = true
 			hits[i].SearchScope = searchScope
 			if len(req.SearchAfter) == 0 && hits[i].TotalHits > idxTotal {
@@ -2236,7 +2295,15 @@ func (s *Server) executeSearchRequest(
 				return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 			}
 		}
-		if ((len(hits) == 0 && from > 0) || len(req.SearchAfter) > 0) && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings {
+		if fetchedSACountSync {
+			if saCountErr == nil {
+				for _, cr := range saCountRows {
+					if cr.AggName == "__meta_total" {
+						idxTotal = cr.effectiveCount()
+					}
+				}
+			}
+		} else if ((len(hits) == 0 && from > 0) || len(req.SearchAfter) > 0) && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings {
 			zero := 0
 			cntReq := *subReqPtr
 			cntReq.From = &zero
@@ -3330,13 +3397,13 @@ func (s *Server) executeSearchRequest(
 	if searchScope != nil {
 		searchScope.schemasByIndex = schemasByIndex
 	}
-	resp, bucketBudgetErr := buildESResponseWithSchemasAndBudgetR67(primaryIndex, primarySchema, schemasByIndex, req, allHits, allAggRows, tookMs, docLookup, s.effectiveSearchMaxBucketsRound60())
+	resp, bucketBudgetErr := buildESResponseWithSchemasAndBudgetR67(primaryIndex, primarySchema, schemasByIndex, effReqForMulti, allHits, allAggRows, tookMs, docLookup, s.effectiveSearchMaxBucketsRound60())
 	if bucketBudgetErr != nil {
 		return nil, http.StatusBadRequest, "search_phase_execution_exception", bucketBudgetErr.Error()
 	}
-	if req != nil && len(req.EffectiveAggs()) > 0 {
+	if effReqForMulti != nil && len(effReqForMulti.EffectiveAggs()) > 0 {
 		if aggsOut, okAgg := resp["aggregations"].(map[string]any); okAgg {
-			if _, qErr := stripAndApplyExactQuantilesR61Search(allAggRows, req.EffectiveAggs(), aggsOut, isES8); qErr != nil {
+			if _, qErr := stripAndApplyExactQuantilesR61Search(allAggRows, effReqForMulti.EffectiveAggs(), aggsOut, isES8); qErr != nil {
 				if strings.Contains(qErr.Error(), "Histogram recorded value cannot be negative") {
 					if recResp, recHits, recFail, recOK := s.tryRecoverHDRNegativeShardFailureWave3R63(
 						httpReq, targets, primaryIndex, primarySchema, schemasByIndex, req, allHits, allAggRows, tookMs, docLookup, isES8,
@@ -3355,13 +3422,18 @@ func (s *Server) executeSearchRequest(
 					return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 				}
 			}
-			applyNestedTopHitsInAggsTreeR61Search(req.Query, req.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
+			applyNestedTopHitsInAggsTreeR61Search(effReqForMulti.Query, effReqForMulti.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
 			if aggsHaveCumulativeCardinalityR65(req.EffectiveAggs()) {
 				applyTrueCumulativeCardinalityWithHitsR65(req.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
 			}
 			if pipeErr := reEvaluatePipelineAggsTreeR61Search(req.EffectiveAggs(), aggsOut); pipeErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(pipeErr, "script_exception")
 				return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
+			}
+			for aggName, ivLabel := range autoDateIntervalsR78 {
+				if aggMap, okM := aggsOut[aggName].(map[string]any); okM && aggMap != nil {
+					aggMap["interval"] = ivLabel
+				}
 			}
 			if mlPipeErr := validateMLPipelineRuntimeErrorsR71(req.EffectiveAggs(), aggsOut); mlPipeErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(mlPipeErr, "illegal_argument_exception")
@@ -6641,6 +6713,45 @@ func (s *Server) populateCollapseInnerHits(
 	var uncollapsed []HitRow
 	zero := 0
 	fetchLimit := 10000
+	var collapsePageVals []any
+	var collapseHasNilVal bool
+	if len(collapsedHits) > 0 && req.Collapse != nil && req.Collapse.Field != "" {
+		cSort := []esast.SortSpec{{Entry: esast.SortEntry{Field: req.Collapse.Field}}}
+		seenVal := make(map[string]struct{}, len(collapsedHits))
+		for _, ch := range collapsedHits {
+			hSchema := schemasByIndex[ch.Index]
+			if hSchema == nil {
+				hSchema = primarySchema
+			}
+			vals := extractHitSortValues(ch, cSort, hSchema)
+			if len(vals) == 0 || vals[0] == nil {
+				collapseHasNilVal = true
+				continue
+			}
+			vk := fmt.Sprintf("%T:%v", vals[0], vals[0])
+			if _, dup := seenVal[vk]; !dup {
+				seenVal[vk] = struct{}{}
+				collapsePageVals = append(collapsePageVals, vals[0])
+			}
+		}
+	}
+	var collapseValuesFilterQ *esast.Query
+	if len(collapsePageVals) > 0 && len(collapsePageVals) <= 1024 {
+		termsQ := esast.Query{Terms: &esast.TermsQuery{Fields: map[string][]any{req.Collapse.Field: collapsePageVals}}}
+		if collapseHasNilVal {
+			collapseValuesFilterQ = &esast.Query{
+				Bool: &esast.BoolQuery{
+					Should: []esast.Query{
+						termsQ,
+						{Bool: &esast.BoolQuery{MustNot: []esast.Query{{Exists: &esast.ExistsQuery{Field: req.Collapse.Field}}}}},
+					},
+					MinimumShouldMatch: 1,
+				},
+			}
+		} else {
+			collapseValuesFilterQ = &termsQ
+		}
+	}
 	for _, indexName := range targets {
 		rawIdxSchema := s.getOrCompileReadOnlySchema(ctx, indexName)
 		idxSchema := schemasByIndex[indexName]
@@ -6664,6 +6775,18 @@ func (s *Server) populateCollapseInnerHits(
 		subReq.From = &zero
 		subReq.Size = &fetchLimit
 		subReqPtr := redactSearchRequestForFLSR74(applyIndexAliasFilter(&subReq, aliasFilters[indexName]), indexName, collapseFLSRules, []string{indexName})
+		if collapseValuesFilterQ != nil && !hasRuntimeMappings {
+			if subReqPtr.Query == nil {
+				subReqPtr.Query = collapseValuesFilterQ
+			} else {
+				subReqPtr.Query = &esast.Query{
+					Bool: &esast.BoolQuery{
+						Must:   []esast.Query{*subReqPtr.Query},
+						Filter: []esast.Query{*collapseValuesFilterQ},
+					},
+				}
+			}
+		}
 		needsScript := hasRuntimeMappings ||
 			queryHasRuntimeScript(subReqPtr.Query) ||
 			queryHasNestedScoring(subReqPtr.Query) ||

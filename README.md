@@ -321,7 +321,7 @@ Run `nix develop -c make bench` (`go test -bench=. -benchmem ./...`) to reproduc
 | **Primary Workload Fit** | Metadata catalogs (**OpenMetadata**, **DataHub**), observability/log search, and hybrid analytical + full-text + vector workloads already running Apache Doris. | Applications relying on custom Java Elasticsearch plugins or custom TokenFilters. |
 | **Relevance Scoring** | Combines Doris Inverted Index predicates (`MATCH_ANY` / `MATCH_ALL` / `MATCH_PHRASE`) with deterministic field-weighted SQL scoring, `function_score`, and vector distance (`COSINE_DISTANCE` / `L2_DISTANCE` / `INNER_PRODUCT`). | Workloads requiring custom Lucene `Similarity` classes or custom `script_score` Java plugins. |
 | **Aggregation Depth** | Supports top-level, 1-level, and nested multi-level sub-aggregations (`date_histogram` / `terms` / `range` / `filters` / `nested` $\rightarrow$ `terms` $\rightarrow$ metrics, `boxplot`, `percentile_ranks`, `string_stats`, `top_hits`, `top_metrics`, and pipeline aggregations) in a single Nereids Multi-Cast CTE scan. | Arbitrary unbounded $N$-level deep recursive bucket trees or Holt-Winters seasonal forecasting. |
-| **Painless Scripting** | Embedded bounded AST interpreter supporting document mutations (`ctx._source.*`, `if/else`, `for`, `?.` null-safe chaining, `=~` / `==~` regex matching, `putAll`, `addAll`, `removeIf`, `ctx.op`) for `_update`, `_update_by_query`, and `_reindex`. | Full JVM Painless bytecode compilation or arbitrary `java.time.*` class reflection. |
+| **Painless Scripting** | Embedded bounded AST interpreter supporting document mutations (`ctx._source.*`, `if/else`, `for`, `?.` null-safe chaining, `=~` / `==~` regex matching, `putAll`, `addAll`, `removeIf`, `ctx.op`) and `java.time.*` types (`ZonedDateTime`, `LocalDate`, `LocalDateTime`, `Instant`, `Period`, `Duration`, `ChronoField`, `ChronoUnit`, `TemporalAdjusters`, `Year`, `MonthDay`) for `_update`, `_update_by_query`, `_reindex`, and `script_fields`. | Full JVM Painless bytecode compilation or arbitrary third-party JVM class reflection. |
 
 ---
 
@@ -337,7 +337,7 @@ nix develop -c make demo
 bash examples/quickstart.sh
 ```
 
-### 2. Inspect Transpiled Doris SQL Offline (`transpile` & `ddl` CLI or `?_doris_explain=true`)
+### 2. Inspect Transpiled Doris SQL Offline (`transpile` & `ddl` CLI or `?doris_explain=true`)
 
 You can transpile any Elasticsearch `/_search` or mapping JSON directly from your terminal with zero server startup:
 

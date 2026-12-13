@@ -189,14 +189,14 @@ func TestRound73_GetDocByIDSourceFalseAndTableColCaps(t *testing.T) {
 		t.Fatalf("expected _source:false doc with _raw_doc to be found, got found=%v err=%v", found, err)
 	}
 
-	// 2. Missing _raw_doc and empty _source without delete column still behaves as fallback_deleted.
+	// 2. NULL _source without delete column still behaves as fallback_deleted; non-NULL "" _source without _raw_doc is kept (Round 78 Wave 2).
 	db2 := openR65MockDB(t, func(_ string, query string, _ []driver.NamedValue) r65SQLMockSpec {
 		if strings.Contains(query, "__DORIS_DELETE_SIGN__") || strings.Contains(query, "CAST(`_doc`") {
 			return r65SQLMockSpec{queryEr: errors.New("Unknown column")}
 		}
 		return r65SQLMockSpec{
 			cols: []string{"_id", "_version", "_source"},
-			rows: [][]driver.Value{{"doc-del", int64(4), ""}},
+			rows: [][]driver.Value{{"doc-del", int64(4), nil}},
 		}
 	})
 	be2 := NewDorisSQLBackend(db2, nil)

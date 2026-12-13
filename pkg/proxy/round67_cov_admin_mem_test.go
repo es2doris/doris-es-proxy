@@ -303,6 +303,7 @@ func r67AMMustHTTP(t *testing.T, h http.Handler, method, path, body string, want
 // ---------------------------------------------------------------------------
 
 func TestRound67Cov_AdminMem_CatalogSyncerAndBoundedMaps(t *testing.T) {
+	t.Parallel()
 	// 1. Bounded map helpers + catalogJSONEqualR67 + isEmptyCatalogAnyR67 + nil syncer guards
 	strOuter := make(map[string]map[string]string)
 	appendBoundedStringMapEntry(strOuter, "idx", "doc1", "r1", 0)
@@ -477,13 +478,14 @@ func TestRound67Cov_AdminMem_CatalogSyncerAndBoundedMaps(t *testing.T) {
 }
 
 func TestRound67Cov_AdminMem_InternalRoutesDesiredAndPrevalidate(t *testing.T) {
+	t.Parallel()
 	mb := newR67AMMockBackend()
 	srv, h := r67AMNewServer(t, "8.15.0", mb, transpiler.TranspilerOptions{})
 	r67AMMustHTTP(t, h, http.MethodPut, "/r67_idx", `{"mappings":{"properties":{"msg":{"type":"text"}}}}`, http.StatusOK)
 
 	// 1. Direct helper checks
-	if got := cloneJSONValueR67(map[string]any{"k": []any{"v1", map[string]any{"n": 2}}}); got == nil {
-		t.Fatalf("cloneJSONValueR67 returned nil")
+	if got := deepCloneAnyR68(map[string]any{"k": []any{"v1", map[string]any{"n": 2}}}); got == nil {
+		t.Fatalf("deepCloneAnyR68 returned nil")
 	}
 	if cloned := cloneDesiredNodesSliceR67([]map[string]any{{"node_id": "n1", "nested": map[string]any{"a": 1}}}); len(cloned) != 1 {
 		t.Fatalf("cloneDesiredNodesSliceR67 failed: %#v", cloned)
@@ -612,6 +614,7 @@ func TestRound67Cov_AdminMem_InternalRoutesDesiredAndPrevalidate(t *testing.T) {
 }
 
 func TestRound67Cov_AdminMem_BM25CacheModesAndCorpusScan(t *testing.T) {
+	t.Parallel()
 	// 1. Mode normalization, nil receiver guards, metric summary formatting
 	var nilSrv *Server
 	if nilSrv.BM25Mode() != BM25ModeAuto {
@@ -788,6 +791,7 @@ func TestRound67Cov_AdminMem_BM25CacheModesAndCorpusScan(t *testing.T) {
 }
 
 func TestRound67Cov_AdminMem_StreamLoadClientEdgePaths(t *testing.T) {
+	t.Parallel()
 	// 1. Pure helpers: extractStreamLoadHost, parseNormalizedStreamLoadIP, jitter, nonRetryable, userinfo, trustedHost
 	if extractStreamLoadHost("http://[::1]:8030/x") != "::1" || extractStreamLoadHost("[fe80::1]:8030") != "fe80::1" || extractStreamLoadHost("") != "" {
 		t.Fatalf("unexpected extractStreamLoadHost result")

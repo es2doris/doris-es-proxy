@@ -569,6 +569,7 @@ func TestRound62_F7_SyntheticSourceSubobjectsFalseAndLogsDB(t *testing.T) {
 }
 
 func TestRound62_ScriptHook_Ignored_SAYT_SparseVector_DateNanos_DynamicTemplates(t *testing.T) {
+	t.Parallel()
 	// 1. SerializeFieldProperty normalizes string script & preserves include_in_parent/root & on_script_error
 	var scriptSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -780,6 +781,7 @@ func TestRound62_ScriptHook_Ignored_SAYT_SparseVector_DateNanos_DynamicTemplates
 }
 
 func TestRound62_AdditionalEdgeCasesAndDeepCloneCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Rich CloneIndexSchema / deepCloneMappingSpec / deepCloneFieldProperty / cloneFieldBindingValue coverage
 	var richSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{

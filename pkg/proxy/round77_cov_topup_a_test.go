@@ -584,7 +584,10 @@ func TestRound77Cov_TopupA_SQLExprAndQueryEngine(t *testing.T) {
 		t.Fatalf("FLS SQL with filter failed (%d): %s", rec.Code, rec.Body.String())
 	}
 
-	// Exhaust sql_async principal quota
+	// Exhaust sql_async principal quota (reset prior anonymous queries so global 256-cap eviction never drops a flsP entry)
+	srv.mu.Lock()
+	clear(srv.sqlAsyncSearches)
+	srv.mu.Unlock()
 	for i := 0; i < maxActiveSessionsPerPrincipalR73; i++ {
 		_ = doReqWithStatusR77A(t, srv, http.MethodPost, "/_sql", `{"query":"SELECT 1"}`, flsP)
 	}

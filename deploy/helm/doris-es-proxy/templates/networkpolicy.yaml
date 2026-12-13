@@ -37,7 +37,7 @@ spec:
     {{- else }}
     - ports:
         - protocol: TCP
-          port: {{ .Values.service.port }}
+          port: {{ .Values.service.targetPort | default 9200 }}
     {{- end }}
   egress:
     {{- if .Values.networkPolicy.egress }}

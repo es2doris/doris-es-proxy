@@ -1625,7 +1625,7 @@ func formatRuntimeTermValueForExplainR62Search(val any, prop esast.FieldProperty
 			return addr.Unmap().String()
 		}
 	case "boolean":
-		if bv, ok := parseStrictESBoolR61Search(val); ok {
+		if bv, ok := parseStrictESBoolValueRound59(val); ok {
 			if bv {
 				return "true"
 			}

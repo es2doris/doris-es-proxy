@@ -131,6 +131,7 @@ func (r *r66CovMockRows) Next(dest []driver.Value) error {
 }
 
 func TestRound66CovBackends_SQLBackendRewritesAndQueryRows(t *testing.T) {
+	t.Parallel()
 	// 1. rewriteDorisUnitSepLiterals edge cases (quotes, escapes, backticks, unclosed quote, \x1f/\x1F)
 	qUnit := `SELECT "` + `\x1f` + `" AS "a\"b", ` + "`col\\x1f``1`" + `, 'abc\x1fdef\x1Fghi', 'unclosed\x1f`
 	rewrittenUnit := rewriteDorisUnitSepLiterals(qUnit)
@@ -250,6 +251,7 @@ func TestRound66CovBackends_SQLBackendRewritesAndQueryRows(t *testing.T) {
 }
 
 func TestRound66CovBackends_StreamLoadClientRetriesAndSanitize(t *testing.T) {
+	t.Parallel()
 	// 1. sanitizeStreamLoadErrorDetail branches
 	for _, htmlRaw := range []string{
 		"",
@@ -349,6 +351,7 @@ func TestRound66CovBackends_StreamLoadClientRetriesAndSanitize(t *testing.T) {
 }
 
 func TestRound66CovBackends_MemBackendEvalAndSQLHelpers(t *testing.T) {
+	t.Parallel()
 	row := map[string]any{
 		"_id":        "doc-1",
 		"_score":     2.5,
@@ -612,6 +615,7 @@ func TestRound66CovBackends_MemBackendEvalAndSQLHelpers(t *testing.T) {
 }
 
 func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
+	t.Parallel()
 	// 1. coalescer queryContainsNow & aggsContainNow & containsNowDateMath across DSL types
 	reqJSON := `{
 		"query": {
@@ -849,6 +853,7 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 }
 
 func TestRound66CovBackends_DirectMemAndHelperBranches(t *testing.T) {
+	t.Parallel()
 	// 1. resolveRound62AggSubqueriesR62Mem: sampler & diversified_sampler SQL subqueries
 	baseRows := []map[string]any{
 		{"_id": "d1", "f__cat": "a", "f__score": 10.0, "__tsid": "t2", "arr": []any{"x", "y"}},
@@ -911,6 +916,7 @@ func TestRound66CovBackends_DirectMemAndHelperBranches(t *testing.T) {
 }
 
 func TestRound66CovBackends_SchemaShredderValidationSpatialAndQueryWalks(t *testing.T) {
+	t.Parallel()
 	nowUTC := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
 
 	// 1. schema.ShredDocumentWithNow: typed ignore_above, ignore_malformed, null_value, copy_to scalar/nested, completion, range, histogram, nested-in-nested
@@ -1080,6 +1086,7 @@ func TestRound66CovBackends_SchemaShredderValidationSpatialAndQueryWalks(t *test
 }
 
 func TestRound66CovBackends_UnitAggsSpatialSettingsHalfFloatAndShredderEdges(t *testing.T) {
+	t.Parallel()
 	// 1. aggTypePrefix across all AggSpec variants
 	aggTypeJSONs := []string{
 		`{"rate":{"field":"ts","unit":"day"}}`,
@@ -1226,6 +1233,7 @@ func TestRound66CovBackends_UnitAggsSpatialSettingsHalfFloatAndShredderEdges(t *
 }
 
 func TestRound66CovBackends_DirectSQLSynthAndRound64Batch5(t *testing.T) {
+	t.Parallel()
 	// 1. detectDorisLambdaCastArrayType across single/double/backtick/nested-paren quoting
 	if gotArr, okLambda := detectDorisLambdaCastArrayType(`(_x) -> CAST('a''b' AS STRING) AND CAST("x\"y" AS BIGINT) AND CAST(` + "`c``1`" + ` AS DOUBLE) AND TRY_CAST((_x) AS INT)`); !okLambda || gotArr != "ARRAY<INT>" {
 		t.Fatalf("expected (ARRAY<INT>, true) for nested INT cast on _x, got (%q, %v)", gotArr, okLambda)
@@ -1308,6 +1316,7 @@ func TestRound66CovBackends_DirectSQLSynthAndRound64Batch5(t *testing.T) {
 }
 
 func TestRound66CovBackends_CopyToTypedMultiFieldTombstonesAndTermsLookup(t *testing.T) {
+	t.Parallel()
 	// 1. schema.ShredDocumentWithNow copy_to targeting a typed non-string scalar + typed non-string multi-field
 	mSpec := &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -1442,6 +1451,7 @@ func TestRound66CovBackends_CopyToTypedMultiFieldTombstonesAndTermsLookup(t *tes
 func boolPtrR66Cov(v bool) *bool { return &v }
 
 func TestRound66CovBackends_PureHelpersDateYAMLIOSQLStatsAndSchemaWalks(t *testing.T) {
+	t.Parallel()
 	// 1. convertESDateFormatToGoLayouts
 	for _, fm := range []string{
 		"ISO8601", "strict_date_optional_time", "UNIX", "epoch_second", "UNIX_MS", "epoch_millis",
@@ -1639,6 +1649,7 @@ func TestRound66CovBackends_PureHelpersDateYAMLIOSQLStatsAndSchemaWalks(t *testi
 }
 
 func TestRound66CovBackends_Batch8RuntimeCoercionFormatSliceCompareAndPipelines(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	ipVal, err := painless.ParseIPAddressVal("10.0.0.1")
 	if err != nil {
@@ -1789,6 +1800,7 @@ func TestRound66CovBackends_Batch8RuntimeCoercionFormatSliceCompareAndPipelines(
 }
 
 func TestRound66CovBackends_Batch9Cross853Helpers(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.0")
 
 	// 1. persistLegacyTypeCopyOnWriteR62Search (ES8 skip, _doc skip, matching skip, ES7 copy-on-write)

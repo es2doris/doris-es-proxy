@@ -5338,14 +5338,7 @@ func TestRound71Wave4_ProxyCov2_Wave18DeepRuntimeAndAggHelpers(t *testing.T) {
 	}, nil)
 
 	// 2. round61_server_search.go: extractStoredFieldsOnlyR61Search, parseEpochMillisExactR61Search, injectImplicitReturnInIfBlockR61Search, validateHighlightRequestR61Search, evalMultiDocPercolateR61Search
-	activeStoredScriptsServerMu.Lock()
-	prevSrv := activeStoredScriptsServer
-	activeStoredScriptsServer = s
-	activeStoredScriptsServerMu.Unlock()
-	_, _, _ = extractStoredFieldsOnlyR61Search(HitRow{ID: "1"}, "w18_idx", []any{"", "_source", "_routing"}, w18Sch)
-	activeStoredScriptsServerMu.Lock()
-	activeStoredScriptsServer = prevSrv
-	activeStoredScriptsServerMu.Unlock()
+	_, _, _ = extractStoredFieldsOnlyR61Search(HitRow{ID: "1", SearchScope: &activeSearchScope{srv: s}}, "w18_idx", []any{"", "_source", "_routing"}, w18Sch)
 
 	for _, ev := range []any{int(5), json.Number("2026-06-01T00:00:00Z"), math.NaN(), true} {
 		_, _ = parseEpochMillisExactR61Search(ev, "epoch_second")

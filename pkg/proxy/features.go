@@ -2386,7 +2386,7 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 				}
 				if !isMultiValued {
 					if inferred := schema.InferMappingFromSampleDocs(sampleDocs); inferred != nil {
-						if fp, found := lookupFieldPropertyByPath(inferred.Properties, pathSegs); found && fp.MultiValued {
+						if fp, found := transpiler.LookupFieldPropertyByPath(inferred.Properties, pathSegs); found && fp.MultiValued {
 							isMultiValued = true
 						}
 					}
@@ -2541,20 +2541,6 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 		defer cancel()
 		_, _ = s.promoteFieldInternal(bgCtx, cleanIdx, cleanField, "keyword")
 	}()
-}
-
-func lookupFieldPropertyByPath(props map[string]esast.FieldProperty, segs []string) (esast.FieldProperty, bool) {
-	if len(segs) == 0 || len(props) == 0 {
-		return esast.FieldProperty{}, false
-	}
-	fp, ok := props[segs[0]]
-	if !ok {
-		return esast.FieldProperty{}, false
-	}
-	if len(segs) == 1 {
-		return fp, true
-	}
-	return lookupFieldPropertyByPath(fp.Properties, segs[1:])
 }
 
 func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.IndexSchema) {
@@ -3798,7 +3784,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 				"details":     []any{},
 			}
 		}
-		expTree, st, errPayload := buildScriptScoreExplainTreeR61Search(idxSchema, docMap, activeScriptScoreQuery, baseScore, subExplain, s.isES8Mode(r))
+		expTree, st, errPayload := buildScriptScoreExplainTreeWithServerR78(s, idxSchema, docMap, activeScriptScoreQuery, baseScore, subExplain, s.isES8Mode(r))
 		if st != 0 && errPayload != nil {
 			writeJSONWithRequest(w, r, st, errPayload)
 			return

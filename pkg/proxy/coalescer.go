@@ -434,7 +434,11 @@ func (c *StreamLoadCoalescer) SubmitWithDocIDs(ctx context.Context, table string
 		batchRef := b
 		shardRef := sh
 		b.timer = time.AfterFunc(window, func() {
-			c.onTimerFlush(shardRef, table, batchRef)
+			if !c.startBgTask(func() {
+				c.onTimerFlush(shardRef, table, batchRef)
+			}) {
+				c.onTimerFlush(shardRef, table, batchRef)
+			}
 		})
 	}
 	doneCh := b.done
@@ -1090,6 +1094,10 @@ func (c *StreamLoadCoalescer) onTimerFlush(sh *tableCoalesceShard, table string,
 			<-pb.done
 		}
 	}
+
+	sem := c.flushSem()
+	sem <- struct{}{}
+	defer func() { <-sem }()
 
 	flushCtx, cancel := c.deriveFlushContext(context.Background())
 	defer cancel()

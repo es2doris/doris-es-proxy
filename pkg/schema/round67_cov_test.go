@@ -320,6 +320,7 @@ func TestRound67MappingHashAndPrecomputations(t *testing.T) {
 }
 
 func TestRound67ShredderSyntheticTSDBLogsDBAndEdgePaths(t *testing.T) {
+	t.Parallel()
 	RegisterIndexFieldScriptEvaluator(nil)
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 

@@ -89,6 +89,7 @@
       "properties": {
         "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer", "ExternalName"] },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "targetPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "sessionAffinity": { "type": "string" },
         "sessionAffinityConfig": { "type": "object" },
         "annotations": { "type": "object" }

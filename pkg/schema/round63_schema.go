@@ -526,16 +526,16 @@ func shredAggregateMetricDoubleBinding(
 
 	if b.Kind != StorageNestedSubfield && b.ColumnName != "" {
 		if needMin {
-			row[b.ColumnName+"__min"] = aggMin
+			row[FormatDorisColumnWithSuffix(b.ColumnName, "__min")] = aggMin
 		}
 		if needMax {
-			row[b.ColumnName+"__max"] = aggMax
+			row[FormatDorisColumnWithSuffix(b.ColumnName, "__max")] = aggMax
 		}
 		if needSum {
-			row[b.ColumnName+"__sum"] = aggSum
+			row[FormatDorisColumnWithSuffix(b.ColumnName, "__sum")] = aggSum
 		}
 		if needVC {
-			row[b.ColumnName+"__value_count"] = aggVC
+			row[FormatDorisColumnWithSuffix(b.ColumnName, "__value_count")] = aggVC
 		}
 		switch strings.TrimSpace(b.DefaultMetric) {
 		case "min":

@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
@@ -59,7 +60,7 @@ type shardRequestCacheStoreR63 struct {
 	maxEntryBytes  int64
 	ttl            time.Duration
 	totalBytes     int64
-	hitsByIdx      map[string]int64
+	hitsByIdx      map[string]*atomic.Int64
 	missesByIdx    map[string]int64
 	evictionsByIdx map[string]int64
 	bytesByIdx     map[string]int64
@@ -73,7 +74,7 @@ func newShardRequestCacheStoreR63() *shardRequestCacheStoreR63 {
 		maxSize:        defaultShardRequestCacheMaxEntriesR63,
 		maxBytes:       defaultShardRequestCacheMaxBytesR63,
 		maxEntryBytes:  defaultShardRequestCacheMaxEntryBytesR63,
-		hitsByIdx:      make(map[string]int64),
+		hitsByIdx:      make(map[string]*atomic.Int64),
 		missesByIdx:    make(map[string]int64),
 		evictionsByIdx: make(map[string]int64),
 		bytesByIdx:     make(map[string]int64),
@@ -509,18 +510,32 @@ func (s *Server) lookupAndRecordShardRequestCacheRawR77(key string, targets []st
 		unindexed = append([]string(nil), entry.unindexedField...)
 	}
 	needTouch := st.lruList != nil && st.lruList.Len() > 1 && st.lruIndex[key] != nil && st.lruIndex[key] != st.lruList.Back()
+	var missingHits []string
+	for _, t := range targets {
+		if t == "" {
+			continue
+		}
+		if c := st.hitsByIdx[t]; c != nil {
+			c.Add(1)
+		} else {
+			missingHits = append(missingHits, t)
+		}
+	}
 	st.mu.RUnlock()
-	if needTouch || len(targets) > 0 {
+	if needTouch || len(missingHits) > 0 {
 		st.mu.Lock()
 		if needTouch {
 			if _, still := st.entries[key]; still {
 				st.touchOrderLocked(key)
 			}
 		}
-		for _, t := range targets {
-			if t != "" {
-				st.hitsByIdx[t]++
+		for _, t := range missingHits {
+			c := st.hitsByIdx[t]
+			if c == nil {
+				c = &atomic.Int64{}
+				st.hitsByIdx[t] = c
 			}
+			c.Add(1)
 		}
 		st.mu.Unlock()
 	}
@@ -734,7 +749,9 @@ func (s *Server) getShardRequestCacheStatsR63(indexName string) (hits, misses, e
 	}
 	st := s.shardReqCache
 	st.mu.RLock()
-	hits = st.hitsByIdx[indexName]
+	if c := st.hitsByIdx[indexName]; c != nil {
+		hits = c.Load()
+	}
 	misses = st.missesByIdx[indexName]
 	evictions = st.evictionsByIdx[indexName]
 	memBytes = st.bytesByIdx[indexName]

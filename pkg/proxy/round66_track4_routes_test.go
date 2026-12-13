@@ -75,6 +75,7 @@ func doR66Track4Req(
 }
 
 func TestRound66Track4_Cluster16ConformanceFixes(t *testing.T) {
+	t.Parallel()
 	t.Run("voting_config_exclusions_warning_regex", func(t *testing.T) {
 		_, h := newR66Track4Server(t, "8.15.5")
 		code, hdr, _, raw := doR66Track4Req(t, h, http.MethodPost, "/_cluster/voting_config_exclusions/node_1", "", nil)
@@ -214,6 +215,7 @@ func TestRound66Track4_Cluster16ConformanceFixes(t *testing.T) {
 }
 
 func TestRound66Track4_SearchableSnapshotsTransformNodesMetering(t *testing.T) {
+	t.Parallel()
 	_, h := newR66Track4Server(t, "8.15.5")
 
 	// 1. searchable_snapshots.cache_stats
@@ -275,6 +277,7 @@ func TestRound66Track4_SearchableSnapshotsTransformNodesMetering(t *testing.T) {
 }
 
 func TestRound66Track4_FleetEndpoints(t *testing.T) {
+	t.Parallel()
 	_, h := newR66Track4Server(t, "8.15.5")
 	doR66Track4Req(t, h, http.MethodPut, "/r66_fleet_logs", `{"mappings":{"properties":{"msg":{"type":"keyword"}}}}`, nil)
 	doR66Track4Req(t, h, http.MethodPut, "/r66_fleet_logs/_doc/1?refresh=true", `{"msg":"fleet-ok"}`, nil)
@@ -325,6 +328,7 @@ func TestRound66Track4_FleetEndpoints(t *testing.T) {
 }
 
 func TestRound66Track4_MLEndpoints(t *testing.T) {
+	t.Parallel()
 	_, h := newR66Track4Server(t, "8.15.5")
 
 	// 1. ml.get_memory_stats
@@ -363,6 +367,7 @@ func TestRound66Track4_MLEndpoints(t *testing.T) {
 }
 
 func TestRound66Track4_Security9Endpoints(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66Track4Server(t, "8.15.5")
 	srv.SetAuth("elastic", "r66-pass", "")
 	adminHdr := map[string]string{
@@ -495,6 +500,7 @@ func TestRound66Track4_Security9Endpoints(t *testing.T) {
 }
 
 func TestRound66Track4_ConnectorHandlersAndReset(t *testing.T) {
+	t.Parallel()
 	_, h := newR66Track4Server(t, "8.15.5")
 
 	// 1. Connector CRUD & result schema field

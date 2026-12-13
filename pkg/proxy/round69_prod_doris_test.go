@@ -360,7 +360,7 @@ func TestRound69_BackfillPreserveVersion_AndArrayPromotion(t *testing.T) {
 		t.Fatalf("expected backfillIndexSchemaPreserveVersionR63 to propagate StreamLoad error")
 	}
 
-	// DUPLICATE KEY backfill DOES pre-delete and passes TableKeyModel="duplicate" via StreamLoadWithOptions.
+	// DUPLICATE KEY backfill no longer pre-deletes rows before StreamLoadWithOptions (Round 78 Wave 2 preserves existing data until atomic overwrite) and passes TableKeyModel="duplicate".
 	spy.mu.Lock()
 	spy.failStreamLoad = false
 	spy.streamLoadOpts = nil
@@ -385,8 +385,8 @@ func TestRound69_BackfillPreserveVersion_AndArrayPromotion(t *testing.T) {
 		lastOpts = spy.streamLoadOpts[n-1]
 	}
 	spy.mu.Unlock()
-	if delCount == 0 || lastOpts.TableKeyModel != "duplicate" {
-		t.Fatalf("expected DUPLICATE KEY backfill pre-delete + TableKeyModel=duplicate, delCount=%d opts=%+v", delCount, lastOpts)
+	if delCount != 0 || lastOpts.TableKeyModel != "duplicate" {
+		t.Fatalf("expected DUPLICATE KEY backfill without pre-delete + TableKeyModel=duplicate, delCount=%d opts=%+v", delCount, lastOpts)
 	}
 }
 

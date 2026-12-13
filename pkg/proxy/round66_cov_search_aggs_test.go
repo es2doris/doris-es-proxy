@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound66CovSearchAggs_RuntimeMappingsSignificantTextMultiTermsAndPipelineAggs(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	mustR66CovHTTP(t, h, http.MethodPut, "/search_aggs_cov", `{
@@ -188,6 +189,7 @@ func TestRound66CovSearchAggs_RuntimeMappingsSignificantTextMultiTermsAndPipelin
 }
 
 func TestRound66CovSearchAggs_SpatialNestedInnerHitsSuggestRRFAndCollapse(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	mustR66CovHTTP(t, h, http.MethodPut, "/spatial_cov", `{
@@ -330,6 +332,7 @@ func TestRound66CovSearchAggs_SpatialNestedInnerHitsSuggestRRFAndCollapse(t *tes
 }
 
 func TestRound66CovSearchAggs_TermsOrderingSubAggsInnerHitsAndTZ(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.5")
 
 	mustR66CovHTTP(t, h, http.MethodPut, "/sa_deep", `{
@@ -488,6 +491,7 @@ func TestRound66CovSearchAggs_TermsOrderingSubAggsInnerHitsAndTZ(t *testing.T) {
 }
 
 func TestRound66CovSearchAggs_ProfilePercentilesHistogramInnerHitsAndErrorEdges(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	mustR66CovHTTP(t, h, http.MethodPut, "/adv_search_cov", `{
@@ -631,6 +635,7 @@ func TestRound66CovSearchAggs_ProfilePercentilesHistogramInnerHitsAndErrorEdges(
 }
 
 func TestRound66CovSearchAggs_SignificantTextProfileNestedTopHitsJoinsAndRouting(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	// 1. Multi-shard routing filtering (server.go:25540), parent->significant_text with profile=true (round62:9652),
@@ -764,6 +769,7 @@ func TestRound66CovSearchAggs_SignificantTextProfileNestedTopHitsJoinsAndRouting
 }
 
 func TestRound66CovSearchAggs_CumulativeCardCompositeNestedTopHitsPercentilesAndErrors(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.0")
 
 	mustR66CovHTTP(t, h, http.MethodPut, "/agg_b6", `{
@@ -934,6 +940,7 @@ func TestRound66CovSearchAggs_CumulativeCardCompositeNestedTopHitsPercentilesAnd
 }
 
 func TestRound66CovSearchAggs_MovingFnMultiValueMetricSortExplainAndInnerHitsLookups(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.0")
 
 	// 1. evalMovingFnWindowR61Search edge paths

@@ -492,7 +492,6 @@ func (s *Server) executeHybridQuerySearchR72(
 		ent.hitMap["_score"] = ent.combinedScore
 		orderedHits = append(orderedHits, ent.hitMap)
 	}
-	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
 	outHits, totalAfterPost, maxScore := s.applyFusedPostProcessingR77(ctx, targets, req, orderedHits, from, size)
 	subHighlightQueries := append([]esast.Query(nil), hyb.Queries...)
 	if hyb.Filter != nil {
@@ -672,7 +671,6 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		}
 		orderedHits = append(orderedHits, hm)
 	}
-	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
 	outHits, totalAfterPost, maxScore := s.applyFusedPostProcessingR77(ctx, targets, req, orderedHits, from, size)
 	effFromRank := from
 	if len(req.SearchAfter) > 0 {

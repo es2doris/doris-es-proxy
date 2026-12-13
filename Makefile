@@ -42,9 +42,11 @@ FUZZTIME ?= 5s
 fuzz:
 	@for pkg in ./pkg/analysis ./pkg/spatial ./pkg/saferegex ./pkg/painless ./pkg/schema ./pkg/esast ./pkg/transpiler ./pkg/proxy; do \
 		targets=$$(GOMEMLIMIT=4GiB GOGC=50 go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -list='^Fuzz' "$$pkg" | grep '^Fuzz' || true); \
+		pflag=""; \
+		if [ "$$pkg" = "./pkg/proxy" ]; then pflag="-parallel=2"; fi; \
 		for t in $$targets; do \
 			echo "=== Running $$t in $$pkg ($(FUZZTIME)) ==="; \
-			GOMEMLIMIT=4GiB GOGC=50 go test -run='^$$' -fuzz="^$${t}$$" -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' "$$pkg" || exit 1; \
+			GOMEMLIMIT=4GiB GOGC=50 go test $$pflag -run='^$$' -fuzz="^$${t}$$" -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' "$$pkg" || exit 1; \
 		done; \
 	done
 
@@ -74,6 +76,17 @@ test-conformance:
 lint:
 	gofmt -s -w .
 	go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+	go mod tidy -diff
+	go -C e2e/sdkconformance mod tidy -diff
+	actionlint
+	@missing=0; \
+	for f in $$(git ls-files '*.go' '*.yml' '*.yaml' '*.sh'); do \
+		case "$$f" in deploy/helm/doris-es-proxy/templates/*) continue ;; esac; \
+		if ! head -n 10 "$$f" | grep -q "Apache License, Version 2.0"; then \
+			echo "Missing ASF-2.0 header: $$f"; missing=1; \
+		fi; \
+	done; \
+	exit "$$missing"
 	GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=5m ./...
 
 check: lint test
@@ -84,6 +97,7 @@ security: scan-vuln scan-sast scan-secrets
 
 scan-vuln:
 	GOTOOLCHAIN=$(GOVULNCHECK_TOOLCHAIN) govulncheck ./...
+	cd e2e/sdkconformance && GOTOOLCHAIN=$(GOVULNCHECK_TOOLCHAIN) govulncheck ./...
 
 scan-sast:
 	gosec -quiet ./...

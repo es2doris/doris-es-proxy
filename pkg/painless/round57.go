@@ -1447,6 +1447,13 @@ func divideExactBigDecimalPainless(a, b *painlessBigDecimal) (*painlessBigDecima
 // BigInteger.equals requires BigInteger runtime type, while delegating other types
 // to painlessValuesEqual so existing Painless equality semantics remain intact.
 func painlessJavaObjectEquals(a, b any) bool {
+	return painlessJavaObjectEqualsWithBudget(a, b, nil, nil, 0)
+}
+
+func painlessJavaObjectEqualsWithBudget(a, b any, sourceMap, params map[string]any, depth int) bool {
+	if depth > 64 {
+		return painlessRefEqual(a, b)
+	}
 	if optA, okA := a.(*painlessOptional); okA {
 		return optA.equals(b)
 	}
@@ -1476,22 +1483,43 @@ func painlessJavaObjectEquals(a, b any) bool {
 	if _, okB := b.(*painlessBigInteger); okB {
 		return false
 	}
+	if uoA, okA := a.(*painlessUserObject); okA {
+		if uoA != nil && uoA.class != nil && uoA.class.findMethod("equals") != nil {
+			res, err := evalUserClassMethodWithArgsPainless(uoA, uoA.class, "equals", []any{b}, false, sourceMap, params, depth+1)
+			if err != nil {
+				if params != nil {
+					bgt := getOrInitEvalBudget(params)
+					if bgt.stickyErr == nil {
+						bgt.stickyErr = err
+					}
+				}
+				return false
+			}
+			if bv, isB := res.(bool); isB {
+				return bv
+			}
+		}
+		return painlessRefEqual(a, b)
+	}
+	if _, okB := b.(*painlessUserObject); okB {
+		return false
+	}
 	if sa, okA := a.([]any); okA {
 		sb, okB := b.([]any)
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depth)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
 			}
-			return painlessJavaObjectEquals(x, y)
+			return painlessJavaObjectEqualsWithBudget(x, y, sourceMap, params, depth+d+1)
 		}
 		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0)
 	}
@@ -1500,17 +1528,17 @@ func painlessJavaObjectEquals(a, b any) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depth)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
 			}
-			return painlessJavaObjectEquals(x, y)
+			return painlessJavaObjectEqualsWithBudget(x, y, sourceMap, params, depth+d+1)
 		}
 		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0)
 	}
@@ -1626,9 +1654,29 @@ func compileJavaSplitOrReplaceRegexRound57(patStr string) (*regexp.Regexp, error
 	return re, nil
 }
 
+func appendBoundedReplacementPieceR78(sb *strings.Builder, piece string) error {
+	if int64(sb.Len())+int64(len(piece)) > int64(MaxPainlessStringBytes) {
+		return fmt.Errorf("replacement output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+	}
+	sb.WriteString(piece)
+	return nil
+}
+
+func appendBoundedReplacementRuneR78(sb *strings.Builder, r rune) error {
+	rLen := utf8.RuneLen(r)
+	if rLen < 0 {
+		rLen = 3
+	}
+	if int64(sb.Len())+int64(rLen) > int64(MaxPainlessStringBytes) {
+		return fmt.Errorf("replacement output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+	}
+	sb.WriteRune(r)
+	return nil
+}
+
 func expandJavaReplacementForMatchRound57(re *regexp.Regexp, input string, loc []int, repl string) (string, error) {
 	var sb strings.Builder
-	sb.Grow(len(repl) + 8)
+	sb.Grow(min(len(repl)+8, MaxPainlessStringBytes))
 	numSubexp := 0
 	var subexpNames []string
 	if re != nil {
@@ -1648,7 +1696,9 @@ func expandJavaReplacementForMatchRound57(re *regexp.Regexp, input string, loc [
 				}
 			}
 			r, w := utf8.DecodeRuneInString(repl[cursor:])
-			sb.WriteRune(r)
+			if err := appendBoundedReplacementRuneR78(&sb, r); err != nil {
+				return "", err
+			}
 			cursor += w
 			continue
 		}
@@ -1696,7 +1746,9 @@ func expandJavaReplacementForMatchRound57(re *regexp.Regexp, input string, loc [
 					}
 				}
 				if 2*gIdx+1 < len(loc) && loc[2*gIdx] >= 0 && loc[2*gIdx+1] >= 0 {
-					sb.WriteString(input[loc[2*gIdx]:loc[2*gIdx+1]])
+					if err := appendBoundedReplacementPieceR78(&sb, input[loc[2*gIdx]:loc[2*gIdx+1]]); err != nil {
+						return "", err
+					}
 				}
 				continue
 			}
@@ -1723,12 +1775,16 @@ func expandJavaReplacementForMatchRound57(re *regexp.Regexp, input string, loc [
 				cursor++
 			}
 			if 2*refNum+1 < len(loc) && loc[2*refNum] >= 0 && loc[2*refNum+1] >= 0 {
-				sb.WriteString(input[loc[2*refNum]:loc[2*refNum+1]])
+				if err := appendBoundedReplacementPieceR78(&sb, input[loc[2*refNum]:loc[2*refNum+1]]); err != nil {
+					return "", err
+				}
 			}
 			continue
 		}
 		r, w := utf8.DecodeRuneInString(repl[cursor:])
-		sb.WriteRune(r)
+		if err := appendBoundedReplacementRuneR78(&sb, r); err != nil {
+			return "", err
+		}
 		cursor += w
 	}
 	return sb.String(), nil

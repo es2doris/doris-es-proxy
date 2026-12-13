@@ -1577,6 +1577,18 @@ func evalUserClassMethodWithArgsPainless(uo *painlessUserObject, targetCls *pain
 	if targetCls == nil {
 		return nil, nil
 	}
+	if depth > 64 {
+		return nil, fmt.Errorf("painless method call exceeded maximum recursion depth (64)")
+	}
+	budget := getOrInitEvalBudget(params)
+	budget.depth++
+	defer func() { budget.depth-- }()
+	if budget.depth > MaxPainlessDepth {
+		return nil, fmt.Errorf("painless method call exceeded maximum recursion depth (%d)", MaxPainlessDepth)
+	}
+	if err := budget.step(); err != nil {
+		return nil, err
+	}
 	var overloads []*painlessUserFunc
 	var ownerCls *painlessUserClass
 	if isStatic {
@@ -1601,10 +1613,6 @@ func evalUserClassMethodWithArgsPainless(uo *painlessUserObject, targetCls *pain
 	}
 	if fn == nil {
 		return nil, nil
-	}
-	budget := getOrInitEvalBudget(params)
-	if err := budget.step(); err != nil {
-		return nil, err
 	}
 	mScope := make(map[string]any, len(params)+len(fn.paramNames)+4)
 	for k, v := range params {

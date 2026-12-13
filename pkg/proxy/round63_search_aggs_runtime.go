@@ -1765,7 +1765,6 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 	const batchSize = 1000
 	tr := transpiler.NewTranspiler(newSchema, transpiler.TranspilerOptions{MaxResultWindow: 1_000_000})
 	pageSize := batchSize
-	isDupKey := needsPhysicalDeleteBeforeOverwriteR70(newSchema)
 	var searchAfter []any
 	for page := 0; ; page++ {
 		if err := ctx.Err(); err != nil {
@@ -1793,6 +1792,7 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 		}
 		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
+		now := time.Now().UTC()
 		for _, h := range hits {
 			src := h.EffectiveSource()
 			if len(src) == 0 {
@@ -1802,21 +1802,20 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 			if ver <= 0 {
 				ver = 1
 			}
-			shredded, sErr := schema.ShredDocument(newSchema, h.ID, ver, false, src)
+			rt := h.Routing
+			if rt == "" {
+				rt = s.getDocRouting(indexName, h.ID)
+			}
+			shredded, sErr := schema.ShredDocumentWithOptions(newSchema, h.ID, ver, false, src, now, rt)
 			if sErr != nil {
 				continue
 			}
-			shredded = s.postProcessShreddedRowWave3R63(indexName, newSchema, src, s.getDocRouting(indexName, h.ID), shredded)
+			shredded = s.postProcessShreddedRowWave3R63(indexName, newSchema, src, rt, shredded)
 			ids = append(ids, h.ID)
 			buf.Write(shredded)
 			buf.WriteByte('\n')
 		}
 		if len(ids) > 0 && buf.Len() > 0 {
-			if isDupKey {
-				if _, pErr := s.physicalDeleteDocs(ctx, newSchema, ids); pErr != nil {
-					return pErr
-				}
-			}
 			var slErr error
 			if slOpt, ok := s.backend.(interface {
 				StreamLoadWithOptions(ctx context.Context, table string, ndjson []byte, syncRefresh bool, opts StreamLoadOptions) error
@@ -3546,13 +3545,13 @@ func extractTopHitsFlagsFromScopeR63(scope *activeSearchScope) topHitsRawFlagsR6
 		switch tv := node.(type) {
 		case map[string]any:
 			if th, ok := tv["top_hits"].(map[string]any); ok {
-				if v, okB := parseStrictESBoolR61Search(th["version"]); okB && v {
+				if v, okB := parseStrictESBoolValueRound59(th["version"]); okB && v {
 					flags.version = true
 				}
-				if v, okB := parseStrictESBoolR61Search(th["seq_no_primary_term"]); okB && v {
+				if v, okB := parseStrictESBoolValueRound59(th["seq_no_primary_term"]); okB && v {
 					flags.seqNoPrimaryTerm = true
 				}
-				if v, okB := parseStrictESBoolR61Search(th["explain"]); okB && v {
+				if v, okB := parseStrictESBoolValueRound59(th["explain"]); okB && v {
 					flags.explain = true
 				}
 			}

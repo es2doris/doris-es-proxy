@@ -238,7 +238,8 @@ func flsRuleAllowsFieldR74(field string, rule flsRuleR68) bool {
 	if field == "" {
 		return true
 	}
-	if field == "_all" || field == "_all_text" {
+	switch field {
+	case "_source", "_all", "_all_text", "_ignored", "_field_names":
 		field = "*"
 	}
 	if strings.HasPrefix(field, "_") && !strings.ContainsAny(field, "*?") {
@@ -345,62 +346,17 @@ func redactSearchRequestForFLSR74(req *esast.SearchRequest, target string, rules
 		cp.Rescore = rescoreCopy
 	}
 	if len(cp.Sort) > 0 {
-		keptSorts := make(esast.SortSlice, 0, len(cp.Sort))
-		for _, ss := range cp.Sort {
-			field := strings.TrimSpace(ss.Entry.Field)
-			if field == "_script" || ss.Entry.Script != nil {
-				continue
-			}
-			if field != "" && field != "_score" && field != "_doc" && !strings.HasPrefix(field, "_") && !flsRuleAllowsFieldR74(field, effRule) {
-				continue
-			}
-			if ss.Entry.Nested != nil {
-				ns := *ss.Entry.Nested
-				if ns.Path != "" && !flsRuleAllowsFieldR74(ns.Path, effRule) {
-					continue
-				}
-				if ns.Filter != nil {
-					ns.Filter = rewriteQueryForFLSR74(ns.Filter, effRule, 0)
-				}
-				ss.Entry.Nested = &ns
-			}
-			keptSorts = append(keptSorts, ss)
-		}
-		cp.Sort = keptSorts
+		cp.Sort = filterSortSliceByFLSR78(cp.Sort, effRule)
 	}
 	if cp.Collapse != nil {
 		colCopy := *cp.Collapse
-		if colCopy.Field != "" && !strings.HasPrefix(colCopy.Field, "_") && !flsRuleAllowsFieldR74(colCopy.Field, effRule) {
+		if colCopy.Field != "" && !flsRuleAllowsFieldR74(colCopy.Field, effRule) {
 			cp.Collapse = nil
 		} else {
 			if len(colCopy.InnerHits) > 0 {
 				ihCopy := append(esast.CollapseInnerHits(nil), colCopy.InnerHits...)
 				for i := range ihCopy {
-					if len(ihCopy[i].Sort) > 0 {
-						keptIHSorts := make(esast.SortSlice, 0, len(ihCopy[i].Sort))
-						for _, ss := range ihCopy[i].Sort {
-							sf := strings.TrimSpace(ss.Entry.Field)
-							if sf == "_script" || ss.Entry.Script != nil {
-								continue
-							}
-							if sf != "" && sf != "_score" && sf != "_doc" && !strings.HasPrefix(sf, "_") && !flsRuleAllowsFieldR74(sf, effRule) {
-								continue
-							}
-							if ss.Entry.Nested != nil {
-								ns := *ss.Entry.Nested
-								if ns.Path != "" && !flsRuleAllowsFieldR74(ns.Path, effRule) {
-									continue
-								}
-								if ns.Filter != nil {
-									ns.Filter = rewriteQueryForFLSR74(ns.Filter, effRule, 0)
-								}
-								ss.Entry.Nested = &ns
-							}
-							keptIHSorts = append(keptIHSorts, ss)
-						}
-						ihCopy[i].Sort = keptIHSorts
-					}
-					ihCopy[i].ScriptFields = nil
+					sanitizeInnerHitsSpecForFLSR78(&ihCopy[i], effRule)
 				}
 				colCopy.InnerHits = ihCopy
 			}
@@ -416,9 +372,128 @@ func redactSearchRequestForFLSR74(req *esast.SearchRequest, target string, rules
 	return &cp
 }
 
+func flsRuleIsActiveR78(rule flsRuleR68) bool {
+	return rule.hasGrant || len(rule.excepts) > 0
+}
+
+func filterFieldRequestSpecsByFLSR78(specs []esast.FieldRequestSpec, rule flsRuleR68) []esast.FieldRequestSpec {
+	if len(specs) == 0 {
+		return specs
+	}
+	kept := make([]esast.FieldRequestSpec, 0, len(specs))
+	for _, sp := range specs {
+		if sp.Field == "" || flsRuleAllowsFieldR74(sp.Field, rule) {
+			kept = append(kept, sp)
+		}
+	}
+	return kept
+}
+
+func sanitizeHighlightSpecForFLSR78(hl *esast.HighlightSpec, rule flsRuleR68) *esast.HighlightSpec {
+	if hl == nil {
+		return nil
+	}
+	cp := *hl
+	if cp.HighlightQuery != nil {
+		cp.HighlightQuery = rewriteQueryForFLSR74(cp.HighlightQuery, rule, 0)
+	}
+	if len(cp.Fields) > 0 {
+		fields := make(map[string]any, len(cp.Fields))
+		for k, v := range cp.Fields {
+			if flsRuleAllowsFieldR74(k, rule) {
+				fields[k] = v
+			}
+		}
+		cp.Fields = fields
+	}
+	if len(cp.OrderedFieldNames) > 0 {
+		names, _ := filterFieldListByFLSR74(cp.OrderedFieldNames, rule)
+		cp.OrderedFieldNames = names
+	}
+	return &cp
+}
+
+func sanitizeInnerHitsSpecForFLSR78(ih *esast.InnerHitsSpec, rule flsRuleR68) {
+	if ih == nil {
+		return
+	}
+	if len(ih.Sort) > 0 {
+		ih.Sort = filterSortSliceByFLSR78(ih.Sort, rule)
+	}
+	if flsRuleIsActiveR78(rule) {
+		ih.ScriptFields = nil
+	}
+	if len(ih.Fields) > 0 {
+		ih.Fields = filterFieldRequestSpecsByFLSR78(ih.Fields, rule)
+	}
+	if len(ih.DocvalueFields) > 0 {
+		ih.DocvalueFields = filterFieldRequestSpecsByFLSR78(ih.DocvalueFields, rule)
+	}
+	if ih.Highlight != nil {
+		ih.Highlight = sanitizeHighlightSpecForFLSR78(ih.Highlight, rule)
+	}
+}
+
+func geoDistanceSortHasDeniedFieldR78(script any, rule flsRuleR68) bool {
+	m, ok := script.(map[string]any)
+	if !ok || len(m) == 0 {
+		return flsRuleIsActiveR78(rule)
+	}
+	hasField := false
+	for k := range m {
+		switch k {
+		case "order", "unit", "mode", "distance_type", "validation_method", "ignore_unmapped":
+			continue
+		}
+		hasField = true
+		if !flsRuleAllowsFieldR74(k, rule) {
+			return true
+		}
+	}
+	return !hasField && flsRuleIsActiveR78(rule)
+}
+
+func filterSortSliceByFLSR78(sorts esast.SortSlice, rule flsRuleR68) esast.SortSlice {
+	if len(sorts) == 0 {
+		return sorts
+	}
+	keptSorts := make(esast.SortSlice, 0, len(sorts))
+	for _, ss := range sorts {
+		field := strings.TrimSpace(ss.Entry.Field)
+		if field == "_script" {
+			continue
+		}
+		if field == "_geo_distance" {
+			if geoDistanceSortHasDeniedFieldR78(ss.Entry.Script, rule) {
+				continue
+			}
+		} else if ss.Entry.Script != nil {
+			continue
+		}
+		if field != "" && field != "_score" && field != "_doc" && field != "_geo_distance" && !flsRuleAllowsFieldR74(field, rule) {
+			continue
+		}
+		if ss.Entry.Nested != nil {
+			ns := *ss.Entry.Nested
+			if ns.Path != "" && !flsRuleAllowsFieldR74(ns.Path, rule) {
+				continue
+			}
+			if ns.Filter != nil {
+				ns.Filter = rewriteQueryForFLSR74(ns.Filter, rule, 0)
+			}
+			ss.Entry.Nested = &ns
+		}
+		keptSorts = append(keptSorts, ss)
+	}
+	return keptSorts
+}
+
 func redactAggMapForFLSR77(aggs map[string]esast.AggSpec, rule flsRuleR68, depth int) map[string]esast.AggSpec {
-	if len(aggs) == 0 || depth > maxExprDepthR74 {
+	if len(aggs) == 0 {
 		return aggs
+	}
+	if depth > maxExprDepthR74 {
+		return map[string]esast.AggSpec{}
 	}
 	out := make(map[string]esast.AggSpec, len(aggs))
 	deniedAggNames := make(map[string]bool)
@@ -536,9 +611,28 @@ func redactSingleAggSpecForFLSR77(spec esast.AggSpec, rule flsRuleR68, depth int
 		nfis.Filter = rewriteQueryForFLSR74(nfis.Filter, rule, 0)
 		cp.FrequentItemSets = &nfis
 	}
+	if cp.TopHits != nil {
+		nth := *cp.TopHits
+		if len(nth.Sort) > 0 {
+			nth.Sort = filterSortSliceByFLSR78(nth.Sort, rule)
+		}
+		if flsRuleIsActiveR78(rule) {
+			nth.ScriptFields = nil
+		}
+		if len(nth.Fields) > 0 {
+			nth.Fields = filterFieldRequestSpecsByFLSR78(nth.Fields, rule)
+		}
+		if len(nth.DocvalueFields) > 0 {
+			nth.DocvalueFields = filterFieldRequestSpecsByFLSR78(nth.DocvalueFields, rule)
+		}
+		if nth.Highlight != nil {
+			nth.Highlight = sanitizeHighlightSpecForFLSR78(nth.Highlight, rule)
+		}
+		cp.TopHits = &nth
+	}
 	denied := false
 	for _, f := range aggSpecReferencedFieldsR69(cp) {
-		if f != "" && !strings.HasPrefix(f, "_") && !flsRuleAllowsFieldR74(f, rule) {
+		if f != "" && !flsRuleAllowsFieldR74(f, rule) {
 			denied = true
 			break
 		}
@@ -1530,18 +1624,33 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 			return matchNoneQueryWithNameR74(cp.Name)
 		}
 		nn.Query = *rewriteQueryForFLSR74(&nn.Query, rule, depth+1)
+		if nn.InnerHits != nil {
+			nih := *nn.InnerHits
+			sanitizeInnerHitsSpecForFLSR78(&nih, rule)
+			nn.InnerHits = &nih
+		}
 		cp.Nested = &nn
 		return &cp
 	}
 	if cp.HasChild != nil {
 		nh := *cp.HasChild
 		nh.Query = *rewriteQueryForFLSR74(&nh.Query, rule, depth+1)
+		if nh.InnerHits != nil {
+			nih := *nh.InnerHits
+			sanitizeInnerHitsSpecForFLSR78(&nih, rule)
+			nh.InnerHits = &nih
+		}
 		cp.HasChild = &nh
 		return &cp
 	}
 	if cp.HasParent != nil {
 		nh := *cp.HasParent
 		nh.Query = *rewriteQueryForFLSR74(&nh.Query, rule, depth+1)
+		if nh.InnerHits != nil {
+			nih := *nh.InnerHits
+			sanitizeInnerHitsSpecForFLSR78(&nih, rule)
+			nh.InnerHits = &nih
+		}
 		cp.HasParent = &nh
 		return &cp
 	}

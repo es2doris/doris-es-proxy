@@ -86,6 +86,7 @@ func (w wrappedHandlerR66) Unwrap() http.Handler {
 }
 
 func TestRound66_P0_1_StaticRepoSettingsRejectAndRestoreStrip(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66TestServer(t)
 
 	// Handler exposes Server() any and static setters cleanly even if wrapped via Unwrap().
@@ -223,6 +224,7 @@ func TestRound66_P0_1_StaticRepoSettingsRejectAndRestoreStrip(t *testing.T) {
 }
 
 func TestRound66_P0_2_SnapshotConcurrentNoDeadlock(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66TestServer(t)
 	repoDir := t.TempDir()
 	srv.SetStaticPathRepo([]string{filepath.ToSlash(repoDir)})
@@ -261,6 +263,7 @@ func TestRound66_P0_2_SnapshotConcurrentNoDeadlock(t *testing.T) {
 }
 
 func TestRound66_P0_3_RollupCoWConcurrentRace(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66TestServer(t)
 	if st, _, _, raw := doR66Req(t, h, http.MethodPut, "/rollup_src", `{"mappings":{"properties":{"ts":{"type":"date"},"host":{"type":"keyword"}}}}`, nil); st != http.StatusOK {
 		t.Fatalf("create source idx failed: %d %s", st, raw)
@@ -307,6 +310,7 @@ func TestRound66_P0_3_RollupCoWConcurrentRace(t *testing.T) {
 }
 
 func TestRound66_P0_4_HistogramSignedOverflowAndCrossDocCap(t *testing.T) {
+	t.Parallel()
 	// 1. Overflow-safe subtraction in collectMetricRawValuesOrHistogramR65.
 	histSchema := &schema.IndexSchema{
 		IndexName: "hist_r66",
@@ -349,6 +353,7 @@ func TestRound66_P0_4_HistogramSignedOverflowAndCrossDocCap(t *testing.T) {
 }
 
 func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66TestServer(t)
 
 	// Setup index + filtered aliases + denied index for _terms_enum tests.
@@ -533,6 +538,7 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 }
 
 func TestRound66_P1_MonitoringBulkAuthAndValidation(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66TestServer(t)
 
 	srv.mu.Lock()
@@ -599,6 +605,7 @@ func TestRound66_P1_MonitoringBulkAuthAndValidation(t *testing.T) {
 }
 
 func TestRound66_P1_ExpandIngestTemplateCaps(t *testing.T) {
+	t.Parallel()
 	// 1. Depth <= 32 allowed; depth 33 nested {{#url}} returns error.
 	nested32 := strings.Repeat("{{#url}}", 32) + "{{q}}" + strings.Repeat("{{/url}}", 32)
 	if out, err := expandIngestTemplate(nested32, map[string]any{"q": "abc"}); err != nil || out != "abc" {
@@ -627,6 +634,7 @@ func TestRound66_P1_ExpandIngestTemplateCaps(t *testing.T) {
 }
 
 func TestRound66_P1_LazyRolloverTOCTOUAndTemporalRanges(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66TestServer(t)
 
 	// Configure a time_series data stream template and existing data stream with prior temporal_ranges + __lazy_rollover.
@@ -703,6 +711,7 @@ func TestRound66_P1_LazyRolloverTOCTOUAndTemporalRanges(t *testing.T) {
 }
 
 func TestRound66_P1_PerServerTelemetryNoLeakedGlobalMaps(t *testing.T) {
+	t.Parallel()
 	srv1, h1 := newR66TestServer(t)
 	srv2, h2 := newR66TestServer(t)
 
@@ -726,6 +735,7 @@ func TestRound66_P1_PerServerTelemetryNoLeakedGlobalMaps(t *testing.T) {
 }
 
 func TestRound66_P2_NormalizerRefreshAutoscalingAcceptQAndGraphExplore(t *testing.T) {
+	t.Parallel()
 	// 1. P2-1: syncCatalogFromBackend preserves normalizer flags via CopyIndexMappingSettingsFrom.
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_db", mem, transpiler.TranspilerOptions{})

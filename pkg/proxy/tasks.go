@@ -41,17 +41,18 @@ const taskLocalNodeID = "doris-fe-1"
 type taskEntryContextKey struct{}
 
 type taskEntry struct {
-	id           int64
-	fullID       string
-	node         string
-	taskType     string
-	action       string
-	description  string
-	startTime    time.Time
-	startTimeMs  int64
-	cancellable  bool
-	parentTaskID string
-	headers      map[string]string
+	id            int64
+	fullID        string
+	node          string
+	taskType      string
+	action        string
+	description   string
+	ownerUsername string
+	startTime     time.Time
+	startTimeMs   int64
+	cancellable   bool
+	parentTaskID  string
+	headers       map[string]string
 
 	mu               sync.Mutex
 	completed        bool
@@ -561,6 +562,58 @@ func buildLocalTaskNodeEnvelope(tasksMap map[string]any) map[string]any {
 	}
 }
 
+const maxTaskWaitTimeoutR78 = 5 * time.Minute
+
+func (s *Server) callerHasClusterPrivilegeR78(r *http.Request, privs []string) bool {
+	if s == nil || r == nil {
+		return true
+	}
+	p := securityPrincipalFromRequestR67(r)
+	if p == nil {
+		return true
+	}
+	s.mu.RLock()
+	if s.principalIsSuperuserLockedR67(p) {
+		s.mu.RUnlock()
+		return true
+	}
+	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
+	s.mu.RUnlock()
+	if isSuper {
+		return true
+	}
+	for _, rm := range roleMaps {
+		if roleHasClusterPrivilegeR67(rm, privs) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) callerCanAccessTaskR78(r *http.Request, entry *taskEntry) bool {
+	if s == nil || entry == nil || r == nil {
+		return true
+	}
+	p := securityPrincipalFromRequestR67(r)
+	if p == nil {
+		return true
+	}
+	if s.callerHasClusterPrivilegeR78(r, []string{"monitor", "manage", "all"}) {
+		return true
+	}
+	return entry.ownerUsername != "" && entry.ownerUsername == p.username
+}
+
+func clampTaskTimeoutR78(dur time.Duration) time.Duration {
+	if dur <= 0 {
+		return 30 * time.Second
+	}
+	if dur > maxTaskWaitTimeoutR78 {
+		return maxTaskWaitTimeoutR78
+	}
+	return dur
+}
+
 func (s *Server) handleTasksList(w http.ResponseWriter, r *http.Request) {
 	if r != nil && r.Method != "" && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
@@ -604,7 +657,7 @@ func (s *Server) handleTasksList(w http.ResponseWriter, r *http.Request) {
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [timeout] with value [%s]", rawTO))
 				return
 			}
-			timeoutDur = dur
+			timeoutDur = clampTaskTimeoutR78(dur)
 		}
 		rawNodes = q.Get("nodes")
 		rawActions = q.Get("actions")
@@ -620,8 +673,12 @@ func (s *Server) handleTasksList(w http.ResponseWriter, r *http.Request) {
 	reg := s.getTaskRegistry()
 	if waitForCompletion {
 		deadline := time.Now().Add(timeoutDur)
+		reqCtx := context.Background()
+		if r != nil {
+			reqCtx = r.Context()
+		}
 		for _, e := range reg.activeEntries() {
-			if !matchesTaskActionFilter(e.action, rawActions) {
+			if !matchesTaskActionFilter(e.action, rawActions) || !s.callerCanAccessTaskR78(r, e) {
 				continue
 			}
 			rem := time.Until(deadline)
@@ -632,6 +689,9 @@ func (s *Server) handleTasksList(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-e.doneCh:
 				timer.Stop()
+			case <-reqCtx.Done():
+				timer.Stop()
+				return
 			case <-timer.C:
 			}
 		}
@@ -659,7 +719,7 @@ func (s *Server) handleTasksList(w http.ResponseWriter, r *http.Request) {
 			matchedIDs = append(matchedIDs, taskLocalNodeID+":1")
 		}
 		for _, e := range reg.activeEntries() {
-			if !matchesTaskActionFilter(e.action, rawActions) {
+			if !s.callerCanAccessTaskR78(r, e) || !matchesTaskActionFilter(e.action, rawActions) {
 				continue
 			}
 			if rawParent != "" {
@@ -736,7 +796,7 @@ func (s *Server) handleTasksGet(w http.ResponseWriter, r *http.Request) {
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("failed to parse setting [timeout] with value [%s]", rawTO))
 				return
 			}
-			timeoutDur = dur
+			timeoutDur = clampTaskTimeoutR78(dur)
 		}
 	}
 
@@ -751,20 +811,41 @@ func (s *Server) handleTasksGet(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("task [%s] isn't running and hasn't stored its results", taskID))
 		return
 	}
+	if !s.callerCanAccessTaskR78(r, entry) {
+		p := securityPrincipalFromRequestR67(r)
+		uname := ""
+		if p != nil {
+			uname = p.username
+		}
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [cluster:monitor/tasks/get] is unauthorized for user [%s] on task [%s]", uname, taskID))
+		return
+	}
 
 	if waitForCompletion {
+		reqCtx := context.Background()
+		if r != nil {
+			reqCtx = r.Context()
+		}
 		entry.mu.Lock()
 		entry.activeWaiters++
 		entry.mu.Unlock()
 		timer := time.NewTimer(timeoutDur)
+		cancelledByClient := false
 		select {
 		case <-entry.doneCh:
 			timer.Stop()
+		case <-reqCtx.Done():
+			timer.Stop()
+			cancelledByClient = true
 		case <-timer.C:
 		}
 		entry.mu.Lock()
 		entry.activeWaiters--
 		entry.mu.Unlock()
+		if cancelledByClient {
+			return
+		}
 	}
 
 	entry.mu.Lock()
@@ -822,9 +903,31 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("task [%s] isn't running", taskID))
 			return
 		}
+		if !s.callerCanAccessTaskR78(r, entry) {
+			p := securityPrincipalFromRequestR67(r)
+			uname := ""
+			if p != nil {
+				uname = p.username
+			}
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [cluster:admin/tasks/cancel] is unauthorized for user [%s] on task [%s]", uname, taskID))
+			return
+		}
 		entry.cancel()
 		if waitForCompletion {
-			<-entry.doneCh
+			reqCtx := context.Background()
+			if r != nil {
+				reqCtx = r.Context()
+			}
+			timer := time.NewTimer(maxTaskWaitTimeoutR78)
+			select {
+			case <-entry.doneCh:
+				timer.Stop()
+			case <-reqCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		}
 		tasksObj := map[string]any{
 			entry.fullID: entry.toTaskInfoMap(true),
@@ -845,13 +948,25 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	cancelledMap := map[string]any{}
 	if matchesNodeFilterList(rawNodes) {
+		reqCtx := context.Background()
+		if r != nil {
+			reqCtx = r.Context()
+		}
 		for _, e := range reg.activeEntries() {
-			if !e.cancellable || !matchesTaskActionFilter(e.action, rawActions) {
+			if !e.cancellable || !matchesTaskActionFilter(e.action, rawActions) || !s.callerCanAccessTaskR78(r, e) {
 				continue
 			}
 			e.cancel()
 			if waitForCompletion {
-				<-e.doneCh
+				timer := time.NewTimer(maxTaskWaitTimeoutR78)
+				select {
+				case <-e.doneCh:
+					timer.Stop()
+				case <-reqCtx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
 			}
 			cancelledMap[e.fullID] = e.toTaskInfoMap(true)
 		}
@@ -1235,6 +1350,9 @@ func (s *Server) launchAsyncTaskRound60(w http.ResponseWriter, r *http.Request, 
 	}
 	headers := extractTaskHeadersFromRequest(r)
 	entry := s.getTaskRegistry().register(action, description, rps, headers, cancel)
+	if sp := securityPrincipalFromRequestR67(r); sp != nil {
+		entry.ownerUsername = sp.username
+	}
 	bgCtx = context.WithValue(bgCtx, taskEntryContextKey{}, entry)
 
 	clonedReq := r.Clone(bgCtx)

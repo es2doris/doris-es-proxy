@@ -1450,11 +1450,6 @@ func docMatchesNonScriptClauseNoSpatialWithServerR77(srv *Server, idxSchema *sch
 	}
 	row["_doc"] = doc
 	trOpts := transpiler.TranspilerOptions{ES8Compat: effSchema == nil || effSchema.ES8Mode}
-	if srv == nil {
-		activeStoredScriptsServerMu.RLock()
-		srv = activeStoredScriptsServer
-		activeStoredScriptsServerMu.RUnlock()
-	}
 	if srv != nil {
 		idxName := ""
 		if effSchema != nil {

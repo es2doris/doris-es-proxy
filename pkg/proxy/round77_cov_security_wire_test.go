@@ -307,8 +307,8 @@ func TestRound77Cov_SecurityFLSAggNeutralizeAndRedact(t *testing.T) {
 	if len(redactAggMapForFLSR77(nil, rule, 0)) != 0 {
 		t.Fatal("expected nil agg map returned as-is")
 	}
-	if out := redactAggMapForFLSR77(deniedAggs, rule, maxExprDepthR74+1); out["terms_agg"].Terms.Field != "pub_secret" {
-		t.Fatal("expected depth > maxExprDepthR74 to return aggs unmodified")
+	if out := redactAggMapForFLSR77(deniedAggs, rule, maxExprDepthR74+1); len(out) != 0 {
+		t.Fatalf("expected depth > maxExprDepthR74 to fail closed with empty agg map, got %+v", out)
 	}
 
 	// 3. aggSpecHasDirectDocScriptR77 branches + script-driven neutralization

@@ -34,6 +34,7 @@ import (
 )
 
 func TestRound66CovFeatures_IngestProcessorsSimulateAndEnrich(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	// Seed source index for enrich policy.
@@ -192,6 +193,7 @@ func TestRound66CovFeatures_IngestProcessorsSimulateAndEnrich(t *testing.T) {
 }
 
 func TestRound66CovFeatures_RolloverResolveExplainPainlessRankEvalAndDownsample(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	// Cluster settings for remote cluster resolution (both nested and dotted).
@@ -348,6 +350,7 @@ func TestRound66CovFeatures_RolloverResolveExplainPainlessRankEvalAndDownsample(
 }
 
 func TestRound66CovFeatures_SecurityDataStreamAutoscalingMLESQLSQLAndEQL(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	// Security API routes (isolated sub-server so creating dynamic users does not lock out later open-cluster feature routes).
@@ -568,6 +571,7 @@ func TestRound66CovFeatures_SecurityDataStreamAutoscalingMLESQLSQLAndEQL(t *test
 }
 
 func TestRound66CovFeatures_ParseOLE2Streams(t *testing.T) {
+	t.Parallel()
 	// Invalid inputs first.
 	if res := parseOLE2StreamsRound63(nil); len(res) != 0 {
 		t.Fatalf("expected empty map for short input")
@@ -638,6 +642,7 @@ func TestRound66CovFeatures_ParseOLE2Streams(t *testing.T) {
 }
 
 func TestRound66CovFeatures_RemoteReindexIngestAndBounds(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.5")
 	srv.SetRemoteReindexWhitelistForTest("conformance.local:*")
 
@@ -770,6 +775,7 @@ func TestRound66CovFeatures_RemoteReindexIngestAndBounds(t *testing.T) {
 }
 
 func TestRound66CovFeatures_AdminRoutesDataStreamTransformMLSecurity(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.5")
 
 	// 1. Data stream + rollover + _data_stream/_modify (remove backing & failure_store index + errors)
@@ -906,6 +912,7 @@ type r66RoundTripFunc func(*http.Request) (*http.Response, error)
 func (f r66RoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestRound66CovFeatures_DataStreamModifySynonymsSLMWatchLicenseMonitoringAndEQL(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.0")
 
 	// 1. _data_stream/_modify remove_backing_index + failure_store errors + valid removal
@@ -1037,6 +1044,7 @@ func TestRound66CovFeatures_DataStreamModifySynonymsSLMWatchLicenseMonitoringAnd
 }
 
 func TestRound66CovFeatures_DSBackingAddRemoveSynonymExpandResolveAndCatTasks(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.0")
 
 	// 1. round49_features.go handleModifyDataStream direct coverage + HTTP _data_stream/_modify add_backing_index / remove_backing_index
@@ -1161,6 +1169,7 @@ func TestRound66CovFeatures_DSBackingAddRemoveSynonymExpandResolveAndCatTasks(t 
 }
 
 func TestRound66CovFeatures_ReindexModesEQLRawStringsESQLMetadataEnrichAndFieldCaps(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	// 1. handleReindex targets: new data stream (requires op_type=create), write alias, closed index, write-blocked index
@@ -1215,6 +1224,7 @@ func TestRound66CovFeatures_ReindexModesEQLRawStringsESQLMetadataEnrichAndFieldC
 }
 
 func TestRound66CovFeatures_SimulateIndexTemplateConnectorClaimAndHeadMappingTypes(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 
 	// 1. handleSimulateIndexTemplateIndex (`POST /_index_template/_simulate_index/{name}`)

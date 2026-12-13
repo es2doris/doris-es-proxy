@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound64_P0_8_PatternReplaceExpandBombDoS(t *testing.T) {
+	t.Parallel()
 	bombRepl := strings.Repeat("$1", 10000) // 20 KB replacement multiplying $1 by 10,000x
 
 	// 1. Direct expandJavaReplacement stops at maxOutBytes without multi-GB allocation.
@@ -142,6 +143,7 @@ func TestRound64_P0_8_PatternReplaceExpandBombDoS(t *testing.T) {
 }
 
 func TestRound64_P0_8_DecompounderDoSRemediation(t *testing.T) {
+	// Serial (measures process-wide runtime.MemStats allocations).
 	// 1. Both dictionary_decompounder & hyphenation_decompounder reject max_subword_size > 128
 	for _, typ := range []string{"dictionary_decompounder", "hyphenation_decompounder"} {
 		_, err := ParseIndexAnalysisConfig(map[string]any{

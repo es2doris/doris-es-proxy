@@ -913,6 +913,18 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		}
 		userWhere = mainQ.EffectiveSafeWhere()
 	}
+	if req != nil && req.Slice != nil {
+		if sliceCond, okSlice := t.compileSlicePredicateR78(req.Slice); okSlice {
+			if mainQ.WhereSQL == "" || mainQ.WhereSQL == "TRUE" {
+				mainQ.WhereSQL = sliceCond
+				mainQ.SafeWhereSQL = sliceCond
+			} else {
+				mainQ.WhereSQL = fmt.Sprintf("((%s) AND %s)", mainQ.WhereSQL, sliceCond)
+				mainQ.SafeWhereSQL = fmt.Sprintf("((%s) AND %s)", mainQ.EffectiveSafeWhere(), sliceCond)
+			}
+			userWhere = mainQ.EffectiveSafeWhere()
+		}
+	}
 	if aliasWhere != "" {
 		if mainQ.WhereSQL == "" || mainQ.WhereSQL == "TRUE" {
 			mainQ.WhereSQL = aliasWhere
@@ -1042,8 +1054,12 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				size,
 				from,
 			)
-		} else if saPred != "" && saPred != "TRUE" && !req.ShouldTrackTotalHits() && !strings.Contains(saPred, "`_score`") {
+		} else if saPred != "" && saPred != "TRUE" && !strings.Contains(saPred, "`_score`") {
 			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL, saPred)
+			flatTotalHitsExpr := totalHitsExpr
+			if req.ShouldTrackTotalHits() {
+				flatTotalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
+			}
 			plan.HitsSQL = fmt.Sprintf(
 				"SELECT `_id`, `_version`, `_source`, CAST(%s AS DOUBLE) AS `_score`, "+
 					"%s "+
@@ -1052,7 +1068,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 					"ORDER BY %s "+
 					"LIMIT %d OFFSET 0",
 				scoreExpr,
-				totalHitsExpr,
+				flatTotalHitsExpr,
 				escapedDB,
 				escapedTable,
 				whereClause,
@@ -1164,4 +1180,26 @@ func extractSoleKNNQueryR77(q *esast.Query) *esast.KNNQuery {
 		return found
 	}
 	return nil
+}
+
+func (t *Transpiler) compileSlicePredicateR78(s *esast.SliceSpec) (string, bool) {
+	if t == nil || t.Schema == nil || s == nil || s.Max <= 1 || s.ID < 0 || s.ID >= s.Max {
+		return "", false
+	}
+	sf := strings.TrimSpace(s.Field)
+	if sf == "" || sf == "_id" {
+		return fmt.Sprintf("(ABS(CAST(MURMUR_HASH3_32(`_id`) AS BIGINT)) %% %d = %d)", s.Max, s.ID), true
+	}
+	b := t.Schema.ResolveEffectiveField(sf, false)
+	if b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" || t.isAutoPartitionDateField(b) {
+		return "", false
+	}
+	colRef := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
+	argExpr := colRef
+	switch strings.ToLower(strings.TrimSpace(b.ESType)) {
+	case "keyword", "text", "ip", "constant_keyword":
+	default:
+		argExpr = fmt.Sprintf("CAST(%s AS STRING)", colRef)
+	}
+	return fmt.Sprintf("(%s IS NOT NULL AND ABS(CAST(MURMUR_HASH3_32(%s) AS BIGINT)) %% %d = %d)", colRef, argExpr, s.Max, s.ID), true
 }

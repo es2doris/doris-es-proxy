@@ -200,6 +200,7 @@ func doR67HTTPReq(t *testing.T, h http.Handler, method, path, body string, hdrs 
 }
 
 func TestRound67_ServerExtensionsAndDDLOptions(t *testing.T) {
+	t.Parallel()
 	mb := newMockProdExtBackendR67()
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() {
@@ -287,6 +288,7 @@ func TestRound67_ServerExtensionsAndDDLOptions(t *testing.T) {
 }
 
 func TestRound67_BM25ModesCacheSingleflightAndRowCap(t *testing.T) {
+	t.Parallel()
 	mb := newMockProdExtBackendR67()
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })
@@ -434,6 +436,7 @@ func TestRound67_BM25ModesCacheSingleflightAndRowCap(t *testing.T) {
 }
 
 func TestRound67_CatalogSyncerIncrementalLockAndBounds(t *testing.T) {
+	t.Parallel()
 	mb := newMockProdExtBackendR67()
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	srv.SetQueryCacheTTL(30*time.Second, 64)
@@ -539,6 +542,7 @@ func TestRound67_CatalogSyncerIncrementalLockAndBounds(t *testing.T) {
 }
 
 func TestRound67_ObservabilityReadyzMetricsAndHeadFix(t *testing.T) {
+	t.Parallel()
 	mb := newMockProdExtBackendR67()
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })
@@ -638,6 +642,7 @@ func TestRound67_ObservabilityReadyzMetricsAndHeadFix(t *testing.T) {
 }
 
 func TestRound67_InternalClusterRoutesF19(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	srv.SetTargetESVersion("8.15.5")
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })
@@ -721,6 +726,7 @@ func TestRound67_InternalClusterRoutesF19(t *testing.T) {
 }
 
 func TestRound67_SecurityAuthPBKDF2RBACDLSFLS(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
@@ -859,6 +865,7 @@ func TestRound67_SecurityAuthPBKDF2RBACDLSFLS(t *testing.T) {
 }
 
 func TestRound67_ErrorPrecisionUnmergedCapsHistogramBudgetMSearchAndRegex(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
@@ -993,6 +1000,7 @@ func TestRound67_ErrorPrecisionUnmergedCapsHistogramBudgetMSearchAndRegex(t *tes
 }
 
 func TestRound67_CatalogSyncer_PreservesRequestCacheOnLocalWrites(t *testing.T) {
+	t.Parallel()
 	mb := newMockProdExtBackendR67()
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })

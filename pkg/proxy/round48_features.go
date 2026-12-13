@@ -31,7 +31,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -5146,11 +5145,6 @@ func collectIdsQueriesWithInnerHits(q *esast.Query, out *[]*esast.IdsQuery) {
 // ============================================================================
 // F8-F11: Query Pre-Resolution & Runtime Evaluation (`MoreLikeThis`, `HasChild`, `HasParent`, `ParentID`, `Percolate`)
 // ============================================================================
-
-var (
-	activeStoredScriptsServerMu sync.RWMutex
-	activeStoredScriptsServer   *Server
-)
 
 func hasSpecialLookupInSearchRequest(req *esast.SearchRequest) bool {
 	if req == nil {

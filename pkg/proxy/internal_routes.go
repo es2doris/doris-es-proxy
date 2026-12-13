@@ -309,29 +309,10 @@ func (s *Server) handleDesiredNodesRouteR67(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-func cloneJSONValueR67(v any) any {
-	switch tv := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(tv))
-		for k, val := range tv {
-			out[k] = cloneJSONValueR67(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(tv))
-		for i, val := range tv {
-			out[i] = cloneJSONValueR67(val)
-		}
-		return out
-	default:
-		return tv
-	}
-}
-
 func cloneDesiredNodesSliceR67(in []map[string]any) []map[string]any {
 	out := make([]map[string]any, len(in))
 	for i, n := range in {
-		if cloned, ok := cloneJSONValueR67(n).(map[string]any); ok {
+		if cloned, ok := deepCloneAnyR68(n).(map[string]any); ok && cloned != nil {
 			out[i] = cloned
 		} else {
 			out[i] = map[string]any{}
@@ -409,7 +390,7 @@ func insertNestedSettingR67(root map[string]any, dottedKey string, val any) erro
 		}
 		return nil
 	}
-	cur[leaf] = cloneJSONValueR67(val)
+	cur[leaf] = deepCloneAnyR68(val)
 	return nil
 }
 

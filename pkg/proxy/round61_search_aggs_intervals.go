@@ -1864,18 +1864,10 @@ func evalIntervalsCompoundQueryWithServerR77(
 			}
 			src := sc.Source
 			params := sc.Params
-			if strings.TrimSpace(src) == "" && strings.TrimSpace(sc.ID) != "" {
-				effSrv := srv
-				if effSrv == nil {
-					activeStoredScriptsServerMu.RLock()
-					effSrv = activeStoredScriptsServer
-					activeStoredScriptsServerMu.RUnlock()
-				}
-				if effSrv != nil {
-					if stored, ok := effSrv.lookupStoredScript(sc.ID); ok {
-						if sStr, okS := stored["source"].(string); okS {
-							src = sStr
-						}
+			if strings.TrimSpace(src) == "" && strings.TrimSpace(sc.ID) != "" && srv != nil {
+				if stored, ok := srv.lookupStoredScript(sc.ID); ok {
+					if sStr, okS := stored["source"].(string); okS {
+						src = sStr
 					}
 				}
 			}
@@ -1896,16 +1888,8 @@ func evalIntervalsCompoundQueryWithServerR77(
 
 		var idxAnCfg *analysis.IndexAnalysisConfig
 		var idxAnOpts analysis.Options
-		if idxSchema != nil && idxSchema.IndexName != "" {
-			effSrv := srv
-			if effSrv == nil {
-				activeStoredScriptsServerMu.RLock()
-				effSrv = activeStoredScriptsServer
-				activeStoredScriptsServerMu.RUnlock()
-			}
-			if effSrv != nil {
-				idxAnCfg, idxAnOpts = effSrv.buildIndexAnalysisConfigR62Admin(idxSchema.IndexName)
-			}
+		if idxSchema != nil && idxSchema.IndexName != "" && srv != nil {
+			idxAnCfg, idxAnOpts = srv.buildIndexAnalysisConfigR62Admin(idxSchema.IndexName)
 		}
 
 		var totalScore float64

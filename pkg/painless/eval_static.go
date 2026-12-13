@@ -659,7 +659,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err2 != nil {
 				return false, true, err2
 			}
-			return painlessJavaObjectEquals(v1, v2), true, nil
+			return painlessJavaObjectEqualsWithBudget(v1, v2, sourceMap, params, depth+1), true, nil
 		}
 		return false, true, nil
 	case "Objects.isNull":
@@ -1019,6 +1019,20 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			return normalizeJSONNumbersPainlessR69(parsed), true, nil
 		}
 		return nil, true, nil
+	case "Debug.explain":
+		var val any
+		if len(args) >= 1 {
+			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return nil, true, err
+			}
+			val = v
+		}
+		cls := painlessClassForValuePainless(val)
+		return nil, true, &painlessExceptionError{
+			exType:  "painless_explain_error",
+			message: fmt.Sprintf("to_string=[%v], java_class=[%s]", val, cls.fullName),
+		}
 	case "Arrays.asList", "Stream.of":
 		if argStr == "" {
 			return newEmptyPainlessSlice(), true, nil

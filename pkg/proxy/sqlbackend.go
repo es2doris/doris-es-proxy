@@ -1881,7 +1881,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
-	if hasCapTbl && b != nil && (projRawDoc || projRouting) {
+	if hasExtraCols && hasCapTbl && b != nil && (projRawDoc || projRouting) {
 		recordCtx := ctx
 		if !projRawDoc {
 			recordCtx = WithSkipRawDocProjection(ctx, true)
@@ -2280,6 +2280,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	}
 	b.recordPointTableColCapsWithCtx(ctx, safeDB, safeTable, cols)
 	layout := classifyDocPointRowScanLayout(cols)
+	hasRawDocCol := layout == docPointScan5RawDocDelSign || layout == docPointScan5RawDocRouting || layout == docPointScan6RawDocRoutingDelSign
 	var best HitRow
 	var bestDeleted bool
 	hasRow := false
@@ -2307,7 +2308,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 		best.Score = 1.0
 		if hasDelSignCol && delSign.Valid {
 			bestDeleted = delSign.Int64 != 0
-		} else if skipRawDoc {
+		} else if skipRawDoc || !hasRawDocCol {
 			bestDeleted = !nullSrc.Valid
 		} else {
 			bestDeleted = !nullRawDoc.Valid && (!nullSrc.Valid || strings.TrimSpace(srcStr) == "")

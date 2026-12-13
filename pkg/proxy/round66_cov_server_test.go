@@ -80,6 +80,7 @@ func mustR66CovHTTP(t *testing.T, h http.Handler, method, path, body string, wan
 }
 
 func TestRound66CovServer_BulkUpdateByQueryDeleteByQueryAndDocOps(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.5")
 
 	// Setup regular indices, reroute index, routing-required index, TSDB index, and data stream with failure store.
@@ -252,6 +253,7 @@ func waitR66CovTaskDone(t *testing.T, h http.Handler, taskID string) {
 }
 
 func TestRound66CovServer_MSearchScrollAndUnifiedMatchedFieldsHighlight(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.5")
 
 	mustR66CovHTTP(t, h, http.MethodPut, "/r66_ms1", `{
@@ -408,6 +410,7 @@ func TestRound66CovServer_MSearchScrollAndUnifiedMatchedFieldsHighlight(t *testi
 }
 
 func TestRound66CovServer_IndicesMappingsTemplatesFieldCapsAndAdmin(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.5")
 
 	// 1. handleCreateIndex error & mode branches
@@ -555,6 +558,7 @@ func TestRound66CovServer_IndicesMappingsTemplatesFieldCapsAndAdmin(t *testing.T
 }
 
 func TestRound66CovServer_FieldCapsSynonymsMappingsPITTemplatesAndCat(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.5")
 
 	// 1. Setup rich index, TSDB index, dynamic index, closed index, alias, synonyms
@@ -664,6 +668,7 @@ func TestRound66CovServer_FieldCapsSynonymsMappingsPITTemplatesAndCat(t *testing
 }
 
 func TestRound66CovServer_TSDBWritesAliasesTemplatesAutoCreateAndMappings(t *testing.T) {
+	t.Parallel()
 	srv, h := newR66CovServer(t, "8.15.0")
 
 	// 1. TSDB index creation & validation + doc PUT / GET / HEAD / BULK conflicts & routing errors
@@ -833,6 +838,7 @@ func TestRound66CovServer_TSDBWritesAliasesTemplatesAutoCreateAndMappings(t *tes
 }
 
 func TestRound66CovServer_TSDBWritesConflictsBulkMappingsAndByQueryScripts(t *testing.T) {
+	t.Parallel()
 	_, h := newR66CovServer(t, "8.15.0")
 	_, h7 := newR66CovServer(t, "7.10.2")
 
