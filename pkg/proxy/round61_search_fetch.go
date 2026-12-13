@@ -1094,16 +1094,8 @@ func extractStoredFieldsOnlyR61Search(
 		if pat == "_routing" {
 			routingVal := h.Routing
 			if routingVal == "" && hitIdx != "" {
-				var srv *Server
 				if h.SearchScope != nil && h.SearchScope.srv != nil {
-					srv = h.SearchScope.srv
-				} else {
-					activeStoredScriptsServerMu.RLock()
-					srv = activeStoredScriptsServer
-					activeStoredScriptsServerMu.RUnlock()
-				}
-				if srv != nil {
-					routingVal = srv.getDocRouting(hitIdx, h.ID)
+					routingVal = h.SearchScope.srv.getDocRouting(hitIdx, h.ID)
 				}
 			}
 			if routingVal != "" {
@@ -1311,7 +1303,7 @@ func isMalformedValueForBindingR61Search(v any, b schema.FieldBinding) bool {
 		_, ok := parseFiniteFloatFromAnyR61Search(v, b.EffectiveCoerceBool())
 		return !ok
 	case "boolean":
-		_, ok := parseStrictESBoolR61Search(v)
+		_, ok := parseStrictESBoolValueRound59(v)
 		return !ok
 	case "ip":
 		s := strings.TrimSpace(formatRawScalarStringR61Search(v))
@@ -3382,7 +3374,7 @@ func formatUnifiedFieldSliceR61Search(
 			}
 
 		case "boolean":
-			bv, ok := parseStrictESBoolR61Search(rawV)
+			bv, ok := parseStrictESBoolValueRound59(rawV)
 			if !ok {
 				if ignoreMalformed {
 					continue
@@ -3628,21 +3620,6 @@ func parseFiniteFloatFromAnyR61Search(v any, coerce bool) (float64, bool) {
 		return f, true
 	}
 	return 0, false
-}
-
-func parseStrictESBoolR61Search(v any) (bool, bool) {
-	switch tv := v.(type) {
-	case bool:
-		return tv, true
-	case string:
-		switch strings.ToLower(strings.TrimSpace(tv)) {
-		case "true":
-			return true, true
-		case "false":
-			return false, true
-		}
-	}
-	return false, false
 }
 
 func parseEpochNanosExactR61Search(v any, mappedFormat string) (int64, bool) {

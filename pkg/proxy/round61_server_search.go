@@ -2354,11 +2354,6 @@ func evalMultiDocPercolateWithServerR77(
 		return false, 0, nil, nil
 	}
 
-	if srv == nil {
-		activeStoredScriptsServerMu.RLock()
-		srv = activeStoredScriptsServer
-		activeStoredScriptsServerMu.RUnlock()
-	}
 	if srv != nil {
 		srv.resolveStoredScriptsInQuery(&storedQuery)
 	}
@@ -2451,7 +2446,7 @@ func computeRankEvalMetricR61Search(
 
 	ignoreUnlabeled := false
 	if rawIU, ok := metricCfg["ignore_unlabeled"]; ok && rawIU != nil {
-		if b, okB := parseStrictESBoolR61Search(rawIU); okB {
+		if b, okB := parseStrictESBoolValueRound59(rawIU); okB {
 			ignoreUnlabeled = b
 		}
 	}
@@ -2524,7 +2519,7 @@ func computeRankEvalMetricR61Search(
 	case "dcg", "ndcg":
 		normalize := mName == "ndcg"
 		if rawNorm, ok := metricCfg["normalize"]; ok && rawNorm != nil {
-			if b, okB := parseStrictESBoolR61Search(rawNorm); okB {
+			if b, okB := parseStrictESBoolValueRound59(rawNorm); okB {
 				normalize = b
 			}
 		}
@@ -2649,7 +2644,7 @@ func evalSearchScriptFieldsR61Search(
 		}
 		ignoreFail := false
 		if igRaw, hasIG := entryMap["ignore_failure"]; hasIG && igRaw != nil {
-			if b, okB := parseStrictESBoolR61Search(igRaw); okB {
+			if b, okB := parseStrictESBoolValueRound59(igRaw); okB {
 				ignoreFail = b
 			}
 		}
@@ -2828,17 +2823,9 @@ func evalAndValidateSearchScriptScoreWithServerR77(
 	if q.ScriptScore != nil && q.ScriptScore.Script != nil {
 		src, params := extractScriptSourceAndParams(q.ScriptScore.Script)
 		if src == "" {
-			if storedID, hasID := extractStoredScriptIDRound61(q.ScriptScore.Script); hasID {
-				effSrv := srv
-				if effSrv == nil {
-					activeStoredScriptsServerMu.RLock()
-					effSrv = activeStoredScriptsServer
-					activeStoredScriptsServerMu.RUnlock()
-				}
-				if effSrv != nil {
-					if storedObj, ok := effSrv.lookupStoredScript(storedID); ok {
-						src, _ = storedObj["source"].(string)
-					}
+			if storedID, hasID := extractStoredScriptIDRound61(q.ScriptScore.Script); hasID && srv != nil {
+				if storedObj, ok := srv.lookupStoredScript(storedID); ok {
+					src, _ = storedObj["source"].(string)
 				}
 			}
 		}
@@ -2941,17 +2928,9 @@ func evalAndValidateSearchScriptScoreWithServerR77(
 		evalFnScript := func(rawScript any) (float64, int, map[string]any) {
 			src, params := extractScriptSourceAndParams(rawScript)
 			if src == "" {
-				if storedID, hasID := extractStoredScriptIDRound61(rawScript); hasID {
-					effSrv := srv
-					if effSrv == nil {
-						activeStoredScriptsServerMu.RLock()
-						effSrv = activeStoredScriptsServer
-						activeStoredScriptsServerMu.RUnlock()
-					}
-					if effSrv != nil {
-						if storedObj, ok := effSrv.lookupStoredScript(storedID); ok {
-							src, _ = storedObj["source"].(string)
-						}
+				if storedID, hasID := extractStoredScriptIDRound61(rawScript); hasID && srv != nil {
+					if storedObj, ok := srv.lookupStoredScript(storedID); ok {
+						src, _ = storedObj["source"].(string)
 					}
 				}
 			}
@@ -3155,7 +3134,19 @@ func buildScriptScoreExplainTreeR61Search(
 	subQueryExplain map[string]any,
 	isES8 bool,
 ) (map[string]any, int, map[string]any) {
-	sc, matched, st, errPayload := evalAndValidateSearchScriptScoreR61Search(idxSchema, doc, q, baseScore, isES8)
+	return buildScriptScoreExplainTreeWithServerR78(nil, idxSchema, doc, q, baseScore, subQueryExplain, isES8)
+}
+
+func buildScriptScoreExplainTreeWithServerR78(
+	srv *Server,
+	idxSchema *schema.IndexSchema,
+	doc map[string]any,
+	q *esast.Query,
+	baseScore float64,
+	subQueryExplain map[string]any,
+	isES8 bool,
+) (map[string]any, int, map[string]any) {
+	sc, matched, st, errPayload := evalAndValidateSearchScriptScoreWithServerR77(srv, idxSchema, doc, q, baseScore, isES8)
 	if st != 0 {
 		return nil, st, errPayload
 	}

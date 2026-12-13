@@ -111,6 +111,7 @@ func compileR67CovRTSchema(t *testing.T, idxName, mappingJSON string, es8 bool) 
 }
 
 func TestRound67Cov_Runtime_R61FieldsMetadataStoredAndFormats(t *testing.T) {
+	t.Parallel()
 	sc := compileR67CovRTSchema(t, "r61_fields_idx", `{
 		"_source": {"includes": ["*"], "excludes": ["secret"]},
 		"properties": {
@@ -277,11 +278,12 @@ func TestRound67Cov_Runtime_R61FieldsMetadataStoredAndFormats(t *testing.T) {
 		_, _ = parseFiniteFloatFromAnyR61Search(v, false)
 	}
 	for _, bv := range []any{true, false, "true", "FALSE", "nope", 1} {
-		_, _ = parseStrictESBoolR61Search(bv)
+		_, _ = parseStrictESBoolValueRound59(bv)
 	}
 }
 
 func TestRound67Cov_Runtime_R61ScriptScoreIntervalsKNNCollapseAndRankEval(t *testing.T) {
+	t.Parallel()
 	sc := compileR67CovRTSchema(t, "r61_adv_idx", `{
 		"properties": {
 			"title": {"type": "text"},
@@ -480,6 +482,7 @@ func TestRound67Cov_Runtime_R61ScriptScoreIntervalsKNNCollapseAndRankEval(t *tes
 }
 
 func TestRound67Cov_Runtime_R61CompletionPipelineQuantilesAndMovingFn(t *testing.T) {
+	t.Parallel()
 	// 1. Completion helpers
 	if got := normalizeCompletionStringR61Search("  Café-Doris! 2026 ", "simple"); got == "" {
 		t.Fatal("expected normalized completion string")
@@ -738,6 +741,7 @@ func TestRound67Cov_Runtime_R61CompletionPipelineQuantilesAndMovingFn(t *testing
 }
 
 func TestRound67Cov_Runtime_R62ZeroCoveredFieldRefsRuntimeAndSigText(t *testing.T) {
+	t.Parallel()
 	// 1. Zero-covered helpers in R62
 	if !isBenignAddColumnErrorR62Search(nil) {
 		t.Fatal("expected true for nil error")
@@ -944,6 +948,7 @@ func validQueryWithNestedR67(t *testing.T) esast.Query {
 }
 
 func TestRound67Cov_Runtime_R62ServerRRFDataStreamResolveAliasesAndRollover(t *testing.T) {
+	t.Parallel()
 	srv, h := newR67CovRTServer(t, "8.15.5")
 
 	// 1. Setup index templates, data stream with failure_store enabled, legacy index + alias, RRF index
@@ -1231,6 +1236,7 @@ func buildTestOLE2WordBytesR67CovRT() []byte {
 }
 
 func TestRound67Cov_Runtime_R63ModulesSecurityBinaryIngestAndESQL(t *testing.T) {
+	t.Parallel()
 	// 1. Security helpers & TermsEnum DLS/FLS
 	secret := "s3cr3t-pass"
 	sum := sha256.Sum256([]byte(secret))
@@ -1432,6 +1438,7 @@ func TestRound67Cov_Runtime_R63ModulesSecurityBinaryIngestAndESQL(t *testing.T) 
 }
 
 func TestRound67Cov_Runtime_R63ServerDownsampleMVTILMMLTPercolateAndESQL(t *testing.T) {
+	t.Parallel()
 	srv, h := newR67CovRTServer(t, "8.15.5")
 
 	// 1. TSDB + _downsample (`serveDownsampleIndexRound63`)
@@ -1565,6 +1572,7 @@ func TestRound67Cov_Runtime_R63ServerDownsampleMVTILMMLTPercolateAndESQL(t *test
 }
 
 func TestRound67Cov_Runtime_R63SearchAggsHelpers(t *testing.T) {
+	t.Parallel()
 	srv, h := newR67CovRTServer(t, "8.15.5")
 
 	// 1. _open, _data_stream/_lifecycle, _lifecycle/explain
@@ -1673,6 +1681,7 @@ func TestRound67Cov_Runtime_R63SearchAggsHelpers(t *testing.T) {
 }
 
 func TestRound67Cov_Runtime_R64SpatialAndILM(t *testing.T) {
+	t.Parallel()
 	// 1. UTF-16 offset mapping with supplementary plane emoji (surrogate pair)
 	u16Map := utf16OffsetsToByteOffsetsR64("a😀b")
 	if bS, bE, okSpan := resolveUTF16HighlightSpanBytesR64(u16Map, 1, 3); !okSpan || bS >= bE {

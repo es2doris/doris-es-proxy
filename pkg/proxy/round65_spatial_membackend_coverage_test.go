@@ -1522,7 +1522,7 @@ func TestRound65_F27_SQLBackend_DeepCoveragePart2(t *testing.T) {
 				}
 				return r65SQLMockSpec{
 					cols: []string{"_id", "_version", "_source"},
-					rows: [][]driver.Value{{"fallback_deleted", int64(3), ""}},
+					rows: [][]driver.Value{{"fallback_deleted", int64(3), nil}},
 				}
 			}
 			return r65SQLMockSpec{

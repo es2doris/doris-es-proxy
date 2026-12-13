@@ -94,6 +94,7 @@ func mustR67CovFeatJSON(t *testing.T, raw string, dst any) {
 }
 
 func TestRound67Cov_Features_IngestProcessorsAndSimulate(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67CovFeatServer(t)
 
 	// 1. Pipeline CRUD & validation errors (handleIngestPipeline & validateIngestPipelineProcessors)
@@ -366,6 +367,7 @@ func TestRound67Cov_Features_IngestProcessorsAndSimulate(t *testing.T) {
 }
 
 func TestRound67Cov_Features_EnrichReindexRolloverCloneExplainTermsEnum(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67CovFeatServer(t)
 
 	// 1. Enrich API + executeEnrichProcessor (match, range, geo_match)
@@ -553,6 +555,7 @@ func TestRound67Cov_Features_EnrichReindexRolloverCloneExplainTermsEnum(t *testi
 }
 
 func TestRound67Cov_Features_SecurityAuthRBACAndYAMLWire(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67CovFeatServer(t)
 
 	// 1. PBKDF2 helpers
@@ -719,6 +722,7 @@ func TestRound67Cov_Features_SecurityAuthRBACAndYAMLWire(t *testing.T) {
 }
 
 func TestRound67Cov_Features_SnapshotTransformRollupQueryRulesSynonymsSLMWatcherCCR(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67CovFeatServer(t)
 	repoDir := t.TempDir()
 	srv.SetStaticPathRepo([]string{repoDir})
@@ -884,6 +888,7 @@ func TestRound67Cov_Features_SnapshotTransformRollupQueryRulesSynonymsSLMWatcher
 }
 
 func TestRound67Cov_Features_MLConnectorsAppsTextProfilingLicenseAutoscaling(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67CovFeatServer(t)
 
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/ml_src", `{"mappings":{"properties":{"entity":{"type":"keyword"},"ip":{"type":"ip"},"msg":{"type":"text"},"val":{"type":"double"},"ts":{"type":"date"}}}}`, http.StatusOK)
@@ -1070,6 +1075,7 @@ func TestRound67Cov_Features_MLConnectorsAppsTextProfilingLicenseAutoscaling(t *
 }
 
 func TestRound67Cov_Features_Round48SpecialQueriesRankEvalTermVectorsTemplates(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67CovFeatServer(t)
 
 	// 1. Seed indices for join, percolate, MLT, termvectors, rank_eval, templates, and data stream migrate

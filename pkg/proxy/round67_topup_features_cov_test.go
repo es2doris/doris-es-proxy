@@ -113,6 +113,7 @@ func (f r67TFRoundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error
 }
 
 func TestRound67TopUpFeat_CoalescerAndQueryCache(t *testing.T) {
+	t.Parallel()
 	// 1. batchContainsDocID legacy fallback and edge cases
 	if batchContainsDocID(nil, "doc1") {
 		t.Fatal("expected false for nil batch")
@@ -435,6 +436,7 @@ func TestRound67TopUpFeat_CoalescerAndQueryCache(t *testing.T) {
 }
 
 func TestRound67TopUpFeat_IngestPipelinesAndProcessorsEdgeCases(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67TFServer(t)
 
 	// Pipeline CRUD + if_version + cycle + wildcard delete
@@ -628,6 +630,7 @@ func TestRound67TopUpFeat_IngestPipelinesAndProcessorsEdgeCases(t *testing.T) {
 }
 
 func TestRound67TopUpFeat_ReindexRolloverResolveExplainEnrichResizeTermsEnum(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67TFServer(t)
 
 	// Seed indices & docs
@@ -875,6 +878,7 @@ func TestRound67TopUpFeat_ReindexRolloverResolveExplainEnrichResizeTermsEnum(t *
 }
 
 func TestRound67TopUpFeat_Round48PainlessScriptsRankEvalTermVectorsMigrateCat(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67TFServer(t)
 	r67TFCreateIndexAndDoc(t, srv, "r48_idx", `{"mappings":{"properties":{"title":{"type":"text"},"score_num":{"type":"integer"}}}}`, "1", `{"title":"hello world search","score_num":10}`)
 	mustR67TFHTTP(t, srv, http.MethodPut, "/r48_idx/_doc/2?refresh=true", `{"title":"doris proxy analytics","score_num":20}`, http.StatusCreated)
@@ -993,6 +997,7 @@ func TestRound67TopUpFeat_Round48PainlessScriptsRankEvalTermVectorsMigrateCat(t 
 }
 
 func TestRound67TopUpFeat_SecurityAPIOAuth2ProfilesSAMLQueryDSL(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67TFServer(t)
 
 	// Role + User + Privileges + Password + Enable/Disable + Clear Cache
@@ -1105,6 +1110,7 @@ func TestRound67TopUpFeat_SecurityAPIOAuth2ProfilesSAMLQueryDSL(t *testing.T) {
 }
 
 func TestRound67TopUpFeat_SnapshotRestoreMountRollupTransformRulesSynonymsML(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67TFServer(t)
 
 	// Seed index with docs, custom settings, pipeline, alias for Snapshot Restore/Mount & Rollup/Transform
@@ -1266,6 +1272,7 @@ func TestRound67TopUpFeat_SnapshotRestoreMountRollupTransformRulesSynonymsML(t *
 }
 
 func TestRound67TopUpFeat_ESQLSQLAndEQLTemplatesPIT(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67TFServer(t)
 
 	// Seed indices & enrich policy for ES|QL, SQL, EQL

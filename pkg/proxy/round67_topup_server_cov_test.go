@@ -172,6 +172,7 @@ func r67TSFloatPtr(v float64) *float64 { return &v }
 func r67TSBoolPtr(v bool) *bool        { return &v }
 
 func TestRound67TopUpSrv_MemBackendR63EvalColumnFuncsAndTryCast(t *testing.T) {
+	t.Parallel()
 	b64Payload := base64.StdEncoding.EncodeToString([]byte("hello-bin"))
 	row := map[string]any{
 		"_id":         "1",
@@ -487,6 +488,7 @@ func TestRound67TopUpSrv_MemBackendR63EvalColumnFuncsAndTryCast(t *testing.T) {
 }
 
 func TestRound67TopUpSrv_MemBackendEvalAggBranchResolveColAndSubqueries(t *testing.T) {
+	t.Parallel()
 	b64 := base64.StdEncoding.EncodeToString([]byte("raw"))
 	rows := []map[string]any{
 		{
@@ -619,6 +621,7 @@ func TestRound67TopUpSrv_MemBackendEvalAggBranchResolveColAndSubqueries(t *testi
 }
 
 func TestRound67TopUpSrv_ServerPutDocBulkSearchFilterAndInnerHits(t *testing.T) {
+	t.Parallel()
 	srv, h := newR67TSSrv(t, "8.15.5")
 
 	// Data stream with failure store enabled
@@ -759,6 +762,7 @@ func TestRound67TopUpSrv_ServerPutDocBulkSearchFilterAndInnerHits(t *testing.T) 
 }
 
 func TestRound67TopUpSrv_ServerTermsSortBucketSortAndValidation(t *testing.T) {
+	t.Parallel()
 	_, h := newR67TSSrv(t, "8.15.5")
 
 	// `handleCreateIndex` error paths: missing default/final pipeline, TSDB + routing, TSDB + non-synthetic source
@@ -946,6 +950,7 @@ func TestRound67TopUpSrv_ServerTermsSortBucketSortAndValidation(t *testing.T) {
 }
 
 func TestRound67TopUpSrv_SearchRuntimeRRFIntervalsScriptScoreAndFields(t *testing.T) {
+	t.Parallel()
 	srv, h := newR67TSSrv(t, "8.15.5")
 
 	// Stored script for script_score & intervals tests
@@ -1088,20 +1093,10 @@ func TestRound67TopUpSrv_SearchRuntimeRRFIntervalsScriptScoreAndFields(t *testin
 	_, _, _ = emitSingleMatchedFieldIntoOutR61Search(fieldHit, "r67ts_fields", fieldDoc, nil, nil, "dt", "dt", "epoch_millis", true, fieldSchema, outFields)
 	_, _, _ = emitSingleMatchedFieldIntoOutR61Search(fieldHit, "r67ts_fields", fieldDoc, nil, nil, "dt_ns", "dt_ns", "epoch_millis", true, fieldSchema, outFields)
 
-	// 5. `evalAndValidateSearchScriptScoreR61Search`: stored script, compile error, non-numeric error, negative score error, function_score with field_value_factor + random_score + weight
-	activeStoredScriptsServerMu.Lock()
-	prevSrv := activeStoredScriptsServer
-	activeStoredScriptsServer = srv
-	activeStoredScriptsServerMu.Unlock()
-	t.Cleanup(func() {
-		activeStoredScriptsServerMu.Lock()
-		activeStoredScriptsServer = prevSrv
-		activeStoredScriptsServerMu.Unlock()
-	})
-
+	// 5. `evalAndValidateSearchScriptScoreWithServerR77`: stored script, compile error, non-numeric error, negative score error, function_score with field_value_factor + random_score + weight
 	ssDoc := map[string]any{"__meta_id": "d1", "price": 10.0, "body": "alpha beta gamma"}
 	// Stored script_score with boost & min_score
-	sc, okSS, stSS, _ := evalAndValidateSearchScriptScoreR61Search(sigSchema, ssDoc, &esast.Query{
+	sc, okSS, stSS, _ := evalAndValidateSearchScriptScoreWithServerR77(srv, sigSchema, ssDoc, &esast.Query{
 		ScriptScore: &esast.ScriptScoreQuery{
 			Query:    &esast.Query{MatchAll: map[string]any{}},
 			Script:   map[string]any{"id": "r67ts_score_script"},
@@ -1127,7 +1122,7 @@ func TestRound67TopUpSrv_SearchRuntimeRRFIntervalsScriptScoreAndFields(t *testin
 		t.Fatalf("expected 400 for negative script_score, got %d", stNeg)
 	}
 	// FunctionScore with functions (script_score, field_value_factor, random_score, score_mode=first)
-	scFS, okFS, stFS, _ := evalAndValidateSearchScriptScoreR61Search(sigSchema, ssDoc, &esast.Query{
+	scFS, okFS, stFS, _ := evalAndValidateSearchScriptScoreWithServerR77(srv, sigSchema, ssDoc, &esast.Query{
 		FunctionScore: &esast.FunctionScoreQuery{
 			Query:     &esast.Query{MatchAll: map[string]any{}},
 			ScoreMode: "first",
@@ -1169,7 +1164,7 @@ func TestRound67TopUpSrv_SearchRuntimeRRFIntervalsScriptScoreAndFields(t *testin
 			}},
 		},
 	}
-	if m, isc, ierr := evalIntervalsCompoundQueryR61Search(sigSchema, ssDoc, iq, true, true); ierr != nil || !m || isc <= 0 {
+	if m, isc, ierr := evalIntervalsCompoundQueryWithServerR77(srv, sigSchema, ssDoc, iq, true, true); ierr != nil || !m || isc <= 0 {
 		t.Fatalf("expected intervals compound match, got m=%v sc=%v err=%v", m, isc, ierr)
 	}
 
@@ -1225,6 +1220,7 @@ func TestRound67TopUpSrv_SearchRuntimeRRFIntervalsScriptScoreAndFields(t *testin
 }
 
 func TestRound67TopUpSrv_CRUDIndicesAdminFieldCapsAnalyzeAndModules(t *testing.T) {
+	t.Parallel()
 	srv8, h8 := newR67TSSrv(t, "8.15.5")
 	_, h7 := newR67TSSrv(t, "7.17.10")
 

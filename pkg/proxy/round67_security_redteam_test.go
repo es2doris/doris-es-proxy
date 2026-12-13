@@ -91,6 +91,7 @@ func (f *failAlterDDLBackendR67) ExecDDL(ctx context.Context, ddl string) error 
 }
 
 func TestRound67_RedTeam_PutMappingConcurrentDDLAndErrorPropagation(t *testing.T) {
+	t.Parallel()
 	mb := &failAlterDDLBackendR67{MemoryBackend: NewMemoryBackend(false)}
 	s := NewServer("es_compat", mb, transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
@@ -150,6 +151,7 @@ func TestRound67_RedTeam_PutMappingConcurrentDDLAndErrorPropagation(t *testing.T
 }
 
 func TestRound67_RedTeam_InferenceAnalyticsSQLMapCloneRace(t *testing.T) {
+	t.Parallel()
 	_, h := newR67RedTeamServer(t)
 
 	code, _, raw := doR67Req(t, h, http.MethodPut, "/r67_race_sql", `{"mappings":{"properties":{"name":{"type":"keyword"}}}}`, nil)
@@ -185,6 +187,7 @@ func TestRound67_RedTeam_InferenceAnalyticsSQLMapCloneRace(t *testing.T) {
 }
 
 func TestRound67_RedTeam_OpaquePITAndSQLHandlesAndPrincipalIsolation(t *testing.T) {
+	t.Parallel()
 	s, h := newR67RedTeamServer(t)
 
 	// Configure users secadmin, alice & bob with read access.
@@ -274,6 +277,7 @@ func TestRound67_RedTeam_OpaquePITAndSQLHandlesAndPrincipalIsolation(t *testing.
 }
 
 func TestRound67_RedTeam_CryptographicCredentialsAndEpochInvalidation(t *testing.T) {
+	t.Parallel()
 	s, h := newR67RedTeamServer(t)
 
 	// 1. User creation stores PBKDF2 hash, strips secrets on GET, bumps epoch.
@@ -441,6 +445,7 @@ func TestRound67_RedTeam_CryptographicCredentialsAndEpochInvalidation(t *testing
 }
 
 func TestRound67_RedTeam_SecretRedactionMassAssignmentAndOpenRoot(t *testing.T) {
+	t.Parallel()
 	_, h := newR67RedTeamServer(t)
 
 	// 1. Connector secret GET returns value for authorized caller and never leaks internal __value.
@@ -537,6 +542,7 @@ func TestRound67_RedTeam_SecretRedactionMassAssignmentAndOpenRoot(t *testing.T) 
 }
 
 func TestRound67_RedTeam_TestAdminFixtureGateAndFailClosedRBAC(t *testing.T) {
+	t.Parallel()
 	s, h := newR67RedTeamServer(t)
 
 	// Default server must reject hardcoded test_admin fixture even when open!
@@ -663,6 +669,7 @@ func TestRound67_RedTeam_TestAdminFixtureGateAndFailClosedRBAC(t *testing.T) {
 }
 
 func TestRound67_RedTeam_BoundedRegexAsyncSemAndAdminStoreCaps(t *testing.T) {
+	t.Parallel()
 	s, h := newR67RedTeamServer(t)
 
 	// 1. Runtime regex calls reject over-length patterns cleanly without panic/hang.

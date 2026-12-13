@@ -313,7 +313,7 @@ func extractAndStripBulkExtendedMetaR62Search(rawBulk []byte) ([]byte, []bulkIte
 			case bool:
 				itemMeta.requireDataStream = bv
 			case string:
-				parsed, okB := parseStrictESBoolR61Search(bv)
+				parsed, okB := parseStrictESBoolValueRound59(bv)
 				if okB {
 					itemMeta.requireDataStream = parsed
 				} else {

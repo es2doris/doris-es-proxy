@@ -1703,7 +1703,7 @@ func (t *Transpiler) lookupMappedFieldProperty(field string, b schema.FieldBindi
 	if lookup == "" {
 		return esast.FieldProperty{}, false
 	}
-	return lookupFieldPropertyByPath(t.Schema.RawMapping.Properties, strings.Split(lookup, "."))
+	return LookupFieldPropertyByPath(t.Schema.RawMapping.Properties, strings.Split(lookup, "."))
 }
 
 func (t *Transpiler) fieldHasIndexPrefixes(field string, b schema.FieldBinding) bool {
@@ -1754,7 +1754,7 @@ func (t *Transpiler) resolveRankFeatureBindingAndNullValue(rawField string, nctx
 				}
 			}
 			if t.Schema.RawMapping != nil {
-				if pProp, ok := lookupFieldPropertyByPath(t.Schema.RawMapping.Properties, strings.Split(parentPath, ".")); ok && strings.EqualFold(strings.TrimSpace(pProp.Type), "rank_features") {
+				if pProp, ok := LookupFieldPropertyByPath(t.Schema.RawMapping.Properties, strings.Split(parentPath, ".")); ok && strings.EqualFold(strings.TrimSpace(pProp.Type), "rank_features") {
 					b.ESType = "rank_features"
 					if pProp.PositiveScoreImpact != nil {
 						b.PositiveScoreImpact = pProp.PositiveScoreImpact
@@ -1768,7 +1768,7 @@ func (t *Transpiler) resolveRankFeatureBindingAndNullValue(rawField string, nctx
 		}
 	}
 	if t.Schema.RawMapping != nil {
-		if prop, ok := lookupFieldPropertyByPath(t.Schema.RawMapping.Properties, strings.Split(lookupField, ".")); ok {
+		if prop, ok := LookupFieldPropertyByPath(t.Schema.RawMapping.Properties, strings.Split(lookupField, ".")); ok {
 			if nv, err := prop.RankFeatureNullValue(); err == nil && nv != nil && *nv > 0 {
 				nullVal = nv
 			}
@@ -1777,7 +1777,7 @@ func (t *Transpiler) resolveRankFeatureBindingAndNullValue(rawField string, nctx
 	return resolved, b, nullVal
 }
 
-func lookupFieldPropertyByPath(props map[string]esast.FieldProperty, parts []string) (esast.FieldProperty, bool) {
+func LookupFieldPropertyByPath(props map[string]esast.FieldProperty, parts []string) (esast.FieldProperty, bool) {
 	if len(parts) == 0 || len(props) == 0 {
 		return esast.FieldProperty{}, false
 	}
@@ -1793,7 +1793,7 @@ func lookupFieldPropertyByPath(props map[string]esast.FieldProperty, parts []str
 	if len(parts) == 1 {
 		return fp, true
 	}
-	if sub, okP := lookupFieldPropertyByPath(fp.Properties, parts[1:]); okP {
+	if sub, okP := LookupFieldPropertyByPath(fp.Properties, parts[1:]); okP {
 		return sub, true
 	}
 	if len(parts) == 2 && len(fp.Fields) > 0 {

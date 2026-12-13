@@ -7284,13 +7284,6 @@ func memFindMatchingParen(s string, openIdx int) int {
 	return -1
 }
 
-func memEscapeSQLString(s string) string {
-	clean := strings.ReplaceAll(s, "\x00", "")
-	clean = strings.ReplaceAll(clean, `\`, `\\`)
-	clean = strings.ReplaceAll(clean, `'`, `''`)
-	return clean
-}
-
 // resolveKNNTopKSubqueries evaluates Doris 4.1.3 top-k kNN window subqueries:
 //
 //	`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY <scoreExpr> DESC, `_id` ASC) AS `_rn` FROM `<db>`.`<tbl>` WHERE `__DORIS_DELETE_SIGN__` = 0 AND <preFilter>) `_knn_top` WHERE `_rn` <= <topLimit>)
@@ -7383,7 +7376,7 @@ func resolveKNNTopKSubqueriesRowsR70(rows []map[string]any, isDup bool, sqlExpr 
 		} else {
 			quoted := make([]string, len(cands))
 			for i, c := range cands {
-				quoted[i] = "'" + memEscapeSQLString(c.id) + "'"
+				quoted[i] = "'" + transpiler.EscapeDorisSQLString(c.id) + "'"
 			}
 			replacement = "`_id` IN (" + strings.Join(quoted, ", ") + ")"
 		}
@@ -7737,7 +7730,7 @@ func formatIDInListR62Mem(lhsExpr string, ids []string) string {
 	}
 	quoted := make([]string, len(ids))
 	for i, id := range ids {
-		quoted[i] = "'" + memEscapeSQLString(id) + "'"
+		quoted[i] = "'" + transpiler.EscapeDorisSQLString(id) + "'"
 	}
 	return lhsExpr + " IN (" + strings.Join(quoted, ", ") + ")"
 }

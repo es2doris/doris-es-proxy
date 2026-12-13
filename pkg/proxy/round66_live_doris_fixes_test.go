@@ -38,6 +38,7 @@ import (
 )
 
 func TestRound66StrictNereidsLambdaAndLateralViewGuards(t *testing.T) {
+	t.Parallel()
 	nestedLambdaSQL := "SELECT 1 FROM tbl WHERE array_exists(_a -> array_exists(_b -> _b = 'x', `n__items`), `n__roots`)"
 	if err := checkStrictNereidsSQLTypesR63Mem(nestedLambdaSQL); err == nil {
 		t.Fatalf("expected nested lambda SQL to be rejected")
@@ -60,6 +61,7 @@ func TestRound66StrictNereidsLambdaAndLateralViewGuards(t *testing.T) {
 }
 
 func TestRound66MemoryBackendLateralViewBeforeJoinParity(t *testing.T) {
+	t.Parallel()
 	baseRows := []map[string]any{
 		{"_id": "1", "f__grp": "g1", "f__items": []any{"a", "b"}},
 		{"_id": "2", "f__grp": "g2", "f__items": []any{"c"}},
@@ -82,6 +84,7 @@ func TestRound66MemoryBackendLateralViewBeforeJoinParity(t *testing.T) {
 }
 
 func TestRound66MultiIndexWeightedAvgAndMatrixStatsKurtosis(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -298,6 +301,7 @@ func openRound66ExecDDLMockDB(t *testing.T, fn func(query string) error) *sql.DB
 }
 
 func TestRound66ExecDDLSchemaChangeRetry(t *testing.T) {
+	t.Parallel()
 	t.Run("transient_schema_change_retries_and_succeeds", func(t *testing.T) {
 		var calls atomic.Int32
 		errs := []error{
@@ -358,6 +362,7 @@ func TestRound66ExecDDLSchemaChangeRetry(t *testing.T) {
 }
 
 func TestRound66NestedKNN100YMLSection7NestedTextE2E(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -538,6 +543,7 @@ func TestRound66NestedKNN100YMLSection7NestedTextE2E(t *testing.T) {
 }
 
 func TestRound66SparseVectorExistsEmptyArrayVsEmptyObjectE2E(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -599,6 +605,7 @@ func TestRound66SparseVectorExistsEmptyArrayVsEmptyObjectE2E(t *testing.T) {
 }
 
 func TestRound66IsTableNotFoundErrorPrecision(t *testing.T) {
+	t.Parallel()
 	positives := []error{
 		errors.New("errCode = 2, detailMessage = Unknown table 't'"),
 		errors.New("Unknown database 'es_db'"),

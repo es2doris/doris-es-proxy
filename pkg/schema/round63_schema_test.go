@@ -171,6 +171,7 @@ func TestRound63_F29_RecursiveDeepCloneZeroSharedReferences(t *testing.T) {
 }
 
 func TestRound63_F27_SchemaAwareScriptEvaluatorAndLookupSerialization(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"runtime": {

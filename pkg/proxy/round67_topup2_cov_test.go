@@ -106,6 +106,7 @@ func (r67T2PMarshalFailVal) MarshalJSON() ([]byte, error) {
 
 // TestRound67TopUp2Proxy_YAMLWireAndFormat covers features.go YAML serialization branches (L330-486).
 func TestRound67TopUp2Proxy_YAMLWireAndFormat(t *testing.T) {
+	t.Parallel()
 	type customStruct struct {
 		Name  string `json:"name"`
 		Count int    `json:"count"`
@@ -194,6 +195,7 @@ func TestRound67TopUp2Proxy_YAMLWireAndFormat(t *testing.T) {
 
 // TestRound67TopUp2Proxy_ResolveClusterAndDynamicRBAC covers features.go L12378-12403, L1451-1600 and round49_features.go L8489-8522.
 func TestRound67TopUp2Proxy_ResolveClusterAndDynamicRBAC(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	// 1. Nested & flat cluster.remote settings + /_resolve/cluster/*
@@ -333,6 +335,7 @@ func TestRound67TopUp2Proxy_ResolveClusterAndDynamicRBAC(t *testing.T) {
 
 // TestRound67TopUp2Proxy_ReindexAutoCreateAndErrors covers features.go L13728-13782.
 func TestRound67TopUp2Proxy_ReindexAutoCreateAndErrors(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	mustR67T2PHTTP(t, srv, http.MethodPut, "/ridx_src", `{
@@ -386,6 +389,7 @@ func TestRound67TopUp2Proxy_ReindexAutoCreateAndErrors(t *testing.T) {
 
 // TestRound67TopUp2Proxy_TSDBBulkSingleDocAndCreateValidation covers server.go L4771-4791, L5695-5735, L9794-9838.
 func TestRound67TopUp2Proxy_TSDBBulkSingleDocAndCreateValidation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	// 1. Create time_series index validation errors (server.go L4771-4798)
@@ -511,6 +515,7 @@ func TestRound67TopUp2Proxy_TSDBBulkSingleDocAndCreateValidation(t *testing.T) {
 
 // TestRound67TopUp2Proxy_PutMappingAndAutoCreateEvolution covers round61_server_crud_indices.go L2062-2114 and L4151-4250.
 func TestRound67TopUp2Proxy_PutMappingAndAutoCreateEvolution(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	// Create TSDB index for _mapping validation branches
@@ -586,6 +591,7 @@ func TestRound67TopUp2Proxy_PutMappingAndAutoCreateEvolution(t *testing.T) {
 
 // TestRound67TopUp2Proxy_RuntimeFieldsCoercionAndSorting covers server.go L26432-26487, L13796-13823, L19329-19398.
 func TestRound67TopUp2Proxy_RuntimeFieldsCoercionAndSorting(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	idxSchema := schema.CompileIndexSchema("es_r67t2p", "rt_coerce_idx", &esast.MappingSpec{
@@ -710,6 +716,7 @@ func TestRound67TopUp2Proxy_RuntimeFieldsCoercionAndSorting(t *testing.T) {
 // TestRound67TopUp2Proxy_TermsLookupAndSearchValidation covers server.go L12019-12041, L13342-13361,
 // round62_search_aggs_runtime.go L8981-9044, and round61_server_search.go L2707-2727, L4786-4812, L5423-5444.
 func TestRound67TopUp2Proxy_TermsLookupAndSearchValidation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	// Setup lookup doc for terms lookup resolution
@@ -885,6 +892,7 @@ func TestRound67TopUp2Proxy_TermsLookupAndSearchValidation(t *testing.T) {
 // round62_admin_features.go L591-612, round61_admin_cat_stats.go L4213-4250,
 // round60_features.go L3046-3084, L3463-3478, round48_features.go L4616-4652, L4820-4862, L4951-4976.
 func TestRound67TopUp2Proxy_AdminMLSecurityConnectorILM(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	// 1. ML model snapshot upgrade stats (round56_features.go L2165-2215)
@@ -1088,6 +1096,7 @@ func TestRound67TopUp2Proxy_AdminMLSecurityConnectorILM(t *testing.T) {
 // round63_modules_ingest.go L7029-7078, round64_spatial_search_aggs.go L1732-1750, L3212-3259,
 // membackend.go L3255-3276, L7067-7095, and server.go L20503-20578, L33584-33599, L34611-34640.
 func TestRound67TopUp2Proxy_ESQLRollupSpatialAndMemBackend(t *testing.T) {
+	t.Parallel()
 	srv, _ := newR67T2PServer(t, "8.15.0")
 
 	// 1. ES|QL FROM with multifields, dynamic mapping + array unwrapping + _ignored (round56_features.go L4740-4765)

@@ -246,7 +246,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	includeNamedQueriesScore := false
 	if r.URL.Query().Has("include_named_queries_score") {
 		rawINQS := r.URL.Query().Get("include_named_queries_score")
-		parsedINQS, okINQS := parseStrictESBoolR61Search(rawINQS)
+		parsedINQS, okINQS := parseStrictESBoolValueRound59(rawINQS)
 		if !okINQS {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Failed to parse value [%s] as only [true] or [false] are allowed.", rawINQS))
 			return

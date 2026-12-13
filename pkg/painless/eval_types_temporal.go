@@ -1,0 +1,1089 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package painless
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func isGoDateTimeLayoutPainless(v any, expr string) bool {
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	cleanExpr := strings.TrimSpace(expr)
+	if strings.HasPrefix(cleanExpr, "DateTimeFormatter.") || strings.Contains(cleanExpr, ".ofPattern(") || strings.Contains(cleanExpr, ".withZone(") || strings.Contains(cleanExpr, ".withLocale(") {
+		return true
+	}
+	if strings.Contains(s, "@@") || strings.Contains(s, "Z07") || strings.Contains(s, "-07") {
+		return true
+	}
+	if strings.Contains(s, "2006") || strings.Contains(s, "15:04") || strings.Contains(s, "Jan") || strings.Contains(s, "Mon") {
+		return true
+	}
+	return false
+}
+
+func parseDayOfWeekIndexPainless(v any) int {
+	if v == nil {
+		return 0
+	}
+	switch tv := v.(type) {
+	case DayOfWeekEnum:
+		if tv.Value >= 1 && tv.Value <= 7 {
+			return int(tv.Value)
+		}
+		return 0
+	case *DayOfWeekEnum:
+		if tv != nil && tv.Value >= 1 && tv.Value <= 7 {
+			return int(tv.Value)
+		}
+		return 0
+	}
+	if s, ok := v.(string); ok {
+		switch strings.ToUpper(strings.TrimSpace(s)) {
+		case "MONDAY":
+			return 1
+		case "TUESDAY":
+			return 2
+		case "WEDNESDAY":
+			return 3
+		case "THURSDAY":
+			return 4
+		case "FRIDAY":
+			return 5
+		case "SATURDAY":
+			return 6
+		case "SUNDAY":
+			return 7
+		}
+	}
+	if f, ok := toFloat64(v); ok {
+		iv := int(f)
+		if iv >= 1 && iv <= 7 {
+			return iv
+		}
+	}
+	return 0
+}
+
+func dayOfWeekNamePainless(idx int) string {
+	switch idx {
+	case 1:
+		return "MONDAY"
+	case 2:
+		return "TUESDAY"
+	case 3:
+		return "WEDNESDAY"
+	case 4:
+		return "THURSDAY"
+	case 5:
+		return "FRIDAY"
+	case 6:
+		return "SATURDAY"
+	case 7:
+		return "SUNDAY"
+	}
+	return ""
+}
+
+func parseMonthIndexPainless(v any) int {
+	if v == nil {
+		return 0
+	}
+	switch tv := v.(type) {
+	case MonthEnum:
+		if tv.Value >= 1 && tv.Value <= 12 {
+			return int(tv.Value)
+		}
+		return 0
+	case *MonthEnum:
+		if tv != nil && tv.Value >= 1 && tv.Value <= 12 {
+			return int(tv.Value)
+		}
+		return 0
+	}
+	if s, ok := v.(string); ok {
+		switch strings.ToUpper(strings.TrimSpace(s)) {
+		case "JANUARY":
+			return 1
+		case "FEBRUARY":
+			return 2
+		case "MARCH":
+			return 3
+		case "APRIL":
+			return 4
+		case "MAY":
+			return 5
+		case "JUNE":
+			return 6
+		case "JULY":
+			return 7
+		case "AUGUST":
+			return 8
+		case "SEPTEMBER":
+			return 9
+		case "OCTOBER":
+			return 10
+		case "NOVEMBER":
+			return 11
+		case "DECEMBER":
+			return 12
+		}
+	}
+	if f, ok := toFloat64(v); ok {
+		iv := int(f)
+		if iv >= 1 && iv <= 12 {
+			return iv
+		}
+	}
+	return 0
+}
+
+func monthNamePainless(idx int) string {
+	if idx >= 1 && idx <= 12 {
+		return strings.ToUpper(time.Month(idx).String())
+	}
+	return ""
+}
+
+func parsePainlessDateTime(v any) (time.Time, bool) {
+	switch tv := v.(type) {
+	case time.Time:
+		return tv, true
+	case *ZonedDateTimeVal:
+		if tv != nil {
+			return tv.Time, true
+		}
+	case ZonedDateTimeVal:
+		return tv.Time, true
+	case *InstantVal:
+		if tv != nil {
+			return tv.Time, true
+		}
+	case string:
+		s := strings.TrimSpace(tv)
+		body, zid, hasZone := extractBracketedZoneIDPainless(s)
+		if hasZone {
+			s = body
+		}
+		for _, layout := range []string{
+			time.RFC3339Nano,
+			time.RFC3339,
+			"2006-01-02T15:04:05.999999999Z0700",
+			"2006-01-02T15:04:05Z0700",
+			"2006-01-02 15:04:05.999999999Z07:00",
+			"2006-01-02 15:04:05Z07:00",
+			"2006-01-02 15:04:05.999999999Z0700",
+			"2006-01-02 15:04:05Z0700",
+			"2006-01-02T15:04:05.999999999",
+			"2006-01-02 15:04:05.999999999",
+			"2006-01-02T15:04:05",
+			"2006-01-02 15:04:05",
+			"2006-01-02T15:04",
+			"2006-01-02",
+			"2006/01/02 15:04:05.999999999Z07:00",
+			"2006/01/02T15:04:05.999999999Z07:00",
+			"2006/01/02 15:04:05.999999999Z0700",
+			"2006/01/02T15:04:05.999999999Z0700",
+			"2006/01/02T15:04:05Z07:00",
+			"2006/01/02T15:04:05Z0700",
+			"2006/01/02 15:04:05Z07:00",
+			"2006/01/02 15:04:05Z0700",
+			"2006/01/02T15:04:05.999999999",
+			"2006/01/02 15:04:05.999999999",
+			"2006/01/02T15:04:05",
+			"2006/01/02 15:04:05",
+			"2006/01/02",
+			"20060102",
+			"2006-01",
+			"15:04:05.999999999",
+			"15:04:05",
+			"15:04",
+		} {
+			if tm, err := time.Parse(layout, s); err == nil {
+				if hasZone {
+					if zLoc, okZ := loadStrictZoneLocationPainless(zid); okZ {
+						tm = tm.In(zLoc)
+					}
+				}
+				return tm, true
+			}
+		}
+	case int, int64, float64, json.Number:
+		if f, ok := toFloat64(tv); ok {
+			return time.UnixMilli(int64(f)).UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func formatLocalTimePainless(hour, minute, second, nano int) string {
+	hour = ((hour % 24) + 24) % 24
+	minute = ((minute % 60) + 60) % 60
+	second = ((second % 60) + 60) % 60
+	nano = ((nano % 1_000_000_000) + 1_000_000_000) % 1_000_000_000
+	if nano > 0 {
+		frac := fmt.Sprintf("%09d", nano)
+		frac = strings.TrimRight(frac, "0")
+		return fmt.Sprintf("%02d:%02d:%02d.%s", hour, minute, second, frac)
+	}
+	if second > 0 {
+		return fmt.Sprintf("%02d:%02d:%02d", hour, minute, second)
+	}
+	return fmt.Sprintf("%02d:%02d", hour, minute)
+}
+
+func isLocalTimeOnlyStringPainless(v any) bool {
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	s = strings.TrimSpace(s)
+	if len(s) < 5 || len(s) > 18 || s[2] != ':' {
+		return false
+	}
+	for _, layout := range []string{"15:04:05.999999999", "15:04:05", "15:04"} {
+		if _, err := time.Parse(layout, s); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func translateJavaDateTimePatternToGo(pattern string) string {
+	var sb strings.Builder
+	n := len(pattern)
+	for i := 0; i < n; {
+		c := pattern[i]
+		if c == '\'' {
+			if i+1 < n && pattern[i+1] == '\'' {
+				sb.WriteByte('\'')
+				i += 2
+				continue
+			}
+			j := i + 1
+			for j < n {
+				if pattern[j] == '\'' {
+					if j+1 < n && pattern[j+1] == '\'' {
+						sb.WriteByte('\'')
+						j += 2
+						continue
+					}
+					break
+				}
+				sb.WriteByte(pattern[j])
+				j++
+			}
+			if j < n && pattern[j] == '\'' {
+				j++
+			}
+			i = j
+			continue
+		}
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			j := i + 1
+			for j < n && pattern[j] == c {
+				j++
+			}
+			tok := pattern[i:j]
+			switch c {
+			case 'y', 'u':
+				if len(tok) == 2 {
+					sb.WriteString("06")
+				} else {
+					sb.WriteString("2006")
+				}
+			case 'M':
+				switch len(tok) {
+				case 1:
+					sb.WriteString("1")
+				case 2:
+					sb.WriteString("01")
+				case 3:
+					sb.WriteString("Jan")
+				default:
+					sb.WriteString("January")
+				}
+			case 'd':
+				if len(tok) == 1 {
+					sb.WriteString("2")
+				} else {
+					sb.WriteString("02")
+				}
+			case 'H':
+				sb.WriteString("15")
+			case 'h':
+				if len(tok) == 1 {
+					sb.WriteString("3")
+				} else {
+					sb.WriteString("03")
+				}
+			case 'm':
+				if len(tok) == 1 {
+					sb.WriteString("4")
+				} else {
+					sb.WriteString("04")
+				}
+			case 's':
+				if len(tok) == 1 {
+					sb.WriteString("5")
+				} else {
+					sb.WriteString("05")
+				}
+			case 'S':
+				sb.WriteString(strings.Repeat("0", len(tok)))
+			case 'n', 'N':
+				sb.WriteString("999999999")
+			case 'a':
+				sb.WriteString("PM")
+			case 'E':
+				if len(tok) <= 3 {
+					sb.WriteString("Mon")
+				} else {
+					sb.WriteString("Monday")
+				}
+			case 'X':
+				switch len(tok) {
+				case 1:
+					sb.WriteString("Z07")
+				case 2:
+					sb.WriteString("Z0700")
+				default:
+					sb.WriteString("Z07:00")
+				}
+			case 'x':
+				switch len(tok) {
+				case 1:
+					sb.WriteString("-07")
+				case 2:
+					sb.WriteString("-0700")
+				default:
+					sb.WriteString("-07:00")
+				}
+			case 'Z':
+				if len(tok) >= 4 {
+					sb.WriteString("Z07:00")
+				} else {
+					sb.WriteString("-0700")
+				}
+			case 'z', 'V':
+				sb.WriteString("MST")
+			default:
+				sb.WriteString(tok)
+			}
+			i = j
+			continue
+		}
+		sb.WriteByte(c)
+		i++
+	}
+	return sb.String()
+}
+
+func resolveDateTimeFormatterLayoutPainless(fmtVal any) string {
+	if fmtVal == nil {
+		return time.RFC3339Nano
+	}
+	s := strings.TrimSpace(fmt.Sprintf("%v", fmtVal))
+	if idx := strings.Index(s, "@@"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	switch s {
+	case "ISO_LOCAL_DATE", "ISO_DATE", "DateTimeFormatter.ISO_LOCAL_DATE", "DateTimeFormatter.ISO_DATE":
+		return "2006-01-02"
+	case "ISO_LOCAL_TIME", "ISO_TIME", "DateTimeFormatter.ISO_LOCAL_TIME", "DateTimeFormatter.ISO_TIME":
+		return "15:04:05"
+	case "ISO_OFFSET_TIME", "DateTimeFormatter.ISO_OFFSET_TIME":
+		return "15:04:05Z07:00"
+	case "BASIC_ISO_DATE", "DateTimeFormatter.BASIC_ISO_DATE":
+		return "20060102"
+	case "ISO_LOCAL_DATE_TIME", "DateTimeFormatter.ISO_LOCAL_DATE_TIME":
+		return "2006-01-02T15:04:05"
+	case "ISO_OFFSET_DATE_TIME", "ISO_ZONED_DATE_TIME", "ISO_INSTANT", "ISO_DATE_TIME",
+		"DateTimeFormatter.ISO_OFFSET_DATE_TIME", "DateTimeFormatter.ISO_ZONED_DATE_TIME",
+		"DateTimeFormatter.ISO_INSTANT", "DateTimeFormatter.ISO_DATE_TIME":
+		return time.RFC3339Nano
+	}
+	if !strings.Contains(s, "2006") && !strings.Contains(s, "01") && !strings.Contains(s, "02") && !strings.Contains(s, "15") &&
+		!strings.Contains(s, "Mon") && !strings.Contains(s, "Jan") && !strings.Contains(s, "PM") && !strings.Contains(s, "MST") && !strings.Contains(s, "Z07") {
+		return translateJavaDateTimePatternToGo(s)
+	}
+	return s
+}
+
+func parseZoneLocationPainless(zVal any) *time.Location {
+	if zVal == nil {
+		return time.UTC
+	}
+	s := strings.TrimSpace(fmt.Sprintf("%v", zVal))
+	if s == "" || strings.EqualFold(s, "Z") || strings.EqualFold(s, "UTC") || strings.EqualFold(s, "GMT") || s == "ZoneOffset.UTC" {
+		return time.UTC
+	}
+	if strings.HasPrefix(s, "UTC+") || strings.HasPrefix(s, "UTC-") || strings.HasPrefix(s, "GMT+") || strings.HasPrefix(s, "GMT-") {
+		s = s[3:]
+	}
+	if len(s) >= 2 && (s[0] == '+' || s[0] == '-') {
+		sign := 1
+		if s[0] == '-' {
+			sign = -1
+		}
+		rest := s[1:]
+		var hrs, mins int
+		if strings.Contains(rest, ":") {
+			parts := strings.SplitN(rest, ":", 2)
+			hrs, _ = strconv.Atoi(parts[0])
+			mins, _ = strconv.Atoi(parts[1])
+		} else if len(rest) == 4 {
+			hrs, _ = strconv.Atoi(rest[:2])
+			mins, _ = strconv.Atoi(rest[2:])
+		} else {
+			hrs, _ = strconv.Atoi(rest)
+		}
+		offsetSec := sign * (hrs*3600 + mins*60)
+		return time.FixedZone(s, offsetSec)
+	}
+	if loc, err := time.LoadLocation(s); err == nil {
+		return loc
+	}
+	return time.UTC
+}
+
+func parsePainlessDuration(v any) (time.Duration, bool) {
+	switch tv := v.(type) {
+	case time.Duration:
+		return tv, true
+	case string:
+		return parseISO8601DurationPainless(tv)
+	}
+	return 0, false
+}
+
+func parseISO8601DurationPainless(s string) (time.Duration, bool) {
+	s = strings.TrimSpace(strings.ToUpper(s))
+	if s == "" {
+		return 0, false
+	}
+	neg := false
+	switch s[0] {
+	case '-':
+		neg = true
+		s = s[1:]
+	case '+':
+		s = s[1:]
+	}
+	if !strings.HasPrefix(s, "P") || len(s) < 2 {
+		return 0, false
+	}
+	s = s[1:]
+	inTime := false
+	var total time.Duration
+	parsedAny := false
+	for i := 0; i < len(s); {
+		if s[i] == 'T' {
+			inTime = true
+			i++
+			continue
+		}
+		partNeg := false
+		switch s[i] {
+		case '-':
+			partNeg = true
+			i++
+		case '+':
+			i++
+		}
+		start := i
+		for i < len(s) && ((s[i] >= '0' && s[i] <= '9') || s[i] == '.' || s[i] == ',') {
+			i++
+		}
+		if i == start || i >= len(s) {
+			return 0, false
+		}
+		numStr := strings.ReplaceAll(s[start:i], ",", ".")
+		val, err := strconv.ParseFloat(numStr, 64)
+		if err != nil {
+			return 0, false
+		}
+		if partNeg {
+			val = -val
+		}
+		unit := s[i]
+		i++
+		var d time.Duration
+		if !inTime && unit == 'D' {
+			d = time.Duration(val * float64(24*time.Hour))
+		} else if inTime {
+			switch unit {
+			case 'H':
+				d = time.Duration(val * float64(time.Hour))
+			case 'M':
+				d = time.Duration(val * float64(time.Minute))
+			case 'S':
+				d = time.Duration(val * float64(time.Second))
+			default:
+				return 0, false
+			}
+		} else {
+			return 0, false
+		}
+		total += d
+		parsedAny = true
+	}
+	if !parsedAny {
+		return 0, false
+	}
+	if neg {
+		total = -total
+	}
+	return total, true
+}
+
+func parsePainlessPeriod(v any) (painlessPeriod, bool) {
+	switch tv := v.(type) {
+	case painlessPeriod:
+		return tv, true
+	case string:
+		return parseISO8601PeriodPainless(tv)
+	}
+	return painlessPeriod{}, false
+}
+
+func parseISO8601PeriodPainless(s string) (painlessPeriod, bool) {
+	s = strings.TrimSpace(strings.ToUpper(s))
+	if s == "" || strings.Contains(s, "T") {
+		return painlessPeriod{}, false
+	}
+	neg := 1
+	switch s[0] {
+	case '-':
+		neg = -1
+		s = s[1:]
+	case '+':
+		s = s[1:]
+	}
+	if !strings.HasPrefix(s, "P") || len(s) < 2 {
+		return painlessPeriod{}, false
+	}
+	s = s[1:]
+	var years, months, days int
+	parsedAny := false
+	for i := 0; i < len(s); {
+		partSign := 1
+		switch s[i] {
+		case '-':
+			partSign = -1
+			i++
+		case '+':
+			i++
+		}
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == start || i >= len(s) {
+			return painlessPeriod{}, false
+		}
+		val, err := strconv.Atoi(s[start:i])
+		if err != nil {
+			return painlessPeriod{}, false
+		}
+		val *= neg * partSign
+		unit := s[i]
+		i++
+		switch unit {
+		case 'Y':
+			years += val
+		case 'M':
+			months += val
+		case 'W':
+			days += val * 7
+		case 'D':
+			days += val
+		default:
+			return painlessPeriod{}, false
+		}
+		parsedAny = true
+	}
+	if !parsedAny {
+		return painlessPeriod{}, false
+	}
+	return painlessPeriod{years: years, months: months, days: days}, true
+}
+
+func daysInMonthPainless(year int, month time.Month) int {
+	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}
+
+func addMonthsClampedPainless(tm time.Time, months int) time.Time {
+	year, month, day := tm.Date()
+	totalMonths := int(month) - 1 + months
+	targetYear := year + totalMonths/12
+	targetMonth := totalMonths % 12
+	if targetMonth < 0 {
+		targetYear--
+		targetMonth += 12
+	}
+	m := time.Month(targetMonth + 1)
+	maxDay := daysInMonthPainless(targetYear, m)
+	if day > maxDay {
+		day = maxDay
+	}
+	return time.Date(targetYear, m, day, tm.Hour(), tm.Minute(), tm.Second(), tm.Nanosecond(), tm.Location())
+}
+
+func attachZoneToFormatterPainless(fmtVal, zVal any) string {
+	base := "ISO_ZONED_DATE_TIME"
+	if fmtVal != nil {
+		base = strings.TrimSpace(fmt.Sprintf("%v", fmtVal))
+		if idx := strings.Index(base, "@@"); idx >= 0 {
+			base = strings.TrimSpace(base[:idx])
+		}
+	}
+	zStr := "UTC"
+	if zVal != nil {
+		zStr = strings.TrimSpace(fmt.Sprintf("%v", zVal))
+	}
+	return base + "@@" + zStr
+}
+
+func splitFormatterAndZonePainless(fmtVal any) (string, *time.Location) {
+	layout := resolveDateTimeFormatterLayoutPainless(fmtVal)
+	if fmtVal == nil {
+		return layout, nil
+	}
+	s := strings.TrimSpace(fmt.Sprintf("%v", fmtVal))
+	if idx := strings.Index(s, "@@"); idx >= 0 {
+		zPart := strings.TrimSpace(s[idx+2:])
+		if zPart != "" {
+			return layout, parseZoneLocationPainless(zPart)
+		}
+	}
+	return layout, nil
+}
+
+func formatDateLikeReceiverPainless(recVal any, nt time.Time) any {
+	if s, ok := recVal.(string); ok {
+		switch classifyTemporalStringKindPainless(s) {
+		case "YearMonth":
+			return fmt.Sprintf("%04d-%02d", nt.Year(), int(nt.Month()))
+		case "LocalDate":
+			return nt.Format("2006-01-02")
+		case "LocalTime":
+			return formatLocalTimePainless(nt.Hour(), nt.Minute(), nt.Second(), nt.Nanosecond())
+		case "LocalDateTime":
+			return formatLocalDateTimeZoneLessPainless(nt)
+		}
+		if _, zid, hasZ := extractBracketedZoneIDPainless(s); hasZ {
+			return nt.Format(time.RFC3339Nano) + "[" + zid + "]"
+		}
+	}
+	return nt.Format(time.RFC3339Nano)
+}
+
+func setDateComponentClampedPainless(t time.Time, year, month, day int) time.Time {
+	maxD := daysInMonthPainless(year, time.Month(month))
+	if day > maxD {
+		day = maxD
+	}
+	if day < 1 {
+		day = 1
+	}
+	return time.Date(year, time.Month(month), day, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+}
+
+func evalWithTemporalAdjusterPainless(recVal, adjVal any) (any, error) {
+	if ot, isOT := recVal.(*painlessOffsetTime); isOT && ot != nil {
+		if adjOT, isAdjOT := adjVal.(*painlessOffsetTime); isAdjOT && adjOT != nil {
+			return &painlessOffsetTime{
+				hour:          adjOT.hour,
+				minute:        adjOT.minute,
+				second:        adjOT.second,
+				nano:          adjOT.nano,
+				offsetSeconds: adjOT.offsetSeconds,
+			}, nil
+		}
+		if sAdj, isStr := adjVal.(string); isStr {
+			st := strings.TrimSpace(sAdj)
+			if !strings.Contains(st, "-") && strings.Contains(st, ":") && !strings.HasPrefix(st, "+") {
+				if h, m, sec, n, okT := parseLocalTimeComponentsPainless(st); okT {
+					return newPainlessOffsetTime(h, m, sec, n, ot.offsetSeconds)
+				}
+			}
+			if offSec, okO := parseZoneOffsetSecondsPainless(st); okO {
+				return newPainlessOffsetTime(ot.hour, ot.minute, ot.second, ot.nano, offSec)
+			}
+		}
+		return nil, &painlessExceptionError{exType: "UnsupportedTemporalTypeException", message: "Unsupported adjuster for OffsetTime"}
+	}
+	isDateOnly := false
+	isTimeOnly := false
+	if s, ok := recVal.(string); ok {
+		st := strings.TrimSpace(s)
+		if len(st) == 10 && st[4] == '-' && st[7] == '-' {
+			isDateOnly = true
+		} else if !strings.Contains(st, "-") && strings.Contains(st, ":") {
+			isTimeOnly = true
+		}
+	}
+	t, ok := parsePainlessDateTime(recVal)
+	if !ok {
+		return recVal, nil
+	}
+	formatResult := func(nt time.Time) any {
+		if isDateOnly {
+			return nt.Format("2006-01-02")
+		}
+		if isTimeOnly {
+			if nt.Nanosecond() == 0 {
+				return nt.Format("15:04:05")
+			}
+			return nt.Format("15:04:05.999999999")
+		}
+		return formatDateLikeReceiverPainless(recVal, nt)
+	}
+	isoDow := func(tm time.Time) int {
+		w := int(tm.Weekday())
+		if w == 0 {
+			return 7
+		}
+		return w
+	}
+	daysInMonth := func(year int, month time.Month) int {
+		return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	}
+
+	if ta, okTA := adjVal.(*painlessTemporalAdjuster); okTA && ta != nil {
+		y, m, d := t.Date()
+		hr, min, sec, nsec, loc := t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location()
+		switch ta.kind {
+		case "firstDayOfMonth":
+			return formatResult(time.Date(y, m, 1, hr, min, sec, nsec, loc)), nil
+		case "lastDayOfMonth":
+			return formatResult(time.Date(y, m, daysInMonth(y, m), hr, min, sec, nsec, loc)), nil
+		case "firstDayOfNextMonth":
+			return formatResult(time.Date(y, m+1, 1, hr, min, sec, nsec, loc)), nil
+		case "firstDayOfYear":
+			return formatResult(time.Date(y, time.January, 1, hr, min, sec, nsec, loc)), nil
+		case "lastDayOfYear":
+			return formatResult(time.Date(y, time.December, 31, hr, min, sec, nsec, loc)), nil
+		case "firstDayOfNextYear":
+			return formatResult(time.Date(y+1, time.January, 1, hr, min, sec, nsec, loc)), nil
+		case "next":
+			cur := isoDow(t)
+			diff := (ta.dow - cur + 7) % 7
+			if diff == 0 {
+				diff = 7
+			}
+			return formatResult(time.Date(y, m, d+diff, hr, min, sec, nsec, loc)), nil
+		case "nextOrSame":
+			cur := isoDow(t)
+			diff := (ta.dow - cur + 7) % 7
+			return formatResult(time.Date(y, m, d+diff, hr, min, sec, nsec, loc)), nil
+		case "previous":
+			cur := isoDow(t)
+			diff := (cur - ta.dow + 7) % 7
+			if diff == 0 {
+				diff = 7
+			}
+			return formatResult(time.Date(y, m, d-diff, hr, min, sec, nsec, loc)), nil
+		case "previousOrSame":
+			cur := isoDow(t)
+			diff := (cur - ta.dow + 7) % 7
+			return formatResult(time.Date(y, m, d-diff, hr, min, sec, nsec, loc)), nil
+		case "firstInMonth":
+			first := time.Date(y, m, 1, hr, min, sec, nsec, loc)
+			diff := (ta.dow - isoDow(first) + 7) % 7
+			return formatResult(time.Date(y, m, 1+diff, hr, min, sec, nsec, loc)), nil
+		case "lastInMonth":
+			lastDay := daysInMonth(y, m)
+			last := time.Date(y, m, lastDay, hr, min, sec, nsec, loc)
+			diff := (isoDow(last) - ta.dow + 7) % 7
+			return formatResult(time.Date(y, m, lastDay-diff, hr, min, sec, nsec, loc)), nil
+		case "dayOfWeekInMonth":
+			if ta.ordinal > 0 {
+				first := time.Date(y, m, 1, hr, min, sec, nsec, loc)
+				diff := (ta.dow - isoDow(first) + 7) % 7
+				targetDay := 1 + diff + (ta.ordinal-1)*7
+				return formatResult(time.Date(y, m, targetDay, hr, min, sec, nsec, loc)), nil
+			} else if ta.ordinal == 0 {
+				first := time.Date(y, m, 1, hr, min, sec, nsec, loc)
+				diff := (ta.dow - isoDow(first) + 7) % 7
+				targetDay := 1 + diff - 7
+				return formatResult(time.Date(y, m, targetDay, hr, min, sec, nsec, loc)), nil
+			} else {
+				lastDay := daysInMonth(y, m)
+				last := time.Date(y, m, lastDay, hr, min, sec, nsec, loc)
+				diff := (isoDow(last) - ta.dow + 7) % 7
+				targetDay := lastDay - diff + (ta.ordinal+1)*7
+				return formatResult(time.Date(y, m, targetDay, hr, min, sec, nsec, loc)), nil
+			}
+		}
+	}
+
+	if yr, okY := adjVal.(painlessYear); okY {
+		return formatResult(setDateComponentClampedPainless(t, int(yr.year), int(t.Month()), t.Day())), nil
+	}
+	if md, okMD := adjVal.(painlessMonthDay); okMD {
+		return formatResult(setDateComponentClampedPainless(t, t.Year(), md.month, md.day)), nil
+	}
+	if dow, okD := parseDayOfWeekNumberPainless(adjVal); okD {
+		cur := isoDow(t)
+		return formatResult(time.Date(t.Year(), t.Month(), t.Day()+(dow-cur), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())), nil
+	}
+	if sAdj, okS := adjVal.(string); okS {
+		st := strings.TrimSpace(sAdj)
+		switch strings.ToUpper(st) {
+		case "JANUARY":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 1, t.Day())), nil
+		case "FEBRUARY":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 2, t.Day())), nil
+		case "MARCH":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 3, t.Day())), nil
+		case "APRIL":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 4, t.Day())), nil
+		case "MAY":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 5, t.Day())), nil
+		case "JUNE":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 6, t.Day())), nil
+		case "JULY":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 7, t.Day())), nil
+		case "AUGUST":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 8, t.Day())), nil
+		case "SEPTEMBER":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 9, t.Day())), nil
+		case "OCTOBER":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 10, t.Day())), nil
+		case "NOVEMBER":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 11, t.Day())), nil
+		case "DECEMBER":
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), 12, t.Day())), nil
+		}
+		// Check YearMonth "YYYY-MM"
+		if len(st) == 7 && st[4] == '-' {
+			if ymT, errYM := time.Parse("2006-01", st); errYM == nil {
+				return formatResult(setDateComponentClampedPainless(t, ymT.Year(), int(ymT.Month()), t.Day())), nil
+			}
+		}
+		// Check LocalDate "YYYY-MM-DD"
+		if len(st) == 10 && st[4] == '-' && st[7] == '-' {
+			if ldT, errLD := time.Parse("2006-01-02", st); errLD == nil {
+				return formatResult(time.Date(ldT.Year(), ldT.Month(), ldT.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())), nil
+			}
+		}
+		// Check LocalTime "HH:mm..."
+		if !strings.Contains(st, "-") && strings.Contains(st, ":") {
+			if ltT, okLT := parsePainlessDateTime(st); okLT {
+				return formatResult(time.Date(t.Year(), t.Month(), t.Day(), ltT.Hour(), ltT.Minute(), ltT.Second(), ltT.Nanosecond(), t.Location())), nil
+			}
+		}
+	}
+	return recVal, nil
+}
+
+func parseDayOfWeekNumberPainless(v any) (int, bool) {
+	if s, ok := v.(string); ok {
+		switch strings.ToUpper(strings.TrimSpace(s)) {
+		case "MONDAY":
+			return 1, true
+		case "TUESDAY":
+			return 2, true
+		case "WEDNESDAY":
+			return 3, true
+		case "THURSDAY":
+			return 4, true
+		case "FRIDAY":
+			return 5, true
+		case "SATURDAY":
+			return 6, true
+		case "SUNDAY":
+			return 7, true
+		}
+	}
+	if f, ok := toFloat64(v); ok {
+		n := int(f)
+		if n >= 1 && n <= 7 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func evalLocalDateUntilPeriodPainless(recVal, endVal any) painlessPeriod {
+	t1, ok1 := parsePainlessDateTime(recVal)
+	t2, ok2 := parsePainlessDateTime(endVal)
+	if !ok1 || !ok2 {
+		return painlessPeriod{}
+	}
+	totalMonths := (t2.Year()-t1.Year())*12 + int(t2.Month()-t1.Month())
+	days := t2.Day() - t1.Day()
+	if totalMonths > 0 && days < 0 {
+		totalMonths--
+		shifted := addMonthsClampedPainless(t1, totalMonths)
+		days = int(t2.Sub(shifted).Hours() / 24)
+	} else if totalMonths < 0 && days > 0 {
+		totalMonths++
+		shifted := addMonthsClampedPainless(t1, totalMonths)
+		days = -int(shifted.Sub(t2).Hours() / 24)
+	}
+	return painlessPeriod{
+		years:  totalMonths / 12,
+		months: totalMonths % 12,
+		days:   days,
+	}
+}
+
+func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
+	unit := strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", unitVal)))
+	unit = strings.TrimPrefix(unit, "CHRONOUNIT.")
+	_, isOT1 := v1.(*painlessOffsetTime)
+	_, isOT2 := v2.(*painlessOffsetTime)
+	if isOT1 || isOT2 {
+		ot1, ok1 := parsePainlessOffsetTime(v1)
+		ot2, ok2 := parsePainlessOffsetTime(v2)
+		if !ok1 || !ok2 {
+			return 0, &painlessExceptionError{exType: "DateTimeException", message: "Unable to obtain OffsetTime from TemporalAccessor"}
+		}
+		diffNanos := ot2.toEpochNanoOnZeroDay() - ot1.toEpochNanoOnZeroDay()
+		switch unit {
+		case "NANOS":
+			return diffNanos, nil
+		case "MICROS":
+			return diffNanos / 1_000, nil
+		case "MILLIS":
+			return diffNanos / 1_000_000, nil
+		case "SECONDS":
+			return diffNanos / 1_000_000_000, nil
+		case "MINUTES":
+			return diffNanos / (60 * 1_000_000_000), nil
+		case "HOURS":
+			return diffNanos / (3600 * 1_000_000_000), nil
+		case "HALF_DAYS":
+			return diffNanos / (12 * 3600 * 1_000_000_000), nil
+		default:
+			return 0, &painlessExceptionError{exType: "UnsupportedTemporalTypeException", message: "Unsupported unit: " + unit}
+		}
+	}
+	if yr1, okY1 := v1.(painlessYear); okY1 {
+		if yr2, okY2 := v2.(painlessYear); okY2 {
+			diffY := yr2.year - yr1.year
+			switch unit {
+			case "YEARS":
+				return diffY, nil
+			case "DECADES":
+				return diffY / 10, nil
+			case "CENTURIES":
+				return diffY / 100, nil
+			case "MILLENNIA":
+				return diffY / 1000, nil
+			}
+		}
+	}
+	t1, ok1 := parsePainlessDateTime(v1)
+	t2, ok2 := parsePainlessDateTime(v2)
+	if !ok1 || !ok2 {
+		return 0, nil
+	}
+	switch unit {
+	case "NANOS":
+		return t2.Sub(t1).Nanoseconds(), nil
+	case "MICROS":
+		return t2.Sub(t1).Microseconds(), nil
+	case "MILLIS":
+		return t2.Sub(t1).Milliseconds(), nil
+	case "SECONDS":
+		return int64(t2.Sub(t1) / time.Second), nil
+	case "MINUTES":
+		return int64(t2.Sub(t1) / time.Minute), nil
+	case "HOURS":
+		return int64(t2.Sub(t1) / time.Hour), nil
+	case "HALF_DAYS":
+		return int64(t2.Sub(t1) / (12 * time.Hour)), nil
+	case "DAYS":
+		d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
+		d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
+		return int64(d2.Sub(d1).Hours() / 24), nil
+	case "WEEKS":
+		d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
+		d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
+		return int64(d2.Sub(d1).Hours() / (24 * 7)), nil
+	case "MONTHS", "YEARS", "DECADES", "CENTURIES", "MILLENNIA":
+		p := evalLocalDateUntilPeriodPainless(t1, t2)
+		totalM := int64(p.years*12 + p.months)
+		switch unit {
+		case "MONTHS":
+			return totalM, nil
+		case "YEARS":
+			return totalM / 12, nil
+		case "DECADES":
+			return totalM / 120, nil
+		case "CENTURIES":
+			return totalM / 1200, nil
+		case "MILLENNIA":
+			return totalM / 12000, nil
+		}
+	}
+	return 0, nil
+}
+
+func evalLocalDateDatesUntilPainless(recVal, endVal, stepVal any) ([]any, error) {
+	t1, ok1 := parsePainlessDateTime(recVal)
+	t2, ok2 := parsePainlessDateTime(endVal)
+	if !ok1 || !ok2 {
+		return []any{}, nil
+	}
+	d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
+	d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
+	if d2.Before(d1) {
+		return nil, fmt.Errorf("IllegalArgumentException: %s < %s", d2.Format("2006-01-02"), d1.Format("2006-01-02"))
+	}
+	const maxDates = 10000
+	if stepVal == nil {
+		out := []any{}
+		for cur := d1; cur.Before(d2) && len(out) < maxDates; cur = cur.AddDate(0, 0, 1) {
+			out = append(out, cur.Format("2006-01-02"))
+		}
+		return out, nil
+	}
+	var per painlessPeriod
+	switch p := stepVal.(type) {
+	case painlessPeriod:
+		per = p
+	case string:
+		if parsed, okP := parseISO8601PeriodPainless(p); okP {
+			per = parsed
+		}
+	}
+	totalMonths := per.years*12 + per.months
+	if (totalMonths == 0 && per.days == 0) || totalMonths < 0 || per.days < 0 {
+		return nil, fmt.Errorf("IllegalArgumentException: step is zero or negative")
+	}
+	out := []any{}
+	for stepIdx := 0; len(out) < maxDates; stepIdx++ {
+		cur := addMonthsClampedPainless(d1, totalMonths*stepIdx).AddDate(0, 0, per.days*stepIdx)
+		if !cur.Before(d2) {
+			break
+		}
+		out = append(out, cur.Format("2006-01-02"))
+	}
+	return out, nil
+}

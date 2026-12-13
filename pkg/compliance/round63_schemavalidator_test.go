@@ -199,6 +199,7 @@ func TestSpecSchemaValidatorHeadPlainTextBinaryAndNodesUsageRound63(t *testing.T
 }
 
 func TestRound63TargetedAdminYAMLSpecs(t *testing.T) {
+	t.Parallel()
 	cacheRoot := resolveCacheRootForRound63Test()
 	if cacheRoot == "" {
 		t.Skip("upstream YAML cache not present")

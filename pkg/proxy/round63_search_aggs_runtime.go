@@ -3545,13 +3545,13 @@ func extractTopHitsFlagsFromScopeR63(scope *activeSearchScope) topHitsRawFlagsR6
 		switch tv := node.(type) {
 		case map[string]any:
 			if th, ok := tv["top_hits"].(map[string]any); ok {
-				if v, okB := parseStrictESBoolR61Search(th["version"]); okB && v {
+				if v, okB := parseStrictESBoolValueRound59(th["version"]); okB && v {
 					flags.version = true
 				}
-				if v, okB := parseStrictESBoolR61Search(th["seq_no_primary_term"]); okB && v {
+				if v, okB := parseStrictESBoolValueRound59(th["seq_no_primary_term"]); okB && v {
 					flags.seqNoPrimaryTerm = true
 				}
-				if v, okB := parseStrictESBoolR61Search(th["explain"]); okB && v {
+				if v, okB := parseStrictESBoolValueRound59(th["explain"]); okB && v {
 					flags.explain = true
 				}
 			}

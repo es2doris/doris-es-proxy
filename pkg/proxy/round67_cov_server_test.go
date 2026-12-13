@@ -249,6 +249,7 @@ func mustR67CovSrvHTTP(t *testing.T, h http.Handler, method, path, body string, 
 }
 
 func TestRound67Cov_Server_BulkBranchesAndDocPutDeleteGet(t *testing.T) {
+	t.Parallel()
 	_, h := newR67CovSrv(t, "8.15.5")
 
 	// Setup indices: multi-shard routing index, single-shard routing index, disabled _source, date_nanos, closed, write-blocked, alias partitions, data stream + failure store.
@@ -558,6 +559,7 @@ func TestRound67Cov_Server_BulkBranchesAndDocPutDeleteGet(t *testing.T) {
 }
 
 func TestRound67Cov_Server_UpdateDocAndNonPhysDelFallbacks(t *testing.T) {
+	t.Parallel()
 	// Part A: standard server for handleUpdateDoc branches
 	_, h := newR67CovSrv(t, "8.15.5")
 	mustR67CovSrvHTTP(t, h, http.MethodPut, "/u_idx", `{"mappings":{"properties":{"tag":{"type":"keyword"},"cnt":{"type":"long"}}}}`, http.StatusOK)
@@ -676,6 +678,7 @@ func TestRound67Cov_Server_UpdateDocAndNonPhysDelFallbacks(t *testing.T) {
 }
 
 func TestRound67Cov_Server_UpdateByQueryDeleteByQueryAndSlice(t *testing.T) {
+	t.Parallel()
 	minBe := newR67CovSrvMinimalBackend()
 	srv, h := newR67CovSrvWithBackend(t, "8.15.5", minBe)
 
@@ -819,6 +822,7 @@ func TestRound67Cov_Server_UpdateByQueryDeleteByQueryAndSlice(t *testing.T) {
 }
 
 func TestRound67Cov_Server_HandlerRoutesIndicesSettingsILMAndScroll(t *testing.T) {
+	t.Parallel()
 	telBe := &r67CovSrvTelemetrySQLBackend{
 		MemoryBackend: NewMemoryBackend(false),
 		tables: map[string]DorisTableDataTelemetry{
@@ -1019,6 +1023,7 @@ func mustUnmarshalR67CovSrvAggs(t *testing.T, raw string) map[string]esast.AggSp
 }
 
 func TestRound67Cov_Server_SearchMSearchExplainSuggestCollapseRescore(t *testing.T) {
+	t.Parallel()
 	// 1. Standard multi-shard index + secondary index + downsampled TSDB index + collapse telemetry backend
 	telemBE := &r67CovSrvTelemetrySQLBackend{
 		MemoryBackend: NewMemoryBackend(false),
@@ -1368,6 +1373,7 @@ func TestRound67Cov_Server_SearchMSearchExplainSuggestCollapseRescore(t *testing
 }
 
 func TestRound67Cov_Server_AggsPipelineRuntimeScoringAndHistograms(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, h := newR67CovSrv(t, "8.15.5")
 
