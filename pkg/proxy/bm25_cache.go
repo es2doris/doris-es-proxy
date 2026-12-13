@@ -231,24 +231,14 @@ func (s *Server) invalidateBM25ForTableR67(db, table string) {
 }
 
 func (s *Server) invalidateBM25ForIndexR67(indexName string) {
-	if s == nil || s.bm25Cache == nil || indexName == "" {
-		return
-	}
-	s.mu.RLock()
-	sc := s.indices[indexName]
-	s.mu.RUnlock()
-	if sc != nil && sc.DorisTable != "" {
-		db := sc.DorisDB
-		if db == "" {
-			db = s.dorisDB
-		}
-		s.bm25Cache.invalidateTable(db, sc.DorisTable)
-		return
-	}
-	s.bm25Cache.invalidateTable(s.dorisDB, indexName)
+	s.invalidateBM25ForIndexWithOptionsR78(indexName, false)
 }
 
 func (s *Server) invalidateBM25ForIndexFullR68(indexName string) {
+	s.invalidateBM25ForIndexWithOptionsR78(indexName, true)
+}
+
+func (s *Server) invalidateBM25ForIndexWithOptionsR78(indexName string, full bool) {
 	if s == nil || s.bm25Cache == nil || indexName == "" {
 		return
 	}
@@ -260,10 +250,13 @@ func (s *Server) invalidateBM25ForIndexFullR68(indexName string) {
 		if db == "" {
 			db = s.dorisDB
 		}
-		s.bm25Cache.invalidateTableWithOptions(db, sc.DorisTable, true)
+		s.bm25Cache.invalidateTableWithOptions(db, sc.DorisTable, full)
 		return
 	}
-	s.bm25Cache.invalidateTableWithOptions(s.dorisDB, indexName, true)
+	s.bm25Cache.invalidateTableWithOptions(s.dorisDB, indexName, full)
+	if sanitized := schema.SanitizeDorisIdentifier(indexName); sanitized != "" && sanitized != indexName {
+		s.bm25Cache.invalidateTableWithOptions(s.dorisDB, sanitized, full)
+	}
 }
 
 func (c *bm25CorpusCacheR67) getOverRowCap(tableFilterKey string, now time.Time) (int64, bool) {

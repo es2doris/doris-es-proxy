@@ -2539,6 +2539,13 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 		s.persistAlias(r.Context(), alias, aliasTargets)
 	}
 	for _, idx := range tablesToDrop {
+		if s.bm25Cache != nil && idx != nil && idx.DorisTable != "" {
+			db := idx.DorisDB
+			if db == "" {
+				db = s.dorisDB
+			}
+			s.bm25Cache.invalidateTableWithOptions(db, idx.DorisTable, true)
+		}
 		ddl := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s`;", schema.EscapeDorisBacktickIdent(idx.DorisDB), schema.EscapeDorisBacktickIdent(idx.DorisTable))
 		_ = s.backend.ExecDDL(r.Context(), ddl)
 	}

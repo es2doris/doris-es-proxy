@@ -778,6 +778,16 @@ func buildRegexDSLPredicateR77(col, pat string, negate bool, colTypes map[string
 		if anchoredEnd && len(lucenePat) > 0 {
 			lucenePat = lucenePat[:len(lucenePat)-1]
 		}
+		// Reject internal unescaped ^ or $ anchors that would become literals inside Lucene regex.
+		for i := 0; i < len(lucenePat); i++ {
+			if lucenePat[i] == '\\' {
+				i++
+				continue
+			}
+			if lucenePat[i] == '^' || lucenePat[i] == '$' {
+				return nil, false
+			}
+		}
 		if !anchoredStart && !strings.HasPrefix(lucenePat, ".*") {
 			lucenePat = ".*" + lucenePat
 		}
@@ -786,6 +796,8 @@ func buildRegexDSLPredicateR77(col, pat string, negate bool, colTypes map[string
 		}
 	} else if strings.ContainsAny(pat, "^$") {
 		return nil, false
+	} else {
+		lucenePat = ".*(" + pat + ").*"
 	}
 	rxQ := map[string]any{"regexp": map[string]any{targetCol: map[string]any{"value": lucenePat}}}
 	if !negate {

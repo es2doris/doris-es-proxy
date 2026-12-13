@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -905,12 +906,20 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 	bootCancel()
 
+	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	stopProbe := func() {}
 	if (needLazyVersionProbe || needLazyDBInit || needLazyCatalogBoot) && sqlDB != nil && sqlBackend != nil {
-		probeCancel, probeDone := startLazyDorisBootstrapAndProbe(ctx, 2*time.Second, sqlDB, sqlBackend, srv, *dorisDB, needLazyDBInit, needLazyCatalogBoot, needLazyVersionProbe, *ddlFlags.vectorANN, ddlOpts, logger)
-		defer func() {
-			probeCancel()
-			<-probeDone
-		}()
+		probeCancel, probeDone := startLazyDorisBootstrapAndProbe(sigCtx, 2*time.Second, sqlDB, sqlBackend, srv, *dorisDB, needLazyDBInit, needLazyCatalogBoot, needLazyVersionProbe, *ddlFlags.vectorANN, ddlOpts, logger)
+		var probeStopOnce sync.Once
+		stopProbe = func() {
+			probeStopOnce.Do(func() {
+				probeCancel()
+				<-probeDone
+			})
+		}
+		defer stopProbe()
 	}
 
 	if *catalogSyncInterval > 0 {
@@ -930,9 +939,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 			MinVersion: tls.VersionTLS12,
 		},
 	}
-
-	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	serveDone := make(chan struct{})
 	shutdownDone := make(chan struct{})
@@ -962,6 +968,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), *shutdownTimeout)
 		defer cancel()
 		_ = httpServer.Shutdown(shutCtx)
+		stopProbe()
 		closeTimeout := max(5*time.Second, *shutdownTimeout/2)
 		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer closeCancel()

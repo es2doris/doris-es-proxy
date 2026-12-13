@@ -285,152 +285,166 @@ type passthroughNodeSpec struct {
 	hasPriority bool
 }
 
-// CopyIndexMappingSettingsFrom copies index-level mapping/search limits and defaults from src into s.
+// CopyIndexMappingSettingsFrom copies index-level mapping/search limits and defaults from src into s
+// and preserves existing physical column bindings.
 func (s *IndexSchema) CopyIndexMappingSettingsFrom(src *IndexSchema) {
+	s.copyFromSchema(src, true)
+}
+
+// PreservePhysicalColumnsFrom preserves physical Doris column names, nested roots,
+// adopted-constant flags, and fallback analysis config from src without copying
+// index-level mapping/search settings.
+func (s *IndexSchema) PreservePhysicalColumnsFrom(src *IndexSchema) {
+	s.copyFromSchema(src, false)
+}
+
+func (s *IndexSchema) copyFromSchema(src *IndexSchema, copyIndexSettings bool) {
 	if s == nil || src == nil {
 		return
 	}
-	if src.MaxTotalFields > 0 {
-		s.MaxTotalFields = src.MaxTotalFields
-	}
-	if src.HasExplicitNestedLimit || src.MaxNestedFields > 0 {
-		s.MaxNestedFields = src.MaxNestedFields
-		s.HasExplicitNestedLimit = src.HasExplicitNestedLimit
-	}
-	if src.MaxNestedObjects > 0 {
-		s.MaxNestedObjects = src.MaxNestedObjects
-	}
-	if src.MaxDepth > 0 {
-		s.MaxDepth = src.MaxDepth
-	}
-	if src.MaxFieldNameLength > 0 {
-		s.MaxFieldNameLength = src.MaxFieldNameLength
-	}
-	if src.MaxTermsCount > 0 {
-		s.MaxTermsCount = src.MaxTermsCount
-	}
-	if src.MaxResultWindow > 0 {
-		s.MaxResultWindow = src.MaxResultWindow
-	}
-	if src.MaxDocvalueFieldsSearch > 0 {
-		s.MaxDocvalueFieldsSearch = src.MaxDocvalueFieldsSearch
-	}
-	if src.MaxScriptFields > 0 {
-		s.MaxScriptFields = src.MaxScriptFields
-	}
-	if src.MaxRegexLength > 0 {
-		s.MaxRegexLength = src.MaxRegexLength
-	}
-	if src.DefaultCoerce != nil {
-		v := *src.DefaultCoerce
-		s.DefaultCoerce = &v
-	}
-	if src.DefaultIgnoreMalformed != nil {
-		v := *src.DefaultIgnoreMalformed
-		s.DefaultIgnoreMalformed = &v
-	}
-	if src.IgnoreDynamicBeyondLimit {
-		s.IgnoreDynamicBeyondLimit = true
-	}
-	if src.SourceMode != "" && s.SourceMode == "" {
-		s.SourceMode = src.SourceMode
-	}
-	if src.SyntheticSource {
-		s.SyntheticSource = true
-	}
-	if src.SourceConfig != nil && s.SourceConfig == nil {
-		cp := *src.SourceConfig
-		if len(src.SourceConfig.Includes) > 0 {
-			cp.Includes = append([]string(nil), src.SourceConfig.Includes...)
+	if copyIndexSettings {
+		if src.MaxTotalFields > 0 {
+			s.MaxTotalFields = src.MaxTotalFields
 		}
-		if len(src.SourceConfig.Excludes) > 0 {
-			cp.Excludes = append([]string(nil), src.SourceConfig.Excludes...)
+		if src.HasExplicitNestedLimit || src.MaxNestedFields > 0 {
+			s.MaxNestedFields = src.MaxNestedFields
+			s.HasExplicitNestedLimit = src.HasExplicitNestedLimit
 		}
-		s.SourceConfig = &cp
-	}
-	if src.LegacyTypeName != "" && s.LegacyTypeName == "" {
-		s.LegacyTypeName = src.LegacyTypeName
-	}
-	if len(src.FieldAddedAtSeqNo) > 0 {
-		if s.FieldAddedAtSeqNo == nil {
-			s.FieldAddedAtSeqNo = make(map[string]int64, len(src.FieldAddedAtSeqNo))
+		if src.MaxNestedObjects > 0 {
+			s.MaxNestedObjects = src.MaxNestedObjects
 		}
-		for k, v := range src.FieldAddedAtSeqNo {
-			if _, exists := s.FieldAddedAtSeqNo[k]; !exists {
-				s.FieldAddedAtSeqNo[k] = v
+		if src.MaxDepth > 0 {
+			s.MaxDepth = src.MaxDepth
+		}
+		if src.MaxFieldNameLength > 0 {
+			s.MaxFieldNameLength = src.MaxFieldNameLength
+		}
+		if src.MaxTermsCount > 0 {
+			s.MaxTermsCount = src.MaxTermsCount
+		}
+		if src.MaxResultWindow > 0 {
+			s.MaxResultWindow = src.MaxResultWindow
+		}
+		if src.MaxDocvalueFieldsSearch > 0 {
+			s.MaxDocvalueFieldsSearch = src.MaxDocvalueFieldsSearch
+		}
+		if src.MaxScriptFields > 0 {
+			s.MaxScriptFields = src.MaxScriptFields
+		}
+		if src.MaxRegexLength > 0 {
+			s.MaxRegexLength = src.MaxRegexLength
+		}
+		if src.DefaultCoerce != nil {
+			v := *src.DefaultCoerce
+			s.DefaultCoerce = &v
+		}
+		if src.DefaultIgnoreMalformed != nil {
+			v := *src.DefaultIgnoreMalformed
+			s.DefaultIgnoreMalformed = &v
+		}
+		if src.IgnoreDynamicBeyondLimit {
+			s.IgnoreDynamicBeyondLimit = true
+		}
+		if src.SourceMode != "" && s.SourceMode == "" {
+			s.SourceMode = src.SourceMode
+		}
+		if src.SyntheticSource {
+			s.SyntheticSource = true
+		}
+		if src.SourceConfig != nil && s.SourceConfig == nil {
+			cp := *src.SourceConfig
+			if len(src.SourceConfig.Includes) > 0 {
+				cp.Includes = append([]string(nil), src.SourceConfig.Includes...)
+			}
+			if len(src.SourceConfig.Excludes) > 0 {
+				cp.Excludes = append([]string(nil), src.SourceConfig.Excludes...)
+			}
+			s.SourceConfig = &cp
+		}
+		if src.LegacyTypeName != "" && s.LegacyTypeName == "" {
+			s.LegacyTypeName = src.LegacyTypeName
+		}
+		if len(src.FieldAddedAtSeqNo) > 0 {
+			if s.FieldAddedAtSeqNo == nil {
+				s.FieldAddedAtSeqNo = make(map[string]int64, len(src.FieldAddedAtSeqNo))
+			}
+			for k, v := range src.FieldAddedAtSeqNo {
+				if _, exists := s.FieldAddedAtSeqNo[k]; !exists {
+					s.FieldAddedAtSeqNo[k] = v
+				}
 			}
 		}
-	}
-	if src.ES8Mode {
-		s.ES8Mode = true
-	}
-	if src.IndexMode != "" && s.IndexMode == "" {
-		s.IndexMode = src.IndexMode
-	}
-	if len(src.RoutingPath) > 0 && len(s.RoutingPath) == 0 {
-		s.RoutingPath = append([]string(nil), src.RoutingPath...)
-	}
-	if src.TimeSeriesStartTime != "" && s.TimeSeriesStartTime == "" {
-		s.TimeSeriesStartTime = src.TimeSeriesStartTime
-	}
-	if src.TimeSeriesEndTime != "" && s.TimeSeriesEndTime == "" {
-		s.TimeSeriesEndTime = src.TimeSeriesEndTime
-	}
-	if src.LayoutFinalized {
-		s.LayoutFinalized = true
-		s.TableKeyModel = src.TableKeyModel
-		s.VectorANNActive = src.VectorANNActive
-		s.VectorNormalizeCosine = src.VectorNormalizeCosine
-		s.VectorANNMode = src.VectorANNMode
-		s.VectorANNNList = src.VectorANNNList
-		s.AllowUniqueKeyANN = src.AllowUniqueKeyANN
-		s.AutoPartitionInterval = src.AutoPartitionInterval
-		s.AutoPartitionColumn = src.AutoPartitionColumn
-		if len(src.VectorANNColumns) > 0 {
-			s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
-			for k, v := range src.VectorANNColumns {
-				s.VectorANNColumns[k] = v
+		if src.ES8Mode {
+			s.ES8Mode = true
+		}
+		if src.IndexMode != "" && s.IndexMode == "" {
+			s.IndexMode = src.IndexMode
+		}
+		if len(src.RoutingPath) > 0 && len(s.RoutingPath) == 0 {
+			s.RoutingPath = append([]string(nil), src.RoutingPath...)
+		}
+		if src.TimeSeriesStartTime != "" && s.TimeSeriesStartTime == "" {
+			s.TimeSeriesStartTime = src.TimeSeriesStartTime
+		}
+		if src.TimeSeriesEndTime != "" && s.TimeSeriesEndTime == "" {
+			s.TimeSeriesEndTime = src.TimeSeriesEndTime
+		}
+		if src.LayoutFinalized {
+			s.LayoutFinalized = true
+			s.TableKeyModel = src.TableKeyModel
+			s.VectorANNActive = src.VectorANNActive
+			s.VectorNormalizeCosine = src.VectorNormalizeCosine
+			s.VectorANNMode = src.VectorANNMode
+			s.VectorANNNList = src.VectorANNNList
+			s.AllowUniqueKeyANN = src.AllowUniqueKeyANN
+			s.AutoPartitionInterval = src.AutoPartitionInterval
+			s.AutoPartitionColumn = src.AutoPartitionColumn
+			if len(src.VectorANNColumns) > 0 {
+				s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
+				for k, v := range src.VectorANNColumns {
+					s.VectorANNColumns[k] = v
+				}
+			} else {
+				s.VectorANNColumns = nil
 			}
 		} else {
-			s.VectorANNColumns = nil
-		}
-	} else {
-		if src.TableKeyModel != "" && s.TableKeyModel == "" {
-			s.TableKeyModel = src.TableKeyModel
-		}
-		if src.VectorANNActive {
-			s.VectorANNActive = true
-		}
-		if src.VectorNormalizeCosine {
-			s.VectorNormalizeCosine = true
-		}
-		if src.VectorANNMode != "" && s.VectorANNMode == "" {
-			s.VectorANNMode = src.VectorANNMode
-		}
-		if src.VectorANNNList > 0 && s.VectorANNNList <= 0 {
-			s.VectorANNNList = src.VectorANNNList
-		}
-		if src.AllowUniqueKeyANN {
-			s.AllowUniqueKeyANN = true
-		}
-		if src.AutoPartitionInterval != "" && s.AutoPartitionInterval == "" {
-			s.AutoPartitionInterval = src.AutoPartitionInterval
-		}
-		if src.AutoPartitionColumn != "" && s.AutoPartitionColumn == "" {
-			s.AutoPartitionColumn = src.AutoPartitionColumn
-		}
-		if len(src.VectorANNColumns) > 0 && len(s.VectorANNColumns) == 0 {
-			s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
-			for k, v := range src.VectorANNColumns {
-				s.VectorANNColumns[k] = v
+			if src.TableKeyModel != "" && s.TableKeyModel == "" {
+				s.TableKeyModel = src.TableKeyModel
+			}
+			if src.VectorANNActive {
+				s.VectorANNActive = true
+			}
+			if src.VectorNormalizeCosine {
+				s.VectorNormalizeCosine = true
+			}
+			if src.VectorANNMode != "" && s.VectorANNMode == "" {
+				s.VectorANNMode = src.VectorANNMode
+			}
+			if src.VectorANNNList > 0 && s.VectorANNNList <= 0 {
+				s.VectorANNNList = src.VectorANNNList
+			}
+			if src.AllowUniqueKeyANN {
+				s.AllowUniqueKeyANN = true
+			}
+			if src.AutoPartitionInterval != "" && s.AutoPartitionInterval == "" {
+				s.AutoPartitionInterval = src.AutoPartitionInterval
+			}
+			if src.AutoPartitionColumn != "" && s.AutoPartitionColumn == "" {
+				s.AutoPartitionColumn = src.AutoPartitionColumn
+			}
+			if len(src.VectorANNColumns) > 0 && len(s.VectorANNColumns) == 0 {
+				s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
+				for k, v := range src.VectorANNColumns {
+					s.VectorANNColumns[k] = v
+				}
 			}
 		}
-	}
-	if src.IgnoreDynamicBeyondLimit {
-		s.IgnoreDynamicBeyondLimit = true
-	}
-	if src.IsRuntimeEvalSchema {
-		s.IsRuntimeEvalSchema = true
+		if src.IgnoreDynamicBeyondLimit {
+			s.IgnoreDynamicBeyondLimit = true
+		}
+		if src.IsRuntimeEvalSchema {
+			s.IsRuntimeEvalSchema = true
+		}
 	}
 	if src.AnalysisConfig != nil && s.AnalysisConfig == nil {
 		s.AnalysisConfig = src.AnalysisConfig

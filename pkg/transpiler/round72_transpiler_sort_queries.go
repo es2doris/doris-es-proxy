@@ -715,7 +715,7 @@ func (t *Transpiler) isANNVectorColumnR70(b schema.FieldBinding) bool {
 	if elemType != "" && elemType != "float" {
 		return false
 	}
-	if len(t.Schema.VectorANNColumns) > 0 && !t.Schema.VectorANNColumns[b.ColumnName] {
+	if (t.Schema.LayoutFinalized || len(t.Schema.VectorANNColumns) > 0) && !t.Schema.VectorANNColumns[b.ColumnName] {
 		return false
 	}
 	return true

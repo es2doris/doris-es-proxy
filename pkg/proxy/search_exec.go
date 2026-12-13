@@ -2023,7 +2023,12 @@ func (s *Server) executeSearchRequest(
 			subReq.From = &zero
 			subReq.Size = &fetchSize
 		} else if len(targets) == 1 && (from > 0 || queryHasNestedScoring(req.Query)) && size > 0 && len(req.SearchAfter) == 0 && req.TerminateAfter == nil {
-			if !queryHasNestedScoring(req.Query) && from > 0 && len(req.IndicesBoost) == 0 && len(s.getUnrefreshedDocsForIndex(indexName)) == 0 {
+			effOffsetSorts := transpiler.EffectiveSortsForRequest(req)
+			trackScoresOffset := req != nil && req.TrackScores != nil && *req.TrackScores
+			omitScoresOffset := len(effOffsetSorts) > 0 && !sortSpecsUseScore(effOffsetSorts) && !trackScoresOffset
+			if !queryHasNestedScoring(req.Query) && from > 0 && len(req.IndicesBoost) == 0 && len(s.getUnrefreshedDocsForIndex(indexName)) == 0 &&
+				(omitScoresOffset || req.Query == nil || isPureMatchAllQueryR64(req.Query)) &&
+				len(req.Suggest) == 0 && !req.Profile && len(req.EffectiveAggs()) == 0 {
 				fromCopy := from
 				sizeCopy := size
 				subReq.From = &fromCopy
@@ -2214,18 +2219,27 @@ func (s *Server) executeSearchRequest(
 		if len(hits) > 0 {
 			s.mu.RLock()
 			rm := s.docRouting[indexName]
+			sm := s.docSeqNos[indexName]
 			for i := range hits {
 				if rm != nil {
 					if rt := rm[hits[i].ID]; rt != "" {
 						hits[i].Routing = rt
 					}
 				}
+				if sm != nil {
+					if seq, has := sm[hits[i].ID]; has {
+						hits[i].SeqNo = seq
+						continue
+					}
+				}
+				if hits[i].Version > 0 {
+					hits[i].SeqNo = hits[i].Version - 1
+				}
 			}
 			s.mu.RUnlock()
 		}
 		for i := range hits {
 			hits[i].Index = indexName
-			hits[i].SeqNo = s.getDocSeqNo(indexName, hits[i].ID, hits[i].Version)
 			hits[i].HasSeqNo = true
 			hits[i].SearchScope = searchScope
 			if len(req.SearchAfter) == 0 && hits[i].TotalHits > idxTotal {

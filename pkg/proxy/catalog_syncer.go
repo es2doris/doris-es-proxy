@@ -789,7 +789,12 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	// Apply delta updates under s.mu.Lock() and invalidate caches only when live in-memory state actually changes.
 	affectedIndices := make([]string, 0, len(parsed))
 	cacheTargetsToInvalidate := make([]string, 0, len(parsed))
+	type bm25DeletedTargetR78 struct {
+		db    string
+		table string
+	}
 	var deletedIndices []string
+	var deletedBM25Tables []bm25DeletedTargetR78
 	globalCacheInvalidateNeeded := false
 	securityChanged := false
 	s.mu.Lock()
@@ -843,6 +848,13 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				if prevIdx != nil {
 					cacheTargetsToInvalidate = append(cacheTargetsToInvalidate, pd.entityKey)
 					deletedIndices = append(deletedIndices, pd.entityKey)
+					if prevIdx.DorisTable != "" {
+						db := prevIdx.DorisDB
+						if db == "" {
+							db = s.dorisDB
+						}
+						deletedBM25Tables = append(deletedBM25Tables, bm25DeletedTargetR78{db: db, table: prevIdx.DorisTable})
+					}
 				}
 				cs.DeleteIndexDDLLock(pd.entityKey)
 				delete(s.indices, pd.entityKey)
@@ -894,14 +906,10 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 					compiled.SyntheticSource = prevSchema.SyntheticSource
 				}
 				// Re-copy base index settings from prevSchema when custom settings weren't explicitly re-supplied.
-				tmpCopy := *compiled
-				tmpCopy.CopyIndexMappingSettingsFrom(prevSchema)
 				if len(d.customSettings) == 0 {
-					compiled.CopyIndexMappingSettingsFrom(&tmpCopy)
+					compiled.CopyIndexMappingSettingsFrom(prevSchema)
 				} else {
-					if compiled.AnalysisConfig == nil && prevSchema.AnalysisConfig != nil {
-						compiled.AnalysisConfig = prevSchema.AnalysisConfig
-					}
+					compiled.PreservePhysicalColumnsFrom(prevSchema)
 				}
 				if len(prevSchema.FieldAddedAtSeqNo) > 0 {
 					compiled.FieldAddedAtSeqNo = make(map[string]int64, len(prevSchema.FieldAddedAtSeqNo)+len(d.fieldAddedAtSeqNo))
@@ -1286,6 +1294,11 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	} else if len(cacheTargetsToInvalidate) > 0 {
 		s.queryCache.InvalidateIndices(cacheTargetsToInvalidate...)
 		s.clearShardRequestCacheEntriesR63(cacheTargetsToInvalidate)
+	}
+	for _, tbl := range deletedBM25Tables {
+		if s.bm25Cache != nil {
+			s.bm25Cache.invalidateTableWithOptions(tbl.db, tbl.table, true)
+		}
 	}
 	for _, idxName := range deletedIndices {
 		s.invalidateBM25ForIndexFullR68(idxName)
