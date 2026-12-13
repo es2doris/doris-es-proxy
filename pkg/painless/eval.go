@@ -5396,6 +5396,10 @@ func isIntegerValuePainless(v any) (int64, bool) {
 // painlessValuesEqual performs type-safe Java/Painless Object.equals semantics:
 // numbers compare equal across numeric types if numerically equal, strings only equal strings, etc.
 func painlessValuesEqual(a, b any) bool {
+	return painlessValuesEqualDepthR78(a, b, 0)
+}
+
+func painlessValuesEqualDepthR78(a, b any, depth int) bool {
 	if optA, okA := a.(*painlessOptional); okA {
 		return optA.equals(b)
 	}
@@ -5415,7 +5419,10 @@ func painlessValuesEqual(a, b any) bool {
 		return urlA.equals(b)
 	}
 	if uoA, okA := a.(*painlessUserObject); okA && uoA != nil && uoA.class != nil && uoA.class.findMethod("equals") != nil {
-		res, err := evalUserClassMethodWithArgsPainless(uoA, uoA.class, "equals", []any{b}, false, nil, nil, 0)
+		if depth > 64 {
+			return painlessRefEqual(a, b)
+		}
+		res, err := evalUserClassMethodWithArgsPainless(uoA, uoA.class, "equals", []any{b}, false, nil, nil, depth+1)
 		if err == nil {
 			if bv, isB := res.(bool); isB {
 				return bv
@@ -5442,17 +5449,17 @@ func painlessValuesEqual(a, b any) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depth)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
 			}
-			return painlessValuesEqual(x, y)
+			return painlessValuesEqualDepthR78(x, y, depth+d+1)
 		}
 		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0)
 	}
@@ -5461,17 +5468,17 @@ func painlessValuesEqual(a, b any) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depth)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
 			}
-			return painlessValuesEqual(x, y)
+			return painlessValuesEqualDepthR78(x, y, depth+d+1)
 		}
 		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0)
 	}
@@ -6211,25 +6218,13 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".isBlank()":
 				return strings.TrimSpace(fmt.Sprintf("%v", recVal)) == "", nil
 			case ".toCharArray()":
-				s := fmt.Sprintf("%v", recVal)
-				runes := []rune(s)
-				out := make([]any, len(runes))
-				for i, r := range runes {
-					out[i] = string(r)
-				}
-				return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "char[]"), nil
+				return stringToCharArrayBoundedR78(fmt.Sprintf("%v", recVal), params)
 			case ".lines()":
-				return splitLinesPainless(fmt.Sprintf("%v", recVal)), nil
+				return splitLinesBoundedPainlessR78(fmt.Sprintf("%v", recVal), params)
 			case ".chars()", ".codePoints()":
-				s := fmt.Sprintf("%v", recVal)
-				runes := []rune(s)
-				out := make([]any, len(runes))
-				for i, r := range runes {
-					out[i] = int64(r)
-				}
-				return out, nil
+				return stringRunesToInt64SliceBoundedR78(fmt.Sprintf("%v", recVal), params)
 			case ".getBytes()":
-				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), "", params), nil
+				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), "", params)
 			case ".withoutPadding()":
 				if s, ok := recVal.(string); ok && strings.HasPrefix(s, "__base64_encoder:") {
 					if !strings.HasSuffix(s, ":nopad") {
@@ -8325,7 +8320,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						}
 						keyStr := encodePainlessMapKeyRound57(kVal)
 						if !isInternalPainlessMapKey(recMap, keyStr) {
-							if cur, exists := recMap[keyStr]; exists && painlessJavaObjectEquals(cur, oldVal) {
+							if cur, exists := recMap[keyStr]; exists && painlessJavaObjectEqualsWithBudget(cur, oldVal, sourceMap, params, depth+1) {
 								recMap[keyStr] = newVal
 								syncReplacedMap(keyStr)
 								return true, nil
@@ -8383,9 +8378,21 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								return pm.input, nil
 							}
 							prev, hadPrev := params[pName]
+							restoreParam := func() {
+								if hadPrev {
+									params[pName] = prev
+								} else {
+									delete(params, pName)
+								}
+							}
+							budget := getOrInitEvalBudget(params)
 							var out strings.Builder
 							lastPos := 0
 							for _, loc := range locs {
+								if err := budget.step(); err != nil {
+									restoreParam()
+									return nil, err
+								}
 								shifted := make([]int, len(loc))
 								for i, v := range loc {
 									if v >= 0 {
@@ -8394,7 +8401,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 										shifted[i] = -1
 									}
 								}
-								out.WriteString(pm.input[lastPos:shifted[0]])
+								gap := pm.input[lastPos:shifted[0]]
 								params[pName] = &painlessMatcher{
 									re:          pm.re,
 									pat:         pm.pat,
@@ -8407,40 +8414,29 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								}
 								mv, err := evalPainlessLambdaBody(body, sourceMap, params, depth+1)
 								if err != nil {
-									if hadPrev {
-										params[pName] = prev
-									} else {
-										delete(params, pName)
-									}
+									restoreParam()
 									return nil, err
 								}
 								if mv == nil {
-									if hadPrev {
-										params[pName] = prev
-									} else {
-										delete(params, pName)
-									}
+									restoreParam()
 									return nil, &painlessExceptionError{exType: "NullPointerException", message: "replacer returned null"}
 								}
 								replStr := fmt.Sprintf("%v", mv)
 								expanded, expErr := expandJavaReplacementForMatchRound57(pm.re, pm.input, shifted, replStr)
 								if expErr != nil {
-									if hadPrev {
-										params[pName] = prev
-									} else {
-										delete(params, pName)
-									}
+									restoreParam()
 									return nil, expErr
 								}
+								if int64(out.Len())+int64(len(gap))+int64(len(expanded))+int64(len(pm.input)-shifted[1]) > int64(MaxPainlessStringBytes) {
+									restoreParam()
+									return nil, fmt.Errorf("replaceAll output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+								}
+								out.WriteString(gap)
 								out.WriteString(expanded)
 								lastPos = shifted[1]
 							}
 							out.WriteString(pm.input[lastPos:])
-							if hadPrev {
-								params[pName] = prev
-							} else {
-								delete(params, pName)
-							}
+							restoreParam()
 							return out.String(), nil
 						}
 						return pm.input, nil
@@ -9226,7 +9222,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if argVal != nil {
 					csName = fmt.Sprintf("%v", argVal)
 				}
-				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), csName, params), nil
+				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), csName, params)
 			case ".encodeToString(", ".encode(":
 				if s, ok := recVal.(string); ok && strings.HasPrefix(s, "__base64_encoder:") {
 					rawBytes := toBytesPainless(argVal)
@@ -9478,7 +9474,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					for _, needle := range needles {
 						found := false
 						for _, item := range tv {
-							if painlessJavaObjectEquals(item, needle) {
+							if painlessJavaObjectEqualsWithBudget(item, needle, sourceMap, params, depth+1) {
 								found = true
 								break
 							}
@@ -9515,7 +9511,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				switch tv := recVal.(type) {
 				case []any:
 					for _, item := range tv {
-						if painlessJavaObjectEquals(item, argVal) {
+						if painlessJavaObjectEqualsWithBudget(item, argVal, sourceMap, params, depth+1) {
 							return true, nil
 						}
 					}
@@ -9545,7 +9541,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if isInternalPainlessMapKey(m, k) {
 							continue
 						}
-						if painlessJavaObjectEquals(v, argVal) {
+						if painlessJavaObjectEqualsWithBudget(v, argVal, sourceMap, params, depth+1) {
 							return true, nil
 						}
 					}
@@ -9684,7 +9680,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 				case []any:
 					for idx, item := range tv {
-						if painlessJavaObjectEquals(item, argVal) {
+						if painlessJavaObjectEqualsWithBudget(item, argVal, sourceMap, params, depth+1) {
 							return int64(idx), nil
 						}
 					}
@@ -9738,7 +9734,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 				case []any:
 					for idx := len(tv) - 1; idx >= 0; idx-- {
-						if painlessJavaObjectEquals(tv[idx], argVal) {
+						if painlessJavaObjectEqualsWithBudget(tv[idx], argVal, sourceMap, params, depth+1) {
 							return int64(idx), nil
 						}
 					}
@@ -9747,15 +9743,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".splitOnToken(":
 				if s, ok := recVal.(string); ok && argVal != nil {
 					tokenStr := fmt.Sprintf("%v", argVal)
-					if tokenStr == "" {
-						return markTypedArraySliceRound59(getOrInitEvalBudget(params), []any{}, "String[]"), nil
-					}
-					parts := strings.Split(s, tokenStr)
-					out := make([]any, 0, len(parts))
-					for _, p := range parts {
-						out = append(out, p)
-					}
-					return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "String[]"), nil
+					return splitOnTokenBoundedPainlessR78(s, tokenStr, params)
 				}
 				return markTypedArraySliceRound59(getOrInitEvalBudget(params), []any{}, "String[]"), nil
 			case ".split(":
@@ -9845,7 +9833,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				return []any{}, nil
 			case ".equals(":
-				return painlessJavaObjectEquals(recVal, argVal), nil
+				return painlessJavaObjectEqualsWithBudget(recVal, argVal, sourceMap, params, depth+1), nil
 			case ".equalsIgnoreCase(":
 				if argVal == nil {
 					return false, nil
@@ -14658,17 +14646,20 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 		switch streamSub {
 		case ".lines()":
 			if recVal != nil {
-				srcStream = splitLinesPainless(fmt.Sprintf("%v", recVal))
+				var lErr error
+				srcStream, lErr = splitLinesBoundedPainlessR78(fmt.Sprintf("%v", recVal), params)
+				if lErr != nil {
+					return nil, true, lErr
+				}
 			}
 		case ".chars()", ".codePoints()":
 			streamKind = "IntStream"
 			if recVal != nil {
-				runes := []rune(fmt.Sprintf("%v", recVal))
-				out := make([]any, len(runes))
-				for i, r := range runes {
-					out[i] = int64(r)
+				var rErr error
+				srcStream, rErr = stringRunesToInt64SliceBoundedR78(fmt.Sprintf("%v", recVal), params)
+				if rErr != nil {
+					return nil, true, rErr
 				}
-				srcStream = out
 			}
 		case ".results()":
 			res, handled, err := evalRound54ZeroArgMethodPainless(".results()", recExpr, recVal, sourceMap, params, depth+1)
@@ -16139,6 +16130,73 @@ func isStreamStepMethodPainless(name string) bool {
 	return false
 }
 
+func chargeBoundedSliceAllocationR78(budget *evalBudget, n int, kind string) error {
+	if n > MaxPainlessSliceItems {
+		return fmt.Errorf("%s length %d exceeds maximum (%d)", kind, n, MaxPainlessSliceItems)
+	}
+	return recordAllocatedElementsRound61(budget, n)
+}
+
+func stringToCharArrayBoundedR78(s string, params map[string]any) ([]any, error) {
+	n := utf8.RuneCountInString(s)
+	budget := getOrInitEvalBudget(params)
+	if err := chargeBoundedSliceAllocationR78(budget, n, "char[]"); err != nil {
+		return nil, err
+	}
+	out := make([]any, 0, n)
+	for _, r := range s {
+		out = append(out, string(r))
+	}
+	return markTypedArraySliceRound59(budget, out, "char[]"), nil
+}
+
+func stringRunesToInt64SliceBoundedR78(s string, params map[string]any) ([]any, error) {
+	n := utf8.RuneCountInString(s)
+	budget := getOrInitEvalBudget(params)
+	if err := chargeBoundedSliceAllocationR78(budget, n, "IntStream"); err != nil {
+		return nil, err
+	}
+	out := make([]any, 0, n)
+	for _, r := range s {
+		out = append(out, int64(r))
+	}
+	return out, nil
+}
+
+func splitOnTokenBoundedPainlessR78(s, tokenStr string, params map[string]any) ([]any, error) {
+	budget := getOrInitEvalBudget(params)
+	if tokenStr == "" {
+		return markTypedArraySliceRound59(budget, []any{}, "String[]"), nil
+	}
+	n := strings.Count(s, tokenStr) + 1
+	if err := chargeBoundedSliceAllocationR78(budget, n, "String[]"); err != nil {
+		return nil, err
+	}
+	parts := strings.Split(s, tokenStr)
+	out := make([]any, len(parts))
+	for i, p := range parts {
+		out[i] = p
+	}
+	return markTypedArraySliceRound59(budget, out, "String[]"), nil
+}
+
+func splitLinesBoundedPainlessR78(s string, params map[string]any) ([]any, error) {
+	if s != "" {
+		normalized := strings.TrimSuffix(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"), "\n")
+		n := strings.Count(normalized, "\n") + 1
+		if err := chargeBoundedSliceAllocationR78(getOrInitEvalBudget(params), n, "lines"); err != nil {
+			return nil, err
+		}
+		parts := strings.Split(normalized, "\n")
+		out := make([]any, len(parts))
+		for i, p := range parts {
+			out[i] = p
+		}
+		return out, nil
+	}
+	return []any{}, nil
+}
+
 func splitLinesPainless(s string) []any {
 	if s == "" {
 		return []any{}
@@ -16188,8 +16246,12 @@ func resolveStringSearchNeedlePainless(subVal any) (string, bool) {
 	return fmt.Sprintf("%v", subVal), true
 }
 
-func encodeStringBytesToPainlessByteSliceR77(s, charset string, params map[string]any) []any {
+func encodeStringBytesToPainlessByteSliceR77(s, charset string, params map[string]any) ([]any, error) {
 	raw := encodeStringBytesPainlessR77(s, charset)
+	budget := getOrInitEvalBudget(params)
+	if err := chargeBoundedSliceAllocationR78(budget, len(raw), "byte[]"); err != nil {
+		return nil, err
+	}
 	out := make([]any, len(raw))
 	for i, b := range raw {
 		if b < 128 {
@@ -16198,7 +16260,7 @@ func encodeStringBytesToPainlessByteSliceR77(s, charset string, params map[strin
 			out[i] = int64(b) - 256
 		}
 	}
-	return markTypedArraySliceRound59(getOrInitEvalBudget(params), out, "byte[]")
+	return markTypedArraySliceRound59(budget, out, "byte[]"), nil
 }
 
 func encodeStringBytesPainlessR77(s, charset string) []byte {

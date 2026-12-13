@@ -1186,6 +1186,34 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			if s.securityPrivileges == nil {
 				s.securityPrivileges = make(map[string]map[string]map[string]any)
 			}
+			totalExistingPrivs := 0
+			for _, ap := range s.securityPrivileges {
+				totalExistingPrivs += len(ap)
+			}
+			for appName, privsAny := range body {
+				privsMap, ok := privsAny.(map[string]any)
+				if !ok {
+					continue
+				}
+				existingApp := s.securityPrivileges[appName]
+				if existingApp == nil && len(s.securityPrivileges) >= maxAdminStoreEntriesR67 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "privilege application store limit reached")
+					return
+				}
+				newPrivCount := 0
+				for privName := range privsMap {
+					if existingApp == nil || existingApp[privName] == nil {
+						newPrivCount++
+					}
+				}
+				if totalExistingPrivs+newPrivCount > maxAdminStoreEntriesR67 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "privilege store limit reached")
+					return
+				}
+				totalExistingPrivs += newPrivCount
+			}
 			out := make(map[string]any)
 			for appName, privsAny := range body {
 				privsMap, ok := privsAny.(map[string]any)
@@ -1900,6 +1928,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						return
 					}
 					callerP = dp
+				}
+				if grantType == "client_credentials" && callerP != nil && strings.EqualFold(callerP.authType, "api_key") {
+					writeESError(w, http.StatusForbidden, "security_exception", "API keys cannot be used to obtain OAuth2 client_credentials tokens")
+					return
 				}
 
 				switch grantType {

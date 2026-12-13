@@ -146,6 +146,10 @@ func painlessRefEqual(a, b any) bool {
 }
 
 func valuesEqualRound58(a, b any) bool {
+	return valuesEqualWithBudgetR78(a, b, nil, nil, 0)
+}
+
+func valuesEqualWithBudgetR78(a, b any, sourceMap, params map[string]any, depth int) bool {
 	if a == nil && b == nil {
 		return true
 	}
@@ -166,17 +170,17 @@ func valuesEqualRound58(a, b any) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depth)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep)
 			}
-			return valuesEqualRound58(x, y)
+			return valuesEqualWithBudgetR78(x, y, sourceMap, params, depth+depthStep+1)
 		}
 		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0)
 	}
@@ -188,17 +192,17 @@ func valuesEqualRound58(a, b any) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depth)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep)
 			}
-			return valuesEqualRound58(x, y)
+			return valuesEqualWithBudgetR78(x, y, sourceMap, params, depth+depthStep+1)
 		}
 		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0)
 	}
@@ -247,12 +251,28 @@ func valuesEqualRound58(a, b any) bool {
 		return false
 	}
 	if uoA, okA := a.(*painlessUserObject); okA {
-		if uoA != nil && uoA.class != nil && uoA.class.findMethod("equals") != nil {
-			res, err := evalUserClassMethodWithArgsPainless(uoA, uoA.class, "equals", []any{b}, false, nil, nil, 0)
-			if err == nil {
-				if bv, isB := res.(bool); isB {
-					return bv
+		if depth > 64 {
+			if params != nil {
+				bgt := getOrInitEvalBudget(params)
+				if bgt.stickyErr == nil {
+					bgt.stickyErr = fmt.Errorf("painless equals exceeded maximum recursion depth (64)")
 				}
+			}
+			return painlessRefEqual(a, b)
+		}
+		if uoA != nil && uoA.class != nil && uoA.class.findMethod("equals") != nil {
+			res, err := evalUserClassMethodWithArgsPainless(uoA, uoA.class, "equals", []any{b}, false, sourceMap, params, depth+1)
+			if err != nil {
+				if params != nil {
+					bgt := getOrInitEvalBudget(params)
+					if bgt.stickyErr == nil {
+						bgt.stickyErr = err
+					}
+				}
+				return painlessRefEqual(a, b)
+			}
+			if bv, isB := res.(bool); isB {
+				return bv
 			}
 		}
 		return painlessRefEqual(a, b)
@@ -900,9 +920,21 @@ func evalConditionDepthErr(sourceMap map[string]any, cond string, params map[str
 		case "===":
 			return painlessRefEqual(lhs, rhs), nil
 		case "!=":
-			return !valuesEqual(lhs, rhs), nil
+			eq := valuesEqualWithBudgetR78(lhs, rhs, sourceMap, params, depth+1)
+			if params != nil {
+				if bgt := getOrInitEvalBudget(params); bgt.stickyErr != nil {
+					return false, bgt.stickyErr
+				}
+			}
+			return !eq, nil
 		default: // "=="
-			return valuesEqual(lhs, rhs), nil
+			eq := valuesEqualWithBudgetR78(lhs, rhs, sourceMap, params, depth+1)
+			if params != nil {
+				if bgt := getOrInitEvalBudget(params); bgt.stickyErr != nil {
+					return false, bgt.stickyErr
+				}
+			}
+			return eq, nil
 		}
 	}
 	if idx := findTopLevelOpPainless(cond, "==~"); idx > 0 {

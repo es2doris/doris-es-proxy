@@ -3588,7 +3588,7 @@ func redactHitMapWithFLSRulesR68(hm map[string]any, targets []string, rulesByIdx
 		if sortSlice, okS := hm["sort"].([]any); okS {
 			for i := 0; i < len(sortSlice) && i < len(sortFields); i++ {
 				sf := sortFields[i]
-				if sf != "" && sf != "_score" && sf != "_doc" && sf != "_id" && !fieldOrBaseAllowedByFLSR68(sf, rule.grants, rule.excepts) {
+				if sf != "" && sf != "_score" && sf != "_doc" && !flsRuleAllowsFieldR74(sf, rule) {
 					sortSlice[i] = nil
 				}
 			}
@@ -4386,18 +4386,18 @@ func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 }
 
 func aggFieldDeniedByFLSRulesR69(field string, targets []string, rulesByIdx map[string]flsRuleR68) bool {
-	if field == "" || strings.HasPrefix(field, "_") || len(rulesByIdx) == 0 {
+	if field == "" || len(rulesByIdx) == 0 {
 		return false
 	}
 	for _, t := range targets {
 		if rule, ok := rulesByIdx[t]; ok {
-			if !fieldOrBaseAllowedByFLSR68(field, rule.grants, rule.excepts) {
+			if !flsRuleAllowsFieldR74(field, rule) {
 				return true
 			}
 		}
 	}
 	for _, rule := range rulesByIdx {
-		if !fieldOrBaseAllowedByFLSR68(field, rule.grants, rule.excepts) {
+		if !flsRuleAllowsFieldR74(field, rule) {
 			return true
 		}
 	}

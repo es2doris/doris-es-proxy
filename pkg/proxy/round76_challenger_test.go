@@ -170,8 +170,11 @@ func TestRound76_Challenger_FLSQueryStringBypasses(t *testing.T) {
 	if flsRuleAllowsFieldR74("_*", exceptOnlyRule) {
 		t.Error("expected _* denied under except: [user.ssn]")
 	}
-	if !flsRuleAllowsFieldR74("_source", exceptOnlyRule) {
-		t.Error("expected exact _source allowed when not wildcarded")
+	if flsRuleAllowsFieldR74("_source", exceptOnlyRule) {
+		t.Error("expected _source denied under active FLS except: [user.ssn]")
+	}
+	if !flsRuleAllowsFieldR74("_id", exceptOnlyRule) {
+		t.Error("expected exact _id allowed when not wildcarded")
 	}
 
 	// 3. DefaultField wildcard and query_string / simple_query_string / multi_match / combined_fields / more_like_this.

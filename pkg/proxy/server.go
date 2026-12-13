@@ -4458,6 +4458,13 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.RUnlock()
+		if !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+			var okAuth bool
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, "*", targets, []string{"write", "index", "create_index", "delete", "delete_index", "manage"})
+			if !okAuth {
+				return
+			}
+		}
 	}
 	_ = s.coalescer.FlushAll(r.Context())
 	s.FlushPendingIndexSeqStates(r.Context())

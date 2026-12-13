@@ -1110,7 +1110,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			if len(pitTargets) == 0 && targetIdx != "" && !hasExclusionOrWildcard(targetIdx) {
 				pitTargets = []string{s.resolveIndexName(targetIdx)}
 			}
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, pitTargets, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, pitTargets, []string{"read", "manage", "all"}); rbacSt != 0 {
 				responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
 				continue
 			}
@@ -1119,7 +1119,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			if len(earlyTargets) == 0 && targetIdx != "" && !hasExclusionOrWildcard(targetIdx) {
 				earlyTargets = []string{s.resolveIndexName(targetIdx)}
 			}
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, earlyTargets, []string{"read", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, earlyTargets, []string{"read", "manage", "all"}); rbacSt != 0 {
 				responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
 				continue
 			}
@@ -1164,6 +1164,12 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 						if (isClosed && ewClosed) || (!isClosed && ewOpen) {
 							stateFiltered = append(stateFiltered, t)
 						}
+					}
+					if authFiltered, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, stateFiltered, []string{"read", "manage", "all"}); rbacSt != 0 {
+						responses = append(responses, buildMSearchErrItem(rbacSt, rbacET, rbacER, targetIdx))
+						continue
+					} else {
+						stateFiltered = authFiltered
 					}
 					if len(stateFiltered) == 0 {
 						if !effAllowNoIndices {
@@ -3330,13 +3336,13 @@ func (s *Server) executeSearchRequest(
 	if searchScope != nil {
 		searchScope.schemasByIndex = schemasByIndex
 	}
-	resp, bucketBudgetErr := buildESResponseWithSchemasAndBudgetR67(primaryIndex, primarySchema, schemasByIndex, req, allHits, allAggRows, tookMs, docLookup, s.effectiveSearchMaxBucketsRound60())
+	resp, bucketBudgetErr := buildESResponseWithSchemasAndBudgetR67(primaryIndex, primarySchema, schemasByIndex, effReqForMulti, allHits, allAggRows, tookMs, docLookup, s.effectiveSearchMaxBucketsRound60())
 	if bucketBudgetErr != nil {
 		return nil, http.StatusBadRequest, "search_phase_execution_exception", bucketBudgetErr.Error()
 	}
-	if req != nil && len(req.EffectiveAggs()) > 0 {
+	if effReqForMulti != nil && len(effReqForMulti.EffectiveAggs()) > 0 {
 		if aggsOut, okAgg := resp["aggregations"].(map[string]any); okAgg {
-			if _, qErr := stripAndApplyExactQuantilesR61Search(allAggRows, req.EffectiveAggs(), aggsOut, isES8); qErr != nil {
+			if _, qErr := stripAndApplyExactQuantilesR61Search(allAggRows, effReqForMulti.EffectiveAggs(), aggsOut, isES8); qErr != nil {
 				if strings.Contains(qErr.Error(), "Histogram recorded value cannot be negative") {
 					if recResp, recHits, recFail, recOK := s.tryRecoverHDRNegativeShardFailureWave3R63(
 						httpReq, targets, primaryIndex, primarySchema, schemasByIndex, req, allHits, allAggRows, tookMs, docLookup, isES8,
@@ -3355,7 +3361,7 @@ func (s *Server) executeSearchRequest(
 					return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 				}
 			}
-			applyNestedTopHitsInAggsTreeR61Search(req.Query, req.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
+			applyNestedTopHitsInAggsTreeR61Search(effReqForMulti.Query, effReqForMulti.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
 			if aggsHaveCumulativeCardinalityR65(req.EffectiveAggs()) {
 				applyTrueCumulativeCardinalityWithHitsR65(req.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
 			}

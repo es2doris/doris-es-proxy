@@ -2392,6 +2392,11 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return true
 			}
+			callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+			if configured && callerP == nil {
+				writeESError(w, authSt, "security_exception", authReason)
+				return true
+			}
 			body, ok := parseJSONBody(w, r)
 			if !ok {
 				return true
@@ -2432,6 +2437,14 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 					})
 					continue
 				}
+				kOwner, _ := kObj["username"].(string)
+				if okAuth, authErrMsg := s.authorizeAPIKeyUpdateLockedR78(callerP, kOwner, hasRD, newRD); !okAuth {
+					errDetails = append(errDetails, map[string]any{
+						"type":   "security_exception",
+						"reason": authErrMsg,
+					})
+					continue
+				}
 				if inv, _ := kObj["invalidated"].(bool); inv {
 					errDetails = append(errDetails, map[string]any{
 						"type":   "illegal_argument_exception",
@@ -2439,7 +2452,6 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 					})
 					continue
 				}
-				kOwner, _ := kObj["username"].(string)
 				_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
 				prevSnap, _ := kObj["__owner_roles_snapshot"].(string)
 				rolesChanged := prevSnap != "" && nextSnap != prevSnap
@@ -2493,6 +2505,11 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return true
 			}
+			callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+			if configured && callerP == nil {
+				writeESError(w, authSt, "security_exception", authReason)
+				return true
+			}
 			keyID := strings.TrimSpace(segs[2])
 			var body map[string]any
 			if r.ContentLength != 0 {
@@ -2505,11 +2522,18 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 			if body == nil {
 				body = map[string]any{}
 			}
+			rawRD, hasRD := body["role_descriptors"]
 			s.mu.Lock()
 			kObj, exists := s.securityAPIKeys[keyID]
 			if !exists || kObj == nil {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("api_key [%s] not found", keyID))
+				return true
+			}
+			kOwner, _ := kObj["username"].(string)
+			if okAuth, authErrMsg := s.authorizeAPIKeyUpdateLockedR78(callerP, kOwner, hasRD, rawRD); !okAuth {
+				s.mu.Unlock()
+				writeESError(w, http.StatusForbidden, "security_exception", authErrMsg)
 				return true
 			}
 			if inv, _ := kObj["invalidated"].(bool); inv {
@@ -2518,8 +2542,8 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				return true
 			}
 			changed := false
-			if rd, hasRD := body["role_descriptors"]; hasRD {
-				normRD := normalizeAPIKeyRoleDescriptorsR68(rd)
+			if hasRD {
+				normRD := normalizeAPIKeyRoleDescriptorsR68(rawRD)
 				kObj["role_descriptors"] = normRD
 				kObj["__has_role_descriptors"] = len(normRD) > 0
 				changed = true
@@ -2528,7 +2552,6 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				kObj["metadata"] = deepCloneIngestValue(md)
 				changed = true
 			}
-			kOwner, _ := kObj["username"].(string)
 			_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
 			prevSnap, _ := kObj["__owner_roles_snapshot"].(string)
 			if prevSnap != "" && nextSnap != prevSnap {
@@ -4331,4 +4354,48 @@ func (s *Server) handleMigrationSystemFeaturesRound57(w http.ResponseWriter, r *
 	default:
 		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 	}
+}
+
+func (s *Server) authorizeAPIKeyUpdateLockedR78(callerP *securityPrincipalR67, kOwner string, hasRD bool, newRD any) (bool, string) {
+	canManageAll := s.callerCanManageAllAPIKeysLockedR68(callerP)
+	if callerP != nil && !canManageAll && kOwner != callerP.username {
+		return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]", callerP.username)
+	}
+	if !hasRD {
+		return true, ""
+	}
+	normRD := normalizeAPIKeyRoleDescriptorsR68(newRD)
+	isRestrictedKeyCaller := callerP != nil && strings.EqualFold(callerP.authType, "api_key") && (len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors)
+	if len(normRD) == 0 {
+		if isRestrictedKeyCaller {
+			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for api key [%s]: restricted api_key cannot clear role_descriptors", callerP.apiKeyID)
+		}
+		return true, ""
+	}
+	if isRestrictedKeyCaller {
+		callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+		if !callerEffSuper && s.roleDescriptorsExceedRoleMapsLockedR69(normRD, callerEffMaps) {
+			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", callerP.username)
+		}
+		return true, ""
+	}
+	if callerP != nil && !canManageAll && !s.principalIsSuperuserLockedR67(callerP) {
+		callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+		if !callerEffSuper && s.roleDescriptorsExceedRoleMapsLockedR69(normRD, callerEffMaps) {
+			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", callerP.username)
+		}
+		return true, ""
+	}
+	if callerP != nil && !s.principalIsSuperuserLockedR67(callerP) {
+		var ownerRoles []string
+		if uObj := s.securityUsers[kOwner]; uObj != nil {
+			ownerRoles = extractRolesListFromAnyR67(uObj["roles"])
+		} else if kOwner == "elastic" || (s.AllowTestFixtureAuth() && (kOwner == "test_admin" || kOwner == "x_pack_rest_user")) {
+			ownerRoles = []string{"superuser"}
+		}
+		if s.roleDescriptorsExceedOwnerLockedR68(normRD, ownerRoles) {
+			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]: requested role_descriptors exceed owner privileges", kOwner)
+		}
+	}
+	return true, ""
 }

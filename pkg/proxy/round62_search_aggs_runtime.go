@@ -1162,6 +1162,9 @@ func (s *Server) handleRefreshFlushForceMergeR62Search(w http.ResponseWriter, r 
 			s.clearUnmergedOverwrittenSourcesForRawTargetR66(strings.TrimSpace(r.PathValue("index")))
 			reg := s.getTaskRegistry()
 			entry := reg.register("indices:admin/forcemerge", "force-merge", -1, extractTaskHeadersFromRequest(r), func() {})
+			if sp := securityPrincipalFromRequestR67(r); sp != nil {
+				entry.ownerUsername = sp.username
+			}
 			entry.markDone(map[string]any{
 				"_shards": map[string]any{"total": 1, "successful": 1, "failed": 0},
 			}, nil)

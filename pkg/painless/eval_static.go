@@ -659,7 +659,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err2 != nil {
 				return false, true, err2
 			}
-			return painlessJavaObjectEquals(v1, v2), true, nil
+			return painlessJavaObjectEqualsWithBudget(v1, v2, sourceMap, params, depth+1), true, nil
 		}
 		return false, true, nil
 	case "Objects.isNull":
