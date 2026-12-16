@@ -393,7 +393,7 @@ func buildExactQuantileMetricObjectR61Search(spec esast.AggSpec, vals []float64,
 		if !keyed {
 			arr := make([]map[string]any, 0, len(percents))
 			for _, p := range percents {
-				kStr := formatPercentileKeyStringR61Search(p)
+				kStr := transpiler.FormatESPercentKey(p)
 				vAny := pctMap[kStr]
 				entry := map[string]any{
 					"key":   p,
@@ -473,14 +473,6 @@ func buildExactQuantileMetricObjectR61Search(spec esast.AggSpec, vals []float64,
 		return map[string]any{"value": *mad}, nil
 	}
 	return nil, nil
-}
-
-func formatPercentileKeyStringR61Search(p float64) string {
-	s := strconv.FormatFloat(p, 'f', -1, 64)
-	if !strings.Contains(s, ".") && !strings.ContainsAny(s, "eE") {
-		s += ".0"
-	}
-	return s
 }
 
 func isSingleBucketAggSpecR61Search(spec esast.AggSpec) (string, bool) {

@@ -30,3 +30,5 @@ docs
 deploy
 examples
 scripts
+**/*_test.go
+**/testdata

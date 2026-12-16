@@ -812,7 +812,7 @@ func evalMovingPercentilesFallbackWithTargetR65(buckets []map[string]any, subNam
 				if fv, okF := toFloat64(rawV); okF {
 					valsByKey[k] = fv
 					if pkF, okP := parseFiniteFloat(k); okP {
-						valsByKey[formatPercentileKeyStringR61Search(pkF)] = fv
+						valsByKey[transpiler.FormatESPercentKey(pkF)] = fv
 						discovered = append(discovered, pkF)
 					}
 				}
@@ -827,7 +827,7 @@ func evalMovingPercentilesFallbackWithTargetR65(buckets []map[string]any, subNam
 				discovered = append(discovered, kf)
 				if item["value"] != nil {
 					if fv, okF := toFloat64(item["value"]); okF {
-						valsByKey[formatPercentileKeyStringR61Search(kf)] = fv
+						valsByKey[transpiler.FormatESPercentKey(kf)] = fv
 					}
 				}
 			}
@@ -845,7 +845,7 @@ func evalMovingPercentilesFallbackWithTargetR65(buckets []map[string]any, subNam
 				discovered = append(discovered, kf)
 				if item["value"] != nil {
 					if fv, okF := toFloat64(item["value"]); okF {
-						valsByKey[formatPercentileKeyStringR61Search(kf)] = fv
+						valsByKey[transpiler.FormatESPercentKey(kf)] = fv
 					}
 				}
 			}
@@ -884,7 +884,7 @@ func evalMovingPercentilesFallbackWithTargetR65(buckets []map[string]any, subNam
 		sampleVals := make(map[string]float64, len(pcts))
 		hasValid := false
 		for _, p := range pcts {
-			pk := formatPercentileKeyStringR61Search(p)
+			pk := transpiler.FormatESPercentKey(p)
 			if v, okV := valuesMap[pk]; okV {
 				sampleVals[pk] = v
 				hasValid = true
@@ -921,7 +921,7 @@ func evalMovingPercentilesFallbackWithTargetR65(buckets []map[string]any, subNam
 		if !keyed {
 			arr := make([]map[string]any, 0, len(pcts))
 			for _, p := range pcts {
-				pk := formatPercentileKeyStringR61Search(p)
+				pk := transpiler.FormatESPercentKey(p)
 				var sum float64
 				var cnt int
 				for idx := start; idx <= endIdx; idx++ {
@@ -947,7 +947,7 @@ func evalMovingPercentilesFallbackWithTargetR65(buckets []map[string]any, subNam
 		}
 		outValues := make(map[string]any, len(pcts))
 		for _, p := range pcts {
-			pk := formatPercentileKeyStringR61Search(p)
+			pk := transpiler.FormatESPercentKey(p)
 			var sum float64
 			var cnt int
 			for idx := start; idx <= endIdx; idx++ {
@@ -1426,33 +1426,6 @@ func recomputeMultiIndexMultiTermsR65(
 	return aggRows
 }
 
-func runtimeJoinFieldHasChildR65(fb schema.FieldBinding, childType string) bool {
-	if len(fb.Relations) == 0 {
-		return true
-	}
-	for _, v := range fb.Relations {
-		switch cv := v.(type) {
-		case string:
-			if cv == childType {
-				return true
-			}
-		case []string:
-			for _, s := range cv {
-				if s == childType {
-					return true
-				}
-			}
-		case []any:
-			for _, elem := range cv {
-				if s, ok := elem.(string); ok && s == childType {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 func runtimeJoinParentRolesR65(fb schema.FieldBinding, childType string) map[string]bool {
 	roles := make(map[string]bool)
 	for pName, v := range fb.Relations {
@@ -1509,7 +1482,7 @@ func runtimeChildrenMatchedDocsR65(idxSchema *schema.IndexSchema, parentDocs, co
 	}
 	var joinFields []string
 	for fname, fb := range idxSchema.Fields {
-		if fb.ESType == "join" && runtimeJoinFieldHasChildR65(fb, childType) {
+		if fb.ESType == "join" && fb.HasChild(childType) {
 			joinFields = append(joinFields, fname)
 		}
 	}
@@ -1564,7 +1537,7 @@ func runtimeParentMatchedDocsR65(idxSchema *schema.IndexSchema, childDocs, corpu
 	}
 	var joinFields []string
 	for fname, fb := range idxSchema.Fields {
-		if fb.ESType == "join" && runtimeJoinFieldHasChildR65(fb, childType) {
+		if fb.ESType == "join" && fb.HasChild(childType) {
 			joinFields = append(joinFields, fname)
 		}
 	}

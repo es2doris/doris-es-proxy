@@ -348,6 +348,15 @@ func redactSearchRequestForFLSR74(req *esast.SearchRequest, target string, rules
 	if len(cp.Sort) > 0 {
 		cp.Sort = filterSortSliceByFLSR78(cp.Sort, effRule)
 	}
+	if cp.Slice != nil {
+		sliceCopy := *cp.Slice
+		sf := strings.TrimSpace(sliceCopy.Field)
+		if sf != "" && sf != "_id" && !flsRuleAllowsFieldR74(sf, effRule) {
+			cp.Slice = nil
+		} else {
+			cp.Slice = &sliceCopy
+		}
+	}
 	if cp.Collapse != nil {
 		colCopy := *cp.Collapse
 		if colCopy.Field != "" && !flsRuleAllowsFieldR74(colCopy.Field, effRule) {

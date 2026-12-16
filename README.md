@@ -255,7 +255,7 @@ Run `nix develop -c make bench` (`go test -bench=. -benchmem ./...`) to reproduc
 | `doris-es-proxy ddl` | Offline ES `_mapping` $\rightarrow$ Apache Doris `CREATE TABLE` DDL compiler | `doris-es-proxy ddl --index logs --db es_compat --mapping mapping.json` |
 | `doris-es-proxy doctor` | Live Apache Doris FE/BE connectivity, version, & inverted-index readiness checker | `doris-es-proxy doctor --doris-dsn "..." --doris-http "http://127.0.0.1:8030"` |
 | `doris-es-proxy migrate-schema` | Live Elasticsearch cluster $\rightarrow$ Apache Doris `CREATE TABLE` DDL & template exporter | `doris-es-proxy migrate-schema --es-url "http://es:9200" --db es_compat --out-dir ./ddl` |
-| `doris-es-proxy probe` | HTTP health probe (`/healthz` or `/readyz`) for container checks | `doris-es-proxy probe --url http://127.0.0.1:9200/readyz` |
+| `doris-es-proxy probe` | HTTP health probe (`/healthz` or `/readyz`) for container checks | `doris-es-proxy probe http://127.0.0.1:9200/readyz` |
 | `doris-es-proxy sleep` | Sleep for a given duration (container `preStop` helper) | `doris-es-proxy sleep 5s` |
 | `doris-es-proxy version` | Print `doris-es-proxy` version | `doris-es-proxy version` |
 

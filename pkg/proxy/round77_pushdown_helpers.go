@@ -417,6 +417,104 @@ func searchRequestUsesRuntimeFieldsR77(
 	return aggsUseRuntimeFieldR77(req.EffectiveAggs(), rtNames)
 }
 
+func pruneQueryClausesByPredicateR79(q *esast.Query, shouldDrop func(*esast.Query) bool) *esast.Query {
+	if q == nil || shouldDrop == nil {
+		return q
+	}
+	if !shouldDrop(q) {
+		return q
+	}
+	if q.Bool != nil {
+		var must []esast.Query
+		for i := range q.Bool.Must {
+			if p := pruneQueryClausesByPredicateR79(&q.Bool.Must[i], shouldDrop); p != nil {
+				must = append(must, *p)
+			}
+		}
+		var filter []esast.Query
+		for i := range q.Bool.Filter {
+			if p := pruneQueryClausesByPredicateR79(&q.Bool.Filter[i], shouldDrop); p != nil {
+				filter = append(filter, *p)
+			}
+		}
+		var mustNot []esast.Query
+		for i := range q.Bool.MustNot {
+			// Dropping part of a negated conjunction would over-exclude; only keep wholly pushable must_not leaves.
+			if !shouldDrop(&q.Bool.MustNot[i]) {
+				mustNot = append(mustNot, q.Bool.MustNot[i])
+			}
+		}
+		var should []esast.Query
+		allShouldPushable := true
+		for i := range q.Bool.Should {
+			if p := pruneQueryClausesByPredicateR79(&q.Bool.Should[i], shouldDrop); p != nil {
+				should = append(should, *p)
+			} else {
+				allShouldPushable = false
+			}
+		}
+		msm := q.Bool.MinimumShouldMatch
+		if !allShouldPushable {
+			should = nil
+			msm = nil
+		}
+		if len(must) == 0 && len(filter) == 0 && len(mustNot) == 0 && len(should) == 0 {
+			return nil
+		}
+		return &esast.Query{
+			Bool: &esast.BoolQuery{
+				Must:               must,
+				Filter:             filter,
+				MustNot:            mustNot,
+				Should:             should,
+				MinimumShouldMatch: msm,
+			},
+		}
+	}
+	if q.ConstantScore != nil {
+		if p := pruneQueryClausesByPredicateR79(&q.ConstantScore.Filter, shouldDrop); p != nil {
+			return &esast.Query{ConstantScore: &esast.ConstantScoreQuery{Filter: *p}}
+		}
+		return nil
+	}
+	if q.FunctionScore != nil && q.FunctionScore.Query != nil {
+		return pruneQueryClausesByPredicateR79(q.FunctionScore.Query, shouldDrop)
+	}
+	if q.Boosting != nil {
+		return pruneQueryClausesByPredicateR79(&q.Boosting.Positive, shouldDrop)
+	}
+	if q.DisMax != nil && len(q.DisMax.Queries) > 0 {
+		var kept []esast.Query
+		for i := range q.DisMax.Queries {
+			p := pruneQueryClausesByPredicateR79(&q.DisMax.Queries[i], shouldDrop)
+			if p == nil {
+				return nil
+			}
+			kept = append(kept, *p)
+		}
+		return &esast.Query{DisMax: &esast.DisMaxQuery{Queries: kept, TieBreaker: q.DisMax.TieBreaker}}
+	}
+	return nil
+}
+
+func pruneRuntimeClausesFromQueryR79(q *esast.Query, rtNames map[string]struct{}) *esast.Query {
+	if q == nil || len(rtNames) == 0 {
+		return q
+	}
+	return pruneQueryClausesByPredicateR79(q, func(cur *esast.Query) bool {
+		return queryUsesRuntimeFieldR77(cur, rtNames)
+	})
+}
+
+func pruneSpatialClausesFromQueryR79(idxSchema *schema.IndexSchema, q *esast.Query) *esast.Query {
+	if q == nil {
+		return nil
+	}
+	return pruneQueryClausesByPredicateR79(q, func(cur *esast.Query) bool {
+		return queryNeedsRuntimeSpatialEvalR64(cur, idxSchema)
+	})
+}
+
 func innerHitsListUseRuntimeFieldR78(ihs []esast.InnerHitsSpec, rtNames map[string]struct{}) bool {
 	for _, ih := range ihs {
 		for _, fSpec := range ih.Fields {
@@ -701,7 +799,8 @@ func (s *Server) canPushSliceRequestR78(
 				return false
 			}
 			b := sc.ResolveEffectiveField(sf, false)
-			if b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" || sc.AutoPartitionColumn == b.ColumnName {
+			if b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" ||
+				sc.AutoPartitionColumn == b.ColumnName || sc.AutoPartitionDateColumn() == b.ColumnName {
 				return false
 			}
 		}
@@ -759,6 +858,9 @@ func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
 	if !hasTopAutoDate || hasOtherRuntime {
 		return nil, nil
 	}
+	if len(req.RuntimeMappings) > 0 || queryHasRuntimeScript(req.Query) || queryHasMinScore(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) {
+		return nil, nil
+	}
 	autoAggs := make(map[string]*esast.AutoDateHistogramAggSpec)
 	boundsAggs := make(map[string]esast.AggSpec)
 	for aggName, spec := range effAggs {
@@ -766,7 +868,7 @@ func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
 			continue
 		}
 		adh := spec.AutoDateHistogram
-		if adh.Field == "" || adh.Script != nil || strings.ContainsAny(adh.Field, "*?") {
+		if adh.Field == "" || adh.Script != nil || adh.Missing != nil || strings.ContainsAny(adh.Field, "*?") {
 			return nil, nil
 		}
 		for _, tName := range targets {
@@ -798,7 +900,6 @@ func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
 			Size:           &zero,
 			TrackTotalHits: false,
 			Query:          req.Query,
-			PostFilter:     req.PostFilter,
 			Aggs:           boundsAggs,
 		}
 		boundsPtr := applyIndexAliasFilter(boundsReq, aliasFilters[tName])
@@ -818,15 +919,13 @@ func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
 		for _, r := range rows {
 			if strings.HasPrefix(r.AggName, "__r78_adh_min_") {
 				name := strings.TrimPrefix(r.AggName, "__r78_adh_min_")
-				if !math.IsNaN(r.Value) && !hasMin[name] || r.Value < minVals[name] {
-					if !math.IsNaN(r.Value) && r.effectiveCount() > 0 {
-						minVals[name] = r.Value
-						hasMin[name] = true
-					}
+				if !math.IsNaN(r.Value) && r.Weight >= 0 && r.effectiveCount() > 0 && (!hasMin[name] || r.Value < minVals[name]) {
+					minVals[name] = r.Value
+					hasMin[name] = true
 				}
 			} else if strings.HasPrefix(r.AggName, "__r78_adh_max_") {
 				name := strings.TrimPrefix(r.AggName, "__r78_adh_max_")
-				if !math.IsNaN(r.Value) && r.effectiveCount() > 0 && (!hasMax[name] || r.Value > maxVals[name]) {
+				if !math.IsNaN(r.Value) && r.Weight >= 0 && r.effectiveCount() > 0 && (!hasMax[name] || r.Value > maxVals[name]) {
 					maxVals[name] = r.Value
 					hasMax[name] = true
 				}
@@ -890,8 +989,34 @@ func queryUsesFulltextBM25ScoringR78(q *esast.Query) bool {
 		q.MoreLikeThis != nil || len(q.Intervals) > 0 || len(q.SpanTerm) > 0 ||
 		q.SpanNear != nil || q.SpanOr != nil || q.SpanNot != nil || q.SpanFirst != nil ||
 		q.SpanMulti != nil || q.SpanContaining != nil || q.SpanWithin != nil ||
-		q.FieldMaskingSpan != nil || len(q.Fuzzy) > 0 || len(q.TermsSet) > 0 {
+		q.FieldMaskingSpan != nil || len(q.Fuzzy) > 0 || len(q.TermsSet) > 0 ||
+		q.RankFeature != nil || q.DistanceFeature != nil || q.KNN != nil {
 		return true
+	}
+	if q.Wrapper != nil {
+		if q.Wrapper.Decoded != nil {
+			if queryUsesFulltextBM25ScoringR78(q.Wrapper.Decoded) {
+				return true
+			}
+		} else if strings.TrimSpace(q.Wrapper.Query) != "" {
+			return true
+		}
+	}
+	if q.Pinned != nil && queryUsesFulltextBM25ScoringR78(q.Pinned.Organic) {
+		return true
+	}
+	if q.HasChild != nil && queryUsesFulltextBM25ScoringR78(&q.HasChild.Query) {
+		return true
+	}
+	if q.HasParent != nil && queryUsesFulltextBM25ScoringR78(&q.HasParent.Query) {
+		return true
+	}
+	if q.Hybrid != nil {
+		for i := range q.Hybrid.Queries {
+			if queryUsesFulltextBM25ScoringR78(&q.Hybrid.Queries[i]) {
+				return true
+			}
+		}
 	}
 	if q.Bool != nil {
 		for i := range q.Bool.Must {

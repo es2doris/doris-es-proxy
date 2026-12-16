@@ -1079,7 +1079,7 @@ func TestRound71Wave4_GeoShapeDistanceFeatureJoinAndSpans(t *testing.T) {
 		tTmp := NewTranspiler(idx, TranspilerOptions{})
 		_ = tTmp.CompileQuery(sq, true, nil)
 	}
-	_ = joinFieldHasChild(schema.FieldBinding{Relations: map[string]any{"p": []any{"c"}}}, "c")
+	_ = (schema.FieldBinding{Relations: map[string]any{"p": []any{"c"}}}).HasChild("c")
 	_ = tr.countNestedHops("other", "items.sub")
 	_ = liftNestedIDsByHops("x", 0)
 	_ = liftNestedIDsByHops("x", 2)

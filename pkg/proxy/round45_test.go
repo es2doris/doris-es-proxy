@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -653,8 +654,8 @@ func TestRound45HelperAndTypedKeysPrefixCoverage(t *testing.T) {
 	if isTableNotFoundError(nil) || !isTableNotFoundError(fmt.Errorf("Unknown table 'foo'")) {
 		t.Fatalf("unexpected isTableNotFoundError result")
 	}
-	if isAllDigitsASCII("") || isAllDigitsASCII("12a") || !isAllDigitsASCII("12345") {
-		t.Fatalf("unexpected isAllDigitsASCII result")
+	if esast.IsAllASCIIDigits("") || esast.IsAllASCIIDigits("12a") || !esast.IsAllASCIIDigits("12345") {
+		t.Fatalf("unexpected esast.IsAllASCIIDigits result")
 	}
 	if !jsonStructurallyEqual(json.RawMessage(`{"a":1,"b":2}`), json.RawMessage(`{"b": 2, "a": 1}`)) || jsonStructurallyEqual(json.RawMessage(`invalid`), json.RawMessage(`{}`)) {
 		t.Fatalf("unexpected jsonStructurallyEqual result")

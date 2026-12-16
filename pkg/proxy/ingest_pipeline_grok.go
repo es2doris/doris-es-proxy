@@ -1952,50 +1952,7 @@ func stripIngestHTMLRound60(s string, escapedTags map[string]bool) string {
 }
 
 func parseIngestByteSize(s string) (int64, error) {
-	s = strings.ToLower(strings.TrimSpace(s))
-	type unitSpec struct {
-		suffix string
-		mult   float64
-	}
-	units := []unitSpec{
-		{"pib", 1 << 50},
-		{"pb", 1 << 50},
-		{"tib", 1 << 40},
-		{"gib", 1 << 30},
-		{"mib", 1 << 20},
-		{"kib", 1 << 10},
-		{"tb", 1 << 40},
-		{"gb", 1 << 30},
-		{"mb", 1 << 20},
-		{"kb", 1 << 10},
-		{"b", 1},
-		{"p", 1 << 50},
-		{"t", 1 << 40},
-		{"g", 1 << 30},
-		{"m", 1 << 20},
-		{"k", 1 << 10},
-	}
-	mult := float64(1)
-	numPart := s
-	for _, u := range units {
-		if strings.HasSuffix(s, u.suffix) {
-			numPart = strings.TrimSpace(strings.TrimSuffix(s, u.suffix))
-			mult = u.mult
-			break
-		}
-	}
-	fv, err := strconv.ParseFloat(numPart, 64)
-	if err != nil || math.IsNaN(fv) || math.IsInf(fv, 0) || fv < 0 {
-		return 0, fmt.Errorf("illegal_argument_exception: unable to convert [%s] to bytes", s)
-	}
-	if mult == 1 && math.Trunc(fv) != fv {
-		return 0, fmt.Errorf("illegal_argument_exception: fractional bytes cannot be represented: [%s]", s)
-	}
-	scaled := fv * mult
-	if math.IsNaN(scaled) || math.IsInf(scaled, 0) || scaled < 0 || (fv > 0 && scaled < 1) || scaled >= math.Ldexp(1, 63) {
-		return 0, fmt.Errorf("illegal_argument_exception: unable to convert [%s] to bytes", s)
-	}
-	return int64(scaled), nil
+	return parseNormalizedByteSizeFiniteR79(s, false, false, true, true)
 }
 
 func splitIngestKVPairs(s, fieldSplit string) ([]string, error) {

@@ -820,6 +820,12 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		}
 	}
 
+	if req == nil || ((req.Query == nil || !queryUsesFulltextBM25ScoringR78(req.Query)) &&
+		len(req.Rescore) == 0 &&
+		(req.PostFilter == nil || !queryUsesFulltextBM25ScoringR78(req.PostFilter))) {
+		return
+	}
+
 	rawReqs := transpiler.CollectBM25QueryRequirements(req, idxSchema, *opts)
 	if len(rawReqs) == 0 {
 		return

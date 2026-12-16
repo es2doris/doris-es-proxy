@@ -1146,7 +1146,10 @@ func ensureRequestIDWireR67(w http.ResponseWriter, r *http.Request) (*http.Reque
 		w.Header().Set("X-Request-ID", reqID)
 	}
 	tp := r.Header.Get("traceparent")
-	opq := r.Header.Get("X-Opaque-Id")
+	opq := sanitizeRequestIDR67(r.Header.Get("X-Opaque-Id"))
+	if opq != "" && w != nil && w.Header().Get("X-Opaque-Id") == "" {
+		w.Header().Set("X-Opaque-Id", opq)
+	}
 	r = r.WithContext(WithTraceMeta(r.Context(), TraceMeta{
 		Traceparent: tp,
 		OpaqueID:    opq,

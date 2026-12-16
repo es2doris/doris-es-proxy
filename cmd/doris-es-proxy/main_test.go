@@ -126,6 +126,7 @@ func TestEnvHelpersAndRedactDSN(t *testing.T) {
 }
 
 func TestParseMappingJSON(t *testing.T) {
+	t.Parallel()
 	wrapped := []byte(`{"mappings":{"properties":{"name":{"type":"text"}}}}`)
 	spec, err := parseMappingJSON(wrapped)
 	if err != nil || spec == nil || len(spec.Properties) != 1 {
@@ -787,6 +788,7 @@ func (r *mockDoctorRows) Next(dest []driver.Value) error {
 }
 
 func TestRound67_RedactURLCredentialsAndLogBuilder(t *testing.T) {
+	t.Parallel()
 	// Single URL redaction strips password and preserves host.
 	single := redactURLCredentials("https://elastic:topSecret99@es.internal:9200/path?x=1")
 	if strings.Contains(single, "topSecret99") || !strings.Contains(single, "es.internal:9200") {
@@ -847,6 +849,7 @@ func TestRound67_RedactURLCredentialsAndLogBuilder(t *testing.T) {
 }
 
 func TestRound67_DorisVersionProbeAndVectorANNConfig(t *testing.T) {
+	t.Parallel()
 	versionCases := []struct {
 		raw  string
 		want bool
@@ -1030,6 +1033,7 @@ func TestRound67_NewServerFlagsAndValidation(t *testing.T) {
 }
 
 func TestRound67_DoctorSubcommandHardened(t *testing.T) {
+	t.Parallel()
 	feOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/bootstrap" {
 			w.WriteHeader(http.StatusNotFound)
@@ -1166,6 +1170,7 @@ func TestRound67_DoctorSubcommandHardened(t *testing.T) {
 }
 
 func TestRound67_SleepSubcommand(t *testing.T) {
+	t.Parallel()
 	if err := runCLI(context.Background(), []string{"sleep", "1ms"}, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("sleep 1ms failed: %v", err)
 	}
@@ -1178,14 +1183,14 @@ func TestRound67_SleepSubcommand(t *testing.T) {
 }
 
 func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
-	if version != "v0.34.0" {
-		t.Fatalf("expected version v0.34.0, got %q", version)
+	if version != "v0.35.0" {
+		t.Fatalf("expected version v0.35.0, got %q", version)
 	}
 	var verBuf bytes.Buffer
 	if err := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &verBuf, &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("version subcommand failed: %v", err)
 	}
-	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.34.0" {
+	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.35.0" {
 		t.Fatalf("unexpected version output: %q", verBuf.String())
 	}
 
@@ -1332,6 +1337,7 @@ func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
 }
 
 func TestRound68_TwoPhaseGracefulShutdown(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -1412,6 +1418,7 @@ func TestRound68_TwoPhaseGracefulShutdown(t *testing.T) {
 }
 
 func TestRound68_LazyDorisVersionReprobe(t *testing.T) {
+	t.Parallel()
 	var attempts atomic.Int32
 	registerMockDoctorSQLDriver(t, "lazy_probe_ok", mockDoctorSQLSpec{
 		versionFn: func() (string, error) {
@@ -1468,6 +1475,7 @@ func TestRound68_LazyDorisVersionReprobe(t *testing.T) {
 }
 
 func TestRound68_DDLAndMigrateSchemaWithNewFlags(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	mappingFile := filepath.Join(tmpDir, "vec_mapping.json")
 	if err := os.WriteFile(mappingFile, []byte(`{
@@ -1561,6 +1569,7 @@ func TestRound68_DDLAndMigrateSchemaWithNewFlags(t *testing.T) {
 }
 
 func TestRound68_DoctorEnhancedChecks(t *testing.T) {
+	t.Parallel()
 	feOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"msg":"OK"}`))
@@ -1621,6 +1630,7 @@ func TestRound68_DoctorEnhancedChecks(t *testing.T) {
 }
 
 func TestRound69_CLIFlagsTranspileAndDoctorHealthFallback(t *testing.T) {
+	t.Parallel()
 	// 1. normalizeBESchemeCLI and --doris-vector-ann-ivf-nlist validation
 	for _, tc := range []struct {
 		in      string

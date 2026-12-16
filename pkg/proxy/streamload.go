@@ -86,6 +86,8 @@ type StreamLoadClient struct {
 	beMu             sync.RWMutex
 	explicitBEs      []string // Discovered live BE base URLs populated via SetDiscoveredBEs
 	redirectBEs      []string // Discovered live BE base URLs learned via validated FE 307 redirects
+	evictedBEs       map[string]time.Time
+	beCooldown       time.Duration
 	beCursor         atomic.Uint64
 	feCursor         atomic.Uint64
 	uploadSemOnce    sync.Once
@@ -386,6 +388,7 @@ func (c *StreamLoadClient) SetDiscoveredBEs(beBases []string) {
 	}
 	c.beMu.Lock()
 	c.explicitBEs = validBases
+	c.evictedBEs = nil
 	c.beMu.Unlock()
 	if len(validBases) > 0 {
 		c.cachedBEBase.Store(validBases[0])
@@ -1058,18 +1061,38 @@ func streamLoadRoundRobinIdx(cursor uint64, offset, n int) int {
 	return int(cursor % uint64(n)) // #nosec G115 -- guarded n > 0; modulo result is strictly in [0, n)
 }
 
+const defaultBEBaseCooldownR79 = 30 * time.Second
+
+func (c *StreamLoadClient) beCooldownDurationR79() time.Duration {
+	if c != nil && c.beCooldown > 0 {
+		return c.beCooldown
+	}
+	return defaultBEBaseCooldownR79
+}
+
 func (c *StreamLoadClient) selectTargetBase(feBases []string, attempt int, startFEIdx uint64) (string, bool) {
 	if len(feBases) == 0 {
 		return "", false
 	}
 	if attempt == 1 {
-		c.beMu.RLock()
-		explicitLen := len(c.explicitBEs)
+		now := time.Now()
 		var candidate string
-		if explicitLen > 0 {
-			candidate = c.explicitBEs[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, explicitLen)]
+		c.beMu.Lock()
+		for b, until := range c.evictedBEs {
+			if !now.Before(until) {
+				delete(c.evictedBEs, b)
+			}
 		}
-		c.beMu.RUnlock()
+		var activeExplicit []string
+		for _, eb := range c.explicitBEs {
+			if until, evicted := c.evictedBEs[eb]; !evicted || !now.Before(until) {
+				activeExplicit = append(activeExplicit, eb)
+			}
+		}
+		if len(activeExplicit) > 0 {
+			candidate = activeExplicit[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(activeExplicit))]
+		}
+		c.beMu.Unlock()
 		if candidate != "" && c.validateCachedBEBaseURL(candidate) {
 			return candidate, true
 		}
@@ -1083,11 +1106,18 @@ func (c *StreamLoadClient) selectTargetBase(feBases []string, attempt int, start
 			c.beMu.Unlock()
 		} else {
 			c.beMu.RLock()
-			redirLen := len(c.redirectBEs)
-			if redirLen > 0 {
-				candidate = c.redirectBEs[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, redirLen)]
-			} else {
+			var activeRedir []string
+			for _, rb := range c.redirectBEs {
+				if until, evicted := c.evictedBEs[rb]; !evicted || !now.Before(until) {
+					activeRedir = append(activeRedir, rb)
+				}
+			}
+			if len(activeRedir) > 0 {
+				candidate = activeRedir[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(activeRedir))]
+			} else if until, evicted := c.evictedBEs[cached]; !evicted || !now.Before(until) {
 				candidate = cached
+			} else {
+				candidate = ""
 			}
 			c.beMu.RUnlock()
 			if candidate != "" {
@@ -1103,13 +1133,22 @@ func (c *StreamLoadClient) selectTargetBase(feBases []string, attempt int, start
 }
 
 func (c *StreamLoadClient) evictBEBase(badBase string) {
+	until := time.Now().Add(c.beCooldownDurationR79())
+	now := time.Now()
 	c.beMu.Lock()
-	c.explicitBEs = removeStreamLoadBaseLocked(c.explicitBEs, badBase)
+	if c.evictedBEs == nil {
+		c.evictedBEs = make(map[string]time.Time)
+	}
+	c.evictedBEs[badBase] = until
 	c.redirectBEs = removeStreamLoadBaseLocked(c.redirectBEs, badBase)
 	nextCached := ""
-	if len(c.explicitBEs) > 0 {
-		nextCached = c.explicitBEs[0]
-	} else if len(c.redirectBEs) > 0 {
+	for _, eb := range c.explicitBEs {
+		if eu, evicted := c.evictedBEs[eb]; !evicted || !now.Before(eu) {
+			nextCached = eb
+			break
+		}
+	}
+	if nextCached == "" && len(c.redirectBEs) > 0 {
 		nextCached = c.redirectBEs[0]
 	}
 	c.beMu.Unlock()

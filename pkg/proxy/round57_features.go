@@ -2652,7 +2652,7 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 	s.mu.RLock()
 	switch entity {
 	case "api_key":
-		canManageAll := s.callerCanManageAllAPIKeysLockedR68(callerP)
+		canManageAll := s.callerCanReadAllAPIKeysLockedR79(callerP)
 		if withLimitedBy && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && !canManageAll {
 			s.mu.RUnlock()
 			writeESError(w, http.StatusForbidden, "security_exception",
@@ -4366,13 +4366,18 @@ func (s *Server) authorizeAPIKeyUpdateLockedR78(callerP *securityPrincipalR67, k
 	}
 	normRD := normalizeAPIKeyRoleDescriptorsR68(newRD)
 	isRestrictedKeyCaller := callerP != nil && strings.EqualFold(callerP.authType, "api_key") && (len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors)
+	isCrossOwner := callerP != nil && kOwner != callerP.username
+	// Passing empty/null role_descriptors clears key restrictions and restores owner privileges.
 	if len(normRD) == 0 {
 		if isRestrictedKeyCaller {
 			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for api key [%s]: restricted api_key cannot clear role_descriptors", callerP.apiKeyID)
 		}
+		if isCrossOwner && !s.principalIsSuperuserLockedR67(callerP) {
+			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]: cannot clear role_descriptors on another user's api key", callerP.username)
+		}
 		return true, ""
 	}
-	if isRestrictedKeyCaller {
+	if isRestrictedKeyCaller || isCrossOwner {
 		callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
 		if !callerEffSuper && s.roleDescriptorsExceedRoleMapsLockedR69(normRD, callerEffMaps) {
 			return false, fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", callerP.username)

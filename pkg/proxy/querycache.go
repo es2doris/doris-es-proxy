@@ -378,12 +378,38 @@ func (s *Server) appendAuthPrincipalToCacheKeyLockedR65(h hash.Hash, httpReq *ht
 	}
 	authHdr := strings.TrimSpace(httpReq.Header.Get("Authorization"))
 	runAs := strings.TrimSpace(httpReq.Header.Get("es-security-runas-user"))
-	if authHdr == "" && runAs == "" {
+	ctxPrincipal := securityPrincipalFromRequestR67(httpReq)
+	if authHdr == "" && runAs == "" && ctxPrincipal == nil {
 		_, _ = h.Write([]byte("auth:anon;"))
 		return
 	}
-	credSum := sha256.Sum256([]byte(authHdr + "\x00" + runAs))
-	_, _ = fmt.Fprintf(h, "auth:%x|", credSum[:])
+	if ctxPrincipal != nil {
+		_, _ = fmt.Fprintf(h, "ctxp:u=%s|t=%s|k=%s|sa=%t|st=%t|hrd=%t|",
+			ctxPrincipal.username, ctxPrincipal.authType, ctxPrincipal.apiKeyID,
+			ctxPrincipal.isStaticAdmin, ctxPrincipal.isServiceToken, ctxPrincipal.hasRoleDescriptors)
+		sortedRoles := append([]string(nil), ctxPrincipal.roles...)
+		sort.Strings(sortedRoles)
+		for _, rn := range sortedRoles {
+			_, _ = fmt.Fprintf(h, "cr:%s|", rn)
+			if rObj, okR := s.securityRoles[rn]; okR && rObj != nil {
+				if rb, err := json.Marshal(rObj); err == nil {
+					_, _ = h.Write(rb)
+					_, _ = h.Write([]byte{'|'})
+				}
+			}
+		}
+		if len(ctxPrincipal.roleDescriptors) > 0 {
+			if rdb, err := json.Marshal(ctxPrincipal.roleDescriptors); err == nil {
+				_, _ = h.Write(rdb)
+				_, _ = h.Write([]byte{'|'})
+			}
+		}
+		s.appendUserAndRolesToCacheKeyLockedR65(h, "ctxuser", ctxPrincipal.username)
+	}
+	if authHdr != "" || runAs != "" {
+		credSum := sha256.Sum256([]byte(authHdr + "\x00" + runAs))
+		_, _ = fmt.Fprintf(h, "auth:%x|", credSum[:])
+	}
 	if authHdr != "" {
 		parts := strings.SplitN(authHdr, " ", 2)
 		if len(parts) == 2 {

@@ -645,20 +645,10 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 				if uName == "" {
 					uName = "elastic"
 				}
-				uObj := s.securityUsers[uName]
-				if len(s.securityUsers) > 0 && uObj == nil && (basicUser == "" || uName != basicUser) {
+				uRoles, okLive := s.resolveLiveOAuth2UserLockedR79(uName, basicUser, extractRolesListFromAnyR67(sess["roles"]))
+				if !okLive {
 					s.mu.RUnlock()
 					return nil, false, http.StatusUnauthorized, "unable to authenticate Bearer token for REST request [" + r.URL.Path + "]"
-				}
-				if uObj != nil {
-					if enabled, hasEnabled := uObj["enabled"].(bool); hasEnabled && !enabled {
-						s.mu.RUnlock()
-						return nil, false, http.StatusUnauthorized, "unable to authenticate Bearer token for REST request [" + r.URL.Path + "]"
-					}
-				}
-				uRoles := extractRolesListFromAnyR67(sess["roles"])
-				if uRoles == nil {
-					uRoles = []string{}
 				}
 				uFN, _ := sess["full_name"].(string)
 				uEM, _ := sess["email"].(string)
@@ -1061,11 +1051,75 @@ func (s *Server) callerCanManageAllAPIKeysLockedR68(callerP *securityPrincipalR6
 		return true
 	}
 	for _, rm := range rms {
-		if roleHasClusterPrivilegeR67(rm, []string{"manage_api_key", "manage_security", "manage", "read_security"}) {
+		if roleHasClusterPrivilegeR67(rm, []string{"manage_api_key", "manage_security", "manage"}) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *Server) callerCanReadAllAPIKeysLockedR79(callerP *securityPrincipalR67) bool {
+	if s.callerCanManageAllAPIKeysLockedR68(callerP) {
+		return true
+	}
+	rms, isSup := s.collectEffectiveRoleMapsLockedR67(callerP)
+	if isSup {
+		return true
+	}
+	for _, rm := range rms {
+		if roleHasClusterPrivilegeR67(rm, []string{"read_security"}) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) resolveLiveOAuth2UserLockedR79(uName, basicUser string, sessRoles []string) ([]string, bool) {
+	if uName == "" {
+		uName = "elastic"
+	}
+	if uObj := s.securityUsers[uName]; uObj != nil {
+		if enabled, hasEnabled := uObj["enabled"].(bool); hasEnabled && !enabled {
+			return nil, false
+		}
+		liveRoles := extractRolesListFromAnyR67(uObj["roles"])
+		if liveRoles == nil {
+			liveRoles = []string{}
+		}
+		return liveRoles, true
+	}
+	if basicUser != "" && uName == basicUser {
+		return []string{"superuser"}, true
+	}
+	if s.AllowTestFixtureAuth() {
+		if uName == "test_admin" || uName == "x_pack_rest_user" {
+			return []string{"superuser"}, true
+		}
+		if entRoles := builtinFixtureUserRolesR68(uName); len(entRoles) > 0 {
+			return entRoles, true
+		}
+	}
+	if len(s.securityUsers) > 0 || (basicUser != "" && uName != basicUser) || uName != "elastic" {
+		return nil, false
+	}
+	if len(sessRoles) == 0 {
+		return []string{"superuser"}, true
+	}
+	return append([]string(nil), sessRoles...), true
+}
+
+func (s *Server) purgeSecuritySessionsForUserLockedR79(username string) {
+	if username == "" || len(s.securitySessions) == 0 {
+		return
+	}
+	for sk, sess := range s.securitySessions {
+		if sess == nil || sess["type"] != "oauth2_token" {
+			continue
+		}
+		if u, _ := sess["username"].(string); u == username {
+			delete(s.securitySessions, sk)
+		}
+	}
 }
 
 func (s *Server) computeAPIKeyOwnerLimitedByLockedR68(owner string) ([]any, string) {
@@ -2313,16 +2367,17 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		len(segs) == 3 && segs[0] == "_security" && segs[1] == "user" && segs[2] == p.username {
 		return true
 	}
-	if strings.EqualFold(p.authType, "token") && len(segs) >= 3 && segs[0] == "_security" && segs[1] == "user" &&
+	isNonPasswordPrincipal := strings.EqualFold(p.authType, "token") || strings.EqualFold(p.authType, "api_key") || p.isServiceToken
+	if isNonPasswordPrincipal && len(segs) >= 3 && segs[0] == "_security" && segs[1] == "user" &&
 		((len(segs) == 3 && segs[2] == "_password") || (len(segs) == 4 && segs[3] == "_password")) {
 		writeESError(w, http.StatusForbidden, "security_exception",
-			fmt.Sprintf("action [cluster:admin/xpack/security/user/change_password] is unauthorized for user [%s]: token authentication cannot change passwords", p.username))
+			fmt.Sprintf("action [cluster:admin/xpack/security/user/change_password] is unauthorized for user [%s]: token or api_key authentication cannot change passwords", p.username))
 		return false
 	}
 	if (r.Method == http.MethodPost || r.Method == http.MethodPut) &&
 		len(segs) >= 3 && segs[0] == "_security" && segs[1] == "user" &&
 		((len(segs) == 3 && segs[2] == "_password") ||
-			(len(segs) == 4 && segs[3] == "_password" && !strings.EqualFold(p.authType, "token") && p.username != "" && segs[2] == p.username)) {
+			(len(segs) == 4 && segs[3] == "_password" && !isNonPasswordPrincipal && p.username != "" && segs[2] == p.username)) {
 		return true
 	}
 	s.mu.RLock()
@@ -2964,7 +3019,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split" ||
 		segs[1] == "_reload_search_analyzers")
 	isDocReadOp := isReadMethod ||
-		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
+		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_percolate" || segs[1] == "_mpercolate" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
 		(len(segs) == 3 && (segs[1] == "_doc" || !isReservedActionEndpointSegment(segs[1])) && (segs[2] == "_search" || segs[2] == "_msearch" || segs[2] == "_percolate" || segs[2] == "_mpercolate" || segs[2] == "_mget" || segs[2] == "_count" || segs[2] == "_mtermvectors" || segs[2] == "_mtermvector"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
 	var needed []string
@@ -4446,6 +4501,7 @@ func zeroOutFLSDeniedAggNodeR69(node map[string]any) {
 	delete(node, "sum_as_string")
 	delete(node, "bounds")
 	delete(node, "location")
+	delete(node, "interval")
 }
 
 func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.AggSpec, targets []string, rulesByIdx map[string]flsRuleR68) {

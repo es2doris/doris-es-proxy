@@ -1765,6 +1765,8 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 	const batchSize = 1000
 	tr := transpiler.NewTranspiler(newSchema, transpiler.TranspilerOptions{MaxResultWindow: 1_000_000})
 	pageSize := batchSize
+	queryCtx := backfillQueryCtxR79(ctx, newSchema)
+	needsPrune := backfillNeedsPostPruneR79(newSchema)
 	var searchAfter []any
 	for page := 0; ; page++ {
 		if err := ctx.Err(); err != nil {
@@ -1783,7 +1785,7 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 			}
 			return err
 		}
-		hits, err := s.backend.QueryHits(ctx, plan.HitsSQL)
+		hits, err := s.backend.QueryHits(queryCtx, plan.HitsSQL)
 		if err != nil {
 			return err
 		}
@@ -1793,6 +1795,12 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
 		now := time.Now().UTC()
+		var batchTS time.Time
+		var batchTSStr string
+		if needsPrune {
+			batchTS = now.Add(time.Second).Truncate(time.Millisecond)
+			batchTSStr = batchTS.Format("2006-01-02 15:04:05.000")
+		}
 		for _, h := range hits {
 			src := h.EffectiveSource()
 			if len(src) == 0 {
@@ -1811,6 +1819,9 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 				continue
 			}
 			shredded = s.postProcessShreddedRowWave3R63(indexName, newSchema, src, rt, shredded)
+			if needsPrune {
+				shredded = stampIndexedAtOnShreddedRowR79(shredded, batchTSStr)
+			}
 			ids = append(ids, h.ID)
 			buf.Write(shredded)
 			buf.WriteByte('\n')
@@ -1828,6 +1839,11 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 			}
 			if slErr != nil {
 				return slErr
+			}
+			if needsPrune {
+				if pErr := s.pruneBackfilledRowsBeforeR79(ctx, newSchema, ids, batchTS); pErr != nil {
+					s.logCatalogErrorR73("backfill_prune", "index", indexName, pErr)
+				}
 			}
 		}
 		searchAfter = []any{hits[len(hits)-1].ID}

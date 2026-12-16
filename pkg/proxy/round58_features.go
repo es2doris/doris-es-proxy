@@ -87,10 +87,10 @@ func ensureESCompatHeaders(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Elastic-Product", "Elasticsearch")
 	if r != nil {
-		if opaqueID := r.Header.Get("X-Opaque-Id"); opaqueID != "" {
+		if opaqueID := sanitizeRequestIDR67(r.Header.Get("X-Opaque-Id")); opaqueID != "" {
 			w.Header().Set("X-Opaque-Id", opaqueID)
 		}
-		if reqID := r.Header.Get("X-Request-ID"); reqID != "" {
+		if reqID := sanitizeRequestIDR67(r.Header.Get("X-Request-ID")); reqID != "" {
 			w.Header().Set("X-Request-ID", reqID)
 		}
 		if tp := r.Header.Get("traceparent"); tp != "" {

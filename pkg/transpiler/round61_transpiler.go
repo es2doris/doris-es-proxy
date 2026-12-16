@@ -1320,7 +1320,7 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 			if t.activeAliasWhere != "" && t.activeAliasWhere != "TRUE" {
 				annWhereParts = append(annWhereParts, fmt.Sprintf("(%s)", t.activeAliasWhere))
 			}
-			annFetchLimit := min(10000, max(topLimit*2, topLimit+32))
+			annFetchLimit := min(10000, max(kq.NumCandidates, max(topLimit*2, topLimit+32)))
 			nonZeroPred := t.vectorFieldExistsPredR70(resolvedField, b)
 			annSelectCols := fmt.Sprintf("`_id`, %s, %s AS `_ann_dist`", annCol, annExpr)
 			if strings.Contains(nonZeroPred, "`_source`") {

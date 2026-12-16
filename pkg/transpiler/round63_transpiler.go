@@ -1005,7 +1005,7 @@ func NormalizeESVersionRangeBoundR63(cand any) (string, bool) {
 			return "", false
 		}
 		for _, preSeg := range strings.Split(pre, ".") {
-			if isPureDigitsASCII(preSeg) && len(preSeg) > 1 && preSeg[0] == '0' {
+			if esast.IsAllASCIIDigits(preSeg) && len(preSeg) > 1 && preSeg[0] == '0' {
 				return "", false
 			}
 		}
@@ -1015,7 +1015,7 @@ func NormalizeESVersionRangeBoundR63(cand any) (string, bool) {
 	}
 	segs := strings.Split(work, ".")
 	for _, seg := range segs {
-		if !isPureDigitsASCII(seg) || (len(seg) > 1 && seg[0] == '0') {
+		if !esast.IsAllASCIIDigits(seg) || (len(seg) > 1 && seg[0] == '0') {
 			return "", false
 		}
 	}

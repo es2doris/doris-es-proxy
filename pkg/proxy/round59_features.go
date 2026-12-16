@@ -471,6 +471,16 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 					http.StatusBadRequest, "index_closed_exception", "closed ["+resolvedLookupIdx+"]"))
 				continue
 			}
+			if !s.checkItemRBACR68(r, resolvedLookupIdx, []string{"read"}) {
+				responses = append(responses, buildInlineESErrorItemRound59(
+					http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:data/read/get] is unauthorized for index [%s]", resolvedLookupIdx)))
+				continue
+			}
+			dlsFilters := s.applyDynamicDLSFiltersR67(r, []string{resolvedLookupIdx}, map[string]*esast.Query{resolvedLookupIdx: aliasFilter})
+			if f := dlsFilters[resolvedLookupIdx]; f != nil {
+				aliasFilter = f
+			}
 			roSchema := s.getOrCompileReadOnlySchema(r.Context(), resolvedLookupIdx)
 			_ = s.coalescer.FlushTable(r.Context(), roSchema.DorisTable)
 			existing, found, gErr := s.backend.GetDocByID(r.Context(), roSchema.DorisDB, roSchema.DorisTable, docID)
@@ -494,6 +504,7 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 					http.StatusBadRequest, "illegal_argument_exception", "Nothing to percolate"))
 				continue
 			}
+			singleDoc = s.redactDocumentByFLSR68(r, resolvedLookupIdx, singleDoc)
 		}
 
 		percSpec := map[string]any{
@@ -567,6 +578,14 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 		}
 		subReq.SetPathValue("index", targetIndex)
 		subReq.Header.Set("Content-Type", "application/json")
+		if r != nil {
+			if authH := r.Header.Get("Authorization"); authH != "" {
+				subReq.Header.Set("Authorization", authH)
+			}
+			if runAs := r.Header.Get("Es-Security-Runas-User"); runAs != "" {
+				subReq.Header.Set("Es-Security-Runas-User", runAs)
+			}
+		}
 
 		rec := newBufferedResponseWriter()
 		if _, _, okT := s.resolveValidatedReadTargets(rec, subReq, targetIndex); okT {

@@ -1252,6 +1252,12 @@ func formatFixedOffsetDorisTZ(offsetMs int64) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, hours, mins)
 }
 
+func buildEpochSecondsAddSQLR79(epoch0SQL, secExpr string) string {
+	daysExpr := fmt.Sprintf("TRY_CAST(TRUNCATE((%s) / 86400.0, 0) AS INT)", secExpr)
+	remSecExpr := fmt.Sprintf("TRY_CAST((%s) %% 86400 AS INT)", secExpr)
+	return fmt.Sprintf("SECONDS_ADD(DAYS_ADD(%s, %s), %s)", epoch0SQL, daysExpr, remSecExpr)
+}
+
 func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSpec, colMillisExpr string) string {
 	if dh == nil {
 		return fmt.Sprintf("CAST(CAST(%s AS BIGINT) AS STRING)", colMillisExpr)
@@ -1276,7 +1282,7 @@ func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSp
 			}
 			const epoch0 = "CAST('1970-01-01 00:00:00' AS DATETIME)"
 			secExpr := fmt.Sprintf("CAST(FLOOR((%s) / 1000) AS BIGINT)", shiftedMs)
-			utcDt := fmt.Sprintf("SECONDS_ADD(%s, %s)", epoch0, secExpr)
+			utcDt := buildEpochSecondsAddSQLR79(epoch0, secExpr)
 			var epochMsExpr string
 			if isFixed && fixedOffMs == 0 {
 				truncDt := fmt.Sprintf("DATE_TRUNC(%s, %s)", utcDt, quoteStr(unit))
@@ -1301,7 +1307,7 @@ func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSp
 	if !isFixed {
 		const epoch0 = "CAST('1970-01-01 00:00:00' AS DATETIME)"
 		secExpr := fmt.Sprintf("TRY_CAST(FLOOR((%s) / 1000) AS BIGINT)", colMillisExpr)
-		utcDt := fmt.Sprintf("SECONDS_ADD(%s, %s)", epoch0, secExpr)
+		utcDt := buildEpochSecondsAddSQLR79(epoch0, secExpr)
 		dynOffMs := fmt.Sprintf("(TIMESTAMPDIFF(SECOND, %s, CONVERT_TZ(%s, '+00:00', %s)) * 1000)", utcDt, utcDt, quoteStr(tzRaw))
 		shiftExpr := dynOffMs
 		if offsetMs != 0 {
@@ -1312,7 +1318,7 @@ func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSp
 			flooredLocalMs = fmt.Sprintf("(FLOOR(((%s) + %s) / %d) * %d + %d)", colMillisExpr, shiftExpr, intervalMs, intervalMs, offsetMs)
 		}
 		flooredLocalSec := fmt.Sprintf("TRY_CAST(FLOOR(%s / 1000) AS BIGINT)", flooredLocalMs)
-		flooredLocalDt := fmt.Sprintf("SECONDS_ADD(%s, %s)", epoch0, flooredLocalSec)
+		flooredLocalDt := buildEpochSecondsAddSQLR79(epoch0, flooredLocalSec)
 		backToUTC := fmt.Sprintf("CONVERT_TZ(%s, %s, '+00:00')", flooredLocalDt, quoteStr(tzRaw))
 		utcMsExpr := fmt.Sprintf("(TIMESTAMPDIFF(SECOND, %s, %s) * 1000)", epoch0, backToUTC)
 		if intervalMs%1000 != 0 || offsetMs%1000 != 0 {
@@ -3787,33 +3793,6 @@ func parseDurationOrDistancePivotMs(v any) float64 {
 	return 1.0
 }
 
-func joinFieldHasChild(fb schema.FieldBinding, childType string) bool {
-	if len(fb.Relations) == 0 {
-		return true
-	}
-	for _, v := range fb.Relations {
-		switch cv := v.(type) {
-		case string:
-			if cv == childType {
-				return true
-			}
-		case []string:
-			for _, s := range cv {
-				if s == childType {
-					return true
-				}
-			}
-		case []any:
-			for _, elem := range cv {
-				if s, ok := elem.(string); ok && s == childType {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 func joinFieldHasParent(fb schema.FieldBinding, parentType string) bool {
 	if len(fb.Relations) == 0 {
 		return true
@@ -3916,7 +3895,7 @@ func (t *Transpiler) compileHasChild(hc *esast.HasChildQuery, inScoring bool, nc
 		hasMatchingJoin := false
 		var joinFieldNames []string
 		for fname, fb := range t.Schema.Fields {
-			if fb.ESType == "join" && joinFieldHasChild(fb, hc.Type) {
+			if fb.ESType == "join" && fb.HasChild(hc.Type) {
 				hasMatchingJoin = true
 				joinFieldNames = append(joinFieldNames, fname)
 			}
@@ -4006,7 +3985,7 @@ func (t *Transpiler) compileParentID(pid *esast.ParentIDQuery, inScoring bool, n
 	var joinFields []string
 	if t.Schema != nil {
 		for fname, fb := range t.Schema.Fields {
-			if fb.ESType == "join" && joinFieldHasChild(fb, pid.Type) {
+			if fb.ESType == "join" && fb.HasChild(pid.Type) {
 				joinFields = append(joinFields, fname)
 			}
 		}

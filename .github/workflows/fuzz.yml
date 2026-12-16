@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   fuzz:
-    name: Mutation Fuzz (${{ matrix.pkg }} ${{ matrix.filter }})
+    name: Mutation Fuzz (${{ matrix.pkg }} ${{ matrix.shard && format('shard {0}/{1}', matrix.shard, matrix.total_shards) || matrix.filter }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -47,6 +47,8 @@ jobs:
       matrix:
         include:
           - pkg: ./pkg/analysis
+            filter: "^Fuzz"
+          - pkg: ./pkg/compliance
             filter: "^Fuzz"
           - pkg: ./pkg/spatial
             filter: "^Fuzz"
@@ -61,21 +63,37 @@ jobs:
           - pkg: ./pkg/transpiler
             filter: "^Fuzz"
           - pkg: ./pkg/proxy
-            filter: "^Fuzz[A-D]"
+            filter: "^Fuzz"
+            shard: 1
+            total_shards: 8
           - pkg: ./pkg/proxy
-            filter: "^Fuzz[E-I]"
+            filter: "^Fuzz"
+            shard: 2
+            total_shards: 8
           - pkg: ./pkg/proxy
-            filter: "^Fuzz([J-Q]|R([^o]|o[^u]|ou[^n]|oun[^d]|ound[^7]))"
+            filter: "^Fuzz"
+            shard: 3
+            total_shards: 8
           - pkg: ./pkg/proxy
-            filter: "^FuzzRound7[0-4]"
+            filter: "^Fuzz"
+            shard: 4
+            total_shards: 8
           - pkg: ./pkg/proxy
-            filter: "^FuzzRound7[5-6]"
+            filter: "^Fuzz"
+            shard: 5
+            total_shards: 8
           - pkg: ./pkg/proxy
-            filter: "^FuzzRound7[7-9]"
+            filter: "^Fuzz"
+            shard: 6
+            total_shards: 8
           - pkg: ./pkg/proxy
-            filter: "^FuzzS"
+            filter: "^Fuzz"
+            shard: 7
+            total_shards: 8
           - pkg: ./pkg/proxy
-            filter: "^Fuzz[T-Z]"
+            filter: "^Fuzz"
+            shard: 8
+            total_shards: 8
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,11 +109,16 @@ jobs:
         env:
           FUZZTIME: ${{ inputs.fuzztime || '10s' }}
           CONFORMANCE_CACHE_DIR: /nonexistent
+          SHARD: ${{ matrix.shard || '' }}
+          TOTAL_SHARDS: ${{ matrix.total_shards || '' }}
         run: |
           LIST_OUT=$(go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -list='${{ matrix.filter }}' "${{ matrix.pkg }}")
-          TARGETS=$(printf '%s\n' "$LIST_OUT" | grep '^Fuzz' || true)
+          TARGETS=$(printf '%s\n' "$LIST_OUT" | grep '^Fuzz' | LC_ALL=C sort || true)
+          if [ -n "$SHARD" ] && [ -n "$TOTAL_SHARDS" ]; then
+            TARGETS=$(printf '%s\n' "$TARGETS" | awk -v s="$SHARD" -v n="$TOTAL_SHARDS" '(NR - 1) % n == (s - 1)')
+          fi
           if [ -z "$TARGETS" ]; then
-            echo "No fuzz targets matched '${{ matrix.filter }}' in ${{ matrix.pkg }}"
+            echo "No fuzz targets matched '${{ matrix.filter }}' (shard=$SHARD/$TOTAL_SHARDS) in ${{ matrix.pkg }}"
             exit 1
           fi
           PARALLEL_FLAG=""

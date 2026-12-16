@@ -130,20 +130,32 @@ func FuzzInternalClusterRoutesParsers(f *testing.F) {
 	s := NewServer("es_r68_int_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	defer func() { _ = s.Close(context.Background()) }()
 	f.Fuzz(func(t *testing.T, method, path, body string) {
-		if len(method) > 16 || len(path) > 256 || len(body) > 4096 {
+		if len(path) > 256 || len(body) > 4096 || strings.ContainsAny(path, "\r\n\x00?# ") {
 			return
+		}
+		for i := 0; i < len(path); i++ {
+			if path[i] <= 0x20 || path[i] >= 0x7f {
+				return
+			}
+		}
+		switch strings.ToUpper(strings.TrimSpace(method)) {
+		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodHead:
+			method = strings.ToUpper(strings.TrimSpace(method))
+		default:
+			method = http.MethodGet
 		}
 		if !strings.HasPrefix(path, "/") {
 			path = "/" + path
-		}
-		if method == "" {
-			method = http.MethodGet
 		}
 		_ = s.effectiveClusterESVersionNumber(nil)
 		_, _, _, _, _, _ = parseAndNormalizeDesiredNodesBodyR67([]byte(body), "8.15.5")
 		trimmed := strings.Trim(path, "/")
 		segs := strings.Split(trimmed, "/")
-		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		httpReq, reqErr := http.NewRequest(method, "http://example.com"+path, bytes.NewBufferString(body))
+		if reqErr != nil {
+			return
+		}
+		req := httptest.NewRequest(method, httpReq.URL.RequestURI(), bytes.NewBufferString(body))
 		rec := httptest.NewRecorder()
 		s.handleInternalAPI(rec, req, segs)
 		s.internalClusterState.mu.RLock()

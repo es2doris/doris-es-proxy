@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -106,6 +107,24 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 	f.Add("Label Already Exists", "aborted", "ABORTED", "", http.StatusOK)
 	f.Add("Fail", "TOO_MANY_VERSIONS -235 TXN_NOT_EXISTS UNKNOWN", "VISIBLE", "<html><script>bad</script></html>", http.StatusInternalServerError)
 
+	var respMu sync.Mutex
+	curCode := http.StatusOK
+	curPayload := []byte(`{"Status":"Success"}`)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "get_load_state") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"OK","state":"ABORTED"}`))
+			return
+		}
+		respMu.Lock()
+		code := curCode
+		payloadCopy := append([]byte(nil), curPayload...)
+		respMu.Unlock()
+		w.WriteHeader(code)
+		_, _ = w.Write(payloadCopy)
+	}))
+	defer ts.Close()
+
 	f.Fuzz(func(t *testing.T, statusStr, msgStr, existingStatus, errURL string, codeRaw int) {
 		if len(statusStr) > 256 || len(msgStr) > 512 || len(existingStatus) > 128 || len(errURL) > 512 {
 			return
@@ -127,16 +146,10 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 			"ExistingJobStatus": existingStatus,
 			"ErrorURL":          errURL,
 		})
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.Contains(r.URL.Path, "get_load_state") {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"status":"OK","state":"ABORTED"}`))
-				return
-			}
-			w.WriteHeader(httpCode)
-			_, _ = w.Write(payload)
-		}))
-		defer ts.Close()
+		respMu.Lock()
+		curCode = httpCode
+		curPayload = payload
+		respMu.Unlock()
 
 		sl := NewStreamLoadClient(StreamLoadConfig{
 			FEHTTPEndpoint: ts.URL,

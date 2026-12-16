@@ -447,11 +447,7 @@ func (p *esqlPushdownParserR72) parseNot() (any, bool) {
 		if !ok {
 			return nil, false
 		}
-		return map[string]any{
-			"bool": map[string]any{
-				"must_not": []any{sub},
-			},
-		}, true
+		return negateESQLDSLNode3VLR79(sub, 0)
 	}
 	return p.parsePredicate()
 }
@@ -1100,6 +1096,178 @@ func translateSQLExprToESDSLR72(expr sqlExpr, mappedFields map[string]string) (c
 	return translateSQLExprToESDSLDepthR74(expr, mappedFields, 0)
 }
 
+func extractSingleFieldLeafForNot3VLR79(m map[string]any) (string, bool) {
+	for _, key := range []string{
+		"term", "terms", "range", "prefix", "wildcard", "regexp",
+		"match", "match_phrase", "match_phrase_prefix", "match_bool_prefix",
+	} {
+		if inner, ok := m[key].(map[string]any); ok && len(inner) == 1 && len(m) == 1 {
+			for field := range inner {
+				return field, field != ""
+			}
+		}
+	}
+	return "", false
+}
+
+func negateESQLDSLNode3VLR79(sub any, depth int) (any, bool) {
+	if depth > maxExprDepthR74 {
+		return nil, false
+	}
+	m, ok := sub.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil, false
+	}
+	if _, hasEx := m["exists"].(map[string]any); hasEx && len(m) == 1 {
+		return map[string]any{"bool": map[string]any{"must_not": []any{m}}}, true
+	}
+	if b, hasB := m["bool"].(map[string]any); hasB && len(m) == 1 {
+		if mn, okMN := b["must_not"].([]any); okMN && len(b) == 1 && len(mn) == 1 {
+			if im, okIM := mn[0].(map[string]any); okIM {
+				if _, isEx := im["exists"].(map[string]any); isEx && len(im) == 1 {
+					return im, true
+				}
+			}
+			return nil, false
+		}
+		if must, okM := b["must"].([]any); okM && len(b) == 1 && len(must) > 0 {
+			should := make([]any, 0, len(must))
+			for _, item := range must {
+				neg, okN := negateESQLDSLNode3VLR79(item, depth+1)
+				if !okN {
+					return nil, false
+				}
+				should = append(should, neg)
+			}
+			if len(should) == 1 {
+				return should[0], true
+			}
+			return map[string]any{
+				"bool": map[string]any{
+					"should":               should,
+					"minimum_should_match": 1,
+				},
+			}, true
+		}
+		if should, okS := b["should"].([]any); okS && len(should) > 0 && len(b) <= 2 {
+			validShouldOnly := true
+			for k := range b {
+				if k != "should" && k != "minimum_should_match" {
+					validShouldOnly = false
+					break
+				}
+			}
+			if !validShouldOnly {
+				return nil, false
+			}
+			must := make([]any, 0, len(should))
+			for _, item := range should {
+				neg, okN := negateESQLDSLNode3VLR79(item, depth+1)
+				if !okN {
+					return nil, false
+				}
+				must = append(must, neg)
+			}
+			if len(must) == 1 {
+				return must[0], true
+			}
+			return map[string]any{"bool": map[string]any{"must": must}}, true
+		}
+		return nil, false
+	}
+	if field, okF := extractSingleFieldLeafForNot3VLR79(m); okF {
+		return map[string]any{
+			"bool": map[string]any{
+				"filter":   []any{map[string]any{"exists": map[string]any{"field": field}}},
+				"must_not": []any{m},
+			},
+		}, true
+	}
+	return nil, false
+}
+
+func negateSQLExpr3VLR79(expr sqlExpr, mappedFields map[string]string, depth int) (clauses []any, fullPush bool) {
+	if expr == nil || depth > maxExprDepthR74 {
+		return nil, false
+	}
+	switch e := expr.(type) {
+	case *sqlUnaryExpr:
+		if strings.EqualFold(strings.TrimSpace(e.op), "NOT") {
+			return translateSQLExprToESDSLDepthR74(e.sub, mappedFields, depth+1)
+		}
+		return nil, false
+	case *sqlIsNullExpr:
+		flipped := *e
+		flipped.negate = !flipped.negate
+		return translateSQLExprToESDSLDepthR74(&flipped, mappedFields, depth+1)
+	case *sqlInExpr:
+		flipped := *e
+		flipped.negate = !flipped.negate
+		return translateSQLExprToESDSLDepthR74(&flipped, mappedFields, depth+1)
+	case *sqlBetweenExpr:
+		flipped := *e
+		flipped.negate = !flipped.negate
+		return translateSQLExprToESDSLDepthR74(&flipped, mappedFields, depth+1)
+	case *sqlLikeExpr:
+		flipped := *e
+		flipped.negate = !flipped.negate
+		return translateSQLExprToESDSLDepthR74(&flipped, mappedFields, depth+1)
+	case *sqlBinaryExpr:
+		opUpper := strings.ToUpper(strings.TrimSpace(e.op))
+		switch opUpper {
+		case "AND":
+			lClauses, lFull := negateSQLExpr3VLR79(e.left, mappedFields, depth+1)
+			rClauses, rFull := negateSQLExpr3VLR79(e.right, mappedFields, depth+1)
+			if !lFull || !rFull || len(lClauses) == 0 || len(rClauses) == 0 {
+				return nil, false
+			}
+			return []any{map[string]any{
+				"bool": map[string]any{
+					"should": []any{
+						combineESQueryANDR72(lClauses, false),
+						combineESQueryANDR72(rClauses, false),
+					},
+					"minimum_should_match": 1,
+				},
+			}}, true
+		case "OR":
+			lClauses, lFull := negateSQLExpr3VLR79(e.left, mappedFields, depth+1)
+			rClauses, rFull := negateSQLExpr3VLR79(e.right, mappedFields, depth+1)
+			if !lFull || !rFull {
+				return nil, false
+			}
+			combined := make([]any, 0, len(lClauses)+len(rClauses))
+			combined = append(combined, lClauses...)
+			combined = append(combined, rClauses...)
+			return combined, true
+		case "!=", "<>":
+			flipped := *e
+			flipped.op = "="
+			return translateSQLExprToESDSLDepthR74(&flipped, mappedFields, depth+1)
+		default:
+			posClauses, posFull := translateSQLExprToESDSLDepthR74(e, mappedFields, depth+1)
+			if !posFull || len(posClauses) != 1 {
+				return nil, false
+			}
+			neg, okN := negateESQLDSLNode3VLR79(posClauses[0], depth+1)
+			if !okN {
+				return nil, false
+			}
+			return []any{neg}, true
+		}
+	default:
+		posClauses, posFull := translateSQLExprToESDSLDepthR74(expr, mappedFields, depth+1)
+		if !posFull || len(posClauses) != 1 {
+			return nil, false
+		}
+		neg, okN := negateESQLDSLNode3VLR79(posClauses[0], depth+1)
+		if !okN {
+			return nil, false
+		}
+		return []any{neg}, true
+	}
+}
+
 func translateSQLExprToESDSLDepthR74(expr sqlExpr, mappedFields map[string]string, depth int) (clauses []any, fullPush bool) {
 	if expr == nil {
 		return nil, true
@@ -1152,15 +1320,7 @@ func translateSQLExprToESDSLDepthR74(expr sqlExpr, mappedFields map[string]strin
 		}
 	case *sqlUnaryExpr:
 		if strings.EqualFold(strings.TrimSpace(e.op), "NOT") {
-			subClauses, subFull := translateSQLExprToESDSLDepthR74(e.sub, mappedFields, depth+1)
-			if !subFull || len(subClauses) == 0 {
-				return nil, false
-			}
-			return []any{map[string]any{
-				"bool": map[string]any{
-					"must_not": []any{combineESQueryANDR72(subClauses, false)},
-				},
-			}}, true
+			return negateSQLExpr3VLR79(e.sub, mappedFields, depth+1)
 		}
 	case *sqlIsNullExpr:
 		if c, okC := e.sub.(*sqlColExpr); okC {

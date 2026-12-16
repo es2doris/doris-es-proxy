@@ -530,10 +530,10 @@ func setESCompatHeadersWireR64(w http.ResponseWriter, r *http.Request) {
 	if r == nil {
 		return
 	}
-	if opaqueID := r.Header.Get("X-Opaque-Id"); opaqueID != "" {
+	if opaqueID := sanitizeRequestIDR67(r.Header.Get("X-Opaque-Id")); opaqueID != "" {
 		w.Header().Set("X-Opaque-Id", opaqueID)
 	}
-	if reqID := r.Header.Get("X-Request-ID"); reqID != "" {
+	if reqID := sanitizeRequestIDR67(r.Header.Get("X-Request-ID")); reqID != "" {
 		w.Header().Set("X-Request-ID", reqID)
 	}
 	if tp := r.Header.Get("traceparent"); tp != "" {
@@ -1275,6 +1275,11 @@ func (s *Server) handleSearchShards(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx))
 			return
 		}
+	}
+	var okAuthSS bool
+	targets, okAuthSS = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "manage"})
+	if !okAuthSS {
+		return
 	}
 	indicesOut := make(map[string]any, len(targets))
 	shardsOut := make([][]map[string]any, 0, len(targets))
@@ -2543,6 +2548,72 @@ func (s *Server) scheduleAutoPromoteFieldR73(idxName, field string) {
 	}()
 }
 
+func (s *Server) pointLookupCtxR79(ctx context.Context, idxSchema *schema.IndexSchema) context.Context {
+	if idxSchema == nil {
+		return ctx
+	}
+	if !idxSchema.SourceDisabled() && !idxSchema.SyntheticSource &&
+		!strings.EqualFold(idxSchema.IndexMode, "time_series") &&
+		!strings.EqualFold(idxSchema.IndexMode, "logsdb") {
+		return WithSkipRawDocProjection(ctx, true)
+	}
+	return WithRawDocProjection(ctx, true)
+}
+
+func backfillQueryCtxR79(ctx context.Context, sc *schema.IndexSchema) context.Context {
+	if sc == nil {
+		return ctx
+	}
+	if sc.SourceDisabled() || sc.SyntheticSource ||
+		strings.EqualFold(sc.IndexMode, "time_series") ||
+		strings.EqualFold(sc.IndexMode, "logsdb") {
+		return WithRawDocProjection(ctx, true)
+	}
+	return ctx
+}
+
+func backfillNeedsPostPruneR79(sc *schema.IndexSchema) bool {
+	if sc == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(sc.TableKeyModel), "duplicate") ||
+		strings.EqualFold(strings.TrimSpace(sc.AutoPartitionColumn), "_indexed_at")
+}
+
+func stampIndexedAtOnShreddedRowR79(shredded []byte, ts string) []byte {
+	if len(shredded) == 0 || ts == "" {
+		return shredded
+	}
+	var rowMap map[string]any
+	dec := json.NewDecoder(bytes.NewReader(shredded))
+	dec.UseNumber()
+	if err := dec.Decode(&rowMap); err != nil || rowMap == nil {
+		return shredded
+	}
+	rowMap["_indexed_at"] = ts
+	out, err := json.Marshal(rowMap)
+	if err != nil {
+		return shredded
+	}
+	return out
+}
+
+func (s *Server) pruneBackfilledRowsBeforeR79(ctx context.Context, sc *schema.IndexSchema, ids []string, cutoff time.Time) error {
+	if s == nil || s.backend == nil || sc == nil || len(ids) == 0 || cutoff.IsZero() {
+		return nil
+	}
+	dbName := sc.DorisDB
+	if dbName == "" {
+		dbName = s.dorisDB
+	}
+	if pruner, ok := s.backend.(interface {
+		DeleteDocsByIDsBeforeR79(ctx context.Context, dbName, table string, ids []string, cutoff time.Time) error
+	}); ok {
+		return pruner.DeleteDocsByIDsBeforeR79(ctx, dbName, sc.DorisTable, ids, cutoff)
+	}
+	return nil
+}
+
 func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.IndexSchema) {
 	if newSchema == nil || s.backend == nil {
 		return
@@ -2552,6 +2623,8 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 	opts.MaxResultWindow = 1_000_000
 	tr := transpiler.NewTranspiler(newSchema, opts)
 	batchSize := 1000
+	queryCtx := backfillQueryCtxR79(ctx, newSchema)
+	needsPrune := backfillNeedsPostPruneR79(newSchema)
 	var searchAfter []any
 	for {
 		if ctx.Err() != nil {
@@ -2566,10 +2639,17 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		if err != nil {
 			return
 		}
-		hits, err := s.backend.QueryHits(ctx, plan.HitsSQL)
+		hits, err := s.backend.QueryHits(queryCtx, plan.HitsSQL)
 		if err != nil || len(hits) == 0 {
 			return
 		}
+		var batchTS time.Time
+		var batchTSStr string
+		if needsPrune {
+			batchTS = time.Now().UTC().Add(time.Second).Truncate(time.Millisecond)
+			batchTSStr = batchTS.Format("2006-01-02 15:04:05.000")
+		}
+		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
 		for _, h := range hits {
 			ver := h.Version
@@ -2586,6 +2666,10 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 				rt = s.getDocRouting(newSchema.IndexName, h.ID)
 			}
 			shredded = s.postProcessShreddedRowWave3R63(newSchema.IndexName, newSchema, src, rt, shredded)
+			if needsPrune {
+				shredded = stampIndexedAtOnShreddedRowR79(shredded, batchTSStr)
+			}
+			ids = append(ids, h.ID)
 			buf.Write(shredded)
 			buf.WriteByte('\n')
 		}
@@ -2595,6 +2679,11 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 			if sErr := s.streamLoad(ctx, newSchema.DorisTable, buf.Bytes(), true); sErr != nil {
 				s.logCatalogErrorR73("backfill", "index", newSchema.IndexName, sErr)
 				return
+			}
+			if needsPrune {
+				if pErr := s.pruneBackfilledRowsBeforeR79(ctx, newSchema, ids, batchTS); pErr != nil {
+					s.logCatalogErrorR73("backfill_prune", "index", newSchema.IndexName, pErr)
+				}
 			}
 		}
 		searchAfter = []any{hits[len(hits)-1].ID}
@@ -2669,10 +2758,16 @@ func (s *Server) handleValidateQuery(w http.ResponseWriter, r *http.Request) {
 
 	var targets []string
 	var aliasFilters map[string]*esast.Query
-	if rawIndex != "" {
+	resolvedFromPath := rawIndex != ""
+	if resolvedFromPath {
 		var ok bool
 		targets, aliasFilters, ok = s.resolveValidatedReadTargets(w, r, rawIndex)
 		if !ok {
+			return
+		}
+		var okAuthVQ bool
+		targets, okAuthVQ = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "manage"})
+		if !okAuthVQ {
 			return
 		}
 	}
@@ -2706,19 +2801,33 @@ func (s *Server) handleValidateQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.PIT != nil && req.PIT.ID != "" {
-		pitIdx, ok := decodePITIndex(req.PIT.ID)
-		if !ok || pitIdx == "" || !s.isPITActive(req.PIT.ID) {
+		pitIdx, pStatus, pType, pReason := s.validateAndResolvePITRequestWithReqR69(r, "", &req)
+		if pStatus != 0 {
+			if pStatus == http.StatusForbidden {
+				writeESError(w, pStatus, pType, pReason)
+				return
+			}
 			writeInvalidResp("invalid pit id ["+req.PIT.ID+"]", targets)
 			return
+		}
+		if rawIndex == "" {
+			rawIndex = pitIdx
 		}
 	}
 	if errMsg := validatePipelineAggs(req.EffectiveAggs()); errMsg != "" {
 		writeInvalidResp(errMsg, targets)
 		return
 	}
-	if rawIndex == "" {
-		rawIndex = extractPITIndex(rawIndex, req.PIT)
+	if !resolvedFromPath {
+		if rawIndex == "" {
+			rawIndex = extractPITIndex(rawIndex, req.PIT)
+		}
 		targets, aliasFilters = s.resolveTargetIndicesWithFilters(rawIndex)
+		var okAuthVQAll bool
+		targets, okAuthVQAll = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "manage"})
+		if !okAuthVQAll {
+			return
+		}
 	}
 	if len(targets) == 0 {
 		if rawIndex != "" {
@@ -3400,41 +3509,27 @@ func (s *Server) handleTermsEnum(w http.ResponseWriter, r *http.Request) {
 	var aliasFilters map[string]*esast.Query
 	isVersionField := false
 	if rawIndex != "" {
+		// Prevent missing-index 404 existence oracle for explicit unauthorized targets before resolveValidatedReadTargets.
+		preTargets := s.resolveTargetIndices(rawIndex)
+		if len(preTargets) == 0 {
+			preTargets = []string{rawIndex}
+		}
+		preAllowed, _ := s.resolveAuthorizedTermsEnumTargetsAndFiltersR66(r, rawIndex, preTargets, nil, "")
+		if len(preAllowed) == 0 {
+			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+				"_shards":  map[string]any{"total": 0, "successful": 0, "failed": 0},
+				"terms":    []any{},
+				"complete": true,
+			})
+			return
+		}
 		var ok bool
 		targets, aliasFilters, ok = s.resolveValidatedReadTargets(w, r, rawIndex)
 		if !ok {
 			return
 		}
-		s.mu.RLock()
-		for _, idxName := range targets {
-			if sch := s.indices[idxName]; sch != nil {
-				if esType, exists := resolveTermsEnumFieldType(sch, req.Field); exists && esType != "" {
-					switch esType {
-					case "version":
-						isVersionField = true
-					case "keyword", "constant_keyword", "flattened", "wildcard":
-					default:
-						s.mu.RUnlock()
-						writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
-							fmt.Sprintf("field [%s] is of an unsupported type [%s] for terms_enum", req.Field, esType))
-						return
-					}
-				}
-			}
-		}
-		s.mu.RUnlock()
 	} else {
 		targets = s.resolveTargetIndices("")
-		s.mu.RLock()
-		for _, idxName := range targets {
-			if sch := s.indices[idxName]; sch != nil {
-				if esType, exists := resolveTermsEnumFieldType(sch, req.Field); exists && esType == "version" {
-					isVersionField = true
-					break
-				}
-			}
-		}
-		s.mu.RUnlock()
 	}
 	limit := req.Size
 	if limit <= 0 {
@@ -3452,6 +3547,26 @@ func (s *Server) handleTermsEnum(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.mu.RLock()
+	for _, idxName := range allowedTargets {
+		if sch := s.indices[idxName]; sch != nil {
+			if esType, exists := resolveTermsEnumFieldType(sch, req.Field); exists && esType != "" {
+				if esType == "version" {
+					isVersionField = true
+				} else if rawIndex != "" {
+					switch esType {
+					case "keyword", "constant_keyword", "flattened", "wildcard":
+					default:
+						s.mu.RUnlock()
+						writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+							fmt.Sprintf("field [%s] is of an unsupported type [%s] for terms_enum", req.Field, esType))
+						return
+					}
+				}
+			}
+		}
+	}
+	s.mu.RUnlock()
 	aggSize := 10000
 	if limit > aggSize {
 		aggSize = limit * 2
@@ -3696,6 +3811,9 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 	reqCtx := withHTTPRequestCtxR69(r.Context(), r)
 	s.resolveTermsLookupsInQuery(reqCtx, aliasFilter)
 	resolvedReq := s.resolveTermsLookupsInSearchRequest(reqCtx, &req)
+	if flsRules := s.resolveFLSRulesForRequestR70(r, []string{indexName}); len(flsRules) > 0 && resolvedReq != nil {
+		resolvedReq = redactSearchRequestForFLSR74(resolvedReq, indexName, flsRules, nil)
+	}
 	idxSchema = s.augmentSchemaWithRuntimeMappings(idxSchema, resolvedReq.RuntimeMappings)
 	effQuery := combineQueryWithAliasFilter(resolvedReq.Query, aliasFilter)
 	trOpts := s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, resolvedReq.RuntimeMappings)
@@ -3707,7 +3825,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.coalescer.FlushTable(r.Context(), idxSchema.DorisTable)
-	hit, found, err := s.backend.GetDocByID(r.Context(), idxSchema.DorisDB, idxSchema.DorisTable, docID)
+	hit, found, err := s.backend.GetDocByID(s.pointLookupCtxR79(r.Context(), idxSchema), idxSchema.DorisDB, idxSchema.DorisTable, docID)
 	if err != nil {
 		writeESError(w, http.StatusInternalServerError, "doris_query_exception", err.Error())
 		return
