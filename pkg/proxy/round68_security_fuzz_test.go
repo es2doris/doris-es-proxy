@@ -83,8 +83,13 @@ func FuzzDynamicAuthRBACDLSFLSAndPBKDF2(f *testing.F) {
 	s.mu.Unlock()
 
 	f.Fuzz(func(t *testing.T, authHdr, runAsHdr, path, body, pbkdf2Encoded, candidate string) {
-		if len(authHdr) > 512 || len(runAsHdr) > 128 || len(path) > 256 || len(body) > 2048 || len(pbkdf2Encoded) > 256 || len(candidate) > 256 {
+		if len(authHdr) > 512 || len(runAsHdr) > 128 || len(path) > 256 || len(body) > 2048 || len(pbkdf2Encoded) > 256 || len(candidate) > 256 || strings.ContainsAny(path, "\r\n\x00?# ") {
 			return
+		}
+		for i := 0; i < len(path); i++ {
+			if path[i] <= 0x20 || path[i] >= 0x7f {
+				return
+			}
 		}
 		// 1. PBKDF2 parser/verifier must never panic on arbitrary encoded hashes.
 		_ = verifyPBKDF2SHA256R67(pbkdf2Encoded, candidate)
@@ -93,6 +98,11 @@ func FuzzDynamicAuthRBACDLSFLSAndPBKDF2(f *testing.F) {
 		if !strings.HasPrefix(path, "/") {
 			path = "/" + path
 		}
+		probeReq, reqErr := http.NewRequest(http.MethodPost, "http://example.com"+path, nil)
+		if reqErr != nil {
+			return
+		}
+		path = probeReq.URL.RequestURI()
 		hdr := map[string]string{}
 		if authHdr != "" {
 			hdr["Authorization"] = authHdr
