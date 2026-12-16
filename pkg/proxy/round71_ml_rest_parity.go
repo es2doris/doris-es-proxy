@@ -148,77 +148,7 @@ func matchMultiPattern(expr, candidate string) bool {
 // parseMLByteSize parses ES ByteSizeValue inputs such as "512mb", "1gb", "8g",
 // "10kb", "0b", "0", or raw numeric bytes.
 func parseMLByteSize(v any) (int64, error) {
-	switch x := v.(type) {
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) || x < 0 {
-			return 0, fmt.Errorf("byte size must be non-negative")
-		}
-		return int64(x), nil
-	case int:
-		if x < 0 {
-			return 0, fmt.Errorf("byte size must be non-negative")
-		}
-		return int64(x), nil
-	case int64:
-		if x < 0 {
-			return 0, fmt.Errorf("byte size must be non-negative")
-		}
-		return x, nil
-	case json.Number:
-		if i, err := x.Int64(); err == nil {
-			if i < 0 {
-				return 0, fmt.Errorf("byte size must be non-negative")
-			}
-			return i, nil
-		}
-		f, err := x.Float64()
-		if err != nil || f < 0 {
-			return 0, fmt.Errorf("invalid byte size [%v]", v)
-		}
-		return int64(f), nil
-	case string:
-		raw := strings.TrimSpace(strings.ToLower(x))
-		if raw == "" {
-			return 0, fmt.Errorf("failed to parse empty byte size")
-		}
-		if raw == "-1" {
-			return -1, nil
-		}
-		type unitMul struct {
-			suffix string
-			mul    int64
-		}
-		units := []unitMul{
-			{"pb", 1024 * 1024 * 1024 * 1024 * 1024},
-			{"p", 1024 * 1024 * 1024 * 1024 * 1024},
-			{"tb", 1024 * 1024 * 1024 * 1024},
-			{"t", 1024 * 1024 * 1024 * 1024},
-			{"gb", 1024 * 1024 * 1024},
-			{"g", 1024 * 1024 * 1024},
-			{"mb", 1024 * 1024},
-			{"m", 1024 * 1024},
-			{"kb", 1024},
-			{"k", 1024},
-			{"b", 1},
-		}
-		for _, u := range units {
-			if strings.HasSuffix(raw, u.suffix) {
-				numStr := strings.TrimSpace(strings.TrimSuffix(raw, u.suffix))
-				f, err := strconv.ParseFloat(numStr, 64)
-				if err != nil || f < 0 {
-					return 0, fmt.Errorf("failed to parse setting [%s] as a size in bytes", x)
-				}
-				return int64(math.Round(f * float64(u.mul))), nil
-			}
-		}
-		f, err := strconv.ParseFloat(raw, 64)
-		if err != nil || f < 0 {
-			return 0, fmt.Errorf("failed to parse setting [%s] as a size in bytes", x)
-		}
-		return int64(math.Round(f)), nil
-	default:
-		return 0, fmt.Errorf("failed to parse [%v] as a size in bytes", v)
-	}
+	return parseNormalizedByteSizeFiniteR79(v, true, true, false, true)
 }
 
 func formatMLByteSizeCompact(b int64) string {

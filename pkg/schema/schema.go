@@ -156,6 +156,34 @@ func (b FieldBinding) EffectivePositiveScoreImpact() bool {
 	return b.PositiveScoreImpact == nil || *b.PositiveScoreImpact
 }
 
+// HasChild reports whether the join FieldBinding allows the given child relation type.
+func (b FieldBinding) HasChild(childType string) bool {
+	if len(b.Relations) == 0 {
+		return true
+	}
+	for _, v := range b.Relations {
+		switch cv := v.(type) {
+		case string:
+			if cv == childType {
+				return true
+			}
+		case []string:
+			for _, s := range cv {
+				if s == childType {
+					return true
+				}
+			}
+		case []any:
+			for _, elem := range cv {
+				if s, ok := elem.(string); ok && s == childType {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // SearchAsYouTypeSubfields returns the active synthetic sub-field suffixes (e.g. `._2gram`, `._3gram`, `._index_prefix`)
 // for a `search_as_you_type` field based on its `max_shingle_size` (default 3).
 func (b FieldBinding) SearchAsYouTypeSubfields() []string {

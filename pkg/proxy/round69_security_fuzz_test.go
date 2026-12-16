@@ -56,8 +56,13 @@ func FuzzRouterVsRBACPathEquivalence(f *testing.F) {
 	f.Add("POST", "/logs-1/_search")
 	f.Add("PUT", "/_cluster/settings")
 	f.Fuzz(func(t *testing.T, method, rawPath string) {
-		if len(rawPath) > 96 || strings.ContainsAny(rawPath, "\r\n\x00?#") {
+		if len(rawPath) > 96 || strings.ContainsAny(rawPath, "\r\n\x00?# ") {
 			return
+		}
+		for i := 0; i < len(rawPath); i++ {
+			if rawPath[i] <= 0x20 || rawPath[i] >= 0x7f {
+				return
+			}
 		}
 		switch method {
 		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodHead:
@@ -66,6 +71,10 @@ func FuzzRouterVsRBACPathEquivalence(f *testing.F) {
 		}
 		if !strings.HasPrefix(rawPath, "/") {
 			rawPath = "/" + rawPath
+		}
+		probeReq, reqErr := http.NewRequest(method, "http://example.com"+rawPath, nil)
+		if reqErr != nil {
+			return
 		}
 		mb := NewMemoryBackend(false)
 		s := NewServer("es_fuzz_rbac", mb, transpiler.TranspilerOptions{})
@@ -76,7 +85,7 @@ func FuzzRouterVsRBACPathEquivalence(f *testing.F) {
 			"indices": []any{map[string]any{"names": []string{"logs-*"}, "privileges": []string{"view_index_metadata"}}},
 		}
 		s.mu.Unlock()
-		req := httptest.NewRequest(method, rawPath, nil)
+		req := httptest.NewRequest(method, probeReq.URL.RequestURI(), nil)
 		rec := httptest.NewRecorder()
 		p := &securityPrincipalR67{username: "u", roles: []string{"meta"}, authType: "REALM"}
 		_ = s.checkDynamicRBACR67(rec, req, p)
@@ -145,8 +154,13 @@ func FuzzEntSearchConnectorsAndAPIKeyRestrictions(f *testing.F) {
 	f.Add("GET", "/_connector/_sync_job", "search_application_query")
 	f.Add("POST", "/_application/search_application/app1/_search", "unknown_wf")
 	f.Fuzz(func(t *testing.T, method, p1, wf string) {
-		if len(p1) > 80 || len(wf) > 40 || strings.ContainsAny(p1, "\r\n\x00") {
+		if len(p1) > 80 || len(wf) > 40 || strings.ContainsAny(p1, "\r\n\x00 ") {
 			return
+		}
+		for i := 0; i < len(p1); i++ {
+			if p1[i] <= 0x20 || p1[i] >= 0x7f {
+				return
+			}
 		}
 		switch method {
 		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete:
@@ -156,12 +170,16 @@ func FuzzEntSearchConnectorsAndAPIKeyRestrictions(f *testing.F) {
 		if !strings.HasPrefix(p1, "/") {
 			p1 = "/" + p1
 		}
+		probeReq, reqErr := http.NewRequest(method, "http://example.com"+p1, nil)
+		if reqErr != nil {
+			return
+		}
 		p := &securityPrincipalR67{
 			username:        "u",
 			authType:        "api_key",
 			roleDescriptors: map[string]any{"r": map[string]any{"restriction": map[string]any{"workflows": []string{wf}}}},
 		}
-		req := httptest.NewRequest(method, p1, nil)
+		req := httptest.NewRequest(method, probeReq.URL.RequestURI(), nil)
 		_ = apiKeyRestrictionDeniesRequestR68(httptest.NewRecorder(), req, p)
 	})
 }

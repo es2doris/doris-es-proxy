@@ -337,6 +337,64 @@ func isDorisSchemaChangeRetryableError(err error) bool {
 		strings.Contains(msg, "waiting for")
 }
 
+func isDorisDeleteRetryableErrorR79(err error) bool {
+	if isDorisSchemaChangeRetryableError(err) {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "-235") ||
+		strings.Contains(msg, "too_many_versions") ||
+		strings.Contains(msg, "too many versions") ||
+		strings.Contains(msg, "txn_conflict") ||
+		strings.Contains(msg, "transaction conflict") ||
+		strings.Contains(msg, "tablet_not_found") ||
+		strings.Contains(msg, "tablet not found") ||
+		strings.Contains(msg, "mem_limit_exceeded") ||
+		strings.Contains(msg, "memory limit exceeded") ||
+		strings.Contains(msg, "publish timeout")
+}
+
+func (b *DorisSQLBackend) execDeleteWithRetryR79(ctx context.Context, q string, args ...any) error {
+	if b.db == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var lastErr error
+	_, hasDeadline := ctx.Deadline()
+	const fallbackMaxAttempts = 8
+	for attempt := 0; hasDeadline || attempt < fallbackMaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			if lastErr != nil {
+				return lastErr
+			}
+			return err
+		}
+		_, err := b.db.ExecContext(ctx, q, args...) // #nosec G701 -- callers sanitize identifiers and bind parameterized placeholders
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !isDorisDeleteRetryableErrorR79(err) || (!hasDeadline && attempt == fallbackMaxAttempts-1) {
+			return err
+		}
+		shift := min(attempt, 5)
+		backoff := min((50*time.Millisecond)<<shift, time.Second)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return lastErr
+		case <-timer.C:
+		}
+	}
+	return lastErr
+}
+
 func (b *DorisSQLBackend) ExecDDL(ctx context.Context, ddl string) error {
 	return b.execDDLWithOp(ctx, ddl, "exec_ddl")
 }
@@ -2606,8 +2664,7 @@ func (b *DorisSQLBackend) DeleteDocsByIDs(ctx context.Context, dbName, table str
 			// #nosec G706 -- sanitized identifier logged only when --log-sql is enabled
 			log.Printf("[Doris SQL Delete] %s (id=%q)", q, ids[0])
 		}
-		_, err := b.db.ExecContext(ctx, q, ids[0]) // #nosec G701 -- safeDB and safeTable are strictly sanitized via schema.SanitizeDorisIdentifier
-		return err
+		return b.execDeleteWithRetryR79(ctx, q, ids[0])
 	}
 	const chunkSize = 256
 	for startIdx := 0; startIdx < len(ids); startIdx += chunkSize {
@@ -2628,7 +2685,44 @@ func (b *DorisSQLBackend) DeleteDocsByIDs(ctx context.Context, dbName, table str
 			// #nosec G706 -- sanitized identifier logged only when --log-sql is enabled
 			log.Printf("[Doris SQL Delete] %s (count=%d)", q, len(chunk))
 		}
-		if _, err := b.db.ExecContext(ctx, q, args...); err != nil { // #nosec G701 -- safeDB and safeTable are strictly sanitized via schema.SanitizeDorisIdentifier
+		if err := b.execDeleteWithRetryR79(ctx, q, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteDocsByIDsBeforeR79 deletes prior duplicate rows for `ids` whose `_indexed_at` is strictly
+// before `cutoff` (used after safe backfill Stream Load on DUPLICATE KEY / `_indexed_at`-partitioned tables).
+func (b *DorisSQLBackend) DeleteDocsByIDsBeforeR79(ctx context.Context, dbName, table string, ids []string, cutoff time.Time) (retErr error) {
+	if b.db == nil || len(ids) == 0 || cutoff.IsZero() {
+		return nil
+	}
+	start := time.Now()
+	defer func() {
+		b.recordSQLOp("delete_docs_by_ids_before", start, retErr)
+	}()
+	safeDB := escapeDorisDBIdent(dbName)
+	safeTable := sanitizeAndEscapeDorisIdent(table)
+	cutoffStr := cutoff.UTC().Format("2006-01-02 15:04:05.000")
+	const chunkSize = 500
+	for startIdx := 0; startIdx < len(ids); startIdx += chunkSize {
+		end := min(startIdx+chunkSize, len(ids))
+		chunk := ids[startIdx:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		// #nosec G201 -- safeDB and safeTable are strictly sanitized via schema.SanitizeDorisIdentifier
+		q := prependSQLTraceComment(ctx, fmt.Sprintf("DELETE FROM `%s`.`%s` WHERE `_id` IN (%s) AND `_indexed_at` < ?", safeDB, safeTable, placeholders))
+		args := make([]any, len(chunk)+1)
+		for i, id := range chunk {
+			args[i] = id
+		}
+		args[len(chunk)] = cutoffStr
+		if b.logSQL.Load() {
+			// #nosec G706 -- sanitized identifier logged only when --log-sql is enabled
+			log.Printf("[Doris SQL Delete] %s (count=%d cutoff=%s)", q, len(chunk), cutoffStr)
+		}
+		if err := b.execDeleteWithRetryR79(ctx, q, args...); err != nil {
 			return err
 		}
 	}

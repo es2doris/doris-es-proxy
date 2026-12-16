@@ -626,6 +626,22 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		}
 	}
 
+	if req.MinScore != nil && !req.MinScoreLoweredFromRetriever {
+		// Top-level min_score applies to matched docs before aggregations; linear.min_score remains isolated.
+		filteredMatched := make(map[string][]string, len(allMatchedByIndex))
+		for _, ent := range ordered {
+			if ent.score < *req.MinScore || ent.hitMap == nil {
+				continue
+			}
+			idxName, _ := ent.hitMap["_index"].(string)
+			docID, _ := ent.hitMap["_id"].(string)
+			if docID != "" {
+				filteredMatched[idxName] = append(filteredMatched[idxName], docID)
+			}
+		}
+		allMatchedByIndex = filteredMatched
+	}
+
 	effMinScore := req.MinScore
 	if lin.MinScore != nil && (effMinScore == nil || *lin.MinScore > *effMinScore) {
 		effMinScore = lin.MinScore

@@ -2585,6 +2585,140 @@ func extractEQLTimestampMillis(doc map[string]any, tsField string) int64 {
 	return 0
 }
 
+func eqlTargetColTypesR79(s *Server, ctx context.Context, targetIndex string) map[string]string {
+	if s == nil {
+		return nil
+	}
+	sum := inspectESQLFromTargetSchemasForReqR73(s, ctx, nil, targetIndex)
+	if len(sum.colTypes) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(sum.colTypes))
+	for col, ct := range sum.colTypes {
+		if ct == "" || ct == "unsupported" || sum.ambiguousError[col] != "" {
+			continue
+		}
+		out[col] = ct
+	}
+	return out
+}
+
+func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth int) (any, bool) {
+	if expr == nil || depth > maxExprDepthR74 {
+		return nil, false
+	}
+	switch e := expr.(type) {
+	case *eqlNotExpr:
+		sub, ok := translateEQLExprToESDSLR79(e.sub, colTypes, depth+1)
+		if !ok {
+			return nil, false
+		}
+		return negateESQLDSLNode3VLR79(sub, depth+1)
+	case *eqlInExpr:
+		fe, okF := e.left.(*eqlFieldExpr)
+		if !okF || fe == nil || len(e.list) == 0 {
+			return nil, false
+		}
+		vals := make([]any, 0, len(e.list))
+		for _, item := range e.list {
+			lit, okL := item.(*eqlLitExpr)
+			if !okL || lit == nil || lit.val == nil {
+				return nil, false
+			}
+			vals = append(vals, lit.val)
+		}
+		return buildInDSLPredicateR72(fe.name, vals, e.negate, colTypes)
+	case *eqlBinExpr:
+		opUpper := strings.ToUpper(strings.TrimSpace(e.op))
+		switch opUpper {
+		case "AND":
+			var must []any
+			lQ, lOK := translateEQLExprToESDSLR79(e.left, colTypes, depth+1)
+			rQ, rOK := translateEQLExprToESDSLR79(e.right, colTypes, depth+1)
+			if lOK && lQ != nil {
+				must = append(must, lQ)
+			}
+			if rOK && rQ != nil {
+				must = append(must, rQ)
+			}
+			if len(must) == 0 {
+				return nil, false
+			}
+			if len(must) == 1 {
+				return must[0], true
+			}
+			return map[string]any{"bool": map[string]any{"must": must}}, true
+		case "OR":
+			lQ, lOK := translateEQLExprToESDSLR79(e.left, colTypes, depth+1)
+			rQ, rOK := translateEQLExprToESDSLR79(e.right, colTypes, depth+1)
+			if !lOK || !rOK || lQ == nil || rQ == nil {
+				return nil, false
+			}
+			return map[string]any{
+				"bool": map[string]any{
+					"should":               []any{lQ, rQ},
+					"minimum_should_match": 1,
+				},
+			}, true
+		case "==", "=", "!=", "<", "<=", ">", ">=":
+			if f, okF := e.left.(*eqlFieldExpr); okF && f != nil {
+				if l, okL := e.right.(*eqlLitExpr); okL && l != nil && l.val != nil {
+					return buildComparisonDSLPredicateR72(f.name, opUpper, l.val, colTypes)
+				}
+			}
+			if f, okF := e.right.(*eqlFieldExpr); okF && f != nil {
+				if l, okL := e.left.(*eqlLitExpr); okL && l != nil && l.val != nil {
+					return buildComparisonDSLPredicateR72(f.name, reverseComparisonOpR72(opUpper), l.val, colTypes)
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
+func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST) any {
+	if s == nil || ast == nil || ast.untilStage != nil || len(ast.absentAfter) > 0 {
+		return nil
+	}
+	colTypes := eqlTargetColTypesR79(s, ctx, targetIndex)
+	if len(colTypes) == 0 {
+		return nil
+	}
+	if !ast.isSequence {
+		if ast.single.where == nil {
+			return nil
+		}
+		q, ok := translateEQLExprToESDSLR79(ast.single.where, colTypes, 0)
+		if !ok {
+			return nil
+		}
+		return q
+	}
+	if len(ast.stages) == 0 {
+		return nil
+	}
+	var branches []any
+	for _, st := range ast.stages {
+		if st.where == nil {
+			return nil
+		}
+		q, ok := translateEQLExprToESDSLR79(st.where, colTypes, 0)
+		if !ok || q == nil {
+			return nil
+		}
+		branches = append(branches, q)
+	}
+	if len(branches) == 1 {
+		return branches[0]
+	}
+	return map[string]any{
+		"bool": map[string]any{
+			"should":               branches,
+			"minimum_should_match": 1,
+		},
+	}
+}
+
 func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Request, segs []string) {
 	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	if segs[0] == "_eql" && len(segs) >= 3 && segs[1] == "search" {
@@ -2758,9 +2892,16 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 	if body["fields"] != nil {
 		searchDSL["fields"] = body["fields"]
 	}
-	if filterMap, okF := body["filter"].(map[string]any); okF && len(filterMap) > 0 {
+	pushedEQLQ := buildEQLPushdownQueryR79(s, r.Context(), targetIndex, ast)
+	filterMap, hasExtFilter := body["filter"].(map[string]any)
+	switch {
+	case hasExtFilter && len(filterMap) > 0 && pushedEQLQ != nil:
+		searchDSL["query"] = map[string]any{"bool": map[string]any{"must": []any{filterMap, pushedEQLQ}}}
+	case hasExtFilter && len(filterMap) > 0:
 		searchDSL["query"] = filterMap
-	} else {
+	case pushedEQLQ != nil:
+		searchDSL["query"] = pushedEQLQ
+	default:
 		searchDSL["query"] = map[string]any{"match_all": map[string]any{}}
 	}
 	dslBytes, _ := json.Marshal(searchDSL)
@@ -2778,6 +2919,14 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 	}
 	if targetIndex != "" && targetIndex != "_all" {
 		subReq.SetPathValue("index", targetIndex)
+	}
+	if r != nil {
+		if authH := r.Header.Get("Authorization"); authH != "" {
+			subReq.Header.Set("Authorization", authH)
+		}
+		if runAs := r.Header.Get("Es-Security-Runas-User"); runAs != "" {
+			subReq.Header.Set("Es-Security-Runas-User", runAs)
+		}
 	}
 	capW := &asyncCaptureResponseWriter{}
 	s.handleSearch(capW, subReq)

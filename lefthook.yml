@@ -45,11 +45,12 @@ pre-commit:
         go -C e2e/sdkconformance mod tidy -diff
 
     asf-headers:
-      glob: "*.go"
+      glob: "*.{go,yml,yaml,sh}"
       run: |
         missing=0
         for f in {staged_files}; do
           [ -f "$f" ] || continue
+          case "$f" in deploy/helm/doris-es-proxy/templates/*) continue ;; esac
           if ! head -n 10 "$f" | grep -q "Apache License, Version 2.0"; then
             echo "Missing ASF-2.0 header: $f"
             missing=1

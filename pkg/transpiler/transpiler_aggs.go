@@ -175,6 +175,13 @@ func (t *Transpiler) appendAggBranches(
 				}
 			}
 			_, b := t.resolveFieldInNestedCtx(effField, true, nil)
+			termsOrderSQL := resolveSimpleTermsOrderSQLR79(termsSpec, b)
+			var termsIncludeValues, termsExcludeValues []string
+			var hasTermsIncludeValues, hasTermsExcludeValues bool
+			if strings.TrimSpace(termsSpec.Format) == "" {
+				termsIncludeValues, hasTermsIncludeValues = extractSimpleTermsFilterValuesR79(termsSpec.ParsedInclude, b, effField)
+				termsExcludeValues, hasTermsExcludeValues = extractSimpleTermsFilterValuesR79(termsSpec.ParsedExclude, b, effField)
+			}
 			*subIdx++
 			if b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield {
 				arrCol := b.EffectiveArrayColumn(true)
@@ -190,6 +197,8 @@ func (t *Transpiler) appendAggBranches(
 						elemValExpr = "LOWER(CAST(`_elem` AS STRING))"
 					}
 				}
+				arrCountExpr := "COUNT(DISTINCT `_id`)"
+				arrHaving := buildTermsHavingSQLR79(termsSpec, arrCountExpr, hasTermsIncludeValues, termsIncludeValues, hasTermsExcludeValues, termsExcludeValues)
 				if termsSpec.Missing != nil || termsSpec.MissingBucket {
 					missingLit := "'__ES_MISSING_BUCKET__'"
 					if termsSpec.Missing != nil {
@@ -203,11 +212,11 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(DISTINCT `_id`) AS DOUBLE) AS `_doc_count` "+
+							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 							"FROM %s %s"+
-							"GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT %d"+
+							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
 							") `_agg_sub_%d`",
-						quoteStr(fullAggName), coalescedElem, explodeFrom, wCond, size, *subIdx,
+						quoteStr(fullAggName), coalescedElem, arrCountExpr, explodeFrom, wCond, arrHaving, termsOrderSQL, size, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						subWhere := "TRUE"
@@ -222,12 +231,12 @@ func (t *Transpiler) appendAggBranches(
 					bucketKeyExpr := fmt.Sprintf("CAST(%s AS STRING)", elemValExpr)
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(DISTINCT `_id`) AS DOUBLE) AS `_doc_count` "+
+							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 							"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_t` AS `_elem` "+
 							"WHERE %s`_elem` IS NOT NULL "+
-							"GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT %d"+
+							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
 							") `_agg_sub_%d`",
-						quoteStr(fullAggName), bucketKeyExpr, arrCol, termsWherePrefix, size, *subIdx,
+						quoteStr(fullAggName), bucketKeyExpr, arrCountExpr, arrCol, termsWherePrefix, arrHaving, termsOrderSQL, size, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						explodeFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_t` AS `_elem`", arrCol)
@@ -258,6 +267,8 @@ func (t *Transpiler) appendAggBranches(
 						col = fmt.Sprintf("LOWER(CAST(%s AS STRING))", rawCol)
 					}
 				}
+				scalarCountExpr := t.sqlDocCountSumExpr()
+				scalarHaving := buildTermsHavingSQLR79(termsSpec, scalarCountExpr, hasTermsIncludeValues, termsIncludeValues, hasTermsExcludeValues, termsExcludeValues)
 				if termsSpec.Missing != nil || termsSpec.MissingBucket {
 					missingLit := "'__ES_MISSING_BUCKET__'"
 					if termsSpec.Missing != nil {
@@ -273,9 +284,9 @@ func (t *Transpiler) appendAggBranches(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 							"FROM `base_matched` "+
 							"%s"+
-							"GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT %d"+
+							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
 							") `_agg_sub_%d`",
-						quoteStr(fullAggName), coalescedCol, t.sqlDocCountSumExpr(), wCond, size, *subIdx,
+						quoteStr(fullAggName), coalescedCol, scalarCountExpr, wCond, scalarHaving, termsOrderSQL, size, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						subWhere := "TRUE"
@@ -286,17 +297,18 @@ func (t *Transpiler) appendAggBranches(
 							"`base_matched`", subWhere, subAggs)
 					}
 				} else {
+					bucketKeyExpr := fmt.Sprintf("CAST(%s AS STRING)", col)
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-							"SELECT %s AS `_agg_name`, CAST(%s AS STRING) AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
+							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 							"FROM `base_matched` "+
 							"WHERE %s%s IS NOT NULL "+
-							"GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT %d"+
+							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
 							") `_agg_sub_%d`",
-						quoteStr(fullAggName), col, t.sqlDocCountSumExpr(), termsWherePrefix, rawCol, size, *subIdx,
+						quoteStr(fullAggName), bucketKeyExpr, scalarCountExpr, termsWherePrefix, rawCol, scalarHaving, termsOrderSQL, size, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
-						t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, fmt.Sprintf("CAST(%s AS STRING)", col),
+						t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, bucketKeyExpr,
 							"`base_matched`", fmt.Sprintf("%s%s IS NOT NULL", termsWherePrefix, rawCol), subAggs)
 					}
 				}
@@ -2074,6 +2086,10 @@ func (t *Transpiler) appendAggBranches(
 		case spec.Composite != nil && len(spec.Composite.Sources) > 0:
 			size := t.capBucketSize(spec.Composite.Size)
 			var colExprs []string
+			var sortExprs []string
+			var sortDescs []bool
+			var sortNumerics []bool
+			var sortComparables []bool
 			var notNullConds []string
 			var srcNames []string
 			hasHistogramSrc := false
@@ -2115,7 +2131,10 @@ func (t *Transpiler) appendAggBranches(
 						}
 						b := t.Schema.ResolveEffectiveField(effField, true)
 						effDT := effectiveDorisScalarType(b)
-						if effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble || b.ESType == "ip" || b.ESType == "version" || srcSpec.Terms.Order != nil || srcSpec.Terms.Script != nil {
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.Terms.Order)
+						isNumOrDate := effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble
+						isNonPushable := b.ESType == "ip" || b.ESType == "version" || b.ESType == "unsigned_long" || effDT == schema.DorisLargeInt || srcSpec.Terms.Script != nil || srcSpec.Terms.MissingOrder != ""
+						if isNonPushable || srcSpec.Terms.Missing != nil || srcSpec.Terms.MissingBucket {
 							hasHistogramSrc = true
 						}
 						hasMiss := srcSpec.Terms.Missing != nil || srcSpec.Terms.MissingBucket
@@ -2137,20 +2156,29 @@ func (t *Transpiler) appendAggBranches(
 							hasHistogramSrc = true
 							expr = fmt.Sprintf("LOWER(%s)", expr)
 						}
+						sortExpr := expr
+						if isNumOrDate && !isNonPushable {
+							sortExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr)
+						}
 						if srcSpec.Terms.Missing != nil {
-							hasHistogramSrc = true
 							expr = fmt.Sprintf("COALESCE(%s, %s)", expr, quoteStr(formatMissingScalar(srcSpec.Terms.Missing)))
 						} else if srcSpec.Terms.MissingBucket {
-							hasHistogramSrc = true
 							expr = fmt.Sprintf("COALESCE(%s, '__ES_MISSING_BUCKET__')", expr)
 						} else {
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
 						colExprs = append(colExprs, expr)
+						sortExprs = append(sortExprs, sortExpr)
+						sortDescs = append(sortDescs, isDesc)
+						sortNumerics = append(sortNumerics, isNumOrDate && !isNonPushable)
+						sortComparables = append(sortComparables, !isNonPushable && !hasMiss)
 						srcNames = append(srcNames, sk)
 					case srcSpec.DateHistogram != nil:
-						hasHistogramSrc = true
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.DateHistogram.Order)
 						hasMiss := srcSpec.DateHistogram.Missing != nil || srcSpec.DateHistogram.MissingBucket
+						if srcSpec.DateHistogram.Script != nil || hasMiss || srcSpec.DateHistogram.MissingOrder != "" {
+							hasHistogramSrc = true
+						}
 						effDHField := srcSpec.DateHistogram.Field
 						if effDHField == "" && srcSpec.DateHistogram.Script != nil {
 							if docF, ok := extractSimpleDocFieldFromScript(srcSpec.DateHistogram.Script); ok {
@@ -2177,6 +2205,7 @@ func (t *Transpiler) appendAggBranches(
 							}
 						}
 						expr := t.buildDateHistogramBucketKeySQL(srcSpec.DateHistogram, col)
+						sortExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr)
 						if srcSpec.DateHistogram.Missing != nil {
 							if _, ok := t.resolveDateHistogramMissingMs(dhB.ESType, srcSpec.DateHistogram.Missing); !ok {
 								expr = fmt.Sprintf("COALESCE(%s, %s)", expr, quoteStr(formatMissingScalar(srcSpec.DateHistogram.Missing)))
@@ -2187,15 +2216,22 @@ func (t *Transpiler) appendAggBranches(
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
 						colExprs = append(colExprs, expr)
+						sortExprs = append(sortExprs, sortExpr)
+						sortDescs = append(sortDescs, isDesc)
+						sortNumerics = append(sortNumerics, true)
+						sortComparables = append(sortComparables, srcSpec.DateHistogram.Script == nil && !hasMiss)
 						srcNames = append(srcNames, sk)
 					case srcSpec.Histogram != nil:
-						hasHistogramSrc = true
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.Histogram.Order)
 						interval := srcSpec.Histogram.Interval
 						if interval <= 0 {
 							interval = 1.0
 						}
 						offset := srcSpec.Histogram.Offset
 						hasMiss := srcSpec.Histogram.Missing != nil || srcSpec.Histogram.MissingBucket
+						if srcSpec.Histogram.Script != nil || hasMiss || srcSpec.Histogram.MissingOrder != "" {
+							hasHistogramSrc = true
+						}
 						effHField := srcSpec.Histogram.Field
 						if effHField == "" && srcSpec.Histogram.Script != nil {
 							if docF, ok := extractSimpleDocFieldFromScript(srcSpec.Histogram.Script); ok {
@@ -2223,6 +2259,7 @@ func (t *Transpiler) appendAggBranches(
 						}
 						colDiv := ensureDoubleHistogramExprR64(col, hB)
 						expr := t.formatHistogramBucketKeySQLWithRawR65(colDiv, fullAggName+"."+sk, offset, interval, hB)
+						sortExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr)
 						if srcSpec.Histogram.Missing != nil {
 							if _, ok := resolveHistogramMissingFloat(srcSpec.Histogram.Missing); !ok {
 								expr = fmt.Sprintf("COALESCE(%s, %s)", expr, quoteStr(formatMissingScalar(srcSpec.Histogram.Missing)))
@@ -2233,9 +2270,14 @@ func (t *Transpiler) appendAggBranches(
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
 						colExprs = append(colExprs, expr)
+						sortExprs = append(sortExprs, sortExpr)
+						sortDescs = append(sortDescs, isDesc)
+						sortNumerics = append(sortNumerics, true)
+						sortComparables = append(sortComparables, srcSpec.Histogram.Script == nil && !hasMiss)
 						srcNames = append(srcNames, sk)
 					case srcSpec.GeotileGrid != nil:
 						hasHistogramSrc = true
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.GeotileGrid.Order)
 						prec := 7
 						if srcSpec.GeotileGrid.Precision != nil {
 							prec = *srcSpec.GeotileGrid.Precision
@@ -2248,6 +2290,10 @@ func (t *Transpiler) appendAggBranches(
 							notNullConds = append(notNullConds, geoNotNull)
 						}
 						colExprs = append(colExprs, expr)
+						sortExprs = append(sortExprs, expr)
+						sortDescs = append(sortDescs, isDesc)
+						sortNumerics = append(sortNumerics, false)
+						sortComparables = append(sortComparables, false)
 						srcNames = append(srcNames, sk)
 					}
 				}
@@ -2261,40 +2307,53 @@ func (t *Transpiler) appendAggBranches(
 				if len(notNullConds) > 0 {
 					wCond = strings.Join(notNullConds, " AND ")
 				}
+				allCompComparable := true
+				needsTypedOrDescOrder := false
+				for i := range sortExprs {
+					if !sortComparables[i] {
+						allCompComparable = false
+					}
+					if sortDescs[i] || sortNumerics[i] {
+						needsTypedOrDescOrder = true
+					}
+				}
+				hasPartialNullAfter := false
 				if len(spec.Composite.After) > 0 {
 					for _, sn := range srcNames {
 						if av, ok := spec.Composite.After[sn]; !ok || av == nil {
 							hasHistogramSrc = true
+							hasPartialNullAfter = true
 							break
 						}
 					}
 				}
-				if hasHistogramSrc {
-					size = t.maxAggBuckets()
-				} else if len(spec.Composite.After) > 0 {
-					size = t.maxAggBuckets()
-					var afterParts []string
-					for _, sn := range srcNames {
-						if av, ok := spec.Composite.After[sn]; ok && av != nil {
-							if nv, ok := av.(json.Number); ok {
-								afterParts = append(afterParts, nv.String())
-							} else if fv, ok := av.(float64); ok && !math.IsNaN(fv) && !math.IsInf(fv, 0) && fv == math.Trunc(fv) {
-								if fv >= -9223372036854775808.0 && fv < 9223372036854775808.0 {
-									afterParts = append(afterParts, strconv.FormatInt(int64(fv), 10))
-								} else if fv >= 9223372036854775808.0 && fv < 18446744073709551616.0 {
-									afterParts = append(afterParts, strconv.FormatUint(uint64(fv), 10))
-								} else {
-									afterParts = append(afterParts, strconv.FormatFloat(fv, 'f', -1, 64))
-								}
-							} else {
-								afterParts = append(afterParts, fmt.Sprintf("%v", av))
-							}
-						} else {
-							afterParts = append(afterParts, "__ES_MISSING_BUCKET__")
+				orderClause := "`_bucket_key` ASC"
+				if needsTypedOrDescOrder {
+					orderParts := make([]string, 0, len(sortExprs))
+					for i, se := range sortExprs {
+						dir := "ASC"
+						if sortDescs[i] {
+							dir = "DESC"
 						}
+						orderParts = append(orderParts, fmt.Sprintf("MIN(%s) %s", se, dir))
 					}
-					afterCursor := strings.Join(afterParts, "\x1f")
-					wCond = fmt.Sprintf("(%s) AND (%s > %s)", wCond, bucketKeyExpr, quoteStr(afterCursor))
+					orderClause = strings.Join(orderParts, ", ")
+				}
+				if hasHistogramSrc || !allCompComparable {
+					size = t.maxAggBuckets()
+				} else if len(spec.Composite.After) > 0 && !hasPartialNullAfter {
+					if !needsTypedOrDescOrder {
+						var afterParts []string
+						for _, sn := range srcNames {
+							afterParts = append(afterParts, formatCompositeAfterKeywordValR79(spec.Composite.After[sn]))
+						}
+						afterCursor := strings.Join(afterParts, "\x1f")
+						wCond = fmt.Sprintf("(%s) AND (%s > %s)", wCond, bucketKeyExpr, quoteStr(afterCursor))
+					} else if tuplePred, okTuple := buildCompositeTypedTupleAfterSQLR79(srcNames, sortExprs, sortNumerics, sortDescs, spec.Composite.After); okTuple {
+						wCond = fmt.Sprintf("(%s) AND (%s)", wCond, tuplePred)
+					} else {
+						size = t.maxAggBuckets()
+					}
 				}
 				if extraWhere != "" {
 					wCond = fmt.Sprintf("(%s) AND (%s)", extraWhere, wCond)
@@ -2308,9 +2367,9 @@ func (t *Transpiler) appendAggBranches(
 					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s "+
-						"GROUP BY `_bucket_key` ORDER BY `_bucket_key` ASC LIMIT %d"+
+						"GROUP BY `_bucket_key` ORDER BY %s LIMIT %d"+
 						") `_agg_sub_%d`",
-					quoteStr(fullAggName), bucketKeyExpr, compCountExpr, compFrom, wCond, size, *subIdx,
+					quoteStr(fullAggName), bucketKeyExpr, compCountExpr, compFrom, wCond, orderClause, size, *subIdx,
 				))
 				if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 					subBucketExpr := bucketKeyExpr
@@ -4937,4 +4996,221 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 		}
 	}
+}
+
+func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.FieldBinding) string {
+	const defaultOrder = "`_doc_count` DESC, `_bucket_key` ASC"
+	if termsSpec == nil || termsSpec.Order == nil {
+		return defaultOrder
+	}
+	isNumericKey := false
+	switch strings.ToLower(strings.TrimSpace(b.ESType)) {
+	case "byte", "short", "integer", "long", "unsigned_long", "float", "half_float", "scaled_float", "double", "date", "date_nanos":
+		isNumericKey = true
+	}
+	var pairs []map[string]any
+	switch ov := termsSpec.Order.(type) {
+	case map[string]any:
+		if len(ov) == 1 {
+			pairs = []map[string]any{ov}
+		}
+	case []map[string]any:
+		pairs = ov
+	case []any:
+		for _, el := range ov {
+			if m, okM := el.(map[string]any); okM && len(m) == 1 {
+				pairs = append(pairs, m)
+			} else {
+				return defaultOrder
+			}
+		}
+	}
+	if len(pairs) == 0 {
+		return defaultOrder
+	}
+	var parts []string
+	hasKey := false
+	for _, m := range pairs {
+		for k, v := range m {
+			dirStr, _ := v.(string)
+			dir := "ASC"
+			if strings.EqualFold(strings.TrimSpace(dirStr), "desc") {
+				dir = "DESC"
+			} else if !strings.EqualFold(strings.TrimSpace(dirStr), "asc") {
+				return defaultOrder
+			}
+			switch k {
+			case "_count":
+				parts = append(parts, "`_doc_count` "+dir)
+			case "_key", "_term":
+				hasKey = true
+				if isNumericKey {
+					parts = append(parts, "TRY_CAST(`_bucket_key` AS DOUBLE) "+dir+", `_bucket_key` "+dir)
+				} else {
+					parts = append(parts, "`_bucket_key` "+dir)
+				}
+			default:
+				return defaultOrder
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return defaultOrder
+	}
+	if !hasKey {
+		parts = append(parts, "`_bucket_key` ASC")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func extractSimpleTermsFilterValuesR79(tie *esast.TermsIncludeExclude, b schema.FieldBinding, fieldPath string) ([]string, bool) {
+	if tie == nil || len(tie.Values) == 0 {
+		return nil, false
+	}
+	switch strings.ToLower(strings.TrimSpace(b.ESType)) {
+	case "", "keyword", "text", "wildcard", "constant_keyword", "match_only_text", "search_as_you_type":
+	default:
+		return nil, false
+	}
+	lowercase := fieldPath != "" && b.EffectiveLowercase(!strings.HasSuffix(fieldPath, ".keyword"))
+	seen := make(map[string]bool, len(tie.Values))
+	vals := make([]string, 0, len(tie.Values))
+	for _, raw := range tie.Values {
+		if raw == nil {
+			continue
+		}
+		s := formatCompositeAfterKeywordValR79(raw)
+		if lowercase {
+			s = strings.ToLower(s)
+		}
+		if !seen[s] {
+			seen[s] = true
+			vals = append(vals, quoteStr(s))
+		}
+	}
+	return vals, len(vals) > 0
+}
+
+func buildTermsHavingSQLR79(
+	termsSpec *esast.TermsAggSpec,
+	countExpr string,
+	hasInc bool, incVals []string,
+	hasExc bool, excVals []string,
+) string {
+	var conds []string
+	if termsSpec != nil && termsSpec.MinDocCount != nil && *termsSpec.MinDocCount > 1 {
+		conds = append(conds, fmt.Sprintf("CAST(%s AS DOUBLE) >= %d", countExpr, *termsSpec.MinDocCount))
+	}
+	if hasInc && len(incVals) > 0 {
+		conds = append(conds, fmt.Sprintf("`_bucket_key` IN (%s)", strings.Join(incVals, ", ")))
+	}
+	if hasExc && len(excVals) > 0 {
+		conds = append(conds, fmt.Sprintf("`_bucket_key` NOT IN (%s)", strings.Join(excVals, ", ")))
+	}
+	if len(conds) == 0 {
+		return ""
+	}
+	return " HAVING " + strings.Join(conds, " AND ")
+}
+
+func compositeSourceOrderIsDescR79(order any) bool {
+	switch ov := order.(type) {
+	case string:
+		return strings.EqualFold(strings.TrimSpace(ov), "desc")
+	case map[string]any:
+		for _, v := range ov {
+			if s, ok := v.(string); ok {
+				return strings.EqualFold(strings.TrimSpace(s), "desc")
+			}
+		}
+	}
+	return false
+}
+
+func formatCompositeAfterKeywordValR79(av any) string {
+	if nv, ok := av.(json.Number); ok {
+		return nv.String()
+	}
+	if fv, ok := av.(float64); ok && !math.IsNaN(fv) && !math.IsInf(fv, 0) && fv == math.Trunc(fv) {
+		if fv >= -9223372036854775808.0 && fv < 9223372036854775808.0 {
+			return strconv.FormatInt(int64(fv), 10)
+		}
+		if fv >= 9223372036854775808.0 && fv < 18446744073709551616.0 {
+			return strconv.FormatUint(uint64(fv), 10)
+		}
+		return strconv.FormatFloat(fv, 'f', -1, 64)
+	}
+	return fmt.Sprintf("%v", av)
+}
+
+func formatCompositeAfterNumericLiteralR79(av any) (string, bool) {
+	switch tv := av.(type) {
+	case json.Number:
+		if f, err := tv.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return tv.String(), true
+		}
+	case float64:
+		if !math.IsNaN(tv) && !math.IsInf(tv, 0) {
+			return strconv.FormatFloat(tv, 'f', -1, 64), true
+		}
+	case int:
+		return strconv.Itoa(tv), true
+	case int64:
+		return strconv.FormatInt(tv, 10), true
+	case string:
+		trimmed := strings.TrimSpace(tv)
+		if f, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return trimmed, true
+		}
+		if ms, ok := schema.ParseESDateWithFormatToEpochMillis(trimmed, "", time.Now().UTC()); ok {
+			return strconv.FormatInt(ms, 10), true
+		}
+	}
+	return "", false
+}
+
+func buildCompositeTypedTupleAfterSQLR79(
+	srcNames []string,
+	sortExprs []string,
+	sortNumerics []bool,
+	sortDescs []bool,
+	after map[string]any,
+) (string, bool) {
+	if len(srcNames) == 0 || len(srcNames) != len(sortExprs) {
+		return "", false
+	}
+	lits := make([]string, len(srcNames))
+	for i, sn := range srcNames {
+		av := after[sn]
+		if sortNumerics[i] {
+			lit, ok := formatCompositeAfterNumericLiteralR79(av)
+			if !ok {
+				return "", false
+			}
+			lits[i] = lit
+		} else {
+			lits[i] = quoteStr(formatCompositeAfterKeywordValR79(av))
+		}
+	}
+	var orBranches []string
+	for i := range srcNames {
+		op := ">"
+		if sortDescs[i] {
+			op = "<"
+		}
+		var andParts []string
+		for j := 0; j < i; j++ {
+			andParts = append(andParts, fmt.Sprintf("(%s = %s)", sortExprs[j], lits[j]))
+		}
+		andParts = append(andParts, fmt.Sprintf("(%s %s %s)", sortExprs[i], op, lits[i]))
+		if len(andParts) == 1 {
+			orBranches = append(orBranches, andParts[0])
+		} else {
+			orBranches = append(orBranches, "("+strings.Join(andParts, " AND ")+")")
+		}
+	}
+	if len(orBranches) == 1 {
+		return orBranches[0], true
+	}
+	return "(" + strings.Join(orBranches, " OR ") + ")", true
 }

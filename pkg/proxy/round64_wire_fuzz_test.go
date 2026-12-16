@@ -137,6 +137,8 @@ func FuzzDecompressRequestBody(f *testing.F) {
 	f.Add("deflate", []byte{0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01}, int64(1024))
 	f.Add("gzip, deflate", []byte("not-compressed-junk"), int64(1024))
 	f.Add("br", []byte("abc"), int64(64))
+	f.Add("", []byte("ab"), int64(1))
+	f.Add("identity", []byte("ab"), int64(1))
 
 	f.Fuzz(func(t *testing.T, encHeader string, payload []byte, maxBytes int64) {
 		if len(payload) > 32<<10 {
@@ -148,14 +150,15 @@ func FuzzDecompressRequestBody(f *testing.F) {
 			maxBytes = 128 << 10
 		}
 
+		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/_search", bytes.NewReader(payload))
+		req.Body = http.MaxBytesReader(rec, req.Body, maxBytes)
 		for _, tok := range strings.Split(encHeader, ";") {
 			tok = strings.TrimSpace(tok)
 			if tok != "" {
 				req.Header.Add("Content-Encoding", tok)
 			}
 		}
-		rec := httptest.NewRecorder()
 		cleanup, ok := decompressRequestBodyR63Wire(rec, req, maxBytes)
 		if cleanup != nil {
 			defer cleanup()

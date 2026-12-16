@@ -1905,11 +1905,12 @@ func (s *Server) withSyncByQueryTaskRound61(
 	}
 	hdrs := extractTaskHeadersFromRequest(r)
 	taskCtx, cancelFn := context.WithCancel(r.Context())
-	reg := s.getTaskRegistry()
-	entry := reg.register(action, desc, rps, hdrs, cancelFn)
+	ownerUsername := ""
 	if sp := securityPrincipalFromRequestR67(r); sp != nil {
-		entry.ownerUsername = sp.username
+		ownerUsername = sp.username
 	}
+	reg := s.getTaskRegistry()
+	entry := reg.registerWithOwner(action, desc, rps, hdrs, cancelFn, ownerUsername)
 	if slicesCount > 1 {
 		entry.mu.Lock()
 		entry.slices = buildInitialSliceProgressListRound61(slicesCount, rps)

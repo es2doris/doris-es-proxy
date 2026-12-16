@@ -2260,7 +2260,7 @@ func isValidLuceneFuzzySuffix(sub string) bool {
 	lower := strings.ToLower(sub)
 	if strings.HasPrefix(lower, "auto:") {
 		parts := strings.Split(lower[len("auto:"):], ",")
-		if len(parts) != 2 || !isPureDigitsASCII(parts[0]) || !isPureDigitsASCII(parts[1]) {
+		if len(parts) != 2 || !esast.IsAllASCIIDigits(parts[0]) || !esast.IsAllASCIIDigits(parts[1]) {
 			return false
 		}
 		lo, err1 := strconv.Atoi(parts[0])
@@ -2394,7 +2394,7 @@ func validateStrictLuceneQuery(s string) error {
 			}
 			sub := s[i+1 : j]
 			if isSlop {
-				if sub != "" && !isPureDigitsASCII(sub) {
+				if sub != "" && !esast.IsAllASCIIDigits(sub) {
 					return fmt.Errorf("parse_exception: cannot parse query [%s]: invalid phrase slop [%s]", s, sub)
 				}
 			} else if !isValidLuceneFuzzySuffix(sub) {
@@ -3003,7 +3003,7 @@ func (p *luceneRegexpParser) parseBracedQuantifier() (string, int, int, error) {
 	if comma := strings.IndexByte(body, ','); comma >= 0 {
 		loPart := body[:comma]
 		hiPart := body[comma+1:]
-		if !isPureDigitsASCII(loPart) {
+		if !esast.IsAllASCIIDigits(loPart) {
 			return "", 0, 0, fmt.Errorf("regexp_syntax_exception: invalid quantifier '{%s}' in [%s]", body, p.raw)
 		}
 		lo, errLo := strconv.Atoi(loPart)
@@ -3013,7 +3013,7 @@ func (p *luceneRegexpParser) parseBracedQuantifier() (string, int, int, error) {
 		if hiPart == "" {
 			return "{" + body + "}", lo, -1, nil
 		}
-		if !isPureDigitsASCII(hiPart) {
+		if !esast.IsAllASCIIDigits(hiPart) {
 			return "", 0, 0, fmt.Errorf("regexp_syntax_exception: invalid quantifier '{%s}' in [%s]", body, p.raw)
 		}
 		hi, errHi := strconv.Atoi(hiPart)
@@ -3022,7 +3022,7 @@ func (p *luceneRegexpParser) parseBracedQuantifier() (string, int, int, error) {
 		}
 		return "{" + body + "}", lo, hi, nil
 	}
-	if !isPureDigitsASCII(body) {
+	if !esast.IsAllASCIIDigits(body) {
 		_ = start
 		return "", 0, 0, fmt.Errorf("regexp_syntax_exception: invalid quantifier '{%s}' in [%s]", body, p.raw)
 	}
@@ -3271,7 +3271,7 @@ func (p *luceneRegexpParser) tryParseAngleBracket() (*luceneAutoNode, bool, erro
 		if dash := strings.IndexByte(inner, '-'); dash > 0 && dash < len(inner)-1 {
 			loStr := inner[:dash]
 			hiStr := inner[dash+1:]
-			if isPureDigitsASCII(loStr) && isPureDigitsASCII(hiStr) {
+			if esast.IsAllASCIIDigits(loStr) && esast.IsAllASCIIDigits(hiStr) {
 				loVal, errLo := strconv.ParseUint(loStr, 10, 64)
 				hiVal, errHi := strconv.ParseUint(hiStr, 10, 64)
 				if errLo != nil || errHi != nil {

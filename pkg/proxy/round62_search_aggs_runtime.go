@@ -1160,11 +1160,12 @@ func (s *Server) handleRefreshFlushForceMergeR62Search(w http.ResponseWriter, r 
 		}
 		if q.Has("wait_for_completion") && !isTruthyBoolQueryParam(r, "wait_for_completion") {
 			s.clearUnmergedOverwrittenSourcesForRawTargetR66(strings.TrimSpace(r.PathValue("index")))
-			reg := s.getTaskRegistry()
-			entry := reg.register("indices:admin/forcemerge", "force-merge", -1, extractTaskHeadersFromRequest(r), func() {})
+			ownerUsername := ""
 			if sp := securityPrincipalFromRequestR67(r); sp != nil {
-				entry.ownerUsername = sp.username
+				ownerUsername = sp.username
 			}
+			reg := s.getTaskRegistry()
+			entry := reg.registerWithOwner("indices:admin/forcemerge", "force-merge", -1, extractTaskHeadersFromRequest(r), func() {}, ownerUsername)
 			entry.markDone(map[string]any{
 				"_shards": map[string]any{"total": 1, "successful": 1, "failed": 0},
 			}, nil)

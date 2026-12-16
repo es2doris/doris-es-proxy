@@ -1957,10 +1957,21 @@ func evalDorisJSONLengthR66Mem(row map[string]any, docArg, pathArg string) any {
 // hasNullArithmeticOperandR63Mem ensures SQL `NULL` propagates through arithmetic (`+`, `-`, `*`, `/`)
 // when nested function calls such as `TRY_CAST(...)` or `UNIX_TIMESTAMP(DATE_TRUNC(NULL, ...))` evaluate to `nil`.
 func hasNullArithmeticOperandR63Mem(row map[string]any, expr string) bool {
+	return hasNullArithmeticOperandMemoR63Mem(row, expr, make(map[string]bool))
+}
+
+func hasNullArithmeticOperandMemoR63Mem(row map[string]any, expr string, memo map[string]bool) bool {
 	trimmed := trimOuterParens(strings.TrimSpace(expr))
 	if trimmed == "" || strings.Contains(trimmed, "CASE ") {
 		return false
 	}
+	if cached, ok := memo[trimmed]; ok {
+		return cached
+	}
+	res := false
+	defer func() {
+		memo[trimmed] = res
+	}()
 	for _, op := range []byte{'+', '-', '*', '/', '%', '&'} {
 		if parts := splitTopLevelBinaryMath(trimmed, op); len(parts) > 1 {
 			for _, p := range parts {
@@ -1972,30 +1983,49 @@ func hasNullArithmeticOperandR63Mem(row map[string]any, expr string) bool {
 					continue
 				}
 				if hasUnwrappedNullColumnRef(row, pt) {
+					res = true
 					return true
 				}
 				if isArithmeticSQLExpr(pt) {
-					if hasNullArithmeticOperandR63Mem(row, pt) {
+					if hasNullArithmeticOperandMemoR63Mem(row, pt, memo) {
+						res = true
 						return true
 					}
-					// For function-rooted arithmetic expressions (`UNIX_TIMESTAMP(...)`, `FLOOR(...)`, etc.),
-					// verify `resolveColumnValue` is non-nil when handled as a column function.
+					// For scalar datetime functions (`UNIX_TIMESTAMP(...)`, `MICROSECOND(...)`),
+					// verify `resolveColumnValue` is non-nil without re-evaluating compound arithmetic trees.
 					if !hasTopLevelBinaryOpR63Mem(pt) {
-						if resolveColumnValue(row, pt) == nil {
-							return true
+						upPT := strings.ToUpper(pt)
+						if strings.HasPrefix(upPT, "UNIX_TIMESTAMP(") || strings.HasPrefix(upPT, "MICROSECOND(") {
+							if resolveColumnValue(row, pt) == nil {
+								res = true
+								return true
+							}
 						}
 					}
 				} else if resolveColumnValue(row, pt) == nil {
+					res = true
 					return true
 				}
 			}
 			return false
 		}
 	}
-	return hasNullScalarCallOperandR64Mem(row, trimmed)
+	res = hasNullScalarCallOperandMemoR64Mem(row, trimmed, memo)
+	return res
 }
 
 func hasNullScalarCallOperandR64Mem(row map[string]any, trimmed string) bool {
+	return hasNullScalarCallOperandMemoR64Mem(row, trimmed, make(map[string]bool))
+}
+
+func hasNullScalarCallOperandMemoR64Mem(row map[string]any, trimmed string, memo map[string]bool) bool {
+	if cached, ok := memo["sc:"+trimmed]; ok {
+		return cached
+	}
+	res := false
+	defer func() {
+		memo["sc:"+trimmed] = res
+	}()
 	upper := strings.ToUpper(trimmed)
 	if strings.HasPrefix(upper, "CAST(COALESCE(") && (strings.HasSuffix(upper, ", FALSE) AS INT)") || strings.HasSuffix(upper, ", TRUE) AS INT)")) {
 		return false
@@ -2011,19 +2041,59 @@ func hasNullScalarCallOperandR64Mem(row map[string]any, trimmed string) bool {
 				if _, err := strconv.ParseFloat(inner, 64); err == nil {
 					return false
 				}
-				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandR63Mem(row, inner) {
+				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandMemoR63Mem(row, inner, memo) {
+					res = true
 					return true
 				}
-				if !isArithmeticSQLExpr(inner) && resolveColumnValue(row, inner) == nil {
+				if !strings.Contains(inner, "(") && !isArithmeticSQLExpr(inner) && resolveColumnValue(row, inner) == nil {
+					res = true
 					return true
 				}
 				return false
 			}
 		}
 	}
-	for _, fn := range []string{"UNIX_TIMESTAMP", "TIMESTAMPDIFF", "MICROSECOND", "DATE_TRUNC", "SECONDS_ADD"} {
+	for _, fn := range []string{"UNIX_TIMESTAMP", "MICROSECOND"} {
 		if strings.HasPrefix(upper, fn+"(") && strings.HasSuffix(trimmed, ")") && hasMatchingOuterParens(trimmed, len(fn)) {
-			return resolveColumnValue(row, trimmed) == nil
+			res = resolveColumnValue(row, trimmed) == nil
+			return res
+		}
+	}
+	for _, fn := range []string{"TIMESTAMPDIFF", "DATE_TRUNC", "SECONDS_ADD", "DAYS_ADD", "CONVERT_TZ"} {
+		if strings.HasPrefix(upper, fn+"(") && strings.HasSuffix(trimmed, ")") && hasMatchingOuterParens(trimmed, len(fn)) {
+			args := splitTopLevelArgs(trimmed[len(fn)+1 : len(trimmed)-1])
+			for i, a := range args {
+				arg := trimOuterParens(strings.TrimSpace(a))
+				if arg == "" {
+					continue
+				}
+				if strings.EqualFold(arg, "NULL") {
+					res = true
+					return true
+				}
+				if (len(arg) >= 2 && arg[0] == '\'' && arg[len(arg)-1] == '\'') ||
+					strings.EqualFold(arg, "TRUE") || strings.EqualFold(arg, "FALSE") {
+					continue
+				}
+				if fn == "TIMESTAMPDIFF" && i == 0 {
+					switch strings.ToUpper(arg) {
+					case "YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND":
+						continue
+					}
+				}
+				if _, err := strconv.ParseFloat(arg, 64); err == nil {
+					continue
+				}
+				if hasUnwrappedNullColumnRef(row, arg) || hasNullArithmeticOperandMemoR63Mem(row, arg, memo) {
+					res = true
+					return true
+				}
+				if !strings.Contains(arg, "(") && !isArithmeticSQLExpr(arg) && resolveColumnValue(row, arg) == nil {
+					res = true
+					return true
+				}
+			}
+			return false
 		}
 	}
 	if strings.HasPrefix(upper, "COALESCE(") && strings.HasSuffix(trimmed, ")") && hasMatchingOuterParens(trimmed, len("COALESCE")) {
@@ -2042,15 +2112,16 @@ func hasNullScalarCallOperandR64Mem(row map[string]any, trimmed string) bool {
 			if _, err := strconv.ParseFloat(arg, 64); err == nil {
 				return false
 			}
-			if hasUnwrappedNullColumnRef(row, arg) || hasNullArithmeticOperandR63Mem(row, arg) {
+			if hasUnwrappedNullColumnRef(row, arg) || hasNullArithmeticOperandMemoR63Mem(row, arg, memo) {
 				continue
 			}
-			if !isArithmeticSQLExpr(arg) && resolveColumnValue(row, arg) == nil {
+			if !strings.Contains(arg, "(") && !isArithmeticSQLExpr(arg) && resolveColumnValue(row, arg) == nil {
 				continue
 			}
 			return false
 		}
-		return len(args) > 0
+		res = len(args) > 0
+		return res
 	}
 	for _, fn := range []string{"FLOOR", "CEIL", "ROUND", "TRUNCATE", "ABS", "SQRT", "LN", "LOG10", "EXP", "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "ATAN2", "POW"} {
 		if strings.HasPrefix(upper, fn+"(") && strings.HasSuffix(trimmed, ")") && hasMatchingOuterParens(trimmed, len(fn)) {
@@ -2063,10 +2134,12 @@ func hasNullScalarCallOperandR64Mem(row map[string]any, trimmed string) bool {
 				if _, err := strconv.ParseFloat(arg, 64); err == nil {
 					continue
 				}
-				if hasUnwrappedNullColumnRef(row, arg) || hasNullArithmeticOperandR63Mem(row, arg) {
+				if hasUnwrappedNullColumnRef(row, arg) || hasNullArithmeticOperandMemoR63Mem(row, arg, memo) {
+					res = true
 					return true
 				}
-				if !isArithmeticSQLExpr(arg) && resolveColumnValue(row, arg) == nil {
+				if !strings.Contains(arg, "(") && !isArithmeticSQLExpr(arg) && resolveColumnValue(row, arg) == nil {
+					res = true
 					return true
 				}
 			}

@@ -180,8 +180,12 @@ func (m *MemoryBackend) StreamLoad(_ context.Context, table string, ndjson []byt
 		m.tables[table] = make(map[string]map[string]any)
 	}
 	rowsLoaded := 0
+	defaultIndexedAt := time.Now().UTC().Format("2006-01-02 15:04:05.000")
 	for _, row := range decodedRows {
 		coerceRowStringColumnsR63Mem(row, m.stringCols[table])
+		if ts, _ := row["_indexed_at"].(string); strings.TrimSpace(ts) == "" {
+			row["_indexed_at"] = defaultIndexedAt
+		}
 		id := fmt.Sprintf("%v", row["_id"])
 		if m.duplicateTables[table] {
 			if m.dupRows == nil {
@@ -239,6 +243,47 @@ func (m *MemoryBackend) DeleteDocsByIDs(_ context.Context, _, table string, ids 
 		kept := make([]map[string]any, 0, len(m.dupRows[table]))
 		for _, row := range m.dupRows[table] {
 			if !delSet[fmt.Sprintf("%v", row["_id"])] {
+				kept = append(kept, row)
+			}
+		}
+		m.dupRows[table] = kept
+	}
+	return nil
+}
+
+// DeleteDocsByIDsBeforeR79 removes rows by _id whose `_indexed_at` is strictly before `cutoff`.
+func (m *MemoryBackend) DeleteDocsByIDsBeforeR79(_ context.Context, _, table string, ids []string, cutoff time.Time) error {
+	if len(ids) == 0 || cutoff.IsZero() {
+		return nil
+	}
+	cutoffStr := cutoff.UTC().Format("2006-01-02 15:04:05.000")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tbl := m.tables[table]
+	if tbl == nil && len(m.dupRows[table]) == 0 {
+		return nil
+	}
+	delSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		delSet[id] = true
+		if tbl != nil {
+			if row, ok := tbl[id]; ok {
+				rowTS, _ := row["_indexed_at"].(string)
+				if strings.TrimSpace(rowTS) < cutoffStr {
+					delete(tbl, id)
+				}
+			}
+		}
+	}
+	if m.duplicateTables[table] && len(m.dupRows[table]) > 0 {
+		kept := make([]map[string]any, 0, len(m.dupRows[table]))
+		for _, row := range m.dupRows[table] {
+			if !delSet[fmt.Sprintf("%v", row["_id"])] {
+				kept = append(kept, row)
+				continue
+			}
+			rowTS, _ := row["_indexed_at"].(string)
+			if strings.TrimSpace(rowTS) >= cutoffStr {
 				kept = append(kept, row)
 			}
 		}
@@ -880,10 +925,11 @@ func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, e
 const docCountAggExprPatR62Mem = `(?:COUNT\(\*\)|COALESCE\(SUM\(COALESCE\((?:TRY_CAST|CAST)\(json_extract_string\(` + "`_source`" + `, '\$\.(?:"_doc_count"|_doc_count)'\) AS BIGINT\), 1\)\), 0\))`
 
 var (
-	reAggArrayExplode           = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((.+?) AS STRING\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(`([^`]+)`\\) `_t` AS `_elem` WHERE (?:\\((.+)\\) AND )?`_elem` IS NOT NULL GROUP BY (?:`_elem`|`_bucket_key`) ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
-	reAggArrayExplodeMissing    = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, COALESCE\\(CAST\\((.+?) AS STRING\\), ('(?:''|[^'])*')\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(CASE WHEN `([^`]+)` IS NULL.+?\\) `_t` AS `_elem`(?: WHERE (.+?))? GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
-	reAggScalarTerms            = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((.+?) AS STRING\\) AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM `base_matched` WHERE (.+?) IS NOT NULL GROUP BY .+? ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
-	reAggScalarTermsMissing     = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, COALESCE\\(CAST\\((.+?) AS STRING\\), ('(?:''|[^'])*')\\) AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+?))? GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
+	reDocCountAggExprR62Mem     = regexp.MustCompile(docCountAggExprPatR62Mem)
+	reAggArrayExplode           = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((.+?) AS STRING\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(`([^`]+)`\\) `_t` AS `_elem` WHERE (?:\\((.+)\\) AND )?`_elem` IS NOT NULL GROUP BY (?:`_elem`|`_bucket_key`)(?: HAVING (.+?))? ORDER BY (.+?) LIMIT (\\d+)")
+	reAggArrayExplodeMissing    = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, COALESCE\\(CAST\\((.+?) AS STRING\\), ('(?:''|[^'])*')\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(CASE WHEN `([^`]+)` IS NULL.+?\\) `_t` AS `_elem`(?: WHERE (.+?))? GROUP BY `_bucket_key`(?: HAVING (.+?))? ORDER BY (.+?) LIMIT (\\d+)")
+	reAggScalarTerms            = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((.+?) AS STRING\\) AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM `base_matched` WHERE (.+?) IS NOT NULL GROUP BY .+?(?: HAVING (.+?))? ORDER BY (.+?) LIMIT (\\d+)")
+	reAggScalarTermsMissing     = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, COALESCE\\(CAST\\((.+?) AS STRING\\), ('(?:''|[^'])*')\\) AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+?))? GROUP BY `_bucket_key`(?: HAVING (.+?))? ORDER BY (.+?) LIMIT (\\d+)")
 	reAggNestedTerms            = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (?:json_extract_string\\(`_nel`, '\\$\\.((?:''|[^'])+)'\\)|CAST\\((.+?) AS STRING\\)) AS `_bucket_key`, CAST\\(COUNT\\(\\*\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(`([^`]+)`\\) `_nt` AS `_nel` WHERE (?:\\((.+)\\) AND )?(?:json_extract_string\\(`_nel`, '\\$\\.(?:''|[^'])+'\\)|CAST\\(.+? AS STRING\\)) IS NOT NULL GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
 	reAggNestedTermsMissing     = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, COALESCE\\((?:json_extract_string\\(`_nel`, '\\$\\.((?:''|[^'])+)'\\)|CAST\\((.+?) AS STRING\\)), ('(?:''|[^'])*')\\) AS `_bucket_key`, CAST\\(COUNT\\(\\*\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\((?:CASE WHEN )?`([^`]+)`(?: IS NULL.+?)?\\) `_nt` AS `_nel`(?: WHERE (.+?))? GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
 	reAggNestedMetric           = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '(_metric|_avg_weight|_nested_doc_count|_stats_[a-z_]+)' AS `_bucket_key`, CAST\\((?:COALESCE\\((AVG|SUM|MIN|MAX|COUNT|STDDEV_POP)\\((.+?)\\), 0\\)|(COUNT)\\((DISTINCT )?(.+?)\\)) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_(?:nt|t|ht)` AS `_(?:nel|elem|helem)`)(?: WHERE (.+))?$")
@@ -915,7 +961,7 @@ var (
 	reAggSubTerms               = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (CONCAT\\(.+?\\)) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+) WHERE (.+?) GROUP BY `_bucket_key` ORDER BY `_doc_count` (DESC|ASC), `_bucket_key` ASC")
 	reAggTopHits                = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, `_id` AS `_bucket_key`, CAST\\(1 AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+?))? ORDER BY (.+?) LIMIT (\\d+)")
 	reAggSubTopHits             = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CONCAT\\((.+?), '\\\\x1f', `_id`\\) AS `_bucket_key`, CAST\\(ROW_NUMBER\\(\\) OVER \\(PARTITION BY .+? ORDER BY (.+?)\\) AS DOUBLE\\) AS `_doc_count` FROM (.+) WHERE (.+?)\\) `_agg_sub_\\d+` WHERE `_doc_count` <= (\\d+)")
-	reAggComposite              = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\((?:" + docCountAggExprPatR62Mem + "|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+?)(?: WHERE (.+?))? GROUP BY `_bucket_key` ORDER BY `_bucket_key` ASC LIMIT (\\d+)")
+	reAggComposite              = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\((?:" + docCountAggExprPatR62Mem + "|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+?)(?: WHERE (.+?))? GROUP BY `_bucket_key` ORDER BY (.+?) LIMIT (\\d+)")
 	reAggGenericGroupedBuckets  = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+?)(?: WHERE (.+?))? GROUP BY `_bucket_key` ORDER BY `_doc_count` (DESC|ASC), `_bucket_key` ASC LIMIT (\\d+)")
 )
 
@@ -989,6 +1035,7 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 			endIdx = limitIdx
 		}
 		havingExpr = strings.TrimSpace(tail[:endIdx])
+		havingExpr = reDocCountAggExprR62Mem.ReplaceAllString(havingExpr, "`_doc_count`")
 		branch = branch[:hIdx] + tail[endIdx:]
 	}
 	filterHaving := func(rows []AggRow) []AggRow {
@@ -1156,8 +1203,8 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 	}
 
 	if m := reAggArrayExplode.FindStringSubmatch(branch); m != nil {
-		aggName, elemExpr, arrCol, extraWhere := m[1], m[2], m[3], m[4]
-		limit, _ := strconv.Atoi(m[5])
+		aggName, elemExpr, arrCol, extraWhere, havingClause, orderClause := m[1], m[2], m[3], m[4], m[5], m[6]
+		limit, _ := strconv.Atoi(m[7])
 		counts := make(map[string]int64)
 		dedupPerDoc := strings.Contains(branch, "COUNT(DISTINCT `_id`)")
 		for _, row := range baseRows {
@@ -1193,13 +1240,13 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 				}
 			}
 		}
-		return topFilteredBuckets(aggName, counts, limit)
+		return finalizeMemTermsBucketsR79(filterHaving, aggName, counts, havingClause, orderClause, limit)
 	}
 
 	if m := reAggArrayExplodeMissing.FindStringSubmatch(branch); m != nil {
-		aggName, elemExpr, missingLit, arrCol, extraWhere := m[1], m[2], m[3], m[4], m[5]
+		aggName, elemExpr, missingLit, arrCol, extraWhere, havingClause, orderClause := m[1], m[2], m[3], m[4], m[5], m[6], m[7]
 		missingVal := unquoteSQLLiteral(missingLit)
-		limit, _ := strconv.Atoi(m[6])
+		limit, _ := strconv.Atoi(m[8])
 		counts := make(map[string]int64)
 		for _, row := range baseRows {
 			if extraWhere != "" && !evalWhereExpr(row, extraWhere) {
@@ -1237,7 +1284,7 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 				counts[missingVal]++
 			}
 		}
-		return topFilteredBuckets(aggName, counts, limit)
+		return finalizeMemTermsBucketsR79(filterHaving, aggName, counts, havingClause, orderClause, limit)
 	}
 
 	if m := reAggNestedTerms.FindStringSubmatch(branch); m != nil {
@@ -1513,10 +1560,10 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		}
 	}
 
-	if m := reAggScalarTermsMissing.FindStringSubmatch(branch); m != nil {
-		aggName, colExpr, missingLit, extraWhere := m[1], m[2], m[3], m[4]
+	if m := reAggScalarTermsMissing.FindStringSubmatch(branch); m != nil && !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(m[6])), "MIN(") {
+		aggName, colExpr, missingLit, extraWhere, havingClause, orderClause := m[1], m[2], m[3], m[4], m[5], m[6]
 		missingVal := unquoteSQLLiteral(missingLit)
-		limit, _ := strconv.Atoi(m[5])
+		limit, _ := strconv.Atoi(m[7])
 		counts := make(map[string]int64)
 		useDocCnt := strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`)
 		for _, row := range baseRows {
@@ -1535,11 +1582,11 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 				counts[s] += rowDocCountWeightR62Mem(row, useDocCnt)
 			}
 		}
-		return topFilteredBuckets(aggName, counts, limit)
+		return finalizeMemTermsBucketsR79(filterHaving, aggName, counts, havingClause, orderClause, limit)
 	}
 
-	if m := reAggScalarTerms.FindStringSubmatch(branch); m != nil {
-		aggName, colExpr, wherePrefix := m[1], m[2], strings.TrimSpace(m[3])
+	if m := reAggScalarTerms.FindStringSubmatch(branch); m != nil && !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(m[5])), "MIN(") {
+		aggName, colExpr, wherePrefix, havingClause, orderClause := m[1], m[2], strings.TrimSpace(m[3]), m[4], m[5]
 		var extraWhere string
 		if strings.HasSuffix(wherePrefix, " AND "+colExpr) {
 			extraWhere = trimOuterParens(strings.TrimSpace(strings.TrimSuffix(wherePrefix, " AND "+colExpr)))
@@ -1548,7 +1595,7 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 				extraWhere = trimOuterParens(strings.TrimSpace(strings.Join(parts[:len(parts)-1], " AND ")))
 			}
 		}
-		limit, _ := strconv.Atoi(m[4])
+		limit, _ := strconv.Atoi(m[6])
 		counts := make(map[string]int64)
 		useDocCnt := strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`)
 		for _, row := range baseRows {
@@ -1579,7 +1626,7 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 			}
 			return rows
 		}
-		return topFilteredBuckets(aggName, counts, limit)
+		return finalizeMemTermsBucketsR79(filterHaving, aggName, counts, havingClause, orderClause, limit)
 	}
 
 	if m := reAggFilter.FindStringSubmatch(branch); m != nil {
@@ -2173,50 +2220,6 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		return out
 	}
 
-	if m := reAggComposite.FindStringSubmatch(branch); m != nil {
-		aggName, bucketKeyExpr, fromClause, whereClause, limitStr := m[1], m[2], m[3], m[4], m[5]
-		limit, _ := strconv.Atoi(limitStr)
-		expanded := expandFromClauseRows(baseRows, fromClause, whereClause)
-		counts := make(map[string]int64)
-		seenDocBucket := make(map[string]bool)
-		isDistinctDoc := strings.Contains(branch, "COUNT(DISTINCT `_id`)")
-		useDocCnt := !isDistinctDoc && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
-		for _, row := range expanded {
-			w := rowDocCountWeightR62Mem(row, useDocCnt)
-			for _, bKey := range evalBucketKeyExprs(row, bucketKeyExpr) {
-				if bKey != "" {
-					if isDistinctDoc {
-						dk := fmt.Sprintf("%v\x00%s", row["_id"], bKey)
-						if seenDocBucket[dk] {
-							continue
-						}
-						seenDocBucket[dk] = true
-					}
-					counts[bKey] += w
-				}
-			}
-		}
-		keys := make([]string, 0, len(counts))
-		for k := range counts {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		var out []AggRow
-		for _, k := range keys {
-			out = append(out, AggRow{
-				AggName:   aggName,
-				BucketKey: k,
-				DocCount:  counts[k],
-				Value:     float64(counts[k]),
-			})
-		}
-		out = filterHaving(out)
-		if limit > 0 && len(out) > limit {
-			out = out[:limit]
-		}
-		return out
-	}
-
 	if m := reAggSubTerms.FindStringSubmatch(branch); m != nil {
 		aggName, bucketKeyExpr, fromClause, whereClause, dir := m[1], m[2], m[3], m[4], m[5]
 		expanded := expandFromClauseRows(baseRows, fromClause, whereClause)
@@ -2243,6 +2246,50 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 			return ascFilteredBuckets(aggName, counts, 0)
 		}
 		return topFilteredBuckets(aggName, counts, 0)
+	}
+
+	if m := reAggComposite.FindStringSubmatch(branch); m != nil && !strings.HasPrefix(strings.TrimSpace(m[2]), "CONCAT(") {
+		aggName, bucketKeyExpr, fromClause, whereClause, orderClause, limitStr := m[1], m[2], m[3], m[4], m[5], m[6]
+		limit, _ := strconv.Atoi(limitStr)
+		expanded := expandFromClauseRows(baseRows, fromClause, whereClause)
+		counts := make(map[string]int64)
+		seenDocBucket := make(map[string]bool)
+		isDistinctDoc := strings.Contains(branch, "COUNT(DISTINCT `_id`)")
+		useDocCnt := !isDistinctDoc && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
+		for _, row := range expanded {
+			w := rowDocCountWeightR62Mem(row, useDocCnt)
+			for _, bKey := range evalBucketKeyExprs(row, bucketKeyExpr) {
+				if bKey != "" {
+					if isDistinctDoc {
+						dk := fmt.Sprintf("%v\x00%s", row["_id"], bKey)
+						if seenDocBucket[dk] {
+							continue
+						}
+						seenDocBucket[dk] = true
+					}
+					counts[bKey] += w
+				}
+			}
+		}
+		keys := make([]string, 0, len(counts))
+		for k := range counts {
+			keys = append(keys, k)
+		}
+		sortMemCompositeKeysR79(keys, orderClause)
+		var out []AggRow
+		for _, k := range keys {
+			out = append(out, AggRow{
+				AggName:   aggName,
+				BucketKey: k,
+				DocCount:  counts[k],
+				Value:     float64(counts[k]),
+			})
+		}
+		out = filterHaving(out)
+		if limit > 0 && len(out) > limit {
+			out = out[:limit]
+		}
+		return out
 	}
 
 	if m := reAggGenericGroupedBuckets.FindStringSubmatch(branch); m != nil {
@@ -3758,7 +3805,7 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 			rhsExprPrefixes := []string{
 				"json_extract_string(", "CAST(", "TRY_CAST(", "COALESCE(",
 				"GREATEST(", "LEAST(", "FLOOR(", "CEIL(", "ROUND(", "ABS(",
-				"DATE_TRUNC(", "UNIX_TIMESTAMP(", "TIMESTAMPDIFF(", "MICROSECOND(", "SECONDS_ADD(",
+				"DATE_TRUNC(", "UNIX_TIMESTAMP(", "TIMESTAMPDIFF(", "MICROSECOND(", "SECONDS_ADD(", "DAYS_ADD(",
 			}
 			rhsIsExpr := (strings.HasPrefix(rhs, "`") && strings.HasSuffix(rhs, "`")) || isArithmeticSQLExpr(rhs)
 			if !rhsIsExpr {
@@ -5276,6 +5323,14 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 {
 			return memEvalDateTrunc(row, args[0], args[1])
+		}
+		return nil
+	}
+	if (strings.HasPrefix(colExpr, "DAYS_ADD(") || strings.HasPrefix(colExpr, "days_add(")) && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("DAYS_ADD")) {
+		inner := strings.TrimSpace(colExpr[len("DAYS_ADD(") : len(colExpr)-1])
+		args := splitTopLevelArgs(inner)
+		if len(args) == 2 {
+			return memEvalDaysAddR79(row, args[0], args[1])
 		}
 		return nil
 	}
@@ -7083,9 +7138,112 @@ func memEvalUnixTimestamp(row map[string]any, dtExpr string) any {
 	return float64(t.Unix()) + float64(t.Nanosecond())/1e9
 }
 
+func memEvalDaysAddR79(row map[string]any, dtExpr, dayExpr string) any {
+	dtExpr = strings.TrimSpace(dtExpr)
+	dayExpr = strings.TrimSpace(dayExpr)
+	if hasUnwrappedNullColumnRef(row, dtExpr) || hasUnwrappedNullColumnRef(row, dayExpr) {
+		return nil
+	}
+	dtVal := resolveColumnValue(row, dtExpr)
+	if dtVal == nil {
+		return nil
+	}
+	y, m, d, hh, mm, ss, ns, ok := memParseDateTimeWallClock(dtVal)
+	if !ok {
+		return nil
+	}
+	var days int64
+	if rv := resolveColumnValue(row, dayExpr); rv != nil {
+		if iv, okI := toInt64(rv); okI {
+			days = iv
+		} else if fv, okF := toFloat(rv); okF && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+			days = int64(math.Round(fv))
+		} else {
+			return nil
+		}
+	} else if isArithmeticSQLExpr(dayExpr) {
+		fv := evalNumericExpr(row, dayExpr)
+		if math.IsNaN(fv) || math.IsInf(fv, 0) {
+			return nil
+		}
+		days = int64(math.Round(fv))
+	} else {
+		return nil
+	}
+	base := time.Date(y, m, d, hh, mm, ss, ns, time.UTC)
+	return base.AddDate(0, 0, int(days)).UTC().Format("2006-01-02 15:04:05.000000")
+}
+
+func parseEpochSecondsAddFastPairR79(dtExpr, secExpr string) (baseDtExpr, rawSecExpr string, ok bool) {
+	if (!strings.HasPrefix(dtExpr, "DAYS_ADD(") && !strings.HasPrefix(dtExpr, "days_add(")) ||
+		!strings.HasSuffix(dtExpr, ")") || !hasMatchingOuterParens(dtExpr, len("DAYS_ADD")) {
+		return "", "", false
+	}
+	dtArgs := splitTopLevelArgs(strings.TrimSpace(dtExpr[len("DAYS_ADD(") : len(dtExpr)-1]))
+	if len(dtArgs) != 2 {
+		return "", "", false
+	}
+	baseDtExpr = strings.TrimSpace(dtArgs[0])
+	daysArg := strings.TrimSpace(dtArgs[1])
+	const daysPfx = "TRY_CAST(TRUNCATE(("
+	const daysSfx = ") / 86400.0, 0) AS INT)"
+	if !strings.HasPrefix(daysArg, daysPfx) || !strings.HasSuffix(daysArg, daysSfx) {
+		return "", "", false
+	}
+	s1 := daysArg[len(daysPfx) : len(daysArg)-len(daysSfx)]
+	const remPfx = "TRY_CAST(("
+	const remSfx = ") % 86400 AS INT)"
+	if !strings.HasPrefix(secExpr, remPfx) || !strings.HasSuffix(secExpr, remSfx) {
+		return "", "", false
+	}
+	s2 := secExpr[len(remPfx) : len(secExpr)-len(remSfx)]
+	if s1 == "" || s1 != s2 {
+		return "", "", false
+	}
+	return baseDtExpr, s1, true
+}
+
 func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 	dtExpr = strings.TrimSpace(dtExpr)
 	secExpr = strings.TrimSpace(secExpr)
+	if baseDtExpr, rawSecExpr, fastOK := parseEpochSecondsAddFastPairR79(dtExpr, secExpr); fastOK {
+		if hasUnwrappedNullColumnRef(row, baseDtExpr) || hasUnwrappedNullColumnRef(row, rawSecExpr) {
+			return nil
+		}
+		dtVal := resolveColumnValue(row, baseDtExpr)
+		if dtVal == nil {
+			return nil
+		}
+		y, m, d, hh, mm, ss, ns, ok := memParseDateTimeWallClock(dtVal)
+		if !ok {
+			return nil
+		}
+		var sec int64
+		if rv := resolveColumnValue(row, rawSecExpr); rv != nil {
+			if iv, okI := toInt64(rv); okI {
+				sec = iv
+			} else if fv, okF := toFloat(rv); okF && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+				sec = int64(math.Round(fv))
+			} else {
+				return nil
+			}
+		} else if isArithmeticSQLExpr(rawSecExpr) {
+			if hasNullArithmeticOperandR63Mem(row, rawSecExpr) {
+				return nil
+			}
+			fv := evalNumericExpr(row, rawSecExpr)
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return nil
+			}
+			sec = int64(math.Round(fv))
+		} else {
+			return nil
+		}
+		days := sec / 86400
+		rem := sec % 86400
+		base := time.Date(y, m, d, hh, mm, ss, ns, time.UTC)
+		return base.AddDate(0, 0, int(days)).Add(time.Duration(rem) * time.Second).UTC().Format("2006-01-02 15:04:05.000000")
+	}
 	if hasUnwrappedNullColumnRef(row, dtExpr) || hasUnwrappedNullColumnRef(row, secExpr) {
 		return nil
 	}
@@ -7122,21 +7280,50 @@ func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 func memEvalTimestampDiff(row map[string]any, unitExpr, startExpr, endExpr string) any {
 	startExpr = strings.TrimSpace(startExpr)
 	endExpr = strings.TrimSpace(endExpr)
-	if hasUnwrappedNullColumnRef(row, startExpr) || hasUnwrappedNullColumnRef(row, endExpr) {
-		return nil
+	var t1, t2 time.Time
+	fastMatched := false
+	if (strings.HasPrefix(endExpr, "CONVERT_TZ(") || strings.HasPrefix(endExpr, "convert_tz(")) &&
+		strings.HasSuffix(endExpr, ")") && hasMatchingOuterParens(endExpr, len("CONVERT_TZ")) {
+		tzArgs := splitTopLevelArgs(strings.TrimSpace(endExpr[len("CONVERT_TZ(") : len(endExpr)-1]))
+		if len(tzArgs) == 3 && strings.TrimSpace(tzArgs[0]) == startExpr &&
+			strings.TrimSpace(unquoteSQLLiteral(strings.TrimSpace(tzArgs[1]))) == "+00:00" {
+			toLoc, _, _, errTZ := esast.ParseESTimeZone(unquoteSQLLiteral(strings.TrimSpace(tzArgs[2])))
+			if errTZ == nil && toLoc != nil {
+				fastMatched = true
+				if hasUnwrappedNullColumnRef(row, startExpr) {
+					return nil
+				}
+				v1 := resolveColumnValue(row, startExpr)
+				if v1 == nil {
+					return nil
+				}
+				y1, m1, d1, h1, min1, s1, ns1, ok1 := memParseDateTimeWallClock(v1)
+				if !ok1 {
+					return nil
+				}
+				t1 = time.Date(y1, m1, d1, h1, min1, s1, ns1, time.UTC)
+				inTZ := t1.In(toLoc)
+				t2 = time.Date(inTZ.Year(), inTZ.Month(), inTZ.Day(), inTZ.Hour(), inTZ.Minute(), inTZ.Second(), inTZ.Nanosecond(), time.UTC)
+			}
+		}
 	}
-	v1 := resolveColumnValue(row, startExpr)
-	v2 := resolveColumnValue(row, endExpr)
-	if v1 == nil || v2 == nil {
-		return nil
+	if !fastMatched {
+		if hasUnwrappedNullColumnRef(row, startExpr) || hasUnwrappedNullColumnRef(row, endExpr) {
+			return nil
+		}
+		v1 := resolveColumnValue(row, startExpr)
+		v2 := resolveColumnValue(row, endExpr)
+		if v1 == nil || v2 == nil {
+			return nil
+		}
+		y1, m1, d1, h1, min1, s1, ns1, ok1 := memParseDateTimeWallClock(v1)
+		y2, m2, d2, h2, min2, s2, ns2, ok2 := memParseDateTimeWallClock(v2)
+		if !ok1 || !ok2 {
+			return nil
+		}
+		t1 = time.Date(y1, m1, d1, h1, min1, s1, ns1, time.UTC)
+		t2 = time.Date(y2, m2, d2, h2, min2, s2, ns2, time.UTC)
 	}
-	y1, m1, d1, h1, min1, s1, ns1, ok1 := memParseDateTimeWallClock(v1)
-	y2, m2, d2, h2, min2, s2, ns2, ok2 := memParseDateTimeWallClock(v2)
-	if !ok1 || !ok2 {
-		return nil
-	}
-	t1 := time.Date(y1, m1, d1, h1, min1, s1, ns1, time.UTC)
-	t2 := time.Date(y2, m2, d2, h2, min2, s2, ns2, time.UTC)
 	switch strings.ToUpper(strings.TrimSpace(unquoteSQLLiteral(strings.TrimSpace(unitExpr)))) {
 	case "SECOND":
 		return t2.Unix() - t1.Unix()
@@ -7745,11 +7932,17 @@ func evalRound62AggBranchR62Mem(
 	}
 
 	if m := reWrappedOrderedAggSubR62Mem.FindStringSubmatch(branch); m != nil {
+		sortExpr := strings.TrimSpace(m[6])
+		if reAggArrayExplode.MatchString(branch) || reAggArrayExplodeMissing.MatchString(branch) ||
+			reAggScalarTerms.MatchString(branch) || reAggScalarTermsMissing.MatchString(branch) ||
+			reAggSubTerms.MatchString(branch) ||
+			(reAggComposite.MatchString(branch) && (len(splitTopLevelArgs(sortExpr)) > 1 || strings.HasPrefix(strings.ToUpper(sortExpr), "MIN("))) {
+			return nil, false
+		}
 		aggName := strings.ReplaceAll(m[1], "''", "'")
 		keySQL := strings.TrimSpace(m[2])
 		cntExpr := strings.TrimSpace(m[3])
 		fromAndWhere := strings.TrimSpace(m[4])
-		sortExpr := strings.TrimSpace(m[6])
 		dir := strings.ToUpper(strings.TrimSpace(m[7]))
 		limit, _ := strconv.Atoi(m[8])
 
@@ -8332,4 +8525,194 @@ func evalColumnFuncR62Mem(row map[string]any, colExpr string) (any, bool) {
 	}
 
 	return nil, false
+}
+
+func parseQuotedListInHavingR79(listStr string) map[string]bool {
+	out := make(map[string]bool)
+	for _, tok := range splitTopLevelArgs(listStr) {
+		tok = strings.TrimSpace(tok)
+		if tok != "" {
+			out[unquoteSQLLiteral(tok)] = true
+		}
+	}
+	return out
+}
+
+func finalizeMemTermsBucketsR79(
+	filterHaving func([]AggRow) []AggRow,
+	aggName string,
+	counts map[string]int64,
+	havingClause string,
+	orderClause string,
+	limit int,
+) []AggRow {
+	var minDocCount int64
+	var incSet, excSet map[string]bool
+	if strings.TrimSpace(havingClause) != "" {
+		for _, part := range splitTopLevelLogicalOp(havingClause, " AND ") {
+			p := strings.TrimSpace(part)
+			switch {
+			case strings.Contains(p, ">= "):
+				idx := strings.LastIndex(p, ">= ")
+				if n, err := strconv.ParseInt(strings.TrimSpace(p[idx+3:]), 10, 64); err == nil {
+					minDocCount = n
+				}
+			case strings.HasPrefix(p, "`_bucket_key` IN (") && strings.HasSuffix(p, ")"):
+				incSet = parseQuotedListInHavingR79(p[len("`_bucket_key` IN (") : len(p)-1])
+			case strings.HasPrefix(p, "`_bucket_key` NOT IN (") && strings.HasSuffix(p, ")"):
+				excSet = parseQuotedListInHavingR79(p[len("`_bucket_key` NOT IN (") : len(p)-1])
+			}
+		}
+	}
+
+	rows := make([]AggRow, 0, len(counts))
+	for k, c := range counts {
+		if minDocCount > 0 && c < minDocCount {
+			continue
+		}
+		if incSet != nil && !incSet[k] {
+			continue
+		}
+		if excSet != nil && excSet[k] {
+			continue
+		}
+		rows = append(rows, AggRow{
+			AggName:   aggName,
+			BucketKey: k,
+			DocCount:  c,
+			Value:     float64(c),
+		})
+	}
+	rows = filterHaving(rows)
+
+	type orderTerm struct {
+		isCount   bool
+		isNumeric bool
+		desc      bool
+	}
+	var orderTerms []orderTerm
+	for _, rawPart := range splitTopLevelArgs(orderClause) {
+		p := strings.TrimSpace(rawPart)
+		if p == "" {
+			continue
+		}
+		up := strings.ToUpper(p)
+		desc := strings.HasSuffix(up, " DESC")
+		if strings.Contains(p, "`_doc_count`") {
+			orderTerms = append(orderTerms, orderTerm{isCount: true, desc: desc})
+		} else if strings.Contains(p, "`_bucket_key`") {
+			orderTerms = append(orderTerms, orderTerm{isNumeric: strings.Contains(up, "TRY_CAST("), desc: desc})
+		}
+	}
+	if len(orderTerms) == 0 {
+		orderTerms = []orderTerm{{isCount: true, desc: true}, {desc: false}}
+	}
+
+	sort.Slice(rows, func(i, j int) bool {
+		for _, ot := range orderTerms {
+			var cmp int
+			if ot.isCount {
+				if rows[i].DocCount < rows[j].DocCount {
+					cmp = -1
+				} else if rows[i].DocCount > rows[j].DocCount {
+					cmp = 1
+				}
+			} else if ot.isNumeric {
+				fi, errI := strconv.ParseFloat(rows[i].BucketKey, 64)
+				fj, errJ := strconv.ParseFloat(rows[j].BucketKey, 64)
+				if errI == nil && errJ == nil {
+					if fi < fj {
+						cmp = -1
+					} else if fi > fj {
+						cmp = 1
+					}
+				} else if rows[i].BucketKey < rows[j].BucketKey {
+					cmp = -1
+				} else if rows[i].BucketKey > rows[j].BucketKey {
+					cmp = 1
+				}
+			} else {
+				if rows[i].BucketKey < rows[j].BucketKey {
+					cmp = -1
+				} else if rows[i].BucketKey > rows[j].BucketKey {
+					cmp = 1
+				}
+			}
+			if cmp != 0 {
+				if ot.desc {
+					return cmp > 0
+				}
+				return cmp < 0
+			}
+		}
+		return rows[i].BucketKey < rows[j].BucketKey
+	})
+
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows
+}
+
+func sortMemCompositeKeysR79(keys []string, orderClause string) {
+	rawTerms := splitTopLevelArgs(orderClause)
+	type compOrdSpec struct {
+		isNumeric bool
+		desc      bool
+	}
+	specs := make([]compOrdSpec, 0, len(rawTerms))
+	for _, rt := range rawTerms {
+		up := strings.ToUpper(strings.TrimSpace(rt))
+		specs = append(specs, compOrdSpec{
+			isNumeric: strings.Contains(up, "TRY_CAST("),
+			desc:      strings.HasSuffix(up, " DESC"),
+		})
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		pi := splitCompositeBucketKey(keys[i])
+		pj := splitCompositeBucketKey(keys[j])
+		n := max(len(pi), len(pj))
+		for k := 0; k < n; k++ {
+			var si, sj string
+			if k < len(pi) {
+				si = pi[k]
+			}
+			if k < len(pj) {
+				sj = pj[k]
+			}
+			var spec compOrdSpec
+			if k < len(specs) {
+				spec = specs[k]
+			}
+			var cmp int
+			if spec.isNumeric {
+				fi, errI := strconv.ParseFloat(si, 64)
+				fj, errJ := strconv.ParseFloat(sj, 64)
+				if errI == nil && errJ == nil {
+					if fi < fj {
+						cmp = -1
+					} else if fi > fj {
+						cmp = 1
+					}
+				} else if si < sj {
+					cmp = -1
+				} else if si > sj {
+					cmp = 1
+				}
+			} else {
+				if si < sj {
+					cmp = -1
+				} else if si > sj {
+					cmp = 1
+				}
+			}
+			if cmp != 0 {
+				if spec.desc {
+					return cmp > 0
+				}
+				return cmp < 0
+			}
+		}
+		return keys[i] < keys[j]
+	})
 }

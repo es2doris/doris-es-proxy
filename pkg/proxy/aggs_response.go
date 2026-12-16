@@ -1847,7 +1847,7 @@ func filterAndSortTermsRowsWithSubAggsIndexedR72(
 					subName = strings.TrimSuffix(normField, ".std_deviation_bounds.lower_sampling")
 					prop = "std_deviation_bounds.lower_sampling"
 				} else if dot := strings.LastIndexByte(normField, '.'); dot > 0 {
-					if prevDot := strings.LastIndexByte(normField[:dot], '.'); prevDot > 0 && isSignedASCIIDigits(normField[prevDot+1:dot]) && isAllDigitsASCII(normField[dot+1:]) {
+					if prevDot := strings.LastIndexByte(normField[:dot], '.'); prevDot > 0 && isSignedASCIIDigits(normField[prevDot+1:dot]) && esast.IsAllASCIIDigits(normField[dot+1:]) {
 						subName = normField[:prevDot]
 						prop = normField[prevDot+1:]
 					} else {
@@ -5851,18 +5851,6 @@ func trimSubAggBucketPrefix(bucketKey, parentBucketKey string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func isAllDigitsASCII(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 func buildTopHitsEnvelope(

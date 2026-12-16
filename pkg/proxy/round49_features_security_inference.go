@@ -324,6 +324,11 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, authSt, "security_exception", authReason)
 				return
 			}
+			if callerP != nil && (strings.EqualFold(callerP.authType, "api_key") || strings.EqualFold(callerP.authType, "token") || callerP.isServiceToken) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [cluster:admin/xpack/security/user/change_password] is unauthorized for user [%s]: token or api_key authentication cannot change passwords", callerP.username))
+				return
+			}
 			selfTarget := "elastic"
 			if callerP != nil && callerP.username != "" {
 				selfTarget = callerP.username
@@ -370,6 +375,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 				persistedUser = deepCloneDocMap(s.securityUsers["elastic"])
 			}
+			s.purgeSecuritySessionsForUserLockedR79(selfTarget)
 			s.mu.Unlock()
 			if persistedUser != nil {
 				s.persistSecurityUserCatalogR71(r.Context(), selfTarget, persistedUser)
@@ -457,6 +463,11 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, authSt, "security_exception", authReason)
 				return
 			}
+			if action == "_password" && callerP != nil && (strings.EqualFold(callerP.authType, "api_key") || strings.EqualFold(callerP.authType, "token") || callerP.isServiceToken) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [cluster:admin/xpack/security/user/change_password] is unauthorized for user [%s]: token or api_key authentication cannot change passwords", callerP.username))
+				return
+			}
 			isSelfPassword := action == "_password" && callerP != nil && callerP.username == target
 			if !isSelfPassword {
 				if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
@@ -495,6 +506,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					userObj["enabled"] = false
 					disabledUser = deepCloneDocMap(userObj)
 				}
+				s.purgeSecuritySessionsForUserLockedR79(target)
 				s.mu.Unlock()
 				if disabledUser != nil {
 					s.persistSecurityUserCatalogR71(r.Context(), target, disabledUser)
@@ -543,6 +555,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					}
 					pwUser = deepCloneDocMap(s.securityUsers["elastic"])
 				}
+				s.purgeSecuritySessionsForUserLockedR79(target)
 				s.mu.Unlock()
 				if pwUser != nil {
 					s.persistSecurityUserCatalogR71(r.Context(), target, pwUser)
@@ -643,6 +656,9 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				}
 			}
 			s.securityUsers[target] = userRecord
+			if !enabled {
+				s.purgeSecuritySessionsForUserLockedR79(target)
+			}
 			persistedUser := deepCloneDocMap(userRecord)
 			s.mu.Unlock()
 			s.persistSecurityUserCatalogR71(r.Context(), target, persistedUser)
@@ -730,6 +746,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			_, exists := s.securityUsers[target]
 			if exists {
 				delete(s.securityUsers, target)
+				s.purgeSecuritySessionsForUserLockedR79(target)
 			}
 			s.mu.Unlock()
 			if exists {
@@ -1521,9 +1538,13 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 							if uName == "" {
 								uName = "elastic"
 							}
+							liveRoles, okLive := s.resolveLiveOAuth2UserLockedR79(uName, basicUser, extractRolesListFromAnyR67(sess["roles"]))
+							if !okLive {
+								continue
+							}
 							grantPrincipal = &securityPrincipalR67{
 								username: uName,
-								roles:    extractRolesListFromAnyR67(sess["roles"]),
+								roles:    liveRoles,
 							}
 							break
 						}
@@ -1710,7 +1731,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 			nowMS := time.Now().UTC().UnixMilli()
 			s.mu.RLock()
-			canManageAll := s.callerCanManageAllAPIKeysLockedR68(callerP)
+			canManageAll := s.callerCanReadAllAPIKeysLockedR79(callerP)
 			if qWithLimitedBy && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && !canManageAll {
 				s.mu.RUnlock()
 				writeESError(w, http.StatusForbidden, "security_exception",
@@ -2092,7 +2113,13 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					if u, _ := matchedSess["username"].(string); u != "" {
 						authUser = u
 					}
-					authRoles = extractRolesListFromAnyR67(matchedSess["roles"])
+					liveRoles, okLive := s.resolveLiveOAuth2UserLockedR79(authUser, basicUser, extractRolesListFromAnyR67(matchedSess["roles"]))
+					if !okLive {
+						s.mu.Unlock()
+						writeESError(w, http.StatusUnauthorized, "security_exception", "unable to refresh token for inactive user ["+authUser+"]")
+						return
+					}
+					authRoles = liveRoles
 					authFullName, _ = matchedSess["full_name"].(string)
 					authEmail, _ = matchedSess["email"].(string)
 					if m, okM := matchedSess["metadata"].(map[string]any); okM {

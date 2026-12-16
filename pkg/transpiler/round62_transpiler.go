@@ -715,7 +715,7 @@ func (t *Transpiler) buildChildrenAggWhereSQL(childType, parentExtraWhere string
 	}
 	var joinFields []string
 	for fname, fb := range t.Schema.Fields {
-		if fb.ESType == "join" && joinFieldHasChild(fb, childType) {
+		if fb.ESType == "join" && fb.HasChild(childType) {
 			joinFields = append(joinFields, fname)
 		}
 	}
@@ -756,7 +756,7 @@ func (t *Transpiler) buildParentAggWhereSQL(childType, childExtraWhere string) s
 	}
 	var joinFields []string
 	for fname, fb := range t.Schema.Fields {
-		if fb.ESType == "join" && joinFieldHasChild(fb, childType) {
+		if fb.ESType == "join" && fb.HasChild(childType) {
 			joinFields = append(joinFields, fname)
 		}
 	}
@@ -1033,7 +1033,7 @@ func (t *Transpiler) appendRound62GroupedSubAggBranch(
 		var joinFields []string
 		if t.Schema != nil {
 			for fname, fb := range t.Schema.Fields {
-				if fb.ESType == "join" && joinFieldHasChild(fb, childType) {
+				if fb.ESType == "join" && fb.HasChild(childType) {
 					joinFields = append(joinFields, fname)
 				}
 			}
@@ -1086,7 +1086,7 @@ func (t *Transpiler) appendRound62GroupedSubAggBranch(
 		var joinFields []string
 		if t.Schema != nil {
 			for fname, fb := range t.Schema.Fields {
-				if fb.ESType == "join" && joinFieldHasChild(fb, childType) {
+				if fb.ESType == "join" && fb.HasChild(childType) {
 					joinFields = append(joinFields, fname)
 				}
 			}

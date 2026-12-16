@@ -1166,8 +1166,20 @@ func (s *Server) executeRRFSearchR62Search(
 	seenGlobalDocKeys := make(map[string]bool)
 	seenOrderSeq := 0
 
+	trackTotalHits := true
+	if b, okB := req.TrackTotalHits.(bool); okB && !b {
+		trackTotalHits = false
+	}
+	needsFullRRFMatchSet := len(req.EffectiveAggs()) > 0 || req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 || trackTotalHits
 	var topDFSQueries []esast.KNNQuery
+	var subHighlightQueries []esast.Query
+	if req.Retriever != nil {
+		collectHighlightQueriesFromRetrieverR75(req.Retriever, &subHighlightQueries)
+	}
 	for subIdx, sub := range subs {
+		if sub.query != nil {
+			subHighlightQueries = append(subHighlightQueries, *sub.query)
+		}
 		zero := 0
 		subFetch := windowSize
 		if sub.retriever != nil {
@@ -1181,7 +1193,7 @@ func (s *Server) executeRRFSearchR62Search(
 				} else if sub.query.KNN.NumCandidates > 0 && sub.query.KNN.NumCandidates < subFetch {
 					subFetch = sub.query.KNN.NumCandidates
 				}
-			} else if subFetch < 10000 {
+			} else if needsFullRRFMatchSet && subFetch < 10000 {
 				subFetch = 10000
 			}
 		} else if sub.knn != nil {
@@ -1198,6 +1210,12 @@ func (s *Server) executeRRFSearchR62Search(
 		subReq.SubSearches = nil
 		subReq.Aggs = nil
 		subReq.Aggregations = nil
+		subReq.PostFilter = nil
+		subReq.Sort = nil
+		subReq.SearchAfter = nil
+		subReq.Collapse = nil
+		subReq.Highlight = nil
+		subReq.Rescore = nil
 		subReq.Suggest = nil
 		subReq.Profile = false
 		subReq.From = &zero
@@ -1360,20 +1378,11 @@ func (s *Server) executeRRFSearchR62Search(
 		orderedEntries = orderedEntries[:windowSize]
 	}
 
-	var pagedEntries []*rrfDocEntry
-	if from < len(orderedEntries) && size > 0 {
-		end := from + size
-		if end > len(orderedEntries) {
-			end = len(orderedEntries)
-		}
-		pagedEntries = orderedEntries[from:end]
-	}
-
-	outHits := make([]map[string]any, 0, len(pagedEntries))
-	for i, ent := range pagedEntries {
+	prePostHits := make([]map[string]any, 0, len(orderedEntries))
+	entryByKey := make(map[string]*rrfDocEntry, len(orderedEntries))
+	for _, ent := range orderedEntries {
 		hm := ent.hitMap
-		hm["_score"] = nil
-		hm["_rank"] = from + i + 1
+		hm["_score"] = float64(ent.score32)
 		if req.Explain {
 			details := make([]map[string]any, 0, len(subs))
 			for m, sub := range subs {
@@ -1411,10 +1420,26 @@ func (s *Server) executeRRFSearchR62Search(
 		} else {
 			delete(hm, "_explanation")
 		}
-		outHits = append(outHits, hm)
+		prePostHits = append(prePostHits, hm)
+		entryByKey[ent.key] = ent
 	}
 
+	outHits, totalAfterPost, _ := s.applyFusedPostProcessingR77(ctx, targets, req, prePostHits, from, size)
+	effFromRank := from
+	if len(req.SearchAfter) > 0 {
+		effFromRank = 0
+	}
+	for i, hm := range outHits {
+		hm["_score"] = nil
+		hm["_rank"] = effFromRank + i + 1
+	}
+	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
+	_ = entryByKey
+
 	totalMatched := int64(len(seenGlobalDocKeys))
+	if req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 {
+		totalMatched = totalAfterPost
+	}
 	var aggsOut map[string]any
 	if len(req.EffectiveAggs()) > 0 {
 		var aggResp map[string]any

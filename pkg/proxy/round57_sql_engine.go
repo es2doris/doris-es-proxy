@@ -2052,8 +2052,6 @@ func splitSQLKeywordTopLevelR75(s, kw string) []string {
 	return out
 }
 
-var _ = time.UTC
-
 func mapESFieldTypeToSQLAndMapping(esType string) (string, string) {
 	s := strings.ToLower(strings.TrimSpace(esType))
 	switch s {

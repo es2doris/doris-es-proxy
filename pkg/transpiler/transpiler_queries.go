@@ -6165,18 +6165,6 @@ func (t *Transpiler) compileRangePredicate(field string, rc esast.RangeCond, nct
 	return t.compileRangeSingleField(field, rc, nctx)
 }
 
-func isPureDigitsASCII(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func leftPadDigits20(seg string) string {
 	trimmed := strings.TrimLeft(seg, "0")
 	if trimmed == "" {
@@ -6206,7 +6194,7 @@ func formatSemverBoundKey(v string) string {
 		return "~" + strings.TrimSpace(v)
 	}
 	for _, p := range parts {
-		if !isPureDigitsASCII(p) {
+		if !esast.IsAllASCIIDigits(p) {
 			return "~" + strings.TrimSpace(v)
 		}
 	}
@@ -6214,7 +6202,7 @@ func formatSemverBoundKey(v string) string {
 		if i >= len(parts) || parts[i] == "" {
 			return strings.Repeat("0", 20)
 		}
-		if isPureDigitsASCII(parts[i]) {
+		if esast.IsAllASCIIDigits(parts[i]) {
 			return leftPadDigits20(parts[i])
 		}
 		return "z:" + parts[i]
@@ -6232,7 +6220,7 @@ func formatSemverBoundKey(v string) string {
 	if hasPre {
 		preSegs := strings.Split(prerelease, ".")
 		for i, seg := range preSegs {
-			if isPureDigitsASCII(seg) {
+			if esast.IsAllASCIIDigits(seg) {
 				preSegs[i] = "0:" + leftPadDigits20(seg)
 			} else {
 				preSegs[i] = "1:" + seg

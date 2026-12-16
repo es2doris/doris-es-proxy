@@ -424,8 +424,8 @@ func resolveDateTimeFormatterLayoutPainless(fmtVal any) string {
 		"DateTimeFormatter.ISO_INSTANT", "DateTimeFormatter.ISO_DATE_TIME":
 		return time.RFC3339Nano
 	}
-	if !strings.Contains(s, "2006") && !strings.Contains(s, "01") && !strings.Contains(s, "02") && !strings.Contains(s, "15") &&
-		!strings.Contains(s, "Mon") && !strings.Contains(s, "Jan") && !strings.Contains(s, "PM") && !strings.Contains(s, "MST") && !strings.Contains(s, "Z07") {
+	if !strings.Contains(s, "2006") && !strings.Contains(s, "Mon") && !strings.Contains(s, "Jan") &&
+		!strings.Contains(s, "MST") && !strings.Contains(s, "Z07") && !strings.Contains(s, "-0700") && !strings.Contains(s, "-07:00") {
 		return translateJavaDateTimePatternToGo(s)
 	}
 	return s

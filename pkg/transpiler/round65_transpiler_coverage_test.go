@@ -669,14 +669,38 @@ func TestRound65_F3_F4a_Regressions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("F4a BuildSearchPlan failed: %v", err)
 	}
-	if !strings.Contains(f4Plan.HitsSQL, "score()") {
-		t.Fatalf("expected score() in HitsSQL when UseDoris4SearchFunc=true, got:\n%s", f4Plan.HitsSQL)
+	if strings.Contains(f4Plan.HitsSQL, "score()") {
+		t.Fatalf("expected min_score query not to mix Doris score() scale into HitsSQL, got:\n%s", f4Plan.HitsSQL)
 	}
 	if hasScoreInFromBaseMatchedR65(f4Plan.AggsSQL) || strings.Contains(trD4.activeMainScoreSQL, "score()") {
 		t.Fatalf("F4a regression: score() leaked into AggsSQL FROM base_matched or activeMainScoreSQL:\nactiveMainScoreSQL=%s\nAggsSQL=%s", trD4.activeMainScoreSQL, f4Plan.AggsSQL)
 	}
 	if hasMatchInFromBaseMatchedR64(f4Plan.AggsSQL) || hasMatchInCastCoalesceR65(f4Plan.HitsSQL) || hasMatchInCastCoalesceR65(f4Plan.AggsSQL) {
 		t.Fatalf("F4a regression: MATCH_* leaked into base_matched or CAST(COALESCE(...)):\nhits=%s\naggs=%s", f4Plan.HitsSQL, f4Plan.AggsSQL)
+	}
+	f4ScoreReq := mustUnmarshalSearchReqR62(t, `{
+		"size": 5,
+		"query": {
+			"bool": {
+				"must": [
+					{"match": {"title_only": "pizza"}},
+					{"match": {"title_syn": {"query": "ny pizza", "minimum_should_match": 1}}}
+				]
+			}
+		},
+		"aggs": {
+			"by_kw": {"terms": {"field": "kw", "size": 3}}
+		}
+	}`)
+	f4ScorePlan, err := trD4.BuildSearchPlan(f4ScoreReq)
+	if err != nil {
+		t.Fatalf("F4a non-min_score BuildSearchPlan failed: %v", err)
+	}
+	if !strings.Contains(f4ScorePlan.HitsSQL, "score()") {
+		t.Fatalf("expected score() in HitsSQL when UseDoris4SearchFunc=true without min_score, got:\n%s", f4ScorePlan.HitsSQL)
+	}
+	if hasScoreInFromBaseMatchedR65(f4ScorePlan.AggsSQL) || strings.Contains(trD4.activeMainScoreSQL, "score()") {
+		t.Fatalf("F4a regression: score() leaked into AggsSQL FROM base_matched or activeMainScoreSQL:\nactiveMainScoreSQL=%s\nAggsSQL=%s", trD4.activeMainScoreSQL, f4ScorePlan.AggsSQL)
 	}
 
 	// combineMatchPredicatesR65 direct edge cases (impossible msm, reqCount==1, reqCount==len, AND)

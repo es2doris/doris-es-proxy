@@ -931,7 +931,8 @@ func FormatESDateWithNamedOrJavaPattern(epochMillis int64, epochNanos int64, for
 	return sb.String()
 }
 
-func formatESPercentKey(p float64) string {
+// FormatESPercentKey formats a percentile/rank numeric key in Elasticsearch style (`50` -> `"50.0"`).
+func FormatESPercentKey(p float64) string {
 	s := strconv.FormatFloat(p, 'f', -1, 64)
 	if !strings.Contains(s, ".") && !strings.ContainsAny(s, "eE") {
 		s += ".0"
@@ -1159,7 +1160,7 @@ func ComputeESPercentilesWithVersion(values []float64, percents []float64, _ flo
 			return nil, fmt.Errorf("illegal_argument_exception: [numberOfSignificantValueDigits] must be between 0 and 5")
 		}
 		for _, p := range percents {
-			out[formatESPercentKey(p)] = nil
+			out[FormatESPercentKey(p)] = nil
 		}
 		return out, nil
 	}
@@ -1170,7 +1171,7 @@ func ComputeESPercentilesWithVersion(values []float64, percents []float64, _ flo
 			return nil, err
 		}
 		for _, p := range percents {
-			out[formatESPercentKey(p)] = hist.valueAtPercentile(p)
+			out[FormatESPercentKey(p)] = hist.valueAtPercentile(p)
 		}
 		return out, nil
 	}
@@ -1182,11 +1183,11 @@ func ComputeESPercentilesWithVersion(values []float64, percents []float64, _ flo
 	for _, p := range percents {
 		q := p / 100.0
 		if q <= 0 {
-			out[formatESPercentKey(p)] = sorted[0]
+			out[FormatESPercentKey(p)] = sorted[0]
 			continue
 		}
 		if q >= 1 {
-			out[formatESPercentKey(p)] = sorted[n-1]
+			out[FormatESPercentKey(p)] = sorted[n-1]
 			continue
 		}
 		var idx float64
@@ -1196,13 +1197,13 @@ func ComputeESPercentilesWithVersion(values []float64, percents []float64, _ flo
 			idx = q*float64(n) - 0.5
 		}
 		if idx <= 0 {
-			out[formatESPercentKey(p)] = sorted[0]
+			out[FormatESPercentKey(p)] = sorted[0]
 		} else if idx >= float64(n-1) {
-			out[formatESPercentKey(p)] = sorted[n-1]
+			out[FormatESPercentKey(p)] = sorted[n-1]
 		} else {
 			lo := int(math.Floor(idx))
 			frac := idx - float64(lo)
-			out[formatESPercentKey(p)] = sorted[lo] + frac*(sorted[lo+1]-sorted[lo])
+			out[FormatESPercentKey(p)] = sorted[lo] + frac*(sorted[lo+1]-sorted[lo])
 		}
 	}
 	return out, nil
@@ -1229,7 +1230,7 @@ func ComputeESPercentileRanks(values []float64, targets []float64, hdr *esast.HD
 		if keyed {
 			m := make(map[string]any, len(targets))
 			for _, t := range targets {
-				m[formatESPercentKey(t)] = nil
+				m[FormatESPercentKey(t)] = nil
 			}
 			return m, nil
 		}
@@ -1300,7 +1301,7 @@ func ComputeESPercentileRanks(values []float64, targets []float64, hdr *esast.HD
 	if keyed {
 		m := make(map[string]any, len(targets))
 		for _, t := range targets {
-			m[formatESPercentKey(t)] = evalTarget(t)
+			m[FormatESPercentKey(t)] = evalTarget(t)
 		}
 		return m, nil
 	}

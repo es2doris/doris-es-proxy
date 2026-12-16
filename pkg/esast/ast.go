@@ -41,44 +41,45 @@ func NextAutoID() string {
 
 // SearchRequest models an Elasticsearch / OpenSearch `/_search` request payload.
 type SearchRequest struct {
-	Query             *Query                   `json:"query,omitempty"`
-	Retriever         *RetrieverSpec           `json:"-"`
-	SubSearches       []SubSearchSpec          `json:"sub_searches,omitempty"`
-	Rank              *RankSpec                `json:"rank,omitempty"`
-	retrieverLowered  bool                     `json:"-"`
-	AliasFilter       *Query                   `json:"-"`
-	Routing           string                   `json:"-"`
-	KNN               KNNSlice                 `json:"knn,omitempty"`
-	PostFilter        *Query                   `json:"post_filter,omitempty"`
-	From              *int                     `json:"from,omitempty"`
-	Size              *int                     `json:"size,omitempty"`
-	TerminateAfter    *int                     `json:"terminate_after,omitempty"`
-	BatchedReduceSize *int                     `json:"batched_reduce_size,omitempty"`
-	MinScore          *float64                 `json:"min_score,omitempty"`
-	Aggs              map[string]AggSpec       `json:"aggs,omitempty"`
-	Aggregations      map[string]AggSpec       `json:"aggregations,omitempty"`
-	Sort              SortSlice                `json:"sort,omitempty"`
-	SearchAfter       []any                    `json:"search_after,omitempty"`
-	Source            *SourceFilter            `json:"_source,omitempty"`
-	TrackTotalHits    any                      `json:"track_total_hits,omitempty"`
-	TrackScores       *bool                    `json:"track_scores,omitempty"`
-	Version           bool                     `json:"version,omitempty"`
-	SeqNoPrimaryTerm  bool                     `json:"seq_no_primary_term,omitempty"`
-	Explain           bool                     `json:"explain,omitempty"`
-	Profile           bool                     `json:"profile,omitempty"`
-	IndicesBoost      map[string]float64       `json:"-"`
-	Highlight         *HighlightSpec           `json:"highlight,omitempty"`
-	Collapse          *CollapseSpec            `json:"collapse,omitempty"`
-	Rescore           RescoreSlice             `json:"rescore,omitempty"`
-	PIT               *PITSpec                 `json:"pit,omitempty"`
-	Slice             *SliceSpec               `json:"slice,omitempty"`
-	Fields            []FieldRequestSpec       `json:"fields,omitempty"`
-	DocvalueFields    []FieldRequestSpec       `json:"docvalue_fields,omitempty"`
-	StoredFields      any                      `json:"stored_fields,omitempty"`
-	ScriptFields      map[string]any           `json:"script_fields,omitempty"`
-	RuntimeMappings   map[string]FieldProperty `json:"runtime_mappings,omitempty"`
-	Suggest           map[string]SuggestSpec   `json:"suggest,omitempty"`
-	Stats             []string                 `json:"stats,omitempty"`
+	Query                        *Query                   `json:"query,omitempty"`
+	Retriever                    *RetrieverSpec           `json:"-"`
+	SubSearches                  []SubSearchSpec          `json:"sub_searches,omitempty"`
+	Rank                         *RankSpec                `json:"rank,omitempty"`
+	retrieverLowered             bool                     `json:"-"`
+	AliasFilter                  *Query                   `json:"-"`
+	Routing                      string                   `json:"-"`
+	KNN                          KNNSlice                 `json:"knn,omitempty"`
+	PostFilter                   *Query                   `json:"post_filter,omitempty"`
+	From                         *int                     `json:"from,omitempty"`
+	Size                         *int                     `json:"size,omitempty"`
+	TerminateAfter               *int                     `json:"terminate_after,omitempty"`
+	BatchedReduceSize            *int                     `json:"batched_reduce_size,omitempty"`
+	MinScore                     *float64                 `json:"min_score,omitempty"`
+	MinScoreLoweredFromRetriever bool                     `json:"-"`
+	Aggs                         map[string]AggSpec       `json:"aggs,omitempty"`
+	Aggregations                 map[string]AggSpec       `json:"aggregations,omitempty"`
+	Sort                         SortSlice                `json:"sort,omitempty"`
+	SearchAfter                  []any                    `json:"search_after,omitempty"`
+	Source                       *SourceFilter            `json:"_source,omitempty"`
+	TrackTotalHits               any                      `json:"track_total_hits,omitempty"`
+	TrackScores                  *bool                    `json:"track_scores,omitempty"`
+	Version                      bool                     `json:"version,omitempty"`
+	SeqNoPrimaryTerm             bool                     `json:"seq_no_primary_term,omitempty"`
+	Explain                      bool                     `json:"explain,omitempty"`
+	Profile                      bool                     `json:"profile,omitempty"`
+	IndicesBoost                 map[string]float64       `json:"-"`
+	Highlight                    *HighlightSpec           `json:"highlight,omitempty"`
+	Collapse                     *CollapseSpec            `json:"collapse,omitempty"`
+	Rescore                      RescoreSlice             `json:"rescore,omitempty"`
+	PIT                          *PITSpec                 `json:"pit,omitempty"`
+	Slice                        *SliceSpec               `json:"slice,omitempty"`
+	Fields                       []FieldRequestSpec       `json:"fields,omitempty"`
+	DocvalueFields               []FieldRequestSpec       `json:"docvalue_fields,omitempty"`
+	StoredFields                 any                      `json:"stored_fields,omitempty"`
+	ScriptFields                 map[string]any           `json:"script_fields,omitempty"`
+	RuntimeMappings              map[string]FieldProperty `json:"runtime_mappings,omitempty"`
+	Suggest                      map[string]SuggestSpec   `json:"suggest,omitempty"`
+	Stats                        []string                 `json:"stats,omitempty"`
 }
 
 // SubSearchSpec models an entry in `sub_searches`.
@@ -621,6 +622,7 @@ func lowerRetrieverNode(ret *RetrieverSpec, req *SearchRequest) {
 		}
 		if std.MinScore != nil && req.MinScore == nil {
 			req.MinScore = std.MinScore
+			req.MinScoreLoweredFromRetriever = true
 		}
 		if len(std.Filter) == 0 {
 			if std.Query != nil {
@@ -688,6 +690,7 @@ func lowerRetrieverNode(ret *RetrieverSpec, req *SearchRequest) {
 		lowerRetrieverNode(ret.TextSimilarityReranker.Retriever, req)
 		if ret.TextSimilarityReranker.MinScore != nil && req.MinScore == nil {
 			req.MinScore = ret.TextSimilarityReranker.MinScore
+			req.MinScoreLoweredFromRetriever = true
 		}
 		if len(ret.TextSimilarityReranker.Filter) > 0 {
 			if req.Query == nil {
@@ -702,6 +705,7 @@ func lowerRetrieverNode(ret *RetrieverSpec, req *SearchRequest) {
 		}
 		if ret.Linear.MinScore != nil && req.MinScore == nil {
 			req.MinScore = ret.Linear.MinScore
+			req.MinScoreLoweredFromRetriever = true
 		}
 		if len(ret.Linear.Filter) > 0 {
 			if req.Query == nil {

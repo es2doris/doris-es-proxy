@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-15
+
+### Security
+- **RBAC, OAuth2, API Key & Coalescer Hardening:** Closed API key privilege escalation paths on owner updates, enforced strict RBAC across `_msearch`, `_mpercolate`, `_validate/query`, `_search_shards`, `_tasks`, `_monitoring/bulk`, `_terms_enum`, and `_explain`, enforced live OAuth2 revocation/demotion checks (`resolveLiveOAuth2UserLockedR79`) with fail-closed test-fixture auth scoping, prevented FLS exfiltration/oracle leaks and EQL context-principal cache poisoning, sanitized `X-Opaque-Id` / `X-Request-ID` header echoing (`sanitizeRequestIDR67`), bounded byte-size and duration parsing overflows, and made `StreamLoadCoalescer.SubmitWithDocIDs` honor `WithCancel` contexts without deadlines while preserving detached flush durability on `FlushTable` / `FlushAll`.
+
+### Added
+- **Doris 4.1.x Pushdown & Elasticsearch Parity:** Added epoch `DAYS_ADD` + `SECONDS_ADD` rewriting (`buildEpochSecondsAddSQLR79`) avoiding 32-bit integer overflow, KNN ANN `num_candidates` limit fidelity, consistent `UseDoris4SearchFunc` scoring gates, `DeleteDocsByIDsBeforeR79` transient error retries (`execDeleteWithRetryR79`), DUPLICATE KEY backfill `_indexed_at` stamping and cutoff pruning, `_source`-disabled point-lookup projection optimization, `terms` agg `ORDER BY` / `HAVING` (`min_doc_count`, `include`, `exclude`) SQL pushdown and `MemoryBackend` parity, `composite` descending & typed-tuple `after` pagination (`unsigned_long` exact 64-bit ordering), partial SQL filter preservation under mixed `runtime_mappings` / spatial queries (`pruneQueryClausesByPredicateR79`), RRF post-processing (`post_filter`, `collapse`, `highlight`, `track_total_hits`), `linear` retriever `min_score` isolation (`MinScoreLoweredFromRetriever`), concurrent `_msearch` ordering (`max_concurrent_searches`), EQL predicate pushdown, SQL & ES|QL 3-valued logic `NOT` handling (`negateESQLDSLNode3VLR79`, `negateSQLExpr3VLR79`), and Painless regex whitespace & `DateTimeFormatter` Java pattern parity.
+
+### Fixed & Hygiene
+- **Deduplication, Fuzzing (`92` Targets) & Coverage (`95.6%`):** Converted `.github/workflows/fuzz.yml` to deterministic modulo sharding, fixed 5 flaky fuzz targets (`FuzzDecompressRequestBody`, `FuzzInternalClusterRoutesParsers`, `FuzzRouterVsRBACPathEquivalence`, `FuzzEntSearchConnectorsAndAPIKeyRestrictions`, `FuzzRound77StreamLoadResponseAndClassify`), wired `./pkg/compliance` into fuzzing (`Makefile`, `fuzz.yml`), and added 5 new `FuzzRound79*` targets (`FuzzRound79ComplianceParsersAndSchemaValidator`, `FuzzRound79SchemaCompileShredAndJoin`, `FuzzRound79PushdownAggsAndEpochSQL`, `FuzzRound79EQLAnd3VLPushdown`, `FuzzRound79MSearchOpaqueIDAndAuthHeaders`); deduplicated `esast.IsAllASCIIDigits`, `schema.FieldBinding.HasChild`, and `transpiler.FormatESPercentKey` and removed dead `var _ = time.UTC`; added `t.Parallel()` across stateless `cmd/doris-es-proxy` and Round 79 tests; held `100.00%` upstream conformance (`v7.10.2` `2,002 / 2,002`, `v8.15.5` `6,018 / 6,018`, `e2e/sdkconformance` PASS); and ratcheted the CI offline merged statement coverage gate from `94.5%` to **`95.0%`** (`95.6%` measured offline).
+
 ## [0.34.0] - 2026-12-13
 
 ### Security

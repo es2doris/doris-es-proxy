@@ -304,6 +304,10 @@ func (tr *taskRegistry) unregisterSyncCompleted(fullID string) {
 }
 
 func (tr *taskRegistry) register(action, description string, rps float64, headers map[string]string, cancelFn context.CancelFunc) *taskEntry {
+	return tr.registerWithOwner(action, description, rps, headers, cancelFn, "")
+}
+
+func (tr *taskRegistry) registerWithOwner(action, description string, rps float64, headers map[string]string, cancelFn context.CancelFunc, ownerUsername string) *taskEntry {
 	id := tr.nextID.Add(1)
 	now := time.Now()
 	fullID := fmt.Sprintf("%s:%d", taskLocalNodeID, id)
@@ -319,6 +323,7 @@ func (tr *taskRegistry) register(action, description string, rps float64, header
 		startTimeMs:      now.UnixMilli(),
 		cancellable:      true,
 		headers:          headers,
+		ownerUsername:    ownerUsername,
 		requestsPerSec:   rps,
 		cancelFn:         cancelFn,
 		rethrottleCh:     rch,
@@ -1068,7 +1073,11 @@ func (s *Server) handleTaskRethrottleRound60(w http.ResponseWriter, r *http.Requ
 		rps = parsed
 	}
 	if rawIndex != "" && rawIndex != "*" && rawIndex != "_all" {
-		if _, okIdx := s.resolveMaintenanceTargetIndices(w, rawIndex); !okIdx {
+		idxTargets, okIdx := s.resolveMaintenanceTargetIndices(w, rawIndex)
+		if !okIdx {
+			return
+		}
+		if _, okAuthIdx := s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, idxTargets, []string{"manage", "write", "index"}); !okAuthIdx {
 			return
 		}
 	}
@@ -1081,6 +1090,11 @@ func (s *Server) handleTaskRethrottleRound60(w http.ResponseWriter, r *http.Requ
 		}
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception",
 			fmt.Sprintf("task [%s] isn't running", taskID))
+		return
+	}
+	if !s.callerCanAccessTaskR78(r, entry) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [cluster:admin/tasks/rethrottle] is unauthorized for task [%s]", taskID))
 		return
 	}
 	entry.notifyRethrottle(rps)
@@ -1345,14 +1359,13 @@ func (s *Server) launchAsyncTaskRound60(w http.ResponseWriter, r *http.Request, 
 	if meta, ok := TraceMetaFromContext(r.Context()); ok {
 		bgCtx = WithTraceMeta(bgCtx, meta)
 	}
+	ownerUsername := ""
 	if sp := securityPrincipalFromRequestR67(r); sp != nil {
 		bgCtx = context.WithValue(bgCtx, securityPrincipalCtxKeyR67{}, sp)
+		ownerUsername = sp.username
 	}
 	headers := extractTaskHeadersFromRequest(r)
-	entry := s.getTaskRegistry().register(action, description, rps, headers, cancel)
-	if sp := securityPrincipalFromRequestR67(r); sp != nil {
-		entry.ownerUsername = sp.username
-	}
+	entry := s.getTaskRegistry().registerWithOwner(action, description, rps, headers, cancel, ownerUsername)
 	bgCtx = context.WithValue(bgCtx, taskEntryContextKey{}, entry)
 
 	clonedReq := r.Clone(bgCtx)

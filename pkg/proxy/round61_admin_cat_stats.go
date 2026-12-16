@@ -4272,7 +4272,49 @@ func userRolesAllowMonitoringBulkR66(roleNames []string, securityRoles map[strin
 
 type monitoringBulkAuthorizedCtxKeyR68 struct{}
 
+func (s *Server) authorizeMonitoringBulkPrincipalLockedR79(sp *securityPrincipalR67) (int, string, string) {
+	if sp == nil {
+		return http.StatusUnauthorized, "security_exception", "missing authentication credentials for REST request [/_monitoring/bulk]"
+	}
+	if sp.isStaticAdmin || s.principalIsSuperuserLockedR67(sp) {
+		return 0, "", ""
+	}
+	effMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(sp)
+	if isSuper {
+		return 0, "", ""
+	}
+	if userRolesAllowMonitoringBulkR66(sp.roles, s.securityRoles) {
+		if strings.EqualFold(sp.authType, "api_key") && (len(sp.roleDescriptors) > 0 || sp.hasRoleDescriptors) {
+			if len(sp.roleDescriptors) == 0 {
+				return http.StatusForbidden, "security_exception", "action [cluster:admin/xpack/monitoring/bulk] is unauthorized for ApiKey"
+			}
+			allowedByDesc := false
+			for _, v := range sp.roleDescriptors {
+				if rm, okRM := v.(map[string]any); okRM && roleMapAllowsMonitoringBulkR66(rm) {
+					allowedByDesc = true
+					break
+				}
+			}
+			if !allowedByDesc {
+				return http.StatusForbidden, "security_exception", "action [cluster:admin/xpack/monitoring/bulk] is unauthorized for ApiKey"
+			}
+		}
+		return 0, "", ""
+	}
+	for _, rm := range effMaps {
+		if roleMapAllowsMonitoringBulkR66(rm) {
+			return 0, "", ""
+		}
+	}
+	return http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:admin/xpack/monitoring/bulk] is unauthorized for user [%s] with effective roles [%s], this action is granted by the cluster privileges [manage,all]", sp.username, strings.Join(sp.roles, ","))
+}
+
 func (s *Server) authorizeMonitoringBulkRequestR66(r *http.Request) (int, string, string) {
+	if sp := securityPrincipalFromRequestR67(r); sp != nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return s.authorizeMonitoringBulkPrincipalLockedR79(sp)
+	}
 	s.authMu.RLock()
 	basicAuthUser := strings.TrimSpace(s.basicAuthUser)
 	basicAuthPass := s.basicAuthPass
@@ -4308,29 +4350,36 @@ func (s *Server) authorizeMonitoringBulkRequestR66(r *http.Request) (int, string
 			return http.StatusUnauthorized, "security_exception", "unable to authenticate request [/_monitoring/bulk]"
 		}
 		s.mu.RLock()
-		defer s.mu.RUnlock()
-
 		if s.matchesTestFixtureAdminLockedR66(cred, basicAuthUser, proxyAPIKey) {
+			s.mu.RUnlock()
 			return 0, "", ""
 		}
-		if basicAuthUser != "" && user == basicAuthUser && s.securityUsers[basicAuthUser] == nil {
+		uObj := s.securityUsers[user]
+		if basicAuthUser != "" && user == basicAuthUser && uObj == nil {
+			s.mu.RUnlock()
 			if len(pass) == len(basicAuthPass) && subtle.ConstantTimeCompare([]byte(pass), []byte(basicAuthPass)) == 1 {
 				return 0, "", ""
 			}
 			return http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [/_monitoring/bulk]", user)
 		}
-		uObj := s.securityUsers[user]
 		if uObj == nil {
+			s.mu.RUnlock()
 			return http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [/_monitoring/bulk]", user)
 		}
 		if enabled, hasEnabled := uObj["enabled"].(bool); hasEnabled && !enabled {
+			s.mu.RUnlock()
 			return http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [/_monitoring/bulk]", user)
 		}
-		if !verifySecurityUserPasswordR66(uObj, pass) {
-			return http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [/_monitoring/bulk]", user)
-		}
+		secretSnap := cloneSecretFieldsMapR68(uObj, "__password_pbkdf2", "__password_sha256", "password")
 		roleNames := extractMonitoringRoleNamesR66(uObj["roles"])
-		if userRolesAllowMonitoringBulkR66(roleNames, s.securityRoles) {
+		s.mu.RUnlock()
+		if !verifySecurityUserPasswordR66(secretSnap, pass) {
+			return http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] for REST request [/_monitoring/bulk]", user)
+		}
+		s.mu.RLock()
+		allowed := userRolesAllowMonitoringBulkR66(roleNames, s.securityRoles)
+		s.mu.RUnlock()
+		if allowed {
 			return 0, "", ""
 		}
 		return http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:admin/xpack/monitoring/bulk] is unauthorized for user [%s] with effective roles [%s], this action is granted by the cluster privileges [manage,all]", user, strings.Join(roleNames, ","))
@@ -4348,16 +4397,32 @@ func (s *Server) authorizeMonitoringBulkRequestR66(r *http.Request) (int, string
 			return http.StatusUnauthorized, "security_exception", "unable to authenticate ApiKey for REST request [/_monitoring/bulk]"
 		}
 		s.mu.RLock()
-		defer s.mu.RUnlock()
-
 		kObj := s.securityAPIKeys[keyID]
-		if !verifySecurityAPIKeySecretAndExpiryR66(kObj, secret, time.Now()) {
+		if kObj == nil {
+			s.mu.RUnlock()
 			return http.StatusUnauthorized, "security_exception", "unable to authenticate ApiKey for REST request [/_monitoring/bulk]"
 		}
+		kSnap := cloneSecretFieldsMapR68(kObj, "__secret_pbkdf2", "__secret_sha256", "api_key", "secret")
+		kSnap["invalidated"] = kObj["invalidated"]
+		kSnap["expiration"] = kObj["expiration"]
 		owner, _ := kObj["username"].(string)
+		var clonedRD map[string]any
+		hasRD := false
+		if rawRD, okHasRD := kObj["role_descriptors"]; okHasRD && rawRD != nil {
+			hasRD = true
+			if rdMap, okRD := rawRD.(map[string]any); okRD {
+				clonedRD = deepCloneDocMap(rdMap)
+			}
+		}
+		s.mu.RUnlock()
+		if !verifySecurityAPIKeySecretAndExpiryR66(kSnap, secret, time.Now()) {
+			return http.StatusUnauthorized, "security_exception", "unable to authenticate ApiKey for REST request [/_monitoring/bulk]"
+		}
 		if owner == "" {
 			return http.StatusUnauthorized, "security_exception", "unable to authenticate ApiKey for REST request [/_monitoring/bulk]"
 		}
+		s.mu.RLock()
+		defer s.mu.RUnlock()
 		if owner != "elastic" || s.securityUsers["elastic"] != nil {
 			ownerObj := s.securityUsers[owner]
 			if ownerObj == nil {
@@ -4371,13 +4436,12 @@ func (s *Server) authorizeMonitoringBulkRequestR66(r *http.Request) (int, string
 				return http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:admin/xpack/monitoring/bulk] is unauthorized for user [%s] with effective roles [%s], this action is granted by the cluster privileges [manage,all]", owner, strings.Join(ownerRoles, ","))
 			}
 		}
-		if rawRD, hasRD := kObj["role_descriptors"]; hasRD && rawRD != nil {
-			rdMap, okRD := rawRD.(map[string]any)
-			if !okRD || len(rdMap) == 0 {
+		if hasRD {
+			if len(clonedRD) == 0 {
 				return http.StatusForbidden, "security_exception", "action [cluster:admin/xpack/monitoring/bulk] is unauthorized for ApiKey"
 			}
 			allowedByDesc := false
-			for _, v := range rdMap {
+			for _, v := range clonedRD {
 				if rm, okRM := v.(map[string]any); okRM && roleMapAllowsMonitoringBulkR66(rm) {
 					allowedByDesc = true
 					break

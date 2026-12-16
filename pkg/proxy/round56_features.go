@@ -76,7 +76,11 @@ func parsePositiveESDurationMillis(raw string) (int64, bool) {
 			if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
 				return 0, false
 			}
-			ms := int64(math.Round(val * u.mult))
+			scaled := val * u.mult
+			if math.IsNaN(scaled) || math.IsInf(scaled, 0) || scaled >= maxFloatInt64ExclusiveR66 {
+				return 0, false
+			}
+			ms := int64(math.Round(scaled))
 			if ms <= 0 {
 				ms = 1
 			}

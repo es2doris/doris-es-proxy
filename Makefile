@@ -23,7 +23,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 DORIS_E2E_DSN ?= root:@tcp(127.0.0.1:9030)/?interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s
 DORIS_E2E_HTTP ?= http://127.0.0.1:8030
 
-.PHONY: build test test-e2e conformance-fetch test-sdk-conformance test-conformance bench fuzz coverage helm-lint demo lint check security scan-vuln scan-sast scan-secrets docker-build compose-up compose-down clean
+.PHONY: build fmt test test-e2e conformance-fetch test-sdk-conformance test-conformance bench fuzz coverage helm-lint demo lint check security scan-vuln scan-sast scan-secrets docker-build compose-up compose-down clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/doris-es-proxy ./cmd/doris-es-proxy
@@ -40,7 +40,7 @@ bench:
 FUZZTIME ?= 5s
 
 fuzz:
-	@for pkg in ./pkg/analysis ./pkg/spatial ./pkg/saferegex ./pkg/painless ./pkg/schema ./pkg/esast ./pkg/transpiler ./pkg/proxy; do \
+	@for pkg in ./pkg/analysis ./pkg/compliance ./pkg/spatial ./pkg/saferegex ./pkg/painless ./pkg/schema ./pkg/esast ./pkg/transpiler ./pkg/proxy; do \
 		targets=$$(GOMEMLIMIT=4GiB GOGC=50 go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -list='^Fuzz' "$$pkg" | grep '^Fuzz' || true); \
 		pflag=""; \
 		if [ "$$pkg" = "./pkg/proxy" ]; then pflag="-parallel=2"; fi; \
@@ -73,8 +73,16 @@ test-conformance:
 	CONFORMANCE_REQUIRE_UPSTREAM=1 CONFORMANCE_MIN_V7_PASSED=1995 CONFORMANCE_MIN_V8_PASSED=6013 go test -p 1 -race -count=1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
 	go -C e2e/sdkconformance test -race -count=1 -v ./...
 
-lint:
+fmt:
 	gofmt -s -w .
+
+lint:
+	@GOFMT_OUTPUT=$$(gofmt -s -l .); \
+	if [ -n "$$GOFMT_OUTPUT" ]; then \
+		echo "The following files are not formatted with gofmt -s:"; \
+		echo "$$GOFMT_OUTPUT"; \
+		exit 1; \
+	fi
 	go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 	go mod tidy -diff
 	go -C e2e/sdkconformance mod tidy -diff

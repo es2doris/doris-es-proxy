@@ -1358,9 +1358,10 @@ func evalRegexMatchPainlessErr(lhsVal, rhsVal any, isRegexLit, fullMatch bool) (
 		}
 		return pp.re.MatchString(lhsStr), nil
 	}
-	pat := strings.TrimSpace(fmt.Sprintf("%v", rhsVal))
-	if isRegexLit || isRawRegexLiteralPainless(pat) {
-		if pp, ok, err := parseRegexLiteralWithFlagsRound58(pat); ok {
+	pat := fmt.Sprintf("%v", rhsVal)
+	trimmedPat := strings.TrimSpace(pat)
+	if isRegexLit || isRawRegexLiteralPainless(trimmedPat) {
+		if pp, ok, err := parseRegexLiteralWithFlagsRound58(trimmedPat); ok {
 			if err != nil {
 				return false, err
 			}

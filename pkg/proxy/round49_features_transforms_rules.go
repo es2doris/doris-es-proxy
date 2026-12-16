@@ -890,7 +890,7 @@ func saturatingMulInt64R66(a, b int64) int64 {
 	return a * b
 }
 
-func parseAutoscalingByteSizeR65(v any) (int64, error) {
+func parseNormalizedByteSizeFiniteR79(v any, allowMinusOne, roundResult, rejectBareFraction, allowSingleAndIEC bool) (int64, error) {
 	switch tv := v.(type) {
 	case float64:
 		if math.IsNaN(tv) || math.IsInf(tv, 0) || tv < 0 || tv >= maxFloatInt64ExclusiveR66 {
@@ -924,22 +924,49 @@ func parseAutoscalingByteSizeR65(v any) (int64, error) {
 		if s == "" {
 			return 0, fmt.Errorf("empty byte size")
 		}
-		mult := int64(1)
-		numStr := s
-		for _, suf := range []struct {
+		if allowMinusOne && s == "-1" {
+			return -1, nil
+		}
+		type unitSpec struct {
 			suffix string
 			scale  int64
-		}{
+		}
+		units := []unitSpec{
 			{"pb", 1024 * 1024 * 1024 * 1024 * 1024},
 			{"tb", 1024 * 1024 * 1024 * 1024},
 			{"gb", 1024 * 1024 * 1024},
 			{"mb", 1024 * 1024},
 			{"kb", 1024},
 			{"b", 1},
-		} {
+		}
+		if allowSingleAndIEC {
+			units = []unitSpec{
+				{"pib", 1 << 50},
+				{"pb", 1 << 50},
+				{"tib", 1 << 40},
+				{"gib", 1 << 30},
+				{"mib", 1 << 20},
+				{"kib", 1 << 10},
+				{"tb", 1 << 40},
+				{"gb", 1 << 30},
+				{"mb", 1 << 20},
+				{"kb", 1 << 10},
+				{"b", 1},
+				{"p", 1 << 50},
+				{"t", 1 << 40},
+				{"g", 1 << 30},
+				{"m", 1 << 20},
+				{"k", 1 << 10},
+			}
+		}
+		mult := int64(1)
+		numStr := s
+		matchedUnit := false
+		for _, suf := range units {
 			if strings.HasSuffix(s, suf.suffix) {
 				numStr = strings.TrimSpace(strings.TrimSuffix(s, suf.suffix))
 				mult = suf.scale
+				matchedUnit = true
 				break
 			}
 		}
@@ -947,14 +974,24 @@ func parseAutoscalingByteSizeR65(v any) (int64, error) {
 		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
 			return 0, fmt.Errorf("failed to parse byte size [%s]", tv)
 		}
+		if rejectBareFraction && (!matchedUnit || mult == 1) && math.Trunc(f) != f {
+			return 0, fmt.Errorf("illegal_argument_exception: fractional bytes cannot be represented: [%s]", s)
+		}
 		prod := f * float64(mult)
-		if math.IsNaN(prod) || math.IsInf(prod, 0) || prod < 0 || prod >= maxFloatInt64ExclusiveR66 {
+		if roundResult {
+			prod = math.Round(prod)
+		}
+		if math.IsNaN(prod) || math.IsInf(prod, 0) || prod < 0 || prod >= maxFloatInt64ExclusiveR66 || (rejectBareFraction && f > 0 && prod < 1) {
 			return 0, fmt.Errorf("byte size [%s] exceeds int64 range", tv)
 		}
 		return int64(prod), nil
 	default:
 		return 0, fmt.Errorf("invalid byte size [%v]", v)
 	}
+}
+
+func parseAutoscalingByteSizeR65(v any) (int64, error) {
+	return parseNormalizedByteSizeFiniteR79(v, false, false, false, false)
 }
 
 func formatAutoscalingBytesR65(b int64) string {

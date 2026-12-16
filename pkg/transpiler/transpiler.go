@@ -851,7 +851,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		t.topLevelQueryKNN = prevTopLevelQueryKNN
 		safeScoreSQL = mainQ.ScoreSQL
 		nonScoreMainScoreSQL = mainQ.ScoreSQL
-		if len(req.KNN) > 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc {
+		if len(req.KNN) > 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc && req.MinScore == nil && req.Collapse == nil && req.PIT == nil && len(req.SearchAfter) == 0 {
 			mainQ.ScoreSQL = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
 		}
 	}
@@ -896,6 +896,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				UsesFulltextMatch: mainQ.UsesFulltextMatch || knnUsesFT,
 			}
 		}
+		safeScoreSQL = nonScoreMainScoreSQL
 	}
 
 	userWhere := mainQ.EffectiveSafeWhere()
@@ -991,7 +992,8 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	plan := &ExecutionPlan{}
 	if size > 0 {
 		scoreExpr := mainQ.ScoreSQL
-		if len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc {
+		if len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
+			req.MinScore == nil && req.Collapse == nil && req.PIT == nil && len(req.SearchAfter) == 0 {
 			scoreExpr = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
 		}
 		escapedDB := schema.EscapeDorisBacktickIdent(t.Schema.DorisDB)
