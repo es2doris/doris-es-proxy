@@ -2113,7 +2113,12 @@ func (t *Transpiler) compileOrderByWithAfter(sorts []esast.SortSpec, after []any
 				sampleVal = normalizeEpochSecondSortValue(effType, s.Entry.Format, b, sampleVal)
 				sampleVal = normalizeScaledFloatValue(b, sampleVal)
 			}
-			col := t.sqlSortColumnRefWithType(s.Entry.Field, sampleVal, dir == "DESC", s.Entry.Mode, s.Entry.Nested, effType)
+			col := ""
+			if s.Entry.Nested == nil && missingSQL == "" && s.Entry.Missing == "" && s.Entry.NumericType == "" && t.isAutoPartitionDateField(b) && b.ESType != "date_nanos" && effType != "date_nanos" {
+				col = "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
+			} else {
+				col = t.sqlSortColumnRefWithType(s.Entry.Field, sampleVal, dir == "DESC", s.Entry.Mode, s.Entry.Nested, effType)
+			}
 			if b.ESType != "" && s.Entry.NumericType != "" && b.Kind == schema.StoragePromotedScalar {
 				switch strings.ToLower(s.Entry.NumericType) {
 				case "long", "date", "date_nanos":

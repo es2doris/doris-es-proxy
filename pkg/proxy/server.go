@@ -391,6 +391,7 @@ type Server struct {
 	mlDataFrameAnalytics          map[string]map[string]any
 	mlModelDeployments            map[string]map[string]any
 	mlModelAliases                map[string]string
+	osMLModels                    map[string]map[string]any
 	securityProfiles              map[string]map[string]any
 	securitySettings              map[string]any
 	geoipDatabases                map[string]map[string]any
@@ -424,6 +425,9 @@ type Server struct {
 	docRoutingOrder               map[string][]string
 	docVersionOrder               map[string][]string
 	securityEpoch                 atomic.Uint64
+	queryAuthDigestMu             sync.RWMutex
+	queryAuthDigestEpoch          uint64
+	queryAuthDigestMap            map[string]string
 	allowTestFixtureAuth          atomic.Bool
 	ddlOptsMu                     sync.RWMutex
 	ddlOpts                       schema.DorisDDLOptions
@@ -548,6 +552,7 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 		mlDataFrameAnalytics:          make(map[string]map[string]any),
 		mlModelDeployments:            make(map[string]map[string]any),
 		mlModelAliases:                make(map[string]string),
+		osMLModels:                    make(map[string]map[string]any),
 		securityProfiles:              make(map[string]map[string]any),
 		securitySettings:              make(map[string]any),
 		geoipDatabases:                make(map[string]map[string]any),
@@ -5234,7 +5239,13 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 	if len(req.Aliases) > 0 {
 		resolvedAliases := make(map[string]map[string]any, len(req.Aliases))
 		for rawAl, rawMeta := range req.Aliases {
-			resolvedAliases[resolveESIndexDateMathR62Search(rawAl)] = rawMeta
+			al := resolveESIndexDateMathR62Search(rawAl)
+			if !s.checkItemRBACR68(r, al, []string{"manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", al))
+				return
+			}
+			resolvedAliases[al] = rawMeta
 		}
 		req.Aliases = resolvedAliases
 	}

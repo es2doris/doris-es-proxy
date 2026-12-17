@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound17_MetricAndBucketScriptAggregations(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r17_aggs", `{
@@ -246,6 +247,7 @@ func TestRound17_MetricAndBucketScriptAggregations(t *testing.T) {
 }
 
 func TestRound17_TopLevelMinScoreAndExplainParity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r17_minscore", `{
@@ -338,6 +340,7 @@ func TestRound17_TopLevelMinScoreAndExplainParity(t *testing.T) {
 }
 
 func TestRound17_RuntimeFunctionScoreFieldValueFactorAndAliasScriptFilter(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r17_fscore", `{
@@ -441,6 +444,7 @@ func TestRound17_RuntimeFunctionScoreFieldValueFactorAndAliasScriptFilter(t *tes
 }
 
 func TestRound17_SortUnmappedTypeAndScriptSortMissing(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r17_sort", `{
@@ -551,6 +555,7 @@ func TestRound17_SortUnmappedTypeAndScriptSortMissing(t *testing.T) {
 }
 
 func TestRound17_TranspilerLuceneDateNanosVariantAndNestedKeyword(t *testing.T) {
+	t.Parallel()
 	rawMapping := []byte(`{
 		"dynamic": false,
 		"properties": {
@@ -683,6 +688,7 @@ func TestRound17_TranspilerLuceneDateNanosVariantAndNestedKeyword(t *testing.T) 
 }
 
 func TestRound17_PainlessEngineHardening(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"path": "a/b/c",
 		"csv":  "x,y;z",
@@ -757,6 +763,7 @@ func TestRound17_PainlessEngineHardening(t *testing.T) {
 }
 
 func TestRound17_IngestProcessorsHardening(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Simulate grok (optional capture group + ECS bracket field + integer/bool coercion),

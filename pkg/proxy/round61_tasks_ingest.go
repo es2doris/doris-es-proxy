@@ -3117,7 +3117,14 @@ var (
 	errRemoteReindexSSRFBlockedRound62 = errors.New("remote reindex blocked disallowed IP address")
 	cgnatPrefixRound62                 = netip.MustParsePrefix("100.64.0.0/10")
 	ipv4ThisNetPrefixRound62           = netip.MustParsePrefix("0.0.0.0/8")
+	ipv4BenchPrefixRound80             = netip.MustParsePrefix("198.18.0.0/15")
+	ipv4ProtoPrefixRound80             = netip.MustParsePrefix("192.0.0.0/24")
 	ipv4ReservedPrefixRound62          = netip.MustParsePrefix("240.0.0.0/4")
+	ipv6NAT64WellKnownRound80          = netip.MustParsePrefix("64:ff9b::/96")
+	ipv6NAT64LocalRound80              = netip.MustParsePrefix("64:ff9b:1::/48")
+	ipv66to4PrefixRound80              = netip.MustParsePrefix("2002::/16")
+	ipv6TeredoPrefixRound80            = netip.MustParsePrefix("2001::/32")
+	ipv6V4CompatPrefixRound80          = netip.MustParsePrefix("::/96")
 )
 
 func isBlockedRemoteReindexIPRound62(rawAddr netip.Addr) bool {
@@ -3133,7 +3140,10 @@ func isBlockedRemoteReindexIPRound62(rawAddr netip.Addr) bool {
 		ip.IsUnspecified() {
 		return true
 	}
-	if ip.Is4() && (cgnatPrefixRound62.Contains(ip) || ipv4ThisNetPrefixRound62.Contains(ip) || ipv4ReservedPrefixRound62.Contains(ip)) {
+	if ip.Is4() && (cgnatPrefixRound62.Contains(ip) || ipv4ThisNetPrefixRound62.Contains(ip) || ipv4BenchPrefixRound80.Contains(ip) || ipv4ProtoPrefixRound80.Contains(ip) || ipv4ReservedPrefixRound62.Contains(ip)) {
+		return true
+	}
+	if ip.Is6() && (ipv6NAT64WellKnownRound80.Contains(ip) || ipv6NAT64LocalRound80.Contains(ip) || ipv66to4PrefixRound80.Contains(ip) || ipv6TeredoPrefixRound80.Contains(ip) || ipv6V4CompatPrefixRound80.Contains(ip)) {
 		return true
 	}
 	return false

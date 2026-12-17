@@ -1143,7 +1143,7 @@ func (t *Transpiler) compileBoosting(bq *esast.BoostingQuery, scoring bool, nctx
 	}
 	scoreSQL := "1.0"
 	if scoring {
-		if queryContainsScript(&bq.Negative) || queryContainsScript(&bq.Positive) {
+		if queryContainsScript(&bq.Negative) || queryContainsScript(&bq.Positive) || containsSQLSubqueryR80(neg.EffectiveSafeWhere()) {
 			scoreSQL = pos.ScoreSQL
 		} else {
 			negCond := neg.EffectiveSafeWhere()
@@ -1402,8 +1402,8 @@ func (t *Transpiler) compileBool(b *esast.BoolQuery, scoring bool, nctx *nestedC
 			continue
 		}
 		var negW string
-		if c.UsesFulltextMatch || strings.Contains(c.WhereSQL, "MATCH_") || strings.Contains(c.WhereSQL, "SEARCH(") {
-			// Doris BE does not allow MATCH_* inside COALESCE(...)
+		if c.UsesFulltextMatch || strings.Contains(c.WhereSQL, "MATCH_") || strings.Contains(c.WhereSQL, "SEARCH(") || containsSQLSubqueryR80(c.WhereSQL) {
+			// Doris BE does not allow MATCH_* or subqueries inside COALESCE(...)
 			negW = negateFulltextWhereSQL(c.WhereSQL)
 		} else if c.WhereSQL == "TRUE" || c.WhereSQL == "(TRUE)" {
 			negW = "FALSE"
@@ -1417,7 +1417,7 @@ func (t *Transpiler) compileBool(b *esast.BoolQuery, scoring bool, nctx *nestedC
 		}
 		conjuncts = append(conjuncts, negW)
 		sw := c.EffectiveSafeWhere()
-		if strings.Contains(sw, "MATCH_") || strings.Contains(sw, "SEARCH(") {
+		if strings.Contains(sw, "MATCH_") || strings.Contains(sw, "SEARCH(") || containsSQLSubqueryR80(sw) {
 			safeConjuncts = append(safeConjuncts, negateFulltextWhereSQL(sw))
 		} else if sw == "TRUE" || sw == "(TRUE)" {
 			safeConjuncts = append(safeConjuncts, "FALSE")
@@ -1465,16 +1465,38 @@ func (t *Transpiler) compileBool(b *esast.BoolQuery, scoring bool, nctx *nestedC
 				safeConjuncts = append(safeConjuncts, fmt.Sprintf("(%s)", strings.Join(safeDisjuncts, " AND ")))
 				usesFT = usesFT || shouldUsesFT
 			} else {
-				var intCasts []string
+				hasSubqueryDisj := false
 				for _, sd := range safeDisjuncts {
-					intCasts = append(intCasts, fmt.Sprintf("CAST(COALESCE(%s, FALSE) AS INT)", sd))
+					if containsSQLSubqueryR80(sd) {
+						hasSubqueryDisj = true
+						break
+					}
 				}
-				msmCond := fmt.Sprintf("((%s) >= %d)", strings.Join(intCasts, " + "), minShould)
-				joined := fmt.Sprintf("(%s)", strings.Join(disjuncts, " OR "))
-				recordPosClause(joined)
-				conjuncts = append(conjuncts, joined, msmCond)
-				safeConjuncts = append(safeConjuncts, msmCond)
-				usesFT = usesFT || shouldUsesFT
+				if hasSubqueryDisj {
+					if combSQL, okComb := buildMinShouldMatchCombinationsR80(disjuncts, minShould); okComb {
+						safeCombSQL, _ := buildMinShouldMatchCombinationsR80(safeDisjuncts, minShould)
+						recordPosClause(combSQL)
+						conjuncts = append(conjuncts, combSQL)
+						safeConjuncts = append(safeConjuncts, safeCombSQL)
+					} else {
+						joined := fmt.Sprintf("(%s)", strings.Join(disjuncts, " OR "))
+						recordPosClause(joined)
+						conjuncts = append(conjuncts, joined)
+						safeConjuncts = append(safeConjuncts, fmt.Sprintf("(%s)", strings.Join(safeDisjuncts, " OR ")))
+					}
+					usesFT = usesFT || shouldUsesFT
+				} else {
+					var intCasts []string
+					for _, sd := range safeDisjuncts {
+						intCasts = append(intCasts, fmt.Sprintf("CAST(COALESCE(%s, FALSE) AS INT)", sd))
+					}
+					msmCond := fmt.Sprintf("((%s) >= %d)", strings.Join(intCasts, " + "), minShould)
+					joined := fmt.Sprintf("(%s)", strings.Join(disjuncts, " OR "))
+					recordPosClause(joined)
+					conjuncts = append(conjuncts, joined, msmCond)
+					safeConjuncts = append(safeConjuncts, msmCond)
+					usesFT = usesFT || shouldUsesFT
+				}
 			}
 		}
 	}
@@ -3060,8 +3082,46 @@ func (t *Transpiler) compileCombinedFields(cf *esast.CombinedFieldsQuery, scorin
 // negateBoolClauseSQLR66 negates a compiled boolean predicate for bool must_not and Painless empty checks.
 // Single-column `col IS NOT NULL` checks compile directly to `col IS NULL` so Doris 4.1.3 evaluates
 // null-bitmap predicates natively without `NOT COALESCE(..., FALSE)` wrapper indirection.
+func containsSQLSubqueryR80(expr string) bool {
+	upper := strings.ToUpper(expr)
+	return strings.Contains(upper, "IN (SELECT ") || strings.Contains(upper, "EXISTS (SELECT ")
+}
+
+func buildMinShouldMatchCombinationsR80(clauses []string, k int) (string, bool) {
+	n := len(clauses)
+	if k <= 0 || k > n || n > 10 {
+		return "", false
+	}
+	var combos []string
+	var cur []string
+	var rec func(idx int) bool
+	rec = func(idx int) bool {
+		if len(cur) == k {
+			combos = append(combos, "("+strings.Join(cur, " AND ")+")")
+			return len(combos) <= 64
+		}
+		if idx >= n || len(cur)+(n-idx) < k {
+			return true
+		}
+		cur = append(cur, clauses[idx])
+		ok := rec(idx + 1)
+		cur = cur[:len(cur)-1]
+		if !ok {
+			return false
+		}
+		return rec(idx + 1)
+	}
+	if !rec(0) || len(combos) == 0 {
+		return "", false
+	}
+	return "(" + strings.Join(combos, " OR ") + ")", true
+}
+
 func negateBoolClauseSQLR66(expr string) string {
 	trimmed := unwrapOuterBalancedSQLParens(expr)
+	if containsSQLSubqueryR80(trimmed) {
+		return fmt.Sprintf("NOT (%s)", trimmed)
+	}
 	if strings.HasSuffix(trimmed, " IS NOT NULL") {
 		colExpr := strings.TrimSpace(strings.TrimSuffix(trimmed, " IS NOT NULL"))
 		if len(colExpr) >= 3 && strings.HasPrefix(colExpr, "`") && strings.HasSuffix(colExpr, "`") {
@@ -3384,7 +3444,7 @@ func negateFulltextWhereSQL(whereSQL string) string {
 			return fmt.Sprintf("(%s IS NULL OR NOT (%s))", lhs, trimmed)
 		}
 	}
-	if strings.HasPrefix(strings.ToUpper(trimmed), "SEARCH(") || strings.Contains(trimmed, "MATCH_") || strings.Contains(trimmed, "SEARCH(") {
+	if strings.HasPrefix(strings.ToUpper(trimmed), "SEARCH(") || strings.Contains(trimmed, "MATCH_") || strings.Contains(trimmed, "SEARCH(") || containsSQLSubqueryR80(trimmed) {
 		return fmt.Sprintf("NOT (%s)", trimmed)
 	}
 	return fmt.Sprintf("NOT COALESCE((%s), FALSE)", trimmed)
@@ -3850,7 +3910,8 @@ func (t *Transpiler) compileScriptScore(ss *esast.ScriptScoreQuery, scoring bool
 	whereSQL := base.WhereSQL
 	safeWhereSQL := base.EffectiveSafeWhere()
 	if ss.MinScore != nil && (ss.Script == nil || scriptCompiled) && !queryContainsScript(ss.Query) && !queryContainsNestedScoring(ss.Query) {
-		minScoreCond := fmt.Sprintf("((%s >= %.4f) OR (%s <= -1e307))", scoreSQL, *ss.MinScore, scoreSQL)
+		minStr := strconv.FormatFloat(*ss.MinScore, 'g', -1, 64)
+		minScoreCond := fmt.Sprintf("((%s >= %s) OR (%s <= -1e307))", scoreSQL, minStr, scoreSQL)
 		if whereSQL == "" || whereSQL == "TRUE" {
 			whereSQL = minScoreCond
 		} else {
@@ -4467,7 +4528,7 @@ func (t *Transpiler) compileFunctionScore(fs *esast.FunctionScoreQuery, nctx *ne
 			base.ScoreSQL = fmt.Sprintf("(%.4f * (%s))", *fs.Boost, base.ScoreSQL)
 		}
 		if fs.MinScore != nil && !queryContainsScript(fs.Query) && !queryContainsNestedScoring(fs.Query) {
-			minCond := fmt.Sprintf("(%s >= %.4f)", base.ScoreSQL, *fs.MinScore)
+			minCond := fmt.Sprintf("(%s >= %s)", base.ScoreSQL, strconv.FormatFloat(*fs.MinScore, 'g', -1, 64))
 			base.WhereSQL = fmt.Sprintf("(%s) AND %s", base.WhereSQL, minCond)
 			base.SafeWhereSQL = fmt.Sprintf("(%s) AND %s", base.EffectiveSafeWhere(), minCond)
 		}
@@ -4591,20 +4652,29 @@ func (t *Transpiler) compileFunctionScore(fs *esast.FunctionScoreQuery, nctx *ne
 		if fn.Filter != nil {
 			cond := t.CompileQuery(fn.Filter, true, nctx)
 			condExpr := cond.EffectiveSafeWhere()
-			filterCondExprs = append(filterCondExprs, condExpr)
-			activeFilterConds = append(activeFilterConds, fmt.Sprintf("(%s)", condExpr))
-			elseVal := "0.0"
-			if isMultiplyMode {
-				elseVal = "1.0"
-			} else if scoreMode == "max" {
-				elseVal = "-1e300"
-			} else if scoreMode == "min" {
-				elseVal = "1e308"
-			}
-			fExpr := fmt.Sprintf("(CASE WHEN %s THEN %s ELSE %s END)", condExpr, valExpr, elseVal)
-			funcExprs = append(funcExprs, fExpr)
-			if canProduceSentinel {
-				domainSentinelConds = append(domainSentinelConds, fmt.Sprintf("(%s <= -1e307)", fExpr))
+			if containsSQLSubqueryR80(condExpr) {
+				hasUnfilteredFunc = true
+				filterCondExprs = append(filterCondExprs, "")
+				funcExprs = append(funcExprs, valExpr)
+				if canProduceSentinel {
+					domainSentinelConds = append(domainSentinelConds, fmt.Sprintf("(%s <= -1e307)", valExpr))
+				}
+			} else {
+				filterCondExprs = append(filterCondExprs, condExpr)
+				activeFilterConds = append(activeFilterConds, fmt.Sprintf("(%s)", condExpr))
+				elseVal := "0.0"
+				if isMultiplyMode {
+					elseVal = "1.0"
+				} else if scoreMode == "max" {
+					elseVal = "-1e300"
+				} else if scoreMode == "min" {
+					elseVal = "1e308"
+				}
+				fExpr := fmt.Sprintf("(CASE WHEN %s THEN %s ELSE %s END)", condExpr, valExpr, elseVal)
+				funcExprs = append(funcExprs, fExpr)
+				if canProduceSentinel {
+					domainSentinelConds = append(domainSentinelConds, fmt.Sprintf("(%s <= -1e307)", fExpr))
+				}
 			}
 		} else {
 			hasUnfilteredFunc = true
@@ -4710,9 +4780,10 @@ func (t *Transpiler) compileFunctionScore(fs *esast.FunctionScoreQuery, nctx *ne
 	whereSQL := base.WhereSQL
 	safeWhereSQL := base.EffectiveSafeWhere()
 	if fs.MinScore != nil && !hasUncompilableScriptFn && !queryContainsScript(fs.Query) && !queryContainsNestedScoring(fs.Query) {
-		minScoreCond := fmt.Sprintf("(%s >= %.4f)", finalScore, *fs.MinScore)
+		minStr := strconv.FormatFloat(*fs.MinScore, 'g', -1, 64)
+		minScoreCond := fmt.Sprintf("(%s >= %s)", finalScore, minStr)
 		if len(domainSentinelConds) > 0 {
-			minScoreCond = fmt.Sprintf("((%s >= %.4f) OR (%s <= -1e307))", finalScore, *fs.MinScore, finalScore)
+			minScoreCond = fmt.Sprintf("((%s >= %s) OR (%s <= -1e307))", finalScore, minStr, finalScore)
 		}
 		if whereSQL == "" || whereSQL == "TRUE" {
 			whereSQL = minScoreCond

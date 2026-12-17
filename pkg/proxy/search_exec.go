@@ -1419,6 +1419,9 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 			wg.Add(1)
 			go func(idx int, itemPtr *msearchParsedItemR79) {
 				defer func() {
+					if rec := recover(); rec != nil {
+						responses[idx] = buildMSearchErrItem(http.StatusInternalServerError, "search_phase_execution_exception", fmt.Sprintf("search panic: %v", rec), "")
+					}
 					<-sem
 					wg.Done()
 				}()
@@ -1788,6 +1791,7 @@ func (s *Server) executeSearchRequest(
 	shardReqCacheEnabled := s.isShardRequestCacheEnabledForSearchR63(httpReq, targets, req, rawSearchBody, aliasHasNow, bypassCache)
 	var shardReqCacheKey string
 	var queryCacheAuthScope string
+	var queryCacheDigest QueryCacheDigestKeyR80
 	var preAuthDigest string
 	if execMeta != nil {
 		preAuthDigest = execMeta.precomputedAuthDigest
@@ -1824,8 +1828,9 @@ func (s *Server) executeSearchRequest(
 		if queryCacheAuthScope == "" {
 			queryCacheAuthScope = s.buildQueryCacheAuthScopeR66(httpReq)
 		}
+		queryCacheDigest = s.queryCache.BuildKeyDigestForAuthWithParams(cacheTargets, req, queryCacheAuthScope, nil)
 		if execMeta != nil && execMeta.allowRawCacheJSON && (req == nil || req.PIT == nil) {
-			if cachedRaw, cachedUnindexed, hit := s.queryCache.GetRawWithMetaForAuth(cacheTargets, req, queryCacheAuthScope); hit {
+			if cachedRaw, cachedUnindexed, hit := s.queryCache.GetRawByDigestWithMeta(queryCacheDigest); hit {
 				if len(cachedUnindexed) > 0 && len(targets) > 0 {
 					threshold := s.getAutoPromoteThreshold()
 					toPromote := s.slowTracker.recordWithThreshold(SlowQueryEntry{
@@ -1841,7 +1846,7 @@ func (s *Server) executeSearchRequest(
 				execMeta.cachedRawJSON = cachedRaw
 				return nil, http.StatusOK, "", ""
 			}
-		} else if cachedResp, cachedUnindexed, hit := s.queryCache.GetWithMetaForAuth(cacheTargets, req, queryCacheAuthScope); hit {
+		} else if cachedResp, cachedUnindexed, hit := s.queryCache.GetByDigestWithMeta(queryCacheDigest); hit {
 			cachedResp["took"] = int64(1)
 			if len(cachedUnindexed) > 0 && len(targets) > 0 {
 				threshold := s.getAutoPromoteThreshold()
@@ -2170,9 +2175,21 @@ func (s *Server) executeSearchRequest(
 			effOffsetSorts := transpiler.EffectiveSortsForRequest(req)
 			trackScoresOffset := req != nil && req.TrackScores != nil && *req.TrackScores
 			omitScoresOffset := len(effOffsetSorts) > 0 && !sortSpecsUseScore(effOffsetSorts) && !trackScoresOffset
-			if !queryHasNestedScoring(req.Query) && from > 0 && len(req.IndicesBoost) == 0 && len(s.getUnrefreshedDocsForIndex(indexName)) == 0 &&
+			canPushSingleOffset := from > 0 &&
+				!queryHasNestedScoring(req.Query) &&
+				!queryHasRuntimeScript(req.Query) &&
 				(omitScoresOffset || req.Query == nil || isPureMatchAllQueryR64(req.Query)) &&
-				len(req.Suggest) == 0 && !req.Profile && len(req.EffectiveAggs()) == 0 {
+				req.MinScore == nil &&
+				req.Collapse == nil &&
+				len(req.KNN) == 0 &&
+				rescoreWin == 0 &&
+				req.PostFilter == nil &&
+				len(req.IndicesBoost) == 0 &&
+				len(s.getUnrefreshedDocsForIndex(indexName)) == 0 &&
+				len(req.Suggest) == 0 &&
+				!req.Profile &&
+				len(req.EffectiveAggs()) == 0
+			if canPushSingleOffset {
 				fromCopy := from
 				sizeCopy := size
 				subReq.From = &fromCopy
@@ -2225,6 +2242,18 @@ func (s *Server) executeSearchRequest(
 			}
 		}
 		s.populateCorpusBM25StatsIfNeededR66(ctx, sqlSchema, subReqPtr, &trOpts)
+		trOpts.MultiIndex = len(targets) > 1
+		_, hasFLS := flsRules[indexName]
+		if subReqPtr != nil && subReqPtr.Source != nil && subReqPtr.Source.Disabled &&
+			subReqPtr.Highlight == nil && len(subReqPtr.ScriptFields) == 0 &&
+			len(subReqPtr.Fields) == 0 && subReqPtr.StoredFields == nil && len(subReqPtr.DocvalueFields) == 0 &&
+			!hasRuntimeMappings && !idxNeedsSpatial && !needsRuntimeScriptEval &&
+			subReqPtr.Collapse == nil && subReqPtr.PostFilter == nil && len(subReqPtr.Rescore) == 0 &&
+			aliasFilters[indexName] == nil && !hasFLS &&
+			(rawIdxSchema == nil || !rawIdxSchema.SyntheticSource) &&
+			canSkipSourceForSortsR80(subReqPtr.Sort, sqlSchema) {
+			trOpts.SkipSourceColumn = true
+		}
 		tr := transpiler.NewTranspiler(sqlSchema, trOpts)
 		plan, err := tr.BuildSearchPlan(subReqPtr)
 		if err != nil {
@@ -2323,7 +2352,13 @@ func (s *Server) executeSearchRequest(
 			if plan.HitsSQL != "" {
 				wg.Add(1)
 				go func() {
-					defer wg.Done()
+					defer func() {
+						if rec := recover(); rec != nil {
+							hitsErr = fmt.Errorf("search worker panic: %v", rec)
+							qCancel()
+						}
+						wg.Done()
+					}()
 					hits, hitsErr = s.backend.QueryHits(qHitsCtx, plan.HitsSQL)
 					if hitsErr != nil && !isTableNotFoundError(hitsErr) {
 						qCancel()
@@ -2333,7 +2368,13 @@ func (s *Server) executeSearchRequest(
 			if plan.AggsSQL != "" {
 				wg.Add(1)
 				go func() {
-					defer wg.Done()
+					defer func() {
+						if rec := recover(); rec != nil {
+							aggsErr = fmt.Errorf("aggs worker panic: %v", rec)
+							qCancel()
+						}
+						wg.Done()
+					}()
 					aggRows, aggsErr = s.backend.QueryAggs(qCtx, plan.AggsSQL)
 					if aggsErr != nil && !isTableNotFoundError(aggsErr) {
 						qCancel()
@@ -2344,22 +2385,32 @@ func (s *Server) executeSearchRequest(
 				fetchedSACountSync = true
 				wg.Add(1)
 				go func() {
-					defer wg.Done()
+					defer func() {
+						if rec := recover(); rec != nil {
+							saCountErr = fmt.Errorf("sa_count worker panic: %v", rec)
+						}
+						wg.Done()
+					}()
 					saCountRows, saCountErr = s.backend.QueryAggs(qCtx, saCountSQL)
 				}()
 			}
 			if rowsBackend != nil {
 				wg.Add(1)
 				go func() {
-					defer wg.Done()
+					defer func() {
+						if rec := recover(); rec != nil {
+							collapseMaxErr = fmt.Errorf("collapse_max worker panic: %v", rec)
+						}
+						wg.Done()
+					}()
 					collapseMaxRows, collapseMaxErr = rowsBackend.QueryRows(qCtx, plan.CollapseMaxScoreSQL)
 				}()
 			}
 			wg.Wait()
 			qCancel()
-		} else if plan.HitsSQL != "" {
+		} else if s.backend != nil && plan.HitsSQL != "" {
 			hits, hitsErr = s.backend.QueryHits(hitsCtx, plan.HitsSQL)
-		} else if plan.AggsSQL != "" {
+		} else if s.backend != nil && plan.AggsSQL != "" {
 			aggRows, aggsErr = s.backend.QueryAggs(targetCtx, plan.AggsSQL)
 		}
 
@@ -2937,7 +2988,18 @@ func (s *Server) executeSearchRequest(
 					if i >= len(targets) {
 						return
 					}
-					res := runTarget(fanoutCtx, targets[i])
+					res := func() (out targetSearchResR68) {
+						defer func() {
+							if rec := recover(); rec != nil {
+								out = targetSearchResR68{
+									errStatus: http.StatusInternalServerError,
+									errType:   "search_phase_execution_exception",
+									errReason: fmt.Sprintf("search fanout panic: %v", rec),
+								}
+							}
+						}()
+						return runTarget(fanoutCtx, targets[i])
+					}()
 					targetResults[i] = res
 					if res.errStatus != 0 {
 						fanoutCancel()
@@ -3214,6 +3276,7 @@ func (s *Server) executeSearchRequest(
 		return h
 	}
 	preloadedAggDocs := make(map[string]*HitRow)
+	batchQueriedByIdx := make(map[string]map[string]bool)
 	if len(allAggRows) > 0 && s.backend != nil && req != nil {
 		effAggsForBatch := req.EffectiveAggs()
 		haveHits := make(map[string]bool, len(allHits)+len(allFetchedHits))
@@ -3277,6 +3340,11 @@ func (s *Server) executeSearchRequest(
 			if bErr != nil {
 				continue
 			}
+			qMap := make(map[string]bool, len(batchIDs))
+			for _, bid := range batchIDs {
+				qMap[bid] = true
+			}
+			batchQueriedByIdx[tName] = qMap
 			for id, h := range batchDocs {
 				cp := h
 				preloadedAggDocs[tName+"\x00"+id] = &cp
@@ -3361,6 +3429,9 @@ func (s *Server) executeSearchRequest(
 				if scored := scoreAggDocLookupHit(tName, tSchema, &cp); scored != nil {
 					return scored
 				}
+				continue
+			}
+			if qMap := batchQueriedByIdx[tName]; qMap != nil && qMap[docID] {
 				continue
 			}
 			if h, found, err := s.backend.GetDocByID(s.pointLookupCtxR79(ctx, tSchema), tSchema.DorisDB, tSchema.DorisTable, docID); err == nil && found && h != nil {
@@ -3739,7 +3810,11 @@ func (s *Server) executeSearchRequest(
 			s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
 		}
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
-		s.queryCache.PutWithMetaForAuth(cacheTargets, req, queryCacheAuthScope, resp, allUnindexedFields)
+		if queryCacheDigest.Valid {
+			s.queryCache.PutWithMetaByDigest(queryCacheDigest, cacheTargets, resp, allUnindexedFields)
+		} else {
+			s.queryCache.PutWithMetaForAuth(cacheTargets, req, queryCacheAuthScope, resp, allUnindexedFields)
+		}
 	}
 	return resp, http.StatusOK, "", ""
 }
@@ -4217,7 +4292,7 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 						entry = docCache[cacheKey]
 					}
 					if entry == nil {
-						_ = s.coalescer.FlushTable(ctx, lookupSchema.DorisTable)
+						_ = s.coalescer.FlushTableIfDocPending(ctx, lookupSchema.DorisTable, lookup.ID)
 						hit, found, err := s.backend.GetDocByID(s.pointLookupCtxR79(ctx, lookupSchema), lookupSchema.DorisDB, lookupSchema.DorisTable, lookup.ID)
 						if err == nil {
 							if st := s.getOrCreateIndexLiveStats(lookupIdx); st != nil {
@@ -7090,6 +7165,26 @@ func trackTotalHitsThreshold(req *esast.SearchRequest) (int64, bool) {
 		}
 	}
 	return 0, false
+}
+
+func canSkipSourceForSortsR80(sorts []esast.SortSpec, sc *schema.IndexSchema) bool {
+	for _, sp := range sorts {
+		f := strings.TrimSpace(sp.Entry.Field)
+		if f == "" || f == "_id" || f == "_doc" || f == "_score" || f == "_shard_doc" {
+			continue
+		}
+		if f == "_geo_distance" || sp.Entry.Script != nil || sp.Entry.Nested != nil {
+			return false
+		}
+		if sc == nil {
+			return false
+		}
+		b := sc.ResolveEffectiveField(f, true)
+		if b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func preScaleRateAggRows(aggs map[string]esast.AggSpec, prefix string, histSpec *esast.AggSpec, bucketsByAgg map[string][]AggRow, idxSchema *schema.IndexSchema) {

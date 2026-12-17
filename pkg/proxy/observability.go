@@ -1145,7 +1145,7 @@ func ensureRequestIDWireR67(w http.ResponseWriter, r *http.Request) (*http.Reque
 	if w != nil && w.Header().Get("X-Request-ID") == "" {
 		w.Header().Set("X-Request-ID", reqID)
 	}
-	tp := r.Header.Get("traceparent")
+	tp := sanitizeRequestIDR67(r.Header.Get("traceparent"))
 	opq := sanitizeRequestIDR67(r.Header.Get("X-Opaque-Id"))
 	if opq != "" && w != nil && w.Header().Get("X-Opaque-Id") == "" {
 		w.Header().Set("X-Opaque-Id", opq)

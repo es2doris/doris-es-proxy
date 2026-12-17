@@ -571,22 +571,10 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 		if owner == "" {
 			owner = "elastic"
 		}
-		var ownerRoles []string
-		if ownerObj := s.securityUsers[owner]; ownerObj != nil {
-			if enabled, hasEnabled := ownerObj["enabled"].(bool); hasEnabled && !enabled {
-				s.mu.RUnlock()
-				return nil, false, http.StatusUnauthorized, "unable to authenticate ApiKey owner [" + owner + "] for REST request [" + r.URL.Path + "]"
-			}
-			ownerRoles = extractRolesListFromAnyR67(ownerObj["roles"])
-		} else if owner == "elastic" || (s.AllowTestFixtureAuth() && (owner == "test_admin" || owner == "x_pack_rest_user")) {
-			ownerRoles = []string{"superuser"}
-		} else if s.AllowTestFixtureAuth() {
-			if entRoles := builtinFixtureUserRolesR68(owner); len(entRoles) > 0 {
-				ownerRoles = entRoles
-			}
-		}
-		if ownerRoles == nil {
-			ownerRoles = []string{}
+		ownerRoles, okOwner := s.resolveLiveAPIKeyOwnerRolesLockedR80(owner, basicUser)
+		if !okOwner {
+			s.mu.RUnlock()
+			return nil, false, http.StatusUnauthorized, "unable to authenticate ApiKey owner [" + owner + "] for REST request [" + r.URL.Path + "]"
 		}
 		var roleDescs map[string]any
 		hasRoleDescs, _ := kObj["__has_role_descriptors"].(bool)
@@ -1122,15 +1110,50 @@ func (s *Server) purgeSecuritySessionsForUserLockedR79(username string) {
 	}
 }
 
+func (s *Server) resolveLiveAPIKeyOwnerRolesLockedR80(owner, basicUser string) ([]string, bool) {
+	if owner == "" {
+		owner = "elastic"
+	}
+	if ownerObj := s.securityUsers[owner]; ownerObj != nil {
+		if enabled, hasEnabled := ownerObj["enabled"].(bool); hasEnabled && !enabled {
+			return nil, false
+		}
+		roles := extractRolesListFromAnyR67(ownerObj["roles"])
+		if roles == nil {
+			roles = []string{}
+		}
+		return roles, true
+	}
+	if basicUser != "" && owner == basicUser {
+		return []string{"superuser"}, true
+	}
+	if s.AllowTestFixtureAuth() {
+		if owner == "test_admin" || owner == "x_pack_rest_user" {
+			return []string{"superuser"}, true
+		}
+		if entRoles := builtinFixtureUserRolesR68(owner); len(entRoles) > 0 {
+			return entRoles, true
+		}
+	}
+	if len(s.securityUsers) > 0 || (basicUser != "" && owner != basicUser) || owner != "elastic" {
+		return nil, false
+	}
+	return []string{"superuser"}, true
+}
+
 func (s *Server) computeAPIKeyOwnerLimitedByLockedR68(owner string) ([]any, string) {
 	if owner == "" {
 		owner = "elastic"
 	}
-	var roleNames []string
-	if ownerObj := s.securityUsers[owner]; ownerObj != nil {
-		roleNames = extractRolesListFromAnyR67(ownerObj["roles"])
-	} else if owner == "elastic" || (s.AllowTestFixtureAuth() && (owner == "test_admin" || owner == "x_pack_rest_user")) {
-		roleNames = []string{"superuser"}
+	basicUser := ""
+	if s.securityUsers[owner] == nil {
+		s.authMu.RLock()
+		basicUser = s.basicAuthUser
+		s.authMu.RUnlock()
+	}
+	roleNames, okOwner := s.resolveLiveAPIKeyOwnerRolesLockedR80(owner, basicUser)
+	if !okOwner {
+		roleNames = []string{}
 	}
 	sort.Strings(roleNames)
 	out := make([]any, 0, len(roleNames))
@@ -3285,6 +3308,49 @@ func (s *Server) resolveFLSRulesByTargetForRawWithSearchAppLockedR76(roleMaps []
 			rulesByIdx[tgt] = flsRuleR68{hasGrant: hasGrant, grants: grSlice, excepts: mergedExcepts}
 		}
 	}
+	for tgt, rule := range rulesByIdx {
+		sc := s.indices[tgt]
+		if sc == nil || len(sc.Fields) == 0 {
+			continue
+		}
+		var seenExcepts map[string]bool
+		addAliasExcept := func(p string) {
+			if seenExcepts == nil {
+				seenExcepts = make(map[string]bool, len(rule.excepts)+4)
+				for _, ex := range rule.excepts {
+					seenExcepts[ex] = true
+				}
+			}
+			if !seenExcepts[p] {
+				seenExcepts[p] = true
+				rule.excepts = append(rule.excepts, p)
+			}
+		}
+		for fieldName, b := range sc.Fields {
+			if b.AliasTarget == "" {
+				continue
+			}
+			resolvedTarget := b.AliasTarget
+			for hops := 0; hops < 16; hops++ {
+				nextB, okNext := sc.Fields[resolvedTarget]
+				if !okNext || nextB.AliasTarget == "" {
+					break
+				}
+				resolvedTarget = nextB.AliasTarget
+			}
+			if !flsRuleAllowsFieldR74(b.AliasTarget, rule) || !flsRuleAllowsFieldR74(resolvedTarget, rule) {
+				addAliasExcept(fieldName)
+				baseAlias := strings.TrimSuffix(fieldName, ".keyword")
+				if baseAlias != "" && baseAlias != fieldName {
+					addAliasExcept(baseAlias)
+				}
+				if baseAlias != "" {
+					addAliasExcept(baseAlias + ".*")
+				}
+			}
+		}
+		rulesByIdx[tgt] = rule
+	}
 	return rulesByIdx
 }
 
@@ -4650,6 +4716,11 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 		return r, false
 	}
 	if runAs := strings.TrimSpace(r.Header.Get("es-security-runas-user")); runAs != "" {
+		if strings.EqualFold(principal.authType, "api_key") && (len(principal.roleDescriptors) > 0 || principal.hasRoleDescriptors) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/security/run_as] is unauthorized for restricted api key [%s]", principal.apiKeyID))
+			return r, false
+		}
 		s.mu.RLock()
 		if !s.principalRunAsAllowedLockedR67(principal, runAs) {
 			s.mu.RUnlock()
@@ -4657,6 +4728,7 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				fmt.Sprintf("action [indices:admin/security/run_as] is unauthorized for user [%s] to run_as [%s]", principal.username, runAs))
 			return r, false
 		}
+		isAPIKeyCaller := strings.EqualFold(principal.authType, "api_key")
 		if runAs != principal.username {
 			runAsObj := s.securityUsers[runAs]
 			if runAsObj == nil {
@@ -4674,12 +4746,19 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				cp.metadata = map[string]any{}
 				cp.roleDescriptors = nil
 				cp.hasRoleDescriptors = false
-				cp.apiKeyID = ""
-				cp.apiKeyName = ""
-				cp.authType = "basic"
-				cp.realm = "default_native"
-				cp.isServiceToken = false
-				cp.isStaticAdmin = true
+				if isAPIKeyCaller {
+					cp.authType = principal.authType
+					cp.apiKeyID = principal.apiKeyID
+					cp.apiKeyName = principal.apiKeyName
+					cp.isStaticAdmin = false
+				} else {
+					cp.apiKeyID = ""
+					cp.apiKeyName = ""
+					cp.authType = "basic"
+					cp.realm = "default_native"
+					cp.isServiceToken = false
+					cp.isStaticAdmin = true
+				}
 				principal = &cp
 			} else {
 				if enabled, hasEnabled := runAsObj["enabled"].(bool); hasEnabled && !enabled {
@@ -4695,10 +4774,6 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				}
 				cp.fullName = ""
 				cp.email = ""
-				cp.apiKeyID = ""
-				cp.apiKeyName = ""
-				cp.authType = "REALM"
-				cp.realm = "default_native"
 				if fn, okFN := runAsObj["full_name"].(string); okFN {
 					cp.fullName = fn
 				}
@@ -4712,6 +4787,16 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				}
 				cp.roleDescriptors = nil
 				cp.hasRoleDescriptors = false
+				if isAPIKeyCaller {
+					cp.authType = principal.authType
+					cp.apiKeyID = principal.apiKeyID
+					cp.apiKeyName = principal.apiKeyName
+				} else {
+					cp.apiKeyID = ""
+					cp.apiKeyName = ""
+					cp.authType = "REALM"
+					cp.realm = "default_native"
+				}
 				cp.isServiceToken = false
 				cp.isStaticAdmin = false
 				principal = &cp

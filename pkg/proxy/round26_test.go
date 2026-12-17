@@ -57,6 +57,7 @@ func doRound26Req(t *testing.T, srv *Server, method, path string, body any) (int
 }
 
 func TestRound26_P0_1_NestedQueryContextWildcardFieldExpansionScoreModeBoostAndIgnoreUnmapped(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound26Req(t, srv, http.MethodPut, "/r26_nested_wild", map[string]any{
@@ -206,6 +207,7 @@ func TestRound26_P0_1_NestedQueryContextWildcardFieldExpansionScoreModeBoostAndI
 }
 
 func TestRound26_P0_2_FuzzyEditDistanceMatchFuzzinessAndLuceneGroupUnaryOperators(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound26Req(t, srv, http.MethodPut, "/r26_fuzzy", map[string]any{
@@ -313,6 +315,7 @@ func TestRound26_P0_2_FuzzyEditDistanceMatchFuzzinessAndLuceneGroupUnaryOperator
 }
 
 func TestRound26_P0_3_NestedSubAggsMultiValuedArraysEmptyBucketMetricsAndCompositeNormalization(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound26Req(t, srv, http.MethodPut, "/r26_nested_aggs", map[string]any{
@@ -491,6 +494,7 @@ func TestRound26_P0_3_NestedSubAggsMultiValuedArraysEmptyBucketMetricsAndComposi
 }
 
 func TestRound26_P0_4_ShredderCopyToIgnoreAboveAndTransitiveNestedCopyTo(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound26Req(t, srv, http.MethodPut, "/r26_copy_to", map[string]any{
@@ -590,6 +594,7 @@ func TestRound26_P0_4_ShredderCopyToIgnoreAboveAndTransitiveNestedCopyTo(t *test
 }
 
 func TestRound26_P0_5_RateAggPipelineDependencyAndBucketSelectorNullComparison(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound26Req(t, srv, http.MethodPut, "/r26_pipeline", map[string]any{
@@ -676,6 +681,7 @@ func TestRound26_P0_5_RateAggPipelineDependencyAndBucketSelectorNullComparison(t
 }
 
 func TestRound26_P0_6_SearchAfterTotalHitsTermsLookupInAggsHighlightScopedLuceneAndNestedSort(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create lookup store index
@@ -814,6 +820,7 @@ func TestRound26_P0_6_SearchAfterTotalHitsTermsLookupInAggsHighlightScopedLucene
 }
 
 func TestRound26_P0_7_PainlessEntrySetValueClearAndIngestMetadataRerouteAndComments(t *testing.T) {
+	t.Parallel()
 	// 1. Painless Map.entrySet() entry.setValue(...) and Map/List .clear() returning null
 	src := map[string]any{
 		"tags": map[string]any{
@@ -943,6 +950,7 @@ func TestRound26_P0_7_PainlessEntrySetValueClearAndIngestMetadataRerouteAndComme
 }
 
 func TestRound26_P0_8_AdditionalBranchesAndRuntimeMetricsCoverage(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Painless entry.value assignment and entry.setValue in RHS expression

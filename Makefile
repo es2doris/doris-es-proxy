@@ -40,7 +40,7 @@ bench:
 FUZZTIME ?= 5s
 
 fuzz:
-	@for pkg in ./pkg/analysis ./pkg/compliance ./pkg/spatial ./pkg/saferegex ./pkg/painless ./pkg/schema ./pkg/esast ./pkg/transpiler ./pkg/proxy; do \
+	@for pkg in ./cmd/doris-es-proxy ./pkg/analysis ./pkg/compliance ./pkg/spatial ./pkg/saferegex ./pkg/painless ./pkg/schema ./pkg/esast ./pkg/transpiler ./pkg/proxy; do \
 		targets=$$(GOMEMLIMIT=4GiB GOGC=50 go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -list='^Fuzz' "$$pkg" | grep '^Fuzz' || true); \
 		pflag=""; \
 		if [ "$$pkg" = "./pkg/proxy" ]; then pflag="-parallel=2"; fi; \

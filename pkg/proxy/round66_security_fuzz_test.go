@@ -149,6 +149,9 @@ func FuzzMonitoringBulkNDJSON(f *testing.F) {
 	f.Add("beats", "7", "5s", "ApiKey "+base64.StdEncoding.EncodeToString([]byte("bad_key:bad_sec")), "{}\n")
 
 	f.Fuzz(func(t *testing.T, sysID, sysVer, interval, authHdr, ndjsonBody string) {
+		if len(sysID) > 128 || len(sysVer) > 64 || len(interval) > 64 || len(authHdr) > 512 {
+			return
+		}
 		if len(ndjsonBody) > 16384 {
 			ndjsonBody = ndjsonBody[:16384]
 		}

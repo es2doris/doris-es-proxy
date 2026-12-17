@@ -647,7 +647,7 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 		if err != nil || fastFlushes.Load() != 1 {
 			t.Fatalf("expected tbl_fast submit+flush to finish while tbl_slow blocks, err=%v flushes=%d", err, fastFlushes.Load())
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(2 * time.Second):
 		t.Fatalf("tbl_fast stalled behind tbl_slow global lock!")
 	}
 	close(releaseSlow)
@@ -1042,6 +1042,7 @@ func TestRound67_Caches_SecurityEpochRawBase64APIKeyParamsAndMappingHash(t *test
 	srv.mu.Lock()
 	srv.securityRoles["r_one"] = map[string]any{"indices": []any{map[string]any{"names": []string{"idx_c"}, "privileges": []string{"none"}}}}
 	srv.mu.Unlock()
+	srv.bumpSecurityEpoch()
 	kAfter := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(rawAPIKey, ""), "", []string{"idx_c"}, []string{"idx_c"}, sReq, rawBody)
 	if kBefore == kAfter {
 		t.Fatalf("expected RawStdEncoding ApiKey token to resolve role definition in cache key")

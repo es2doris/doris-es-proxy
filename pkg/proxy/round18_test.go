@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound18_ScalarToArrayPromotionAndIntermediateArrayOfObjects(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Index a document with scalar fields and an object path
@@ -96,6 +97,7 @@ func TestRound18_ScalarToArrayPromotionAndIntermediateArrayOfObjects(t *testing.
 }
 
 func TestRound18_DateNanosBoundsDateMathAndPlusZeroOffset(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 
 	// 1. ParseESDateBoundToEpochMillis with integer nanosecond anchor before || date math
@@ -157,6 +159,7 @@ func TestRound18_DateNanosBoundsDateMathAndPlusZeroOffset(t *testing.T) {
 }
 
 func TestRound18_PolymorphicScriptsBucketScriptsArrayScriptsAndMissing(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r18_aggs", `{
@@ -278,6 +281,7 @@ func TestRound18_PolymorphicScriptsBucketScriptsArrayScriptsAndMissing(t *testin
 }
 
 func TestRound18_Doris4SearchLuceneOperatorsWildcardFieldsAndSort(t *testing.T) {
+	t.Parallel()
 	// 1. Doris 4 SEARCH() parenthesized groups & lowercase normalizer exclusion
 	var mSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{
@@ -359,6 +363,7 @@ func TestRound18_Doris4SearchLuceneOperatorsWildcardFieldsAndSort(t *testing.T) 
 }
 
 func TestRound18_RuntimeScriptAggsMultiIndexGlobalNestedAndPartitioning(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	mapping := `{
@@ -464,6 +469,7 @@ func TestRound18_RuntimeScriptAggsMultiIndexGlobalNestedAndPartitioning(t *testi
 }
 
 func TestRound18_RuntimeFunctionScoreBoolBoostAndCollapseInnerHits(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r18_score", `{
@@ -542,6 +548,7 @@ func TestRound18_RuntimeFunctionScoreBoolBoostAndCollapseInnerHits(t *testing.T)
 }
 
 func TestRound18_PainlessEdgeCasesAndUpdateDetectNoopSource(t *testing.T) {
+	t.Parallel()
 	// 1. Painless:
 	//    - bracket keys with operators ('a+b', 'x*y', 'k=v')
 	//    - for loop with colon inside string literal
@@ -627,6 +634,7 @@ func TestRound18_PainlessEdgeCasesAndUpdateDetectNoopSource(t *testing.T) {
 }
 
 func TestRound18_RuntimeSubAggsAndParentBucketPartitioning(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r18_part", `{

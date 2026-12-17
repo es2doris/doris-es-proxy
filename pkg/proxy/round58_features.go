@@ -93,7 +93,7 @@ func ensureESCompatHeaders(w http.ResponseWriter, r *http.Request) {
 		if reqID := sanitizeRequestIDR67(r.Header.Get("X-Request-ID")); reqID != "" {
 			w.Header().Set("X-Request-ID", reqID)
 		}
-		if tp := r.Header.Get("traceparent"); tp != "" {
+		if tp := sanitizeRequestIDR67(r.Header.Get("traceparent")); tp != "" {
 			w.Header().Set("traceparent", tp)
 		}
 		if w.Header().Get("Content-Type") == "" {

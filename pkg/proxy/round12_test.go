@@ -36,6 +36,7 @@ import (
 //   - `DELETE /-keep_idx,idx_*` pre-collects exclusions before expanding wildcards, and `DELETE /idx,-idx`
 //     does not drop the excluded index.
 func TestRound12SelfExclusionAndDeleteIndexExclusions(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -121,6 +122,7 @@ func TestRound12SelfExclusionAndDeleteIndexExclusions(t *testing.T) {
 //   - `ctx?.missing != null` and string literals containing `"ctx.raw"` inside `if` / `script` work properly.
 //   - `handleBulk` (`update`) and `handleUpdateByQuery` apply `default_pipeline` / `?pipeline=...` / `final_pipeline`.
 func TestRound12IngestDropOnFailureAndExtendedProcessors(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -284,6 +286,7 @@ func TestRound12IngestDropOnFailureAndExtendedProcessors(t *testing.T) {
 //   - Bracketed keys containing `.`, `/`, `:`, whitespace, and `ctx._source?['k']`
 //   - Early `return` inside `if`, `break`/`continue` inside `for`, `ctx.op = 'drop'`, and `++`/`--`.
 func TestRound12PainlessDottedBracketAccessAndControlFlow(t *testing.T) {
+	t.Parallel()
 	rawDoc := json.RawMessage(`{"ecs.version":"1.0","k8s.io/app":"proxy","cnt":10,"nums":[1,2,3,4,5]}`)
 	upd := &painless.UpdateRequest{
 		Script: &painless.ScriptSpec{
@@ -348,6 +351,7 @@ func TestRound12PainlessDottedBracketAccessAndControlFlow(t *testing.T) {
 //   - `StoragePromotedArray` `ip` fields
 //   - Numeric IPv4 sorting (`"2.0.0.1" < "10.0.0.2" < "10.0.0.100"`) and `search_after` pagination
 func TestRound12IPQueriesSortingAndSearchAfter(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -451,6 +455,7 @@ func TestRound12IPQueriesSortingAndSearchAfter(t *testing.T) {
 //   - `nested -> terms` with `missing` does not inflate missing count on empty parent arrays (`items: []`),
 //     and explodes array subfields inside nested objects.
 func TestRound12CompositeSubAggsNullSafeMetricsAndNestedMissing(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -567,6 +572,7 @@ func TestRound12CompositeSubAggsNullSafeMetricsAndNestedMissing(t *testing.T) {
 //   - `/_explain/{id}` resolves cross-index `terms` lookup and enforces filtered aliases.
 //   - Multi-index search uses per-hit `schemasByIndex[h.Index]` for sorting, collapse, and field formatting.
 func TestRound12ReadOnlyEndpointsExplainAndMultiIndexPerHitSchema(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())

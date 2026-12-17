@@ -95,11 +95,8 @@ func FuzzDynamicAuthRBACDLSFLSAndPBKDF2(f *testing.F) {
 		_ = verifyPBKDF2SHA256R67(pbkdf2Encoded, candidate)
 
 		// 2. Enforce run_as & RBAC fail-closed invariants for alice / forged key.
-		if !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-		probeReq, reqErr := http.NewRequest(http.MethodPost, "http://example.com"+path, nil)
-		if reqErr != nil {
+		probeReq, ok := newFuzzServerRequestR80(http.MethodPost, path, "")
+		if !ok {
 			return
 		}
 		path = probeReq.URL.RequestURI()
@@ -161,11 +158,10 @@ func FuzzInternalClusterRoutesParsers(f *testing.F) {
 		_, _, _, _, _, _ = parseAndNormalizeDesiredNodesBodyR67([]byte(body), "8.15.5")
 		trimmed := strings.Trim(path, "/")
 		segs := strings.Split(trimmed, "/")
-		httpReq, reqErr := http.NewRequest(method, "http://example.com"+path, bytes.NewBufferString(body))
-		if reqErr != nil {
+		req, ok := newFuzzServerRequestR80(method, path, body)
+		if !ok {
 			return
 		}
-		req := httptest.NewRequest(method, httpReq.URL.RequestURI(), bytes.NewBufferString(body))
 		rec := httptest.NewRecorder()
 		s.handleInternalAPI(rec, req, segs)
 		s.internalClusterState.mu.RLock()

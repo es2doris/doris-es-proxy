@@ -52,6 +52,7 @@ func doReq(t *testing.T, srv *Server, method, path, body string) (int, map[strin
 }
 
 func TestRound37_F1_F2_BoostFieldPreservationAndKNNOpenSearchUnmarshal(t *testing.T) {
+	t.Parallel()
 	// F1: Multi-field leaf query or named leaf query on a document field literally named "boost"
 	// with a string value must not drop the "boost" field predicate, while string-encoded numeric
 	// boost ("boost": "2.5") must be parsed as the clause boost.
@@ -81,6 +82,7 @@ func TestRound37_F1_F2_BoostFieldPreservationAndKNNOpenSearchUnmarshal(t *testin
 }
 
 func TestRound37_F3_F4_InferMappingMultiValuedAndNestedRelativeAlias(t *testing.T) {
+	t.Parallel()
 	// F3: Mixed object-array and single-object samples + variable-length float arrays.
 	inferred := schema.InferMappingFromSampleDocs([]json.RawMessage{
 		json.RawMessage(`{"items": [{"a": 1}], "vec": [1.5, 2.5]}`),
@@ -122,6 +124,7 @@ func TestRound37_F3_F4_InferMappingMultiValuedAndNestedRelativeAlias(t *testing.
 }
 
 func TestRound37_F5_F6_ShredderNullArrayNullValueAndNestedKwCompanionOrder(t *testing.T) {
+	t.Parallel()
 	var mapping esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -190,6 +193,7 @@ func TestRound37_F5_F6_ShredderNullArrayNullValueAndNestedKwCompanionOrder(t *te
 }
 
 func TestRound37_F7_F8_F9_F10_LuceneZeroBoostFieldUnarySearchAfterTotalAndNumericArrayScript(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/logs", `{
 		"mappings": {
@@ -257,6 +261,7 @@ func TestRound37_F7_F8_F9_F10_LuceneZeroBoostFieldUnarySearchAfterTotalAndNumeri
 }
 
 func TestRound37_F11_F12_F20_MemBackendCompositeHavingAndCollapse(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/items", `{
 		"mappings": {
@@ -320,6 +325,7 @@ func TestRound37_F11_F12_F20_MemBackendCompositeHavingAndCollapse(t *testing.T) 
 }
 
 func TestRound37_F13_F14_MultiIndexRuntimeScriptEmptyStatsAndStringStats(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/idx_empty", `{"mappings": {"properties": {"k": {"type": "keyword"}, "v": {"type": "integer"}}}}`)
 	doReq(t, srv, http.MethodPut, "/idx_populated", `{"mappings": {"properties": {"k": {"type": "keyword"}, "v": {"type": "integer"}}}}`)
@@ -371,6 +377,7 @@ func TestRound37_F13_F14_MultiIndexRuntimeScriptEmptyStatsAndStringStats(t *test
 }
 
 func TestRound37_F15_MultiIndexTopHitsAndTopMetricsSameDocIDNoCollision(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/m_idx_a", `{"mappings": {"properties": {"cat": {"type": "keyword"}, "val": {"type": "integer"}}}}`)
 	doReq(t, srv, http.MethodPut, "/m_idx_b", `{"mappings": {"properties": {"cat": {"type": "keyword"}, "val": {"type": "integer"}}}}`)
@@ -412,6 +419,7 @@ func TestRound37_F15_MultiIndexTopHitsAndTopMetricsSameDocIDNoCollision(t *testi
 }
 
 func TestRound37_F16_PrepareDocForRuntimeScriptPreservesArrayOfObjectsUnderIgnoreAbove(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/arr_ia", `{
 		"mappings": {
@@ -444,6 +452,7 @@ func TestRound37_F16_PrepareDocForRuntimeScriptPreservesArrayOfObjectsUnderIgnor
 }
 
 func TestRound37_F17_F18_NowDetectionAndCoalescerCanceledWaiterAbort(t *testing.T) {
+	t.Parallel()
 	// F17: SearchRequestContainsNow detects whitespace-prefixed " now-1h", Painless wall-clock calls, and range/composite date aggs.
 	for _, raw := range []string{
 		`{"query": {"range": {"ts": {"gte": " now-1h"}}}}`,
@@ -467,7 +476,7 @@ func TestRound37_F17_F18_NowDetectionAndCoalescerCanceledWaiterAbort(t *testing.
 		atomic.AddInt64(&flushes, 1)
 		return nil
 	})
-	coal.Configure(15*time.Millisecond, 1024*1024)
+	coal.Configure(500*time.Millisecond, 1024*1024)
 	defer func() { _ = coal.Close(context.Background()) }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
@@ -491,6 +500,7 @@ func TestRound37_F17_F18_NowDetectionAndCoalescerCanceledWaiterAbort(t *testing.
 }
 
 func TestRound37_F19_PostFilterExcludesDocFromMaxScore(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/pf_max", `{"mappings": {"properties": {"env": {"type": "keyword"}, "boost_v": {"type": "double"}}}}`)
 	doReq(t, srv, http.MethodPut, "/pf_max/_doc/1?refresh=true", `{"env": "dev", "boost_v": 100.0}`)
@@ -517,6 +527,7 @@ func TestRound37_F19_PostFilterExcludesDocFromMaxScore(t *testing.T) {
 }
 
 func TestRound37_F21_F22_F23_F24_PainlessUserFunctionsLambdaCtxRegexAndUTF8(t *testing.T) {
+	t.Parallel()
 	// F21: User-defined functions in Painless scripts (value-returning and void).
 	docFn := map[string]any{"n": int64(6)}
 	_, err := painless.EvalPainlessWithOp(docFn, `
@@ -573,6 +584,7 @@ func TestRound37_F21_F22_F23_F24_PainlessUserFunctionsLambdaCtxRegexAndUTF8(t *t
 }
 
 func TestRound37_F25_F26_F27_IngestDedupCompactCtxNowAndEnrichDottedPaths(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// F25 & F26: dedup processor, recursive compact processor, and ctx._now in script processor without leaking internal _ingest keys.
@@ -652,6 +664,7 @@ func TestRound37_F25_F26_F27_IngestDedupCompactCtxNowAndEnrichDottedPaths(t *tes
 }
 
 func TestRound37_F28_DynamicMappingEnforcementStrictFalseRuntime(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. dynamic: "strict" rejects unmapped fields with 400 strict_dynamic_mapping_exception
@@ -704,6 +717,7 @@ func TestRound37_F28_DynamicMappingEnforcementStrictFalseRuntime(t *testing.T) {
 }
 
 func TestRound37_F29_RoutingRequiredEnforcementAndPropagation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/routed_idx", `{
 		"mappings": {
@@ -757,6 +771,7 @@ func TestRound37_F29_RoutingRequiredEnforcementAndPropagation(t *testing.T) {
 }
 
 func TestRound37_F30_BulkExternalVersionDeleteThenIndexAndReindexScriptVersion(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/ver_idx/_doc/1?refresh=true", `{"v": 1}`)
 
@@ -788,6 +803,7 @@ func TestRound37_F30_BulkExternalVersionDeleteThenIndexAndReindexScriptVersion(t
 }
 
 func TestRound37_AdditionalBranchCoverage(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. F1 & F2: KNNQuery OpenSearch syntax with query_vector and inner boost, plus InferMappingFromSampleDocs double + dense_vector widening

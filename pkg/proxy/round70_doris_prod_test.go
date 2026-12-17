@@ -226,7 +226,7 @@ func TestRound70_ApplyDSNAuth_InterpolateAndDefaultTimeouts(t *testing.T) {
 	t.Parallel()
 
 	dsn := ApplyDSNAuth("root@tcp(doris-fe:9030)/es_db", "u1", "p1")
-	for _, want := range []string{"u1:p1@tcp(doris-fe:9030)/es_db", "interpolateParams=true", "timeout=5s", "readTimeout=30s", "writeTimeout=30s", "time_zone="} {
+	for _, want := range []string{"u1:p1@tcp(doris-fe:9030)/es_db", "interpolateParams=true", "timeout=5s", "readTimeout=2m0s", "writeTimeout=2m0s", "time_zone="} {
 		if !strings.Contains(dsn, want) {
 			t.Fatalf("expected %q in ApplyDSNAuth result %q", want, dsn)
 		}

@@ -805,10 +805,17 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		return "", true, nil
 	case "String.format":
 		if len(args) >= 1 {
-			fmtVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			fmtArgIdx := 0
+			firstRaw := strings.TrimSpace(args[0])
+			if len(args) >= 2 && (strings.HasPrefix(firstRaw, "Locale.") || strings.Contains(firstRaw, "Locale.forLanguageTag(")) {
+				// Validate Locale expression side effects if any, then use second argument as format string.
+				_, _ = evalRHSExprDepth(sourceMap, firstRaw, params, depth+1)
+				fmtArgIdx = 1
+			}
+			fmtVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[fmtArgIdx]), params, depth+1)
 			fmtStr := fmt.Sprintf("%v", fmtVal)
-			fmtArgs := make([]any, 0, len(args)-1)
-			for _, a := range args[1:] {
+			fmtArgs := make([]any, 0, len(args)-fmtArgIdx-1)
+			for _, a := range args[fmtArgIdx+1:] {
 				av, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(a), params, depth+1)
 				if jn, isJN := av.(json.Number); isJN {
 					if iv, err := jn.Int64(); err == nil {

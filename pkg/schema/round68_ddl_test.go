@@ -51,7 +51,7 @@ func TestRound68AutoPartitionAndDuplicateKeyAndVectorANN(t *testing.T) {
 		t.Fatalf("expected ANNEnabled() true for duplicate + hnsw")
 	}
 	ddl := GenerateCreateTableDDLWithOptions(sc, partOpts)
-	if !strings.Contains(ddl, "DUPLICATE KEY(`_id`, `f___40_timestamp`)") {
+	if !strings.Contains(ddl, "DUPLICATE KEY(`_id`, `f___40_timestamp`, `_indexed_at`)") {
 		t.Fatalf("expected composite DUPLICATE KEY prefix in DDL:\n%s", ddl)
 	}
 	if !strings.Contains(ddl, "AUTO PARTITION BY RANGE (date_trunc(`f___40_timestamp`, 'day')) ()") {

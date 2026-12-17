@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound30_TopHitsScoreAndMaxScoreWhenSizeZero(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	bulkBody := strings.Join([]string{
@@ -110,6 +111,7 @@ func TestRound30_TopHitsScoreAndMaxScoreWhenSizeZero(t *testing.T) {
 }
 
 func TestRound30_MultiIndexExtendedStatsAndNegativePercentileRanks(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Index 1: cat=a has [10, 10] (std=0, avg=10), cat=b has [0, 20] (std=10, avg=10)
@@ -194,6 +196,7 @@ func TestRound30_MultiIndexExtendedStatsAndNegativePercentileRanks(t *testing.T)
 }
 
 func TestRound30_NestedReverseNestedMultiLevelAndNestedFiltersOtherBucket(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound27Req(t, srv, http.MethodPut, "/org_r30", map[string]any{
@@ -284,6 +287,7 @@ func TestRound30_NestedReverseNestedMultiLevelAndNestedFiltersOtherBucket(t *tes
 }
 
 func TestRound30_RuntimeSubAggUnderDateTermsFloatHistogramAndRateValueCount(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound27Req(t, srv, http.MethodPut, "/metrics_r30", map[string]any{
@@ -369,6 +373,7 @@ func TestRound30_RuntimeSubAggUnderDateTermsFloatHistogramAndRateValueCount(t *t
 }
 
 func TestRound30_IngestDropOnCreateSimulateVerbosePipelineErrorAndCloneShrinkSplit(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Register a drop pipeline and verify PUT /{index}/_create/{id}?pipeline=drop_pipe on an existing doc returns 200 noop (not 409)

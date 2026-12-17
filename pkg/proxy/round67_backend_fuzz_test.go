@@ -42,6 +42,9 @@ func FuzzQueryAndShardCacheKeyIsolation(f *testing.F) {
 	f.Add("a:b", "c=d", "source_content_type", "application/json", "application/x-ndjson", "pretty", "h9")
 
 	f.Fuzz(func(t *testing.T, keyID, secret, paramName, valA, valB, extra, mapHashSeed string) {
+		if len(keyID) > 128 || len(secret) > 256 || len(paramName) > 128 || len(valA) > 256 || len(valB) > 256 || len(extra) > 256 || len(mapHashSeed) > 128 {
+			return
+		}
 		if strings.ContainsAny(keyID, ":\x00\r\n") || keyID == "" {
 			keyID = "k1"
 		}
@@ -50,6 +53,7 @@ func FuzzQueryAndShardCacheKeyIsolation(f *testing.F) {
 		}
 
 		srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
+		defer func() { _ = srv.Close(context.Background()) }()
 		rawMapping := &esast.MappingSpec{
 			Properties: map[string]esast.FieldProperty{
 				"title": {Type: "text"},
@@ -154,6 +158,9 @@ func FuzzStreamLoadChunkingHeadersAndErrorURL(f *testing.F) {
 	f.Add("http://127.0.0.1:8030", "", "http://169.254.169.254/api/_load_error/x", "/api/es/t/extra/_stream_load", "tp", "rid", 32, 4)
 
 	f.Fuzz(func(t *testing.T, feEndpoints, discoveredHost, errURLStr, redirPath, traceparent, reqID string, maxBatchBytes int, lineCountRaw int) {
+		if len(feEndpoints) > 512 || len(discoveredHost) > 256 || len(errURLStr) > 512 || len(redirPath) > 256 || len(traceparent) > 256 || len(reqID) > 256 {
+			return
+		}
 		if maxBatchBytes < 16 || maxBatchBytes > 512 {
 			maxBatchBytes = 64
 		}

@@ -687,7 +687,7 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 		loadMu.Unlock()
 		return nil
 	})
-	c.Configure(15*time.Millisecond, 1024*1024)
+	c.Configure(10*time.Second, 1024*1024)
 
 	// Canceled caller does not block or appear in batch
 	cancelCtx, cancel := context.WithCancel(context.Background())
@@ -734,6 +734,29 @@ func TestRound66CovBackends_CoalescerNowAndTasks(t *testing.T) {
 	if err := <-doneCh; err != nil {
 		t.Fatalf("Submit after FlushTableIfDocPending failed: %v", err)
 	}
+
+	// Dedicated short-interval timer flush verification
+	timerFlushed := make(chan struct{}, 1)
+	cTimer := newStreamLoadCoalescer(func(_ context.Context, table string, ndjson []byte, _ bool) error {
+		if table == "tbl_short_timer" && len(ndjson) > 0 {
+			select {
+			case timerFlushed <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	})
+	cTimer.Configure(5*time.Millisecond, 1024*1024)
+	timerErr := cTimer.Submit(context.Background(), "tbl_short_timer", []byte(`{"_id":"t1"}`+"\n"), false)
+	if timerErr != nil {
+		t.Fatalf("timer coalescer Submit failed: %v", timerErr)
+	}
+	select {
+	case <-timerFlushed:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for onTimerFlush")
+	}
+	_ = cTimer.Close(context.Background())
 
 	// In-flight wait during FlushAll
 	go func() {

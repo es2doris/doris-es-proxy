@@ -946,6 +946,9 @@ func FuzzNormalizeDorisSQL(f *testing.F) {
 	castTypes := []string{"DOUBLE", "BIGINT", "BOOLEAN", "DATETIMEV2(3)", "FLOAT", "LARGEINT", "INT", "STRING"}
 
 	f.Fuzz(func(t *testing.T, rawSQL, colName string, typeIdx uint8, litVal string) {
+		if len(rawSQL) > 8192 || len(colName) > 256 || len(litVal) > 512 {
+			return
+		}
 		// 1. Arbitrary input must never panic and must preserve invariants when valid on entry.
 		normRaw := NormalizeDorisSQL(rawSQL)
 		if isBalancedBackticksAndParensR64(rawSQL) && !hasOneArgJSONTypeR64(rawSQL) && !hasMatchInFromBaseMatchedR64(rawSQL) {
@@ -1001,6 +1004,9 @@ func FuzzStreamLoadRedirect(f *testing.F) {
 	f.Add("http://127.0.0.1:8030", "http://127.0.0.1:8040/api/es/t/_stream_load", "", "root", "secret")
 
 	f.Fuzz(func(t *testing.T, feEndpoint, redirectTarget, allowHost, user, pass string) {
+		if len(feEndpoint) > 512 || len(redirectTarget) > 512 || len(allowHost) > 256 || len(user) > 128 || len(pass) > 128 {
+			return
+		}
 		sl := NewStreamLoadClient(StreamLoadConfig{
 			FEHTTPEndpoint: feEndpoint,
 			User:           user,

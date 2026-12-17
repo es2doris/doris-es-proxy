@@ -2983,6 +2983,12 @@ func (s *Server) handleIndexAliasByNameR61CRUD(w http.ResponseWriter, r *http.Re
 		}
 	}
 
+	if !s.checkItemRBACR68(r, aliasName, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", aliasName))
+		return
+	}
+
 	switch r.Method {
 	case http.MethodPut, http.MethodPost:
 		if reason, ok := validateESIndexName(aliasName); !ok {

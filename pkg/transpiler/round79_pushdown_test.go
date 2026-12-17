@@ -77,11 +77,11 @@ func TestRound79_TermsOrderHaving_And_CompositeDescTypedAfterPushdown(t *testing
 			}
 		}
 	}`)
-	if !strings.Contains(termsKeyDesc.AggsSQL, "HAVING CAST(COUNT(*) AS DOUBLE) >= 2 AND `_bucket_key` IN ('alpha', 'beta', 'gamma') AND `_bucket_key` NOT IN ('beta') ORDER BY `_bucket_key` DESC LIMIT ") {
+	if !strings.Contains(termsKeyDesc.AggsSQL, "WHERE ((CAST(`f__cat` AS STRING) IN ('alpha', 'beta', 'gamma')) AND (CAST(`f__cat` AS STRING) NOT IN ('beta'))) AND `f__cat` IS NOT NULL GROUP BY `_bucket_key` HAVING CAST(COUNT(*) AS DOUBLE) >= 2 ORDER BY `_bucket_key` DESC LIMIT ") {
 		t.Fatalf("unexpected scalar terms SQL with HAVING + _key desc:\n%s", termsKeyDesc.AggsSQL)
 	}
 
-	// Numeric terms order (_key asc) uses TRY_CAST(`_bucket_key` AS DOUBLE).
+	// Numeric integer terms order (_key desc) uses TRY_CAST(`_bucket_key` AS BIGINT) for 64-bit precision.
 	termsNumOrder := buildPlanFromJSON(`{
 		"size": 0,
 		"aggs": {
@@ -93,7 +93,7 @@ func TestRound79_TermsOrderHaving_And_CompositeDescTypedAfterPushdown(t *testing
 			}
 		}
 	}`)
-	if !strings.Contains(termsNumOrder.AggsSQL, "ORDER BY `_doc_count` ASC, TRY_CAST(`_bucket_key` AS DOUBLE) DESC, `_bucket_key` DESC LIMIT") {
+	if !strings.Contains(termsNumOrder.AggsSQL, "ORDER BY `_doc_count` ASC, TRY_CAST(`_bucket_key` AS BIGINT) DESC, `_bucket_key` DESC LIMIT") {
 		t.Fatalf("unexpected numeric terms order SQL:\n%s", termsNumOrder.AggsSQL)
 	}
 

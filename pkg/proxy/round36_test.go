@@ -34,6 +34,7 @@ import (
 )
 
 func TestRound36_F1_FieldNamedUnderscoreNamePreservedInQueryUnmarshal(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		`{"term": {"_name": "alice"}}`,
 		`{"terms": {"_name": ["alice", "bob"]}}`,
@@ -85,6 +86,7 @@ func TestRound36_F1_FieldNamedUnderscoreNamePreservedInQueryUnmarshal(t *testing
 }
 
 func TestRound36_F2_InferMappingDeduplicatesFieldBudgetAcrossSamplesAndObjectArrays(t *testing.T) {
+	t.Parallel()
 	var docs []json.RawMessage
 	for i := 0; i < 60; i++ {
 		docs = append(docs, json.RawMessage(`{
@@ -108,6 +110,7 @@ func TestRound36_F2_InferMappingDeduplicatesFieldBudgetAcrossSamplesAndObjectArr
 }
 
 func TestRound36_F3_F4_ShredderCopyToCoercionAndNestedKeywordScalarCoercion(t *testing.T) {
+	t.Parallel()
 	var mapping esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -170,6 +173,7 @@ func TestRound36_F3_F4_ShredderCopyToCoercionAndNestedKeywordScalarCoercion(t *t
 }
 
 func TestRound36_F5_F6_F7_F8_F9_F10_TranspilerAndLuceneHardening(t *testing.T) {
+	t.Parallel()
 	var mapping esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -284,6 +288,7 @@ func TestRound36_F5_F6_F7_F8_F9_F10_TranspilerAndLuceneHardening(t *testing.T) {
 }
 
 func TestRound36_F11_F12_F14_MultiIndexMetricNullAndStringStatsAndMinDocCount(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create idx_empty (no docs with score/title) and idx_populated
@@ -364,6 +369,7 @@ func TestRound36_F11_F12_F14_MultiIndexMetricNullAndStringStatsAndMinDocCount(t 
 }
 
 func TestRound36_F13_CoalescerPropagatesInflightErrorsOnFlushTableAndFlushAll(t *testing.T) {
+	t.Parallel()
 	expectedErr := errors.New("simulated stream load failure")
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -397,6 +403,7 @@ func TestRound36_F13_CoalescerPropagatesInflightErrorsOnFlushTableAndFlushAll(t 
 }
 
 func TestRound36_F15_F16_F18_F19_F20_ProxySearchMGetFieldCapsUBQAndHighlight(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/idx_r36_main", `{
@@ -504,6 +511,7 @@ func TestRound36_F15_F16_F18_F19_F20_ProxySearchMGetFieldCapsUBQAndHighlight(t *
 }
 
 func TestRound36_F21_F22_F23_F24_F25_PainlessHardening(t *testing.T) {
+	t.Parallel()
 	// F21: ctx.op = 'delete' inside a .forEach(...) lambda propagates out of EvalPainlessWithOp
 	doc := map[string]any{"tags": []any{"keep", "drop_me"}}
 	op, err := painless.EvalPainlessWithOp(doc, `ctx._source.tags.forEach(t -> { if (t == 'drop_me') { ctx.op = 'delete'; } });`, nil)
@@ -556,6 +564,7 @@ func TestRound36_F21_F22_F23_F24_F25_PainlessHardening(t *testing.T) {
 }
 
 func TestRound36_F26_F27_F28_F29_F30_IngestAndMutationHardening(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// F26 & F27: split and kv on array of strings, kv overwriting scalar target_field, grok rejecting non-string and merging duplicate captures

@@ -2391,7 +2391,7 @@ func (s *Server) shredDocumentCopyOnWriteAutoDimsWithRoutingR71(
 		return nil, idxSchema, err
 	}
 	if !isDelete {
-		shredded = s.postProcessShreddedRowWave3R63(indexName, idxSchema, docPayload, "", shredded)
+		shredded = s.postProcessShreddedRowWave3R63(indexName, idxSchema, docPayload, routing, shredded)
 	}
 	return shredded, idxSchema, nil
 }

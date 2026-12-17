@@ -58,6 +58,7 @@ func doRound25Req(t *testing.T, srv *Server, method, path string, body any) (int
 }
 
 func TestRound25_P0_1_NestedDateIngestionSortScriptFieldsAndLucenePhrases(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound25Req(t, srv, http.MethodPut, "/r25_nested_dates", map[string]any{
@@ -259,6 +260,7 @@ func TestRound25_P0_1_NestedDateIngestionSortScriptFieldsAndLucenePhrases(t *tes
 }
 
 func TestRound25_P0_2_CompositeSubAggsAndDynamicNestedFilters(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	_, _ = doRound25Req(t, srv, http.MethodPut, "/r25_comp_sub", map[string]any{
@@ -392,6 +394,7 @@ func TestRound25_P0_2_CompositeSubAggsAndDynamicNestedFilters(t *testing.T) {
 }
 
 func TestRound25_P0_3_ScriptedMetricFullParity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	_, _ = doRound25Req(t, srv, http.MethodPut, "/r25_sm_1/_doc/1?refresh=true", map[string]any{
@@ -487,6 +490,7 @@ func TestRound25_P0_3_ScriptedMetricFullParity(t *testing.T) {
 }
 
 func TestRound25_P0_4_PipelineAggsSingleBucketContainersRateAndBucketSort(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	_, _ = doRound25Req(t, srv, http.MethodPut, "/r25_pipe", map[string]any{
@@ -601,6 +605,7 @@ func TestRound25_P0_4_PipelineAggsSingleBucketContainersRateAndBucketSort(t *tes
 }
 
 func TestRound25_P0_5_HighlightInnerHitsFieldFormatsIgnoreAboveAndScriptScore(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	_, _ = doRound25Req(t, srv, http.MethodPut, "/r25_post", map[string]any{
@@ -747,6 +752,7 @@ func TestRound25_P0_5_HighlightInnerHitsFieldFormatsIgnoreAboveAndScriptScore(t 
 }
 
 func TestRound25_P0_6_PainlessMapEntrySetRemoveContainsValueAndShortCircuit(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{"x": 10}
 	src := `
 		def m = ['a': 1, 'b': 2];
@@ -844,6 +850,7 @@ func TestRound25_P0_6_PainlessMapEntrySetRemoveContainsValueAndShortCircuit(t *t
 }
 
 func TestRound25_P0_7_IngestAttachmentCSVKVgsubAndUpdateByQueryMetadata(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	rawText := "Hello Attachment World"

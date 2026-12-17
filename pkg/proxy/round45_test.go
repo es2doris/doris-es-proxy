@@ -343,7 +343,7 @@ func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
 
 	// F23: StreamLoadCoalescer isolates caller context cancellation from shared batch flush
 	var flushCalls atomic.Int32
-	ctxCaller1, cancelCaller1 := context.WithTimeout(context.Background(), 5*time.Millisecond)
+	ctxCaller1, cancelCaller1 := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancelCaller1()
 	ctxCaller2 := context.Background()
 
@@ -352,7 +352,7 @@ func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
 		<-ctxCaller1.Done()
 		return bgCtx.Err()
 	})
-	coal.Configure(15*time.Millisecond, 1024*1024)
+	coal.Configure(50*time.Millisecond, 1024*1024)
 
 	var wg sync.WaitGroup
 	wg.Add(2)

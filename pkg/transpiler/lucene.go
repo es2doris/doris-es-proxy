@@ -736,17 +736,76 @@ func parseLuceneTokensToASTWithFlags(tokens []string, defaultField string, field
 			prevWasClause = false
 			continue
 		}
-		if tok == "+" && !prevWasClause && (!isSimple || flags.and) && i+1 < len(tokens) {
-			merged = append(merged, "+"+tokens[i+1])
-			i++
-			prevWasClause = true
-			continue
+		if (tok == "+" && !prevWasClause && (!isSimple || flags.and)) || isLuceneStandaloneNot(tok, isSimple, flags) {
+			negCount := 0
+			reqPlus := false
+			j := i
+			for j < len(tokens) {
+				tj := tokens[j]
+				if tj == "+" && (!isSimple || flags.and) {
+					reqPlus = true
+					j++
+					continue
+				}
+				if isLuceneStandaloneNot(tj, isSimple, flags) {
+					negCount++
+					j++
+					continue
+				}
+				break
+			}
+			if j < len(tokens) {
+				operand := tokens[j]
+				for {
+					uOp, rest := extractLuceneTokenUnary(operand, isSimple, flags)
+					if uOp == '-' {
+						negCount++
+						operand = rest
+						continue
+					}
+					if uOp == '+' {
+						reqPlus = true
+						operand = rest
+						continue
+					}
+					break
+				}
+				if negCount%2 == 1 {
+					operand = "-" + operand
+				} else if reqPlus {
+					operand = "+" + operand
+				}
+				merged = append(merged, operand)
+				i = j
+				prevWasClause = true
+				continue
+			}
 		}
-		if isLuceneStandaloneNot(tok, isSimple, flags) && i+1 < len(tokens) {
-			merged = append(merged, "-"+tokens[i+1])
-			i++
-			prevWasClause = true
-			continue
+		// Fold embedded double-negation (e.g., "--foo" or "- -foo" after tokenizer) when not numeric.
+		if isLuceneUnaryPrefixed(tok, isSimple, flags) {
+			negCount := 0
+			reqPlus := false
+			operand := tok
+			for {
+				uOp, rest := extractLuceneTokenUnary(operand, isSimple, flags)
+				if uOp == '-' {
+					negCount++
+					operand = rest
+					continue
+				}
+				if uOp == '+' {
+					reqPlus = true
+					operand = rest
+					continue
+				}
+				break
+			}
+			if negCount%2 == 1 {
+				operand = "-" + operand
+			} else if reqPlus {
+				operand = "+" + operand
+			}
+			tok = operand
 		}
 		merged = append(merged, tok)
 		prevWasClause = true

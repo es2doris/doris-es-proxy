@@ -937,10 +937,19 @@ func (s *Server) doWatcherInProcessHTTPR69(r *http.Request, method, fullPath str
 		})
 		return http.StatusBadRequest, map[string]any{"content-type": "application/json"}, errBody
 	}
-	if r != nil && r.Header.Get("Authorization") != "" && headers["authorization"] == "" && headers["Authorization"] == "" {
-		req.Header.Set("Authorization", r.Header.Get("Authorization"))
+	if r != nil {
+		if authHdr := r.Header.Get("Authorization"); authHdr != "" {
+			req.Header.Set("Authorization", authHdr)
+		}
+		if runAsHdr := r.Header.Get("Es-Security-Runas-User"); runAsHdr != "" {
+			req.Header.Set("Es-Security-Runas-User", runAsHdr)
+		}
 	}
 	for k, v := range headers {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "authorization", "es-security-runas-user", "x-forwarded-for", "x-real-ip", "cookie":
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	if len(bodyBytes) > 0 && req.Header.Get("Content-Type") == "" {

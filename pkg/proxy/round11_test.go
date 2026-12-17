@@ -79,6 +79,7 @@ func getTotalHits(res map[string]any) float64 {
 // - DELETE /my_alias,my_alias and DELETE /alias* reject alias targets with 400 illegal_argument_exception
 // - _all,-secret and tenant_a,-tenant_b / tenant_*,-tenant_b preserve concrete index and sibling tenant isolation.
 func TestRound11DeleteIndexAliasGuardAndTargetResolution(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -134,6 +135,7 @@ func TestRound11DeleteIndexAliasGuardAndTargetResolution(t *testing.T) {
 // - conflicts: "proceed" skips colliding documents and increments version_conflicts
 // - dest.op_type: "create" rejects overwriting existing documents in the same partition.
 func TestRound11ReindexCrossTenantConflictAndOpTypeCreate(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -194,6 +196,7 @@ func TestRound11ReindexCrossTenantConflictAndOpTypeCreate(t *testing.T) {
 // - range, term, and terms queries on "type": "ip" fields use numeric IPv4 comparisons and CIDR expansion
 // - ip_range aggregation on array IP fields counts each document once per bucket.
 func TestRound11IPFieldQueriesAndCIDR(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -252,6 +255,7 @@ func TestRound11IPFieldQueriesAndCIDR(t *testing.T) {
 // - Write alias filter on dynamically inferred date and array fields succeeds on first document write
 // - _update applies index default_pipeline before checking write alias filter.
 func TestRound11DynamicAliasFilterAndUpdatePipeline(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -312,6 +316,7 @@ func TestRound11DynamicAliasFilterAndUpdatePipeline(t *testing.T) {
 // - nested -> terms -> reverse_nested -> sum/terms deduplicates per root (_id, parent_bucket)
 // - top-level nested supports 2nd-level histogram, range, filter, missing, top_hits, and deep array terms with missing.
 func TestRound11ReverseNestedDeduplicationAndTopLevelNestedSubAggs(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -420,6 +425,7 @@ func TestRound11ReverseNestedDeduplicationAndTopLevelNestedSubAggs(t *testing.T)
 // - composite aggregation with order="desc" on terms and histogram sources paginates accurately with after
 // - numeric and date missing values in terms, composite, histogram, and date_histogram format without scientific notation.
 func TestRound11CompositeDescPaginationAndMissingFormatting(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -530,6 +536,7 @@ func TestRound11CompositeDescPaginationAndMissingFormatting(t *testing.T) {
 // - Named filters with keyed:false preserves bucket_sort ordering
 // - 2nd-level missing and percentile_ranks sub-aggregations inside terms buckets.
 func TestRound11PipelineAggMultiSegmentPathsAndFiltersBucketSort(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -629,6 +636,7 @@ func TestRound11PipelineAggMultiSegmentPathsAndFiltersBucketSort(t *testing.T) {
 // - doc['@timestamp'].value, doc['status.keyword'].value, and ctx._source['@timestamp']
 // - Painless list/map literals, loop-variable property mutation, local compound assignment, and modulo (%).
 func TestRound11PainlessBracketKeysLiteralsAndLoopMutations(t *testing.T) {
+	t.Parallel()
 	raw := json.RawMessage(`{
 		"@timestamp": "2026-01-01T00:00:00Z",
 		"status": "ok",
@@ -689,6 +697,7 @@ func TestRound11PainlessBracketKeysLiteralsAndLoopMutations(t *testing.T) {
 // - /_ingest/pipeline/_simulate with "if" conditionals, set/default/split/join/convert/append/gsub/json/script processors
 // - PUT /{index}/_doc/{id} and /_bulk return 200 OK ("result": "updated") when overwriting existing docs.
 func TestRound11TermsEnumCaseInsensitiveAndExplainAndSimulateIngest(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())

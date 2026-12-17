@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound38_F1_F2_ASTHighlightSourceFilterQueryStringAndGeoDistSort(t *testing.T) {
+	t.Parallel()
 	// F1: HighlightSpec / HighlightFieldSpec single-string pre_tags, post_tags, matched_fields;
 	// SourceFilter single-string includes/excludes; QueryStringQuery scalar query and single-string fields.
 	var sr esast.SearchRequest
@@ -128,6 +129,7 @@ func TestRound38_F1_F2_ASTHighlightSourceFilterQueryStringAndGeoDistSort(t *test
 }
 
 func TestRound38_F3_F4_F5_F6_SchemaCopyToAliasExpandPatternAndShredder(t *testing.T) {
+	t.Parallel()
 	var mapping esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"dynamic": "strict",
@@ -224,6 +226,7 @@ func TestRound38_F3_F4_F5_F6_SchemaCopyToAliasExpandPatternAndShredder(t *testin
 }
 
 func TestRound38_F11_F12_F13_MemBackendCountCoalescerCancelAndQueryCache(t *testing.T) {
+	t.Parallel()
 	// F12: StreamLoadCoalescer omits cancelled caller's data when another caller in the same batch succeeds.
 	var flushedPayloads []string
 	var mu sync.Mutex
@@ -317,6 +320,7 @@ func TestRound38_F11_F12_F13_MemBackendCountCoalescerCancelAndQueryCache(t *test
 }
 
 func TestRound38_F14_F15_F16_MSearchParamsTopHitsDedupAndScoring(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/r38_f15", `{
 		"mappings": {
@@ -382,6 +386,7 @@ func TestRound38_F14_F15_F16_MSearchParamsTopHitsDedupAndScoring(t *testing.T) {
 }
 
 func TestRound38_F19_F20_TermsHistogramBucketSortNestedAndCompositeAgg(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	doReq(t, srv, http.MethodPut, "/r38_f19", `{
 		"mappings": {
@@ -478,6 +483,7 @@ func TestRound38_F19_F20_TermsHistogramBucketSortNestedAndCompositeAgg(t *testin
 }
 
 func TestRound38_F21_F22_F23_F24_F25_PainlessEnhancements(t *testing.T) {
+	t.Parallel()
 	// F21: Special characters in bracket keys (`a^b`, `count(total)`, `k;v`, `x,y`)
 	// F22: Structural List mutations inside user-defined functions (`void addTag(List l, String v) { l.add(v); }`)
 	doc := map[string]any{
@@ -549,6 +555,7 @@ func TestRound38_F21_F22_F23_F24_F25_PainlessEnhancements(t *testing.T) {
 }
 
 func TestRound38_F26_F27_F28_F29_F30_IngestCloneVersioningAliasesAndUpdateSource(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// F26 & F27: Ingest script processor with if condition on ctx._routing and gsub with \$ and $USD.

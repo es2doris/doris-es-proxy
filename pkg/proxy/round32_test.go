@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound32_ValidateTermsLookupSamplerDateRangeAndComposite(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Fix 10: _validate/query?explain=true resolves terms lookup and nested.filter sort terms lookup
@@ -189,6 +190,7 @@ func TestRound32_ValidateTermsLookupSamplerDateRangeAndComposite(t *testing.T) {
 }
 
 func TestRound32_SortCoercionHighlightPostFilterKeyedPipelineAndClone(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Fix 14, Fix 15, Fix 16: Stringified float sort, highlight on runtime script query, post_filter max_score, keyed sibling pipeline aggs, filters other_bucket last
@@ -314,6 +316,7 @@ func TestRound32_SortCoercionHighlightPostFilterKeyedPipelineAndClone(t *testing
 }
 
 func TestRound32_UpdateValidationIngestProcessorsAndIntraBatchRerouting(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doRound27Req(t, srv, http.MethodPut, "/r32_mut", map[string]any{

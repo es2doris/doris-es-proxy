@@ -317,6 +317,7 @@ func TestRound65_ShardCacheAuthIsolation(t *testing.T) {
 	srv.mu.Lock()
 	srv.securityRoles["reader"] = map[string]any{"indices": []any{"other*"}}
 	srv.mu.Unlock()
+	srv.bumpSecurityEpoch()
 	kAliceAfterRole := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(basicAlice, ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
 	if kAliceAfterRole == kAlice {
 		t.Fatalf("expected role update to bust shard request cache key")
@@ -325,6 +326,7 @@ func TestRound65_ShardCacheAuthIsolation(t *testing.T) {
 	srv.mu.Lock()
 	srv.securityAPIKeys["kid1"]["invalidated"] = true
 	srv.mu.Unlock()
+	srv.bumpSecurityEpoch()
 	kAPIKeyAfter := srv.buildShardRequestCacheKeyWithAuthR71(makeReq(apiKeyHdr, ""), "", []string{"idx_a"}, []string{"idx_a"}, sReq, rawBody)
 	if kAPIKeyAfter == kAPIKey {
 		t.Fatalf("expected API key mutation to bust shard request cache key")

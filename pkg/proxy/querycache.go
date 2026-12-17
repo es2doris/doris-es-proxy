@@ -256,6 +256,10 @@ func (s *Server) buildShardRequestCacheKeyWithAuthR71(
 	req *esast.SearchRequest,
 	rawBody []byte,
 ) string {
+	var authHex string
+	if precomputedAuthDigest == "" {
+		authHex = s.computeAuthPrincipalDigestHexR80(httpReq)
+	}
 	h := sha256.New()
 	sortedTargets := append([]string(nil), cacheTargets...)
 	sort.Strings(sortedTargets)
@@ -297,7 +301,9 @@ func (s *Server) buildShardRequestCacheKeyWithAuthR71(
 		_, _ = h.Write([]byte(precomputedAuthDigest))
 		_, _ = h.Write([]byte{';'})
 	} else {
-		s.appendAuthPrincipalToCacheKeyLockedR65(h, httpReq)
+		_, _ = h.Write([]byte("authHex="))
+		_, _ = h.Write([]byte(authHex))
+		_, _ = h.Write([]byte{';'})
 	}
 	s.mu.RUnlock()
 
@@ -449,20 +455,72 @@ func (s *Server) appendAuthPrincipalToCacheKeyLockedR65(h hash.Hash, httpReq *ht
 	_, _ = h.Write([]byte{';'})
 }
 
-func (s *Server) buildQueryCacheAuthScopeR66(httpReq *http.Request) string {
+func (s *Server) computeAuthPrincipalDigestHexR80(httpReq *http.Request) string {
 	if s == nil {
 		return ""
+	}
+	ep := s.SecurityEpoch()
+	var memoKey string
+	canMemo := true
+	if httpReq == nil {
+		memoKey = "nil"
+	} else {
+		authHdr := strings.TrimSpace(httpReq.Header.Get("Authorization"))
+		runAs := strings.TrimSpace(httpReq.Header.Get("es-security-runas-user"))
+		ctxPrincipal := securityPrincipalFromRequestR67(httpReq)
+		if ctxPrincipal == nil {
+			memoKey = "hdr:" + authHdr + "\x00" + runAs
+		} else if ctxPrincipal.hasRoleDescriptors || len(ctxPrincipal.roleDescriptors) > 0 {
+			canMemo = false
+		} else {
+			memoKey = fmt.Sprintf("ctx:%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s\x00%s",
+				authHdr, runAs, ctxPrincipal.username, ctxPrincipal.authType,
+				ctxPrincipal.isStaticAdmin, ctxPrincipal.isServiceToken,
+				strings.Join(ctxPrincipal.roles, "\x1f"), ctxPrincipal.apiKeyID)
+		}
+	}
+	if canMemo {
+		s.queryAuthDigestMu.RLock()
+		if s.queryAuthDigestEpoch == ep && s.queryAuthDigestMap != nil {
+			if cached, ok := s.queryAuthDigestMap[memoKey]; ok {
+				s.queryAuthDigestMu.RUnlock()
+				return cached
+			}
+		}
+		s.queryAuthDigestMu.RUnlock()
 	}
 	h := sha256.New()
 	s.mu.RLock()
 	s.appendAuthPrincipalToCacheKeyLockedR65(h, httpReq)
 	s.mu.RUnlock()
+	digest := hex.EncodeToString(h.Sum(nil))
+	if canMemo {
+		s.queryAuthDigestMu.Lock()
+		if s.queryAuthDigestEpoch != ep || s.queryAuthDigestMap == nil || len(s.queryAuthDigestMap) >= 1024 {
+			s.queryAuthDigestEpoch = ep
+			s.queryAuthDigestMap = make(map[string]string, 32)
+		}
+		s.queryAuthDigestMap[memoKey] = digest
+		s.queryAuthDigestMu.Unlock()
+	}
+	return digest
+}
+
+func (s *Server) buildQueryCacheAuthScopeR66(httpReq *http.Request) string {
+	if s == nil {
+		return ""
+	}
+	principalHex := s.computeAuthPrincipalDigestHexR80(httpReq)
 	if httpReq != nil && httpReq.URL != nil {
 		if rsp := formatResponseShapingQueryParamsForCacheR67(httpReq.URL.Query()); rsp != "" {
+			h := sha256.New()
+			_, _ = h.Write([]byte(principalHex))
+			_, _ = h.Write([]byte{'|'})
 			_, _ = h.Write([]byte(rsp))
+			return hex.EncodeToString(h.Sum(nil))
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return principalHex
 }
 
 func (st *shardRequestCacheStoreR63) ensureLRULocked() {

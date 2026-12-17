@@ -18,6 +18,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,7 @@ func FuzzRound78ESQLTopNKeepDropPushdown(f *testing.F) {
 	f.Add("FROM r78_fz | WHERE title RLIKE \"doris.*\"", `(a|b).*^c`, uint8(0))
 
 	srv := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
 	initReq := httptest.NewRequest(http.MethodPut, "/r78_fz", strings.NewReader(`{"mappings":{"properties":{"grp":{"type":"keyword"},"title":{"type":"text"},"score":{"type":"integer"}}}}`))
 	initRec := httptest.NewRecorder()
@@ -73,6 +75,7 @@ func FuzzRound78SecurityFLSAPIKeyPrivileges(f *testing.F) {
 	f.Add(`{"a":{"b":{"c":"deep"}}}`, "a.*", "a.b.*", "bob", uint8(1))
 
 	srv := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	f.Fuzz(func(t *testing.T, docJSON, grantPat, exceptPat, callerName string, mode uint8) {
 		if len(docJSON) > 4096 || len(grantPat) > 128 || len(exceptPat) > 128 || len(callerName) > 64 {
 			return

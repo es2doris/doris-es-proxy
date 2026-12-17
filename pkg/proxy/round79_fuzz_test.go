@@ -18,6 +18,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,7 @@ func FuzzRound79EQLAnd3VLPushdown(f *testing.F) {
 	f.Add(`process where host.name != null`, `FROM r79_fz | WHERE NOT (flag) OR num IS NULL`, `SELECT COUNT(*) FROM r79_fz WHERE NOT (flag)`)
 
 	srv := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
 	initReq := httptest.NewRequest(http.MethodPut, "/r79_fz", strings.NewReader(`{
 		"mappings": {
@@ -82,6 +84,7 @@ func FuzzRound79MSearchOpaqueIDAndAuthHeaders(f *testing.F) {
 	f.Add("{bad}\n", "\x7fbad", "Basic invalid===", "-1")
 
 	srv := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
 	initReq := httptest.NewRequest(http.MethodPut, "/r79_ms", strings.NewReader(`{"mappings":{"properties":{"cat":{"type":"keyword"}}}}`))
 	initReq.Header.Set("Content-Type", "application/json")

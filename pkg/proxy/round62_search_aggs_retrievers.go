@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -1167,15 +1168,32 @@ func (s *Server) executeRRFSearchR62Search(
 	seenOrderSeq := 0
 
 	trackTotalHits := true
-	if b, okB := req.TrackTotalHits.(bool); okB && !b {
-		trackTotalHits = false
+	explicitFullTotal := false
+	if req.TrackTotalHits != nil {
+		if b, okB := req.TrackTotalHits.(bool); okB {
+			trackTotalHits = b
+			explicitFullTotal = b
+		} else if thr, hasThr := trackTotalHitsThreshold(req); hasThr {
+			if thr <= 0 {
+				trackTotalHits = false
+			} else if thr > int64(windowSize) {
+				explicitFullTotal = true
+			}
+		}
 	}
-	needsFullRRFMatchSet := len(req.EffectiveAggs()) > 0 || req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 || trackTotalHits
+	needsFullRRFMatchSet := len(req.EffectiveAggs()) > 0 || req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 || explicitFullTotal
 	var topDFSQueries []esast.KNNQuery
 	var subHighlightQueries []esast.Query
 	if req.Retriever != nil {
 		collectHighlightQueriesFromRetrieverR75(req.Retriever, &subHighlightQueries)
 	}
+	type rrfSubExecResR80 struct {
+		subResp map[string]any
+		st      int
+		eType   string
+		eReason string
+	}
+	subReqs := make([]esast.SearchRequest, len(subs))
 	for subIdx, sub := range subs {
 		if sub.query != nil {
 			subHighlightQueries = append(subHighlightQueries, *sub.query)
@@ -1218,6 +1236,7 @@ func (s *Server) executeRRFSearchR62Search(
 		subReq.Rescore = nil
 		subReq.Suggest = nil
 		subReq.Profile = false
+		subReq.Source = nil
 		subReq.From = &zero
 		subReq.Size = &subFetch
 		if sub.retriever != nil {
@@ -1240,13 +1259,58 @@ func (s *Server) executeRRFSearchR62Search(
 			subReq.Query = sub.query
 			subReq.KNN = nil
 		}
-
+		subReqs[subIdx] = subReq
+	}
+	subResults := make([]rrfSubExecResR80, len(subs))
+	if len(subs) == 1 {
+		srCopy := subReqs[0]
 		subCtx := withSubSearchMetaR73(ctx)
-		subResp, st, eType, eReason := s.executeSearchRequest(subCtx, rawIndexPattern, &subReq)
+		resp0, st0, et0, er0 := s.executeSearchRequest(subCtx, rawIndexPattern, &srCopy)
+		subResults[0] = rrfSubExecResR80{subResp: resp0, st: st0, eType: et0, eReason: er0}
+	} else if len(subs) > 1 {
+		fanoutCtx, fanoutCancel := context.WithCancel(ctx)
+		defer fanoutCancel()
+		var wg sync.WaitGroup
+		for i := range subs {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						subResults[idx] = rrfSubExecResR80{
+							st:      http.StatusInternalServerError,
+							eType:   "search_phase_execution_exception",
+							eReason: fmt.Sprintf("rrf sub-retriever panic: %v", r),
+						}
+						fanoutCancel()
+					}
+				}()
+				srCopy := subReqs[idx]
+				subCtx := withSubSearchMetaR73(fanoutCtx)
+				respI, stI, etI, erI := s.executeSearchRequest(subCtx, rawIndexPattern, &srCopy)
+				subResults[idx] = rrfSubExecResR80{subResp: respI, st: stI, eType: etI, eReason: erI}
+				if stI != http.StatusOK {
+					fanoutCancel()
+				}
+			}(i)
+		}
+		wg.Wait()
+	}
+	var maxSubTotalReported int64
+	for subIdx := range subs {
+		subReq := subReqs[subIdx]
+		subResp, st, eType, eReason := subResults[subIdx].subResp, subResults[subIdx].st, subResults[subIdx].eType, subResults[subIdx].eReason
 		if st != http.StatusOK {
 			return subResp, st, eType, eReason
 		}
 		hitsObj, _ := subResp["hits"].(map[string]any)
+		if hitsObj != nil {
+			if totMap, okT := hitsObj["total"].(map[string]any); okT {
+				if v, okV := toFloat64(totMap["value"]); okV && int64(v) > maxSubTotalReported {
+					maxSubTotalReported = int64(v)
+				}
+			}
+		}
 		var subHits []map[string]any
 		if hitsObj != nil {
 			if hs, okS := hitsObj["hits"].([]map[string]any); okS {
@@ -1337,9 +1401,13 @@ func (s *Server) executeRRFSearchR62Search(
 				if rawExp, okE := hm["_explanation"].(map[string]any); okE && rawExp != nil {
 					subExp = rawExp
 				}
+				sub := subs[subIdx]
 				isKNNSub := sub.isTopKNN || (sub.query != nil && sub.query.KNN != nil)
 				if isKNNSub {
-					effTopK := subFetch
+					effTopK := windowSize
+					if subReq.Size != nil {
+						effTopK = *subReq.Size
+					}
 					scVal := 0.0
 					if sv, okF := toFloat64(hm["_score"]); okF {
 						scVal = sv
@@ -1434,11 +1502,16 @@ func (s *Server) executeRRFSearchR62Search(
 		hm["_rank"] = effFromRank + i + 1
 	}
 	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
+	s.applyFusedSourceFilterR80(ctx, outHits, req.Source)
 	_ = entryByKey
 
 	totalMatched := int64(len(seenGlobalDocKeys))
+	totalRelation := "eq"
 	if req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 {
 		totalMatched = totalAfterPost
+	} else if !needsFullRRFMatchSet && maxSubTotalReported > totalMatched {
+		totalMatched = maxSubTotalReported
+		totalRelation = "gte"
 	}
 	var aggsOut map[string]any
 	if len(req.EffectiveAggs()) > 0 {
@@ -1465,12 +1538,10 @@ func (s *Server) executeRRFSearchR62Search(
 	}
 	var hitsTotalAny any = map[string]any{
 		"value":    totalMatched,
-		"relation": "eq",
+		"relation": totalRelation,
 	}
-	if req.TrackTotalHits != nil {
-		if b, okB := req.TrackTotalHits.(bool); okB && !b {
-			hitsTotalAny = nil
-		}
+	if !trackTotalHits {
+		hitsTotalAny = nil
 	}
 	hitsEnv := map[string]any{
 		"max_score": nil,
@@ -1869,17 +1940,7 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	subReq.From = &zero
 	subReq.Size = &fetchSize
 	origSource := req.Source
-	hideSource := false
-	reFilterSource := false
-	if origSource != nil {
-		if origSource.Disabled {
-			hideSource = true
-			subReq.Source = nil
-		} else if len(origSource.Includes) > 0 || len(origSource.Excludes) > 0 {
-			reFilterSource = true
-			subReq.Source = nil
-		}
-	}
+	subReq.Source = nil
 
 	resp, st, et, er := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, subReq)
 	if st != http.StatusOK || resp == nil {
@@ -1942,33 +2003,8 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	}
 	for i, hm := range outHits {
 		hm["_rank"] = effFromRank + i + 1
-		if hideSource {
-			delete(hm, "_source")
-		} else if reFilterSource {
-			var rawSrcBytes json.RawMessage
-			switch sVal := hm["_source"].(type) {
-			case json.RawMessage:
-				rawSrcBytes = sVal
-			case []byte:
-				rawSrcBytes = json.RawMessage(sVal)
-			case string:
-				rawSrcBytes = json.RawMessage(sVal)
-			default:
-				rawSrcBytes, _ = json.Marshal(sVal)
-			}
-			if len(rawSrcBytes) > 0 {
-				var sc *schema.IndexSchema
-				if idxName, _ := hm["_index"].(string); idxName != "" {
-					sc = s.getOrCompileReadOnlySchema(ctx, idxName)
-				}
-				if filteredSrc, okF := filterDocumentSourceRound59(rawSrcBytes, sc, origSource); okF {
-					hm["_source"] = filteredSrc
-				} else {
-					delete(hm, "_source")
-				}
-			}
-		}
 	}
+	s.applyFusedSourceFilterR80(ctx, outHits, origSource)
 	hitsEnv["hits"] = outHits
 	hitsEnv["max_score"] = maxScore
 	if tsr.MinScore != nil || req.MinScore != nil || req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 {

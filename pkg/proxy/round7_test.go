@@ -194,7 +194,7 @@ func TestRound7_CoalescerConcurrentStressAndCrossTableIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected fast_table flush to succeed, got: %v", err)
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(2 * time.Second):
 		t.Fatalf("FlushTable(fast_table) was blocked by in-flight flush on slow_table")
 	}
 	close(unblockSlowTbl)

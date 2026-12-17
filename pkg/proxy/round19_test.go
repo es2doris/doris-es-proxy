@@ -30,6 +30,7 @@ import (
 )
 
 func TestRound19_ScriptSortSearchAfterAndMissing(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r19_script_sort", `{
@@ -108,6 +109,7 @@ func TestRound19_ScriptSortSearchAfterAndMissing(t *testing.T) {
 }
 
 func TestRound19_Doris4SearchMultiFieldAndLuceneWildcards(t *testing.T) {
+	t.Parallel()
 	var mSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{
 		"properties": {
@@ -197,6 +199,7 @@ func TestRound19_Doris4SearchMultiFieldAndLuceneWildcards(t *testing.T) {
 }
 
 func TestRound19_DateRangeTimeZoneEpochSecondAndCompositeScript(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r19_dates", `{
@@ -278,6 +281,7 @@ func TestRound19_DateRangeTimeZoneEpochSecondAndCompositeScript(t *testing.T) {
 }
 
 func TestRound19_PolymorphicStringScriptPushdown(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r19_str_script", `{
@@ -326,6 +330,7 @@ func TestRound19_PolymorphicStringScriptPushdown(t *testing.T) {
 }
 
 func TestRound19_MultiIndexEmptyShardMetricsAndRuntimeSubAggs(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Multi-index search where shard_a has matching docs and shard_b has the field mapped
@@ -405,6 +410,7 @@ func TestRound19_MultiIndexEmptyShardMetricsAndRuntimeSubAggs(t *testing.T) {
 }
 
 func TestRound19_PainlessDynamicCtxOpRemoveEqualsAndNoopSource(t *testing.T) {
+	t.Parallel()
 	// 1. Dynamic ctx.op from params/ternary + unchanged _source on noop
 	origSrc := json.RawMessage(`{"status":"locked","temp":1}`)
 	updReq := &painless.UpdateRequest{
@@ -466,6 +472,7 @@ func TestRound19_PainlessDynamicCtxOpRemoveEqualsAndNoopSource(t *testing.T) {
 }
 
 func TestRound19_UpdateScriptedUpsertIngestDotExpanderReindexAndTerminateAfter(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. _update & _bulk on non-existent document with scripted_upsert setting ctx.op = "noop" or "delete"

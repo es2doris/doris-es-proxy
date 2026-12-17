@@ -92,8 +92,11 @@ func TestRound79AggHelpersDirectCoverageR79(t *testing.T) {
 	if got := resolveSimpleTermsOrderSQLR79(nil, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
 		t.Fatalf("unexpected default order for nil spec: %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"_key": "desc"}}, numB); !strings.Contains(got, "TRY_CAST(`_bucket_key` AS DOUBLE) DESC") {
-		t.Fatalf("expected numeric TRY_CAST key order, got %q", got)
+	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"_key": "desc"}}, numB); !strings.Contains(got, "TRY_CAST(`_bucket_key` AS BIGINT) DESC") {
+		t.Fatalf("expected numeric TRY_CAST BIGINT key order, got %q", got)
+	}
+	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"_key": "asc"}}, schema.FieldBinding{ESType: "unsigned_long"}); !strings.Contains(got, "TRY_CAST(`_bucket_key` AS LARGEINT) ASC") {
+		t.Fatalf("expected unsigned_long TRY_CAST LARGEINT key order, got %q", got)
 	}
 	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []map[string]any{{"_count": "asc"}}}, kwB); got != "`_doc_count` ASC, `_bucket_key` ASC" {
 		t.Fatalf("unexpected []map order: %q", got)

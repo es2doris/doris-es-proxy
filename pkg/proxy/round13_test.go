@@ -33,6 +33,7 @@ import (
 //     only the matching nested array elements with `_nested` metadata (`field`, `offset`),
 //     `sort`, `_source` filtering, and `fields`.
 func TestRound13NestedInnerHitsAndSourceFalseFields(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -165,6 +166,7 @@ func TestRound13NestedInnerHitsAndSourceFalseFields(t *testing.T) {
 //     keyed multi-bucket sub-aggregation paths (`by_tier['pro']>avg_sal`), and empty-bucket skipping.
 //   - Rejects child pipeline `buckets_path` referencing an unkeyed multi-bucket sub-aggregation (`terms`).
 func TestRound13PipelineBucketsPathSyntaxes(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -298,6 +300,7 @@ func TestRound13PipelineBucketsPathSyntaxes(t *testing.T) {
 //   - `collapse` returns `fields: {<collapse_field>: [...]}` on hits, does not collapse documents
 //     where the collapse field is null/missing into a single row, and populates `collapse.inner_hits`.
 func TestRound13CollapseFieldsNullsAndInnerHits(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -355,6 +358,7 @@ func TestRound13CollapseFieldsNullsAndInnerHits(t *testing.T) {
 //   - `foreach` scalar `_ingest._value` mutation & multi-processor array mutation, `dot_expander` with `path`,
 //     nested flat dotted keys, and explicit `"ignore_missing": false`.
 func TestRound13IngestPipelineDissectAndSimulateVerbose(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -458,6 +462,7 @@ func TestRound13IngestPipelineDissectAndSimulateVerbose(t *testing.T) {
 //     dynamic bracket expressions (`ctx._source[params.k] = params.v`), and `.containsKey`, `.get`,
 //     `.indexOf`, `.split`, `.replace`, `.substring`.
 func TestRound13PainlessArrayIndicesDynamicBracketsAndMethods(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -495,6 +500,7 @@ func TestRound13PainlessArrayIndicesDynamicBracketsAndMethods(t *testing.T) {
 //   - `logs-*,-logs-secret` excludes the concrete index pointed to by alias `logs-secret`.
 //   - `GET /logs-*/_settings` returns settings for all matched indices, and `GET /missing_idx/_settings` returns 404.
 func TestRound13AliasExclusionAndMultiIndexSettings(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -533,6 +539,7 @@ func TestRound13AliasExclusionAndMultiIndexSettings(t *testing.T) {
 //     with backfill so `term`, `terms`, and `terms` aggregations match both documents.
 //   - `StoragePromotedArray` `date` fields coerce ISO-8601 strings to epoch millis during shredding and `term`/`terms` queries.
 func TestRound13ScalarToArrayPromotionAndDateArrayTerm(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -571,6 +578,7 @@ func TestRound13ScalarToArrayPromotionAndDateArrayTerm(t *testing.T) {
 //   - `composite` aggregation with an `ip` source sorted numerically by IPv4 value.
 //   - Multi-valued `ip` array sorting with `mode: "min"`, `mode: "max"`, `mode: "median"`.
 func TestRound13MultiValuedSubAggregationsAndIPv4Sorting(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -645,6 +653,7 @@ func TestRound13MultiValuedSubAggregationsAndIPv4Sorting(t *testing.T) {
 //   - `sort` with ISO-8601 `missing` on a `date` field and `search_after` with ISO-8601 date string.
 //   - `POST /_reindex?pipeline=...` URL query parameter and empty batch guard when all docs are dropped.
 func TestRound13MetricAggMissingSortMissingAndReindexQueryParam(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -722,6 +731,7 @@ func TestRound13MetricAggMissingSortMissingAndReindexQueryParam(t *testing.T) {
 //   - `sort` on multi-valued `ip` field with `mode: "min"`, `mode: "max"`, `mode: "avg"`, `mode: "sum"`,
 //     and `PUT /logs-*/_settings` across wildcard indices.
 func TestRound13ExtendedBranchesCoverage(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())

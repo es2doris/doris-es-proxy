@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound28_EnrichPolicyRegistryAndProcessorFiltering(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Index source documents into users_src
@@ -120,6 +121,7 @@ func TestRound28_EnrichPolicyRegistryAndProcessorFiltering(t *testing.T) {
 }
 
 func TestRound28_DotExpanderNestedPathsOverrideAndSlices(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, simResp := doRound27Req(t, srv, http.MethodPost, "/_ingest/pipeline/_simulate", map[string]any{
@@ -185,6 +187,7 @@ func TestRound28_DotExpanderNestedPathsOverrideAndSlices(t *testing.T) {
 }
 
 func TestRound28_RolloverDryRunConditionsAndIndexBody(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create logs-000001 with write alias logs_write
@@ -265,6 +268,7 @@ func TestRound28_RolloverDryRunConditionsAndIndexBody(t *testing.T) {
 }
 
 func TestRound28_TermsEnumSliceBucketsWildcardAndSizeCap(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	bulkBody := strings.Join([]string{
@@ -294,6 +298,7 @@ func TestRound28_TermsEnumSliceBucketsWildcardAndSizeCap(t *testing.T) {
 }
 
 func TestRound28_EmptyStringStatsBoxplotAndMultiIndexMerging(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	bulkBody := strings.Join([]string{
@@ -372,6 +377,7 @@ func TestRound28_EmptyStringStatsBoxplotAndMultiIndexMerging(t *testing.T) {
 }
 
 func TestRound28_CompositeRateScalingAndHighlightLuceneGroups(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	bulkBody := strings.Join([]string{
@@ -462,6 +468,7 @@ func toStringSliceForTest(v any) []string {
 }
 
 func TestRound28_RewriteDorisArrayExistsAndNowCacheFalsePositives(t *testing.T) {
+	t.Parallel()
 	// 1. Nested array_exists rewrite and idempotency
 	rawSQL := "SELECT * FROM t WHERE array_exists(x -> array_exists(y -> y > 10, `f__inner`), `f__outer`)"
 	norm1 := NormalizeDorisSQL(rawSQL)
@@ -530,6 +537,7 @@ func TestRound28_RewriteDorisArrayExistsAndNowCacheFalsePositives(t *testing.T) 
 }
 
 func TestRound28_FeaturesCoverage_NetworkDirection_CommunityID_Promote_Analyze_Validate(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. network_direction and community_id ingest processors

@@ -509,7 +509,7 @@ func TestRound66_Clusters5_6_9_11_13_15(t *testing.T) {
 	var knnShardReq esast.SearchRequest
 	_ = json.Unmarshal([]byte(`{"size":2,"query":{"knn":{"field":"vec","query_vector":[1,1,1,1],"num_candidates":3}}}`), &knnShardReq)
 	pKNN2, err := NewTranspiler(sch, TranspilerOptions{NumberOfShards: 2}).BuildSearchPlan(&knnShardReq)
-	if err != nil || !strings.Contains(pKNN2.HitsSQL, "`_rn` <= 6") {
+	if err != nil || !strings.Contains(pKNN2.HitsSQL, "LIMIT 6) `_knn_top`") {
 		t.Fatalf("expected NumberOfShards=2 to scale query.knn limit 3 -> 6, err=%v sql=%v", err, pKNN2)
 	}
 

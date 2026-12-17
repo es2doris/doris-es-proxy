@@ -561,9 +561,9 @@ func (m *MemoryBackend) GetDocsByIDs(_ context.Context, _, table string, ids []s
 }
 
 var (
-	reHitsSQL             = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, `_source`, CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
-	reSearchAfterHitsSQL  = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, `_source`, `_score`, `_total_hits` FROM \\(SELECT \\*, CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored` WHERE (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
-	reCollapsedHitsSQL    = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, `_source`, `_score`, `_total_hits` FROM \\(SELECT \\*, ROW_NUMBER\\(\\) OVER \\(PARTITION BY (.+?) ORDER BY .+?\\) AS `_collapse_rn` FROM \\(SELECT \\*, CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored`\\) `_collapsed` WHERE (?:\\()?`_collapse_rn` = 1(?: OR .+? IS NULL)?(?:\\) AND \\((.+)\\))? ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
+	reHitsSQL             = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
+	reSearchAfterHitsSQL  = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), `_score`, `_total_hits` FROM \\(SELECT .+?, CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored` WHERE (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
+	reCollapsedHitsSQL    = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), `_score`, `_total_hits` FROM \\(SELECT .+?, ROW_NUMBER\\(\\) OVER \\(PARTITION BY (.+?) ORDER BY .+?\\) AS `_collapse_rn` FROM \\(SELECT .+?, CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored`\\) `_collapsed` WHERE (?:\\()?`_collapse_rn` = 1(?: OR .+? IS NULL)?(?:\\) AND \\((.+)\\))? ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
 	reCollapseMaxScoreSQL = regexp.MustCompile(`(?s)^SELECT CAST\(MAX\(` + "`_score`" + `\) AS DOUBLE\) AS ` + "`_overall_max_score`" + ` FROM \(SELECT CAST\((.+?) AS DOUBLE\) AS ` + "`_score`" + ` FROM ` + "`[^`]+`\\.`([^`]+)`" + ` WHERE ` + "`__DORIS_DELETE_SIGN__`" + ` = 0 AND (.+?)\) ` + "`_scored`" + `$`)
 	reCTEBase             = regexp.MustCompile(`(?s)^WITH ` + "`base_matched` AS \\(SELECT \\* FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0(?: AND \\((.+?)\\))?\\)\n(.+)$")
 )
@@ -669,7 +669,7 @@ func (m *MemoryBackend) QueryHits(ctx context.Context, sqlStr string) ([]HitRow,
 	if err := checkStrictCastRowsR65Mem(tbl, sqlStr); err != nil {
 		return nil, err
 	}
-	if strings.Contains(mainWhere, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(scoreExpr, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(postWhere, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(collapseSearchAfterWhere, "ROW_NUMBER() OVER (ORDER BY ") {
+	if hasKNNTopSubqueryMemR80(mainWhere) || hasKNNTopSubqueryMemR80(scoreExpr) || hasKNNTopSubqueryMemR80(postWhere) || hasKNNTopSubqueryMemR80(collapseSearchAfterWhere) {
 		mainWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, mainWhere)
 		postWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, postWhere)
 		scoreExpr = resolveKNNTopKSubqueriesRowsR70(rows, isDup, scoreExpr)
@@ -834,7 +834,7 @@ func (m *MemoryBackend) QueryRows(ctx context.Context, sqlStr string) ([]map[str
 		if err := checkStrictCastRowsR65Mem(tbl, sqlStr); err != nil {
 			return nil, err
 		}
-		if strings.Contains(mainWhere, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(scoreExpr, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(postWhere, "ROW_NUMBER() OVER (ORDER BY ") {
+		if hasKNNTopSubqueryMemR80(mainWhere) || hasKNNTopSubqueryMemR80(scoreExpr) || hasKNNTopSubqueryMemR80(postWhere) {
 			mainWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, mainWhere)
 			postWhere = resolveKNNTopKSubqueriesRowsR70(rows, isDup, postWhere)
 			scoreExpr = resolveKNNTopKSubqueriesRowsR70(rows, isDup, scoreExpr)
@@ -893,7 +893,7 @@ func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, e
 	if err := checkStrictCastRowsR65Mem(tbl, sqlStr); err != nil {
 		return nil, err
 	}
-	if strings.Contains(baseWhere, "ROW_NUMBER() OVER (ORDER BY ") {
+	if hasKNNTopSubqueryMemR80(baseWhere) {
 		baseWhere = resolveKNNTopKSubqueriesRowsR70(tableRows, isDup, baseWhere)
 	}
 	var baseRows []map[string]any
@@ -912,7 +912,7 @@ func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, e
 		if strings.HasPrefix(branch, "(SELECT ") && strings.HasSuffix(branch, ")") {
 			branch = strings.TrimSpace(branch[1 : len(branch)-1])
 		}
-		if strings.Contains(branch, "ROW_NUMBER() OVER (ORDER BY ") {
+		if hasKNNTopSubqueryMemR80(branch) {
 			branch = resolveKNNTopKSubqueriesRowsR70(tableRows, isDup, branch)
 		}
 		branch = resolveRound62AggSubqueriesR62Mem(baseRows, branch)
@@ -2271,20 +2271,16 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 				}
 			}
 		}
-		keys := make([]string, 0, len(counts))
-		for k := range counts {
-			keys = append(keys, k)
-		}
-		sortMemCompositeKeysR79(keys, orderClause)
-		var out []AggRow
-		for _, k := range keys {
+		out := make([]AggRow, 0, len(counts))
+		for k, cnt := range counts {
 			out = append(out, AggRow{
 				AggName:   aggName,
 				BucketKey: k,
-				DocCount:  counts[k],
-				Value:     float64(counts[k]),
+				DocCount:  cnt,
+				Value:     float64(cnt),
 			})
 		}
+		sortMemCompositeBucketsR80(out, orderClause)
 		out = filterHaving(out)
 		if limit > 0 && len(out) > limit {
 			out = out[:limit]
@@ -3649,15 +3645,7 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 			dsl := unquoteSQLLiteral(strings.TrimSpace(args[0]))
 			col := unquoteSQLLiteral(strings.TrimSpace(args[1]))
 			op := strings.ToUpper(unquoteSQLLiteral(strings.TrimSpace(args[2])))
-			if idx := strings.IndexByte(dsl, ':'); idx > 0 && !strings.ContainsAny(dsl, " \t()") {
-				col = dsl[:idx]
-				dsl = dsl[idx+1:]
-			}
-			matchOp := "MATCH_ANY"
-			if op == "AND" {
-				matchOp = "MATCH_ALL"
-			}
-			return evalFulltextMatch(row, "`"+col+"`", matchOp, dsl)
+			return evalDoris4SearchDSLR80Mem(row, dsl, col, op)
 		}
 	}
 
@@ -5225,16 +5213,16 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		}
 		return nil
 	}
-	if (strings.HasPrefix(colExpr, "COSINE_DISTANCE(") || strings.HasPrefix(colExpr, "L2_DISTANCE(") || strings.HasPrefix(colExpr, "INNER_PRODUCT(")) && strings.HasSuffix(colExpr, ")") {
-		isL2 := strings.HasPrefix(colExpr, "L2_DISTANCE(")
-		isIP := strings.HasPrefix(colExpr, "INNER_PRODUCT(")
-		fnLen := len("COSINE_DISTANCE(")
-		if isL2 {
-			fnLen = len("L2_DISTANCE(")
-		} else if isIP {
-			fnLen = len("INNER_PRODUCT(")
-		}
-		inner := colExpr[fnLen : len(colExpr)-1]
+	upColExpr := strings.ToUpper(colExpr)
+	if (strings.HasPrefix(upColExpr, "COSINE_DISTANCE(") ||
+		strings.HasPrefix(upColExpr, "L2_DISTANCE(") ||
+		strings.HasPrefix(upColExpr, "INNER_PRODUCT(") ||
+		strings.HasPrefix(upColExpr, "L2_DISTANCE_APPROXIMATE(") ||
+		strings.HasPrefix(upColExpr, "INNER_PRODUCT_APPROXIMATE(")) && strings.HasSuffix(colExpr, ")") {
+		isL2 := strings.HasPrefix(upColExpr, "L2_DISTANCE(") || strings.HasPrefix(upColExpr, "L2_DISTANCE_APPROXIMATE(")
+		isIP := strings.HasPrefix(upColExpr, "INNER_PRODUCT(") || strings.HasPrefix(upColExpr, "INNER_PRODUCT_APPROXIMATE(")
+		openParen := strings.IndexByte(colExpr, '(')
+		inner := colExpr[openParen+1 : len(colExpr)-1]
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 {
 			docVec := resolveVectorValue(row, args[0])
@@ -5879,7 +5867,7 @@ func hasUnwrappedNullColumnRef(row map[string]any, expr string) bool {
 		}
 		stripped = stripped[:ifIdx] + "(" + chosen + ")" + stripped[end+1:]
 	}
-	for _, fnPfx := range []string{"ST_Distance_Sphere(", "L2_DISTANCE(", "COSINE_DISTANCE(", "INNER_PRODUCT("} {
+	for _, fnPfx := range []string{"ST_Distance_Sphere(", "L2_DISTANCE(", "COSINE_DISTANCE(", "INNER_PRODUCT(", "l2_distance_approximate(", "inner_product_approximate(", "L2_DISTANCE_APPROXIMATE(", "INNER_PRODUCT_APPROXIMATE("} {
 		for {
 			idx := strings.Index(stripped, fnPfx)
 			if idx < 0 {
@@ -7476,7 +7464,12 @@ func memFindMatchingParen(s string, openIdx int) int {
 //	`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY <scoreExpr> DESC, `_id` ASC) AS `_rn` FROM `<db>`.`<tbl>` WHERE `__DORIS_DELETE_SIGN__` = 0 AND <preFilter>) `_knn_top` WHERE `_rn` <= <topLimit>)
 //
 // against the in-memory table `tbl`, rewriting each subquery into a deterministic `_id IN (...)` list (or `FALSE`).
+func hasKNNTopSubqueryMemR80(sqlExpr string) bool {
+	return strings.Contains(sqlExpr, "ROW_NUMBER() OVER (ORDER BY ") || strings.Contains(sqlExpr, "`_knn_top`")
+}
+
 func resolveKNNTopKSubqueriesRowsR70(rows []map[string]any, isDup bool, sqlExpr string) string {
+	sqlExpr = resolveDirectKNNTopKSubqueriesR80(rows, isDup, sqlExpr)
 	const prefix = "`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY "
 	const overOffset = len("`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER ")
 	const innerSelectOffset = len("`_id` IN (SELECT `_id` FROM ")
@@ -7550,6 +7543,146 @@ func resolveKNNTopKSubqueriesRowsR70(rows []map[string]any, isDup bool, sqlExpr 
 		}
 		sort.Slice(cands, func(i, j int) bool {
 			if cands[i].score != cands[j].score {
+				return cands[i].score > cands[j].score
+			}
+			return cands[i].id < cands[j].id
+		})
+		if len(cands) > topLimit {
+			cands = cands[:topLimit]
+		}
+		var replacement string
+		if len(cands) == 0 {
+			replacement = "FALSE"
+		} else {
+			quoted := make([]string, len(cands))
+			for i, c := range cands {
+				quoted[i] = "'" + transpiler.EscapeDorisSQLString(c.id) + "'"
+			}
+			replacement = "`_id` IN (" + strings.Join(quoted, ", ") + ")"
+		}
+		sqlExpr = sqlExpr[:idx] + replacement + sqlExpr[closeIn+1:]
+	}
+	return sqlExpr
+}
+
+func resolveTopTermsSemiJoinR80Mem(baseRows []map[string]any, sqlExpr string) string {
+	const marker = " IN (SELECT `_bucket_key` FROM ("
+	for guard := 0; guard < 32; guard++ {
+		idx := strings.Index(sqlExpr, marker)
+		if idx < 0 {
+			break
+		}
+		inStart := idx + 1 // points to "IN ..."
+		closeIn := memFindMatchingParen(sqlExpr, inStart+len("IN "))
+		closeInner := memFindMatchingParen(sqlExpr, idx+len(marker)-1)
+		if closeIn < 0 || closeInner < 0 || closeInner >= closeIn {
+			break
+		}
+		aliasTail := strings.TrimSpace(sqlExpr[closeInner+1 : closeIn])
+		if !strings.HasPrefix(aliasTail, "`_top_terms_") {
+			break
+		}
+		innerSelect := strings.TrimSpace(sqlExpr[idx+len(marker) : closeInner])
+		aggRows := evalAggBranch(baseRows, innerSelect)
+		var litKeys []string
+		for _, ar := range aggRows {
+			litKeys = append(litKeys, "'"+transpiler.EscapeDorisSQLString(ar.BucketKey)+"'")
+		}
+		var replacement string
+		if len(litKeys) == 0 {
+			// Replace `<expr> IN (...)` safely inside surrounding parens
+			replacement = " IN ('__es_no_top_terms_match__')"
+		} else {
+			replacement = " IN (" + strings.Join(litKeys, ", ") + ")"
+		}
+		sqlExpr = sqlExpr[:idx] + replacement + sqlExpr[closeIn+1:]
+	}
+	return sqlExpr
+}
+
+func resolveDirectKNNTopKSubqueriesR80(rows []map[string]any, isDup bool, sqlExpr string) string {
+	const prefix = "`_id` IN (SELECT `_id` FROM (SELECT `_id` FROM "
+	const innerSelectOffset = len("`_id` IN (SELECT `_id` FROM ")
+	const inParenOffset = len("`_id` IN ")
+	const deleteSignMarker = " WHERE `__DORIS_DELETE_SIGN__` = 0 AND "
+	const orderByMarker = " ORDER BY "
+	const orderSuffix = " DESC, `_id` ASC LIMIT "
+
+	for guard := 0; guard < 64; guard++ {
+		idx := strings.Index(sqlExpr, prefix)
+		if idx < 0 {
+			break
+		}
+		closeIn := memFindMatchingParen(sqlExpr, idx+inParenOffset)
+		closeInner := memFindMatchingParen(sqlExpr, idx+innerSelectOffset)
+		if closeIn < 0 || closeInner < 0 || closeInner >= closeIn {
+			break
+		}
+		tail := strings.TrimSpace(sqlExpr[closeInner+1 : closeIn])
+		if !strings.HasPrefix(tail, "`_knn_top`") {
+			break
+		}
+		inner := sqlExpr[idx+len(prefix) : closeInner]
+		delIdx := strings.Index(inner, deleteSignMarker)
+		if delIdx < 0 {
+			break
+		}
+		rest := inner[delIdx+len(deleteSignMarker):]
+		ordIdx := strings.LastIndex(rest, orderByMarker)
+		if ordIdx < 0 {
+			break
+		}
+		preFilter := strings.TrimSpace(rest[:ordIdx])
+		ordRest := rest[ordIdx+len(orderByMarker):]
+		limIdx := strings.LastIndex(ordRest, orderSuffix)
+		ascSort := false
+		var topLimit int
+		var err error
+		if limIdx < 0 {
+			const ascSuffix = " ASC, `_id` ASC LIMIT "
+			limIdx = strings.LastIndex(ordRest, ascSuffix)
+			if limIdx < 0 {
+				break
+			}
+			ascSort = true
+			topLimit, err = strconv.Atoi(strings.TrimSpace(ordRest[limIdx+len(ascSuffix):]))
+		} else {
+			topLimit, err = strconv.Atoi(strings.TrimSpace(ordRest[limIdx+len(orderSuffix):]))
+		}
+		scoreExpr := strings.TrimSpace(ordRest[:limIdx])
+		if err != nil || topLimit <= 0 {
+			sqlExpr = sqlExpr[:idx] + "FALSE" + sqlExpr[closeIn+1:]
+			continue
+		}
+		if hasKNNTopSubqueryMemR80(preFilter) {
+			preFilter = resolveKNNTopKSubqueriesRowsR70(rows, isDup, preFilter)
+		}
+		if hasKNNTopSubqueryMemR80(scoreExpr) {
+			scoreExpr = resolveKNNTopKSubqueriesRowsR70(rows, isDup, scoreExpr)
+		}
+		type knnCand struct {
+			id    string
+			score float64
+		}
+		var cands []knnCand
+		for _, row := range rows {
+			if !isDup && isTombstoneRow(row) {
+				continue
+			}
+			if !evalWhereExpr(row, preFilter) {
+				continue
+			}
+			sc := evalNumericExpr(row, scoreExpr)
+			if math.IsNaN(sc) || math.IsInf(sc, 0) {
+				sc = 0
+			}
+			cands = append(cands, knnCand{id: fmt.Sprintf("%v", row["_id"]), score: sc})
+		}
+		sort.Slice(cands, func(i, j int) bool {
+			if cands[i].score != cands[j].score {
+				if ascSort {
+					return cands[i].score < cands[j].score
+				}
 				return cands[i].score > cands[j].score
 			}
 			return cands[i].id < cands[j].id
@@ -7872,6 +8005,7 @@ func resolveRound62AggSubqueriesR62Mem(baseRows []map[string]any, sqlExpr string
 		sqlExpr = sqlExpr[:pIdx] + formatIDInListR62Mem("`_id`", parentIDs) + sqlExpr[closeParen+1:]
 	}
 
+	sqlExpr = resolveTopTermsSemiJoinR80Mem(baseRows, sqlExpr)
 	return sqlExpr
 }
 
@@ -8654,56 +8788,79 @@ func finalizeMemTermsBucketsR79(
 	return rows
 }
 
-func sortMemCompositeKeysR79(keys []string, orderClause string) {
+func sortMemCompositeBucketsR80(rows []AggRow, orderClause string) {
 	rawTerms := splitTopLevelArgs(orderClause)
 	type compOrdSpec struct {
-		isNumeric bool
-		desc      bool
+		isDocCount bool
+		isBigInt   bool
+		isFloat    bool
+		desc       bool
 	}
 	specs := make([]compOrdSpec, 0, len(rawTerms))
+	keySpecIdx := make([]int, 0, len(rawTerms))
 	for _, rt := range rawTerms {
 		up := strings.ToUpper(strings.TrimSpace(rt))
-		specs = append(specs, compOrdSpec{
-			isNumeric: strings.Contains(up, "TRY_CAST("),
-			desc:      strings.HasSuffix(up, " DESC"),
-		})
+		spec := compOrdSpec{
+			isDocCount: strings.Contains(up, "`_DOC_COUNT`"),
+			isBigInt:   strings.Contains(up, "AS LARGEINT") || strings.Contains(up, "AS BIGINT"),
+			isFloat:    strings.Contains(up, "AS DOUBLE"),
+			desc:       strings.HasSuffix(up, " DESC"),
+		}
+		if spec.isDocCount {
+			keySpecIdx = append(keySpecIdx, -1)
+		} else {
+			cnt := 0
+			for _, p := range keySpecIdx {
+				if p >= 0 {
+					cnt++
+				}
+			}
+			keySpecIdx = append(keySpecIdx, cnt)
+		}
+		specs = append(specs, spec)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		pi := splitCompositeBucketKey(keys[i])
-		pj := splitCompositeBucketKey(keys[j])
-		n := max(len(pi), len(pj))
-		for k := 0; k < n; k++ {
-			var si, sj string
-			if k < len(pi) {
-				si = pi[k]
-			}
-			if k < len(pj) {
-				sj = pj[k]
-			}
-			var spec compOrdSpec
-			if k < len(specs) {
-				spec = specs[k]
-			}
+	sort.Slice(rows, func(i, j int) bool {
+		pi := splitCompositeBucketKey(rows[i].BucketKey)
+		pj := splitCompositeBucketKey(rows[j].BucketKey)
+		for tIdx, spec := range specs {
 			var cmp int
-			if spec.isNumeric {
-				fi, errI := strconv.ParseFloat(si, 64)
-				fj, errJ := strconv.ParseFloat(sj, 64)
-				if errI == nil && errJ == nil {
-					if fi < fj {
-						cmp = -1
-					} else if fi > fj {
-						cmp = 1
-					}
-				} else if si < sj {
+			if spec.isDocCount {
+				if rows[i].DocCount < rows[j].DocCount {
 					cmp = -1
-				} else if si > sj {
+				} else if rows[i].DocCount > rows[j].DocCount {
 					cmp = 1
 				}
 			} else {
-				if si < sj {
-					cmp = -1
-				} else if si > sj {
-					cmp = 1
+				compIdx := keySpecIdx[tIdx]
+				var si, sj string
+				if compIdx < len(pi) {
+					si = pi[compIdx]
+				}
+				if compIdx < len(pj) {
+					sj = pj[compIdx]
+				}
+				if spec.isBigInt {
+					bi, okI := parseMemBigIntR65(si)
+					bj, okJ := parseMemBigIntR65(sj)
+					if okI && okJ {
+						cmp = bi.Cmp(bj)
+					} else {
+						cmp = strings.Compare(si, sj)
+					}
+				} else if spec.isFloat {
+					fi, errI := strconv.ParseFloat(si, 64)
+					fj, errJ := strconv.ParseFloat(sj, 64)
+					if errI == nil && errJ == nil {
+						if fi < fj {
+							cmp = -1
+						} else if fi > fj {
+							cmp = 1
+						}
+					} else {
+						cmp = strings.Compare(si, sj)
+					}
+				} else {
+					cmp = strings.Compare(si, sj)
 				}
 			}
 			if cmp != 0 {
@@ -8713,6 +8870,90 @@ func sortMemCompositeKeysR79(keys []string, orderClause string) {
 				return cmp < 0
 			}
 		}
-		return keys[i] < keys[j]
+		return rows[i].BucketKey < rows[j].BucketKey
 	})
+}
+
+func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp string) bool {
+	tokens := splitSearchDSLClausesR80Mem(dsl)
+	if len(tokens) == 0 {
+		return false
+	}
+	hasOptional := false
+	optionalMatched := false
+	for _, tok := range tokens {
+		polarity := byte(0)
+		if strings.HasPrefix(tok, "+") || strings.HasPrefix(tok, "-") {
+			polarity = tok[0]
+			tok = tok[1:]
+		}
+		fieldCol := defaultCol
+		if colon := strings.IndexByte(tok, ':'); colon > 0 {
+			prefix := tok[:colon]
+			if !strings.HasPrefix(prefix, `"`) {
+				fieldCol = prefix
+				tok = tok[colon+1:]
+			}
+		}
+		tok = strings.TrimSpace(tok)
+		matchOp := "MATCH_ANY"
+		if len(tok) >= 2 && strings.HasPrefix(tok, `"`) && strings.HasSuffix(tok, `"`) {
+			tok = tok[1 : len(tok)-1]
+			matchOp = "MATCH_PHRASE"
+		} else if defaultOp == "AND" {
+			matchOp = "MATCH_ALL"
+		}
+		hit := evalFulltextMatch(row, "`"+fieldCol+"`", matchOp, tok)
+		switch polarity {
+		case '+':
+			if !hit {
+				return false
+			}
+		case '-':
+			if hit {
+				return false
+			}
+		default:
+			if defaultOp == "AND" {
+				if !hit {
+					return false
+				}
+			} else {
+				hasOptional = true
+				if hit {
+					optionalMatched = true
+				}
+			}
+		}
+	}
+	if hasOptional {
+		return optionalMatched
+	}
+	return true
+}
+
+func splitSearchDSLClausesR80Mem(dsl string) []string {
+	var out []string
+	var cur strings.Builder
+	inQuotes := false
+	for i := 0; i < len(dsl); i++ {
+		ch := dsl[i]
+		if ch == '"' {
+			inQuotes = !inQuotes
+			cur.WriteByte(ch)
+			continue
+		}
+		if !inQuotes && (ch == ' ' || ch == '\t') {
+			if cur.Len() > 0 {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
 }

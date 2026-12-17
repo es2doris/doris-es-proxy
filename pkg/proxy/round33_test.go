@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound33_SearchSortAggsSuggestAndFieldCaps(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doRound27Req(t, srv, http.MethodPut, "/r33_idx", map[string]any{
@@ -267,6 +268,7 @@ func TestRound33_SearchSortAggsSuggestAndFieldCaps(t *testing.T) {
 }
 
 func TestRound33_IngestProcessorsReindexSortAndCtxMetadataMutations(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// F22 & F23: Ingest pipeline with dynamic {{field}} interpolation, Mustache {{_ingest.timestamp}},
