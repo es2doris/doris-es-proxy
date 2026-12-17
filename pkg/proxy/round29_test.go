@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound29_DateHistogramNestedTermsPipelineAggsNoDoubleEval(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create index and index documents across two days and 3 categories (a, b, c)
@@ -172,6 +173,7 @@ func TestRound29_DateHistogramNestedTermsPipelineAggsNoDoubleEval(t *testing.T) 
 }
 
 func TestRound29_TermsOrderByAvgSubAggWithMissingNullAndNegativeValues(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create 3 categories:
@@ -256,6 +258,7 @@ func TestRound29_TermsOrderByAvgSubAggWithMissingNullAndNegativeValues(t *testin
 }
 
 func TestRound29_RuntimeIDsClauseMatchingInInnerHitsPostFilterAndFunctionScore(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create index with nested mapping
@@ -365,6 +368,7 @@ func TestRound29_RuntimeIDsClauseMatchingInInnerHitsPostFilterAndFunctionScore(t
 }
 
 func TestRound29_MultiIndexPercentileRanksAndPercentilesEmptyShardNoDilution(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create latency_a (with data: 10, 20, 30, 40) and latency_b (with 1 doc lacking "ms" field)
@@ -422,6 +426,7 @@ func TestRound29_MultiIndexPercentileRanksAndPercentilesEmptyShardNoDilution(t *
 }
 
 func TestRound29_RuntimeReverseNestedPathSamplerAndPostFilterQueryTotal(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create 2-level nested index: depts (nested) -> depts.emps (nested)
@@ -579,6 +584,7 @@ func TestRound29_RuntimeReverseNestedPathSamplerAndPostFilterQueryTotal(t *testi
 }
 
 func TestRound29_IngestForeachScriptInPlaceMapMutation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, simResp := doRound27Req(t, srv, http.MethodPost, "/_ingest/pipeline/_simulate", map[string]any{
@@ -623,6 +629,7 @@ func TestRound29_IngestForeachScriptInPlaceMapMutation(t *testing.T) {
 }
 
 func TestRound29_FilteredAliasWriteIsolationOnUpsertBulkUpdateAndReindexDelete(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create backing index and two filtered tenant aliases (tenant_a and tenant_b)
@@ -703,6 +710,7 @@ func TestRound29_FilteredAliasWriteIsolationOnUpsertBulkUpdateAndReindexDelete(t
 }
 
 func TestRound29_RolloverMultiTargetWriteIndexAndRequestAliasesPersistence(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create logs-000001 (is_write_index: true) and logs-000002 (is_write_index: false, sorts after logs-000001)

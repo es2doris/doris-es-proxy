@@ -4176,7 +4176,10 @@ func (s *Server) principalRunAsAllowedLockedR67(p *securityPrincipalR67, targetU
 	if p == nil || targetUser == "" {
 		return false
 	}
-	if p.username == targetUser && (!strings.EqualFold(p.authType, "api_key") || (len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors)) {
+	if strings.EqualFold(p.authType, "api_key") && (len(p.roleDescriptors) > 0 || p.hasRoleDescriptors) {
+		return false
+	}
+	if p.username == targetUser {
 		return true
 	}
 	if s.principalIsSuperuserLockedR67(p) {

@@ -2973,21 +2973,34 @@ func evalStreamIterateOrGeneratePainless(pfx, argStr string, steps []painlessStr
 		if st.name == "skip" {
 			if sv, err := evalRHSExprDepth(sourceMap, st.args, params, depth+1); err == nil {
 				if sk, ok := toInt64Painless(sv); ok && sk > 0 {
-					skipAccum += int(sk)
+					rem := int64(MaxPainlessSliceItems - skipAccum)
+					if sk >= rem {
+						skipAccum = MaxPainlessSliceItems
+					} else {
+						skipAccum += int(sk)
+					}
 					continue
 				}
 			}
 			break
 		} else if st.name == "limit" {
 			if lv, err := evalRHSExprDepth(sourceMap, st.args, params, depth+1); err == nil {
-				if lim, ok := toInt64Painless(lv); ok && lim >= 0 && skipAccum+int(lim) < maxItems {
-					maxItems = skipAccum + int(lim)
+				if lim, ok := toInt64Painless(lv); ok && lim >= 0 {
+					rem := int64(MaxPainlessSliceItems - skipAccum)
+					if lim < rem && skipAccum+int(lim) < maxItems {
+						maxItems = skipAccum + int(lim)
+					}
 					break
 				}
 			}
 		} else if st.name == "filter" || st.name == "takeWhile" || st.name == "dropWhile" {
 			break
 		}
+	}
+	if maxItems < 0 {
+		maxItems = 0
+	} else if maxItems > MaxPainlessSliceItems {
+		maxItems = MaxPainlessSliceItems
 	}
 	budget := getOrInitEvalBudget(params)
 	if strings.HasSuffix(pfx, ".generate(") {

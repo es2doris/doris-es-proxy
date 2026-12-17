@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound16_RuntimeScriptQueryWrapperAndMutationPaths(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_scripts", `{
@@ -185,6 +186,7 @@ func TestRound16_RuntimeScriptQueryWrapperAndMutationPaths(t *testing.T) {
 }
 
 func TestRound16_UpgradedArrayColumnAndDateNanosFidelity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_upgraded", `{
@@ -265,6 +267,7 @@ func TestRound16_UpgradedArrayColumnAndDateNanosFidelity(t *testing.T) {
 }
 
 func TestRound16_SortAscNullsLastAndSearchAfterTerminalNull(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_sort_nulls", `{
@@ -312,6 +315,7 @@ func TestRound16_SortAscNullsLastAndSearchAfterTerminalNull(t *testing.T) {
 }
 
 func TestRound16_CollapseSearchAfterRuntimeScriptAndGeoDistanceSort(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_collapse", `{
@@ -375,6 +379,7 @@ func TestRound16_CollapseSearchAfterRuntimeScriptAndGeoDistanceSort(t *testing.T
 }
 
 func TestRound16_PainlessAssignmentRegexAndReturnExpression(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_painless_eq/_doc/1?refresh=true", `{
@@ -411,6 +416,7 @@ func TestRound16_PainlessAssignmentRegexAndReturnExpression(t *testing.T) {
 }
 
 func TestRound16_PainlessDocValuesAndNestedArrayProjection(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_painless_dv/_doc/1?refresh=true", `{
@@ -461,6 +467,7 @@ func TestRound16_PainlessDocValuesAndNestedArrayProjection(t *testing.T) {
 }
 
 func TestRound16_PainlessWhileLoopMathStaticAndBuiltins(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_painless_math/_doc/1?refresh=true", `{
@@ -506,6 +513,7 @@ func TestRound16_PainlessWhileLoopMathStaticAndBuiltins(t *testing.T) {
 }
 
 func TestRound16_IngestMetadataIndexAndIDRouting(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/_ingest/pipeline/route_pipe", `{
@@ -559,6 +567,7 @@ func TestRound16_IngestMetadataIndexAndIDRouting(t *testing.T) {
 }
 
 func TestRound16_IngestGrokApacheLogsAndMultiGroupRedact(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	simRes := doJSON(t, srv, http.MethodPost, "/_ingest/pipeline/_simulate", `{
@@ -598,6 +607,7 @@ func TestRound16_IngestGrokApacheLogsAndMultiGroupRedact(t *testing.T) {
 }
 
 func TestRound16_TermsScriptSubAggsAndTopHitsEnrichment(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_terms_script", `{
@@ -665,6 +675,7 @@ func TestRound16_TermsScriptSubAggsAndTopHitsEnrichment(t *testing.T) {
 }
 
 func TestRound16_PipelineAggsFractionalPercentileOrderAndBucketsPath(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPost, "/r16_pct_order/_bulk?refresh=true",
@@ -707,6 +718,7 @@ func TestRound16_PipelineAggsFractionalPercentileOrderAndBucketsPath(t *testing.
 }
 
 func TestRound16_IngestURIPartsCSVBytesAndDateUnixMs(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	simRes := doJSON(t, srv, http.MethodPost, "/_ingest/pipeline/_simulate", `{
@@ -774,6 +786,7 @@ func TestRound16_IngestURIPartsCSVBytesAndDateUnixMs(t *testing.T) {
 }
 
 func TestRound16_ExtendedRuntimeScriptsGeoFormatsAndPainlessBuiltins(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r16_ext", `{
@@ -914,6 +927,7 @@ func TestRound16_ExtendedRuntimeScriptsGeoFormatsAndPainlessBuiltins(t *testing.
 }
 
 func TestRound16_ReindexWithRuntimeScriptAndIngestMetaRouting(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/_ingest/pipeline/r16_reindex_pipe", `{
@@ -954,6 +968,7 @@ func TestRound16_ReindexWithRuntimeScriptAndIngestMetaRouting(t *testing.T) {
 }
 
 func TestRound16_MultiIndexPostFilterScriptSearchAfter(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPost, "/r16_mi_1/_bulk?refresh=true",

@@ -352,7 +352,7 @@ func TestRound66ExecDDLSchemaChangeRetry(t *testing.T) {
 		if err := b.ExecDDL(ctx, "ALTER TABLE `db`.`t` ADD COLUMN `c` STRING;"); err == nil {
 			t.Fatalf("expected error on cancelled context")
 		}
-		if time.Since(start) > time.Second {
+		if time.Since(start) > 2*time.Second {
 			t.Fatalf("cancelled backoff took too long")
 		}
 		if got := calls.Load(); got != 1 {

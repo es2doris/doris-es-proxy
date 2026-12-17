@@ -1245,8 +1245,8 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 			preFilter = fmt.Sprintf("(%s) AND (%s)", preFilter, t.activeAliasWhere)
 		}
 		if t.Schema.DorisDB != "" && t.Schema.DorisTable != "" && topLimit > 0 {
-			topSubquery := fmt.Sprintf("`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY %s DESC, `_id` ASC) AS `_rn` FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND %s) `_knn_top` WHERE `_rn` <= %d)",
-				maxChildScoreExpr, schema.EscapeDorisBacktickIdent(t.Schema.DorisDB), schema.EscapeDorisBacktickIdent(t.Schema.DorisTable), preFilter, topLimit)
+			topSubquery := fmt.Sprintf("`_id` IN (SELECT `_id` FROM (SELECT `_id` FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND %s ORDER BY %s DESC, `_id` ASC LIMIT %d) `_knn_top`)",
+				schema.EscapeDorisBacktickIdent(t.Schema.DorisDB), schema.EscapeDorisBacktickIdent(t.Schema.DorisTable), preFilter, maxChildScoreExpr, topLimit)
 			conds = append(conds, topSubquery)
 			safeConds = append(safeConds, topSubquery)
 		}
@@ -1342,8 +1342,8 @@ func (t *Transpiler) compileKNNRound61(kq *esast.KNNQuery, scoring bool, nctx *n
 			conds = append(conds, topSubquery)
 			safeConds = append(safeConds, topSubquery)
 		} else {
-			topSubquery := fmt.Sprintf("`_id` IN (SELECT `_id` FROM (SELECT `_id`, ROW_NUMBER() OVER (ORDER BY %s DESC, `_id` ASC) AS `_rn` FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND %s) `_knn_top` WHERE `_rn` <= %d)",
-				rawScoreExpr, escapedDB, escapedTable, preFilter, topLimit)
+			topSubquery := fmt.Sprintf("`_id` IN (SELECT `_id` FROM (SELECT `_id` FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND %s ORDER BY %s DESC, `_id` ASC LIMIT %d) `_knn_top`)",
+				escapedDB, escapedTable, preFilter, rawScoreExpr, topLimit)
 			conds = append(conds, topSubquery)
 			safeConds = append(safeConds, topSubquery)
 		}

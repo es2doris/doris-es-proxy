@@ -68,6 +68,7 @@ func extractHitsSlice(t *testing.T, resp map[string]any) []any {
 }
 
 func TestRound27_P0_1_SchemaWideningAndCopyToCompanionNestedParity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Dynamic schema widening: mixed date + non-date string in same batch / array widens to text/keyword
@@ -229,6 +230,7 @@ func TestRound27_P0_1_SchemaWideningAndCopyToCompanionNestedParity(t *testing.T)
 }
 
 func TestRound27_P0_2_NestedKeywordCompanionRoutingAliasAndMultiLevelNestedCorrelation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound27Req(t, srv, http.MethodPut, "/r27_nested_multi", map[string]any{
@@ -423,6 +425,7 @@ func TestRound27_P0_2_NestedKeywordCompanionRoutingAliasAndMultiLevelNestedCorre
 }
 
 func TestRound27_P0_3_LuceneQuoteFieldSuffixMultiThresholdMSMAndDateMissingMetrics(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound27Req(t, srv, http.MethodPut, "/r27_lucene", map[string]any{
@@ -539,6 +542,7 @@ func TestRound27_P0_3_LuceneQuoteFieldSuffixMultiThresholdMSMAndDateMissingMetri
 }
 
 func TestRound27_P0_4_RuntimeScoringMinScoreBoostingBranchGuardsAndScoreBinding(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound27Req(t, srv, http.MethodPut, "/r27_score", map[string]any{
@@ -664,6 +668,7 @@ func TestRound27_P0_4_RuntimeScoringMinScoreBoostingBranchGuardsAndScoreBinding(
 }
 
 func TestRound27_P0_5_CompositeDateHistogramFormatPipelineFormatsAndMSearchPIT(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	code, _ := doRound27Req(t, srv, http.MethodPut, "/r27_comp", map[string]any{
@@ -811,6 +816,7 @@ func TestRound27_P0_5_CompositeDateHistogramFormatPipelineFormatsAndMSearchPIT(t
 }
 
 func TestRound27_P0_6_PainlessRegexSplitCollectionsSortAndJavaTimeAPIs(t *testing.T) {
+	t.Parallel()
 	doc := map[string]any{
 		"s":    "user_42",
 		"csv":  "a,b,c,,",
@@ -890,6 +896,7 @@ func TestRound27_P0_6_PainlessRegexSplitCollectionsSortAndJavaTimeAPIs(t *testin
 }
 
 func TestRound27_P0_7_IngestProcessorsWriteAliasGuardReindexConflictsAndStoredFields(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Simulate urlencode, network_direction, community_id, geoip, enrich, gsub Mustache, and html_strip entities

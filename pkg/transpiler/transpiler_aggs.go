@@ -164,10 +164,6 @@ func (t *Transpiler) appendAggBranches(
 					termsWherePrefix = fmt.Sprintf("(%s) AND ", termsExtraWhere)
 				}
 			}
-			size := t.maxAggBuckets()
-			if capSz := t.capBucketSize(termsSpec.Size); capSz > size {
-				size = capSz
-			}
 			effField := termsSpec.Field
 			if effField == "" && termsSpec.Script != nil {
 				if df, ok := extractSimpleDocFieldFromScript(termsSpec.Script); ok {
@@ -176,11 +172,32 @@ func (t *Transpiler) appendAggBranches(
 			}
 			_, b := t.resolveFieldInNestedCtx(effField, true, nil)
 			termsOrderSQL := resolveSimpleTermsOrderSQLR79(termsSpec, b)
+			simpleOrder := termsOrderIsSimpleCountOrKeyR80(termsSpec)
 			var termsIncludeValues, termsExcludeValues []string
 			var hasTermsIncludeValues, hasTermsExcludeValues bool
 			if strings.TrimSpace(termsSpec.Format) == "" {
 				termsIncludeValues, hasTermsIncludeValues = extractSimpleTermsFilterValuesR79(termsSpec.ParsedInclude, b, effField)
 				termsExcludeValues, hasTermsExcludeValues = extractSimpleTermsFilterValuesR79(termsSpec.ParsedExclude, b, effField)
+			}
+			pushMinDoc := t.effectiveTermsMinDocCountSQLR80(termsSpec)
+			hasChildPipeline := specHasChildBucketPipelineAggR80(spec.SubAggs())
+			size := t.maxAggBuckets()
+			if capSz := t.capBucketSize(termsSpec.Size); capSz > size {
+				size = capSz
+			}
+			semiJoinLimit := size
+			if !t.Opts.MultiIndex && simpleOrder && termsSpec.Size > 0 &&
+				termsSpec.ShardSize == nil && pushMinDoc <= 1 &&
+				termsSpec.ParsedInclude == nil && termsSpec.ParsedExclude == nil && !hasChildPipeline &&
+				termsSpec.Size < semiJoinLimit {
+				semiJoinLimit = termsSpec.Size
+			}
+			buildParentSQL := func(buildFn func(int) string) (string, string) {
+				fullSQL := buildFn(size)
+				if semiJoinLimit == size {
+					return fullSQL, fullSQL
+				}
+				return fullSQL, buildFn(semiJoinLimit)
 			}
 			*subIdx++
 			if b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield {
@@ -198,7 +215,7 @@ func (t *Transpiler) appendAggBranches(
 					}
 				}
 				arrCountExpr := "COUNT(DISTINCT `_id`)"
-				arrHaving := buildTermsHavingSQLR79(termsSpec, arrCountExpr, hasTermsIncludeValues, termsIncludeValues, hasTermsExcludeValues, termsExcludeValues)
+				arrHaving := buildTermsHavingSQLWithMinDocR80(pushMinDoc, arrCountExpr, hasTermsIncludeValues, termsIncludeValues, hasTermsExcludeValues, termsExcludeValues)
 				if termsSpec.Missing != nil || termsSpec.MissingBucket {
 					missingLit := "'__ES_MISSING_BUCKET__'"
 					if termsSpec.Missing != nil {
@@ -210,18 +227,25 @@ func (t *Transpiler) appendAggBranches(
 					if termsExtraWhere != "" {
 						wCond = "WHERE " + termsExtraWhere + " "
 					}
-					*branches = append(*branches, fmt.Sprintf(
-						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
+					innerParentSQL, semiJoinParentSQL := buildParentSQL(func(lim int) string {
+						return fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
-							"FROM %s %s"+
-							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
-							") `_agg_sub_%d`",
-						quoteStr(fullAggName), coalescedElem, arrCountExpr, explodeFrom, wCond, arrHaving, termsOrderSQL, size, *subIdx,
+								"FROM %s %s"+
+								"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d",
+							quoteStr(fullAggName), coalescedElem, arrCountExpr, explodeFrom, wCond, arrHaving, termsOrderSQL, lim,
+						)
+					})
+					*branches = append(*branches, fmt.Sprintf(
+						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+						innerParentSQL, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						subWhere := "TRUE"
 						if termsExtraWhere != "" {
 							subWhere = termsExtraWhere
+						}
+						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+							subWhere = appendTopTermsSemiJoinWhereR80(subWhere, coalescedElem, semiJoinParentSQL, *subIdx)
 						}
 						dedupIdx := *subIdx
 						dedupFrom := fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, coalescedElem, dedupIdx, explodeFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
@@ -229,18 +253,25 @@ func (t *Transpiler) appendAggBranches(
 					}
 				} else {
 					bucketKeyExpr := fmt.Sprintf("CAST(%s AS STRING)", elemValExpr)
-					*branches = append(*branches, fmt.Sprintf(
-						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
+					innerParentSQL, semiJoinParentSQL := buildParentSQL(func(lim int) string {
+						return fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_t` AS `_elem` "+
-							"WHERE %s`_elem` IS NOT NULL "+
-							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
-							") `_agg_sub_%d`",
-						quoteStr(fullAggName), bucketKeyExpr, arrCountExpr, arrCol, termsWherePrefix, arrHaving, termsOrderSQL, size, *subIdx,
+								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_t` AS `_elem` "+
+								"WHERE %s`_elem` IS NOT NULL "+
+								"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d",
+							quoteStr(fullAggName), bucketKeyExpr, arrCountExpr, arrCol, termsWherePrefix, arrHaving, termsOrderSQL, lim,
+						)
+					})
+					*branches = append(*branches, fmt.Sprintf(
+						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+						innerParentSQL, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						explodeFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_t` AS `_elem`", arrCol)
 						explodeWhere := fmt.Sprintf("%s`_elem` IS NOT NULL", termsWherePrefix)
+						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+							explodeWhere = appendTopTermsSemiJoinWhereR80(explodeWhere, bucketKeyExpr, semiJoinParentSQL, *subIdx)
+						}
 						dedupIdx := *subIdx
 						dedupFrom := fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, bucketKeyExpr, dedupIdx, explodeFrom, explodeWhere, dedupIdx, dedupIdx, dedupIdx)
 						t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, fmt.Sprintf("`_rn_bkey_%d`", dedupIdx),
@@ -268,8 +299,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 				}
 				scalarCountExpr := t.sqlDocCountSumExpr()
-				scalarHaving := buildTermsHavingSQLR79(termsSpec, scalarCountExpr, hasTermsIncludeValues, termsIncludeValues, hasTermsExcludeValues, termsExcludeValues)
 				if termsSpec.Missing != nil || termsSpec.MissingBucket {
+					scalarHaving := buildTermsHavingSQLWithMinDocR80(pushMinDoc, scalarCountExpr, hasTermsIncludeValues, termsIncludeValues, hasTermsExcludeValues, termsExcludeValues)
 					missingLit := "'__ES_MISSING_BUCKET__'"
 					if termsSpec.Missing != nil {
 						missingLit = quoteStr(formatMissingScalar(termsSpec.Missing))
@@ -279,37 +310,74 @@ func (t *Transpiler) appendAggBranches(
 					if termsExtraWhere != "" {
 						wCond = "WHERE " + termsExtraWhere + " "
 					}
-					*branches = append(*branches, fmt.Sprintf(
-						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
+					innerParentSQL, semiJoinParentSQL := buildParentSQL(func(lim int) string {
+						return fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` "+
-							"%s"+
-							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
-							") `_agg_sub_%d`",
-						quoteStr(fullAggName), coalescedCol, scalarCountExpr, wCond, scalarHaving, termsOrderSQL, size, *subIdx,
+								"FROM `base_matched` "+
+								"%s"+
+								"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d",
+							quoteStr(fullAggName), coalescedCol, scalarCountExpr, wCond, scalarHaving, termsOrderSQL, lim,
+						)
+					})
+					*branches = append(*branches, fmt.Sprintf(
+						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+						innerParentSQL, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						subWhere := "TRUE"
 						if termsExtraWhere != "" {
 							subWhere = termsExtraWhere
 						}
+						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+							subWhere = appendTopTermsSemiJoinWhereR80(subWhere, coalescedCol, semiJoinParentSQL, *subIdx)
+						}
 						t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, coalescedCol,
 							"`base_matched`", subWhere, subAggs)
 					}
 				} else {
 					bucketKeyExpr := fmt.Sprintf("CAST(%s AS STRING)", col)
-					*branches = append(*branches, fmt.Sprintf(
-						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
+					scalarWhereExtra := termsExtraWhere
+					if hasTermsIncludeValues && len(termsIncludeValues) > 0 {
+						incPred := buildChunkedInPredicateR80(bucketKeyExpr, termsIncludeValues, false)
+						if scalarWhereExtra != "" {
+							scalarWhereExtra = fmt.Sprintf("(%s) AND (%s)", scalarWhereExtra, incPred)
+						} else {
+							scalarWhereExtra = incPred
+						}
+					}
+					if hasTermsExcludeValues && len(termsExcludeValues) > 0 {
+						excPred := buildChunkedInPredicateR80(bucketKeyExpr, termsExcludeValues, true)
+						if scalarWhereExtra != "" {
+							scalarWhereExtra = fmt.Sprintf("(%s) AND (%s)", scalarWhereExtra, excPred)
+						} else {
+							scalarWhereExtra = excPred
+						}
+					}
+					scalarWherePrefix := ""
+					if scalarWhereExtra != "" {
+						scalarWherePrefix = fmt.Sprintf("(%s) AND ", scalarWhereExtra)
+					}
+					scalarHaving := buildTermsHavingSQLWithMinDocR80(pushMinDoc, scalarCountExpr, false, nil, false, nil)
+					innerParentSQL, semiJoinParentSQL := buildParentSQL(func(lim int) string {
+						return fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` "+
-							"WHERE %s%s IS NOT NULL "+
-							"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
-							") `_agg_sub_%d`",
-						quoteStr(fullAggName), bucketKeyExpr, scalarCountExpr, termsWherePrefix, rawCol, scalarHaving, termsOrderSQL, size, *subIdx,
+								"FROM `base_matched` "+
+								"WHERE %s%s IS NOT NULL "+
+								"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d",
+							quoteStr(fullAggName), bucketKeyExpr, scalarCountExpr, scalarWherePrefix, rawCol, scalarHaving, termsOrderSQL, lim,
+						)
+					})
+					*branches = append(*branches, fmt.Sprintf(
+						"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+						innerParentSQL, *subIdx,
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
+						subWhere := fmt.Sprintf("%s%s IS NOT NULL", scalarWherePrefix, rawCol)
+						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+							subWhere = appendTopTermsSemiJoinWhereR80(subWhere, bucketKeyExpr, semiJoinParentSQL, *subIdx)
+						}
 						t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, bucketKeyExpr,
-							"`base_matched`", fmt.Sprintf("%s%s IS NOT NULL", termsWherePrefix, rawCol), subAggs)
+							"`base_matched`", subWhere, subAggs)
 					}
 				}
 			}
@@ -5045,7 +5113,14 @@ func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.Field
 			case "_key", "_term":
 				hasKey = true
 				if isNumericKey {
-					parts = append(parts, "TRY_CAST(`_bucket_key` AS DOUBLE) "+dir+", `_bucket_key` "+dir)
+					switch strings.ToLower(strings.TrimSpace(b.ESType)) {
+					case "unsigned_long":
+						parts = append(parts, "TRY_CAST(`_bucket_key` AS LARGEINT) "+dir+", `_bucket_key` "+dir)
+					case "byte", "short", "integer", "long":
+						parts = append(parts, "TRY_CAST(`_bucket_key` AS BIGINT) "+dir+", `_bucket_key` "+dir)
+					default:
+						parts = append(parts, "TRY_CAST(`_bucket_key` AS DOUBLE) "+dir+", `_bucket_key` "+dir)
+					}
 				} else {
 					parts = append(parts, "`_bucket_key` "+dir)
 				}
@@ -5091,21 +5166,111 @@ func extractSimpleTermsFilterValuesR79(tie *esast.TermsIncludeExclude, b schema.
 	return vals, len(vals) > 0
 }
 
-func buildTermsHavingSQLR79(
-	termsSpec *esast.TermsAggSpec,
+func (t *Transpiler) effectiveTermsMinDocCountSQLR80(termsSpec *esast.TermsAggSpec) int {
+	if termsSpec == nil {
+		return 1
+	}
+	if t != nil && t.Opts.MultiIndex {
+		if termsSpec.ShardMinDocCount != nil && *termsSpec.ShardMinDocCount > 1 {
+			return *termsSpec.ShardMinDocCount
+		}
+		return 1
+	}
+	if termsSpec.MinDocCount != nil && *termsSpec.MinDocCount > 1 {
+		return *termsSpec.MinDocCount
+	}
+	return 1
+}
+
+func termsOrderIsSimpleCountOrKeyR80(termsSpec *esast.TermsAggSpec) bool {
+	if termsSpec == nil || termsSpec.Order == nil {
+		return true
+	}
+	var pairs []map[string]any
+	switch ov := termsSpec.Order.(type) {
+	case map[string]any:
+		pairs = []map[string]any{ov}
+	case []map[string]any:
+		pairs = ov
+	case []any:
+		for _, el := range ov {
+			if m, ok := el.(map[string]any); ok {
+				pairs = append(pairs, m)
+			} else {
+				return false
+			}
+		}
+	default:
+		return false
+	}
+	for _, m := range pairs {
+		for k := range m {
+			if k != "_count" && k != "_key" && k != "_term" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func specHasChildBucketPipelineAggR80(subAggs map[string]esast.AggSpec) bool {
+	for _, sp := range subAggs {
+		if sp.BucketSelector != nil || sp.BucketSort != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func buildChunkedInPredicateR80(expr string, vals []string, negate bool) string {
+	const chunk = 4096
+	if len(vals) == 0 {
+		if negate {
+			return "TRUE"
+		}
+		return "FALSE"
+	}
+	var parts []string
+	for i := 0; i < len(vals); i += chunk {
+		end := min(i+chunk, len(vals))
+		if negate {
+			parts = append(parts, fmt.Sprintf("%s NOT IN (%s)", expr, strings.Join(vals[i:end], ", ")))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s IN (%s)", expr, strings.Join(vals[i:end], ", ")))
+		}
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	if negate {
+		return "(" + strings.Join(parts, " AND ") + ")"
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
+func appendTopTermsSemiJoinWhereR80(baseWhere, bucketExpr, parentInnerSQL string, idx int) string {
+	semi := fmt.Sprintf("(%s IN (SELECT `_bucket_key` FROM (%s) `_top_terms_%d`))", bucketExpr, parentInnerSQL, idx)
+	if baseWhere == "" || baseWhere == "TRUE" || baseWhere == "1=1" {
+		return semi
+	}
+	return fmt.Sprintf("(%s) AND %s", baseWhere, semi)
+}
+
+func buildTermsHavingSQLWithMinDocR80(
+	minDoc int,
 	countExpr string,
 	hasInc bool, incVals []string,
 	hasExc bool, excVals []string,
 ) string {
 	var conds []string
-	if termsSpec != nil && termsSpec.MinDocCount != nil && *termsSpec.MinDocCount > 1 {
-		conds = append(conds, fmt.Sprintf("CAST(%s AS DOUBLE) >= %d", countExpr, *termsSpec.MinDocCount))
+	if minDoc > 1 {
+		conds = append(conds, fmt.Sprintf("CAST(%s AS DOUBLE) >= %d", countExpr, minDoc))
 	}
 	if hasInc && len(incVals) > 0 {
-		conds = append(conds, fmt.Sprintf("`_bucket_key` IN (%s)", strings.Join(incVals, ", ")))
+		conds = append(conds, buildChunkedInPredicateR80("`_bucket_key`", incVals, false))
 	}
 	if hasExc && len(excVals) > 0 {
-		conds = append(conds, fmt.Sprintf("`_bucket_key` NOT IN (%s)", strings.Join(excVals, ", ")))
+		conds = append(conds, buildChunkedInPredicateR80("`_bucket_key`", excVals, true))
 	}
 	if len(conds) == 0 {
 		return ""

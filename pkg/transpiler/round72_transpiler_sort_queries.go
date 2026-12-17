@@ -319,6 +319,20 @@ func (t *Transpiler) compileSearchAfterPredicate(sorts []esast.SortSpec, after [
 			} else {
 				conjuncts = append(conjuncts, fmt.Sprintf("%s %s %s", colI, op, quoteValue(valI)))
 			}
+			// Pair AUTO PARTITION DATETIMEV2(3) cursor with a sargable partition-pruning bound
+			// when sorting on the primary sort key (j==0) without missing-first/missing fallback.
+			if i == 0 && !missingFirst && !hasCoalesce && effectiveSorts[i].Entry.Nested == nil {
+				if _, sb := t.resolveSortFieldAndBinding(effectiveSorts[i].Entry.Field, nil); t.isAutoPartitionDateField(sb) && sb.ESType != "date_nanos" {
+					if dtLit, _, okDT := formatAutoPartitionDateLiteral(sb, valI); okDT && dtLit != "1970-01-01 00:00:00.000" {
+						partCol := "`" + schema.EscapeDorisBacktickIdent(sb.ColumnName) + "`"
+						partOp := ">="
+						if strings.EqualFold(effectiveSorts[i].Entry.Order, "desc") {
+							partOp = "<="
+						}
+						conjuncts = append(conjuncts, fmt.Sprintf("%s %s '%s'", partCol, partOp, dtLit))
+					}
+				}
+			}
 		}
 		if len(conjuncts) == 1 {
 			disjuncts = append(disjuncts, conjuncts[0])
@@ -688,6 +702,12 @@ func formatAutoPartitionDateLiteral(b schema.FieldBinding, v any) (string, int64
 	} else {
 		tm = time.UnixMilli(raw).UTC()
 	}
+	if tm.Year() < 0 {
+		return "0000-01-01 00:00:00.000", tm.UnixMilli(), true
+	}
+	if tm.Year() > 9999 {
+		return "9999-12-31 23:59:59.999", tm.UnixMilli(), true
+	}
 	return tm.Format("2006-01-02 15:04:05.000"), tm.UnixMilli(), true
 }
 
@@ -729,7 +749,7 @@ func (t *Transpiler) vectorFieldExistsPredR70(field string, b schema.FieldBindin
 	zeroVecLit := buildZeroVectorLiteralR61(b.VectorDims)
 	safeDimCol := fmt.Sprintf("IF(%s IS NOT NULL AND array_size(%s) = %d, %s, %s)", col, col, b.VectorDims, col, zeroVecLit)
 	nonZeroCond := fmt.Sprintf("L2_DISTANCE(%s, %s) > 0", safeDimCol, zeroVecLit)
-	if t.Schema != nil && !t.Schema.SourceDisabled() {
+	if !strings.EqualFold(strings.TrimSpace(b.VectorMetric), "cosine") && t.Schema != nil && !t.Schema.SourceDisabled() {
 		return fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) = %d AND (%s OR %s))", col, col, b.VectorDims, nonZeroCond, t.sourceJSONExistsSQLR70(field, b))
 	}
 	return fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) = %d AND %s)", col, col, b.VectorDims, nonZeroCond)

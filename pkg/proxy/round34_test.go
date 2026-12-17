@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound34_PostFilterTotalSuggestGlobalIdAndScroll(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doRound27Req(t, srv, http.MethodPut, "/r34_idx", map[string]any{
@@ -165,6 +166,7 @@ func TestRound34_PostFilterTotalSuggestGlobalIdAndScroll(t *testing.T) {
 }
 
 func TestRound34_AggTypedKeysCompositeAliasTermsLookupAndMSearch(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doRound27Req(t, srv, http.MethodPut, "/r34_lookup", map[string]any{
@@ -284,6 +286,7 @@ func TestRound34_AggTypedKeysCompositeAliasTermsLookupAndMSearch(t *testing.T) {
 }
 
 func TestRound34_IngestProcessorsMutationGhostIndexAndDeleteExternalVersion(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// F25, F26, F27:

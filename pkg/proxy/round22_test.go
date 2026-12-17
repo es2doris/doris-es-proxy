@@ -62,6 +62,7 @@ func r22JSON(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestRound22QueryDSLKeywordMatchSimpleQueryStringAndMultiMatch(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r22Req(t, srv, http.MethodPut, "/r22_dsl", `{
 		"mappings": {
@@ -182,6 +183,7 @@ func TestRound22QueryDSLKeywordMatchSimpleQueryStringAndMultiMatch(t *testing.T)
 }
 
 func TestRound22SchemaCopyToKeywordArrayAliasChainsIgnoreAboveAndNestedKeyword(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	wCreate := r22Req(t, srv, http.MethodPut, "/r22_schema", `{
 		"mappings": {
@@ -325,6 +327,7 @@ func TestRound22SchemaCopyToKeywordArrayAliasChainsIgnoreAboveAndNestedKeyword(t
 }
 
 func TestRound22MultiValuedChildBucketAggsAndMultiHopReverseNested(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r22Req(t, srv, http.MethodPut, "/r22_aggs", `{
 		"mappings": {
@@ -417,6 +420,7 @@ func TestRound22MultiValuedChildBucketAggsAndMultiHopReverseNested(t *testing.T)
 }
 
 func TestRound22BooleanIPSortSearchAfterAndSchemaAwareFieldExtraction(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r22Req(t, srv, http.MethodPut, "/r22_sort", `{
 		"mappings": {
@@ -495,6 +499,7 @@ func TestRound22BooleanIPSortSearchAfterAndSchemaAwareFieldExtraction(t *testing
 }
 
 func TestRound22RescoreOrderWithCollapseSearchAfterAndInnerHitsHighlight(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r22Req(t, srv, http.MethodPut, "/r22_rescore", `{
 		"mappings": {
@@ -587,6 +592,7 @@ func TestRound22RescoreOrderWithCollapseSearchAfterAndInnerHitsHighlight(t *test
 }
 
 func TestRound22PipelineAggsOverKeyedBucketsAndFractionalHistogram(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r22Req(t, srv, http.MethodPut, "/r22_pipe", `{
 		"mappings": {
@@ -652,6 +658,7 @@ func TestRound22PipelineAggsOverKeyedBucketsAndFractionalHistogram(t *testing.T)
 }
 
 func TestRound22OCCVersionConsistencyCreate405PainlessAndReindexDelete(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. PUT /{index}/_doc/{id} returns the exact _version stored in Doris, and ?version=<v1> OCC succeeds

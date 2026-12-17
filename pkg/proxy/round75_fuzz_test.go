@@ -19,6 +19,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
@@ -60,6 +61,7 @@ func FuzzRound75SQLCaseCastILike(f *testing.F) {
 	f.Add("SELECT COUNT(*) FROM t WHERE id IN (1, 2, 3) AND tag IS NOT NULL")
 
 	srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
 
 	f.Fuzz(func(t *testing.T, sqlText string) {

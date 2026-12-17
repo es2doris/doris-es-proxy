@@ -403,6 +403,7 @@ func (s *Server) executeHybridQuerySearchR72(
 		subReq.Rescore = nil
 		subReq.Suggest = nil
 		subReq.Profile = false
+		subReq.Source = nil
 		subReq.From = &zero
 		subReq.Size = &windowSize
 
@@ -498,6 +499,7 @@ func (s *Server) executeHybridQuerySearchR72(
 		subHighlightQueries = append(subHighlightQueries, *hyb.Filter)
 	}
 	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
+	s.applyFusedSourceFilterR80(ctx, outHits, req.Source)
 
 	aggsOut, aggResp, aggSt, aggEType, aggEReason := s.executeMergedAggsForMatchedByIndexR75(ctx, rawIndexPattern, targets, req, allMatchedByIndex)
 	if aggSt != http.StatusOK {
@@ -574,6 +576,7 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		subReq.Rescore = nil
 		subReq.Suggest = nil
 		subReq.Profile = false
+		subReq.Source = nil
 		subReq.From = &zero
 		subReq.Size = &windowSize
 
@@ -696,6 +699,7 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		hm["_rank"] = effFromRank + i + 1
 	}
 	s.applyFusedHighlightOnHitsR75(ctx, req, subHighlightQueries, outHits)
+	s.applyFusedSourceFilterR80(ctx, outHits, req.Source)
 
 	// Isolate linear.min_score from aggregations: aggs run over all docs matched before min_score.
 	aggsOut, aggResp, aggSt, aggEType, aggEReason := s.executeMergedAggsForMatchedByIndexR75(ctx, rawIndexPattern, targets, req, allMatchedByIndex)
@@ -750,7 +754,22 @@ func (s *Server) applyFusedCollapseOnHitsR75(ctx context.Context, targets []stri
 	}
 	collapseSort := []esast.SortSpec{{Entry: esast.SortEntry{Field: req.Collapse.Field}}}
 	seenCollapse := make(map[string]struct{}, len(orderedHits))
+	byGroupRows := make(map[string][]HitRow, len(orderedHits))
 	deduped := make([]map[string]any, 0, len(orderedHits))
+	collectInnerHits := len(req.Collapse.InnerHits) > 0
+	var collapseForIH esast.CollapseSpec
+	if collectInnerHits {
+		collapseForIH = *req.Collapse
+		if req.TrackScores != nil && *req.TrackScores {
+			copiedIH := append(collapseForIH.InnerHits[:0:0], collapseForIH.InnerHits...)
+			for i := range copiedIH {
+				if copiedIH[i].TrackScores == nil {
+					copiedIH[i].TrackScores = req.TrackScores
+				}
+			}
+			collapseForIH.InnerHits = copiedIH
+		}
+	}
 	for _, hm := range orderedHits {
 		if hm == nil {
 			continue
@@ -762,10 +781,14 @@ func (s *Server) applyFusedCollapseOnHitsR75(ctx context.Context, targets []stri
 		if hitSchema == nil {
 			hitSchema = primarySchema
 		}
-		hr := HitRow{Index: idxName, ID: docID, Source: srcBytes}
+		scVal, _ := extractNumericScoreR72(hm["_score"])
+		hr := HitRow{Index: idxName, ID: docID, Score: scVal, Source: srcBytes, Schema: hitSchema}
 		vals := extractHitSortValues(hr, collapseSort, hitSchema)
 		if len(vals) > 0 && vals[0] != nil {
 			ck := normalizeCollapseGroupKey(vals[0], req.Collapse.Field, primarySchema, hitSchema)
+			if collectInnerHits {
+				byGroupRows[ck] = append(byGroupRows[ck], hr)
+			}
 			if _, exists := seenCollapse[ck]; exists {
 				continue
 			}
@@ -785,7 +808,85 @@ func (s *Server) applyFusedCollapseOnHitsR75(ctx context.Context, targets []stri
 		}
 		deduped = append(deduped, hm)
 	}
+	if collectInnerHits {
+		for _, hm := range deduped {
+			idxName, _ := hm["_index"].(string)
+			docID, _ := hm["_id"].(string)
+			srcBytes, _ := json.Marshal(hm["_source"])
+			hitSchema := getSchema(idxName)
+			if hitSchema == nil {
+				hitSchema = primarySchema
+			}
+			scVal, _ := extractNumericScoreR72(hm["_score"])
+			hr := HitRow{Index: idxName, ID: docID, Score: scVal, Source: srcBytes, Schema: hitSchema}
+			vals := extractHitSortValues(hr, collapseSort, hitSchema)
+			var groupCands []HitRow
+			if len(vals) > 0 && vals[0] != nil {
+				ck := normalizeCollapseGroupKey(vals[0], req.Collapse.Field, primarySchema, hitSchema)
+				groupCands = byGroupRows[ck]
+			}
+			if len(groupCands) > 0 {
+				ihMap, _ := hm["inner_hits"].(map[string]any)
+				if ihMap == nil {
+					ihMap = make(map[string]any, len(collapseForIH.InnerHits))
+				}
+				for k, v := range expandCollapseInnerHitsAndSecondLevelR61Search(hr, groupCands, &collapseForIH, hitSchema, s) {
+					ihMap[k] = v
+				}
+				hm["inner_hits"] = ihMap
+			}
+		}
+	}
 	return deduped
+}
+
+func (s *Server) applyFusedSourceFilterR80(ctx context.Context, outHits []map[string]any, origSource *esast.SourceFilter) {
+	if origSource == nil || len(outHits) == 0 {
+		return
+	}
+	hideSource := origSource.Disabled
+	reFilterSource := !hideSource && (len(origSource.Includes) > 0 || len(origSource.Excludes) > 0)
+	if !hideSource && !reFilterSource {
+		return
+	}
+	schemaCache := make(map[string]*schema.IndexSchema)
+	for _, hm := range outHits {
+		if hm == nil {
+			continue
+		}
+		if hideSource {
+			delete(hm, "_source")
+			continue
+		}
+		var rawSrcBytes json.RawMessage
+		switch sVal := hm["_source"].(type) {
+		case json.RawMessage:
+			rawSrcBytes = sVal
+		case []byte:
+			rawSrcBytes = json.RawMessage(sVal)
+		case string:
+			rawSrcBytes = json.RawMessage(sVal)
+		default:
+			rawSrcBytes, _ = json.Marshal(sVal)
+		}
+		if len(rawSrcBytes) == 0 {
+			continue
+		}
+		var sc *schema.IndexSchema
+		if idxName, _ := hm["_index"].(string); idxName != "" {
+			var cached bool
+			sc, cached = schemaCache[idxName]
+			if !cached {
+				sc = s.getOrCompileReadOnlySchema(ctx, idxName)
+				schemaCache[idxName] = sc
+			}
+		}
+		if filteredSrc, okF := filterDocumentSourceRound59(rawSrcBytes, sc, origSource); okF {
+			hm["_source"] = filteredSrc
+		} else {
+			delete(hm, "_source")
+		}
+	}
 }
 
 func (s *Server) applyFusedHighlightOnHitsR75(ctx context.Context, req *esast.SearchRequest, fallbackQueries []esast.Query, outHits []map[string]any) {
@@ -991,7 +1092,7 @@ func (s *Server) handleOpenSearchPITR72(w http.ResponseWriter, r *http.Request, 
 	rewritten = rawBody
 	if len(bytes.TrimSpace(rawBody)) > 0 {
 		var bodyMap map[string]any
-		if json.Unmarshal(rawBody, &bodyMap) == nil && bodyMap != nil {
+		if unmarshalJSONUseNumberR80(rawBody, &bodyMap) == nil && bodyMap != nil {
 			if pid, hasPID := bodyMap["pit_id"]; hasPID {
 				if _, hasID := bodyMap["id"]; !hasID {
 					bodyMap["id"] = pid
@@ -1016,7 +1117,7 @@ func (s *Server) handleOpenSearchPITR72(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	var respMap map[string]any
-	if json.Unmarshal(rec.Body.Bytes(), &respMap) == nil && respMap != nil {
+	if unmarshalJSONUseNumberR80(rec.Body.Bytes(), &respMap) == nil && respMap != nil {
 		if idStr, okID := respMap["id"].(string); okID && idStr != "" {
 			respMap["pit_id"] = idStr
 			delete(respMap, "id")
@@ -1059,7 +1160,7 @@ func (s *Server) handleOpenSearchSecurityPluginR72(w http.ResponseWriter, r *htt
 			return
 		}
 		var authResp map[string]any
-		if json.Unmarshal(rec.Body.Bytes(), &authResp) == nil && authResp != nil {
+		if unmarshalJSONUseNumberR80(rec.Body.Bytes(), &authResp) == nil && authResp != nil {
 			roles, _ := authResp["roles"].([]any)
 			if roles == nil {
 				roles = []any{}
@@ -1341,7 +1442,7 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 		return
 	}
-	body, ok := parseJSONBody(w, r)
+	body, ok := parseJSONBodyUseNumberR80(w, r)
 	if !ok {
 		return
 	}
@@ -1368,7 +1469,7 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var esqlResp map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &esqlResp); err != nil || esqlResp == nil {
+	if err := unmarshalJSONUseNumberR80(rec.Body.Bytes(), &esqlResp); err != nil || esqlResp == nil {
 		w.WriteHeader(rec.Code)
 		// #nosec G705 -- PPL JSON proxied verbatim
 		_, _ = w.Write(rec.Body.Bytes())
@@ -1425,7 +1526,7 @@ func (s *Server) handleOpenSearchISMActionR72(w http.ResponseWriter, r *http.Req
 	var body map[string]any
 	if r.ContentLength != 0 {
 		var ok bool
-		body, ok = parseJSONBody(w, r)
+		body, ok = parseJSONBodyUseNumberR80(w, r)
 		if !ok {
 			return
 		}
@@ -1601,7 +1702,7 @@ func decodeBufferedESErrorToMSearchItemR74(bw *bufferedResponseWriter) map[strin
 		status = http.StatusBadRequest
 	}
 	var errDoc map[string]any
-	if json.Unmarshal(bw.Body.Bytes(), &errDoc) == nil && errDoc != nil {
+	if unmarshalJSONUseNumberR80(bw.Body.Bytes(), &errDoc) == nil && errDoc != nil {
 		if _, hasSt := errDoc["status"]; !hasSt {
 			errDoc["status"] = status
 		}

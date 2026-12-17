@@ -86,10 +86,10 @@ func ApplyDSNAuth(dsn, user, password string) string {
 		cfg.Timeout = 5 * time.Second
 	}
 	if cfg.ReadTimeout == 0 {
-		cfg.ReadTimeout = 30 * time.Second
+		cfg.ReadTimeout = 120 * time.Second
 	}
 	if cfg.WriteTimeout == 0 {
-		cfg.WriteTimeout = 30 * time.Second
+		cfg.WriteTimeout = 120 * time.Second
 	}
 	if user != "" && (cfg.User == "" || cfg.User == "root") {
 		cfg.User = user
@@ -1334,6 +1334,86 @@ func sanitizeSQLCommentToken(s string) string {
 	return b.String()
 }
 
+func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
+	if ctx == nil {
+		return sqlStr
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return sqlStr
+	}
+	remSecs := int(math.Ceil(time.Until(dl).Seconds()))
+	if remSecs < 1 {
+		remSecs = 1
+	} else if remSecs > 3600 {
+		remSecs = 3600
+	}
+	if strings.Contains(sqlStr, "SET_VAR(") {
+		return sqlStr
+	}
+	hint := fmt.Sprintf("/*+ SET_VAR(query_timeout=%d) */ ", remSecs)
+	upper := strings.ToUpper(sqlStr)
+	if strings.HasPrefix(upper, "SELECT ") {
+		return "SELECT " + hint + sqlStr[len("SELECT "):]
+	}
+	if strings.HasPrefix(upper, "WITH ") {
+		// Place hint on the outer main SELECT after all CTE definitions close.
+		depth := 0
+		inSingle := false
+		inBacktick := false
+		for i := 0; i < len(sqlStr); i++ {
+			ch := sqlStr[i]
+			if inSingle {
+				if ch == '\\' && i+1 < len(sqlStr) {
+					i++
+					continue
+				}
+				if ch == '\'' {
+					if i+1 < len(sqlStr) && sqlStr[i+1] == '\'' {
+						i++
+						continue
+					}
+					inSingle = false
+				}
+				continue
+			}
+			if inBacktick {
+				if ch == '`' {
+					if i+1 < len(sqlStr) && sqlStr[i+1] == '`' {
+						i++
+						continue
+					}
+					inBacktick = false
+				}
+				continue
+			}
+			if ch == '\'' {
+				inSingle = true
+				continue
+			}
+			if ch == '`' {
+				inBacktick = true
+				continue
+			}
+			if ch == '(' {
+				depth++
+				continue
+			}
+			if ch == ')' && depth > 0 {
+				depth--
+				continue
+			}
+			if depth == 0 && len(upper)-i >= 7 && upper[i:i+7] == "SELECT " {
+				prevOK := i == 0 || sqlStr[i-1] == ' ' || sqlStr[i-1] == '\n' || sqlStr[i-1] == '\t' || sqlStr[i-1] == ')'
+				if prevOK {
+					return sqlStr[:i+7] + hint + sqlStr[i+7:]
+				}
+			}
+		}
+	}
+	return sqlStr
+}
+
 func prependSQLTraceComment(ctx context.Context, q string) string {
 	meta, ok := TraceMetaFromContext(ctx)
 	if !ok {
@@ -1813,9 +1893,15 @@ func isMissingDeleteSignSQLErrorR68(err error) bool {
 }
 
 func (b *DorisSQLBackend) queryWithMissingColumnFallback(ctx context.Context, candidates []string, args ...any) (*sql.Rows, error) {
+	rows, _, err := b.queryWithMissingColumnFallbackWithMetaR80(ctx, candidates, args...)
+	return rows, err
+}
+
+func (b *DorisSQLBackend) queryWithMissingColumnFallbackWithMetaR80(ctx context.Context, candidates []string, args ...any) (*sql.Rows, bool, error) {
 	var firstErr error
 	skipRawDocCast := false
 	skipDeleteSign := false
+	sawVariantRawDocErr := false
 	for _, q := range candidates {
 		if strings.TrimSpace(q) == "" {
 			continue
@@ -1831,23 +1917,24 @@ func (b *DorisSQLBackend) queryWithMissingColumnFallback(ctx context.Context, ca
 		// #nosec G701 -- parameterized SQL query on strictly sanitized identifiers
 		rows, err := b.db.QueryContext(ctx, q, args...)
 		if err == nil {
-			return rows, nil
+			return rows, sawVariantRawDocErr, nil
 		}
 		if firstErr == nil {
 			firstErr = err
 		}
 		if hasRawDocCast && isDorisVariantRawDocProjectionError(err) {
+			sawVariantRawDocErr = true
 			skipRawDocCast = true
 			continue
 		}
 		if !isMissingColumnSQLError(err) {
-			return nil, err
+			return nil, sawVariantRawDocErr, err
 		}
 		if hasDeleteSign && isMissingDeleteSignSQLErrorR68(err) {
 			skipDeleteSign = true
 		}
 	}
-	return nil, firstErr
+	return nil, sawVariantRawDocErr, firstErr
 }
 
 func (b *DorisSQLBackend) shouldProjectRawDocInQueryHits(ctx context.Context, normSQL string) bool {
@@ -1895,6 +1982,9 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 	projRawDoc := includeRawDoc
 	projRouting := true
 	capDB, capTbl, hasCapTbl := extractDorisFromDBAndTableR73(normSQL)
+	if hasCapTbl {
+		capDB = escapeDorisDBIdent(capDB)
+	}
 	if hasCapTbl && b != nil {
 		b.tableColCapsMu.RLock()
 		mask := b.tableColCaps[capDB+"\x00"+capTbl]
@@ -1907,7 +1997,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 		}
 	}
 	projectedSQL, hasExtraCols := injectHitsSelectColumns(normSQL, projRawDoc, projRouting)
-	execSQL := prependSQLTraceComment(ctx, projectedSQL)
+	execSQL := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, projectedSQL))
 	if b.logSQL.Load() {
 		log.Printf("[Doris HitsSQL]\n%s", execSQL)
 	}
@@ -1923,17 +2013,17 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 	if hasExtraCols {
 		if projRawDoc {
 			if withRawDocSQL, hasRawDoc := injectRawDocSelectIntoHitsSQL(normSQL); hasRawDoc {
-				candidates = append(candidates, prependSQLTraceComment(ctx, withRawDocSQL))
+				candidates = append(candidates, prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, withRawDocSQL)))
 			}
 			if projRouting {
 				if withRoutingSQL, hasRoutingOnly := injectHitsSelectColumns(normSQL, false, true); hasRoutingOnly {
-					candidates = append(candidates, prependSQLTraceComment(ctx, withRoutingSQL))
+					candidates = append(candidates, prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, withRoutingSQL)))
 				}
 			}
 		}
-		candidates = append(candidates, prependSQLTraceComment(ctx, normSQL))
+		candidates = append(candidates, prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, normSQL)))
 	}
-	rows, err := b.queryWithMissingColumnFallback(ctx, candidates)
+	rows, sawVariantErr, err := b.queryWithMissingColumnFallbackWithMetaR80(ctx, candidates)
 	if err != nil {
 		return nil, err
 	}
@@ -1944,7 +2034,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 		if !projRawDoc {
 			recordCtx = WithSkipRawDocProjection(ctx, true)
 		}
-		// Only record routing/raw_doc caps (never skip delete_sign from QueryHits since QueryHits does not select it).
+		// Only record routing/raw_doc caps (never poison tableColCapSkipRawDoc on transient VARIANT E-7412 errors).
 		var hasRawDoc, hasRouting bool
 		for _, c := range cols {
 			switch strings.ToLower(strings.TrimSpace(c)) {
@@ -1955,7 +2045,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 			}
 		}
 		var capMask uint8
-		if !hasRawDoc && projRawDoc {
+		if !hasRawDoc && projRawDoc && !sawVariantErr {
 			capMask |= tableColCapSkipRawDoc
 		}
 		if !hasRouting && projRouting {
@@ -2028,7 +2118,7 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 }
 
 func (b *DorisSQLBackend) QueryAggs(ctx context.Context, aggsSQL string) (outRows []AggRow, retErr error) {
-	aggsSQL = prependSQLTraceComment(ctx, normalizeDorisSQL(aggsSQL))
+	aggsSQL = prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, normalizeDorisSQL(aggsSQL)))
 	if b.logSQL.Load() {
 		log.Printf("[Doris AggsSQL (Nereids Multi-Cast CTE)]\n%s", aggsSQL)
 	}
@@ -2072,7 +2162,7 @@ func (b *DorisSQLBackend) QueryAggs(ctx context.Context, aggsSQL string) (outRow
 
 // QueryRows executes a read-only SQL query and returns rows keyed by column name.
 func (b *DorisSQLBackend) QueryRows(ctx context.Context, querySQL string) (outRows []map[string]any, retErr error) {
-	normSQL := prependSQLTraceComment(ctx, normalizeDorisSQL(querySQL))
+	normSQL := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, normalizeDorisSQL(querySQL)))
 	if b.logSQL.Load() {
 		log.Printf("[Doris RowsSQL]\n%s", normSQL)
 	}
@@ -2187,6 +2277,25 @@ func (b *DorisSQLBackend) clearTableColCaps() {
 	}
 	b.tableColCapsMu.Lock()
 	b.tableColCaps = nil
+	b.tableColCapsMu.Unlock()
+}
+
+func (b *DorisSQLBackend) ClearTableColCaps(dbName, table string) {
+	if b == nil {
+		return
+	}
+	cleanDB := strings.ReplaceAll(strings.TrimSpace(strings.ReplaceAll(dbName, "``", "`")), "\x00", "")
+	safeDB := escapeDorisDBIdent(dbName)
+	sanitizedTable := schema.SanitizeDorisIdentifier(table)
+	b.tableColCapsMu.Lock()
+	if cleanDB != "" {
+		delete(b.tableColCaps, cleanDB+"\x00"+table)
+		delete(b.tableColCaps, cleanDB+"\x00"+sanitizedTable)
+	}
+	if safeDB != "" {
+		delete(b.tableColCaps, safeDB+"\x00"+table)
+		delete(b.tableColCaps, safeDB+"\x00"+sanitizedTable)
+	}
 	b.tableColCapsMu.Unlock()
 }
 

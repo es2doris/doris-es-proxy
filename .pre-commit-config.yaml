@@ -51,3 +51,10 @@ repos:
         language: system
         files: '\.(go|yml|yaml|sh)$'
         pass_filenames: false
+
+      - id: actionlint
+        name: actionlint workflow validation
+        entry: actionlint
+        language: system
+        files: '^\.github/workflows/.*\.ya?ml$'
+        pass_filenames: true

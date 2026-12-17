@@ -3444,19 +3444,156 @@ const (
 	MaxPainlessStringBytes = MaxPainlessSliceItems * 100
 )
 
+func estimatePainlessFmtArgLenR80(v any) int {
+	switch tv := v.(type) {
+	case nil:
+		return 4
+	case string:
+		return len(tv)
+	case []byte:
+		return len(tv)
+	case bool:
+		return 5
+	default:
+		return 64
+	}
+}
+
+func coercePainlessFmtArgR80(v any, verb byte) any {
+	switch verb {
+	case 's', 'S':
+		var s string
+		if v == nil {
+			s = "null"
+		} else if sv, ok := v.(string); ok {
+			s = sv
+		} else {
+			s = formatValueForStringPainless(v)
+		}
+		if verb == 'S' {
+			s = strings.ToUpper(s)
+		}
+		return s
+	case 'b', 'B':
+		b := true
+		if v == nil {
+			b = false
+		} else if bv, ok := v.(bool); ok {
+			b = bv
+		}
+		if verb == 'B' {
+			if b {
+				return "TRUE"
+			}
+			return "FALSE"
+		}
+		if b {
+			return "true"
+		}
+		return "false"
+	case 'f', 'e', 'E', 'g', 'G':
+		switch nv := v.(type) {
+		case int:
+			return float64(nv)
+		case int64:
+			return float64(nv)
+		case int32:
+			return float64(nv)
+		case uint:
+			return float64(nv)
+		case uint64:
+			return float64(nv)
+		case json.Number:
+			if fv, err := nv.Float64(); err == nil {
+				return fv
+			}
+		}
+		return v
+	case 'd', 'x', 'X', 'o':
+		switch nv := v.(type) {
+		case float64:
+			if nv == math.Trunc(nv) && nv >= math.MinInt64 && nv <= float64(math.MaxInt64-1) {
+				return int64(nv)
+			}
+		case json.Number:
+			if iv, err := nv.Int64(); err == nil {
+				return iv
+			}
+		}
+		return v
+	case 'c', 'C':
+		if r, ok := v.(rune); ok && verb == 'C' {
+			return unicode.ToUpper(r)
+		}
+		if iv, ok := v.(int64); ok {
+			if iv < 0 || iv > unicode.MaxRune {
+				return unicode.ReplacementChar
+			}
+			r := rune(iv) // #nosec G115 -- bounded to [0, unicode.MaxRune]
+			if verb == 'C' {
+				r = unicode.ToUpper(r)
+			}
+			return r
+		}
+		return v
+	default:
+		return v
+	}
+}
+
 func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
-	const maxFmtWidth = 65536
+	const (
+		maxFmtWidth = 65536
+		maxFmtSpecs = 4096
+	)
+	var goFmt strings.Builder
+	goFmt.Grow(len(fmtStr))
+	outArgs := make([]any, 0, len(args))
+	estimatedBytes := len(fmtStr)
+	specCount := 0
+	nextSeqArg := 1
+	hasMidSpecIndex := false
+
 	for i := 0; i < len(fmtStr); i++ {
 		if fmtStr[i] != '%' {
+			goFmt.WriteByte(fmtStr[i])
 			continue
 		}
+		specStart := i
 		i++
 		if i >= len(fmtStr) {
+			goFmt.WriteByte('%')
 			break
 		}
 		if fmtStr[i] == '%' {
+			goFmt.WriteString("%%")
 			continue
 		}
+		specCount++
+		if specCount > maxFmtSpecs {
+			return "", fmt.Errorf("painless string format specifier count exceeds maximum allowed (%d)", maxFmtSpecs)
+		}
+
+		// Parse optional Java positional index `<n>$` before flags.
+		explicitPos := 0
+		if i < len(fmtStr) && fmtStr[i] >= '1' && fmtStr[i] <= '9' {
+			j := i
+			posVal := 0
+			for j < len(fmtStr) && fmtStr[j] >= '0' && fmtStr[j] <= '9' {
+				posVal = posVal*10 + int(fmtStr[j]-'0')
+				if posVal > maxFmtSpecs {
+					posVal = maxFmtSpecs + 1
+				}
+				j++
+			}
+			if j < len(fmtStr) && fmtStr[j] == '$' {
+				explicitPos = posVal
+				i = j + 1
+			}
+		}
+
+		// Parse flags (handle Java ',' grouping flag cleanly since Go fmt skips it).
+		var flagsBuf strings.Builder
 		hasHash := false
 		for i < len(fmtStr) {
 			c := fmtStr[i]
@@ -3464,20 +3601,43 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 				if c == '#' {
 					hasHash = true
 				}
+				flagsBuf.WriteByte(c)
+				i++
+				continue
+			}
+			if c == ',' || c == '(' {
 				i++
 				continue
 			}
 			break
 		}
+
+		// Parse optional Go positional index `[n]` after flags.
 		if i < len(fmtStr) && fmtStr[i] == '[' {
-			for i < len(fmtStr) && fmtStr[i] != ']' {
-				i++
+			j := i + 1
+			posVal := 0
+			digitsOnly := j < len(fmtStr)
+			for j < len(fmtStr) && fmtStr[j] != ']' {
+				if fmtStr[j] >= '0' && fmtStr[j] <= '9' {
+					posVal = posVal*10 + int(fmtStr[j]-'0')
+					if posVal > maxFmtSpecs {
+						posVal = maxFmtSpecs + 1
+					}
+				} else {
+					digitsOnly = false
+				}
+				j++
 			}
-			if i < len(fmtStr) {
-				i++
+			if j < len(fmtStr) {
+				if digitsOnly && posVal > 0 && explicitPos == 0 {
+					explicitPos = posVal
+				}
+				i = j + 1
 			}
 		}
+
 		width := 0
+		widthStart := i
 		for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
 			width = width*10 + int(fmtStr[i]-'0')
 			if width > maxFmtWidth {
@@ -3485,12 +3645,19 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 			}
 			i++
 		}
+		widthStr := fmtStr[widthStart:i]
 		if i < len(fmtStr) && fmtStr[i] == '*' {
 			return "", fmt.Errorf("painless dynamic format width '*' is not allowed")
 		}
+
+		hasPrec := false
+		prec := 0
+		precStr := ""
 		if i < len(fmtStr) && fmtStr[i] == '.' {
+			hasPrec = true
 			i++
 			if i < len(fmtStr) && fmtStr[i] == '[' {
+				hasMidSpecIndex = true
 				for i < len(fmtStr) && fmtStr[i] != ']' {
 					i++
 				}
@@ -3498,7 +3665,7 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 					i++
 				}
 			}
-			prec := 0
+			precStart := i
 			for i < len(fmtStr) && fmtStr[i] >= '0' && fmtStr[i] <= '9' {
 				prec = prec*10 + int(fmtStr[i]-'0')
 				if prec > maxFmtWidth {
@@ -3506,11 +3673,13 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 				}
 				i++
 			}
+			precStr = fmtStr[precStart:i]
 			if i < len(fmtStr) && fmtStr[i] == '*' {
 				return "", fmt.Errorf("painless dynamic format precision '*' is not allowed")
 			}
 		}
 		if i < len(fmtStr) && fmtStr[i] == '[' {
+			hasMidSpecIndex = true
 			for i < len(fmtStr) && fmtStr[i] != ']' {
 				i++
 			}
@@ -3518,14 +3687,110 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 				i++
 			}
 		}
-		if i < len(fmtStr) {
-			verb := fmtStr[i]
-			if verb == 'p' || (verb == 'v' && hasHash) {
-				return "", fmt.Errorf("painless format verb %%%c is not allowed", verb)
+		if i >= len(fmtStr) {
+			goFmt.WriteString(fmtStr[specStart:])
+			break
+		}
+		verb := fmtStr[i]
+		if verb == 'p' || (verb == 'v' && hasHash) {
+			return "", fmt.Errorf("painless format verb %%%c is not allowed", verb)
+		}
+
+		if verb == 'n' {
+			estimatedBytes++
+			if estimatedBytes > MaxPainlessStringBytes {
+				return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
+			}
+			goFmt.WriteByte('\n')
+			continue
+		}
+
+		if hasMidSpecIndex {
+			// Unusual Go syntax like `%. [1]f` or `%2[1]d`: budget-charge worst case and defer to original fmt/args.
+			maxA := max(width, prec)
+			for _, a := range args {
+				if al := estimatePainlessFmtArgLenR80(a); al > maxA {
+					maxA = al
+				}
+			}
+			estimatedBytes += maxA
+			if estimatedBytes > MaxPainlessStringBytes {
+				return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
+			}
+			goFmt.Reset()
+			goFmt.WriteString(fmtStr)
+			outArgs = args
+			for j := i + 1; j < len(fmtStr); j++ {
+				if fmtStr[j] == '%' {
+					if j+1 < len(fmtStr) && fmtStr[j+1] == '%' {
+						j++
+						continue
+					}
+					estimatedBytes += maxA
+					if estimatedBytes > MaxPainlessStringBytes {
+						return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
+					}
+				}
+			}
+			break
+		}
+
+		argPos := explicitPos
+		if argPos <= 0 {
+			argPos = nextSeqArg
+			nextSeqArg++
+		}
+		var rawArg any
+		hasArg := argPos >= 1 && argPos <= len(args)
+		if hasArg {
+			rawArg = args[argPos-1]
+		}
+		argBudget := max(width, prec)
+		if hasArg {
+			estLen := estimatePainlessFmtArgLenR80(rawArg)
+			switch verb {
+			case 'b', 'B':
+				estLen = 5
+			case 'c', 'C', 'd', 'o', 'x', 'X', 'f', 'e', 'E', 'g', 'G':
+				estLen = 64
+			case 's', 'S':
+				if hasPrec && prec < estLen {
+					estLen = prec
+				}
+			}
+			if estLen > argBudget {
+				argBudget = estLen
 			}
 		}
+		estimatedBytes += argBudget
+		if estimatedBytes > MaxPainlessStringBytes {
+			return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
+		}
+
+		goVerb := verb
+		switch verb {
+		case 'S', 'b', 'B':
+			goVerb = 's'
+		case 'C':
+			goVerb = 'c'
+		}
+		goFmt.WriteByte('%')
+		goFmt.WriteString(flagsBuf.String())
+		goFmt.WriteString(widthStr)
+		if hasPrec {
+			goFmt.WriteByte('.')
+			goFmt.WriteString(precStr)
+		}
+		goFmt.WriteByte(goVerb)
+		if hasArg {
+			outArgs = append(outArgs, coercePainlessFmtArgR80(rawArg, verb))
+		}
 	}
-	out := fmt.Sprintf(fmtStr, args...)
+
+	if estimatedBytes > MaxPainlessStringBytes {
+		return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
+	}
+	out := fmt.Sprintf(goFmt.String(), outArgs...)
 	if len(out) > MaxPainlessStringBytes {
 		return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
 	}

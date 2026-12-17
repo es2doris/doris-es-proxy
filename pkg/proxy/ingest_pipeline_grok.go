@@ -1119,23 +1119,37 @@ func applyIngestGsubReplacement(re *regexp.Regexp, src, repl string) (string, er
 	if len(matches) == 0 {
 		return src, nil
 	}
+	const maxIngestGsubOutputBytes = 4 << 20
 	var out strings.Builder
-	out.Grow(len(src) + 16)
+	out.Grow(min(len(src)+16, maxIngestGsubOutputBytes))
 	lastEnd := 0
 	for _, loc := range matches {
+		unmatchedLen := loc[0] - lastEnd
+		if out.Len()+unmatchedLen > maxIngestGsubOutputBytes {
+			return "", fmt.Errorf("illegal_argument_exception: gsub output exceeds maximum allowed bytes (%d)", maxIngestGsubOutputBytes)
+		}
 		out.WriteString(src[lastEnd:loc[0]])
 		for _, tok := range tokens {
 			if tok.groupIdx < 0 {
+				if out.Len()+len(tok.lit) > maxIngestGsubOutputBytes {
+					return "", fmt.Errorf("illegal_argument_exception: gsub output exceeds maximum allowed bytes (%d)", maxIngestGsubOutputBytes)
+				}
 				out.WriteString(tok.lit)
 				continue
 			}
 			sIdx := loc[2*tok.groupIdx]
 			eIdx := loc[2*tok.groupIdx+1]
 			if sIdx >= 0 && eIdx >= sIdx {
+				if out.Len()+(eIdx-sIdx) > maxIngestGsubOutputBytes {
+					return "", fmt.Errorf("illegal_argument_exception: gsub output exceeds maximum allowed bytes (%d)", maxIngestGsubOutputBytes)
+				}
 				out.WriteString(src[sIdx:eIdx])
 			}
 		}
 		lastEnd = loc[1]
+	}
+	if out.Len()+(len(src)-lastEnd) > maxIngestGsubOutputBytes {
+		return "", fmt.Errorf("illegal_argument_exception: gsub output exceeds maximum allowed bytes (%d)", maxIngestGsubOutputBytes)
 	}
 	out.WriteString(src[lastEnd:])
 	return out.String(), nil

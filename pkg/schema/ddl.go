@@ -124,6 +124,13 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 				idxs = append(idxs, "    "+fmt.Sprintf("INDEX `%s` (`%s`) USING INVERTED", invertedIndexNameForColumn(partDorisCol), EscapeDorisBacktickIdent(partDorisCol)))
 			}
 		}
+		if keyModel == "duplicate" && !seenCols["_indexed_at"] {
+			seenCols["_indexed_at"] = true
+			cols = append(cols, "    `_indexed_at` DATETIMEV2(3) NOT NULL DEFAULT CURRENT_TIMESTAMP")
+		}
+	} else if keyModel == "duplicate" && !seenCols["_indexed_at"] {
+		seenCols["_indexed_at"] = true
+		cols = append(cols, "    `_indexed_at` DATETIMEV2(3) NOT NULL DEFAULT CURRENT_TIMESTAMP")
 	}
 	cols = append(cols,
 		"    `_version` BIGINT NOT NULL DEFAULT \"1\" COMMENT 'ES _version sequence column'",
@@ -211,6 +218,9 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	keyCols := "`_id`"
 	if partInterval != "" && partDorisCol != "" {
 		keyCols = fmt.Sprintf("`_id`, `%s`", EscapeDorisBacktickIdent(partDorisCol))
+	}
+	if keyModel == "duplicate" && !partFromIndexedAt {
+		keyCols += ", `_indexed_at`"
 	}
 	keyClause := fmt.Sprintf("UNIQUE KEY(%s)", keyCols)
 	if keyModel == "duplicate" {

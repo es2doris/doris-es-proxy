@@ -93,7 +93,7 @@ func TestRound67DorisDDLOptionsAndANN(t *testing.T) {
 		TableKeyModel:  "duplicate",
 	})
 	for _, want := range []string{
-		"DUPLICATE KEY(`_id`)",
+		"DUPLICATE KEY(`_id`, `_indexed_at`)",
 		"DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO",
 		`"store_row_column" = "false"`,
 		"`f__vec_cos` ARRAY<FLOAT> NOT NULL",

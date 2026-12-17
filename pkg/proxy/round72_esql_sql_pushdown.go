@@ -935,6 +935,9 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 			}
 			dsl, ok := p.parseWhereExpr()
 			if !ok {
+				if partialClauses := extractPartialAndESQLClausesR80(cond, summary, hasMetaScore); len(partialClauses) > 0 {
+					andClauses = append(andClauses, partialClauses...)
+				}
 				allPriorPushed = false
 				break
 			}
@@ -1785,6 +1788,160 @@ func buildGroupedCompositeOrMetricDSLR74(baseQuery any, groupSpecs []groupedSour
 		dsl["aggs"] = topAggs
 	}
 	return dsl
+}
+
+func extractPartialAndESQLClausesR80(cond string, summary esqlIndexFieldSummaryRound63, hasMetaScore bool) []any {
+	parts := splitESQLTopLevelAndR80(cond)
+	if len(parts) <= 1 {
+		return nil
+	}
+	var out []any
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" || esqlCheckAmbiguousExprR64(trimmed, summary) != "" || esqlFindBareCounterColumnR64(trimmed, summary.colTypes) != "" {
+			continue
+		}
+		p := &esqlPushdownParserR72{
+			toks:      tokenizeESQLExpr(trimmed),
+			summary:   summary,
+			metaScore: hasMetaScore,
+		}
+		if dsl, ok := p.parseWhereExpr(); ok && dsl != nil {
+			out = append(out, dsl)
+		}
+	}
+	return out
+}
+
+func splitESQLTopLevelAndR80(cond string) []string {
+	var out []string
+	depth := 0
+	inSingle := false
+	inDouble := false
+	inBacktick := false
+	start := 0
+	n := len(cond)
+	for i := 0; i < n; i++ {
+		ch := cond[i]
+		if ch == '\\' && (inSingle || inDouble) && i+1 < n {
+			i++
+			continue
+		}
+		if ch == '\'' && !inDouble && !inBacktick {
+			inSingle = !inSingle
+			continue
+		}
+		if ch == '"' && !inSingle && !inBacktick {
+			inDouble = !inDouble
+			continue
+		}
+		if ch == '`' && !inSingle && !inDouble {
+			inBacktick = !inBacktick
+			continue
+		}
+		if inSingle || inDouble || inBacktick {
+			continue
+		}
+		if ch == '(' {
+			depth++
+			continue
+		}
+		if ch == ')' && depth > 0 {
+			depth--
+			continue
+		}
+		if depth == 0 && i+5 <= n && strings.EqualFold(cond[i:i+5], " AND ") {
+			part := strings.TrimSpace(cond[start:i])
+			if part != "" {
+				out = append(out, part)
+			}
+			start = i + 5
+			i += 4
+		}
+	}
+	if tail := strings.TrimSpace(cond[start:]); tail != "" {
+		out = append(out, tail)
+	}
+	return out
+}
+
+func resolveSQLTopNGroupOrderR80(ord sqlOrderItem, groupCol, groupKey string, items []sqlSelectItem, metrics []pushdownAggMetricSpecR73) (string, string, bool) {
+	if ord.expr == nil {
+		return "", "", false
+	}
+	dir := "asc"
+	if ord.desc {
+		dir = "desc"
+	}
+	target := ord.expr
+	if colE, ok := target.(*sqlColExpr); ok && colE != nil {
+		if colE.name == groupCol || colE.name == groupKey {
+			return "_key", dir, true
+		}
+		for _, item := range items {
+			if item.alias == colE.name && item.expr != nil {
+				target = item.expr
+				break
+			}
+		}
+	}
+	lbl := target.sqlExprLabel()
+	if lbl == groupCol || lbl == groupKey {
+		return "_key", dir, true
+	}
+	if fn, okF := target.(*sqlFuncExpr); okF && fn != nil && strings.EqualFold(fn.name, "COUNT") {
+		if len(fn.args) == 0 {
+			return "_count", dir, true
+		}
+		if _, isStar := fn.args[0].(*sqlStarExpr); isStar {
+			return "_count", dir, true
+		}
+	}
+	for i, m := range metrics {
+		if m.outCol == lbl {
+			switch strings.ToUpper(strings.TrimSpace(m.fn)) {
+			case "COUNT_STAR":
+				return "_count", dir, true
+			case "SUM", "AVG", "MIN", "MAX":
+				return fmt.Sprintf("a%d", i), dir, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func sqlExprGuaranteesNonNullOnFieldR80(e sqlExpr, fieldName string) bool {
+	if e == nil || fieldName == "" {
+		return false
+	}
+	switch n := e.(type) {
+	case *sqlIsNullExpr:
+		if col, ok := n.sub.(*sqlColExpr); ok && col != nil && n.negate {
+			return col.name == fieldName
+		}
+	case *sqlBinaryExpr:
+		op := strings.ToUpper(strings.TrimSpace(n.op))
+		if op == "AND" {
+			return sqlExprGuaranteesNonNullOnFieldR80(n.left, fieldName) || sqlExprGuaranteesNonNullOnFieldR80(n.right, fieldName)
+		}
+		if op == "=" || op == "==" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+			if col, ok := n.left.(*sqlColExpr); ok && col != nil && col.name == fieldName {
+				_, isLit := n.right.(*sqlLitExpr)
+				return isLit
+			}
+			if col, ok := n.right.(*sqlColExpr); ok && col != nil && col.name == fieldName {
+				_, isLit := n.left.(*sqlLitExpr)
+				return isLit
+			}
+		}
+	case *sqlInExpr:
+		if !n.negate {
+			if col, ok := n.left.(*sqlColExpr); ok && col != nil {
+				return col.name == fieldName && len(n.list) > 0
+			}
+		}
+	}
+	return false
 }
 
 func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor int, summary esqlIndexFieldSummaryRound63, metaCols []string) esqlStatsPushdownPlanR73 {
@@ -2720,6 +2877,41 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 	}
 
 	baseQ := combineESQueryANDR72(andClauses, true)
+	if len(stmt.groupBy) == 1 && len(groupSpecs) == 1 && stmt.having == nil &&
+		stmt.limit > 0 && stmt.limit <= 10000 && stmt.offset == 0 && len(stmt.orderBy) == 1 {
+		if g0, okG0 := groupSpecs[0].source["g0"].(map[string]any); okG0 {
+			if tSpec, okT := g0["terms"].(map[string]any); okT {
+				if ordKey, ordDir, okOrd := resolveSQLTopNGroupOrderR80(stmt.orderBy[0], groupCols[0], groupKeys[0], stmt.items, metrics); okOrd {
+					fieldName, _ := tSpec["field"].(string)
+					if fieldName != "" && sqlExprGuaranteesNonNullOnFieldR80(stmt.where, groupCols[0]) {
+						topTermsAgg := map[string]any{
+							"terms": map[string]any{
+								"field": fieldName,
+								"size":  stmt.limit,
+								"order": map[string]any{ordKey: ordDir},
+							},
+						}
+						if metricAggs := buildAggMetricDSLMapR73(metrics); len(metricAggs) > 0 {
+							topTermsAgg["aggs"] = metricAggs
+						}
+						return &sqlGroupedPushdownPlanR73{
+							searchDSL: map[string]any{
+								"size":             0,
+								"track_total_hits": true,
+								"query":            baseQ,
+								"aggs":             map[string]any{"_grp": topTermsAgg},
+							},
+							aggMetrics:        metrics,
+							groupCols:         groupCols,
+							groupKeys:         groupKeys,
+							groupResolvedKeys: groupResolvedKeys,
+							groupIsDate:       groupIsDate,
+						}
+					}
+				}
+			}
+		}
+	}
 	return &sqlGroupedPushdownPlanR73{
 		searchDSL:         buildGroupedCompositeOrMetricDSLR74(baseQ, groupSpecs, metrics),
 		aggMetrics:        metrics,
@@ -2830,6 +3022,11 @@ func materializeSQLGroupedBucketsR73(plan *sqlGroupedPushdownPlanR73, searchResp
 		docCount, _ := normalizeESQLNumber(bm["doc_count"]).(int64)
 		rep := make(map[string]any, len(plan.groupCols)*2)
 		keyMap, _ := bm["key"].(map[string]any)
+		if keyMap == nil && len(plan.groupCols) == 1 {
+			if rawScalarKey, hasScalar := bm["key"]; hasScalar {
+				keyMap = map[string]any{"g0": rawScalarKey}
+			}
+		}
 		for gi, gc := range plan.groupCols {
 			rawVal := keyMap[fmt.Sprintf("g%d", gi)]
 			var val any

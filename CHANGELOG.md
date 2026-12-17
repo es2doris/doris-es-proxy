@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-17
+
+### Security
+- **API Key, RBAC/FLS, Watcher, Painless & SSRF Hardening:** Tightened restricted API key `Es-Security-Runas-User` and identity preservation checks, prevented deleted-user and cross-tenant `api_key/_grant` privilege escalation, enforced cross-tenant target checks across index/alias/rollover/downsample creation and FLS mapped-alias lookups, sanitized Watcher `RunAs` and request headers as well as top-level/per-field `highlight_query`/`matched_fields`, expanded SSRF CIDR blocking to cover IPv6 NAT64/6to4/Teredo and benchmark ranges plus `traceparent` stripping, redacted snapshot repo credentials, bounded Painless `String.format` allocations and `Stream.skip().limit()` overflows with search worker panic recovery, capped ingest `gsub` expansion, and made `CatalogSyncer.Sync` singleflight, `FlushTable`/`FlushAll` cancel-only contexts, and `Stop()` `stopCh` cancellation race-free.
+
+### Added
+- **Doris 4.1.x Pushdown, Conformance & Go SDK Parity (`78` Subtests):** Added `DUPLICATE KEY` backfill key-column legality and Doris clock `_indexed_at` stamping, Nereids `IN (SELECT ...)` `NOT COALESCE` / negation pushdown, multi-index `terms` `HAVING COUNT(*) >= min_doc_count` and bounded sub-agg CTEs, `AUTO PARTITION` sargable `date_nanos`/clamp handling, `SET_VAR(query_timeout=...)` forwarding, window `SELECT *` elimination and `cosine` ANN `_source` scan omission, single-target `OFFSET` pushdown with relevance-score guards, sub-`terms`/`composite`/metric-ordered `terms` parity, RRF `trackTotalHits`/parallel fanout/`collapse.inner_hits`, EQL & ES|QL pushdown refinements, Painless Java `Formatter`/`Locale.ROOT` and temporal parity, fused retriever `_source` projection preservation, and expanded Go SDK v8 conformance to `78` named `t.Run` subtests.
+
+### Fixed & Hygiene
+- **Fuzzing (`98` Targets), `t.Parallel()` & Coverage (`96.0%`):** Fixed flaky timer/fuzz harnesses and 6 regressions under `-race` (`securityRoles`/`securityAPIKeys` epoch bumps, `Coalescer` cancel-only contexts, `CatalogSyncer.stopCh`, `canPushSingleOffset` scoring guard, parent `terms` `LIMIT` `sum_other_doc_count`, and nil-backend `search_exec` guard); pruned dead uncalled helpers and unreachable SLM switch arms; added `./cmd/doris-es-proxy` and `6` new `FuzzRound80*` targets (`98` total in `Makefile` and `.github/workflows/fuzz.yml`); expanded `t.Parallel()` across stateless suites; added offline coverage suites across `pkg/painless`, `pkg/transpiler`, `pkg/schema`, `pkg/analysis`, `pkg/esast`, `pkg/spatial`, `pkg/compliance`, `cmd/doris-es-proxy`, and `pkg/proxy`; and ratcheted the CI offline merged statement coverage gate from `95.0%` to **`95.5%`** (`96.0%` measured offline).
+
 ## [0.35.0] - 2026-12-15
 
 ### Security

@@ -20,10 +20,10 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +38,7 @@ func FuzzRound77IngestPipelineProcessors(f *testing.F) {
 	f.Add(`{"foreach":{"field":"tags","processor":{"uppercase":{"field":"_ingest._value"}}}}`, `{"tags":["one","two"]}`, uint8(4))
 
 	srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	procs := []string{
 		"set", "rename", "convert", "gsub", "split", "lowercase", "uppercase",
 		"trim", "script", "grok", "dissect", "date", "json", "foreach",
@@ -72,6 +73,7 @@ func FuzzRound77ESQLQueryEngine(f *testing.F) {
 	f.Add(`FROM esql_fuzz | WHERE env IN ("prod", "dev") AND (msg IS NOT NULL) | EVAL tag = TO_LOWER(env)`)
 
 	srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
 	for _, setup := range []struct {
 		method string
@@ -107,24 +109,6 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 	f.Add("Label Already Exists", "aborted", "ABORTED", "", http.StatusOK)
 	f.Add("Fail", "TOO_MANY_VERSIONS -235 TXN_NOT_EXISTS UNKNOWN", "VISIBLE", "<html><script>bad</script></html>", http.StatusInternalServerError)
 
-	var respMu sync.Mutex
-	curCode := http.StatusOK
-	curPayload := []byte(`{"Status":"Success"}`)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "get_load_state") {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"OK","state":"ABORTED"}`))
-			return
-		}
-		respMu.Lock()
-		code := curCode
-		payloadCopy := append([]byte(nil), curPayload...)
-		respMu.Unlock()
-		w.WriteHeader(code)
-		_, _ = w.Write(payloadCopy)
-	}))
-	defer ts.Close()
-
 	f.Fuzz(func(t *testing.T, statusStr, msgStr, existingStatus, errURL string, codeRaw int) {
 		if len(statusStr) > 256 || len(msgStr) > 512 || len(existingStatus) > 128 || len(errURL) > 512 {
 			return
@@ -134,11 +118,7 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 		_ = sanitizeStreamLoadErrorURLR74(errURL)
 
 		codes := []int{http.StatusOK, http.StatusBadRequest, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable}
-		idx := codeRaw
-		if idx < 0 {
-			idx = -idx
-		}
-		httpCode := codes[idx%len(codes)]
+		httpCode := codes[uint(codeRaw)%uint(len(codes))]
 
 		payload, _ := json.Marshal(map[string]any{
 			"Status":            statusStr,
@@ -146,13 +126,9 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 			"ExistingJobStatus": existingStatus,
 			"ErrorURL":          errURL,
 		})
-		respMu.Lock()
-		curCode = httpCode
-		curPayload = payload
-		respMu.Unlock()
 
 		sl := NewStreamLoadClient(StreamLoadConfig{
-			FEHTTPEndpoint: ts.URL,
+			FEHTTPEndpoint: "http://127.0.0.1:8030",
 			User:           "root",
 			Password:       "pw",
 			Database:       "es_compat",
@@ -162,7 +138,33 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 			BaseBackoff:    time.Millisecond,
 		})
 		if sl != nil {
+			sl.httpClient = &http.Client{
+				Timeout:       2 * time.Second,
+				CheckRedirect: sl.checkStreamLoadRedirect,
+				Transport: fuzzRoundTripFuncR80(func(req *http.Request) (*http.Response, error) {
+					if strings.Contains(req.URL.Path, "get_load_state") {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": []string{"application/json"}},
+							Body:       io.NopCloser(strings.NewReader(`{"status":"OK","state":"ABORTED"}`)),
+							Request:    req,
+						}, nil
+					}
+					return &http.Response{
+						StatusCode: httpCode,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(string(payload))),
+						Request:    req,
+					}, nil
+				}),
+			}
 			_ = sl.LoadNDJSON(context.Background(), "fuzz_tbl", []byte(`{"id":"1","v":1}`+"\n"), (codeRaw&1) == 0)
 		}
 	})
+}
+
+type fuzzRoundTripFuncR80 func(*http.Request) (*http.Response, error)
+
+func (fn fuzzRoundTripFuncR80) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
 }

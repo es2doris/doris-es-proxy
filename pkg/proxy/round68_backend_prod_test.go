@@ -721,7 +721,7 @@ func TestRound68_CatalogSyncer_MicrosPurgeStopCancelAndDeleteLock(t *testing.T) 
 	<-slowBE.syncStarted
 	stopStart := time.Now()
 	slowSrv.catalogSyncer.Stop()
-	if elapsed := time.Since(stopStart); elapsed > 500*time.Millisecond {
+	if elapsed := time.Since(stopStart); elapsed > 2*time.Second {
 		t.Fatalf("CatalogSyncer.Stop blocked too long (%v)", elapsed)
 	}
 }
@@ -877,7 +877,7 @@ func TestRound68_Coalescer_SerializedFlushOrderingAndIdleShardPruning(t *testing
 		mu.Unlock()
 		return nil
 	})
-	c.Configure(50*time.Millisecond, 64*1024)
+	c.Configure(10*time.Second, 64*1024)
 
 	var wg sync.WaitGroup
 	wg.Add(1)

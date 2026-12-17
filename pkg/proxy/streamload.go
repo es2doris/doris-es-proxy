@@ -46,8 +46,15 @@ var (
 	streamLoadPrefixLinkLocalV4 = netip.MustParsePrefix("169.254.0.0/16")
 	streamLoadPrefixLinkLocalV6 = netip.MustParsePrefix("fe80::/10")
 	streamLoadPrefixCGNATV4     = netip.MustParsePrefix("100.64.0.0/10")
+	streamLoadPrefixBenchV4     = netip.MustParsePrefix("198.18.0.0/15")
+	streamLoadPrefixProtoV4     = netip.MustParsePrefix("192.0.0.0/24")
 	streamLoadAddrAWSIMDSv6     = netip.MustParseAddr("fd00:ec2::254")
 	streamLoadPrefixAWSIMDSv6   = netip.MustParsePrefix("fd00:ec2::/32")
+	streamLoadPrefixNAT64WK     = netip.MustParsePrefix("64:ff9b::/96")
+	streamLoadPrefixNAT64Loc    = netip.MustParsePrefix("64:ff9b:1::/48")
+	streamLoadPrefix6to4        = netip.MustParsePrefix("2002::/16")
+	streamLoadPrefixTeredo      = netip.MustParsePrefix("2001::/32")
+	streamLoadPrefixV4Compat    = netip.MustParsePrefix("::/96")
 )
 
 const maxStreamLoadErrorDetailBytes = 512
@@ -602,8 +609,15 @@ func isBlockedStreamLoadAddr(addr netip.Addr) bool {
 		streamLoadPrefixLinkLocalV4.Contains(clean) ||
 		streamLoadPrefixLinkLocalV6.Contains(clean) ||
 		streamLoadPrefixCGNATV4.Contains(clean) ||
+		streamLoadPrefixBenchV4.Contains(clean) ||
+		streamLoadPrefixProtoV4.Contains(clean) ||
 		clean == streamLoadAddrAWSIMDSv6 ||
-		streamLoadPrefixAWSIMDSv6.Contains(clean)
+		streamLoadPrefixAWSIMDSv6.Contains(clean) ||
+		(clean.Is6() && (streamLoadPrefixNAT64WK.Contains(clean) ||
+			streamLoadPrefixNAT64Loc.Contains(clean) ||
+			streamLoadPrefix6to4.Contains(clean) ||
+			streamLoadPrefixTeredo.Contains(clean) ||
+			streamLoadPrefixV4Compat.Contains(clean)))
 }
 
 func isBlockedStreamLoadHost(host string) bool {
@@ -1077,43 +1091,69 @@ func (c *StreamLoadClient) selectTargetBase(feBases []string, attempt int, start
 	if attempt == 1 {
 		now := time.Now()
 		var candidate string
-		c.beMu.Lock()
-		for b, until := range c.evictedBEs {
-			if !now.Before(until) {
-				delete(c.evictedBEs, b)
+		fastPicked := false
+		c.beMu.RLock()
+		if len(c.evictedBEs) == 0 && len(c.explicitBEs) > 0 {
+			candidate = c.explicitBEs[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(c.explicitBEs))]
+			fastPicked = true
+		}
+		c.beMu.RUnlock()
+		if !fastPicked {
+			c.beMu.Lock()
+			for b, until := range c.evictedBEs {
+				if !now.Before(until) {
+					delete(c.evictedBEs, b)
+				}
 			}
-		}
-		var activeExplicit []string
-		for _, eb := range c.explicitBEs {
-			if until, evicted := c.evictedBEs[eb]; !evicted || !now.Before(until) {
-				activeExplicit = append(activeExplicit, eb)
+			var activeExplicit []string
+			for _, eb := range c.explicitBEs {
+				if until, evicted := c.evictedBEs[eb]; !evicted || !now.Before(until) {
+					activeExplicit = append(activeExplicit, eb)
+				}
 			}
+			if len(activeExplicit) > 0 {
+				candidate = activeExplicit[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(activeExplicit))]
+			}
+			c.beMu.Unlock()
 		}
-		if len(activeExplicit) > 0 {
-			candidate = activeExplicit[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(activeExplicit))]
-		}
-		c.beMu.Unlock()
 		if candidate != "" && c.validateCachedBEBaseURL(candidate) {
 			return candidate, true
 		}
 
 		cached, _ := c.cachedBEBase.Load().(string)
 		if cached == "" {
-			c.beMu.Lock()
-			if len(c.redirectBEs) > 0 {
-				c.redirectBEs = nil
+			c.beMu.RLock()
+			hasRedir := len(c.redirectBEs) > 0
+			c.beMu.RUnlock()
+			if hasRedir {
+				c.beMu.Lock()
+				if len(c.redirectBEs) > 0 {
+					c.redirectBEs = nil
+				}
+				c.beMu.Unlock()
 			}
-			c.beMu.Unlock()
 		} else {
 			c.beMu.RLock()
-			var activeRedir []string
-			for _, rb := range c.redirectBEs {
-				if until, evicted := c.evictedBEs[rb]; !evicted || !now.Before(until) {
-					activeRedir = append(activeRedir, rb)
+			if len(c.redirectBEs) > 0 {
+				if len(c.evictedBEs) == 0 {
+					candidate = c.redirectBEs[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(c.redirectBEs))]
+				} else {
+					var activeRedir []string
+					for _, rb := range c.redirectBEs {
+						if until, evicted := c.evictedBEs[rb]; !evicted || !now.Before(until) {
+							activeRedir = append(activeRedir, rb)
+						}
+					}
+					if len(activeRedir) > 0 {
+						candidate = activeRedir[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(activeRedir))]
+					} else if until, evicted := c.evictedBEs[cached]; !evicted || !now.Before(until) {
+						candidate = cached
+					} else {
+						candidate = ""
+					}
 				}
-			}
-			if len(activeRedir) > 0 {
-				candidate = activeRedir[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(activeRedir))]
+			} else if len(c.evictedBEs) == 0 {
+				candidate = cached
 			} else if until, evicted := c.evictedBEs[cached]; !evicted || !now.Before(until) {
 				candidate = cached
 			} else {

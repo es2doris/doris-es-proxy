@@ -867,6 +867,15 @@ func applyPatternReplaceCharFilter(in charStream, re *regexp.Regexp, repl string
 		if mStartRune < prevRune {
 			continue
 		}
+		if mStartByte == mEndByte {
+			if !hasEmptyExpansion {
+				hasEmptyExpansion = true
+				emptyExpansion, emptyExpansionErr = expandJavaReplacement(s, loc, repl, MaxCharFilterOutputRunes*utf8.UTFMax)
+			}
+			if emptyExpansionErr == nil && emptyExpansion == "" {
+				continue
+			}
+		}
 		b.appendRangeUnchanged(in, prevRune, mStartRune)
 		if b.exceeded {
 			return b.build()
@@ -880,10 +889,6 @@ func applyPatternReplaceCharFilter(in charStream, re *regexp.Regexp, repl string
 		var expanded string
 		var expErr error
 		if mStartByte == mEndByte {
-			if !hasEmptyExpansion {
-				hasEmptyExpansion = true
-				emptyExpansion, emptyExpansionErr = expandJavaReplacement(s, loc, repl, MaxCharFilterOutputRunes*utf8.UTFMax)
-			}
 			if emptyExpansionErr != nil || len(emptyExpansion) > maxOutBytes {
 				expErr = errReplacementTooLarge
 			} else {

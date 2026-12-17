@@ -131,6 +131,8 @@ type TranspilerOptions struct {
 	VectorANNMode              string // "", "off", "hnsw", "ivf"
 	AllowANNPushdown           bool
 	AllowCosineANNPushdown     bool
+	MultiIndex                 bool
+	SkipSourceColumn           bool
 }
 
 type Transpiler struct {
@@ -1030,13 +1032,14 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				escapedTable,
 				preCollapseWhere,
 			)
+			winCols := t.collectWindowSelectColsR80(collapseCol, orderBy, nonScoreMainScoreSQL, saPred)
 			plan.HitsSQL = fmt.Sprintf(
-				"SELECT `_id`, `_version`, `_source`, `_score`, `_total_hits` "+
+				"SELECT `_id`, `_version`, %s, `_score`, `_total_hits` "+
 					"FROM ("+
-					"SELECT *, "+
+					"SELECT %s, `_score`, `_total_hits`, "+
 					"ROW_NUMBER() OVER (PARTITION BY %s ORDER BY %s) AS `_collapse_rn` "+
 					"FROM ("+
-					"SELECT *, CAST(%s AS DOUBLE) AS `_score`, %s "+
+					"SELECT %s, CAST(%s AS DOUBLE) AS `_score`, %s "+
 					"FROM `%s`.`%s` "+
 					"WHERE %s"+
 					") `_scored`"+
@@ -1044,8 +1047,11 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 					"WHERE %s "+
 					"ORDER BY %s "+
 					"LIMIT %d OFFSET %d",
+				t.hitsSourceSelectExprR80(),
+				winCols,
 				collapseCol,
 				orderBy,
+				winCols,
 				nonScoreMainScoreSQL,
 				totalHitsExpr,
 				escapedDB,
@@ -1063,12 +1069,13 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				flatTotalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
 			}
 			plan.HitsSQL = fmt.Sprintf(
-				"SELECT `_id`, `_version`, `_source`, CAST(%s AS DOUBLE) AS `_score`, "+
+				"SELECT `_id`, `_version`, %s, CAST(%s AS DOUBLE) AS `_score`, "+
 					"%s "+
 					"FROM `%s`.`%s` "+
 					"WHERE %s "+
 					"ORDER BY %s "+
 					"LIMIT %d OFFSET 0",
+				t.hitsSourceSelectExprR80(),
 				scoreExpr,
 				flatTotalHitsExpr,
 				escapedDB,
@@ -1079,16 +1086,19 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			)
 		} else if saPred != "" && saPred != "TRUE" {
 			preAfterWhere := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
+			winCols := t.collectWindowSelectColsR80("", orderBy, nonScoreMainScoreSQL, saPred)
 			plan.HitsSQL = fmt.Sprintf(
-				"SELECT `_id`, `_version`, `_source`, `_score`, `_total_hits` "+
+				"SELECT `_id`, `_version`, %s, `_score`, `_total_hits` "+
 					"FROM ("+
-					"SELECT *, CAST(%s AS DOUBLE) AS `_score`, %s "+
+					"SELECT %s, CAST(%s AS DOUBLE) AS `_score`, %s "+
 					"FROM `%s`.`%s` "+
 					"WHERE %s"+
 					") `_scored` "+
 					"WHERE %s "+
 					"ORDER BY %s "+
 					"LIMIT %d OFFSET %d",
+				t.hitsSourceSelectExprR80(),
+				winCols,
 				nonScoreMainScoreSQL,
 				totalHitsExpr,
 				escapedDB,
@@ -1102,12 +1112,13 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		} else {
 			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
 			plan.HitsSQL = fmt.Sprintf(
-				"SELECT `_id`, `_version`, `_source`, CAST(%s AS DOUBLE) AS `_score`, "+
+				"SELECT `_id`, `_version`, %s, CAST(%s AS DOUBLE) AS `_score`, "+
 					"%s "+
 					"FROM `%s`.`%s` "+
 					"WHERE %s "+
 					"ORDER BY %s "+
 					"LIMIT %d OFFSET %d",
+				t.hitsSourceSelectExprR80(),
 				scoreExpr,
 				totalHitsExpr,
 				escapedDB,
@@ -1204,4 +1215,103 @@ func (t *Transpiler) compileSlicePredicateR78(s *esast.SliceSpec) (string, bool)
 		argExpr = fmt.Sprintf("CAST(%s AS STRING)", colRef)
 	}
 	return fmt.Sprintf("(%s IS NOT NULL AND ABS(CAST(MURMUR_HASH3_32(%s) AS BIGINT)) %% %d = %d)", colRef, argExpr, s.Max, s.ID), true
+}
+
+func (t *Transpiler) hitsSourceSelectExprR80() string {
+	if t != nil && t.Opts.SkipSourceColumn {
+		return "'' AS `_source`"
+	}
+	return "`_source`"
+}
+
+func (t *Transpiler) collectWindowSelectColsR80(exprs ...string) string {
+	cols := []string{"`_id`", "`_version`"}
+	if t == nil || !t.Opts.SkipSourceColumn {
+		cols = append(cols, "`_source`")
+	}
+	seen := map[string]bool{"_id": true, "_version": true, "_source": true}
+	var allowedCols map[string]bool
+	if t != nil && t.Schema != nil {
+		allowedCols = make(map[string]bool, len(t.Schema.Fields)+len(t.Schema.NestedRoots)+8)
+		allowedCols["_doc"] = true
+		allowedCols["_routing"] = true
+		allowedCols["_indexed_at"] = true
+		allowedCols["__tsid"] = true
+		allowedCols["__DORIS_DELETE_SIGN__"] = true
+		for _, b := range t.Schema.Fields {
+			if b.ColumnName != "" {
+				allowedCols[b.ColumnName] = true
+			}
+			if b.KeywordCompanion != "" {
+				allowedCols[b.KeywordCompanion] = true
+			}
+			if b.PrefilterArrayCol != "" {
+				allowedCols[b.PrefilterArrayCol] = true
+			}
+		}
+		for _, corrCol := range t.Schema.NestedRoots {
+			if corrCol != "" {
+				allowedCols[corrCol] = true
+			}
+		}
+	}
+	isAllowedIdent := func(ident string) bool {
+		if ident == "" || seen[ident] {
+			return false
+		}
+		if allowedCols != nil && allowedCols[ident] {
+			return true
+		}
+		switch ident {
+		case "_doc", "_routing", "_indexed_at", "__tsid", "__DORIS_DELETE_SIGN__":
+			return true
+		}
+		return strings.HasPrefix(ident, "f__") || strings.HasPrefix(ident, "n__") || strings.HasPrefix(ident, "r__")
+	}
+	for _, ex := range exprs {
+		inSingle := false
+		for i := 0; i < len(ex); i++ {
+			ch := ex[i]
+			if inSingle {
+				if ch == '\\' && i+1 < len(ex) {
+					i++
+					continue
+				}
+				if ch == '\'' {
+					if i+1 < len(ex) && ex[i+1] == '\'' {
+						i++
+						continue
+					}
+					inSingle = false
+				}
+				continue
+			}
+			if ch == '\'' {
+				inSingle = true
+				continue
+			}
+			if ch == '`' {
+				j := i + 1
+				for j < len(ex) {
+					if ex[j] == '`' {
+						if j+1 < len(ex) && ex[j+1] == '`' {
+							j += 2
+							continue
+						}
+						break
+					}
+					j++
+				}
+				if j < len(ex) {
+					ident := strings.ReplaceAll(ex[i+1:j], "``", "`")
+					if isAllowedIdent(ident) {
+						seen[ident] = true
+						cols = append(cols, "`"+schema.EscapeDorisBacktickIdent(ident)+"`")
+					}
+					i = j
+				}
+			}
+		}
+	}
+	return strings.Join(cols, ", ")
 }

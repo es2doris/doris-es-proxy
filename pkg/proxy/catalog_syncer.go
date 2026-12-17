@@ -121,6 +121,7 @@ type CatalogSyncer struct {
 	lifecycleMu         sync.Mutex
 	tickerMu            sync.Mutex
 	stopCancel          context.CancelFunc
+	stopCh              chan struct{}
 	doneCh              chan struct{}
 	lastPurgeAt         time.Time
 	tombstoneRetent     time.Duration
@@ -410,7 +411,21 @@ func (cs *CatalogSyncer) Sync(ctx context.Context) error {
 	}
 
 	_, err, _ := cs.sf.Do("catalog-sync", func() (any, error) {
-		return nil, cs.syncOnce(ctx, cb)
+		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		cs.tickerMu.Lock()
+		stopCh := cs.stopCh
+		cs.tickerMu.Unlock()
+		if stopCh != nil {
+			go func() {
+				select {
+				case <-stopCh:
+					cancel()
+				case <-syncCtx.Done():
+				}
+			}()
+		}
+		return nil, cs.syncOnce(syncCtx, cb)
 	})
 	if err == nil {
 		cs.lastSyncUnixNs.Store(time.Now().UnixNano())
@@ -1299,12 +1314,33 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		if s.bm25Cache != nil {
 			s.bm25Cache.invalidateTableWithOptions(tbl.db, tbl.table, true)
 		}
+		if capClearer, ok := s.backend.(interface{ ClearTableColCaps(dbName, table string) }); ok {
+			capClearer.ClearTableColCaps(tbl.db, tbl.table)
+		}
 	}
 	for _, idxName := range deletedIndices {
 		s.invalidateBM25ForIndexFullR68(idxName)
+		s.mu.RLock()
+		sc := s.indices[idxName]
+		s.mu.RUnlock()
+		if sc != nil {
+			if capClearer, ok := s.backend.(interface{ ClearTableColCaps(dbName, table string) }); ok {
+				capClearer.ClearTableColCaps(sc.DorisDB, sc.DorisTable)
+			}
+		} else if capClearer, ok := s.backend.(interface{ ClearTableColCaps(dbName, table string) }); ok {
+			capClearer.ClearTableColCaps(s.dorisDB, idxName)
+		}
 	}
 	for _, idxName := range affectedIndices {
 		s.invalidateBM25ForIndexR67(idxName)
+		s.mu.RLock()
+		sc := s.indices[idxName]
+		s.mu.RUnlock()
+		if sc != nil {
+			if capClearer, ok := s.backend.(interface{ ClearTableColCaps(dbName, table string) }); ok {
+				capClearer.ClearTableColCaps(sc.DorisDB, sc.DorisTable)
+			}
+		}
 	}
 	s.RecordCatalogSyncMetric("applied")
 	return nil
@@ -1394,9 +1430,11 @@ func (cs *CatalogSyncer) Start(interval time.Duration) {
 	}
 	cs.intervalNs.Store(int64(interval))
 	stopCtx, stopCancel := context.WithCancel(context.Background())
+	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})
 	cs.tickerMu.Lock()
 	cs.stopCancel = stopCancel
+	cs.stopCh = stopCh
 	cs.doneCh = doneCh
 	cs.tickerMu.Unlock()
 
@@ -1437,13 +1475,18 @@ func (cs *CatalogSyncer) Stop() {
 func (cs *CatalogSyncer) stopLocked() {
 	cs.tickerMu.Lock()
 	stopCancel := cs.stopCancel
+	stopCh := cs.stopCh
 	doneCh := cs.doneCh
 	cs.stopCancel = nil
+	cs.stopCh = nil
 	cs.doneCh = nil
 	cs.tickerMu.Unlock()
 
 	if stopCancel != nil {
 		stopCancel()
+	}
+	if stopCh != nil {
+		close(stopCh)
 	}
 	if doneCh != nil {
 		<-doneCh

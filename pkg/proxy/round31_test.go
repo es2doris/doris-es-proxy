@@ -24,6 +24,7 @@ import (
 )
 
 func TestRound31_MultiIndexZeroDocsAndHistogramPipelineOrder(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Fix 9: Multi-index weighted metrics (percentiles, boxplot, avg) when first index is empty
@@ -130,6 +131,7 @@ func TestRound31_MultiIndexZeroDocsAndHistogramPipelineOrder(t *testing.T) {
 }
 
 func TestRound31_MemBackendCommasNumericScoreSortAndFieldCapsAlias(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Fix 11, 12, 13: Commas in term values (IN / arrays_overlap), numeric _score sort (10.0 > 2.0), and _field_caps alias
@@ -207,6 +209,7 @@ func TestRound31_MemBackendCommasNumericScoreSortAndFieldCapsAlias(t *testing.T)
 }
 
 func TestRound31_TypedKeysMSearchParamsValidateAndExplain(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	bulkBody := strings.Join([]string{
@@ -318,6 +321,7 @@ func TestRound31_TypedKeysMSearchParamsValidateAndExplain(t *testing.T) {
 }
 
 func TestRound31_UpdateMetadataIngestCtxOpComposableTemplatesAndProcessors(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Fix 23: Composable _component_template + _index_template priority + aliases

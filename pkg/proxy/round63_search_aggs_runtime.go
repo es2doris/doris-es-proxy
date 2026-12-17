@@ -1792,14 +1792,16 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 		if len(hits) == 0 {
 			break
 		}
+		lastCursorID := hits[len(hits)-1].ID
+		rawHitCount := len(hits)
+		hits = dedupBackfillHitsByIDR80(hits)
 		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
 		now := time.Now().UTC()
 		var batchTS time.Time
 		var batchTSStr string
 		if needsPrune {
-			batchTS = now.Add(time.Second).Truncate(time.Millisecond)
-			batchTSStr = batchTS.Format("2006-01-02 15:04:05.000")
+			batchTS, batchTSStr = s.nextBackfillCutoffR80(ctx, newSchema)
 		}
 		for _, h := range hits {
 			src := h.EffectiveSource()
@@ -1843,11 +1845,14 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 			if needsPrune {
 				if pErr := s.pruneBackfilledRowsBeforeR79(ctx, newSchema, ids, batchTS); pErr != nil {
 					s.logCatalogErrorR73("backfill_prune", "index", indexName, pErr)
+					if !isDorisMissingTableErrorR72(pErr) {
+						return pErr
+					}
 				}
 			}
 		}
-		searchAfter = []any{hits[len(hits)-1].ID}
-		if len(hits) < batchSize {
+		searchAfter = []any{lastCursorID}
+		if rawHitCount < batchSize {
 			break
 		}
 	}

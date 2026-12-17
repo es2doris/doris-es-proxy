@@ -737,8 +737,18 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 					return ctx.Err()
 				}
 			} else {
-				sem <- struct{}{}
-				runSync()
+				select {
+				case sem <- struct{}{}:
+					runSync()
+				default:
+					select {
+					case sem <- struct{}{}:
+						runSync()
+					case <-ctx.Done():
+						execShardDetached()
+						return ctx.Err()
+					}
+				}
 			}
 		}
 	}
@@ -805,8 +815,18 @@ func (c *StreamLoadCoalescer) FlushTable(ctx context.Context, table string) erro
 				return ctx.Err()
 			}
 		} else {
-			sem <- struct{}{}
-			runLegacySync()
+			select {
+			case sem <- struct{}{}:
+				runLegacySync()
+			default:
+				select {
+				case sem <- struct{}{}:
+					runLegacySync()
+				case <-ctx.Done():
+					execLegacyDetached()
+					return ctx.Err()
+				}
+			}
 		}
 	}
 
@@ -966,7 +986,16 @@ func (c *StreamLoadCoalescer) FlushAll(ctx context.Context) error {
 					continue flushLoop
 				}
 			} else {
-				sem <- struct{}{}
+				select {
+				case sem <- struct{}{}:
+				default:
+					select {
+					case sem <- struct{}{}:
+					case <-ctx.Done():
+						dispatchLoopDetached(w)
+						continue flushLoop
+					}
+				}
 			}
 
 			wg.Add(1)
@@ -1756,25 +1785,47 @@ func (qc *QueryResultCache) GetWithMetaForAuth(targets []string, req *esast.Sear
 	return qc.GetWithMetaForAuthWithParams(targets, req, authScope, nil)
 }
 
-// GetRawWithMetaForAuth looks up raw cached response bytes and unindexed fields
-// without JSON decode/re-encode overhead.
-func (qc *QueryResultCache) GetRawWithMetaForAuth(targets []string, req *esast.SearchRequest, authScope string) ([]byte, []string, bool) {
+// QueryCacheDigestKeyR80 holds a precomputed query cache key digest scoped to a security epoch.
+type QueryCacheDigestKeyR80 struct {
+	Digest [32]byte
+	Epoch  uint64
+	Valid  bool
+}
+
+// BuildKeyDigestForAuthWithParams precomputes the cache digest once for lookup + fill reuse.
+func (qc *QueryResultCache) BuildKeyDigestForAuthWithParams(
+	targets []string,
+	req *esast.SearchRequest,
+	authScope string,
+	urlParams url.Values,
+) QueryCacheDigestKeyR80 {
 	if !qc.Enabled() {
-		return nil, nil, false
+		return QueryCacheDigestKeyR80{}
 	}
-	key, ok := buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, qc.currentSecurityEpoch(), nil)
+	epoch := qc.currentSecurityEpoch()
+	key, ok := buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, epoch, urlParams)
 	if !ok {
+		return QueryCacheDigestKeyR80{}
+	}
+	return QueryCacheDigestKeyR80{
+		Digest: sha256.Sum256([]byte(key)),
+		Epoch:  epoch,
+		Valid:  true,
+	}
+}
+
+// GetRawByDigestWithMeta looks up raw cached response bytes using a precomputed digest.
+func (qc *QueryResultCache) GetRawByDigestWithMeta(dk QueryCacheDigestKeyR80) ([]byte, []string, bool) {
+	if !dk.Valid || !qc.Enabled() {
 		return nil, nil, false
 	}
-	digest := sha256.Sum256([]byte(key))
 	qc.mu.RLock()
 	if qc.ttl <= 0 {
 		qc.mu.RUnlock()
 		return nil, nil, false
 	}
-	entry, found := qc.entries[digest]
+	entry, found := qc.entries[dk.Digest]
 	qc.mu.RUnlock()
-
 	if !found || time.Now().After(entry.expiresAt) {
 		atomic.AddInt64(&qc.misses, 1)
 		return nil, nil, false
@@ -1783,24 +1834,18 @@ func (qc *QueryResultCache) GetRawWithMetaForAuth(targets []string, req *esast.S
 	return append([]byte(nil), entry.raw...), append([]string(nil), entry.unindexedFields...), true
 }
 
-// GetWithMetaForAuthWithParams looks up a cached search response isolated by auth scope, security epoch, and response-shaping URL parameters.
-func (qc *QueryResultCache) GetWithMetaForAuthWithParams(targets []string, req *esast.SearchRequest, authScope string, urlParams url.Values) (map[string]any, []string, bool) {
-	if !qc.Enabled() {
+// GetByDigestWithMeta looks up a decoded cached search response using a precomputed digest.
+func (qc *QueryResultCache) GetByDigestWithMeta(dk QueryCacheDigestKeyR80) (map[string]any, []string, bool) {
+	if !dk.Valid || !qc.Enabled() {
 		return nil, nil, false
 	}
-	key, ok := buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, qc.currentSecurityEpoch(), urlParams)
-	if !ok {
-		return nil, nil, false
-	}
-	digest := sha256.Sum256([]byte(key))
 	qc.mu.RLock()
 	if qc.ttl <= 0 {
 		qc.mu.RUnlock()
 		return nil, nil, false
 	}
-	entry, found := qc.entries[digest]
+	entry, found := qc.entries[dk.Digest]
 	qc.mu.RUnlock()
-
 	if !found || time.Now().After(entry.expiresAt) {
 		atomic.AddInt64(&qc.misses, 1)
 		return nil, nil, false
@@ -1815,6 +1860,17 @@ func (qc *QueryResultCache) GetWithMetaForAuthWithParams(targets []string, req *
 	normalized, _ := normalizeCacheJSONValue(decoded).(map[string]any)
 	atomic.AddInt64(&qc.hits, 1)
 	return normalized, append([]string(nil), entry.unindexedFields...), true
+}
+
+// GetRawWithMetaForAuth looks up raw cached response bytes and unindexed fields
+// without JSON decode/re-encode overhead.
+func (qc *QueryResultCache) GetRawWithMetaForAuth(targets []string, req *esast.SearchRequest, authScope string) ([]byte, []string, bool) {
+	return qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams(targets, req, authScope, nil))
+}
+
+// GetWithMetaForAuthWithParams looks up a cached search response isolated by auth scope, security epoch, and response-shaping URL parameters.
+func (qc *QueryResultCache) GetWithMetaForAuthWithParams(targets []string, req *esast.SearchRequest, authScope string, urlParams url.Values) (map[string]any, []string, bool) {
+	return qc.GetByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams(targets, req, authScope, urlParams))
 }
 
 // Put stores a serialized snapshot of `resp` in the cache for `(targets, req)`.
@@ -1834,14 +1890,22 @@ func (qc *QueryResultCache) PutWithMetaForAuth(targets []string, req *esast.Sear
 
 // PutWithMetaForAuthWithParams stores a serialized snapshot of `resp` isolated by auth scope, security epoch, and response-shaping URL parameters.
 func (qc *QueryResultCache) PutWithMetaForAuthWithParams(targets []string, req *esast.SearchRequest, authScope string, urlParams url.Values, resp map[string]any, unindexedFields []string) {
-	if resp == nil || !qc.Enabled() {
+	dk := qc.BuildKeyDigestForAuthWithParams(targets, req, authScope, urlParams)
+	if !dk.Valid {
 		return
 	}
-	key, ok := buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, qc.currentSecurityEpoch(), urlParams)
-	if !ok {
+	qc.PutWithMetaByDigest(dk, targets, resp, unindexedFields)
+}
+
+// PutWithMetaByDigest stores `resp` using a precomputed digest when its epoch still matches.
+func (qc *QueryResultCache) PutWithMetaByDigest(dk QueryCacheDigestKeyR80, targets []string, resp map[string]any, unindexedFields []string) {
+	if resp == nil || !dk.Valid || !qc.Enabled() {
 		return
 	}
-	digest := sha256.Sum256([]byte(key))
+	if dk.Epoch != qc.currentSecurityEpoch() {
+		return
+	}
+	digest := dk.Digest
 	raw, err := json.Marshal(resp)
 	if err != nil || len(raw) > DefaultQueryCacheMaxEntryBytes {
 		return

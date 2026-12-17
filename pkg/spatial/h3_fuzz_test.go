@@ -65,11 +65,7 @@ func FuzzSpatialH3PolyfillAndGridDisk(f *testing.F) {
 		}
 
 		// Test GridDisk against a pentagon at valid resolution.
-		normRes := res
-		if normRes < 0 {
-			normRes = -normRes
-		}
-		normRes = normRes % (MaxRes + 1)
+		normRes := int(uint(res) % uint(MaxRes+1))
 		pent := getPentagons(normRes)[0]
 		if pd := GridDisk(pent, k); len(pd) > maxGridCellsLimit {
 			t.Fatalf("GridDisk(pent %#x, %d) exceeded limit: len=%d", pent, k, len(pd))

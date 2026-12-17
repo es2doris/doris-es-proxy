@@ -46,7 +46,7 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: id is missing;")
 			return
 		}
-		body, ok := parseJSONBody(w, r)
+		body, ok := parseJSONBodyUseNumberR80(w, r)
 		if !ok {
 			return
 		}
@@ -857,8 +857,227 @@ func (s *Server) handleOpenSearchPluginsR71(w http.ResponseWriter, r *http.Reque
 		s.handleOpenSearchPPLPluginR72(w, r, segs)
 	case "_asynchronous_search":
 		s.handleOpenSearchAsyncPluginR72(w, r, segs)
+	case "_ml":
+		s.handleOpenSearchMLPluginR80(w, r, segs)
 	default:
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown plugins endpoint ["+segs[1]+"]")
+	}
+}
+
+func unmarshalJSONUseNumberR80(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return dec.Decode(dst)
+}
+
+func parseJSONBodyUseNumberR80(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	bodyBytes, ok := readRequestBody(w, r)
+	if !ok {
+		return nil, false
+	}
+	body := make(map[string]any)
+	if len(bytes.TrimSpace(bodyBytes)) > 0 {
+		if err := unmarshalJSONUseNumberR80(bodyBytes, &body); err != nil {
+			writeESError(w, http.StatusBadRequest, "parsing_exception", "failed to parse request body: "+err.Error())
+			return nil, false
+		}
+	}
+	return body, true
+}
+
+func (s *Server) handleOpenSearchMLPluginR80(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) >= 3 && segs[2] == "_predict" {
+		if len(segs) != 5 {
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_ml/_predict endpoint")
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+			return
+		}
+		modelID := strings.TrimSpace(segs[4])
+		s.mu.RLock()
+		modelObj := s.osMLModels[modelID]
+		s.mu.RUnlock()
+		if modelObj == nil {
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "model ["+modelID+"] not found")
+			return
+		}
+		if state, _ := modelObj["model_state"].(string); state != "DEPLOYED" {
+			writeESError(w, http.StatusBadRequest, "illegal_state_exception", "model ["+modelID+"] is not deployed")
+			return
+		}
+		body, ok := parseJSONBodyUseNumberR80(w, r)
+		if !ok {
+			return
+		}
+		var inputs []string
+		if rawDocs, okD := body["text_docs"].([]any); okD {
+			for _, d := range rawDocs {
+				if ds, okS := d.(string); okS {
+					inputs = append(inputs, ds)
+				}
+			}
+		}
+		if len(inputs) == 0 {
+			inputs = []string{""}
+		}
+		results := make([]map[string]any, 0, len(inputs))
+		for _, text := range inputs {
+			vec := computeDeterministicEmbedding(text)
+			results = append(results, map[string]any{
+				"output": []map[string]any{{
+					"name":      "sentence_embedding",
+					"data_type": "FLOAT32",
+					"shape":     []int{len(vec)},
+					"data":      vec,
+				}},
+			})
+		}
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"inference_results": results,
+		})
+		return
+	}
+	if len(segs) < 4 || segs[2] != "models" {
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_ml endpoint")
+		return
+	}
+	switch {
+	case len(segs) == 4 && segs[3] == "_register":
+		if r.Method != http.MethodPost {
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+			return
+		}
+		body, ok := parseJSONBodyUseNumberR80(w, r)
+		if !ok {
+			return
+		}
+		name, _ := body["name"].(string)
+		if strings.TrimSpace(name) == "" {
+			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "model name is required")
+			return
+		}
+		explicitID, _ := body["model_id"].(string)
+		explicitID = strings.TrimSpace(explicitID)
+		rec := deepCloneDocMap(body)
+		if _, hasState := rec["model_state"]; !hasState {
+			rec["model_state"] = "REGISTERED"
+		}
+		if deployNow, okDep := body["deploy"].(bool); okDep && deployNow {
+			rec["model_state"] = "DEPLOYED"
+		}
+		s.mu.Lock()
+		if s.osMLModels == nil {
+			s.osMLModels = make(map[string]map[string]any)
+		}
+		modelID := explicitID
+		if modelID == "" {
+			s.scrollSeq++
+			modelID = fmt.Sprintf("ml-model-%d", s.scrollSeq)
+		}
+		rec["model_id"] = modelID
+		if _, exists := s.osMLModels[modelID]; !exists && len(s.osMLModels) >= maxAdminStoreEntriesR67 {
+			evictFIFOEntriesLockedR67(s.osMLModels, maxAdminStoreEntriesR67)
+		}
+		s.osMLModels[modelID] = rec
+		s.mu.Unlock()
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"task_id":  "task-" + modelID,
+			"status":   "CREATED",
+			"model_id": modelID,
+		})
+	case len(segs) == 4 && segs[3] == "_search":
+		if r.Method != http.MethodGet && r.Method != http.MethodPost {
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+			return
+		}
+		s.mu.RLock()
+		ids := make([]string, 0, len(s.osMLModels))
+		for id := range s.osMLModels {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		hits := make([]map[string]any, 0, len(ids))
+		for _, id := range ids {
+			hits = append(hits, map[string]any{
+				"_index":  ".plugins-ml-model",
+				"_id":     id,
+				"_score":  1.0,
+				"_source": deepCloneDocMap(s.osMLModels[id]),
+			})
+		}
+		s.mu.RUnlock()
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"took":      1,
+			"timed_out": false,
+			"hits": map[string]any{
+				"total": map[string]any{"value": len(hits), "relation": "eq"},
+				"hits":  hits,
+			},
+		})
+	case len(segs) == 4:
+		modelID := strings.TrimSpace(segs[3])
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
+			s.mu.RLock()
+			rec := s.osMLModels[modelID]
+			s.mu.RUnlock()
+			if rec == nil {
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "model ["+modelID+"] not found")
+				return
+			}
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			writeJSONWithRequest(w, r, http.StatusOK, deepCloneDocMap(rec))
+		case http.MethodDelete:
+			s.mu.Lock()
+			rec, ok := s.osMLModels[modelID]
+			if ok {
+				delete(s.osMLModels, modelID)
+			}
+			s.mu.Unlock()
+			if !ok || rec == nil {
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "model ["+modelID+"] not found")
+				return
+			}
+			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+				"_id":    modelID,
+				"result": "deleted",
+			})
+		default:
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+		}
+	case len(segs) == 5 && (segs[4] == "_deploy" || segs[4] == "_undeploy"):
+		if r.Method != http.MethodPost {
+			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+			return
+		}
+		modelID := strings.TrimSpace(segs[3])
+		targetState := "DEPLOYED"
+		if segs[4] == "_undeploy" {
+			targetState = "UNDEPLOYED"
+		}
+		s.mu.Lock()
+		rec := s.osMLModels[modelID]
+		if rec != nil {
+			rec["model_state"] = targetState
+		}
+		s.mu.Unlock()
+		if rec == nil {
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "model ["+modelID+"] not found")
+			return
+		}
+		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
+			"task_id":  "task-" + modelID,
+			"status":   "COMPLETED",
+			"model_id": modelID,
+			"state":    targetState,
+		})
+	default:
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "unknown _plugins/_ml/models endpoint")
 	}
 }
 
@@ -887,7 +1106,7 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 		return
 	}
-	body, ok := parseJSONBody(w, r)
+	body, ok := parseJSONBodyUseNumberR80(w, r)
 	if !ok {
 		return
 	}
@@ -905,7 +1124,7 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	var esSQL map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &esSQL); err != nil || esSQL == nil {
+	if err := unmarshalJSONUseNumberR80(rec.Body.Bytes(), &esSQL); err != nil || esSQL == nil {
 		w.WriteHeader(rec.Code)
 		// #nosec G705 -- SQL JSON response proxied verbatim with nosniff
 		_, _ = w.Write(rec.Body.Bytes())
@@ -971,7 +1190,7 @@ func (s *Server) handleISMPoliciesR71(w http.ResponseWriter, r *http.Request, se
 			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "policy id is required")
 			return
 		}
-		body, ok := parseJSONBody(w, r)
+		body, ok := parseJSONBodyUseNumberR80(w, r)
 		if !ok {
 			return
 		}
@@ -1127,7 +1346,7 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 	target := strings.TrimSpace(segs[3])
 	var policyID string
 	if isAdd {
-		body, ok := parseJSONBody(w, r)
+		body, ok := parseJSONBodyUseNumberR80(w, r)
 		if !ok {
 			return
 		}

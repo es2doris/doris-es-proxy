@@ -536,7 +536,7 @@ func setESCompatHeadersWireR64(w http.ResponseWriter, r *http.Request) {
 	if reqID := sanitizeRequestIDR67(r.Header.Get("X-Request-ID")); reqID != "" {
 		w.Header().Set("X-Request-ID", reqID)
 	}
-	if tp := r.Header.Get("traceparent"); tp != "" {
+	if tp := sanitizeRequestIDR67(r.Header.Get("traceparent")); tp != "" {
 		w.Header().Set("traceparent", tp)
 	}
 	bestAcceptQ := 0.0
@@ -2584,6 +2584,20 @@ func stampIndexedAtOnShreddedRowR79(shredded []byte, ts string) []byte {
 	if len(shredded) == 0 || ts == "" {
 		return shredded
 	}
+	trimmed := bytes.TrimSpace(shredded)
+	if len(trimmed) >= 2 && trimmed[len(trimmed)-1] == '}' && !bytes.Contains(trimmed, []byte(`"_indexed_at"`)) {
+		tsJSON, _ := json.Marshal(ts)
+		prefix := bytes.TrimSpace(trimmed[:len(trimmed)-1])
+		out := make([]byte, 0, len(prefix)+len(tsJSON)+18)
+		out = append(out, prefix...)
+		if len(prefix) > 1 {
+			out = append(out, ',')
+		}
+		out = append(out, `"_indexed_at":`...)
+		out = append(out, tsJSON...)
+		out = append(out, '}')
+		return out
+	}
 	var rowMap map[string]any
 	dec := json.NewDecoder(bytes.NewReader(shredded))
 	dec.UseNumber()
@@ -2594,6 +2608,60 @@ func stampIndexedAtOnShreddedRowR79(shredded []byte, ts string) []byte {
 	out, err := json.Marshal(rowMap)
 	if err != nil {
 		return shredded
+	}
+	return out
+}
+
+func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSchema) (time.Time, string) {
+	if s != nil && sc != nil {
+		if rb, ok := s.backend.(SQLRowsBackend); ok {
+			dbName := sc.DorisDB
+			if dbName == "" {
+				dbName = s.dorisDB
+			}
+			safeDB := escapeDorisDBIdent(dbName)
+			safeTable := sanitizeAndEscapeDorisIdent(sc.DorisTable)
+			if safeDB != "" && safeTable != "" {
+				// #nosec G201 -- identifiers sanitized via escapeDorisDBIdent/sanitizeAndEscapeDorisIdent
+				q := fmt.Sprintf("SELECT GREATEST(CURRENT_TIMESTAMP(3), COALESCE(MAX(`_indexed_at`), '1970-01-01 00:00:00.000')) + INTERVAL 1 SECOND AS `cutoff` FROM `%s`.`%s`", safeDB, safeTable)
+				if rows, err := rb.QueryRows(ctx, q); err == nil && len(rows) > 0 {
+					raw := rows[0]["cutoff"]
+					switch v := raw.(type) {
+					case time.Time:
+						ts := v.UTC().Truncate(time.Millisecond)
+						return ts, ts.Format("2006-01-02 15:04:05.000")
+					case string:
+						sVal := strings.TrimSpace(v)
+						for _, layout := range []string{"2006-01-02 15:04:05.000", "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05", time.RFC3339Nano, time.RFC3339} {
+							if parsed, pErr := time.Parse(layout, sVal); pErr == nil {
+								ts := parsed.UTC().Truncate(time.Millisecond)
+								return ts, ts.Format("2006-01-02 15:04:05.000")
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	ts := time.Now().UTC().Add(time.Second).Truncate(time.Millisecond)
+	return ts, ts.Format("2006-01-02 15:04:05.000")
+}
+
+func dedupBackfillHitsByIDR80(hits []HitRow) []HitRow {
+	if len(hits) <= 1 {
+		return hits
+	}
+	posByID := make(map[string]int, len(hits))
+	out := make([]HitRow, 0, len(hits))
+	for _, h := range hits {
+		if idx, exists := posByID[h.ID]; exists {
+			if h.Version >= out[idx].Version {
+				out[idx] = h
+			}
+			continue
+		}
+		posByID[h.ID] = len(out)
+		out = append(out, h)
 	}
 	return out
 }
@@ -2643,11 +2711,13 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		if err != nil || len(hits) == 0 {
 			return
 		}
+		lastCursorID := hits[len(hits)-1].ID
+		rawHitCount := len(hits)
+		hits = dedupBackfillHitsByIDR80(hits)
 		var batchTS time.Time
 		var batchTSStr string
 		if needsPrune {
-			batchTS = time.Now().UTC().Add(time.Second).Truncate(time.Millisecond)
-			batchTSStr = batchTS.Format("2006-01-02 15:04:05.000")
+			batchTS, batchTSStr = s.nextBackfillCutoffR80(ctx, newSchema)
 		}
 		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
@@ -2686,8 +2756,8 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 				}
 			}
 		}
-		searchAfter = []any{hits[len(hits)-1].ID}
-		if len(hits) < batchSize {
+		searchAfter = []any{lastCursorID}
+		if rawHitCount < batchSize {
 			break
 		}
 	}
@@ -3089,6 +3159,19 @@ func (s *Server) handleRollover(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, "invalid_alias_name_exception",
 			fmt.Sprintf("Invalid alias name [%s], an index or data stream exists with the same name as the alias", badExtraAlias))
 		return
+	}
+	explicitNewIdx := strings.TrimSpace(r.PathValue("new_index")) != ""
+	if explicitNewIdx && !s.checkItemRBACR68(r, newIdx, []string{"create_index", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/create] is unauthorized for index [%s]", newIdx))
+		return
+	}
+	for extraAlias := range req.Aliases {
+		if !s.checkItemRBACR68(r, extraAlias, []string{"manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", extraAlias))
+			return
+		}
 	}
 
 	condResults, shouldRollover, condErr := s.evaluateRolloverConditionsRound59(r.Context(), oldIdx, req.Conditions)
@@ -5889,6 +5972,9 @@ func (s *Server) handleResizeOrCloneIndex(w http.ResponseWriter, r *http.Request
 		if err != nil || len(hits) == 0 {
 			break
 		}
+		rawHitCount := len(hits)
+		lastCursorID := hits[rawHitCount-1].ID
+		hits = dedupBackfillHitsByIDR80(hits)
 		var buf bytes.Buffer
 		for _, h := range hits {
 			shredded, err := schema.ShredDocument(compiled, h.ID, h.Version, false, h.Source)
@@ -5901,8 +5987,8 @@ func (s *Server) handleResizeOrCloneIndex(w http.ResponseWriter, r *http.Request
 		if buf.Len() > 0 {
 			_ = s.streamLoad(r.Context(), compiled.DorisTable, buf.Bytes(), true)
 		}
-		searchAfter = []any{hits[len(hits)-1].ID}
-		if len(hits) < batchSize {
+		searchAfter = []any{lastCursorID}
+		if rawHitCount < batchSize {
 			break
 		}
 	}

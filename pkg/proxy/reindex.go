@@ -902,8 +902,8 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 					destSchema = sch
 				}
 				schemasByIdx[idxName] = sch
-				_ = s.coalescer.FlushTable(r.Context(), sch.DorisTable)
 				if ids := candIDsByIdx[idxName]; len(ids) > 0 {
+					_ = s.coalescer.FlushTableIfAnyDocPending(r.Context(), sch.DorisTable, ids)
 					existingDocs, _ := s.backend.GetDocsByIDs(s.pointLookupCtxR79(r.Context(), sch), sch.DorisDB, sch.DorisTable, ids)
 					if existingDocs == nil {
 						existingDocs = make(map[string]HitRow)

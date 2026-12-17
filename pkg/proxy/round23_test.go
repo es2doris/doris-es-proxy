@@ -60,6 +60,7 @@ func r23JSON(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 // R23-P0-1: Lucene query_string unary +/-/! precedence, simple_query_string literal and/or/not & unbalanced quotes/parens/flags,
 // and multi_match cross_fields operator: "or" / bool_prefix incompatible field pruning / zero_terms_query.
 func TestRound23LuceneUnarySimpleQueryStringAndMultiMatch(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r23Req(t, srv, http.MethodPut, "/r23_qs", `{
 		"mappings": {
@@ -184,6 +185,7 @@ func TestRound23LuceneUnarySimpleQueryStringAndMultiMatch(t *testing.T) {
 // R23-P0-2: Schema & Shredder — ResolveEffectiveField coverage, transitive copy_to through aliases & nested subfields,
 // multi-valued text scalar joining, and nested alias resolution.
 func TestRound23SchemaEffectiveFieldTransitiveCopyToAndNestedAlias(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r23Req(t, srv, http.MethodPut, "/r23_schema", `{
 		"mappings": {
@@ -276,6 +278,7 @@ func TestRound23SchemaEffectiveFieldTransitiveCopyToAndNestedAlias(t *testing.T)
 // R23-P0-3: Aggregations — composite array source deduplication, string script array element_at / EXPLODE,
 // and sub-aggregation null metrics on non-empty buckets & empty sibling pipeline aggs.
 func TestRound23CompositeArrayDedupStringScriptsAndSubAggNulls(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r23Req(t, srv, http.MethodPut, "/r23_aggs", `{
 		"mappings": {
@@ -410,6 +413,7 @@ func TestRound23CompositeArrayDedupStringScriptsAndSubAggNulls(t *testing.T) {
 // R23-P0-4: Pipeline Aggregations & Runtime Aggregations — Keyed/Unkeyed buckets_path selectors,
 // Painless multi-statement bucket_script/bucket_selector fallback, and schema-aware runtime aggs.
 func TestRound23PipelineAggSelectorsPainlessBucketScriptAndSchemaRuntimeAggs(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r23Req(t, srv, http.MethodPut, "/r23_pipe", `{
 		"mappings": {
@@ -516,6 +520,7 @@ func TestRound23PipelineAggSelectorsPainlessBucketScriptAndSchemaRuntimeAggs(t *
 // R23-P0-5: highlight UTF-8 rune-safe fragment slicing & default fragment_size: 100, alias/copy_to highlight,
 // rescore + collapse + collapse.inner_hits, top_metrics schema awareness, wildcard fields: ["*"], and paginated max_score.
 func TestRound23HighlightUTF8RescoreCollapseTopMetricsAndWildcardFields(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r23Req(t, srv, http.MethodPut, "/r23_post", `{
 		"mappings": {
@@ -632,6 +637,7 @@ func TestRound23HighlightUTF8RescoreCollapseTopMetricsAndWildcardFields(t *testi
 // R23-P0-6: Painless Engine — Bitwise/shift left-associativity & precedence, bitwise compound assignments,
 // ZonedDateTime methods, Java 11 String/List methods, and schema-aware doc['...'].
 func TestRound23PainlessBitwiseAssociativityCompoundAssignZonedDateTimeAndJava11Methods(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r23Req(t, srv, http.MethodPut, "/r23_painless", `{
 		"mappings": {
@@ -711,6 +717,7 @@ func TestRound23PainlessBitwiseAssociativityCompoundAssignZonedDateTimeAndJava11
 // R23-P0-7: OCC & Write Path — External version after DELETE, validateOCC validation,
 // _reindex dest.version_type, _update_by_query pipeline _id mutation, and ingest processors.
 func TestRound23OCCExternalVersionDeleteReindexUpdateByQueryAndIngestProcessors(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r23Req(t, srv, http.MethodPut, "/r23_occ", `{
 		"mappings": {

@@ -49,6 +49,7 @@ func r20Req(t *testing.T, srv *Server, method, path string, body any) *httptest.
 }
 
 func TestRound20_SortScriptPushdownNestedFilterAndMedianMode(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create index with numeric scalar, numeric array, and nested items
@@ -212,6 +213,7 @@ func TestRound20_SortScriptPushdownNestedFilterAndMedianMode(t *testing.T) {
 }
 
 func TestRound20_QueryStringUnaryOperatorsBoostKeywordMatchAndTermsSetCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	rr := r20Req(t, srv, http.MethodPut, "/r20_dsl", map[string]any{
@@ -313,6 +315,7 @@ func TestRound20_QueryStringUnaryOperatorsBoostKeywordMatchAndTermsSetCaseInsens
 }
 
 func TestRound20_AnonymousFiltersAggNestedScriptTermsAndNumericScriptCoalesce(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	rr := r20Req(t, srv, http.MethodPut, "/r20_aggs", map[string]any{
@@ -434,6 +437,7 @@ func TestRound20_AnonymousFiltersAggNestedScriptTermsAndNumericScriptCoalesce(t 
 }
 
 func TestRound20_PostFilterScriptIsolationTerminateAfterTrackScoresAndInnerHitsFixes(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	rr := r20Req(t, srv, http.MethodPut, "/r20_search", map[string]any{
@@ -625,6 +629,7 @@ func TestRound20_PostFilterScriptIsolationTerminateAfterTrackScoresAndInnerHitsF
 }
 
 func TestRound20_PipelineBucketSelectorNormalizeFormattingAndNestedChildDetection(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	rr := r20Req(t, srv, http.MethodPut, "/r20_pipe", map[string]any{
@@ -780,6 +785,7 @@ func TestRound20_PipelineBucketSelectorNormalizeFormattingAndNestedChildDetectio
 }
 
 func TestRound20_MappingCopyToNullValueAndSingleDocDelete404Semantics(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	rr := r20Req(t, srv, http.MethodPut, "/r20_map", map[string]any{
@@ -887,6 +893,7 @@ func TestRound20_MappingCopyToNullValueAndSingleDocDelete404Semantics(t *testing
 }
 
 func TestRound20_PainlessListMapOperatorsEntrySetAndIngestRenameSplitKvParity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Register ingest pipeline testing Painless enhancements + rename, split, kv
@@ -1113,6 +1120,7 @@ func TestRound20_PainlessListMapOperatorsEntrySetAndIngestRenameSplitKvParity(t 
 }
 
 func TestRound20_NestedSortModesAndTextCopyToWithArrayNullValue(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	rr := r20Req(t, srv, http.MethodPut, "/r20_modes", map[string]any{

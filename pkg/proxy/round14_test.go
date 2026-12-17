@@ -35,6 +35,7 @@ import (
 //   - `_bulk` inspects all docs beyond the first 16 ops and re-shreds when a mid-bulk scripted `update`
 //     promotes a scalar field to an array; `_reindex` promotes scalar fields across all batch docs.
 func TestRound14UpgradedArrayQueriesMultiFieldBulkAndReindex(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -165,6 +166,7 @@ func TestRound14UpgradedArrayQueriesMultiFieldBulkAndReindex(t *testing.T) {
 //   - `collapse.inner_hits` clears `subReq.SearchAfter`, normalizes cross-index date/lowercase group keys,
 //     nullifies `_score`/`max_score` when sorting by non-score fields, and populates `highlight`.
 func TestRound14CollapseSearchAfterPaginationAndInnerHits(t *testing.T) {
+	t.Parallel()
 	for _, useSQL := range []bool{false, true} {
 		mem := NewMemoryBackend(useSQL)
 		srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
@@ -305,6 +307,7 @@ func TestRound14CollapseSearchAfterPaginationAndInnerHits(t *testing.T) {
 //   - `nested.inner_hits` inside `function_score.functions[].filter`, relative sort/fields resolution,
 //     wildcard `fields: ["*"]` without duplicate prefixed keys, and `highlight` inside `nested.inner_hits`.
 func TestRound14NestedPercentileRanksAndInnerHits(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -414,6 +417,7 @@ func TestRound14NestedPercentileRanksAndInnerHits(t *testing.T) {
 //   - Custom `sort.missing` values (e.g. `"missing": 150`) place missing documents between lower and higher
 //     values and paginate accurately via `search_after`.
 func TestRound14SortMissingCustomValuePagination(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -454,6 +458,7 @@ func TestRound14SortMissingCustomValuePagination(t *testing.T) {
 //   - `terms` ordered by keyed `filters` sub-agg (`by_tier['pro']>avg_sal`) and derived `extended_stats`/`boxplot` properties.
 //   - Keyed `range` bucket referenced in pipeline `buckets_path` and empty bucket (`doc_count: 0`) gap skipping.
 func TestRound14MultiIndexExtendedStatsMissingAndPipelineValidation(t *testing.T) {
+	t.Parallel()
 	for _, useSQL := range []bool{false, true} {
 		mem := NewMemoryBackend(useSQL)
 		srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
@@ -578,6 +583,7 @@ func TestRound14MultiIndexExtendedStatsMissingAndPipelineValidation(t *testing.T
 //   - Post-method index/property chains (`split('/')[0]`, `get(0).name`).
 //   - Nested array index mutations (`ctx._source.items[0].tags.add('x')`) and `remove('100')` vs `remove(0)`.
 func TestRound14PainlessCForLoopsRelationalMethodsAndNestedArrayPaths(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -624,6 +630,7 @@ func TestRound14PainlessCForLoopsRelationalMethodsAndNestedArrayPaths(t *testing
 //   - Nested `foreach` preserving outer `_ingest._value`.
 //   - Pipeline-level `on_failure` receiving `on_failure_processor_type` and `on_failure_processor_tag`.
 func TestRound14IngestDissectModifiersArrayConvertForeachAndOnFailure(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())

@@ -1225,8 +1225,13 @@ func (s *Server) handleSnapshotRepo(w http.ResponseWriter, r *http.Request) {
 		isES8 := s.isES8Mode(r)
 		withRepoUUID := func(k string, v map[string]any) map[string]any {
 			cp := deepCloneDocMap(v)
-			if isES8 && cp != nil {
-				cp["uuid"] = computeRepoUUIDR62Admin(k, cp)
+			if cp != nil {
+				if ss, ok := cp["settings"]; ok && ss != nil {
+					cp["settings"] = redactSensitiveAnyR67(ss)
+				}
+				if isES8 {
+					cp["uuid"] = computeRepoUUIDR62Admin(k, cp)
+				}
 			}
 			return cp
 		}
@@ -3251,19 +3256,6 @@ func (s *Server) handleSLMAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
-	case "_execute_retention":
-		if r.Method != http.MethodPost && r.Method != http.MethodPut {
-			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
-			return
-		}
-		s.mu.Lock()
-		if s.slmStats == nil {
-			s.slmStats = make(map[string]int64)
-		}
-		s.slmStats["retention_runs"]++
-		s.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
-
 	case "status":
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
@@ -3296,28 +3288,6 @@ func (s *Server) handleSLMAction(w http.ResponseWriter, r *http.Request) {
 		s.slmMode = "STOPPED"
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
-
-	case "stats":
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
-			return
-		}
-		s.mu.RLock()
-		retRuns := s.slmStats["retention_runs"]
-		snapsTaken := s.slmStats["total_snapshots_taken"]
-		s.mu.RUnlock()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"retention_runs":                   retRuns,
-			"retention_failed":                 int64(0),
-			"retention_timed_out":              int64(0),
-			"retention_deletion_time":          "0s",
-			"retention_deletion_time_millis":   int64(0),
-			"total_snapshots_taken":            snapsTaken,
-			"total_snapshots_failed":           int64(0),
-			"total_snapshots_deleted":          int64(0),
-			"total_snapshot_deletion_failures": int64(0),
-			"policy_stats":                     []any{},
-		})
 
 	default:
 		writeESError(w, http.StatusNotFound, "invalid_index_name_exception", "unknown SLM endpoint ["+action+"]")

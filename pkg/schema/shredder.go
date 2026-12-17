@@ -102,7 +102,7 @@ func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
 			utc.Year(), int(utc.Month()), utc.Day(), utc.Hour(), utc.Minute(), utc.Second(), utc.Nanosecond()/1_000_000)
 	}
 	formatUnixTime := func(n int64) string {
-		if isNanos && (n >= 1e14 || n <= -1e14) {
+		if isNanos {
 			return formatClampedPartitionDT(time.Unix(0, n))
 		}
 		return formatClampedPartitionDT(time.UnixMilli(n))

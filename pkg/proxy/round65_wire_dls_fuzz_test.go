@@ -20,6 +20,7 @@ package proxy
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -169,6 +170,7 @@ func FuzzTermsEnumDLSFLS(f *testing.F) {
 	f.Add(basicHdrR65("elastic", "pw"), "sec_idx", "tag", `{"term":{"ck":"const"}}`, "tag", "", `{"field":"tag","size":5}`)
 
 	srv := buildFuzzTermsEnumServerR65()
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
 
 	schemas := map[string]*schema.IndexSchema{
@@ -341,6 +343,10 @@ func FuzzWireMiddlewareYAMLHead(f *testing.F) {
 	f.Add(uint8(1), "/_nodes/stats", "application/json; charset=utf-8", "application/json", "format=yaml", []byte(strings.Repeat(`{"a":`, 140)+`1`+strings.Repeat(`}`, 140)), false)
 
 	openSrv, authSrv := buildFuzzWireServersR65()
+	f.Cleanup(func() {
+		_ = openSrv.Close(context.Background())
+		_ = authSrv.Close(context.Background())
+	})
 	openH := openSrv.Handler()
 	authH := authSrv.Handler()
 	methods := []string{http.MethodHead, http.MethodGet, http.MethodPost, http.MethodOptions}

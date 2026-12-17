@@ -58,6 +58,7 @@ func r21JSON(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestRound21QueryStringMinShouldMatchAndLuceneOperators(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_qs", `{
 		"mappings": {
@@ -135,6 +136,7 @@ func TestRound21QueryStringMinShouldMatchAndLuceneOperators(t *testing.T) {
 }
 
 func TestRound21MultiMatchDefaultBestFieldsScoringAndArraySortModes(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_mm", `{
 		"mappings": {
@@ -190,6 +192,7 @@ func TestRound21MultiMatchDefaultBestFieldsScoringAndArraySortModes(t *testing.T
 }
 
 func TestRound21MultiValuedSubAggDocDeduplication(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_dedup", `{
 		"mappings": {
@@ -263,6 +266,7 @@ func TestRound21MultiValuedSubAggDocDeduplication(t *testing.T) {
 }
 
 func TestRound21CopyToTransitiveAndNormalizationAndNestedSubfieldNormalization(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_schema", `{
 		"settings": {
@@ -358,6 +362,7 @@ func TestRound21CopyToTransitiveAndNormalizationAndNestedSubfieldNormalization(t
 }
 
 func TestRound21PostFilterAggregationIsolation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_pf_1", `{"mappings":{"properties":{"color":{"type":"keyword"},"price":{"type":"double"}}}}`)
 	r21Req(t, srv, http.MethodPut, "/r21_pf_2", `{"mappings":{"properties":{"color":{"type":"keyword"},"price":{"type":"double"}}}}`)
@@ -402,6 +407,7 @@ func TestRound21PostFilterAggregationIsolation(t *testing.T) {
 }
 
 func TestRound21RescoreSearchWindowAndScoreModes(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_rescore", `{
 		"mappings": {
@@ -493,6 +499,7 @@ func TestRound21RescoreSearchWindowAndScoreModes(t *testing.T) {
 }
 
 func TestRound21MultiIndexCollapseDefaultScoreSearchAfterAndPITTiebreaker(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_col_1", `{"mappings":{"properties":{"dept":{"type":"keyword"},"title":{"type":"text"}}}}`)
 	r21Req(t, srv, http.MethodPut, "/r21_col_2", `{"mappings":{"properties":{"dept":{"type":"keyword"},"title":{"type":"text"}}}}`)
@@ -562,6 +569,7 @@ func TestRound21MultiIndexCollapseDefaultScoreSearchAfterAndPITTiebreaker(t *tes
 }
 
 func TestRound21HighlightFullSpec(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_hl", `{
 		"mappings": {
@@ -644,6 +652,7 @@ func TestRound21HighlightFullSpec(t *testing.T) {
 }
 
 func TestRound21DateHistogramAndHistogramMinDocCountOrderAndFormat(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_hist", `{
 		"mappings": {
@@ -721,6 +730,7 @@ func TestRound21DateHistogramAndHistogramMinDocCountOrderAndFormat(t *testing.T)
 }
 
 func TestRound21CumulativeCardinalityKeyedBucketPathsAndBucketSortGapPolicy(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_pipe", `{
 		"mappings": {
@@ -806,6 +816,7 @@ func TestRound21CumulativeCardinalityKeyedBucketPathsAndBucketSortGapPolicy(t *t
 }
 
 func TestRound21PainlessScriptedUpsertModuloAndNilSafety(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_painless", `{"mappings":{"properties":{"count":{"type":"integer"},"tags":{"type":"keyword","multi_valued":true}}}}`)
 
@@ -837,6 +848,7 @@ func TestRound21PainlessScriptedUpsertModuloAndNilSafety(t *testing.T) {
 }
 
 func TestRound21WritePathOCCMgetIngestMetaAndCSVQuote(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r21Req(t, srv, http.MethodPut, "/r21_occ", `{"mappings":{"properties":{"msg":{"type":"keyword"}}}}`)
 

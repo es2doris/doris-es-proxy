@@ -876,36 +876,67 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			}
 		}
 		if runPrecount && !skipPrecountUnderCap {
-			// #nosec G201 -- identifiers are sanitized via escapeDorisDBIdent and sanitizeAndEscapeDorisIdent
-			countSQL := fmt.Sprintf(
-				"SELECT COUNT(*) AS `__bm25_total_rows` FROM `%s`.`%s` WHERE %s",
-				safeDB,
-				safeTable,
-				whereExpr,
-			)
-			cntStart := time.Now()
-			cntRows, cntErr := rowsBackend.QueryRows(fetchCtx, countSQL)
-			if !isDorisSQL {
-				s.RecordSQLMetrics(time.Since(cntStart), cntErr)
+			doPrecount := func() (int64, error) {
+				// #nosec G201 -- identifiers are sanitized via escapeDorisDBIdent and sanitizeAndEscapeDorisIdent
+				countSQL := fmt.Sprintf(
+					"SELECT COUNT(*) AS `__bm25_total_rows` FROM `%s`.`%s` WHERE %s",
+					safeDB,
+					safeTable,
+					whereExpr,
+				)
+				cntStart := time.Now()
+				cntRows, cntErr := rowsBackend.QueryRows(fetchCtx, countSQL)
+				if !isDorisSQL {
+					s.RecordSQLMetrics(time.Since(cntStart), cntErr)
+				}
+				if cntErr != nil {
+					s.RecordBM25ScanMetric("error")
+					return 0, cntErr
+				}
+				if len(cntRows) == 0 {
+					s.RecordBM25ScanMetric("empty")
+					return -1, nil
+				}
+				tr, _ := sqlRowValToInt64R66(cntRows[0]["__bm25_total_rows"])
+				return tr, nil
+			}
+			var totalRows int64
+			var cntErr error
+			if s.bm25Cache != nil {
+				rawCnt, rawErr, _ := s.bm25Cache.sf.Do("precount:"+tableFilterKey, func() (any, error) {
+					if totalOver, over := s.bm25Cache.getOverRowCap(tableFilterKey, time.Now()); over {
+						return totalOver, nil
+					}
+					if _, under := s.bm25Cache.getUnderRowCap(tableFilterKey, time.Now()); under {
+						return int64(-2), nil
+					}
+					tr, err := doPrecount()
+					if err != nil {
+						return int64(0), err
+					}
+					if tr > maxRows {
+						s.bm25Cache.markOverRowCap(tableFilterKey, tr, time.Now())
+					} else if tr >= 0 {
+						s.bm25Cache.markUnderRowCap(tableFilterKey, tr, time.Now())
+					}
+					return tr, nil
+				})
+				cntErr = rawErr
+				if rawCnt != nil {
+					totalRows, _ = rawCnt.(int64)
+				}
+			} else {
+				totalRows, cntErr = doPrecount()
 			}
 			if cntErr != nil {
-				s.RecordBM25ScanMetric("error")
 				return nil, cntErr
 			}
-			if len(cntRows) == 0 {
-				s.RecordBM25ScanMetric("empty")
+			if totalRows == -1 {
 				return nil, nil
 			}
-			totalRows, _ := sqlRowValToInt64R66(cntRows[0]["__bm25_total_rows"])
-			if totalRows > maxRows {
-				if s.bm25Cache != nil {
-					s.bm25Cache.markOverRowCap(tableFilterKey, totalRows, time.Now())
-				}
+			if totalRows != -2 && totalRows > maxRows {
 				s.RecordBM25ScanMetric("over_row_cap")
 				return buildApproxBM25StatsR67(reqs, totalRows), nil
-			}
-			if s.bm25Cache != nil {
-				s.bm25Cache.markUnderRowCap(tableFilterKey, totalRows, time.Now())
 			}
 		}
 

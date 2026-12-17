@@ -183,7 +183,8 @@ func sanitizeConnectorSecretCopyR67(entry map[string]any) map[string]any {
 func isSensitiveSettingKeyR67(k string) bool {
 	lk := strings.ToLower(strings.TrimSpace(k))
 	switch lk {
-	case "api_key", "secret_key", "access_key", "token", "password", "client_secret", "private_key", "secret":
+	case "api_key", "secret_key", "access_key", "token", "password", "client_secret", "private_key", "secret",
+		"session_token", "sas_token", "keystore_password", "truststore_password":
 		return true
 	}
 	return false
@@ -744,13 +745,32 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			target = cleanTarget
 			s.mu.Lock()
 			_, exists := s.securityUsers[target]
+			var invalidatedKeys []map[string]any
 			if exists {
 				delete(s.securityUsers, target)
 				s.purgeSecuritySessionsForUserLockedR79(target)
+				for _, kObj := range s.securityAPIKeys {
+					if kObj == nil {
+						continue
+					}
+					owner, _ := kObj["username"].(string)
+					if owner == "" {
+						owner = "elastic"
+					}
+					if owner == target {
+						kObj["invalidated"] = true
+						invalidatedKeys = append(invalidatedKeys, deepCloneDocMap(kObj))
+					}
+				}
 			}
 			s.mu.Unlock()
 			if exists {
 				s.deleteSecurityUserCatalogR71(r.Context(), target)
+				for _, ik := range invalidatedKeys {
+					if kid, _ := ik["id"].(string); kid != "" {
+						s.persistSecurityAPIKeyCatalogR71(r.Context(), kid, ik)
+					}
+				}
 				s.bumpSecurityEpoch()
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"found": exists})
@@ -1624,12 +1644,29 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					ownerUsername = grantRunAs
 					ownerIsStatic = false
 					if runAsObj := s.securityUsers[grantRunAs]; runAsObj != nil {
+						if enabled, hasEnabled := runAsObj["enabled"].(bool); hasEnabled && !enabled {
+							s.mu.Unlock()
+							writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] via run_as", grantRunAs))
+							return
+						}
 						ownerRoles = extractRolesListFromAnyR67(runAsObj["roles"])
 					} else if grantRunAs == basicUser && basicUser != "" {
 						ownerRoles = []string{"superuser"}
 						ownerIsStatic = true
+					} else if s.AllowTestFixtureAuth() {
+						if grantRunAs == "test_admin" || grantRunAs == "x_pack_rest_user" {
+							ownerRoles = []string{"superuser"}
+						} else if entRoles := builtinFixtureUserRolesR68(grantRunAs); len(entRoles) > 0 {
+							ownerRoles = entRoles
+						} else {
+							s.mu.Unlock()
+							writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] via run_as", grantRunAs))
+							return
+						}
 					} else {
-						ownerRoles = nil
+						s.mu.Unlock()
+						writeESError(w, http.StatusUnauthorized, "security_exception", fmt.Sprintf("unable to authenticate user [%s] via run_as", grantRunAs))
+						return
 					}
 				}
 			} else {

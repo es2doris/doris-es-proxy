@@ -60,6 +60,7 @@ func r24JSON(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 
 // R24-P0-1: Lucene boolean precedence (NOT A OR B, +A B OR C under AND, +A B AND C under OR) and DisMax FALSE disjuncts.
 func TestRound24LuceneAndDisMaxBooleanCompilation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r24Req(t, srv, http.MethodPut, "/r24_lucene", `{
 		"mappings": {
@@ -146,6 +147,7 @@ func TestRound24LuceneAndDisMaxBooleanCompilation(t *testing.T) {
 
 // R24-P0-2: Nested array-valued subfields & nested .keyword companions (ignore_above, null_value, copy_to).
 func TestRound24NestedArraySubfieldsAndNestedKeywordCompanions(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r24Req(t, srv, http.MethodPut, "/r24_nested", `{
 		"mappings": {
@@ -258,6 +260,7 @@ func TestRound24NestedArraySubfieldsAndNestedKeywordCompanions(t *testing.T) {
 
 // R24-P0-3: Top-level & container avg/min/max null values on 0 matching docs, and sibling-before-child pipeline agg ordering.
 func TestRound24EmptyMetricNullsAndPipelineAggOrdering(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r24Req(t, srv, http.MethodPut, "/r24_aggs", `{
 		"mappings": {
@@ -362,6 +365,7 @@ func TestRound24EmptyMetricNullsAndPipelineAggOrdering(t *testing.T) {
 
 // R24-P0-4: Runtime script scoring with boosted non-script clauses, moving_avg/moving_fn ewma alpha & custom scripts, and scripted_metric.
 func TestRound24RuntimeScriptScoringMovingFnAndScriptedMetric(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r24Req(t, srv, http.MethodPut, "/r24_scripts", `{
 		"mappings": {
@@ -458,6 +462,7 @@ func TestRound24RuntimeScriptScoringMovingFnAndScriptedMetric(t *testing.T) {
 
 // R24-P0-5: Collapse inner_hits with runtime post_filter/min_score, merged nested inner_hits pagination, and highlight multi-fields/terms_set.
 func TestRound24CollapseInnerHitsMergedNestedInnerHitsAndHighlight(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	r24Req(t, srv, http.MethodPut, "/r24_search_post", `{
 		"mappings": {
@@ -573,6 +578,7 @@ func TestRound24CollapseInnerHitsMergedNestedInnerHitsAndHighlight(t *testing.T)
 
 // R24-P0-6: Painless params isolation, single execution of mutating final expressions, and ternary/list literal parsing.
 func TestRound24PainlessParamsIsolationMutatingFinalStmtAndTernaryList(t *testing.T) {
+	t.Parallel()
 	// 1. Caller params map must not be mutated when script writes to params
 	callerParams := map[string]any{"multiplier": 3.0}
 	doc := map[string]any{"v": 10.0}
@@ -620,6 +626,7 @@ func TestRound24PainlessParamsIsolationMutatingFinalStmtAndTernaryList(t *testin
 
 // R24-P0-7: Write-path _update_by_query & _reindex pipeline _index rerouting, alias filter enforcement, and ingest foreach/on_failure metadata.
 func TestRound24UpdateByQueryAndReindexPipelineReroutingAndIngestOnFailure(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create source and destination indices plus a filtered alias on dest

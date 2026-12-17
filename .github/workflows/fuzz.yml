@@ -46,6 +46,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - pkg: ./cmd/doris-es-proxy
+            filter: "^Fuzz"
           - pkg: ./pkg/analysis
             filter: "^Fuzz"
           - pkg: ./pkg/compliance

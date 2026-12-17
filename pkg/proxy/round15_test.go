@@ -54,6 +54,7 @@ func doJSON(t *testing.T, srv *Server, method, path, body string) map[string]any
 }
 
 func TestRound15_KeywordCompanionAndLowercaseOnArrayAndNestedSubfield(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_kw_idx", `{
@@ -118,6 +119,7 @@ func TestRound15_KeywordCompanionAndLowercaseOnArrayAndNestedSubfield(t *testing
 }
 
 func TestRound15_CollapseOnArrayAndNestedSubfieldWithInnerHits(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_collapse_arr", `{
@@ -155,6 +157,7 @@ func TestRound15_CollapseOnArrayAndNestedSubfieldWithInnerHits(t *testing.T) {
 }
 
 func TestRound15_SearchAfterTotalHitsMissingSortAndMultiIndex(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_sa_1", `{"mappings": {"properties": {"rank": {"type": "integer"}, "big": {"type": "long"}}}}`)
@@ -195,6 +198,7 @@ func TestRound15_SearchAfterTotalHitsMissingSortAndMultiIndex(t *testing.T) {
 }
 
 func TestRound15_DateNanosNestedDatesAndBooleanNormalization(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_types_idx", `{
@@ -246,6 +250,7 @@ func TestRound15_DateNanosNestedDatesAndBooleanNormalization(t *testing.T) {
 }
 
 func TestRound15_NestedInnerHitsScoringOuterLambdaAndDuplicatePaths(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_nested_ih", `{
@@ -320,6 +325,7 @@ func TestRound15_NestedInnerHitsScoringOuterLambdaAndDuplicatePaths(t *testing.T
 }
 
 func TestRound15_CompositeDescMissingBucketAndTermsMultiHopOrder(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_comp_idx", `{
@@ -405,6 +411,7 @@ func TestRound15_CompositeDescMissingBucketAndTermsMultiHopOrder(t *testing.T) {
 }
 
 func TestRound15_PainlessReturnInForLoopLocalListAliasesAndSubList(t *testing.T) {
+	t.Parallel()
 	// 1. return <expr>; inside a C-style for loop
 	doc := map[string]any{"nums": []any{2.0, 5.0, 9.0, 12.0}}
 	val, err := painless.Eval(doc, `
@@ -442,6 +449,7 @@ func TestRound15_PainlessReturnInForLoopLocalListAliasesAndSubList(t *testing.T)
 }
 
 func TestRound15_PainlessDocValuesAndSearchAggScripts(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_script_idx", `{
@@ -568,6 +576,7 @@ func TestRound15_PainlessDocValuesAndSearchAggScripts(t *testing.T) {
 }
 
 func TestRound15_IngestNestedOnFailureTemplatesDotExpanderAndProcessors(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	sim := doJSON(t, srv, http.MethodPost, "/_ingest/pipeline/_simulate", `{
@@ -699,6 +708,7 @@ func TestRound15_IngestNestedOnFailureTemplatesDotExpanderAndProcessors(t *testi
 }
 
 func TestRound15_BulkSameIDVersionFloorArrayPromotionBeyond16AndReindex(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Bulk with 18 docs where doc #18 introduces an array on a field that was scalar in docs 1..17,
@@ -757,6 +767,7 @@ func TestRound15_BulkSameIDVersionFloorArrayPromotionBeyond16AndReindex(t *testi
 }
 
 func TestRound15_TopologicalSiblingPipelineAggsAndEmptyStatsBucket(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	doJSON(t, srv, http.MethodPut, "/r15_pipe_idx", `{"mappings":{"properties":{"k":{"type":"keyword"},"v":{"type":"integer"}}}}`)
@@ -798,6 +809,7 @@ func TestRound15_TopologicalSiblingPipelineAggsAndEmptyStatsBucket(t *testing.T)
 }
 
 func TestRound15_RegexpCaseInsensitiveAndDoris4SearchFunc(t *testing.T) {
+	t.Parallel()
 	sch := schema.CompileIndexSchema("es_compat", "r15_re", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"host": {Type: "keyword"},

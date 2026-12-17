@@ -357,6 +357,9 @@ func redactSearchRequestForFLSR74(req *esast.SearchRequest, target string, rules
 			cp.Slice = &sliceCopy
 		}
 	}
+	if cp.Highlight != nil {
+		cp.Highlight = sanitizeHighlightSpecForFLSR78(cp.Highlight, effRule)
+	}
 	if cp.Collapse != nil {
 		colCopy := *cp.Collapse
 		if colCopy.Field != "" && !flsRuleAllowsFieldR74(colCopy.Field, effRule) {
@@ -410,7 +413,43 @@ func sanitizeHighlightSpecForFLSR78(hl *esast.HighlightSpec, rule flsRuleR68) *e
 		fields := make(map[string]any, len(cp.Fields))
 		for k, v := range cp.Fields {
 			if flsRuleAllowsFieldR74(k, rule) {
-				fields[k] = v
+				if fm, okFM := v.(map[string]any); okFM && fm != nil {
+					fmCopy := deepCloneDocMap(fm)
+					if rawHQ, hasHQ := fmCopy["highlight_query"]; hasHQ && rawHQ != nil {
+						if hqBytes, mErr := json.Marshal(rawHQ); mErr == nil {
+							var hq esast.Query
+							if uErr := json.Unmarshal(hqBytes, &hq); uErr == nil {
+								rewritten := rewriteQueryForFLSR74(&hq, rule, 0)
+								if rBytes, rErr := json.Marshal(rewritten); rErr == nil {
+									var outHQ any
+									if dErr := json.Unmarshal(rBytes, &outHQ); dErr == nil {
+										fmCopy["highlight_query"] = outHQ
+									}
+								}
+							}
+						}
+					}
+					if rawMF, hasMF := fmCopy["matched_fields"].([]any); hasMF {
+						strList := make([]string, 0, len(rawMF))
+						for _, item := range rawMF {
+							if s, okS := item.(string); okS {
+								strList = append(strList, s)
+							}
+						}
+						keptMF, _ := filterFieldListByFLSR74(strList, rule)
+						outMF := make([]any, 0, len(keptMF))
+						for _, s := range keptMF {
+							outMF = append(outMF, s)
+						}
+						fmCopy["matched_fields"] = outMF
+					} else if strMF, okMF := fmCopy["matched_fields"].([]string); okMF {
+						keptMF, _ := filterFieldListByFLSR74(strMF, rule)
+						fmCopy["matched_fields"] = keptMF
+					}
+					fields[k] = fmCopy
+				} else {
+					fields[k] = v
+				}
 			}
 		}
 		cp.Fields = fields

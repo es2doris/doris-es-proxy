@@ -168,8 +168,8 @@ func TestRound61_F10_F11_KNNTopKAndVectorScoring(t *testing.T) {
 	if !strings.Contains(plan.HitsSQL, "LIMIT 10 OFFSET 0") {
 		t.Fatalf("expected LIMIT 10 (not overridden to k=3), got:\n%s", plan.HitsSQL)
 	}
-	if !strings.Contains(plan.HitsSQL, "ROW_NUMBER() OVER (ORDER BY") || !strings.Contains(plan.HitsSQL, "`_rn` <= 3") {
-		t.Fatalf("expected top-k ROW_NUMBER() <= 3 subquery, got:\n%s", plan.HitsSQL)
+	if !strings.Contains(plan.HitsSQL, "ORDER BY") || !strings.Contains(plan.HitsSQL, "LIMIT 3") || !strings.Contains(plan.HitsSQL, "`_knn_top`") {
+		t.Fatalf("expected top-k ORDER BY ... LIMIT 3 subquery, got:\n%s", plan.HitsSQL)
 	}
 
 	// 2. Validation: k > num_candidates rejected (both at AST parse time and when omitted k defaults to size); non-unit dot_product float rejected; hex byte vector accepted!

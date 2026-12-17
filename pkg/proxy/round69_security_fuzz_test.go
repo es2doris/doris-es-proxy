@@ -72,8 +72,8 @@ func FuzzRouterVsRBACPathEquivalence(f *testing.F) {
 		if !strings.HasPrefix(rawPath, "/") {
 			rawPath = "/" + rawPath
 		}
-		probeReq, reqErr := http.NewRequest(method, "http://example.com"+rawPath, nil)
-		if reqErr != nil {
+		probeReq, ok := newFuzzServerRequestR80(method, rawPath, "")
+		if !ok {
 			return
 		}
 		mb := NewMemoryBackend(false)
@@ -85,10 +85,9 @@ func FuzzRouterVsRBACPathEquivalence(f *testing.F) {
 			"indices": []any{map[string]any{"names": []string{"logs-*"}, "privileges": []string{"view_index_metadata"}}},
 		}
 		s.mu.Unlock()
-		req := httptest.NewRequest(method, probeReq.URL.RequestURI(), nil)
 		rec := httptest.NewRecorder()
 		p := &securityPrincipalR67{username: "u", roles: []string{"meta"}, authType: "REALM"}
-		_ = s.checkDynamicRBACR67(rec, req, p)
+		_ = s.checkDynamicRBACR67(rec, probeReq, p)
 	})
 }
 
@@ -170,8 +169,8 @@ func FuzzEntSearchConnectorsAndAPIKeyRestrictions(f *testing.F) {
 		if !strings.HasPrefix(p1, "/") {
 			p1 = "/" + p1
 		}
-		probeReq, reqErr := http.NewRequest(method, "http://example.com"+p1, nil)
-		if reqErr != nil {
+		req, ok := newFuzzServerRequestR80(method, p1, "")
+		if !ok {
 			return
 		}
 		p := &securityPrincipalR67{
@@ -179,7 +178,6 @@ func FuzzEntSearchConnectorsAndAPIKeyRestrictions(f *testing.F) {
 			authType:        "api_key",
 			roleDescriptors: map[string]any{"r": map[string]any{"restriction": map[string]any{"workflows": []string{wf}}}},
 		}
-		req := httptest.NewRequest(method, probeReq.URL.RequestURI(), nil)
 		_ = apiKeyRestrictionDeniesRequestR68(httptest.NewRecorder(), req, p)
 	})
 }
@@ -197,14 +195,14 @@ func FuzzCoalescerAndScrollRaceSafety(f *testing.F) {
 		c := newStreamLoadCoalescer(func(_ context.Context, _ string, _ []byte, _ bool) error {
 			return nil
 		})
-		c.Configure(10*time.Millisecond, 4096)
+		c.Configure(time.Millisecond, 4096)
 		defer func() { _ = c.Close(context.Background()) }()
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			for i := 0; i < nOps; i++ {
-				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Millisecond)
 				_ = c.Submit(ctx, tbl, []byte(`{"k":1}`), false)
 				cancel()
 			}
@@ -217,4 +215,29 @@ func FuzzCoalescerAndScrollRaceSafety(f *testing.F) {
 		}()
 		wg.Wait()
 	})
+}
+
+func newFuzzServerRequestR80(method, rawPath, body string) (*http.Request, bool) {
+	if !strings.HasPrefix(rawPath, "/") {
+		rawPath = "/" + rawPath
+	}
+	var bodyReader *strings.Reader
+	if body != "" {
+		bodyReader = strings.NewReader(body)
+	} else {
+		bodyReader = strings.NewReader("")
+	}
+	probeReq, err := http.NewRequest(method, "http://example.com"+rawPath, bodyReader)
+	if err != nil || probeReq.URL == nil {
+		return nil, false
+	}
+	reqURI := probeReq.URL.RequestURI()
+	if strings.ContainsAny(reqURI, "\r\n\x00") {
+		return nil, false
+	}
+	out := httptest.NewRequest(method, reqURI, strings.NewReader(body))
+	if body != "" {
+		out.Header.Set("Content-Type", "application/json")
+	}
+	return out, true
 }

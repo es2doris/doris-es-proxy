@@ -72,9 +72,9 @@ commit-msg:
         fi
 
 pre-push:
-  parallel: true
+  parallel: false
   commands:
     test:
-      run: CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+      run: CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
     build:
       run: CGO_ENABLED=0 go build -o /dev/null ./cmd/doris-es-proxy

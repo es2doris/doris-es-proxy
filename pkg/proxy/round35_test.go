@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound35_TranspilerSchemaASTAndLuceneParity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create index testing F3 (copy_to -> match_only_text), F4 (ignore_malformed), F5 (scaled_float),
@@ -336,6 +337,7 @@ func TestRound35_TranspilerSchemaASTAndLuceneParity(t *testing.T) {
 }
 
 func TestRound35_ProxySearchAggsAndCoalescerParity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// Create lookup index for F14
@@ -609,6 +611,7 @@ func TestRound35_ProxySearchAggsAndCoalescerParity(t *testing.T) {
 }
 
 func TestRound35_PainlessIngestAndMutationParity(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// F21, F22, F23, F24, F25: Direct Painless unit & runtime checks

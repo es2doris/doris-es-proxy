@@ -1778,30 +1778,7 @@ func (t *Transpiler) resolveRankFeatureBindingAndNullValue(rawField string, nctx
 }
 
 func LookupFieldPropertyByPath(props map[string]esast.FieldProperty, parts []string) (esast.FieldProperty, bool) {
-	if len(parts) == 0 || len(props) == 0 {
-		return esast.FieldProperty{}, false
-	}
-	full := strings.Join(parts, ".")
-	if fp, ok := props[full]; ok {
-		return fp, true
-	}
-	head := parts[0]
-	fp, ok := props[head]
-	if !ok {
-		return esast.FieldProperty{}, false
-	}
-	if len(parts) == 1 {
-		return fp, true
-	}
-	if sub, okP := LookupFieldPropertyByPath(fp.Properties, parts[1:]); okP {
-		return sub, true
-	}
-	if len(parts) == 2 && len(fp.Fields) > 0 {
-		if mf, okF := fp.Fields[parts[1]]; okF {
-			return mf, true
-		}
-	}
-	return esast.FieldProperty{}, false
+	return esast.LookupFieldPropertyBySegments(props, parts)
 }
 
 // ----------------------------------------------------------------------------

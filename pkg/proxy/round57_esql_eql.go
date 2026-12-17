@@ -2660,6 +2660,27 @@ func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth 
 					"minimum_should_match": 1,
 				},
 			}, true
+		case "LIKE", "RLIKE":
+			if f, okF := e.left.(*eqlFieldExpr); okF && f != nil {
+				if l, okL := e.right.(*eqlLitExpr); okL && l != nil {
+					if pat, okS := l.val.(string); okS && pat != "" {
+						ft := strings.ToLower(strings.TrimSpace(colTypes[f.name]))
+						if ft != "" && ft != "nested" && ft != "object" {
+							targetField := f.name
+							if ft == "text" {
+								if _, hasKW := colTypes[f.name+".keyword"]; hasKW {
+									targetField = f.name + ".keyword"
+								}
+							}
+							if opUpper == "LIKE" {
+								wc := convertSQLLikeToLuceneWildcardR72(pat)
+								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc}}}, true
+							}
+							return map[string]any{"regexp": map[string]any{targetField: pat}}, true
+						}
+					}
+				}
+			}
 		case "==", "=", "!=", "<", "<=", ">", ">=":
 			if f, okF := e.left.(*eqlFieldExpr); okF && f != nil {
 				if l, okL := e.right.(*eqlLitExpr); okL && l != nil && l.val != nil {
@@ -2672,8 +2693,53 @@ func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth 
 				}
 			}
 		}
+	case *eqlFuncExpr:
+		fnLower := strings.ToLower(strings.TrimSpace(e.name))
+		if len(e.args) == 2 {
+			f, okF := e.args[0].(*eqlFieldExpr)
+			l, okL := e.args[1].(*eqlLitExpr)
+			if okF && f != nil && okL && l != nil {
+				if needle, okS := l.val.(string); okS && needle != "" {
+					ft := strings.ToLower(strings.TrimSpace(colTypes[f.name]))
+					if ft == "keyword" || ft == "text" {
+						targetField := f.name
+						if ft == "text" {
+							if _, hasKW := colTypes[f.name+".keyword"]; hasKW {
+								targetField = f.name + ".keyword"
+							} else {
+								targetField = ""
+							}
+						}
+						if targetField != "" {
+							esc := escapeLuceneWildcardLiteralR80(needle)
+							switch fnLower {
+							case "startswith":
+								return map[string]any{"prefix": map[string]any{targetField: map[string]any{"value": needle}}}, true
+							case "endswith":
+								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": "*" + esc}}}, true
+							case "stringcontains":
+								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": "*" + esc + "*"}}}, true
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 	return nil, false
+}
+
+func escapeLuceneWildcardLiteralR80(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '*', '?', '\\':
+			sb.WriteByte('\\')
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
 }
 
 func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST) any {

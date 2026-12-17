@@ -855,6 +855,21 @@ var knownESQueryTypesRound61 = map[string]bool{
 	"combined_fields": true, "semantic": true, "sparse_vector": true, "rule": true,
 }
 
+func classifyTemplateJSONErrRound61(raw []byte, offset int64, err error) (string, string) {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
+	}
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "eof") || strings.Contains(lower, "unexpected end") || strings.Contains(lower, "premature end") {
+		return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
+	}
+	if offset >= int64(len(bytes.TrimRight(raw, " \t\r\n"))) && !strings.Contains(lower, "invalid character") {
+		return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
+	}
+	return "parsing_exception", msg
+}
+
 // classifyInvalidRenderedTemplateJSONRound61 inspects invalid rendered template JSON
 // in streaming order so unknown query names before EOF yield `parsing_exception` while
 // truncated JSON yields `x_content_e_o_f_exception` (`50_multi_search_template.yml`).
@@ -863,36 +878,24 @@ func classifyInvalidRenderedTemplateJSONRound61(raw []byte) (string, string) {
 	dec.UseNumber()
 	tok, err := dec.Token()
 	if err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-		}
-		return "parsing_exception", err.Error()
+		return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), err)
 	}
 	if delim, ok := tok.(json.Delim); ok && delim == '{' {
 		for dec.More() {
 			kTok, kErr := dec.Token()
 			if kErr != nil {
-				if errors.Is(kErr, io.EOF) || errors.Is(kErr, io.ErrUnexpectedEOF) {
-					return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-				}
-				return "parsing_exception", kErr.Error()
+				return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), kErr)
 			}
 			key, _ := kTok.(string)
 			if key == "query" {
 				qOpen, qErr := dec.Token()
 				if qErr != nil {
-					if errors.Is(qErr, io.EOF) || errors.Is(qErr, io.ErrUnexpectedEOF) {
-						return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-					}
-					return "parsing_exception", qErr.Error()
+					return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), qErr)
 				}
 				if qDelim, okD := qOpen.(json.Delim); okD && qDelim == '{' && dec.More() {
 					qtTok, qtErr := dec.Token()
 					if qtErr != nil {
-						if errors.Is(qtErr, io.EOF) || errors.Is(qtErr, io.ErrUnexpectedEOF) {
-							return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-						}
-						return "parsing_exception", qtErr.Error()
+						return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), qtErr)
 					}
 					if qType, okS := qtTok.(string); okS && !knownESQueryTypesRound61[qType] {
 						return "parsing_exception", fmt.Sprintf("[1:%d] unknown query [%s]", dec.InputOffset(), qType)
@@ -901,17 +904,11 @@ func classifyInvalidRenderedTemplateJSONRound61(raw []byte) (string, string) {
 			}
 			var skip json.RawMessage
 			if sErr := dec.Decode(&skip); sErr != nil {
-				if errors.Is(sErr, io.EOF) || errors.Is(sErr, io.ErrUnexpectedEOF) || strings.Contains(sErr.Error(), "unexpected EOF") || strings.Contains(sErr.Error(), "unexpected end of JSON input") {
-					return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-				}
-				return "parsing_exception", sErr.Error()
+				return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), sErr)
 			}
 		}
 		if _, endErr := dec.Token(); endErr != nil {
-			if errors.Is(endErr, io.EOF) || errors.Is(endErr, io.ErrUnexpectedEOF) {
-				return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-			}
-			return "parsing_exception", endErr.Error()
+			return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), endErr)
 		}
 	}
 	return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
@@ -3117,7 +3114,14 @@ var (
 	errRemoteReindexSSRFBlockedRound62 = errors.New("remote reindex blocked disallowed IP address")
 	cgnatPrefixRound62                 = netip.MustParsePrefix("100.64.0.0/10")
 	ipv4ThisNetPrefixRound62           = netip.MustParsePrefix("0.0.0.0/8")
+	ipv4BenchPrefixRound80             = netip.MustParsePrefix("198.18.0.0/15")
+	ipv4ProtoPrefixRound80             = netip.MustParsePrefix("192.0.0.0/24")
 	ipv4ReservedPrefixRound62          = netip.MustParsePrefix("240.0.0.0/4")
+	ipv6NAT64WellKnownRound80          = netip.MustParsePrefix("64:ff9b::/96")
+	ipv6NAT64LocalRound80              = netip.MustParsePrefix("64:ff9b:1::/48")
+	ipv66to4PrefixRound80              = netip.MustParsePrefix("2002::/16")
+	ipv6TeredoPrefixRound80            = netip.MustParsePrefix("2001::/32")
+	ipv6V4CompatPrefixRound80          = netip.MustParsePrefix("::/96")
 )
 
 func isBlockedRemoteReindexIPRound62(rawAddr netip.Addr) bool {
@@ -3133,7 +3137,10 @@ func isBlockedRemoteReindexIPRound62(rawAddr netip.Addr) bool {
 		ip.IsUnspecified() {
 		return true
 	}
-	if ip.Is4() && (cgnatPrefixRound62.Contains(ip) || ipv4ThisNetPrefixRound62.Contains(ip) || ipv4ReservedPrefixRound62.Contains(ip)) {
+	if ip.Is4() && (cgnatPrefixRound62.Contains(ip) || ipv4ThisNetPrefixRound62.Contains(ip) || ipv4BenchPrefixRound80.Contains(ip) || ipv4ProtoPrefixRound80.Contains(ip) || ipv4ReservedPrefixRound62.Contains(ip)) {
+		return true
+	}
+	if ip.Is6() && (ipv6NAT64WellKnownRound80.Contains(ip) || ipv6NAT64LocalRound80.Contains(ip) || ipv66to4PrefixRound80.Contains(ip) || ipv6TeredoPrefixRound80.Contains(ip) || ipv6V4CompatPrefixRound80.Contains(ip)) {
 		return true
 	}
 	return false

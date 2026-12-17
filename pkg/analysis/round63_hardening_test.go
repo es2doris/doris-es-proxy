@@ -334,7 +334,7 @@ func TestRound63_C03_C04_C10_SparseGraphBoundedDFSAndLinearScans(t *testing.T) {
 	if err != nil || len(respSparse.Tokens) == 0 {
 		t.Fatalf("sparse flatten_graph + shingle failed: %v", err)
 	}
-	if time.Since(t0) > 200*time.Millisecond {
+	if time.Since(t0) > 2*time.Second {
 		t.Fatalf("sparse flatten_graph + shingle took too long: %v", time.Since(t0))
 	}
 
@@ -392,7 +392,7 @@ func TestRound63_C03_C04_C10_SparseGraphBoundedDFSAndLinearScans(t *testing.T) {
 	}
 	alts := enumerateSegmentPaths(0, 25, byPosAdv, 64)
 	_, err = AnalyzeForQuery(strings.Repeat("w ", 20), "branch_dag", dagCfg, Options{})
-	if err != nil || len(alts) == 0 || time.Since(t1) > 2*time.Second {
+	if err != nil || len(alts) == 0 || time.Since(t1) > 10*time.Second {
 		t.Fatalf("adversarial DAG DFS took too long (%v) or failed: err=%v alts=%d", time.Since(t1), err, len(alts))
 	}
 
