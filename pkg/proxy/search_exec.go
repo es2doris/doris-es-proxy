@@ -2251,7 +2251,18 @@ func (s *Server) executeSearchRequest(
 			subReqPtr.Collapse == nil && subReqPtr.PostFilter == nil && len(subReqPtr.Rescore) == 0 &&
 			aliasFilters[indexName] == nil && !hasFLS &&
 			(rawIdxSchema == nil || !rawIdxSchema.SyntheticSource) &&
-			canSkipSourceForSortsR80(subReqPtr.Sort, sqlSchema) {
+			!subReqPtr.Explain && (req == nil || !req.Explain) &&
+			len(subReqPtr.Suggest) == 0 && (req == nil || len(req.Suggest) == 0) &&
+			subReqPtr.Slice == nil && (req == nil || req.Slice == nil) &&
+			len(subReqPtr.EffectiveAggs()) == 0 && (req == nil || len(req.EffectiveAggs()) == 0) &&
+			!queryNeedsSourceR80(subReqPtr.Query) && (req == nil || !queryNeedsSourceR80(req.Query)) &&
+			!knnSliceNeedsSourceR80(subReqPtr.KNN) && (req == nil || !knnSliceNeedsSourceR80(req.KNN)) &&
+			!queryHasNestedScoring(subReqPtr.Query) && (flsBaseReq == nil || !queryHasNestedScoring(flsBaseReq.Query)) &&
+			!queryHasNamedClauses(subReqPtr.Query) && !knnSliceHasNamedClauses(subReqPtr.KNN) &&
+			(req == nil || (!queryHasNamedClauses(req.Query) && !knnSliceHasNamedClauses(req.KNN))) &&
+			(execMeta == nil || !execMeta.includeNamedQueriesScore) &&
+			canSkipSourceForSortsR80(transpiler.EffectiveSortsForRequest(subReqPtr)) &&
+			(req == nil || canSkipSourceForSortsR80(transpiler.EffectiveSortsForRequest(req))) {
 			trOpts.SkipSourceColumn = true
 		}
 		tr := transpiler.NewTranspiler(sqlSchema, trOpts)
@@ -7167,24 +7178,112 @@ func trackTotalHitsThreshold(req *esast.SearchRequest) (int64, bool) {
 	return 0, false
 }
 
-func canSkipSourceForSortsR80(sorts []esast.SortSpec, sc *schema.IndexSchema) bool {
+// canSkipSourceForSortsR80 reports whether all sort entries depend solely on row metadata
+// rather than field values extracted from _source.
+func canSkipSourceForSortsR80(sorts []esast.SortSpec) bool {
 	for _, sp := range sorts {
-		f := strings.TrimSpace(sp.Entry.Field)
-		if f == "" || f == "_id" || f == "_doc" || f == "_score" || f == "_shard_doc" {
-			continue
-		}
-		if f == "_geo_distance" || sp.Entry.Script != nil || sp.Entry.Nested != nil {
+		if sp.Entry.Script != nil || sp.Entry.Nested != nil {
 			return false
 		}
-		if sc == nil {
-			return false
-		}
-		b := sc.ResolveEffectiveField(f, true)
-		if b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" {
+		switch strings.TrimSpace(sp.Entry.Field) {
+		case "", "_id", "_doc", "_score", "_index", "_shard_doc":
+		default:
 			return false
 		}
 	}
 	return true
+}
+
+func knnSliceNeedsSourceR80(knns []esast.KNNQuery) bool {
+	for i := range knns {
+		if knns[i].InnerHits != nil {
+			return true
+		}
+		for j := range knns[i].Filter {
+			if queryNeedsSourceR80(&knns[i].Filter[j]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// queryNeedsSourceR80 reports whether post-SQL evaluation of q (inner_hits, percolate)
+// reads HitRow.EffectiveSource().
+func queryNeedsSourceR80(q *esast.Query) bool {
+	if q == nil {
+		return false
+	}
+	if q.Percolate != nil {
+		return true
+	}
+	if q.Nested != nil && (q.Nested.InnerHits != nil || queryNeedsSourceR80(&q.Nested.Query)) {
+		return true
+	}
+	if q.HasChild != nil && (q.HasChild.InnerHits != nil || queryNeedsSourceR80(&q.HasChild.Query)) {
+		return true
+	}
+	if q.HasParent != nil && (q.HasParent.InnerHits != nil || queryNeedsSourceR80(&q.HasParent.Query)) {
+		return true
+	}
+	if q.Ids != nil && (q.Ids.InnerHitsSpec != nil || len(q.Ids.ResolvedInnerHits) > 0) {
+		return true
+	}
+	if q.KNN != nil && knnSliceNeedsSourceR80([]esast.KNNQuery{*q.KNN}) {
+		return true
+	}
+	if q.Bool != nil {
+		for _, clauses := range [][]esast.Query{q.Bool.Must, q.Bool.Filter, q.Bool.Should, q.Bool.MustNot} {
+			for i := range clauses {
+				if queryNeedsSourceR80(&clauses[i]) {
+					return true
+				}
+			}
+		}
+	}
+	if q.DisMax != nil {
+		for i := range q.DisMax.Queries {
+			if queryNeedsSourceR80(&q.DisMax.Queries[i]) {
+				return true
+			}
+		}
+	}
+	if q.Boosting != nil && (queryNeedsSourceR80(&q.Boosting.Positive) || queryNeedsSourceR80(&q.Boosting.Negative)) {
+		return true
+	}
+	if q.ConstantScore != nil && queryNeedsSourceR80(&q.ConstantScore.Filter) {
+		return true
+	}
+	if q.FunctionScore != nil {
+		if queryNeedsSourceR80(q.FunctionScore.Query) {
+			return true
+		}
+		for i := range q.FunctionScore.Functions {
+			if queryNeedsSourceR80(q.FunctionScore.Functions[i].Filter) {
+				return true
+			}
+		}
+	}
+	if q.ScriptScore != nil && queryNeedsSourceR80(q.ScriptScore.Query) {
+		return true
+	}
+	if q.Pinned != nil && queryNeedsSourceR80(q.Pinned.Organic) {
+		return true
+	}
+	if q.Wrapper != nil && queryNeedsSourceR80(q.Wrapper.Decoded) {
+		return true
+	}
+	if q.Hybrid != nil {
+		for i := range q.Hybrid.Queries {
+			if queryNeedsSourceR80(&q.Hybrid.Queries[i]) {
+				return true
+			}
+		}
+		if queryNeedsSourceR80(q.Hybrid.Filter) {
+			return true
+		}
+	}
+	return false
 }
 
 func preScaleRateAggRows(aggs map[string]esast.AggSpec, prefix string, histSpec *esast.AggSpec, bucketsByAgg map[string][]AggRow, idxSchema *schema.IndexSchema) {

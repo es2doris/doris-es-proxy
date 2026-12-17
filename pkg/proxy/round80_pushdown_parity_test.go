@@ -298,3 +298,131 @@ func TestRound80_LuceneDoubleNot_ESQLPartialAnd_SQLTopNGroupBy_EQL_OpenSearchML(
 		t.Fatalf("ml delete failed: %d %s", cDel, rDel)
 	}
 }
+
+type r80SkipSourceRecordingBackend struct {
+	*MemoryBackend
+	lastHitsSQL string
+}
+
+func (b *r80SkipSourceRecordingBackend) QueryHits(ctx context.Context, sql string) ([]HitRow, error) {
+	b.lastHitsSQL = sql
+	hits, err := b.MemoryBackend.QueryHits(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(sql, "'' AS `_source`") {
+		for i := range hits {
+			hits[i].Source = nil
+		}
+	}
+	return hits, nil
+}
+
+func TestRound80_SkipSourceColumn_BlankSourceWrapperRegression(t *testing.T) {
+	t.Parallel()
+
+	be := &r80SkipSourceRecordingBackend{MemoryBackend: NewMemoryBackend(false)}
+	s := NewServer("es_compat", be, transpiler.TranspilerOptions{ES8Compat: true})
+	defer func() { _ = s.Close(context.Background()) }()
+	h := s.Handler()
+
+	doR80WireReq(t, h, http.MethodPut, "/r80_skip", `{
+		"mappings": {
+			"properties": {
+				"cat": {"type": "keyword"},
+				"chunks": {
+					"type": "nested",
+					"properties": {
+						"text": {"type": "text"}
+					}
+				}
+			}
+		}
+	}`)
+	doR80WireReq(t, h, http.MethodPut, "/r80_skip/_doc/1?refresh=true", `{
+		"cat": "alpha",
+		"chunks": [
+			{"text": "first nested chunk"},
+			{"text": "second nested chunk"}
+		]
+	}`)
+
+	// 1. _source: false + nested.inner_hits must NOT skip _source in SQL and must populate inner_hits.
+	cIH, dIH, rIH := doR80WireReq(t, h, http.MethodPost, "/r80_skip/_search", `{
+		"_source": false,
+		"query": {
+			"nested": {
+				"path": "chunks",
+				"inner_hits": {
+					"_source": false,
+					"fields": ["chunks.text"]
+				},
+				"query": {"match_all": {}}
+			}
+		}
+	}`)
+	if cIH != http.StatusOK {
+		t.Fatalf("nested inner_hits search failed: %d %s", cIH, rIH)
+	}
+	if strings.Contains(be.lastHitsSQL, "'' AS `_source`") {
+		t.Fatalf("nested inner_hits query must not project empty _source, got SQL:\n%s", be.lastHitsSQL)
+	}
+	hitsIH := dIH["hits"].(map[string]any)["hits"].([]any)
+	if len(hitsIH) != 1 {
+		t.Fatalf("expected 1 parent hit, got %v", hitsIH)
+	}
+	ihChunks := hitsIH[0].(map[string]any)["inner_hits"].(map[string]any)["chunks"].(map[string]any)["hits"].(map[string]any)
+	ihTot, okTot := ihChunks["total"].(map[string]any)["value"].(json.Number)
+	if !okTot || ihTot.String() != "2" {
+		t.Fatalf("expected 2 nested inner_hits chunks, got total=%v body=%s", ihChunks["total"], rIH)
+	}
+	ihFirstHit := ihChunks["hits"].([]any)[0].(map[string]any)
+	ihFirstFields, okFields := ihFirstHit["fields"].(map[string]any)
+	if !okFields || len(ihFirstFields) == 0 {
+		t.Fatalf("expected fields in inner_hits hit, got %v", ihFirstHit)
+	}
+	if chunkList, okList := ihFirstFields["chunks"].([]any); !okList || len(chunkList) != 1 {
+		t.Fatalf("expected ES8 nested fields.chunks with 1 element, got %v", ihFirstFields)
+	}
+
+	// 2. _source: false + non-metadata field sort must NOT skip _source and must return sort values.
+	cSort, dSort, rSort := doR80WireReq(t, h, http.MethodPost, "/r80_skip/_search", `{"_source":false,"sort":[{"cat":"asc"}]}`)
+	if cSort != http.StatusOK {
+		t.Fatalf("field sort search failed: %d %s", cSort, rSort)
+	}
+	if strings.Contains(be.lastHitsSQL, "'' AS `_source`") {
+		t.Fatalf("field sort query must not project empty _source, got SQL:\n%s", be.lastHitsSQL)
+	}
+	sortVals := dSort["hits"].(map[string]any)["hits"].([]any)[0].(map[string]any)["sort"].([]any)
+	if len(sortVals) != 1 || sortVals[0] != "alpha" {
+		t.Fatalf("expected sort=[\"alpha\"], got %v", sortVals)
+	}
+
+	// 3. _source: false + explain / _name / aggs must NOT skip _source.
+	for _, body := range []string{
+		`{"_source":false,"explain":true,"query":{"term":{"cat":"alpha"}}}`,
+		`{"_source":false,"query":{"term":{"cat":{"value":"alpha","_name":"q1"}}}}`,
+		`{"_source":false,"size":1,"aggs":{"cats":{"terms":{"field":"cat"}}}}`,
+	} {
+		c, _, raw := doR80WireReq(t, h, http.MethodPost, "/r80_skip/_search", body)
+		if c != http.StatusOK {
+			t.Fatalf("search %s failed: %d %s", body, c, raw)
+		}
+		if strings.Contains(be.lastHitsSQL, "'' AS `_source`") {
+			t.Fatalf("search %s must not project empty _source, got SQL:\n%s", body, be.lastHitsSQL)
+		}
+	}
+
+	// 4. _source: false + metadata-only sort (["_id"]) DOES still project '' AS _source.
+	cMeta, dMeta, rMeta := doR80WireReq(t, h, http.MethodPost, "/r80_skip/_search", `{"_source":false,"sort":["_id"]}`)
+	if cMeta != http.StatusOK {
+		t.Fatalf("metadata sort search failed: %d %s", cMeta, rMeta)
+	}
+	if !strings.Contains(be.lastHitsSQL, "'' AS `_source`") {
+		t.Fatalf("expected metadata-only sort search with _source:false to project '' AS _source, got SQL:\n%s", be.lastHitsSQL)
+	}
+	metaHit := dMeta["hits"].(map[string]any)["hits"].([]any)[0].(map[string]any)
+	if metaHit["_id"] != "1" || metaHit["sort"].([]any)[0] != "1" {
+		t.Fatalf("expected hit _id=1 and sort=[\"1\"], got %v", metaHit)
+	}
+}

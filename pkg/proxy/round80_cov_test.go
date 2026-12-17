@@ -105,26 +105,94 @@ func TestRound80Cov_ProxyR80HelpersAndErrorBranches(t *testing.T) {
 		t.Fatalf("expected 2 top-level AND parts, got %v", parts)
 	}
 
-	// 2. canSkipSourceForSortsR80 branches
+	// 2. canSkipSourceForSortsR80, knnSliceNeedsSourceR80 & queryNeedsSourceR80 branches
+	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "_geo_distance"}}}) {
+		t.Fatalf("expected _geo_distance to disallow skipping _source")
+	}
+	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "_script", Script: map[string]any{"source": "1"}}}}) {
+		t.Fatalf("expected script sort to disallow skipping _source")
+	}
+	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "items.k", Nested: &esast.NestedSortSpec{Path: "items"}}}}) {
+		t.Fatalf("expected nested sort to disallow skipping _source")
+	}
+	if !canSkipSourceForSortsR80([]esast.SortSpec{
+		{Entry: esast.SortEntry{Field: ""}},
+		{Entry: esast.SortEntry{Field: "_id"}},
+		{Entry: esast.SortEntry{Field: "_doc"}},
+		{Entry: esast.SortEntry{Field: "_score"}},
+		{Entry: esast.SortEntry{Field: "_index"}},
+		{Entry: esast.SortEntry{Field: "_shard_doc"}},
+	}) {
+		t.Fatalf("expected metadata-only sorts to allow skipping _source")
+	}
+	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "k"}}}) {
+		t.Fatalf("expected non-metadata field sort to disallow skipping _source")
+	}
+	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "unmapped_obj"}}}) {
+		t.Fatalf("expected unmapped field to disallow skipping _source")
+	}
+
+	if queryNeedsSourceR80(nil) {
+		t.Fatalf("expected nil query to return false")
+	}
+	plainQ := esast.Query{Term: map[string]esast.TermEntry{"k": {Value: "v"}}}
+	needIH := &esast.InnerHitsSpec{Name: "ih"}
+	nestedIHQ := esast.Query{Nested: &esast.NestedQuery{Path: "items", Query: plainQ, InnerHits: needIH}}
+	if !knnSliceNeedsSourceR80([]esast.KNNQuery{{Field: "v", InnerHits: needIH}}) {
+		t.Fatalf("expected knn inner_hits to require _source")
+	}
+	if !knnSliceNeedsSourceR80([]esast.KNNQuery{{Field: "v", Filter: esast.QuerySlice{nestedIHQ}}}) {
+		t.Fatalf("expected knn filter inner_hits to require _source")
+	}
+	if knnSliceNeedsSourceR80([]esast.KNNQuery{{Field: "v", Filter: esast.QuerySlice{plainQ}}}) {
+		t.Fatalf("expected plain knn without inner_hits to return false")
+	}
+	for i, tc := range []esast.Query{
+		{Percolate: &esast.PercolateQuery{Field: "q"}},
+		nestedIHQ,
+		{HasChild: &esast.HasChildQuery{Type: "c", Query: plainQ, InnerHits: needIH}},
+		{HasParent: &esast.HasParentQuery{ParentType: "p", Query: plainQ, InnerHits: needIH}},
+		{Ids: &esast.IdsQuery{Values: []string{"1"}, InnerHitsSpec: needIH}},
+		{KNN: &esast.KNNQuery{Field: "v", InnerHits: needIH}},
+		{Bool: &esast.BoolQuery{MustNot: esast.QuerySlice{nestedIHQ}}},
+		{DisMax: &esast.DisMaxQuery{Queries: esast.QuerySlice{nestedIHQ}}},
+		{Boosting: &esast.BoostingQuery{Positive: plainQ, Negative: nestedIHQ}},
+		{ConstantScore: &esast.ConstantScoreQuery{Filter: nestedIHQ}},
+		{FunctionScore: &esast.FunctionScoreQuery{Query: &nestedIHQ}},
+		{FunctionScore: &esast.FunctionScoreQuery{Query: &plainQ, Functions: []esast.ScoreFunctionSpec{{Filter: &nestedIHQ}}}},
+		{ScriptScore: &esast.ScriptScoreQuery{Query: &nestedIHQ}},
+		{Pinned: &esast.PinnedQuery{Organic: &nestedIHQ}},
+		{Wrapper: &esast.WrapperQuery{Decoded: &nestedIHQ}},
+		{Hybrid: &esast.HybridQuerySpec{Queries: esast.QuerySlice{nestedIHQ}}},
+		{Hybrid: &esast.HybridQuerySpec{Queries: esast.QuerySlice{plainQ}, Filter: &nestedIHQ}},
+	} {
+		if !queryNeedsSourceR80(&tc) {
+			t.Fatalf("case %d: expected queryNeedsSourceR80=true", i)
+		}
+	}
+	if queryNeedsSourceR80(&esast.Query{
+		Bool: &esast.BoolQuery{
+			Must:   esast.QuerySlice{plainQ},
+			Filter: esast.QuerySlice{{Nested: &esast.NestedQuery{Path: "items", Query: plainQ}}},
+		},
+		DisMax:        &esast.DisMaxQuery{Queries: esast.QuerySlice{plainQ}},
+		Boosting:      &esast.BoostingQuery{Positive: plainQ, Negative: plainQ},
+		ConstantScore: &esast.ConstantScoreQuery{Filter: plainQ},
+		FunctionScore: &esast.FunctionScoreQuery{Query: &plainQ, Functions: []esast.ScoreFunctionSpec{{Filter: &plainQ}}},
+		ScriptScore:   &esast.ScriptScoreQuery{Query: &plainQ},
+		Pinned:        &esast.PinnedQuery{Organic: &plainQ},
+		Wrapper:       &esast.WrapperQuery{Decoded: &plainQ},
+		Hybrid:        &esast.HybridQuerySpec{Queries: esast.QuerySlice{plainQ}, Filter: &plainQ},
+	}) {
+		t.Fatalf("expected non-source compound query to return false")
+	}
+
+	// 3. nextBackfillCutoffR80 time.Time & string timestamps
 	sc := schema.CompileIndexSchema("es_compat", "r80_cov", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"k": {Type: "keyword"},
 		},
 	})
-	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "_geo_distance"}}}, sc) {
-		t.Fatalf("expected _geo_distance to disallow skipping _source")
-	}
-	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "k"}}}, nil) {
-		t.Fatalf("expected nil schema to disallow skipping _source for field sort")
-	}
-	if !canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "_id"}}, {Entry: esast.SortEntry{Field: "k"}}}, sc) {
-		t.Fatalf("expected promoted keyword + _id sorts to allow skipping _source")
-	}
-	if canSkipSourceForSortsR80([]esast.SortSpec{{Entry: esast.SortEntry{Field: "unmapped_obj"}}}, sc) {
-		t.Fatalf("expected unmapped field to disallow skipping _source")
-	}
-
-	// 3. nextBackfillCutoffR80 time.Time & string timestamps
 	beTime := &r80CutoffSQLMockBackend{
 		MemoryBackend: NewMemoryBackend(false),
 		rows:          []map[string]any{{"cutoff": time.Date(2026, 5, 1, 10, 20, 30, 0, time.UTC)}},
