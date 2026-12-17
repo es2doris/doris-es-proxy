@@ -855,6 +855,21 @@ var knownESQueryTypesRound61 = map[string]bool{
 	"combined_fields": true, "semantic": true, "sparse_vector": true, "rule": true,
 }
 
+func classifyTemplateJSONErrRound61(raw []byte, offset int64, err error) (string, string) {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
+	}
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "eof") || strings.Contains(lower, "unexpected end") || strings.Contains(lower, "premature end") {
+		return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
+	}
+	if offset >= int64(len(bytes.TrimRight(raw, " \t\r\n"))) && !strings.Contains(lower, "invalid character") {
+		return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
+	}
+	return "parsing_exception", msg
+}
+
 // classifyInvalidRenderedTemplateJSONRound61 inspects invalid rendered template JSON
 // in streaming order so unknown query names before EOF yield `parsing_exception` while
 // truncated JSON yields `x_content_e_o_f_exception` (`50_multi_search_template.yml`).
@@ -863,36 +878,24 @@ func classifyInvalidRenderedTemplateJSONRound61(raw []byte) (string, string) {
 	dec.UseNumber()
 	tok, err := dec.Token()
 	if err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-		}
-		return "parsing_exception", err.Error()
+		return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), err)
 	}
 	if delim, ok := tok.(json.Delim); ok && delim == '{' {
 		for dec.More() {
 			kTok, kErr := dec.Token()
 			if kErr != nil {
-				if errors.Is(kErr, io.EOF) || errors.Is(kErr, io.ErrUnexpectedEOF) {
-					return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-				}
-				return "parsing_exception", kErr.Error()
+				return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), kErr)
 			}
 			key, _ := kTok.(string)
 			if key == "query" {
 				qOpen, qErr := dec.Token()
 				if qErr != nil {
-					if errors.Is(qErr, io.EOF) || errors.Is(qErr, io.ErrUnexpectedEOF) {
-						return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-					}
-					return "parsing_exception", qErr.Error()
+					return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), qErr)
 				}
 				if qDelim, okD := qOpen.(json.Delim); okD && qDelim == '{' && dec.More() {
 					qtTok, qtErr := dec.Token()
 					if qtErr != nil {
-						if errors.Is(qtErr, io.EOF) || errors.Is(qtErr, io.ErrUnexpectedEOF) {
-							return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-						}
-						return "parsing_exception", qtErr.Error()
+						return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), qtErr)
 					}
 					if qType, okS := qtTok.(string); okS && !knownESQueryTypesRound61[qType] {
 						return "parsing_exception", fmt.Sprintf("[1:%d] unknown query [%s]", dec.InputOffset(), qType)
@@ -901,17 +904,11 @@ func classifyInvalidRenderedTemplateJSONRound61(raw []byte) (string, string) {
 			}
 			var skip json.RawMessage
 			if sErr := dec.Decode(&skip); sErr != nil {
-				if errors.Is(sErr, io.EOF) || errors.Is(sErr, io.ErrUnexpectedEOF) || strings.Contains(sErr.Error(), "unexpected EOF") || strings.Contains(sErr.Error(), "unexpected end of JSON input") {
-					return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-				}
-				return "parsing_exception", sErr.Error()
+				return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), sErr)
 			}
 		}
 		if _, endErr := dec.Token(); endErr != nil {
-			if errors.Is(endErr, io.EOF) || errors.Is(endErr, io.ErrUnexpectedEOF) {
-				return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
-			}
-			return "parsing_exception", endErr.Error()
+			return classifyTemplateJSONErrRound61(raw, dec.InputOffset(), endErr)
 		}
 	}
 	return "x_content_e_o_f_exception", fmt.Sprintf("[1:%d] Unexpected end of file", len(raw)+1)
