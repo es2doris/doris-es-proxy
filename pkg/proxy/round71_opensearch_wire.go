@@ -897,13 +897,18 @@ func (s *Server) handleOpenSearchMLPluginR80(w http.ResponseWriter, r *http.Requ
 		}
 		modelID := strings.TrimSpace(segs[4])
 		s.mu.RLock()
-		modelObj := s.osMLModels[modelID]
+		var modelState string
+		exists := false
+		if modelObj := s.osMLModels[modelID]; modelObj != nil {
+			exists = true
+			modelState, _ = modelObj["model_state"].(string)
+		}
 		s.mu.RUnlock()
-		if modelObj == nil {
+		if !exists {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "model ["+modelID+"] not found")
 			return
 		}
-		if state, _ := modelObj["model_state"].(string); state != "DEPLOYED" {
+		if modelState != "DEPLOYED" {
 			writeESError(w, http.StatusBadRequest, "illegal_state_exception", "model ["+modelID+"] is not deployed")
 			return
 		}
@@ -911,8 +916,14 @@ func (s *Server) handleOpenSearchMLPluginR80(w http.ResponseWriter, r *http.Requ
 		if !ok {
 			return
 		}
+		const maxOpenSearchMLPredictDocsR81 = 1024
 		var inputs []string
 		if rawDocs, okD := body["text_docs"].([]any); okD {
+			if len(rawDocs) > maxOpenSearchMLPredictDocsR81 {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+					fmt.Sprintf("text_docs length [%d] exceeds max allowed [%d]", len(rawDocs), maxOpenSearchMLPredictDocsR81))
+				return
+			}
 			for _, d := range rawDocs {
 				if ds, okS := d.(string); okS {
 					inputs = append(inputs, ds)
@@ -1021,9 +1032,12 @@ func (s *Server) handleOpenSearchMLPluginR80(w http.ResponseWriter, r *http.Requ
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			s.mu.RLock()
-			rec := s.osMLModels[modelID]
+			var recCopy map[string]any
+			if rec := s.osMLModels[modelID]; rec != nil {
+				recCopy = deepCloneDocMap(rec)
+			}
 			s.mu.RUnlock()
-			if rec == nil {
+			if recCopy == nil {
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "model ["+modelID+"] not found")
 				return
 			}
@@ -1031,7 +1045,7 @@ func (s *Server) handleOpenSearchMLPluginR80(w http.ResponseWriter, r *http.Requ
 				w.WriteHeader(http.StatusOK)
 				return
 			}
-			writeJSONWithRequest(w, r, http.StatusOK, deepCloneDocMap(rec))
+			writeJSONWithRequest(w, r, http.StatusOK, recCopy)
 		case http.MethodDelete:
 			s.mu.Lock()
 			rec, ok := s.osMLModels[modelID]
@@ -1063,7 +1077,9 @@ func (s *Server) handleOpenSearchMLPluginR80(w http.ResponseWriter, r *http.Requ
 		s.mu.Lock()
 		rec := s.osMLModels[modelID]
 		if rec != nil {
-			rec["model_state"] = targetState
+			updated := deepCloneDocMap(rec)
+			updated["model_state"] = targetState
+			s.osMLModels[modelID] = updated
 		}
 		s.mu.Unlock()
 		if rec == nil {

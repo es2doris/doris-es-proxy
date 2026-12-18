@@ -924,7 +924,10 @@ func loadStrictZoneLocationPainless(zid string) (*time.Location, bool) {
 	if zid == "Z" || zid == "UTC" || zid == "GMT" || zid == "UT" {
 		return time.UTC, true
 	}
-	if offSec, ok := parseZoneOffsetSecondsPainless(zid); ok {
+	if offSec, ok := parseZoneOffsetSecondsPainless(zid); ok &&
+		(strings.HasPrefix(zid, "+") || strings.HasPrefix(zid, "-") ||
+			strings.HasPrefix(zid, "UTC+") || strings.HasPrefix(zid, "UTC-") ||
+			strings.HasPrefix(zid, "GMT+") || strings.HasPrefix(zid, "GMT-")) {
 		return time.FixedZone(zid, offSec), true
 	}
 	if strings.HasPrefix(zid, "UTC+") || strings.HasPrefix(zid, "UTC-") ||
@@ -934,11 +937,13 @@ func loadStrictZoneLocationPainless(zid string) (*time.Location, bool) {
 		}
 		return nil, false
 	}
-	loc, err := time.LoadLocation(zid)
-	if err != nil {
-		return nil, false
+	if loc, err := time.LoadLocation(zid); err == nil {
+		return loc, true
 	}
-	return loc, true
+	if offSec, ok := parseZoneOffsetSecondsPainless(zid); ok {
+		return time.FixedZone(zid, offSec), true
+	}
+	return nil, false
 }
 
 func parseStrictOffsetDateTimeStringPainless(s string) (time.Time, bool) {

@@ -2384,6 +2384,50 @@ func BBoxToCells(topLat, leftLon, bottomLat, rightLon float64, res int) ([]uint6
 	pents := getPentagons(res)
 	pentRadiusKm := hexRadiusKm(pents[0])
 
+	// Pre-estimate perimeter steps before calling LatLonToCell / allocating flood-fill maps,
+	// splitting wide longitudinal spans into <=60° segments so sin((b.lng-a.lng)/2) never collapses near ±2π.
+	type bboxEdgeSegment struct {
+		cLat0, cLon0, cLat1, cLon1 float64
+		steps                      int64
+	}
+	bboxEdges := [4][4]float64{
+		{bottomLat, boxW, bottomLat, boxE},
+		{topLat, boxW, topLat, boxE},
+		{bottomLat, boxW, topLat, boxW},
+		{bottomLat, boxE, topLat, boxE},
+	}
+	var totalSteps int64
+	var edgeSegments []bboxEdgeSegment
+	for _, edge := range bboxEdges {
+		lat0, lon0, lat1, lon1 := edge[0], edge[1], edge[2], edge[3]
+		dlon := math.Abs(lon1 - lon0)
+		chunks := int64(1)
+		if dlon > 60.0 {
+			chunks = int64(math.Ceil(dlon / 60.0))
+			if chunks > maxGridCellsLimit {
+				return nil, ErrCellLimitExceeded
+			}
+		}
+		for c := int64(0); c < chunks; c++ {
+			f0 := float64(c) / float64(chunks)
+			f1 := float64(c+1) / float64(chunks)
+			cLat0 := lat0 + (lat1-lat0)*f0
+			cLon0 := lon0 + (lon1-lon0)*f0
+			cLat1 := lat0 + (lat1-lat0)*f1
+			cLon1 := lon0 + (lon1-lon0)*f1
+			p0 := latLng{lat: degsToRads(cLat0), lng: degsToRads(cLon0)}
+			p1 := latLng{lat: degsToRads(cLat1), lng: degsToRads(cLon1)}
+			steps := lineHexEstimateCount(p0, p1, pentRadiusKm*0.5)
+			if steps > maxGridCellsLimit-totalSteps {
+				return nil, ErrCellLimitExceeded
+			}
+			totalSteps += steps
+			edgeSegments = append(edgeSegments, bboxEdgeSegment{
+				cLat0: cLat0, cLon0: cLon0, cLat1: cLat1, cLon1: cLon1, steps: steps,
+			})
+		}
+	}
+
 	visited := make(map[uint64]struct{})
 	outSet := make(map[uint64]struct{})
 	queue := make([]uint64, 0, 16)
@@ -2402,59 +2446,20 @@ func BBoxToCells(topLat, leftLon, bottomLat, rightLon float64, res int) ([]uint6
 		return enqueue(h)
 	}
 
-	// Seed corners, center, and perimeter edges, splitting wide longitudinal spans
-	// into <=60° segments so sin((b.lng-a.lng)/2) never collapses near ±2π.
-	var totalSteps int64
-	seedLine := func(lat0, lon0, lat1, lon1 float64) error {
-		dlon := math.Abs(lon1 - lon0)
-		chunks := int64(1)
-		if dlon > 60.0 {
-			chunks = int64(math.Ceil(dlon / 60.0))
-			if chunks > maxGridCellsLimit {
-				return ErrCellLimitExceeded
+	for _, seg := range edgeSegments {
+		for j := int64(0); j <= seg.steps; j++ {
+			t := float64(j) / float64(seg.steps)
+			lat := seg.cLat0 + (seg.cLat1-seg.cLat0)*t
+			lon := seg.cLon0 + (seg.cLon1-seg.cLon0)*t
+			cLon := radsToDegs(constrainLng(degsToRads(lon)))
+			h, err := LatLonToCell(lat, cLon, res)
+			if err != nil {
+				return nil, err
+			}
+			if err := addSeed(h); err != nil {
+				return nil, err
 			}
 		}
-		for c := int64(0); c < chunks; c++ {
-			f0 := float64(c) / float64(chunks)
-			f1 := float64(c+1) / float64(chunks)
-			cLat0 := lat0 + (lat1-lat0)*f0
-			cLon0 := lon0 + (lon1-lon0)*f0
-			cLat1 := lat0 + (lat1-lat0)*f1
-			cLon1 := lon0 + (lon1-lon0)*f1
-			p0 := latLng{lat: degsToRads(cLat0), lng: degsToRads(cLon0)}
-			p1 := latLng{lat: degsToRads(cLat1), lng: degsToRads(cLon1)}
-			steps := lineHexEstimateCount(p0, p1, pentRadiusKm*0.5)
-			if steps > maxGridCellsLimit-totalSteps {
-				return ErrCellLimitExceeded
-			}
-			totalSteps += steps
-			for j := int64(0); j <= steps; j++ {
-				t := float64(j) / float64(steps)
-				lat := cLat0 + (cLat1-cLat0)*t
-				lon := cLon0 + (cLon1-cLon0)*t
-				cLon := radsToDegs(constrainLng(degsToRads(lon)))
-				h, err := LatLonToCell(lat, cLon, res)
-				if err != nil {
-					return err
-				}
-				if err := addSeed(h); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	if err := seedLine(bottomLat, boxW, bottomLat, boxE); err != nil {
-		return nil, err
-	}
-	if err := seedLine(topLat, boxW, topLat, boxE); err != nil {
-		return nil, err
-	}
-	if err := seedLine(bottomLat, boxW, topLat, boxW); err != nil {
-		return nil, err
-	}
-	if err := seedLine(bottomLat, boxE, topLat, boxE); err != nil {
-		return nil, err
 	}
 	midLat := (bottomLat + topLat) / 2
 	midLon := radsToDegs(constrainLng(degsToRads((boxW + boxE) / 2)))

@@ -919,13 +919,13 @@ func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
 		for _, r := range rows {
 			if strings.HasPrefix(r.AggName, "__r78_adh_min_") {
 				name := strings.TrimPrefix(r.AggName, "__r78_adh_min_")
-				if !math.IsNaN(r.Value) && r.Weight >= 0 && r.effectiveCount() > 0 && (!hasMin[name] || r.Value < minVals[name]) {
+				if !math.IsNaN(r.Value) && !math.IsInf(r.Value, 0) && r.Weight >= 0 && (r.BucketKey == "_metric" || r.effectiveCount() > 0) && (!hasMin[name] || r.Value < minVals[name]) {
 					minVals[name] = r.Value
 					hasMin[name] = true
 				}
 			} else if strings.HasPrefix(r.AggName, "__r78_adh_max_") {
 				name := strings.TrimPrefix(r.AggName, "__r78_adh_max_")
-				if !math.IsNaN(r.Value) && r.Weight >= 0 && r.effectiveCount() > 0 && (!hasMax[name] || r.Value > maxVals[name]) {
+				if !math.IsNaN(r.Value) && !math.IsInf(r.Value, 0) && r.Weight >= 0 && (r.BucketKey == "_metric" || r.effectiveCount() > 0) && (!hasMax[name] || r.Value > maxVals[name]) {
 					maxVals[name] = r.Value
 					hasMax[name] = true
 				}

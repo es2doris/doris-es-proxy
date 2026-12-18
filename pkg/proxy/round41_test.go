@@ -30,6 +30,7 @@ import (
 )
 
 func TestRound41_F9_F11_F12_SortUnmappedMappingConflictAndDynamicStrict(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -84,6 +85,7 @@ func TestRound41_F9_F11_F12_SortUnmappedMappingConflictAndDynamicStrict(t *testi
 }
 
 func TestRound41_F13_F14_F15_F16_F17_UpdateRetryNestedSortSearchAfterTermsPartitionAndHaving(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -203,6 +205,7 @@ func TestRound41_F13_F14_F15_F16_F17_UpdateRetryNestedSortSearchAfterTermsPartit
 }
 
 func TestRound41_F18_F19_F20_StreamLoadBatchingRedirectAndDataStreamTemplate(t *testing.T) {
+	t.Parallel()
 	// F18 + F19: StreamLoad redirect from FE to BE preserves Authorization and Stream Load headers, and BulkStreamLoad splits oversized batches
 	var beAuthHeader, beFormatHeader string
 	var batchCount int32
@@ -268,6 +271,7 @@ func TestRound41_F18_F19_F20_StreamLoadBatchingRedirectAndDataStreamTemplate(t *
 }
 
 func TestRound41_F25_F26_F27_F28_F29_F30_PipelinesUpdateReindexAndValidation(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

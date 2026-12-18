@@ -380,6 +380,11 @@ func buildVerboseTraceEntryDocRound60(doc map[string]any) map[string]any {
 }
 
 func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string]any, depth int, trace *[]map[string]any) (mutated bool, dropped bool, procType string, procTag string, specMap map[string]any, procErr error) {
+	steps := 0
+	return executeSingleIngestProcessorBudgetedR81(s, doc, pMap, depth, trace, &steps)
+}
+
+func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap map[string]any, depth int, trace *[]map[string]any, steps *int) (mutated bool, dropped bool, procType string, procTag string, specMap map[string]any, procErr error) {
 	procType, procTag, procDesc, ifCond, hasIf, specMap := extractIngestProcessorSpecRound60(pMap)
 	if procType == "" || specMap == nil {
 		return false, false, "", "", nil, nil
@@ -519,7 +524,7 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 			}
 		}
 		subProcs, _ := subPipe["processors"].([]any)
-		subMut, subDropped, subErr := runIngestProcessorList(s, doc, subProcs, depth+1, trace)
+		subMut, subDropped, subErr := runIngestProcessorListBudgetedR81(s, doc, subProcs, depth+1, trace, steps)
 		if subErr != nil {
 			if pipeOnFail, ok := subPipe["on_failure"].([]any); ok && len(pipeOnFail) > 0 {
 				ingestMeta, _ := doc["_ingest"].(map[string]any)
@@ -532,7 +537,7 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 				}
 				doc["_ingest"] = ingestMeta
 				subMut = true
-				fMut, fDrop, fErr := runIngestProcessorList(s, doc, pipeOnFail, depth+1, trace)
+				fMut, fDrop, fErr := runIngestProcessorListBudgetedR81(s, doc, pipeOnFail, depth+1, trace, steps)
 				if fMut {
 					subMut = true
 				}
@@ -3081,7 +3086,7 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 						ingestMeta["_value"] = initVal
 						delete(ingestMeta, "_key")
 						doc["_ingest"] = ingestMeta
-						subMut, subDropped, subErr := runIngestProcessorList(s, doc, subProcs, depth+1, trace)
+						subMut, subDropped, subErr := runIngestProcessorListBudgetedR81(s, doc, subProcs, depth+1, trace, steps)
 						if subMut {
 							mutated = true
 						}
@@ -3143,7 +3148,7 @@ func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string
 						ingestMeta["_key"] = k
 						ingestMeta["_value"] = initVal
 						doc["_ingest"] = ingestMeta
-						subMut, subDropped, subErr := runIngestProcessorList(s, doc, subProcs, depth+1, trace)
+						subMut, subDropped, subErr := runIngestProcessorListBudgetedR81(s, doc, subProcs, depth+1, trace, steps)
 						if subMut {
 							mutated = true
 						}

@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound44ProxySearchTermsLookupMembackendInnerHitsCollapseScrollAndAggOrder(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -293,6 +294,7 @@ func TestRound44ProxySearchTermsLookupMembackendInnerHitsCollapseScrollAndAggOrd
 }
 
 func TestRound44StreamLoadRedirectAuthAndRetry(t *testing.T) {
+	t.Parallel()
 	// F19: StreamLoadClient preserves Authorization header across 307 redirect from FE to BE and retries transient failure
 	var beCalls atomic.Int32
 	var seenAuth atomic.Value
@@ -334,6 +336,7 @@ func TestRound44StreamLoadRedirectAuthAndRetry(t *testing.T) {
 }
 
 func TestRound44IndexSettingsCatSyncSiblingPipelineIngestAndMutations(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

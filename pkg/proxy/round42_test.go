@@ -27,6 +27,7 @@ import (
 )
 
 func TestRound42_F11_F12_F13_MemBackendPhraseCaseConcatUnquotedAndHavingSubAgg(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -116,6 +117,7 @@ func TestRound42_F11_F12_F13_MemBackendPhraseCaseConcatUnquotedAndHavingSubAgg(t
 }
 
 func TestRound42_F14_F15_F16_MappingDynamicPersistenceAndDataStreamHeadReadDoc(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -179,6 +181,7 @@ func TestRound42_F14_F15_F16_MappingDynamicPersistenceAndDataStreamHeadReadDoc(t
 }
 
 func TestRound42_F17_F18_F19_ScriptScoreWithRangeFilterStdDevSigmaAndFieldValueFactorMissing(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -267,6 +270,7 @@ func TestRound42_F17_F18_F19_ScriptScoreWithRangeFilterStdDevSigmaAndFieldValueF
 }
 
 func TestRound42_F20_F26_F27_F28_IngestRemoveKeepWildcardScriptMetaForeachMapConvertAndJsonStrict(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -408,6 +412,7 @@ func TestRound42_F20_F26_F27_F28_IngestRemoveKeepWildcardScriptMetaForeachMapCon
 }
 
 func TestRound42_F24_F25_F29_F30_UpdateReadOnlyMetaUpdateByQueryPipelineScriptFieldsIsolationAndScriptedMetricNull(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

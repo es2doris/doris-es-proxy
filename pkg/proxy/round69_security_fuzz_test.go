@@ -195,21 +195,22 @@ func FuzzCoalescerAndScrollRaceSafety(f *testing.F) {
 		c := newStreamLoadCoalescer(func(_ context.Context, _ string, _ []byte, _ bool) error {
 			return nil
 		})
-		c.Configure(time.Millisecond, 4096)
+		c.Configure(time.Hour, 4096)
 		defer func() { _ = c.Close(context.Background()) }()
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			for i := 0; i < nOps; i++ {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Millisecond)
-				_ = c.Submit(ctx, tbl, []byte(`{"k":1}`), false)
+				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
+				_ = c.Submit(ctx, tbl, []byte(`{"k":1}`), false)
 			}
 		}()
 		go func() {
 			defer wg.Done()
 			for i := 0; i < nOps; i++ {
+				_ = c.FlushTable(context.Background(), tbl)
 				c.PruneIdleShards(time.Nanosecond)
 			}
 		}()

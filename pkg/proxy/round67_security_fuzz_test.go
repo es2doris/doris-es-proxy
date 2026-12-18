@@ -175,15 +175,14 @@ func FuzzRound66SecurityConnectorInferenceHandlers(f *testing.F) {
 	f.Add(uint8(3), "u1", `{"grant_type":"password","username":"","password":""}`)
 	f.Add(uint8(4), "tok1", `{}`)
 
-	mb := NewMemoryBackend(false)
-	s := NewServer("es_compat", mb, transpiler.TranspilerOptions{})
-	defer func() { _ = s.Close(context.Background()) }()
-	h := s.Handler()
-
 	f.Fuzz(func(t *testing.T, opSel uint8, rawID, body string) {
 		if len(rawID) > 64 || len(body) > 4096 {
 			return
 		}
+		mb := NewMemoryBackend(false)
+		s := NewServer("es_compat", mb, transpiler.TranspilerOptions{})
+		defer func() { _ = s.Close(context.Background()) }()
+		h := s.Handler()
 		// Keep IDs URL-safe and bounded cardinality so fuzz stays fast across CRUD mutations.
 		safeID := fmt.Sprintf("fz_%d", opSel%8)
 		for _, ch := range rawID {

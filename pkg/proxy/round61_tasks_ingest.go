@@ -3571,8 +3571,15 @@ func (s *Server) executeRemoteReindexRound61(
 			break
 		}
 		batches++
-		var bufByDest map[string]*bytes.Buffer
-		var physDelByDest map[string][]string
+		var (
+			bufByDest     map[string]*bytes.Buffer
+			physDelByDest map[string][]string
+			postPruneDest map[string][]string
+			rowsByDest    map[string][]struct {
+				id   string
+				line []byte
+			}
+		)
 		batchDocs := 0
 		stopLoop := false
 
@@ -3785,21 +3792,34 @@ func (s *Server) executeRemoteReindexRound61(
 				return
 			}
 			if existed && needsPhysicalDeleteBeforeOverwriteR70(tSchema) {
-				if physDelByDest == nil {
-					physDelByDest = make(map[string][]string)
+				if s.canUseWriteBeforePruneR81(tSchema) {
+					if postPruneDest == nil {
+						postPruneDest = make(map[string][]string)
+					}
+					postPruneDest[targetIdx] = append(postPruneDest[targetIdx], targetID)
+				} else {
+					if physDelByDest == nil {
+						physDelByDest = make(map[string][]string)
+					}
+					physDelByDest[targetIdx] = append(physDelByDest[targetIdx], targetID)
 				}
-				physDelByDest[targetIdx] = append(physDelByDest[targetIdx], targetID)
 			}
+			if rowsByDest == nil {
+				rowsByDest = make(map[string][]struct {
+					id   string
+					line []byte
+				})
+			}
+			rowsByDest[targetIdx] = append(rowsByDest[targetIdx], struct {
+				id   string
+				line []byte
+			}{id: targetID, line: shredded})
 			if bufByDest == nil {
 				bufByDest = make(map[string]*bytes.Buffer)
 			}
-			b := bufByDest[targetIdx]
-			if b == nil {
-				b = &bytes.Buffer{}
-				bufByDest[targetIdx] = b
+			if bufByDest[targetIdx] == nil {
+				bufByDest[targetIdx] = &bytes.Buffer{}
 			}
-			b.Write(shredded)
-			b.WriteByte('\n')
 			seqNo := s.allocIndexSeqNo(r.Context(), targetIdx)
 			s.setDocRouting(targetIdx, targetID, effRouting)
 			s.recordDocWriteMetaRound60(targetIdx, targetID, nextVer, seqNo)
@@ -3822,11 +3842,42 @@ func (s *Server) executeRemoteReindexRound61(
 		}
 
 		for tIdx, b := range bufByDest {
+			tSchema := getDestSchema(tIdx)
+			var (
+				pruneIDs []string
+				pruneSet map[string]bool
+				pruneTS  time.Time
+				pruneStr string
+			)
+			if rawIDs := postPruneDest[tIdx]; len(rawIDs) > 0 {
+				pruneSet = make(map[string]bool, len(rawIDs))
+				for _, id := range rawIDs {
+					if !pruneSet[id] {
+						pruneSet[id] = true
+						pruneIDs = append(pruneIDs, id)
+					}
+				}
+				sort.Strings(pruneIDs)
+				pruneTS, pruneStr = s.nextBackfillCutoffR80(r.Context(), tSchema)
+			}
+			for _, rRow := range rowsByDest[tIdx] {
+				line := rRow.line
+				if pruneSet[rRow.id] && pruneStr != "" {
+					line = stampIndexedAtOnShreddedRowR79(line, pruneStr)
+				}
+				b.Write(line)
+				b.WriteByte('\n')
+			}
 			if b.Len() > 0 {
-				tSchema := getDestSchema(tIdx)
 				if err := s.streamLoad(r.Context(), tSchema.DorisTable, b.Bytes(), true); err != nil {
 					writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 					return
+				}
+				if len(pruneIDs) > 0 {
+					if err := s.pruneBackfilledRowsBeforeR79(r.Context(), tSchema, pruneIDs, pruneTS); err != nil {
+						writeESError(w, http.StatusInternalServerError, "doris_delete_exception", err.Error())
+						return
+					}
 				}
 			}
 		}

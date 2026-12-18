@@ -19,7 +19,7 @@
 # Refer to: https://github.com/evilmartians/lefthook
 
 pre-commit:
-  parallel: true
+  parallel: false
   commands:
     gofmt:
       glob: "*.go"
@@ -37,6 +37,10 @@ pre-commit:
     actionlint:
       glob: ".github/workflows/*.{yml,yaml}"
       run: actionlint {staged_files}
+
+    helm-lint:
+      glob: "deploy/helm/**"
+      run: helm lint deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null
 
     go-mod-tidy:
       glob: "*.{go,mod,sum}"

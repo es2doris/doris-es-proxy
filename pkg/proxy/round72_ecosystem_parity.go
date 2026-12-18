@@ -528,9 +528,10 @@ func (s *Server) executeLinearRetrieverSearchR72(
 	if req.From != nil && *req.From > 0 {
 		from = *req.From
 	}
+	minWindow := from + size
 	windowSize := 100
-	if size > windowSize {
-		windowSize = size
+	if minWindow > windowSize {
+		windowSize = minWindow
 	}
 	if lin.RankWindowSize != nil {
 		if *lin.RankWindowSize <= 0 {
@@ -543,9 +544,9 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		}
 		windowSize = *lin.RankWindowSize
 	}
-	if windowSize < size {
+	if windowSize < minWindow {
 		return nil, http.StatusBadRequest, "illegal_argument_exception",
-			fmt.Sprintf("[linear] retriever requires [rank_window_size: %d] >= [size: %d]", windowSize, size)
+			fmt.Sprintf("[linear] retriever requires [rank_window_size: %d] >= [from + size: %d]", windowSize, minWindow)
 	}
 
 	type docEntry struct {
@@ -1006,8 +1007,38 @@ func (s *Server) buildCombinedSearchEnvelopeR72(
 		"relation": "eq",
 	}
 	if req.TrackTotalHits != nil {
-		if b, okB := req.TrackTotalHits.(bool); okB && !b {
-			hitsTotalAny = nil
+		switch tth := req.TrackTotalHits.(type) {
+		case bool:
+			if !tth {
+				hitsTotalAny = nil
+			}
+		case int:
+			if tth <= 0 {
+				hitsTotalAny = nil
+			} else if totalMatched > int64(tth) {
+				hitsTotalAny = map[string]any{"value": int64(tth), "relation": "gte"}
+			}
+		case int64:
+			if tth <= 0 {
+				hitsTotalAny = nil
+			} else if totalMatched > tth {
+				hitsTotalAny = map[string]any{"value": tth, "relation": "gte"}
+			}
+		case float64:
+			capVal := int64(tth)
+			if capVal <= 0 {
+				hitsTotalAny = nil
+			} else if totalMatched > capVal {
+				hitsTotalAny = map[string]any{"value": capVal, "relation": "gte"}
+			}
+		case json.Number:
+			if capVal, errN := tth.Int64(); errN == nil {
+				if capVal <= 0 {
+					hitsTotalAny = nil
+				} else if totalMatched > capVal {
+					hitsTotalAny = map[string]any{"value": capVal, "relation": "gte"}
+				}
+			}
 		}
 	}
 	hitsEnv := map[string]any{

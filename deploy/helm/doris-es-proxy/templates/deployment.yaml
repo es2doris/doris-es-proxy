@@ -175,7 +175,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.doris.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ if .Values.doris.existingSecret }}{{ .Values.doris.existingSecretPasswordKey }}{{ else }}DORIS_PASSWORD{{ end }}
+                  key: {{ if .Values.doris.existingSecret }}{{ .Values.doris.existingSecretPasswordKey | default "doris-password" }}{{ else }}DORIS_PASSWORD{{ end }}
             {{- if or .Values.auth.basicAuthUser .Values.auth.basicAuthPass .Values.auth.apiKey .Values.auth.existingSecret }}
             - name: BASIC_AUTH_USER
               valueFrom:

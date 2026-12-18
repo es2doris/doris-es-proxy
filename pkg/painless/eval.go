@@ -3706,7 +3706,6 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 		}
 
 		if hasMidSpecIndex {
-			// Unusual Go syntax like `%. [1]f` or `%2[1]d`: budget-charge worst case and defer to original fmt/args.
 			maxA := max(width, prec)
 			for _, a := range args {
 				if al := estimatePainlessFmtArgLenR80(a); al > maxA {
@@ -3717,22 +3716,7 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 			if estimatedBytes > MaxPainlessStringBytes {
 				return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
 			}
-			goFmt.Reset()
-			goFmt.WriteString(fmtStr)
-			outArgs = args
-			for j := i + 1; j < len(fmtStr); j++ {
-				if fmtStr[j] == '%' {
-					if j+1 < len(fmtStr) && fmtStr[j+1] == '%' {
-						j++
-						continue
-					}
-					estimatedBytes += maxA
-					if estimatedBytes > MaxPainlessStringBytes {
-						return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
-					}
-				}
-			}
-			break
+			continue
 		}
 
 		argPos := explicitPos
@@ -3790,7 +3774,12 @@ func safePainlessSprintfR77(fmtStr string, args []any) (string, error) {
 	if estimatedBytes > MaxPainlessStringBytes {
 		return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
 	}
-	out := fmt.Sprintf(goFmt.String(), outArgs...)
+	var out string
+	if hasMidSpecIndex {
+		out = fmt.Sprintf(fmtStr, args...)
+	} else {
+		out = fmt.Sprintf(goFmt.String(), outArgs...)
+	}
 	if len(out) > MaxPainlessStringBytes {
 		return "", fmt.Errorf("formatted string exceeds max length (%d bytes)", MaxPainlessStringBytes)
 	}
@@ -15716,6 +15705,23 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 					}
 					if modBI.val.Cmp(big.NewInt(1)) == 0 {
 						return newPainlessBigInteger(big.NewInt(0)), nil
+					}
+					const maxPainlessModPowBitsR81 = 4096
+					if bi.val.BitLen() > maxPainlessModPowBitsR81 || expBI.val.BitLen() > maxPainlessModPowBitsR81 || modBI.val.BitLen() > maxPainlessModPowBitsR81 {
+						return nil, &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("BigInteger.modPow operand exceeds maximum %d bits", maxPainlessModPowBitsR81),
+						}
+					}
+					if params != nil {
+						if budget, okB := params["__eval_budget"].(*evalBudget); okB && budget != nil {
+							chargeSteps := 1 + expBI.val.BitLen()/64
+							for c := 0; c < chargeSteps; c++ {
+								if bErr := budget.step(); bErr != nil {
+									return nil, bErr
+								}
+							}
+						}
 					}
 					base := new(big.Int).Set(bi.val)
 					exp := new(big.Int).Set(expBI.val)

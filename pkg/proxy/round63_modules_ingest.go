@@ -728,10 +728,23 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 	var allDocs []targetDoc
 	corpusDF := make(map[string]int)
 
+	if s.hasAuthConfiguredR68() && mltHTTPReq == nil {
+		return &esast.Query{MatchNone: map[string]any{}}, nil
+	}
+
 	for _, tIdx := range targets {
+		if mltHTTPReq != nil && !s.checkItemRBACR68(mltHTTPReq, tIdx, []string{"read"}) {
+			continue
+		}
 		sch := s.getOrCompileReadOnlySchema(ctx, tIdx)
 		if sch == nil {
 			continue
+		}
+		var dlsFilter *esast.Query
+		if mltHTTPReq != nil {
+			if dlsMap := s.applyDynamicDLSFiltersR67(mltHTTPReq, []string{tIdx}, nil); len(dlsMap) > 0 {
+				dlsFilter = dlsMap[tIdx]
+			}
 		}
 		_ = s.coalescer.FlushTable(ctx, sch.DorisTable)
 		opts := s.transpileOpts
@@ -740,6 +753,7 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 		batchSize := 10000
 		plan, pErr := tr.BuildSearchPlan(&esast.SearchRequest{
 			Size:           &batchSize,
+			Query:          dlsFilter,
 			TrackTotalHits: false,
 		})
 		if pErr != nil {
@@ -754,9 +768,15 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 			if len(rawB) == 0 {
 				rawB = h.Source
 			}
+			if dlsFilter != nil && !s.docMatchesAliasFilter(ctx, tIdx, h.ID, rawB, dlsFilter) {
+				continue
+			}
 			var dm map[string]any
 			if json.Unmarshal(rawB, &dm) != nil || dm == nil {
 				continue
+			}
+			if mltHTTPReq != nil {
+				dm = s.redactDocumentByFLSR68(mltHTTPReq, tIdx, dm)
 			}
 			effFields := mlt.Fields
 			if len(effFields) == 0 {

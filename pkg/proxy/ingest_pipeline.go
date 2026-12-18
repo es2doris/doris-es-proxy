@@ -2158,9 +2158,30 @@ func ingestProcessorStepErrorTypeRound60(s *Server, procType string, procErr err
 	return "illegal_argument_exception"
 }
 
+const (
+	maxIngestProcessorDepthR81 = 16
+	maxIngestProcessorStepsR81 = 10000
+)
+
 func runIngestProcessorList(s *Server, doc map[string]any, procs []any, depth int, trace *[]map[string]any) (bool, bool, error) {
+	steps := 0
+	return runIngestProcessorListBudgetedR81(s, doc, procs, depth, trace, &steps)
+}
+
+func runIngestProcessorListBudgetedR81(s *Server, doc map[string]any, procs []any, depth int, trace *[]map[string]any, steps *int) (bool, bool, error) {
+	if depth > maxIngestProcessorDepthR81 {
+		return false, false, fmt.Errorf("ingest processor nesting depth exceeds max [%d]", maxIngestProcessorDepthR81)
+	}
+	if steps == nil {
+		localSteps := 0
+		steps = &localSteps
+	}
 	mutated := false
 	for procIdx, p := range procs {
+		*steps++
+		if *steps > maxIngestProcessorStepsR81 {
+			return mutated, false, fmt.Errorf("ingest processor execution count exceeds max [%d]", maxIngestProcessorStepsR81)
+		}
 		pMap, ok := p.(map[string]any)
 		if !ok {
 			continue
@@ -2228,7 +2249,7 @@ func runIngestProcessorList(s *Server, doc map[string]any, procs []any, depth in
 			traceLenBefore = len(*trace)
 		}
 		procStart := time.Now()
-		m, dropped, _, _, _, procErr := executeSingleIngestProcessor(s, doc, pMap, depth, trace)
+		m, dropped, _, _, _, procErr := executeSingleIngestProcessorBudgetedR81(s, doc, pMap, depth, trace, steps)
 		if depth == 0 && trace == nil && s != nil {
 			if om, ok := doc["__internal_ingest_orig"].(map[string]any); ok && om != nil {
 				if inlineSim, _ := om["_inline_sim_pipeline"].(bool); !inlineSim {
@@ -2359,7 +2380,7 @@ func runIngestProcessorList(s *Server, doc map[string]any, procs []any, depth in
 				}
 				doc["_ingest"] = ingestMeta
 				mutated = true
-				subMut, subDropped, subErr := runIngestProcessorList(s, doc, onFail, depth+1, trace)
+				subMut, subDropped, subErr := runIngestProcessorListBudgetedR81(s, doc, onFail, depth+1, trace, steps)
 				if subMut {
 					mutated = true
 				}
@@ -2623,7 +2644,8 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 		trace = make([]map[string]any, 0)
 		tracePtr = &trace
 	}
-	mutated, dropped, procErr := runIngestProcessorList(s, doc, procs, 0, tracePtr)
+	ingestSteps := 0
+	mutated, dropped, procErr := runIngestProcessorListBudgetedR81(s, doc, procs, 0, tracePtr, &ingestSteps)
 	delete(doc, "__internal_ingest_rerouted")
 	if dropped {
 		outMeta, outTS := buildOutMeta()
@@ -2649,7 +2671,7 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 				om["_pipeline_stack"] = initStack
 			}
 			mutated = true
-			subMut, subDropped, subErr := runIngestProcessorList(s, doc, pipeOnFail, 1, tracePtr)
+			subMut, subDropped, subErr := runIngestProcessorListBudgetedR81(s, doc, pipeOnFail, 1, tracePtr, &ingestSteps)
 			delete(doc, "__internal_ingest_rerouted")
 			delete(doc, "__internal_ingest_terminated")
 			if subMut {

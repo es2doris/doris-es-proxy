@@ -395,7 +395,22 @@ func (c *StreamLoadClient) SetDiscoveredBEs(beBases []string) {
 	}
 	c.beMu.Lock()
 	c.explicitBEs = validBases
-	c.evictedBEs = nil
+	if len(c.evictedBEs) > 0 {
+		now := time.Now()
+		validSet := make(map[string]struct{}, len(validBases))
+		for _, base := range validBases {
+			validSet[base] = struct{}{}
+		}
+		for ep, until := range c.evictedBEs {
+			_, stillValid := validSet[ep]
+			if !stillValid || !now.Before(until) {
+				delete(c.evictedBEs, ep)
+			}
+		}
+		if len(c.evictedBEs) == 0 {
+			c.evictedBEs = nil
+		}
+	}
 	c.beMu.Unlock()
 	if len(validBases) > 0 {
 		c.cachedBEBase.Store(validBases[0])

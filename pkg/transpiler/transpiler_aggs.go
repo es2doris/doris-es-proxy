@@ -185,10 +185,12 @@ func (t *Transpiler) appendAggBranches(
 			if capSz := t.capBucketSize(termsSpec.Size); capSz > size {
 				size = capSz
 			}
+			useSemiJoin := !spec.IsSignificantTerms() && !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline
 			semiJoinLimit := size
-			if !t.Opts.MultiIndex && simpleOrder && termsSpec.Size > 0 &&
+			if useSemiJoin && termsSpec.Size > 0 &&
 				termsSpec.ShardSize == nil && pushMinDoc <= 1 &&
-				termsSpec.ParsedInclude == nil && termsSpec.ParsedExclude == nil && !hasChildPipeline &&
+				termsSpec.ParsedInclude == nil && termsSpec.ParsedExclude == nil &&
+				b.ESType != "ip" && b.ESType != "version" &&
 				termsSpec.Size < semiJoinLimit {
 				semiJoinLimit = termsSpec.Size
 			}
@@ -244,7 +246,7 @@ func (t *Transpiler) appendAggBranches(
 						if termsExtraWhere != "" {
 							subWhere = termsExtraWhere
 						}
-						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+						if useSemiJoin {
 							subWhere = appendTopTermsSemiJoinWhereR80(subWhere, coalescedElem, semiJoinParentSQL, *subIdx)
 						}
 						dedupIdx := *subIdx
@@ -269,7 +271,7 @@ func (t *Transpiler) appendAggBranches(
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						explodeFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_t` AS `_elem`", arrCol)
 						explodeWhere := fmt.Sprintf("%s`_elem` IS NOT NULL", termsWherePrefix)
-						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+						if useSemiJoin {
 							explodeWhere = appendTopTermsSemiJoinWhereR80(explodeWhere, bucketKeyExpr, semiJoinParentSQL, *subIdx)
 						}
 						dedupIdx := *subIdx
@@ -328,7 +330,7 @@ func (t *Transpiler) appendAggBranches(
 						if termsExtraWhere != "" {
 							subWhere = termsExtraWhere
 						}
-						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+						if useSemiJoin {
 							subWhere = appendTopTermsSemiJoinWhereR80(subWhere, coalescedCol, semiJoinParentSQL, *subIdx)
 						}
 						t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, coalescedCol,
@@ -373,7 +375,7 @@ func (t *Transpiler) appendAggBranches(
 					))
 					if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 						subWhere := fmt.Sprintf("%s%s IS NOT NULL", scalarWherePrefix, rawCol)
-						if !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline {
+						if useSemiJoin {
 							subWhere = appendTopTermsSemiJoinWhereR80(subWhere, bucketKeyExpr, semiJoinParentSQL, *subIdx)
 						}
 						t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, bucketKeyExpr,
@@ -2183,6 +2185,9 @@ func (t *Transpiler) appendAggBranches(
 				if isNumeric {
 					return t.sqlNumericColumnRef(field, nil)
 				}
+				if t.isAutoPartitionDateField(b) {
+					return t.autoPartitionEpochMillisSQLExpr(field, b)
+				}
 				return t.sqlColumnRef(field, true, nil)
 			}
 			for _, srcMap := range spec.Composite.Sources {
@@ -2560,6 +2565,9 @@ func (t *Transpiler) appendAggBranches(
 				}
 			} else {
 				rawCol := t.sqlColumnRef(rtField, true, nil)
+				if rtField != "" && t.isAutoPartitionDateField(b) {
+					rawCol = t.autoPartitionEpochMillisSQLExpr(rtField, b)
+				}
 				col := rawCol
 				if rtField != "" {
 					if effectiveDorisScalarType(b) == schema.DorisBoolean {
@@ -2609,12 +2617,12 @@ func (t *Transpiler) appendAggBranches(
 				mtCountExpr = "COUNT(DISTINCT `_id`)"
 			}
 			havingClause := ""
-			if spec.MultiTerms.MinDocCount != nil && *spec.MultiTerms.MinDocCount > 1 {
+			if !t.Opts.MultiIndex && spec.MultiTerms.MinDocCount != nil && *spec.MultiTerms.MinDocCount > 1 {
 				havingClause = fmt.Sprintf(" HAVING %s >= %d", mtCountExpr, *spec.MultiTerms.MinDocCount)
 			}
 			orderBySQL, needsPostSort := compileMultiTermsOrderByR65(spec.MultiTerms.Order)
 			effSize := size
-			if needsPostSort && t.maxAggBuckets() > effSize {
+			if (needsPostSort || t.Opts.MultiIndex) && t.maxAggBuckets() > effSize {
 				effSize = t.maxAggBuckets()
 			}
 			*subIdx++
@@ -2908,6 +2916,12 @@ func (t *Transpiler) appendValueCountAggBranchWithMissingAndScript(branches *[]s
 		return
 	}
 	col := t.sqlColumnRef(effField, true, nil)
+	if effField != "" {
+		_, vb := t.resolveFieldInNestedCtx(effField, true, nil)
+		if t.isAutoPartitionDateField(vb) {
+			col = t.autoPartitionEpochMillisSQLExpr(effField, vb)
+		}
+	}
 	if missing != nil && effField != "" {
 		col = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", col, quoteStr(formatMissingScalar(missing)))
 	}
@@ -3189,6 +3203,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					var col string
 					if rateField != "" {
 						col = t.sqlColumnRef(rateField, true, nctx)
+						if _, rb := t.resolveFieldInNestedCtx(rateField, true, nctx); (nctx == nil || nctx.elemVar == "") && t.isAutoPartitionDateField(rb) {
+							col = t.autoPartitionEpochMillisSQLExpr(rateField, rb)
+						}
 					}
 					if subSpec.Rate.Script != nil {
 						if scriptExpr, ok := t.compilePolymorphicScriptExpr(subSpec.Rate.Script, rateField, col, nctx); ok {
@@ -3738,6 +3755,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				))
 			} else {
 				col := t.sqlColumnRef(effVCField, true, nctx)
+				if (nctx == nil || nctx.elemVar == "") && effVCField != "" && t.isAutoPartitionDateField(b) {
+					col = t.autoPartitionEpochMillisSQLExpr(effVCField, b)
+				}
 				subWhere := whereClause
 				if isExplodedNested(b, effVCField) {
 					subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
@@ -3798,6 +3818,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				))
 			} else {
 				col := t.sqlColumnRef(effCardField, true, nctx)
+				if (nctx == nil || nctx.elemVar == "") && effCardField != "" && t.isAutoPartitionDateField(b) {
+					col = t.autoPartitionEpochMillisSQLExpr(effCardField, b)
+				}
 				subWhere := whereClause
 				if isExplodedNested(b, effCardField) {
 					subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
@@ -3897,7 +3920,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				}
 			} else {
 				col := t.sqlColumnRef(effSubField, true, nctx)
-				if (nctx == nil || nctx.elemVar == "") && b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effSubField != "" {
+				if (nctx == nil || nctx.elemVar == "") && effSubField != "" && t.isAutoPartitionDateField(b) {
+					col = t.autoPartitionEpochMillisSQLExpr(effSubField, b)
+				} else if (nctx == nil || nctx.elemVar == "") && b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effSubField != "" {
 					col = t.sqlTypedColumnRef(effSubField, uint64(math.MaxUint64), true, nctx)
 				}
 				if subTerms.Script == nil && effSubField != "" {
@@ -5067,14 +5092,27 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 }
 
 func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.FieldBinding) string {
-	const defaultOrder = "`_doc_count` DESC, `_bucket_key` ASC"
-	if termsSpec == nil || termsSpec.Order == nil {
-		return defaultOrder
-	}
 	isNumericKey := false
 	switch strings.ToLower(strings.TrimSpace(b.ESType)) {
 	case "byte", "short", "integer", "long", "unsigned_long", "float", "half_float", "scaled_float", "double", "date", "date_nanos":
 		isNumericKey = true
+	}
+	keyOrderForDir := func(dir string) string {
+		if !isNumericKey {
+			return "`_bucket_key` " + dir
+		}
+		switch strings.ToLower(strings.TrimSpace(b.ESType)) {
+		case "unsigned_long":
+			return "TRY_CAST(`_bucket_key` AS LARGEINT) " + dir + ", `_bucket_key` " + dir
+		case "byte", "short", "integer", "long":
+			return "TRY_CAST(`_bucket_key` AS BIGINT) " + dir + ", `_bucket_key` " + dir
+		default:
+			return "TRY_CAST(`_bucket_key` AS DOUBLE) " + dir + ", `_bucket_key` " + dir
+		}
+	}
+	defaultOrder := "`_doc_count` DESC, " + keyOrderForDir("ASC")
+	if termsSpec == nil || termsSpec.Order == nil {
+		return defaultOrder
 	}
 	var pairs []map[string]any
 	switch ov := termsSpec.Order.(type) {
@@ -5112,18 +5150,7 @@ func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.Field
 				parts = append(parts, "`_doc_count` "+dir)
 			case "_key", "_term":
 				hasKey = true
-				if isNumericKey {
-					switch strings.ToLower(strings.TrimSpace(b.ESType)) {
-					case "unsigned_long":
-						parts = append(parts, "TRY_CAST(`_bucket_key` AS LARGEINT) "+dir+", `_bucket_key` "+dir)
-					case "byte", "short", "integer", "long":
-						parts = append(parts, "TRY_CAST(`_bucket_key` AS BIGINT) "+dir+", `_bucket_key` "+dir)
-					default:
-						parts = append(parts, "TRY_CAST(`_bucket_key` AS DOUBLE) "+dir+", `_bucket_key` "+dir)
-					}
-				} else {
-					parts = append(parts, "`_bucket_key` "+dir)
-				}
+				parts = append(parts, keyOrderForDir(dir))
 			default:
 				return defaultOrder
 			}
@@ -5133,7 +5160,7 @@ func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.Field
 		return defaultOrder
 	}
 	if !hasKey {
-		parts = append(parts, "`_bucket_key` ASC")
+		parts = append(parts, keyOrderForDir("ASC"))
 	}
 	return strings.Join(parts, ", ")
 }

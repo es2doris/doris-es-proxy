@@ -2644,7 +2644,30 @@ func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSche
 		}
 	}
 	ts := time.Now().UTC().Add(time.Second).Truncate(time.Millisecond)
+	if s != nil {
+		ms := ts.UnixMilli()
+		for {
+			cur := atomic.LoadInt64(&s.lastBackfillCutoffMs)
+			if ms <= cur {
+				ms = cur + 1
+			}
+			if atomic.CompareAndSwapInt64(&s.lastBackfillCutoffMs, cur, ms) {
+				ts = time.UnixMilli(ms).UTC()
+				break
+			}
+		}
+	}
 	return ts, ts.Format("2006-01-02 15:04:05.000")
+}
+
+func (s *Server) canUseWriteBeforePruneR81(sc *schema.IndexSchema) bool {
+	if s == nil || s.backend == nil || !backfillNeedsPostPruneR79(sc) {
+		return false
+	}
+	_, ok := s.backend.(interface {
+		DeleteDocsByIDsBeforeR79(ctx context.Context, dbName, table string, ids []string, cutoff time.Time) error
+	})
+	return ok
 }
 
 func dedupBackfillHitsByIDR80(hits []HitRow) []HitRow {
@@ -4837,23 +4860,48 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.RLock()
-		pol, exists := s.enrichPolicies[name]
+		var polCopy map[string]any
+		if pol := s.enrichPolicies[name]; pol != nil {
+			polCopy = deepCloneDocMap(pol)
+		}
 		s.mu.RUnlock()
-		if !exists {
+		if polCopy == nil {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "enrich policy ["+name+"] not found")
 			return
 		}
 		getEnrichExecSearchesCounterR64(s).Add(1)
-		pIdx, _, _, _, pQuery := extractEnrichPolicyMeta(pol)
+		pIdx, _, _, _, pQuery := extractEnrichPolicyMeta(polCopy)
+		execCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+			httpReq: r,
+			isES8:   s.isES8Mode(r),
+		})
 		snapshotDocs := make([]map[string]any, 0)
 		for _, idxPat := range pIdx {
-			for _, targetIdx := range s.resolveTargetIndices(idxPat) {
+			resolvedTargets := s.resolveTargetIndices(idxPat)
+			if s.hasAuthConfiguredR68() {
+				if !s.checkItemRBACR68(r, idxPat, []string{"read", "manage", "all"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:data/read/search] is unauthorized for enrich policy [%s] on indices [%s]", name, idxPat))
+					return
+				}
+				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, idxPat, resolvedTargets, []string{"read", "manage", "all"})
+				if rbacSt != 0 {
+					writeESError(w, rbacSt, rbacET, rbacER)
+					return
+				}
+				resolvedTargets = authTargets
+			}
+			for _, targetIdx := range resolvedTargets {
 				scanLimit := 10000
-				resp, _, errType, _ := s.executeSearchRequest(r.Context(), targetIdx, &esast.SearchRequest{
+				resp, respSt, errType, errRsn := s.executeSearchRequest(execCtx, targetIdx, &esast.SearchRequest{
 					Query: pQuery,
 					Size:  &scanLimit,
 				})
 				if errType != "" {
+					if respSt == http.StatusUnauthorized || respSt == http.StatusForbidden {
+						writeESError(w, respSt, errType, errRsn)
+						return
+					}
 					continue
 				}
 				if hitsEnv, ok := resp["hits"].(map[string]any); ok {
@@ -4887,9 +4935,11 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 		var persistedPol map[string]any
 		s.mu.Lock()
 		if curPol := s.enrichPolicies[name]; curPol != nil {
-			curPol["__snapshot_docs"] = snapshotDocs
-			curPol["__executed"] = true
-			persistedPol = deepCloneDocMap(curPol)
+			updatedPol := deepCloneDocMap(curPol)
+			updatedPol["__snapshot_docs"] = snapshotDocs
+			updatedPol["__executed"] = true
+			s.enrichPolicies[name] = updatedPol
+			persistedPol = deepCloneDocMap(updatedPol)
 		}
 		s.mu.Unlock()
 		if persistedPol != nil {
@@ -4980,6 +5030,20 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 		if len(pIdx) == 0 {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[indices] must not be empty")
 			return
+		}
+		if s.hasAuthConfiguredR68() {
+			for _, idxPat := range pIdx {
+				if !s.checkItemRBACR68(r, idxPat, []string{"read", "manage", "all"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:data/read/search] is unauthorized for enrich policy [%s] on indices [%s]", name, idxPat))
+					return
+				}
+				resolvedTargets := s.resolveTargetIndices(idxPat)
+				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, idxPat, resolvedTargets, []string{"read", "manage", "all"}); rbacSt != 0 {
+					writeESError(w, rbacSt, rbacET, rbacER)
+					return
+				}
+			}
 		}
 		if strings.TrimSpace(pMF) == "" {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[match_field] must not be empty")
@@ -5422,18 +5486,23 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 	hadConfiguredSource := false
 	if s != nil && policyName != "" {
 		s.mu.RLock()
-		pol := s.enrichPolicies[policyName]
+		var polCopy map[string]any
+		if pol := s.enrichPolicies[policyName]; pol != nil {
+			polCopy = deepCloneDocMap(pol)
+		}
 		s.mu.RUnlock()
-		if pol == nil {
+		if polCopy == nil {
 			_ = s.syncCatalogFromBackend(context.Background())
 			s.mu.RLock()
-			pol = s.enrichPolicies[policyName]
+			if pol := s.enrichPolicies[policyName]; pol != nil {
+				polCopy = deepCloneDocMap(pol)
+			}
 			s.mu.RUnlock()
 		}
-		if pol != nil {
-			polRef = pol
+		if polCopy != nil {
+			polRef = polCopy
 			hadConfiguredSource = true
-			pIdx, pMF, pEF, pType, pQuery := extractEnrichPolicyMeta(pol)
+			pIdx, pMF, pEF, pType, pQuery := extractEnrichPolicyMeta(polCopy)
 			policyIndices = pIdx
 			if matchField == "" && pMF != "" {
 				matchField = pMF
@@ -5441,7 +5510,7 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			enrichFields = pEF
 			policyType = pType
 			policyQuery = pQuery
-			snapshotDocs, policyExecuted = extractEnrichSnapshotDocsRound59(pol)
+			snapshotDocs, policyExecuted = extractEnrichSnapshotDocsRound59(polCopy)
 		}
 	}
 	shapeRel := resolveEnrichShapeRelationRound59(specMap, polRef)
@@ -5486,27 +5555,6 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			}
 		}
 	}
-	if len(matches) == 0 && len(snapshotDocs) > 0 {
-		for _, srcMap := range snapshotDocs {
-			if len(matches) >= maxMatches {
-				break
-			}
-			switch policyType {
-			case "range":
-				if enrichDocMatchesRangeValue(srcMap, matchField, val) {
-					matches = append(matches, srcMap)
-				}
-			case "geo_match":
-				if enrichDocMatchesGeoValueRound59(srcMap, matchField, val, shapeRel) {
-					matches = append(matches, srcMap)
-				}
-			default:
-				if enrichDocMatchesExactValue(srcMap, matchField, val) {
-					matches = append(matches, srcMap)
-				}
-			}
-		}
-	}
 	enrichCtx := context.Background()
 	var enrichReq *http.Request
 	if doc != nil {
@@ -5531,6 +5579,60 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			})
 		}
 	}
+	if len(matches) == 0 && len(snapshotDocs) > 0 {
+		useSnapshotDocs := true
+		snapshotFLSIdx := ""
+		if s != nil && len(policyIndices) > 0 && enrichReq != nil {
+			for _, pIdxPat := range policyIndices {
+				if pIdxPat == "" {
+					continue
+				}
+				if !s.checkItemRBACR68(enrichReq, pIdxPat, []string{"read", "manage", "all"}) {
+					return false, fmt.Errorf("security_exception: unauthorized enrich access to indices [%s]", pIdxPat)
+				}
+				pTargets := s.resolveTargetIndices(pIdxPat)
+				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(enrichReq, pIdxPat, pTargets, []string{"read", "manage", "all"})
+				if rbacSt != 0 {
+					return false, fmt.Errorf("%s: %s", rbacET, rbacER)
+				}
+				if len(authTargets) > 0 {
+					if snapshotFLSIdx == "" {
+						snapshotFLSIdx = authTargets[0]
+					}
+					if len(s.applyDynamicDLSFiltersR67(enrichReq, authTargets, nil)) > 0 {
+						useSnapshotDocs = false
+						policyExecuted = false
+						break
+					}
+				}
+			}
+		}
+		if useSnapshotDocs {
+			for _, srcMap := range snapshotDocs {
+				if len(matches) >= maxMatches {
+					break
+				}
+				evalDoc := srcMap
+				if s != nil && enrichReq != nil && snapshotFLSIdx != "" {
+					evalDoc = s.redactDocumentByFLSR68(enrichReq, snapshotFLSIdx, evalDoc)
+				}
+				switch policyType {
+				case "range":
+					if enrichDocMatchesRangeValue(evalDoc, matchField, val) {
+						matches = append(matches, evalDoc)
+					}
+				case "geo_match":
+					if enrichDocMatchesGeoValueRound59(evalDoc, matchField, val, shapeRel) {
+						matches = append(matches, evalDoc)
+					}
+				default:
+					if enrichDocMatchesExactValue(evalDoc, matchField, val) {
+						matches = append(matches, evalDoc)
+					}
+				}
+			}
+		}
+	}
 	if len(matches) == 0 && !policyExecuted && s != nil && len(policyIndices) > 0 {
 		candIndices := append([]string(nil), policyIndices...)
 		seenCand := make(map[string]bool, len(candIndices))
@@ -5539,6 +5641,9 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 				continue
 			}
 			seenCand[cIdx] = true
+			if enrichReq != nil && !s.checkItemRBACR68(enrichReq, cIdx, []string{"read", "manage", "all"}) {
+				return false, fmt.Errorf("security_exception: unauthorized enrich access to indices [%s]", cIdx)
+			}
 			targets := s.resolveTargetIndices(cIdx)
 			if len(targets) == 0 {
 				continue
@@ -5672,10 +5777,13 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 			}
 			if len(matches) == 0 {
 				scanLimit := 1000
-				scanResp, _, scanErr, _ := s.executeSearchRequest(context.Background(), cIdx, &esast.SearchRequest{
+				scanResp, scanSt, scanErr, scanRsn := s.executeSearchRequest(enrichCtx, cIdx, &esast.SearchRequest{
 					Query: policyQuery,
 					Size:  &scanLimit,
 				})
+				if scanErr != "" && (scanSt == http.StatusUnauthorized || scanSt == http.StatusForbidden) {
+					return false, fmt.Errorf("%s: %s", scanErr, scanRsn)
+				}
 				if scanErr == "" {
 					extractExactHitsFromResp(scanResp)
 				}

@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound43_F1_F2_F8_F9_F15_F16_F17_F18_F19_F20_SearchSortGeoAggsAndCollapse(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -271,6 +272,7 @@ func TestRound43_F1_F2_F8_F9_F15_F16_F17_F18_F19_F20_SearchSortGeoAggsAndCollaps
 }
 
 func TestRound43_F11_F12_F13_F14_DorisArrayExistsRewriteCacheKeyCatHealthAndMultiTargetCount(t *testing.T) {
+	t.Parallel()
 	// F11: rewriteDorisArrayExists rewrites multiple and nested array_exists calls without corrupting string literals
 	inSQL := `SELECT * FROM t WHERE array_exists(x -> x = 'array_exists(y -> y, a)', col1) AND NOT array_exists(z -> array_exists(w -> w > 0, z), col2)`
 	outSQL := rewriteDorisArrayExists(inSQL)
@@ -324,6 +326,7 @@ func TestRound43_F11_F12_F13_F14_DorisArrayExistsRewriteCacheKeyCatHealthAndMult
 }
 
 func TestRound43_F24_F25_F26_F27_F28_F29_F30_MutationPathsIngestAndReindex(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

@@ -28,6 +28,7 @@ import (
 )
 
 func TestRound49KnnSearchCatDataStreamsAndAdminEndpoints(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Create index with dense_vector and index docs for _knn_search
@@ -103,6 +104,7 @@ func TestRound49KnnSearchCatDataStreamsAndAdminEndpoints(t *testing.T) {
 }
 
 func TestRound49SnapshotLifecycleAndSimulateTemplates(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Snapshot repository & snapshot lifecycle
@@ -205,6 +207,7 @@ func TestRound49SnapshotLifecycleAndSimulateTemplates(t *testing.T) {
 }
 
 func TestRound49JoinScoreModeInnerHitsAndRankEvalMetrics(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Join family: has_child score_mode + inner_hits + min_children, has_parent score + inner_hits, ignore_unmapped
@@ -297,6 +300,7 @@ func TestRound49JoinScoreModeInnerHitsAndRankEvalMetrics(t *testing.T) {
 }
 
 func TestRound49DeepCoverageEndpointsScriptsNamedAndPercolate(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Snapshot root, wildcards, comma lists, _status, error paths, method checks
@@ -521,6 +525,7 @@ func TestRound49DeepCoverageEndpointsScriptsNamedAndPercolate(t *testing.T) {
 }
 
 func TestRound50ProxyAndIngestFindings(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// F1: _termvectors & _mtermvectors method validation and _index preservation with ids
@@ -865,6 +870,7 @@ func TestRound50ProxyAndIngestFindings(t *testing.T) {
 }
 
 func TestRound51_ProxyAndComplianceFeatures(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// F0: Data stream migration & GET /_data_stream/{name} 404
@@ -1211,6 +1217,7 @@ func TestRound51_ProxyAndComplianceFeatures(t *testing.T) {
 }
 
 func TestRound52_ProxyAndIngestFeatures(t *testing.T) {
+	t.Parallel()
 	srv, handler := newTestServerWithMock(t)
 
 	// --- F2: Index Blocks API & Stateful Read/Write/Metadata Block Enforcement ---
@@ -1684,6 +1691,7 @@ func TestRound52_ProxyAndIngestFeatures(t *testing.T) {
 }
 
 func TestRound53_ProxyAndIngestFeatures(t *testing.T) {
+	t.Parallel()
 	srv, handler := newTestServerWithMock(t)
 
 	// 1. F2: Synonyms Management API (/_synonyms & /_synonyms/{id}/*)

@@ -2604,37 +2604,44 @@ func eqlTargetColTypesR79(s *Server, ctx context.Context, targetIndex string) ma
 }
 
 func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth int) (any, bool) {
+	dsl, ok, _ := translateEQLExprToESDSLWithExactR81(expr, colTypes, depth)
+	return dsl, ok
+}
+
+func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]string, depth int) (any, bool, bool) {
 	if expr == nil || depth > maxExprDepthR74 {
-		return nil, false
+		return nil, false, false
 	}
 	switch e := expr.(type) {
 	case *eqlNotExpr:
-		sub, ok := translateEQLExprToESDSLR79(e.sub, colTypes, depth+1)
-		if !ok {
-			return nil, false
+		sub, ok, exact := translateEQLExprToESDSLWithExactR81(e.sub, colTypes, depth+1)
+		if !ok || !exact {
+			return nil, false, false
 		}
-		return negateESQLDSLNode3VLR79(sub, depth+1)
+		neg, okN := negateESQLDSLNode3VLR79(sub, depth+1)
+		return neg, okN, okN
 	case *eqlInExpr:
 		fe, okF := e.left.(*eqlFieldExpr)
 		if !okF || fe == nil || len(e.list) == 0 {
-			return nil, false
+			return nil, false, false
 		}
 		vals := make([]any, 0, len(e.list))
 		for _, item := range e.list {
 			lit, okL := item.(*eqlLitExpr)
 			if !okL || lit == nil || lit.val == nil {
-				return nil, false
+				return nil, false, false
 			}
 			vals = append(vals, lit.val)
 		}
-		return buildInDSLPredicateR72(fe.name, vals, e.negate, colTypes)
+		dsl, ok := buildInDSLPredicateR72(fe.name, vals, e.negate, colTypes)
+		return dsl, ok, ok
 	case *eqlBinExpr:
 		opUpper := strings.ToUpper(strings.TrimSpace(e.op))
 		switch opUpper {
 		case "AND":
 			var must []any
-			lQ, lOK := translateEQLExprToESDSLR79(e.left, colTypes, depth+1)
-			rQ, rOK := translateEQLExprToESDSLR79(e.right, colTypes, depth+1)
+			lQ, lOK, lExact := translateEQLExprToESDSLWithExactR81(e.left, colTypes, depth+1)
+			rQ, rOK, rExact := translateEQLExprToESDSLWithExactR81(e.right, colTypes, depth+1)
 			if lOK && lQ != nil {
 				must = append(must, lQ)
 			}
@@ -2642,25 +2649,26 @@ func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth 
 				must = append(must, rQ)
 			}
 			if len(must) == 0 {
-				return nil, false
+				return nil, false, false
 			}
+			exact := lOK && rOK && lExact && rExact
 			if len(must) == 1 {
-				return must[0], true
+				return must[0], true, exact
 			}
-			return map[string]any{"bool": map[string]any{"must": must}}, true
+			return map[string]any{"bool": map[string]any{"must": must}}, true, exact
 		case "OR":
-			lQ, lOK := translateEQLExprToESDSLR79(e.left, colTypes, depth+1)
-			rQ, rOK := translateEQLExprToESDSLR79(e.right, colTypes, depth+1)
+			lQ, lOK, lExact := translateEQLExprToESDSLWithExactR81(e.left, colTypes, depth+1)
+			rQ, rOK, rExact := translateEQLExprToESDSLWithExactR81(e.right, colTypes, depth+1)
 			if !lOK || !rOK || lQ == nil || rQ == nil {
-				return nil, false
+				return nil, false, false
 			}
 			return map[string]any{
 				"bool": map[string]any{
 					"should":               []any{lQ, rQ},
 					"minimum_should_match": 1,
 				},
-			}, true
-		case "LIKE", "RLIKE":
+			}, true, lExact && rExact
+		case "LIKE", "RLIKE", "REGEX", ":":
 			if f, okF := e.left.(*eqlFieldExpr); okF && f != nil {
 				if l, okL := e.right.(*eqlLitExpr); okL && l != nil {
 					if pat, okS := l.val.(string); okS && pat != "" {
@@ -2670,13 +2678,17 @@ func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth 
 							if ft == "text" {
 								if _, hasKW := colTypes[f.name+".keyword"]; hasKW {
 									targetField = f.name + ".keyword"
+								} else {
+									targetField = ""
 								}
 							}
-							if opUpper == "LIKE" {
-								wc := convertSQLLikeToLuceneWildcardR72(pat)
-								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc}}}, true
+							if targetField != "" {
+								if opUpper == "LIKE" || opUpper == ":" {
+									wc := convertESQLLikeToLuceneWildcardR72(pat)
+									return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc, "case_insensitive": true}}}, true, true
+								}
+								return map[string]any{"regexp": map[string]any{targetField: pat}}, true, true
 							}
-							return map[string]any{"regexp": map[string]any{targetField: pat}}, true
 						}
 					}
 				}
@@ -2684,12 +2696,14 @@ func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth 
 		case "==", "=", "!=", "<", "<=", ">", ">=":
 			if f, okF := e.left.(*eqlFieldExpr); okF && f != nil {
 				if l, okL := e.right.(*eqlLitExpr); okL && l != nil && l.val != nil {
-					return buildComparisonDSLPredicateR72(f.name, opUpper, l.val, colTypes)
+					dsl, ok := buildComparisonDSLPredicateR72(f.name, opUpper, l.val, colTypes)
+					return dsl, ok, ok
 				}
 			}
 			if f, okF := e.right.(*eqlFieldExpr); okF && f != nil {
 				if l, okL := e.left.(*eqlLitExpr); okL && l != nil && l.val != nil {
-					return buildComparisonDSLPredicateR72(f.name, reverseComparisonOpR72(opUpper), l.val, colTypes)
+					dsl, ok := buildComparisonDSLPredicateR72(f.name, reverseComparisonOpR72(opUpper), l.val, colTypes)
+					return dsl, ok, ok
 				}
 			}
 		}
@@ -2714,11 +2728,11 @@ func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth 
 							esc := escapeLuceneWildcardLiteralR80(needle)
 							switch fnLower {
 							case "startswith":
-								return map[string]any{"prefix": map[string]any{targetField: map[string]any{"value": needle}}}, true
+								return map[string]any{"prefix": map[string]any{targetField: map[string]any{"value": needle}}}, true, true
 							case "endswith":
-								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": "*" + esc}}}, true
+								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": "*" + esc}}}, true, true
 							case "stringcontains":
-								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": "*" + esc + "*"}}}, true
+								return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": "*" + esc + "*"}}}, true, true
 							}
 						}
 					}
@@ -2726,7 +2740,7 @@ func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth 
 			}
 		}
 	}
-	return nil, false
+	return nil, false, false
 }
 
 func escapeLuceneWildcardLiteralR80(s string) string {
@@ -2742,6 +2756,27 @@ func escapeLuceneWildcardLiteralR80(s string) string {
 	return sb.String()
 }
 
+func buildEQLStagePushdownR81(st eqlStageSpec, colTypes map[string]string) (any, bool) {
+	var parts []any
+	if st.category != "" && !strings.EqualFold(st.category, "any") {
+		if catQ, okC := buildComparisonDSLPredicateR72("event.category", "==", st.category, colTypes); okC && catQ != nil {
+			parts = append(parts, catQ)
+		}
+	}
+	if st.where != nil {
+		if q, ok, _ := translateEQLExprToESDSLWithExactR81(st.where, colTypes, 0); ok && q != nil {
+			parts = append(parts, q)
+		}
+	}
+	if len(parts) == 0 {
+		return nil, false
+	}
+	if len(parts) == 1 {
+		return parts[0], true
+	}
+	return map[string]any{"bool": map[string]any{"must": parts}}, true
+}
+
 func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST) any {
 	if s == nil || ast == nil || ast.untilStage != nil || len(ast.absentAfter) > 0 {
 		return nil
@@ -2751,10 +2786,7 @@ func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string
 		return nil
 	}
 	if !ast.isSequence {
-		if ast.single.where == nil {
-			return nil
-		}
-		q, ok := translateEQLExprToESDSLR79(ast.single.where, colTypes, 0)
+		q, ok := buildEQLStagePushdownR81(ast.single, colTypes)
 		if !ok {
 			return nil
 		}
@@ -2765,10 +2797,7 @@ func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string
 	}
 	var branches []any
 	for _, st := range ast.stages {
-		if st.where == nil {
-			return nil
-		}
-		q, ok := translateEQLExprToESDSLR79(st.where, colTypes, 0)
+		q, ok := buildEQLStagePushdownR81(st, colTypes)
 		if !ok || q == nil {
 			return nil
 		}

@@ -304,6 +304,7 @@ type Server struct {
 	totalHTTPRequests    int64
 	autoPromoteThreshold int64
 	lastSeqVersion       int64
+	lastBackfillCutoffMs int64
 
 	authMu        sync.RWMutex
 	basicAuthUser string

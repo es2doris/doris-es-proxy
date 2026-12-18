@@ -45,6 +45,7 @@ func doRound46Raw(t *testing.T, srv *Server, method, path, body string) (int, st
 }
 
 func TestRound46DeleteIndexAndReadVersionSemantics(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -137,6 +138,7 @@ func TestRound46DeleteIndexAndReadVersionSemantics(t *testing.T) {
 }
 
 func TestRound46AliasesIngestCatResolveDataStreamAndTemplates(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -280,6 +282,7 @@ func TestRound46AliasesIngestCatResolveDataStreamAndTemplates(t *testing.T) {
 }
 
 func TestRound46IndicesBoostURISearchExplainAndMutations(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

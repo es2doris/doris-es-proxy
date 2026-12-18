@@ -4607,6 +4607,24 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 					return
 				}
 			}
+			if s.hasAuthConfiguredR68() {
+				p := securityPrincipalFromRequestR67(r)
+				isFixtureBypass := s.AllowTestFixtureAuth() && p != nil && (p.username == "entsearch-admin" || p.username == "entsearch-superuser")
+				if !isFixtureBypass {
+					for _, idxPat := range indices {
+						if !s.checkItemRBACR68(r, idxPat, []string{"read", "manage", "all"}) {
+							writeESError(w, http.StatusForbidden, "security_exception",
+								fmt.Sprintf("action [indices:admin/xpack/application/search_application/put] is unauthorized for indices [%s]", idxPat))
+							return
+						}
+						resolved := s.resolveTargetIndices(idxPat)
+						if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, idxPat, resolved, []string{"read", "manage", "all"}); rbacSt != 0 {
+							writeESError(w, rbacSt, rbacET, rbacER)
+							return
+						}
+					}
+				}
+			}
 			if tmplRaw, hasTmpl := body["template"]; hasTmpl && tmplRaw != nil {
 				tmplMap, okT := tmplRaw.(map[string]any)
 				if !okT {
@@ -4633,6 +4651,12 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			}
 			isCreateOnly := isTruthyBoolQueryParam(r, "create")
 			s.mu.Lock()
+			if s.indices[appName] != nil || s.dataStreams[appName] != nil || (len(s.aliases[appName]) > 0 && s.searchApplications[appName] == nil) {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "invalid_alias_name_exception",
+					fmt.Sprintf("search application [%s] collides with an existing index, data stream, or alias", appName))
+				return
+			}
 			if isCreateOnly {
 				if _, exists := s.searchApplications[appName]; exists {
 					s.mu.Unlock()
@@ -4825,6 +4849,11 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			if len(idxList) == 0 {
 				writeESError(w, http.StatusBadRequest, "action_request_validation_exception",
 					fmt.Sprintf("search application [%s] has no configured indices", appName))
+				return
+			}
+			if s.hasAuthConfiguredR68() && s.isCallerUnauthorizedForSearchAppIndicesR81(r, appName, idxList) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:data/read/search] is unauthorized for search application [%s]", appName))
 				return
 			}
 			r2 := r.Clone(withSearchAppAuthorizedCtxR68(r.Context()))

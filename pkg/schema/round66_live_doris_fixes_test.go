@@ -31,15 +31,26 @@ func assertAlterColumnsBeforeIndexesR66(t *testing.T, stmts []string) {
 		t.Fatalf("expected non-empty ALTER statements")
 	}
 	seenAddIndex := false
+	seenBuildIndex := false
 	for i, stmt := range stmts {
-		upper := strings.ToUpper(stmt)
+		upper := strings.ToUpper(strings.TrimSpace(stmt))
+		if strings.HasPrefix(upper, "BUILD INDEX ") {
+			if !seenAddIndex {
+				t.Fatalf("expected BUILD INDEX after ADD INDEX, but stmt[%d] %q appeared before ADD INDEX in %v", i, stmt, stmts)
+			}
+			seenBuildIndex = true
+			continue
+		}
 		isAddIndex := strings.Contains(upper, " ADD INDEX ")
 		if isAddIndex {
+			if seenBuildIndex {
+				t.Fatalf("expected ADD INDEX before BUILD INDEX, but stmt[%d] %q appeared after BUILD INDEX in %v", i, stmt, stmts)
+			}
 			seenAddIndex = true
 			continue
 		}
-		if seenAddIndex {
-			t.Fatalf("expected all ADD/MODIFY COLUMN and DROP INDEX statements before ADD INDEX, but stmt[%d] %q appeared after ADD INDEX in %v", i, stmt, stmts)
+		if seenAddIndex || seenBuildIndex {
+			t.Fatalf("expected all ADD/MODIFY COLUMN and DROP INDEX statements before ADD INDEX/BUILD INDEX, but stmt[%d] %q appeared after in %v", i, stmt, stmts)
 		}
 	}
 	if !seenAddIndex {

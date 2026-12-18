@@ -814,7 +814,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 	}
 	now := time.Now()
 	if s.bm25Cache != nil && mode == BM25ModeAuto && req.AliasFilter == nil {
-		if totalRows, over := s.bm25Cache.getOverRowCap(bm25TablePrefixR67(dbName, idxSchema.DorisTable), now); over && totalRows <= 0 {
+		if _, over := s.bm25Cache.getOverRowCap(bm25TablePrefixR67(dbName, idxSchema.DorisTable), now); over {
 			s.RecordBM25ScanMetric("skipped_over_row_cap")
 			return
 		}
@@ -824,6 +824,16 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		len(req.Rescore) == 0 &&
 		(req.PostFilter == nil || !queryUsesFulltextBM25ScoringR78(req.PostFilter))) {
 		return
+	}
+	if req.MinScore == nil && len(req.Rescore) == 0 && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) {
+		if req.Size != nil && *req.Size == 0 {
+			return
+		}
+		trackScores := req.TrackScores != nil && *req.TrackScores
+		if len(req.Sort) > 0 && !sortSpecsUseScore(req.Sort) && !trackScores &&
+			(req.Collapse == nil || len(req.Collapse.InnerHits) == 0) {
+			return
+		}
 	}
 
 	rawReqs := transpiler.CollectBM25QueryRequirements(req, idxSchema, *opts)
@@ -1074,6 +1084,33 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		return
 	}
 	mergeBM25StatsIntoOptsR67(opts, rawReqs, resStats)
+}
+
+func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
+	for _, spec := range aggs {
+		if spec.Sampler != nil || spec.DiversifiedSampler != nil {
+			return true
+		}
+		if spec.TopHits != nil {
+			trackScores := spec.TopHits.TrackScores != nil && *spec.TopHits.TrackScores
+			if trackScores || len(spec.TopHits.Sort) == 0 || sortSpecsUseScore(spec.TopHits.Sort) {
+				return true
+			}
+		}
+		if spec.BucketSort != nil && len(spec.BucketSort.Sort) > 0 && sortSpecsUseScore(spec.BucketSort.Sort) {
+			return true
+		}
+		if spec.ScriptedMetric != nil {
+			return true
+		}
+		if len(spec.Aggs) > 0 && aggsNeedBM25ScoreR81(spec.Aggs) {
+			return true
+		}
+		if len(spec.Aggregations) > 0 && aggsNeedBM25ScoreR81(spec.Aggregations) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) formatBM25MetricLabelsSummary() string {

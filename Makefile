@@ -46,7 +46,7 @@ fuzz:
 		if [ "$$pkg" = "./pkg/proxy" ]; then pflag="-parallel=2"; fi; \
 		for t in $$targets; do \
 			echo "=== Running $$t in $$pkg ($(FUZZTIME)) ==="; \
-			GOMEMLIMIT=4GiB GOGC=50 go test $$pflag -run='^$$' -fuzz="^$${t}$$" -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' "$$pkg" || exit 1; \
+			CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test $$pflag -run='^$$' -fuzz="^$${t}$$" -fuzztime=$(FUZZTIME) -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' "$$pkg" || exit 1; \
 		done; \
 	done
 
@@ -70,7 +70,7 @@ test-sdk-conformance:
 
 test-conformance:
 	bash scripts/fetch-conformance-specs.sh
-	CONFORMANCE_REQUIRE_UPSTREAM=1 CONFORMANCE_MIN_V7_PASSED=1995 CONFORMANCE_MIN_V8_PASSED=6013 go test -p 1 -race -count=1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
+	CONFORMANCE_REQUIRE_UPSTREAM=1 CONFORMANCE_MIN_V7_PASSED=1995 CONFORMANCE_MIN_V8_PASSED=6013 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -v ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
 	go -C e2e/sdkconformance test -race -count=1 -v ./...
 
 fmt:

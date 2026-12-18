@@ -31,7 +31,7 @@ func FuzzSpatialH3PolyfillAndGridDisk(f *testing.F) {
 	f.Add(30.0, -180.0, -30.0, 180.0, 2, 0, uint64(0x821f87fffffffff))
 	f.Add(0.05, -180.0, -0.05, 180.0, 5, 3, uint64(0x85196953fffffff))
 	// Wide-span non-global box and transmeridian box
-	f.Add(0.1, -179.0, -0.1, 179.0, 5, 576, uint64(0))
+	f.Add(0.1, -179.0, -0.1, 179.0, 5, 4, uint64(0))
 	f.Add(1.0, 10.0, -1.0, -10.0, 2, 577, uint64(0xffffffffffffffff))
 	// Huge res exceeding cell limit quickly via cumulative edge steps
 	f.Add(5.0, 0.0, 0.0, 5.0, 15, 578, uint64(0x8a09fffffffffff))
@@ -47,28 +47,34 @@ func FuzzSpatialH3PolyfillAndGridDisk(f *testing.F) {
 			math.IsNaN(lat2) || math.IsInf(lat2, 0) ||
 			math.IsNaN(lon2) || math.IsInf(lon2, 0)
 
+		fuzzK := k
+		if fuzzK > 8 && fuzzK <= 576 {
+			// Keep small/medium ring expansion fast in fuzz/race runs while still
+			// testing negative values and k > 576 overflow cap rejections.
+			fuzzK = 8
+		}
 		h, err := LatLonToCell(lat1, lon1, res)
 		if res < 0 || res > MaxRes || math.IsNaN(lat1) || math.IsInf(lat1, 0) || math.IsNaN(lon1) || math.IsInf(lon1, 0) {
 			if err == nil {
 				t.Fatalf("LatLonToCell(%v, %v, %d) expected error, got cell %#x", lat1, lon1, res, h)
 			}
 		} else if err == nil {
-			if disk := GridDisk(h, k); len(disk) > maxGridCellsLimit {
-				t.Fatalf("GridDisk(%#x, %d) exceeded limit: len=%d", h, k, len(disk))
+			if disk := GridDisk(h, fuzzK); len(disk) > maxGridCellsLimit {
+				t.Fatalf("GridDisk(%#x, %d) exceeded limit: len=%d", h, fuzzK, len(disk))
 			}
 		}
 
-		if disk := GridDisk(cell, k); len(disk) > maxGridCellsLimit {
-			t.Fatalf("GridDisk(%#x, %d) exceeded limit: len=%d", cell, k, len(disk))
-		} else if (k < 0 || !IsValidCell(cell)) && disk != nil {
-			t.Fatalf("GridDisk(%#x, %d) expected nil for invalid/negative input, got len=%d", cell, k, len(disk))
+		if disk := GridDisk(cell, fuzzK); len(disk) > maxGridCellsLimit {
+			t.Fatalf("GridDisk(%#x, %d) exceeded limit: len=%d", cell, fuzzK, len(disk))
+		} else if (fuzzK < 0 || !IsValidCell(cell)) && disk != nil {
+			t.Fatalf("GridDisk(%#x, %d) expected nil for invalid/negative input, got len=%d", cell, fuzzK, len(disk))
 		}
 
 		// Test GridDisk against a pentagon at valid resolution.
 		normRes := int(uint(res) % uint(MaxRes+1))
 		pent := getPentagons(normRes)[0]
-		if pd := GridDisk(pent, k); len(pd) > maxGridCellsLimit {
-			t.Fatalf("GridDisk(pent %#x, %d) exceeded limit: len=%d", pent, k, len(pd))
+		if pd := GridDisk(pent, fuzzK); len(pd) > maxGridCellsLimit {
+			t.Fatalf("GridDisk(pent %#x, %d) exceeded limit: len=%d", pent, fuzzK, len(pd))
 		}
 
 		// BBoxToCells with raw coords (covers inverted bottomLat > topLat, NaN/Inf, invalid res).

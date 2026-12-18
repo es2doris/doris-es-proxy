@@ -149,7 +149,9 @@ func isIdempotentDorisDDLErrorR69(err error) bool {
 		strings.Contains(msg, "column already exists") ||
 		strings.Contains(msg, "duplicate key name") ||
 		strings.Contains(msg, "index already exists") ||
-		strings.Contains(msg, "already exists")
+		strings.Contains(msg, "already exists") ||
+		strings.Contains(msg, "no need to build") ||
+		strings.Contains(msg, "already built")
 }
 
 // effectiveTranspileOptsR61CRUD returns `s.transpileOpts` with `ES8Compat` populated from `s.isES8Mode(r)` (`F10`).
@@ -4411,7 +4413,7 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 				s.indices[indexName] = cand
 				s.mu.Unlock()
 				s.persistIndex(ctx, indexName, cand)
-				s.queryCache.InvalidateAll()
+				s.queryCache.InvalidateIndices(indexName)
 				idx = cand
 			}
 		}
@@ -4425,7 +4427,7 @@ func (s *Server) validateAndEvolveExistingIndexR61CRUD(
 				s.mu.Unlock()
 				idx = idxCloneForCK
 				s.persistIndex(ctx, indexName, idx)
-				s.queryCache.InvalidateAll()
+				s.queryCache.InvalidateIndices(indexName)
 			}
 		}
 		return idx, nil
@@ -4621,14 +4623,31 @@ func (s *Server) ensureWritableIndexSchemaWithDocsErrR61CRUD(
 		}
 	}
 
-	if err := s.backend.ExecDDL(ctx, schema.GenerateCreateTableDDLWithOptions(compiled, s.DorisDDLOptions())); err != nil {
-		return nil, err
-	}
 	if existingEmptySchema != nil {
-		for _, stmt := range schema.GenerateAlterTableDDL(existingEmptySchema, compiled) {
-			if err := s.backend.ExecDDL(ctx, stmt); err != nil {
+		// Preserve the already-created table's immutable layout instead of running
+		// GenerateCreateTableDDLWithOptions (which would mutate AutoPartition/VectorANN
+		// metadata on compiled even though the Doris table lacks those clauses).
+		compiled.AutoPartitionInterval = existingEmptySchema.AutoPartitionInterval
+		compiled.AutoPartitionColumn = existingEmptySchema.AutoPartitionColumn
+		compiled.VectorANNActive = existingEmptySchema.VectorANNActive
+		compiled.LayoutFinalized = existingEmptySchema.LayoutFinalized
+		if len(existingEmptySchema.VectorANNColumns) > 0 {
+			annCopy := make(map[string]bool, len(existingEmptySchema.VectorANNColumns))
+			for col, enabled := range existingEmptySchema.VectorANNColumns {
+				annCopy[col] = enabled
+			}
+			compiled.VectorANNColumns = annCopy
+		} else {
+			compiled.VectorANNColumns = nil
+		}
+		for _, stmt := range schema.GenerateAlterTableDDLWithOptions(existingEmptySchema, compiled, s.DorisDDLOptions()) {
+			if err := s.backend.ExecDDL(ctx, stmt); err != nil && !isIdempotentDorisDDLErrorR69(err) {
 				return nil, err
 			}
+		}
+	} else {
+		if err := s.backend.ExecDDL(ctx, schema.GenerateCreateTableDDLWithOptions(compiled, s.DorisDDLOptions())); err != nil {
+			return nil, err
 		}
 	}
 	aliasesToPersist := make(map[string][]string)

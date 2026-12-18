@@ -223,6 +223,19 @@ func (s *Server) handleDataStreamLifecycle(w http.ResponseWriter, r *http.Reques
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
 			return
 		}
+		s.mu.Unlock()
+		if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, name, []string{"manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/data_stream/lifecycle/put] is unauthorized for data stream [%s]", name))
+			return
+		}
+		s.mu.Lock()
+		ds, exists = s.dataStreams[name]
+		if !exists || ds == nil {
+			s.mu.Unlock()
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
+			return
+		}
 		ds["lifecycle"] = lcMap
 		dsCopy := deepCloneDocMap(ds)
 		s.mu.Unlock()
@@ -266,6 +279,30 @@ func (s *Server) handleDataStreamLifecycle(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		sort.Strings(names)
+		s.mu.RUnlock()
+		if s.hasAuthConfiguredR68() {
+			if name != "" && name != "*" && name != "_all" {
+				for _, part := range strings.Split(name, ",") {
+					part = strings.TrimSpace(part)
+					if part == "" || part == "_all" || strings.HasPrefix(part, "-") || strings.ContainsAny(part, "*?") {
+						continue
+					}
+					if !s.checkItemRBACR68(r, part, []string{"read", "view_index_metadata", "manage"}) {
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [indices:admin/data_stream/lifecycle/get] is unauthorized for data stream [%s]", part))
+						return
+					}
+				}
+			}
+			filteredNames := make([]string, 0, len(names))
+			for _, dsName := range names {
+				if s.checkItemRBACR68(r, dsName, []string{"read", "view_index_metadata", "manage"}) {
+					filteredNames = append(filteredNames, dsName)
+				}
+			}
+			names = filteredNames
+		}
+		s.mu.RLock()
 		list := make([]any, 0, len(names))
 		for _, dsName := range names {
 			ds := s.dataStreams[dsName]
@@ -313,6 +350,19 @@ func (s *Server) handleDataStreamLifecycle(w http.ResponseWriter, r *http.Reques
 	case http.MethodDelete:
 		s.mu.Lock()
 		ds, exists := s.dataStreams[name]
+		if !exists || ds == nil {
+			s.mu.Unlock()
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
+			return
+		}
+		s.mu.Unlock()
+		if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, name, []string{"delete_index", "manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/data_stream/lifecycle/delete] is unauthorized for data stream [%s]", name))
+			return
+		}
+		s.mu.Lock()
+		ds, exists = s.dataStreams[name]
 		if !exists || ds == nil {
 			s.mu.Unlock()
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
@@ -402,6 +452,16 @@ func (s *Server) handleExplainDataLifecycle(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	sort.Strings(matchedIndices)
+	if s.hasAuthConfiguredR68() {
+		s.mu.RUnlock()
+		authIndices, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, target, matchedIndices, []string{"read", "view_index_metadata", "manage"})
+		if rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+		matchedIndices = authIndices
+		s.mu.RLock()
+	}
 
 	backingToLifecycle := make(map[string]map[string]any)
 	for dsName, ds := range s.dataStreams {

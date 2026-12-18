@@ -569,7 +569,7 @@ func TestRound62_F7_SyntheticSourceSubobjectsFalseAndLogsDB(t *testing.T) {
 }
 
 func TestRound62_ScriptHook_Ignored_SAYT_SparseVector_DateNanos_DynamicTemplates(t *testing.T) {
-	t.Parallel()
+	// Mutates package-global RegisterIndexFieldScriptEvaluator; keep serial.
 	// 1. SerializeFieldProperty normalizes string script & preserves include_in_parent/root & on_script_error
 	var scriptSpec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{

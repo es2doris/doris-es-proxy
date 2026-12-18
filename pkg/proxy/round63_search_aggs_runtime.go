@@ -1151,6 +1151,33 @@ func (s *Server) handleDataStreamLifecycleR63(w http.ResponseWriter, r *http.Req
 	}
 	s.mu.RUnlock()
 	sort.Strings(matched)
+	if s.hasAuthConfiguredR68() {
+		neededPrivs := []string{"read", "view_index_metadata", "manage"}
+		switch r.Method {
+		case http.MethodPut, http.MethodPost:
+			neededPrivs = []string{"manage"}
+		case http.MethodDelete:
+			neededPrivs = []string{"delete_index", "manage"}
+		}
+		for _, tok := range strings.Split(pat, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" || strings.HasPrefix(tok, "-") || strings.ContainsAny(tok, "*?") || tok == "_all" {
+				continue
+			}
+			if !s.checkItemRBACR68(r, tok, neededPrivs) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/data_stream/lifecycle] is unauthorized for data stream [%s]", tok))
+				return
+			}
+		}
+		authMatched := make([]string, 0, len(matched))
+		for _, dsName := range matched {
+			if s.checkItemRBACR68(r, dsName, neededPrivs) {
+				authMatched = append(authMatched, dsName)
+			}
+		}
+		matched = authMatched
+	}
 
 	if missingConcrete != "" && !isTruthyBoolQueryParam(r, "ignore_unavailable") {
 		writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", missingConcrete))
@@ -2157,6 +2184,10 @@ func isFailureStoreBackingIndexLockedR63(s *Server, dsName, backingIndex string)
 // ============================================================================
 
 func (s *Server) validateTermsLookupsExistR63(req *esast.SearchRequest) (int, string, string) {
+	return s.validateTermsLookupsExistForReqR81(nil, req)
+}
+
+func (s *Server) validateTermsLookupsExistForReqR81(httpReq *http.Request, req *esast.SearchRequest) (int, string, string) {
 	if s == nil || req == nil || !s.hasAuthoritativeIndexCatalog() {
 		return 0, "", ""
 	}
@@ -2171,6 +2202,9 @@ func (s *Server) validateTermsLookupsExistR63(req *esast.SearchRequest) (int, st
 		}
 		idx = strings.TrimSpace(idx)
 		if idx == "" {
+			return
+		}
+		if httpReq != nil && s.hasAuthConfiguredR68() && !s.checkItemRBACR68(httpReq, idx, []string{"read"}) {
 			return
 		}
 		if m := s.findMissingConcreteSearchIndexRound60(context.Background(), nil, idx, nil); m != "" {

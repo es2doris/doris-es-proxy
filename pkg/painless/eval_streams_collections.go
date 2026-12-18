@@ -151,6 +151,25 @@ func evalPainlessGroovyCollectionMethodR78(mName string, recVal any, argExpr str
 		}
 		return nil, nil
 	case ".findAll(":
+		if _, isMap := recVal.(map[string]any); isMap {
+			outMap := make(map[string]any)
+			for _, el := range items {
+				res, err := evalOne(el)
+				if err != nil {
+					return nil, err
+				}
+				if painlessTruthyBoolR78(res) {
+					if err := chargeBoundedSliceAllocationR78(budget, 1, "Map"); err != nil {
+						return nil, err
+					}
+					if entryMap, okE := el.(map[string]any); okE {
+						kStr, _ := entryMap["key"].(string)
+						outMap[kStr] = entryMap["value"]
+					}
+				}
+			}
+			return outMap, nil
+		}
 		out := make([]any, 0)
 		for _, el := range items {
 			res, err := evalOne(el)
@@ -223,29 +242,54 @@ func sumPainlessSliceR78(recVal any, argExpr string, sourceMap, params map[strin
 	if recVal == nil {
 		return nil, &painlessExceptionError{exType: "NullPointerException", message: "cannot invoke sum on null"}
 	}
+	argTrim := strings.TrimSpace(argExpr)
 	items, ok := recVal.([]any)
 	if !ok {
 		switch rv := recVal.(type) {
 		case []int64:
-			var total int64
-			for _, v := range rv {
-				total += v
+			if argTrim == "" {
+				var total int64
+				for _, v := range rv {
+					total += v
+				}
+				return total, nil
 			}
-			return total, nil
+			items = make([]any, len(rv))
+			for i, v := range rv {
+				items[i] = v
+			}
 		case []float64:
-			var total float64
-			for _, v := range rv {
-				total += v
+			if argTrim == "" {
+				var total float64
+				for _, v := range rv {
+					total += v
+				}
+				return total, nil
 			}
-			return total, nil
+			items = make([]any, len(rv))
+			for i, v := range rv {
+				items[i] = v
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(rv))
+			for k := range rv {
+				if !strings.HasPrefix(k, "__") {
+					keys = append(keys, k)
+				}
+			}
+			sort.Strings(keys)
+			items = make([]any, 0, len(keys))
+			for _, k := range keys {
+				items = append(items, map[string]any{"key": k, "value": rv[k], "__is_entry": true})
+			}
+		default:
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "unsupported receiver for sum"}
 		}
-		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "unsupported receiver for sum"}
 	}
 	budget := getOrInitEvalBudget(params)
 	var sumInt int64
 	var sumFloat float64
 	hasFloat := false
-	argTrim := strings.TrimSpace(argExpr)
 	var pNames []string
 	var body string
 	if argTrim != "" {

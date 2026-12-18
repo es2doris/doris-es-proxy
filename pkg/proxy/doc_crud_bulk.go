@@ -546,8 +546,17 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var (
+		postPruneDup   bool
+		postPruneTS    time.Time
+		postPruneTSStr string
+	)
 	if pendPhysDel {
-		if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+		if s.canUseWriteBeforePruneR81(idxSchema) {
+			postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), idxSchema)
+			shredded = stampIndexedAtOnShreddedRowR79(shredded, postPruneTSStr)
+			postPruneDup = true
+		} else if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
 			s.queryCache.InvalidateIndices(indexName)
 			writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
 			return
@@ -560,6 +569,20 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		s.queryCache.InvalidateIndices(indexName)
 		writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 		return
+	}
+	if postPruneDup {
+		if !syncRefresh && s.coalescer != nil && s.coalescer.Enabled() {
+			if fErr := s.coalescer.FlushTable(r.Context(), idxSchema.DorisTable); fErr != nil {
+				s.queryCache.InvalidateIndices(indexName)
+				writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
+				return
+			}
+		}
+		if pErr := s.pruneBackfilledRowsBeforeR79(r.Context(), idxSchema, []string{docID}, postPruneTS); pErr != nil {
+			s.queryCache.InvalidateIndices(indexName)
+			writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+			return
+		}
 	}
 	seqNo := s.allocIndexSeqNo(r.Context(), indexName)
 	s.setDocRouting(indexName, docID, effRouting)
@@ -2170,8 +2193,17 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				writeESError(w, http.StatusBadRequest, vectorOrShredErrorTypeR62Search(err), trimSchemaErrorPrefixR62Search(err))
 				return
 			}
+			var (
+				postPruneDup   bool
+				postPruneTS    time.Time
+				postPruneTSStr string
+			)
 			if pendPhysDel {
-				if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
+				if s.canUseWriteBeforePruneR81(idxSchema) {
+					postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), idxSchema)
+					shredded = stampIndexedAtOnShreddedRowR79(shredded, postPruneTSStr)
+					postPruneDup = true
+				} else if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
 					s.queryCache.InvalidateIndices(origIndex, indexName)
 					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
 					return
@@ -2181,6 +2213,20 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 				s.queryCache.InvalidateIndices(origIndex, indexName)
 				writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 				return
+			}
+			if postPruneDup {
+				if !syncRefresh && s.coalescer != nil && s.coalescer.Enabled() {
+					if fErr := s.coalescer.FlushTable(r.Context(), idxSchema.DorisTable); fErr != nil {
+						s.queryCache.InvalidateIndices(origIndex, indexName)
+						writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
+						return
+					}
+				}
+				if pErr := s.pruneBackfilledRowsBeforeR79(r.Context(), idxSchema, []string{docID}, postPruneTS); pErr != nil {
+					s.queryCache.InvalidateIndices(origIndex, indexName)
+					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+					return
+				}
 			}
 			opSeqNo = s.allocIndexSeqNo(r.Context(), indexName)
 			s.setDocRouting(indexName, docID, effRouting)
@@ -2524,12 +2570,25 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 			s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Query)
 		}
 		if hasSpecialLookupInQuery(body.Query) {
-			if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), targets, body.Query); err == nil {
+			if rq, err := s.preResolveSpecialQueriesInQuery(withHTTPRequestCtxR69(r.Context(), r), targets, body.Query); err == nil {
 				body.Query = rq
 			}
 		}
 	}
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
+
+	if hasSlice && sliceField != "" && sliceField != "_id" {
+		for _, idxName := range targets {
+			if flsRules := s.effectiveFLSRulesForTargetsR73(r, []string{idxName}, idxName); len(flsRules) > 0 {
+				if rule, hasRule := flsRules[idxName]; hasRule && !flsRuleAllowsFieldR74(sliceField, rule) {
+					finishSyncTask(nil)
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:data/write/update/byquery] slice field [%s] is denied by field level security", sliceField))
+					return
+				}
+			}
+		}
+	}
 
 	buildUBQResp := func(failures []any) map[string]any {
 		tookMs := time.Since(start).Milliseconds()
@@ -3346,12 +3405,23 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 			s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Query)
 		}
 		if hasSpecialLookupInQuery(body.Query) {
-			if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), targets, body.Query); err == nil {
+			if rq, err := s.preResolveSpecialQueriesInQuery(withHTTPRequestCtxR69(r.Context(), r), targets, body.Query); err == nil {
 				body.Query = rq
 			}
 		}
 	}
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
+
+	if hasSlice && sliceField != "" && sliceField != "_id" {
+		for _, idxName := range targets {
+			if rule, hasRule := dbqFLSRules[idxName]; hasRule && !flsRuleAllowsFieldR74(sliceField, rule) {
+				finishSyncTask(nil)
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:data/write/delete/byquery] slice field [%s] is denied by field level security", sliceField))
+				return
+			}
+		}
+	}
 
 	buildDBQResp := func(failures []any) map[string]any {
 		tookMs := time.Since(start).Milliseconds()
@@ -5482,13 +5552,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	for dorisTable, rowMap := range finalRowByTableAndID {
 		tblSchema := schemaByTable[dorisTable]
 		// Always load latest schema in case later ops in the batch widened columns on the same table.
-		if tblSchema != nil {
+		if tblSchema != nil && tblSchema.IndexName != "" {
 			s.mu.RLock()
-			for _, sc := range s.indices {
-				if sc != nil && sc.DorisTable == dorisTable {
-					tblSchema = sc
-					break
-				}
+			if latest := s.indices[tblSchema.IndexName]; latest != nil && latest.DorisTable == dorisTable {
+				tblSchema = latest
 			}
 			s.mu.RUnlock()
 		}
@@ -5534,14 +5601,34 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		physHandled := false
+		var (
+			postPruneIDs   []string
+			postPruneSet   map[string]bool
+			postPruneTS    time.Time
+			postPruneTSStr string
+		)
 		if delSet := physDeleteByTable[dorisTable]; len(delSet) > 0 && tblSchema != nil {
 			delIDs := make([]string, 0, len(delSet))
+			useWriteBeforePrune := s.canUseWriteBeforePruneR81(tblSchema)
 			for id := range delSet {
-				if !failedShredIDs[id] {
-					delIDs = append(delIDs, id)
+				if failedShredIDs[id] {
+					continue
 				}
+				if row, exists := rowMap[id]; useWriteBeforePrune && exists && !row.deleted {
+					if postPruneSet == nil {
+						postPruneSet = make(map[string]bool, len(delSet))
+					}
+					postPruneSet[id] = true
+					postPruneIDs = append(postPruneIDs, id)
+					continue
+				}
+				delIDs = append(delIDs, id)
 			}
 			sort.Strings(delIDs)
+			sort.Strings(postPruneIDs)
+			if len(postPruneIDs) > 0 {
+				postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), tblSchema)
+			}
 			if len(delIDs) > 0 {
 				var pErr error
 				physHandled, pErr = s.physicalDeleteDocs(r.Context(), tblSchema, delIDs)
@@ -5555,6 +5642,13 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 					failedBulkTables[dorisTable] = true
 					markBulkItemsFailed(itemIndicesByTable[dorisTable], http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
 					continue
+				}
+			}
+		}
+		if len(postPruneIDs) > 0 && postPruneTSStr != "" {
+			for i := range preparedRows {
+				if !preparedRows[i].deleted && postPruneSet[preparedRows[i].id] {
+					preparedRows[i].line = stampIndexedAtOnShreddedRowR79(preparedRows[i].line, postPruneTSStr)
 				}
 			}
 		}
@@ -5591,6 +5685,32 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				failedBulkTables[dorisTable] = true
 				markBulkItemsFailed(itemIndicesByTable[dorisTable], http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 				continue
+			}
+			if len(postPruneIDs) > 0 {
+				if !syncRefresh && s.coalescer != nil && s.coalescer.Enabled() {
+					if fErr := s.coalescer.FlushTable(r.Context(), dorisTable); fErr != nil {
+						s.queryCache.InvalidateIndices(bulkTouchedIndices...)
+						s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)
+						if !multiTableBulk {
+							writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
+							return
+						}
+						failedBulkTables[dorisTable] = true
+						markBulkItemsFailed(itemIndicesByTable[dorisTable], http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
+						continue
+					}
+				}
+				if pErr := s.pruneBackfilledRowsBeforeR79(r.Context(), tblSchema, postPruneIDs, postPruneTS); pErr != nil {
+					s.queryCache.InvalidateIndices(bulkTouchedIndices...)
+					s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)
+					if !multiTableBulk {
+						writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+						return
+					}
+					failedBulkTables[dorisTable] = true
+					markBulkItemsFailed(itemIndicesByTable[dorisTable], http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
+					continue
+				}
 			}
 		}
 	}

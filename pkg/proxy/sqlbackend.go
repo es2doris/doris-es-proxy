@@ -1357,10 +1357,13 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 		return "SELECT " + hint + sqlStr[len("SELECT "):]
 	}
 	if strings.HasPrefix(upper, "WITH ") {
-		// Place hint on the outer main SELECT after all CTE definitions close.
+		// Place hint on the first outer SELECT after all CTE definitions close,
+		// including when the outer query begins with a parenthesized UNION branch.
 		depth := 0
 		inSingle := false
 		inBacktick := false
+		inMainQuery := false
+		sawCTEParen := false
 		for i := 0; i < len(sqlStr); i++ {
 			ch := sqlStr[i]
 			if inSingle {
@@ -1396,19 +1399,45 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 				continue
 			}
 			if ch == '(' {
+				if depth == 0 && !inMainQuery {
+					sawCTEParen = true
+				}
 				depth++
 				continue
 			}
 			if ch == ')' && depth > 0 {
 				depth--
+				if depth == 0 && sawCTEParen && !inMainQuery {
+					j := i + 1
+					for j < len(sqlStr) && (sqlStr[j] == ' ' || sqlStr[j] == '\t' || sqlStr[j] == '\n' || sqlStr[j] == '\r') {
+						j++
+					}
+					if j < len(sqlStr) && sqlStr[j] == ',' {
+						sawCTEParen = false
+					} else {
+						inMainQuery = true
+					}
+				}
 				continue
 			}
-			if depth == 0 && len(upper)-i >= 7 && upper[i:i+7] == "SELECT " {
-				prevOK := i == 0 || sqlStr[i-1] == ' ' || sqlStr[i-1] == '\n' || sqlStr[i-1] == '\t' || sqlStr[i-1] == ')'
+			if inMainQuery && len(upper)-i >= 7 && upper[i:i+7] == "SELECT " {
+				prevOK := i == 0 || sqlStr[i-1] == ' ' || sqlStr[i-1] == '\n' || sqlStr[i-1] == '\t' || sqlStr[i-1] == ')' || sqlStr[i-1] == '('
 				if prevOK {
 					return sqlStr[:i+7] + hint + sqlStr[i+7:]
 				}
 			}
+		}
+	}
+	if strings.HasPrefix(upper, "(") {
+		for i := 0; i < len(sqlStr); i++ {
+			ch := sqlStr[i]
+			if ch == '(' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+				continue
+			}
+			if len(upper)-i >= 7 && upper[i:i+7] == "SELECT " {
+				return sqlStr[:i+7] + hint + sqlStr[i+7:]
+			}
+			break
 		}
 	}
 	return sqlStr
@@ -1443,22 +1472,11 @@ func injectHitsSelectColumns(q string, includeRawDoc, includeRouting bool) (stri
 	if !includeRawDoc && !includeRouting {
 		return q, false
 	}
-	const needle = "SELECT `_id`, `_version`, `_source`, "
-	if !strings.Contains(q, needle) {
+	const needleFull = "SELECT `_id`, `_version`, `_source`, "
+	const needleEmpty = "SELECT `_id`, `_version`, '' AS `_source`, "
+	if !strings.Contains(q, needleFull) && !strings.Contains(q, needleEmpty) {
 		return q, false
 	}
-
-	var leafExtra, passthroughExtra strings.Builder
-	if includeRawDoc {
-		leafExtra.WriteString("CAST(`_doc` AS STRING) AS `_raw_doc`, ")
-		passthroughExtra.WriteString("`_raw_doc`, ")
-	}
-	if includeRouting {
-		leafExtra.WriteString("`_routing`, ")
-		passthroughExtra.WriteString("`_routing`, ")
-	}
-	leafRepl := needle + leafExtra.String()
-	passthroughRepl := needle + passthroughExtra.String()
 
 	var out strings.Builder
 	out.Grow(len(q) + 64)
@@ -1540,14 +1558,34 @@ func injectHitsSelectColumns(q string, includeRawDoc, includeRouting bool) (stri
 			i++
 			continue
 		}
-		if strings.HasPrefix(q[i:], needle) && isValidHitsSelectBoundary(q[:i]) {
-			if selectBlockWrapsNestedHitsSelect(q[i+len(needle):], needle) {
-				out.WriteString(passthroughRepl)
-			} else {
-				out.WriteString(leafRepl)
+		matchedNeedle := ""
+		if strings.HasPrefix(q[i:], needleFull) {
+			matchedNeedle = needleFull
+		} else if strings.HasPrefix(q[i:], needleEmpty) {
+			matchedNeedle = needleEmpty
+		}
+		if matchedNeedle != "" && isValidHitsSelectBoundary(q[:i]) {
+			rest := q[i+len(matchedNeedle):]
+			hasRawDoc, hasRouting := hitsSelectListProjectedColsR81(rest)
+			needRawDoc := includeRawDoc && !hasRawDoc
+			needRouting := includeRouting && !hasRouting
+			out.WriteString(matchedNeedle)
+			if needRawDoc || needRouting {
+				wrapsNested := selectBlockWrapsNestedHitsSelect(rest, needleFull) ||
+					selectBlockWrapsNestedHitsSelect(rest, needleEmpty)
+				if needRawDoc {
+					if wrapsNested {
+						out.WriteString("`_raw_doc`, ")
+					} else {
+						out.WriteString("CAST(`_doc` AS STRING) AS `_raw_doc`, ")
+					}
+				}
+				if needRouting {
+					out.WriteString("`_routing`, ")
+				}
+				changed = true
 			}
-			changed = true
-			i += len(needle)
+			i += len(matchedNeedle)
 			continue
 		}
 		out.WriteByte(ch)
@@ -1557,6 +1595,79 @@ func injectHitsSelectColumns(q string, includeRawDoc, includeRouting bool) (stri
 		return q, false
 	}
 	return out.String(), true
+}
+
+func hitsSelectListProjectedColsR81(rest string) (hasRawDoc, hasRouting bool) {
+	depth := 0
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		if inSingle {
+			if ch == '\\' && i+1 < len(rest) {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(rest) && rest[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '\\' && i+1 < len(rest) {
+				i++
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			end := i + 1
+			for end < len(rest) {
+				if rest[end] == '`' {
+					if end+1 < len(rest) && rest[end+1] == '`' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			if depth == 0 && end < len(rest) {
+				ident := strings.ToLower(strings.ReplaceAll(rest[i+1:end], "``", "`"))
+				switch ident {
+				case "_routing":
+					hasRouting = true
+				case "_raw_doc":
+					hasRawDoc = true
+				}
+			}
+			i = end
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return hasRawDoc, hasRouting
+			}
+			depth--
+		default:
+			if depth == 0 && ((ch == 'F' || ch == 'f') && hasSQLKeywordAt(rest, i, "FROM") || (ch == 'U' || ch == 'u') && hasSQLKeywordAt(rest, i, "UNION")) {
+				return hasRawDoc, hasRouting
+			}
+		}
+	}
+	return hasRawDoc, hasRouting
 }
 
 func isValidHitsSelectBoundary(prefix string) bool {
@@ -1898,10 +2009,16 @@ func (b *DorisSQLBackend) queryWithMissingColumnFallback(ctx context.Context, ca
 }
 
 func (b *DorisSQLBackend) queryWithMissingColumnFallbackWithMetaR80(ctx context.Context, candidates []string, args ...any) (*sql.Rows, bool, error) {
+	rows, sawVariantErr, _, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, args...)
+	return rows, sawVariantErr, err
+}
+
+func (b *DorisSQLBackend) queryWithMissingColumnFallbackWithFullMetaR81(ctx context.Context, candidates []string, args ...any) (*sql.Rows, bool, bool, error) {
 	var firstErr error
 	skipRawDocCast := false
 	skipDeleteSign := false
 	sawVariantRawDocErr := false
+	sawDeleteSignMissingErr := false
 	for _, q := range candidates {
 		if strings.TrimSpace(q) == "" {
 			continue
@@ -1917,7 +2034,7 @@ func (b *DorisSQLBackend) queryWithMissingColumnFallbackWithMetaR80(ctx context.
 		// #nosec G701 -- parameterized SQL query on strictly sanitized identifiers
 		rows, err := b.db.QueryContext(ctx, q, args...)
 		if err == nil {
-			return rows, sawVariantRawDocErr, nil
+			return rows, sawVariantRawDocErr, sawDeleteSignMissingErr, nil
 		}
 		if firstErr == nil {
 			firstErr = err
@@ -1928,13 +2045,14 @@ func (b *DorisSQLBackend) queryWithMissingColumnFallbackWithMetaR80(ctx context.
 			continue
 		}
 		if !isMissingColumnSQLError(err) {
-			return nil, sawVariantRawDocErr, err
+			return nil, sawVariantRawDocErr, sawDeleteSignMissingErr, err
 		}
 		if hasDeleteSign && isMissingDeleteSignSQLErrorR68(err) {
 			skipDeleteSign = true
+			sawDeleteSignMissingErr = true
 		}
 	}
-	return nil, sawVariantRawDocErr, firstErr
+	return nil, sawVariantRawDocErr, sawDeleteSignMissingErr, firstErr
 }
 
 func (b *DorisSQLBackend) shouldProjectRawDocInQueryHits(ctx context.Context, normSQL string) bool {
@@ -2384,6 +2502,10 @@ func (b *DorisSQLBackend) filterPointCandidatesByCaps(dbName, table string, cand
 }
 
 func (b *DorisSQLBackend) recordPointTableColCapsWithCtx(ctx context.Context, dbName, table string, cols []string) {
+	b.recordPointTableColCapsWithMetaR81(ctx, dbName, table, cols, false, false)
+}
+
+func (b *DorisSQLBackend) recordPointTableColCapsWithMetaR81(ctx context.Context, dbName, table string, cols []string, sawVariantErr, sawDeleteSignErr bool) {
 	if b == nil || len(cols) == 0 {
 		return
 	}
@@ -2403,19 +2525,25 @@ func (b *DorisSQLBackend) recordPointTableColCapsWithCtx(ctx context.Context, db
 		}
 	}
 	var mask uint8
-	if !hasRawDoc && !skipRawDoc {
+	if !hasRawDoc && !skipRawDoc && !sawVariantErr {
 		mask |= tableColCapSkipRawDoc
 	}
 	if !hasRouting {
 		mask |= tableColCapSkipRouting
 	}
-	if !hasDeleteSign {
+	if !hasDeleteSign && sawDeleteSignErr {
 		mask |= tableColCapSkipDeleteSign
 	}
 	if mask == 0 {
 		return
 	}
 	key := dbName + "\x00" + table
+	b.tableColCapsMu.RLock()
+	existing := b.tableColCaps[key]
+	b.tableColCapsMu.RUnlock()
+	if existing&mask == mask {
+		return
+	}
 	b.tableColCapsMu.Lock()
 	if b.tableColCaps == nil {
 		b.tableColCaps = make(map[string]uint8, 16)
@@ -2435,7 +2563,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	safeDB := escapeDorisDBIdent(dbName)
 	safeTable := sanitizeAndEscapeDorisIdent(table)
 	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, "WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1")
-	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, id)
+	rows, sawVariantErr, sawDeleteSignErr, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, id)
 	if err != nil {
 		return nil, false, err
 	}
@@ -2445,7 +2573,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	if inc, set := rawDocProjectionFromContext(ctx); set && !inc {
 		skipRawDoc = true
 	}
-	b.recordPointTableColCapsWithCtx(ctx, safeDB, safeTable, cols)
+	b.recordPointTableColCapsWithMetaR81(ctx, safeDB, safeTable, cols, sawVariantErr, sawDeleteSignErr)
 	layout := classifyDocPointRowScanLayout(cols)
 	hasRawDocCol := layout == docPointScan5RawDocDelSign || layout == docPointScan5RawDocRouting || layout == docPointScan6RawDocRoutingDelSign
 	var best HitRow
@@ -2535,13 +2663,13 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 	}
 	inClause := strings.Join(placeholders, ",")
 	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, fmt.Sprintf("WHERE `_id` IN (%s) ORDER BY `_version` ASC", inClause))
-	rows, err := b.queryWithMissingColumnFallback(ctx, candidates, args...)
+	rows, sawVariantErr, sawDeleteSignErr, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, args...)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
-	b.recordPointTableColCapsWithCtx(ctx, safeDB, safeTable, cols)
+	b.recordPointTableColCapsWithMetaR81(ctx, safeDB, safeTable, cols, sawVariantErr, sawDeleteSignErr)
 	layout := classifyDocPointRowScanLayout(cols)
 	for rows.Next() {
 		var h HitRow

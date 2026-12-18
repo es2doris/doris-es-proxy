@@ -4324,7 +4324,9 @@ func (t *Transpiler) compileMultiTermsTermExprsR65(mtTerms []esast.MultiTermTerm
 		rawCol := t.sqlColumnRef(mtField, true, nctx)
 		alreadyTypedUL := false
 		isUL := strings.EqualFold(mt.ValueType, "unsigned_long") || (mt.ValueType == "" && b.ESType == "unsigned_long")
-		if mt.Script == nil && isUL && mtField != "" {
+		if mt.Script == nil && (nctx == nil || nctx.elemVar == "") && mtField != "" && t.isAutoPartitionDateField(b) {
+			rawCol = t.autoPartitionEpochMillisSQLExpr(mtField, b)
+		} else if mt.Script == nil && isUL && mtField != "" {
 			rawCol = t.sqlTypedColumnRef(mtField, uint64(math.MaxUint64), true, nctx)
 			alreadyTypedUL = true
 		}
