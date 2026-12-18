@@ -1830,6 +1830,10 @@ func PolygonToCells(outer [][2]float64, holes [][][2]float64, res int) ([]uint64
 	pents := getPentagons(res)
 	pentRadiusKm := hexRadiusKm(pents[0])
 
+	if netPolyAreaKm2R82(outerLoop, holeLoops)/h3AvgCellAreaKm2R82(res) > float64(maxGridCellsLimit)*4.0 {
+		return nil, ErrCellLimitExceeded
+	}
+
 	var totalSteps int64
 	estimateLoopSteps := func(loop []latLng) ([]int64, error) {
 		edgeSteps := make([]int64, len(loop))
@@ -1970,6 +1974,10 @@ func PolygonIntersectingCells(outer [][2]float64, holes [][][2]float64, res int)
 
 	pents := getPentagons(res)
 	pentRadiusKm := hexRadiusKm(pents[0])
+
+	if netPolyAreaKm2R82(outerLoop, holeLoops)/h3AvgCellAreaKm2R82(res) > float64(maxGridCellsLimit)*4.0 {
+		return nil, ErrCellLimitExceeded
+	}
 
 	// Seed with all cells traced along outer and hole boundaries plus center-contained cells.
 	centerCells, err := PolygonToCells(outer, holes, res)
@@ -2297,6 +2305,13 @@ func BBoxToCells(topLat, leftLon, bottomLat, rightLon float64, res int) ([]uint6
 	boxW := leftLon
 	boxE := normBox(rightLon)
 
+	if dLonRad := degsToRads(boxE - boxW); dLonRad > 0 {
+		bboxAreaKm2 := earthRadiusKm * earthRadiusKm * math.Abs(math.Sin(degsToRads(topLat))-math.Sin(degsToRads(bottomLat))) * dLonRad
+		if bboxAreaKm2/h3AvgCellAreaKm2R82(res) > float64(maxGridCellsLimit)*4.0 {
+			return nil, ErrCellLimitExceeded
+		}
+	}
+
 	inBoxDeg := func(lat, lon float64) bool {
 		if lat < bottomLat || lat > topLat {
 			return false
@@ -2491,6 +2506,40 @@ func BBoxToCells(topLat, leftLon, bottomLat, rightLon float64, res int) ([]uint6
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil
+}
+
+func h3AvgCellAreaKm2R82(res int) float64 {
+	return (4.0 * math.Pi * earthRadiusKm * earthRadiusKm) / (2.0 + 120.0*math.Pow(7.0, float64(res)))
+}
+
+func loopSphericalAreaKm2R82(loop []latLng) float64 {
+	if len(loop) < 3 {
+		return 0
+	}
+	var sum float64
+	for i := 0; i < len(loop); i++ {
+		p1 := loop[i]
+		p2 := loop[(i+1)%len(loop)]
+		dLng := p2.lng - p1.lng
+		if dLng > pi {
+			dLng -= twoPi
+		} else if dLng < -pi {
+			dLng += twoPi
+		}
+		sum += dLng * (2.0 + math.Sin(p1.lat) + math.Sin(p2.lat))
+	}
+	return math.Abs(sum) * earthRadiusKm * earthRadiusKm * 0.5
+}
+
+func netPolyAreaKm2R82(outer []latLng, holes [][]latLng) float64 {
+	area := loopSphericalAreaKm2R82(outer)
+	for _, hole := range holes {
+		area -= loopSphericalAreaKm2R82(hole)
+	}
+	if area < 0 {
+		return 0
+	}
+	return area
 }
 
 var faceCenterGeo = [numIcosaFaces]latLng{

@@ -57,6 +57,7 @@ func newRound57TestServer() *Server {
 }
 
 func TestRound57F2_SQLEngineCompliance(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// Create index with typed fields + alias
@@ -293,6 +294,7 @@ func TestRound57F2_SQLEngineCompliance(t *testing.T) {
 }
 
 func TestRound57F3_ESQLEngineExtensions(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// Seed enrich source index + execute enrich policy
@@ -473,6 +475,7 @@ func TestRound57F3_ESQLEngineExtensions(t *testing.T) {
 }
 
 func TestRound57F4_EQLEventAndSequenceEngine(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	doRound57Req(t, srv, http.MethodPut, "/r57_eql_sec", `{
@@ -586,6 +589,7 @@ func TestRound57F4_EQLEventAndSequenceEngine(t *testing.T) {
 }
 
 func TestRound57F5_SnapshotRestoreMountRepoAnalyzeAndSLM(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// Create repo
@@ -741,6 +745,7 @@ func TestRound57F5_SnapshotRestoreMountRepoAnalyzeAndSLM(t *testing.T) {
 }
 
 func TestRound57F6_SynonymsAndInferenceStreaming(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// 1. Synonym rule validation (400 on malformed rules)
@@ -939,6 +944,7 @@ func TestRound57F6_SynonymsAndInferenceStreaming(t *testing.T) {
 }
 
 func TestRound57F7_ConnectorsAndSearchApplications(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// 1. Connector sub-routes, parent validation on _sync_job, _stats typo fix, and _claim
@@ -1060,6 +1066,7 @@ func TestRound57F7_ConnectorsAndSearchApplications(t *testing.T) {
 }
 
 func TestRound57F8_SecurityAPIKeyQueryDSLPrivilegesCacheAndAuth(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 	srv.SetAuth("elastic", "r57-pass", "")
 	authHdr := "Basic " + base64.StdEncoding.EncodeToString([]byte("elastic:r57-pass"))
@@ -1393,6 +1400,7 @@ func TestRound57F9_FleetCapabilitiesIngestSimulateScriptsMLAndOps(t *testing.T) 
 }
 
 func TestRound57F27_F28_F29_IngestValidationJavaRegexAndStrictConvert(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// 1. F27: Pipeline processor validation rejections (400)

@@ -2149,6 +2149,17 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
+		if !okAuth {
+			return
+		}
+	} else if !s.checkItemRBACR68(r, rawIndex, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/upgrade] is unauthorized for index [%s]", rawIndex))
+		return
+	}
 	if !s.isES8Mode(r) && s.hasExplicitTargetESVersion() && strings.HasPrefix(s.getTargetESVersion(), "8.") {
 		emitESDeprecationWarningRound61(w, s, r, "The _upgrade API is no longer useful and will be removed. Instead, see _reindex API.")
 		reqPath := "/_upgrade"
@@ -2200,6 +2211,17 @@ func (s *Server) handleGetUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	targets, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex)
 	if !ok {
+		return
+	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "manage"})
+		if !okAuth {
+			return
+		}
+	} else if rawIndex != "" && !s.checkItemRBACR68(r, rawIndex, []string{"read", "view_index_metadata", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/upgrade/get] is unauthorized for index [%s]", rawIndex))
 		return
 	}
 	if r.Method == http.MethodHead {
@@ -2613,6 +2635,8 @@ func stampIndexedAtOnShreddedRowR79(shredded []byte, ts string) []byte {
 }
 
 func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSchema) (time.Time, string) {
+	ts := time.Now().UTC().Add(time.Millisecond).Truncate(time.Millisecond)
+	gotDB := false
 	if s != nil && sc != nil {
 		if rb, ok := s.backend.(SQLRowsBackend); ok {
 			dbName := sc.DorisDB
@@ -2623,19 +2647,20 @@ func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSche
 			safeTable := sanitizeAndEscapeDorisIdent(sc.DorisTable)
 			if safeDB != "" && safeTable != "" {
 				// #nosec G201 -- identifiers sanitized via escapeDorisDBIdent/sanitizeAndEscapeDorisIdent
-				q := fmt.Sprintf("SELECT GREATEST(CURRENT_TIMESTAMP(3), COALESCE(MAX(`_indexed_at`), '1970-01-01 00:00:00.000')) + INTERVAL 1 SECOND AS `cutoff` FROM `%s`.`%s`", safeDB, safeTable)
+				q := fmt.Sprintf("SELECT GREATEST(CURRENT_TIMESTAMP(3), COALESCE(MAX(`_indexed_at`), '1970-01-01 00:00:00.000')) + INTERVAL 1 MILLISECOND AS `cutoff` FROM `%s`.`%s`", safeDB, safeTable)
 				if rows, err := rb.QueryRows(ctx, q); err == nil && len(rows) > 0 {
 					raw := rows[0]["cutoff"]
 					switch v := raw.(type) {
 					case time.Time:
-						ts := v.UTC().Truncate(time.Millisecond)
-						return ts, ts.Format("2006-01-02 15:04:05.000")
+						ts = v.UTC().Truncate(time.Millisecond)
+						gotDB = true
 					case string:
 						sVal := strings.TrimSpace(v)
 						for _, layout := range []string{"2006-01-02 15:04:05.000", "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05", time.RFC3339Nano, time.RFC3339} {
 							if parsed, pErr := time.Parse(layout, sVal); pErr == nil {
-								ts := parsed.UTC().Truncate(time.Millisecond)
-								return ts, ts.Format("2006-01-02 15:04:05.000")
+								ts = parsed.UTC().Truncate(time.Millisecond)
+								gotDB = true
+								break
 							}
 						}
 					}
@@ -2643,8 +2668,7 @@ func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSche
 			}
 		}
 	}
-	ts := time.Now().UTC().Add(time.Second).Truncate(time.Millisecond)
-	if s != nil {
+	if s != nil && !gotDB {
 		ms := ts.UnixMilli()
 		for {
 			cur := atomic.LoadInt64(&s.lastBackfillCutoffMs)
@@ -2700,7 +2724,11 @@ func (s *Server) pruneBackfilledRowsBeforeR79(ctx context.Context, sc *schema.In
 	if pruner, ok := s.backend.(interface {
 		DeleteDocsByIDsBeforeR79(ctx context.Context, dbName, table string, ids []string, cutoff time.Time) error
 	}); ok {
-		return pruner.DeleteDocsByIDsBeforeR79(ctx, dbName, sc.DorisTable, ids, cutoff)
+		err := pruner.DeleteDocsByIDsBeforeR79(ctx, dbName, sc.DorisTable, ids, cutoff)
+		if err == nil && s.queryCache != nil && sc.IndexName != "" {
+			s.queryCache.InvalidateIndices(sc.IndexName)
+		}
+		return err
 	}
 	return nil
 }
@@ -5599,7 +5627,8 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 					if snapshotFLSIdx == "" {
 						snapshotFLSIdx = authTargets[0]
 					}
-					if len(s.applyDynamicDLSFiltersR67(enrichReq, authTargets, nil)) > 0 {
+					if len(s.applyDynamicDLSFiltersR67(enrichReq, authTargets, nil)) > 0 ||
+						len(s.effectiveFLSRulesForTargetsR73(enrichReq, authTargets, pIdxPat)) > 0 {
 						useSnapshotDocs = false
 						policyExecuted = false
 						break
@@ -5685,6 +5714,13 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 							if srcMap == nil {
 								return
 							}
+							if enrichReq != nil {
+								hitIdx, _ := h["_index"].(string)
+								if hitIdx == "" {
+									hitIdx = cIdx
+								}
+								srcMap = s.redactDocumentByFLSR68(enrichReq, hitIdx, srcMap)
+							}
 							if policyType == "geo_match" {
 								if enrichDocMatchesGeoValueRound59(srcMap, matchField, val, shapeRel) {
 									matches = append(matches, srcMap)
@@ -5755,6 +5791,13 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 							srcMap = sm
 						}
 						if srcMap != nil && enrichDocMatchesExactValue(srcMap, matchField, val) {
+							if enrichReq != nil {
+								hitIdx, _ := h["_index"].(string)
+								if hitIdx == "" {
+									hitIdx = cIdx
+								}
+								srcMap = s.redactDocumentByFLSR68(enrichReq, hitIdx, srcMap)
+							}
 							matches = append(matches, srcMap)
 						}
 					}

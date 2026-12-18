@@ -67,6 +67,7 @@ func assertESErrorTypeRound59(t *testing.T, resp map[string]any, wantType string
 }
 
 func TestRound59_F2_SingleDocCRUDValidationAndUpdateFields(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_db", mem, transpiler.TranspilerOptions{})
 	h := srv.Handler()
@@ -181,6 +182,7 @@ func TestRound59_F2_SingleDocCRUDValidationAndUpdateFields(t *testing.T) {
 }
 
 func TestRound59_F3_MultiPercolateAPI(t *testing.T) {
+	t.Parallel()
 	_, h := newTestServerWithMock(t)
 
 	// Setup percolate index and stored docs index.
@@ -300,6 +302,7 @@ func TestRound59_F3_MultiPercolateAPI(t *testing.T) {
 }
 
 func TestRound59_F4_OpenCloseLifecyclePersistenceAndGuards(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv1 := NewServer("es_db", mem, transpiler.TranspilerOptions{})
 	h1 := srv1.Handler()
@@ -368,6 +371,7 @@ func TestRound59_F4_OpenCloseLifecyclePersistenceAndGuards(t *testing.T) {
 }
 
 func TestRound59_F5_RolloverConditionEngineCreationDateAndSettings(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_db", mem, transpiler.TranspilerOptions{})
 	h := srv.Handler()
@@ -475,6 +479,7 @@ func TestRound59_F5_RolloverConditionEngineCreationDateAndSettings(t *testing.T)
 }
 
 func TestRound59_F6_ShrinkSplitCloneCompliance(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_db", mem, transpiler.TranspilerOptions{})
 	h := srv.Handler()
@@ -570,6 +575,7 @@ func TestRound59_F6_ShrinkSplitCloneCompliance(t *testing.T) {
 }
 
 func TestRound59_F7_EnrichSnapshotIsolationPersistenceGeoMatchAndREST(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_db", mem, transpiler.TranspilerOptions{})
 	h := srv.Handler()
@@ -771,6 +777,7 @@ func TestRound59_F8_SnapshotRestoreMountAndGlobalState(t *testing.T) {
 }
 
 func TestRound59_F9_WireStrictnessValidateQueryAndTermsEnum(t *testing.T) {
+	t.Parallel()
 	_, h := newTestServerWithMock(t)
 
 	doRound59Req(t, h, http.MethodPut, "/r59_w1", `{"mappings":{"properties":{"tag":{"type":"keyword"}}}}`, nil)
@@ -851,6 +858,7 @@ func TestRound59_F9_WireStrictnessValidateQueryAndTermsEnum(t *testing.T) {
 }
 
 func TestRound59_F27_F28_F29_IngestProcessorsCompliance(t *testing.T) {
+	t.Parallel()
 	_, h := newTestServerWithMock(t)
 
 	// 1. PUT pipeline negative validations across F27, F28, F29.
@@ -1173,6 +1181,7 @@ func TestRound59_GeoShapesAndHelperEdgeCasesUnit(t *testing.T) {
 }
 
 func TestRound59_SchemaShredderTranspilerEndToEndHTTP(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_db", mem, transpiler.TranspilerOptions{})
 	h := srv.Handler()
@@ -1481,6 +1490,7 @@ func TestRound59_SchemaShredderTranspilerEndToEndHTTP(t *testing.T) {
 }
 
 func TestRound59_TranspilerHooksUnitCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. formatUnsignedLongOrNumericTermsKeyRound59 across missing, blank, string/boolean/version skips,
 	// unsigned_long (uint64 + negative fallback + format), signed int (int64 + float64 trunc + format), and float.
 	if k, _, _, ok := formatUnsignedLongOrNumericTermsKeyRound59("__ES_MISSING_BUCKET__", nil, nil); !ok || k != nil {

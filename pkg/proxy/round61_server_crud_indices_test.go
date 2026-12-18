@@ -97,6 +97,7 @@ func doReqR61CRUDTest(t *testing.T, h http.Handler, method, path, body string, h
 }
 
 func TestRound61ServerCRUD_F1_RouterInfoCapabilitiesSnapshotsPainlessUpgradeFieldCapsComponentTemplate(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "8.15.5")
 
 	// Send 1 warmup request with custom User-Agent, then verify /_info/http,ingest tracks HTTP client requests without double-counting.
@@ -219,6 +220,7 @@ func TestRound61ServerCRUD_F1_RouterInfoCapabilitiesSnapshotsPainlessUpgradeFiel
 }
 
 func TestRound61ServerCRUD_F2_F3_CatExpandWildcardsFlushAndTypedDocStats(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "7.10.2")
 
 	_, _, _, _ = doReqR61CRUDTest(t, h, http.MethodPut, "/visible_idx", `{"aliases":{"vis_alias":{}}}`, nil)
@@ -267,6 +269,7 @@ func TestRound61ServerCRUD_F2_F3_CatExpandWildcardsFlushAndTypedDocStats(t *test
 }
 
 func TestRound61ServerCRUD_F4_F9_FilterPathDeprecationsClusterHealthAndTelemetry(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	tb := &mockTelemetryBackendR61CRUDTest{
 		MemoryBackend: mem,
@@ -377,6 +380,7 @@ func TestRound61ServerCRUD_F4_F9_FilterPathDeprecationsClusterHealthAndTelemetry
 }
 
 func TestRound61ServerCRUD_F5_CreateIndexGuardsAndIncludeTypeNameParity(t *testing.T) {
+	t.Parallel()
 	_, h8 := newServerR61CRUDTest(t, "8.15.5")
 
 	// Duplicate PUT /{index} -> 400 resource_already_exists_exception with index & index_uuid
@@ -492,6 +496,7 @@ func TestRound61ServerCRUD_F5_CreateIndexGuardsAndIncludeTypeNameParity(t *testi
 }
 
 func TestRound61ServerCRUD_F6_DeleteIndexAndAliasesParity(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "8.15.5")
 
 	_, _, _, _ = doReqR61CRUDTest(t, h, http.MethodPut, "/idx_a", `{"aliases":{"alias_only":{}}}`, nil)
@@ -544,6 +549,7 @@ func TestRound61ServerCRUD_F6_DeleteIndexAndAliasesParity(t *testing.T) {
 }
 
 func TestRound61ServerCRUD_F7_CRUD512ByteIDVersionRealtimeStoredFieldsAndMGet(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "8.15.5")
 
 	_, _, _, _ = doReqR61CRUDTest(t, h, http.MethodPut, "/crud_idx", `{
@@ -659,6 +665,7 @@ func TestRound61ServerCRUD_F7_CRUD512ByteIDVersionRealtimeStoredFieldsAndMGet(t 
 }
 
 func TestRound61ServerCRUD_F8_StatefulScrollAndMSearchErrorMetadata(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "8.15.5")
 
 	_, _, _, _ = doReqR61CRUDTest(t, h, http.MethodPut, "/scr_idx", `{"mappings":{"properties":{"n":{"type":"integer"}}}}`, nil)
@@ -730,6 +737,7 @@ func TestRound61ServerCRUD_F8_StatefulScrollAndMSearchErrorMetadata(t *testing.T
 }
 
 func TestRound61ServerCRUD_F12_F14_DenseVectorAutoDimsAndTSDBWriteSearchGuards(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "8.15.5")
 
 	// ES 8 dynamic [128] float array -> dense_vector; AutoDims locks dims on explicit dimless dense_vector
@@ -826,6 +834,7 @@ func TestRound61ServerCRUD_F12_F14_DenseVectorAutoDimsAndTSDBWriteSearchGuards(t
 }
 
 func TestRound61ServerCRUD_F20_To_F28_ReindexWhitelistByQueryRuntimeCyclesUpdateAndBulk(t *testing.T) {
+	t.Parallel()
 	srv, h := newServerR61CRUDTest(t, "8.15.5")
 
 	// SetRemoteReindexWhitelistForTest: default empty whitelist rejects remote host; setting whitelist permits past whitelist check

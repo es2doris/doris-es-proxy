@@ -88,6 +88,7 @@ func mustInt64Round60(t *testing.T, v any) int64 {
 }
 
 func TestRound60_F2_MonotonicVersionSeqNoDeleteResetForcedRefreshAndRouting(t *testing.T) {
+	t.Parallel()
 	_, h := newRound60MemoryServer(t, "7.10.2")
 
 	// Create index with 3 shards to test custom Murmur3 UTF-16LE shard routing isolation.
@@ -218,6 +219,7 @@ func TestRound60_F2_MonotonicVersionSeqNoDeleteResetForcedRefreshAndRouting(t *t
 }
 
 func TestRound60_F3_MGetNumericIDsBulkValidationAndAliasWriteErrors(t *testing.T) {
+	t.Parallel()
 	_, h := newRound60MemoryServer(t, "8.15.5")
 
 	doRound60Req(t, h, http.MethodPut, "/r60_mget", `{}`, nil)
@@ -264,6 +266,7 @@ func TestRound60_F3_MGetNumericIDsBulkValidationAndAliasWriteErrors(t *testing.T
 }
 
 func TestRound60_F4_F5_F6_CatTextDefaultTemplatesAliasesStatsAndNodes(t *testing.T) {
+	t.Parallel()
 	_, h := newRound60MemoryServer(t, "8.15.5")
 
 	doRound60Req(t, h, http.MethodPut, "/vis_idx", `{}`, nil)
@@ -333,6 +336,7 @@ func TestRound60_F4_F5_F6_CatTextDefaultTemplatesAliasesStatsAndNodes(t *testing
 }
 
 func TestRound60_F7_F8_F9_AsyncTasksSearchTotalHitsScrollAndWireCompat(t *testing.T) {
+	t.Parallel()
 	_, h := newRound60MemoryServer(t, "7.10.2")
 
 	doRound60Req(t, h, http.MethodPut, "/r60_src", `{}`, nil)
@@ -402,6 +406,7 @@ func TestRound60_F7_F8_F9_AsyncTasksSearchTotalHitsScrollAndWireCompat(t *testin
 }
 
 func TestRound60_F26_F27_F28_F29_MustacheAndIngestConformance(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound60MemoryServer(t, "7.10.2")
 
 	// F26: Mustache compile-time validation & lambdas (#toJson, #join, #url) & _msearch/template
@@ -509,6 +514,7 @@ func TestRound60_F26_F27_F28_F29_MustacheAndIngestConformance(t *testing.T) {
 }
 
 func TestRound60_F10_to_F25_SchemaTranspilerAggsAndSearchPainless(t *testing.T) {
+	t.Parallel()
 	_, h := newRound60MemoryServer(t, "8.15.5")
 
 	// 1. F11: Empty index mapping returns `{}` (no forced `"properties": {}`).

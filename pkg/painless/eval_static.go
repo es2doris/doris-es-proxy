@@ -294,14 +294,35 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		}
 		return int64(0), true, nil
 	case "Integer.compare", "Long.compare", "Short.compare", "Byte.compare":
-		f1, ok1 := evalNumArg(0)
-		f2, ok2 := evalNumArg(1)
-		if ok1 && ok2 {
-			if f1 < f2 {
-				return int64(-1), true, nil
+		if len(args) >= 2 {
+			v1, err1 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err1 != nil {
+				return int64(0), true, err1
 			}
-			if f1 > f2 {
-				return int64(1), true, nil
+			v2, err2 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+			if err2 != nil {
+				return int64(0), true, err2
+			}
+			if i1, ok1 := toInt64Painless(v1); ok1 {
+				if i2, ok2 := toInt64Painless(v2); ok2 {
+					if i1 < i2 {
+						return int64(-1), true, nil
+					}
+					if i1 > i2 {
+						return int64(1), true, nil
+					}
+					return int64(0), true, nil
+				}
+			}
+			f1, ok1 := toFloat64WithRawPainless(v1)
+			f2, ok2 := toFloat64WithRawPainless(v2)
+			if ok1 && ok2 {
+				if f1 < f2 {
+					return int64(-1), true, nil
+				}
+				if f1 > f2 {
+					return int64(1), true, nil
+				}
 			}
 		}
 		return int64(0), true, nil

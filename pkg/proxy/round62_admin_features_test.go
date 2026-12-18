@@ -77,6 +77,7 @@ func doR62AdminReq(t *testing.T, h http.Handler, method, path, body string, head
 }
 
 func TestRound62Admin_F20_AnalyzeAndIndexAnalysisConfig(t *testing.T) {
+	t.Parallel()
 	srv, h := newR62AdminTestServer(t, "es_compat", "8.15.5")
 
 	// 1. Cluster-wide /_analyze: standard, inline tokenizer + char_filter + predicate script + explain + attributes
@@ -173,6 +174,7 @@ func TestRound62Admin_F20_AnalyzeAndIndexAnalysisConfig(t *testing.T) {
 }
 
 func TestRound62Admin_F0_F1_BulkEOFAndDeprecationWarnings(t *testing.T) {
+	t.Parallel()
 	_, h8 := newR62AdminTestServer(t, "es_compat", "8.15.5")
 	_, h7 := newR62AdminTestServer(t, "es_compat", "7.10.2")
 
@@ -231,6 +233,7 @@ func TestRound62Admin_F0_F1_BulkEOFAndDeprecationWarnings(t *testing.T) {
 }
 
 func TestRound62Admin_F2_F3_CatClusterNodesAndSnapshots(t *testing.T) {
+	t.Parallel()
 	srv8, h8 := newR62AdminTestServer(t, "es_compat", "8.15.5")
 	_, h7 := newR62AdminTestServer(t, "es_compat", "7.10.2")
 
@@ -319,6 +322,7 @@ func TestRound62Admin_F2_F3_CatClusterNodesAndSnapshots(t *testing.T) {
 }
 
 func TestRound62Admin_F4_F5_F7_F25_IndicesFieldCapsSyntheticSourceAndSQLIdent(t *testing.T) {
+	t.Parallel()
 	_, h8 := newR62AdminTestServer(t, "es_compat", "8.15.5")
 	_, h7 := newR62AdminTestServer(t, "es_compat", "7.10.2")
 
@@ -550,6 +554,7 @@ func TestRound62Admin_F28_ScrollBoundsExpiryAndStateCaps(t *testing.T) {
 }
 
 func TestRound62Admin_ES8SDKClientMetaNodesStatsSchema(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })
 	h := srv.Handler()
@@ -569,6 +574,7 @@ func TestRound62Admin_ES8SDKClientMetaNodesStatsSchema(t *testing.T) {
 }
 
 func TestRound62StreamLoad_DirectBEDiscoveryAndFailover(t *testing.T) {
+	t.Parallel()
 	var feCalls, beCalls atomic.Int32
 	var failNextBE atomic.Bool
 

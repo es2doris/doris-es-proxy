@@ -49,6 +49,7 @@ func indexRound58Docs(t *testing.T, mb *MemoryBackend, idxSchema *schema.IndexSc
 }
 
 func TestRound58MemBackend_IPCanonicalOrderAndRange_F11(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{"properties":{"ip":{"type":"ip"},"ips":{"type":"ip"}}}`), &spec); err != nil {
 		t.Fatal(err)
@@ -141,6 +142,7 @@ func TestRound58MemBackend_IPCanonicalOrderAndRange_F11(t *testing.T) {
 }
 
 func TestRound58MemBackend_DateNanosAndDateRange_F10_F12(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -213,6 +215,7 @@ func TestRound58MemBackend_DateNanosAndDateRange_F10_F12(t *testing.T) {
 }
 
 func TestRound58MemBackend_HistogramRankFeatureAndMustNot_F13_F14_F19(t *testing.T) {
+	t.Parallel()
 	var spec esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
 		"properties": {
@@ -332,6 +335,7 @@ func TestRound58MemBackend_HistogramRankFeatureAndMustNot_F13_F14_F19(t *testing
 }
 
 func TestRound58TranspilerHooks_AllHelpers(t *testing.T) {
+	t.Parallel()
 	// F11: compareCanonicalIPValuesRound58
 	if cmp, ok := compareCanonicalIPValuesRound58("::1", "10.0.0.1"); !ok || cmp >= 0 {
 		t.Fatalf("expected ::1 < 10.0.0.1, got cmp=%d ok=%v", cmp, ok)

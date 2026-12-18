@@ -320,6 +320,14 @@ func validateMLDatafeedBody(s *Server, w http.ResponseWriter, r *http.Request, d
 	if entry["authorization"] == nil {
 		entry["authorization"] = map[string]any{"roles": []any{"superuser"}}
 	}
+	if r != nil && s != nil && s.hasAuthConfiguredR68() {
+		srcList := toStringSlice(entry["indices"])
+		if len(srcList) > 0 {
+			if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, strings.Join(srcList, ","), "", "ml/datafeeds"); rbacSt != 0 {
+				return nil, rbacSt, rbacET, rbacER
+			}
+		}
+	}
 	return entry, 0, "", ""
 }
 

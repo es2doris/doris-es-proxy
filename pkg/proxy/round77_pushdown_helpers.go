@@ -873,8 +873,18 @@ func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
 		}
 		for _, tName := range targets {
 			sc := rawSchemas[tName]
-			if sc == nil || len(s.getUnrefreshedDocsForIndex(tName)) > 0 {
+			if sc == nil || sc.IsRuntimeEvalSchema || len(s.getUnrefreshedDocsForIndex(tName)) > 0 {
 				return nil, nil
+			}
+			if queryNeedsRuntimeSpatialEvalR64(req.Query, sc) ||
+				queryNeedsRuntimeSpatialEvalR64(aliasFilters[tName], sc) ||
+				queryNeedsRuntimeSpatialEvalR64(req.PostFilter, sc) {
+				return nil, nil
+			}
+			for _, fb := range sc.Fields {
+				if fb.FromRuntime {
+					return nil, nil
+				}
 			}
 			b := sc.ResolveEffectiveField(adh.Field, false)
 			if b.ESType != "date" && b.ESType != "date_nanos" {

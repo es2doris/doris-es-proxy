@@ -1231,26 +1231,34 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 	case *sqlInExpr:
 		lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
 		if lv == nil {
-			return false
+			return nil
 		}
 		matched := false
+		sawNull := false
 		for _, it := range e.list {
 			rv := evalSQLExprOnRowDepthR74(it, row, grpRows, depth+1)
-			if rv != nil && sqlValuesEqual(lv, rv) {
+			if rv == nil {
+				sawNull = true
+				continue
+			}
+			if sqlValuesEqual(lv, rv) {
 				matched = true
 				break
 			}
 		}
-		if e.negate {
-			return !matched
+		if matched {
+			return !e.negate
 		}
-		return matched
+		if sawNull {
+			return nil
+		}
+		return e.negate
 	case *sqlBetweenExpr:
 		vv := evalSQLExprOnRowDepthR74(e.val, row, grpRows, depth+1)
 		lo := evalSQLExprOnRowDepthR74(e.low, row, grpRows, depth+1)
 		hi := evalSQLExprOnRowDepthR74(e.high, row, grpRows, depth+1)
 		if vv == nil || lo == nil || hi == nil {
-			return false
+			return nil
 		}
 		inRange := compareESQLValues(vv, lo) >= 0 && compareESQLValues(vv, hi) <= 0
 		if e.negate {
@@ -1261,7 +1269,7 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
 		pv := evalSQLExprOnRowDepthR74(e.pattern, row, grpRows, depth+1)
 		if lv == nil || pv == nil {
-			return false
+			return nil
 		}
 		var matched bool
 		if e.isRegex {
@@ -1303,25 +1311,31 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		case "AND":
 			lb, lok := toSQLBool(evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1))
 			rb, rok := toSQLBool(evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1))
-			if (!lok || !lb) && (lok && !lb) {
+			if (lok && !lb) || (rok && !rb) {
 				return false
 			}
-			if rok && !rb {
-				return false
+			if lok && rok && lb && rb {
+				return true
 			}
-			return lok && rok && lb && rb
+			return nil
 		case "OR":
 			lb, lok := toSQLBool(evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1))
 			if lok && lb {
 				return true
 			}
 			rb, rok := toSQLBool(evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1))
-			return rok && rb
+			if rok && rb {
+				return true
+			}
+			if lok && rok && !lb && !rb {
+				return false
+			}
+			return nil
 		case "=", "!=", "<", "<=", ">", ">=":
 			lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
 			rv := evalSQLExprOnRowDepthR74(e.right, row, grpRows, depth+1)
 			if lv == nil || rv == nil {
-				return false
+				return nil
 			}
 			switch e.op {
 			case "=":

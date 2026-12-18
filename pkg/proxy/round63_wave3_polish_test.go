@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound63Wave3_EndToEndCrossSliceStitchAndPolish(t *testing.T) {
+	t.Parallel()
 	backend := NewMemoryBackend(false)
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetTargetESVersion("8.15.5")
@@ -217,6 +218,7 @@ func TestRound63Wave3_EndToEndCrossSliceStitchAndPolish(t *testing.T) {
 }
 
 func TestRound63Wave3_HelperEdgeCases(t *testing.T) {
+	t.Parallel()
 	var nilSrv *Server
 	if nilSrv.getOrCreateWave3PolishStateR63() != nil {
 		t.Fatal("expected nil state on nil server")

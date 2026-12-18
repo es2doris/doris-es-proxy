@@ -919,7 +919,7 @@ func buildESQLSearchPushdownR72(stages []string, body map[string]any, paramCurso
 		upper := strings.ToUpper(st)
 		switch {
 		case esqlStageHasKeyword(upper, "WHERE") && len(st) > 5:
-			if seenLimit {
+			if seenLimit || len(keepStages) > 0 || len(droppedPatterns) > 0 {
 				allPriorPushed = false
 				break
 			}
@@ -2912,7 +2912,13 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 			if tSpec, okT := g0["terms"].(map[string]any); okT {
 				if ordKey, ordDir, okOrd := resolveSQLTopNGroupOrderR80(stmt.orderBy[0], groupCols[0], groupKeys[0], stmt.items, metrics); okOrd {
 					fieldName, _ := tSpec["field"].(string)
-					if fieldName != "" && sqlExprGuaranteesNonNullOnFieldR80(stmt.where, groupCols[0]) {
+					metricSafe := ordKey == "_key" || ordKey == "_count"
+					if !metricSafe && strings.HasPrefix(ordKey, "a") {
+						if mIdx, errIdx := strconv.Atoi(ordKey[1:]); errIdx == nil && mIdx >= 0 && mIdx < len(metrics) {
+							metricSafe = metrics[mIdx].field != "" && sqlExprGuaranteesNonNullOnFieldR80(stmt.where, metrics[mIdx].field)
+						}
+					}
+					if fieldName != "" && metricSafe && sqlExprGuaranteesNonNullOnFieldR80(stmt.where, groupCols[0]) {
 						topTermsAgg := map[string]any{
 							"terms": map[string]any{
 								"field": fieldName,

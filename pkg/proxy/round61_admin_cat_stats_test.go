@@ -96,6 +96,7 @@ func doDirectHandlerReqRound61(t *testing.T, fn func(http.ResponseWriter, *http.
 }
 
 func TestRound61AdminCatStats_F0_NodesHotThreads(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Default `/_nodes/hot_threads` returns text/plain with ES `::: {node_name}{node_id}...` header
@@ -156,6 +157,7 @@ func TestRound61AdminCatStats_F0_NodesHotThreads(t *testing.T) {
 }
 
 func TestRound61AdminCatStats_F1_ClusterInfoAndHealthReport(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. `GET /_info` (all sections)
@@ -259,6 +261,7 @@ func TestRound61AdminCatStats_F1_ClusterInfoAndHealthReport(t *testing.T) {
 }
 
 func TestRound61AdminCatStats_F2_CatTrailingEmptyCellSeparatorAndTemplates(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Legacy `/_template` emits `composed_of=""` (NOT `"[]"`) and preserves column-separator space before trailing empty cell!
@@ -304,6 +307,7 @@ func TestRound61AdminCatStats_F2_CatTrailingEmptyCellSeparatorAndTemplates(t *te
 }
 
 func TestRound61AdminCatStats_F3_IndicesStatsDiskUsageAndFieldUsage(t *testing.T) {
+	t.Parallel()
 	srv7, h7 := newRound61AdminTestServer(t, "7.10.2")
 	srv8, h8 := newRound61AdminTestServer(t, "8.15.5")
 
@@ -441,6 +445,7 @@ func TestRound61AdminCatStats_F3_IndicesStatsDiskUsageAndFieldUsage(t *testing.T
 }
 
 func TestRound61AdminCatStats_F4_NodesInfoStatsFilterPathAndFeatures(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. `/_nodes` vs `/_nodes/settings` vs `/_nodes/indices?human=true` (`total_indexing_buffer_in_bytes` + `total_indexing_buffer`)
@@ -534,6 +539,7 @@ func TestRound61AdminCatStats_F4_NodesInfoStatsFilterPathAndFeatures(t *testing.
 }
 
 func TestRound61AdminCatStats_F6_SimulateTemplateOverrideAndComponentInUse(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Create component templates & index template referencing `ct_in_use`
@@ -596,6 +602,7 @@ func TestRound61AdminCatStats_F6_SimulateTemplateOverrideAndComponentInUse(t *te
 }
 
 func TestRound61AdminCatStats_F8_F11_F12_SynonymsSnapshotsRetrieverAndFieldCaps(t *testing.T) {
+	t.Parallel()
 	srv7, _ := newRound61AdminTestServer(t, "7.10.2")
 	srv8, h8 := newRound61AdminTestServer(t, "8.15.5")
 

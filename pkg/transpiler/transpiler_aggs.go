@@ -2436,13 +2436,15 @@ func (t *Transpiler) appendAggBranches(
 					compCountExpr = "COUNT(DISTINCT `_id`)"
 				}
 				*subIdx++
-				*branches = append(*branches, fmt.Sprintf(
-					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
+				compParentSQL := fmt.Sprintf(
+					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s "+
-						"GROUP BY `_bucket_key` ORDER BY %s LIMIT %d"+
-						") `_agg_sub_%d`",
-					quoteStr(fullAggName), bucketKeyExpr, compCountExpr, compFrom, wCond, orderClause, size, *subIdx,
+						"GROUP BY `_bucket_key` ORDER BY %s LIMIT %d",
+					quoteStr(fullAggName), bucketKeyExpr, compCountExpr, compFrom, wCond, orderClause, size,
+				)
+				*branches = append(*branches, fmt.Sprintf(
+					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+					compParentSQL, *subIdx,
 				))
 				if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 					subBucketExpr := bucketKeyExpr
@@ -2453,6 +2455,9 @@ func (t *Transpiler) appendAggBranches(
 						subFromClause = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, bucketKeyExpr, dedupIdx, compFrom, wCond, dedupIdx, dedupIdx, dedupIdx)
 						subBucketExpr = fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
 						subWhereCond = "1=1"
+					}
+					if !t.Opts.MultiIndex && !specHasChildBucketPipelineAggR80(subAggs) {
+						subWhereCond = appendTopTermsSemiJoinWhereR80(subWhereCond, subBucketExpr, compParentSQL, *subIdx)
 					}
 					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, subBucketExpr,
 						subFromClause, subWhereCond, subAggs)
@@ -2550,18 +2555,24 @@ func (t *Transpiler) appendAggBranches(
 				if extraWhere != "" {
 					wCond = fmt.Sprintf("(%s) AND (%s)", extraWhere, wCond)
 				}
-				*branches = append(*branches, fmt.Sprintf(
-					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(DISTINCT `_id`) AS DOUBLE) AS `_doc_count` "+
+				rtParentSQL := fmt.Sprintf(
+					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(DISTINCT `_id`) AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s "+
-						"GROUP BY `_bucket_key` HAVING COUNT(DISTINCT `_id`) <= %d ORDER BY `_doc_count` ASC, `_bucket_key` ASC LIMIT %d"+
-						") `_agg_sub_%d`",
-					quoteStr(fullAggName), bucketKeyExpr, rtFrom, wCond, maxDocCount, t.maxAggBuckets(), *subIdx,
+						"GROUP BY `_bucket_key` HAVING COUNT(DISTINCT `_id`) <= %d ORDER BY `_doc_count` ASC, `_bucket_key` ASC LIMIT %d",
+					quoteStr(fullAggName), bucketKeyExpr, rtFrom, wCond, maxDocCount, t.maxAggBuckets(),
+				)
+				*branches = append(*branches, fmt.Sprintf(
+					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+					rtParentSQL, *subIdx,
 				))
 				if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 					dedupIdx := *subIdx
 					dedupFrom := fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, bucketKeyExpr, dedupIdx, rtFrom, wCond, dedupIdx, dedupIdx, dedupIdx)
-					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, fmt.Sprintf("`_rn_bkey_%d`", dedupIdx), dedupFrom, "1=1", subAggs)
+					rtSubWhere := "1=1"
+					if !t.Opts.MultiIndex && !specHasChildBucketPipelineAggR80(subAggs) {
+						rtSubWhere = appendTopTermsSemiJoinWhereR80(rtSubWhere, fmt.Sprintf("`_rn_bkey_%d`", dedupIdx), rtParentSQL, *subIdx)
+					}
+					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, fmt.Sprintf("`_rn_bkey_%d`", dedupIdx), dedupFrom, rtSubWhere, subAggs)
 				}
 			} else {
 				rawCol := t.sqlColumnRef(rtField, true, nil)
@@ -2585,16 +2596,22 @@ func (t *Transpiler) appendAggBranches(
 				if extraWhere != "" {
 					wCond = fmt.Sprintf("(%s) AND (%s)", extraWhere, wCond)
 				}
-				*branches = append(*branches, fmt.Sprintf(
-					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` "+
+				rtScalarParentSQL := fmt.Sprintf(
+					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` "+
 						"FROM `base_matched` WHERE %s "+
-						"GROUP BY `_bucket_key` HAVING COUNT(*) <= %d ORDER BY `_doc_count` ASC, `_bucket_key` ASC LIMIT %d"+
-						") `_agg_sub_%d`",
-					quoteStr(fullAggName), bucketKeyExpr, wCond, maxDocCount, t.maxAggBuckets(), *subIdx,
+						"GROUP BY `_bucket_key` HAVING COUNT(*) <= %d ORDER BY `_doc_count` ASC, `_bucket_key` ASC LIMIT %d",
+					quoteStr(fullAggName), bucketKeyExpr, wCond, maxDocCount, t.maxAggBuckets(),
+				)
+				*branches = append(*branches, fmt.Sprintf(
+					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+					rtScalarParentSQL, *subIdx,
 				))
 				if subAggs := spec.SubAggs(); len(subAggs) > 0 {
-					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, bucketKeyExpr, "`base_matched`", wCond, subAggs)
+					rtSubWhere := wCond
+					if !t.Opts.MultiIndex && !specHasChildBucketPipelineAggR80(subAggs) {
+						rtSubWhere = appendTopTermsSemiJoinWhereR80(rtSubWhere, bucketKeyExpr, rtScalarParentSQL, *subIdx)
+					}
+					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, bucketKeyExpr, "`base_matched`", rtSubWhere, subAggs)
 				}
 			}
 
@@ -2626,21 +2643,31 @@ func (t *Transpiler) appendAggBranches(
 				effSize = t.maxAggBuckets()
 			}
 			*subIdx++
-			*branches = append(*branches, fmt.Sprintf(
-				"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
+			mtParentSQL := fmt.Sprintf(
+				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 					"FROM %s WHERE %s "+
-					"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d"+
-					") `_agg_sub_%d`",
-				quoteStr(fullAggName), keyExpr, mtCountExpr, mtFrom, wCond, havingClause, orderBySQL, effSize, *subIdx,
+					"GROUP BY `_bucket_key`%s ORDER BY %s LIMIT %d",
+				quoteStr(fullAggName), keyExpr, mtCountExpr, mtFrom, wCond, havingClause, orderBySQL, effSize,
+			)
+			*branches = append(*branches, fmt.Sprintf(
+				"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM (%s) `_agg_sub_%d`",
+				mtParentSQL, *subIdx,
 			))
 			if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 				if explodedAny {
 					dedupIdx := *subIdx
 					dedupFrom := fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, keyExpr, dedupIdx, mtFrom, wCond, dedupIdx, dedupIdx, dedupIdx)
-					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, fmt.Sprintf("`_rn_bkey_%d`", dedupIdx), dedupFrom, "1=1", subAggs)
+					mtSubWhere := "1=1"
+					if !t.Opts.MultiIndex && !specHasChildBucketPipelineAggR80(subAggs) {
+						mtSubWhere = appendTopTermsSemiJoinWhereR80(mtSubWhere, fmt.Sprintf("`_rn_bkey_%d`", dedupIdx), mtParentSQL, *subIdx)
+					}
+					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, fmt.Sprintf("`_rn_bkey_%d`", dedupIdx), dedupFrom, mtSubWhere, subAggs)
 				} else {
-					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, keyExpr, "`base_matched`", wCond, subAggs)
+					mtSubWhere := wCond
+					if !t.Opts.MultiIndex && !specHasChildBucketPipelineAggR80(subAggs) {
+						mtSubWhere = appendTopTermsSemiJoinWhereR80(mtSubWhere, keyExpr, mtParentSQL, *subIdx)
+					}
+					t.appendGroupedBucketSubAggs(branches, subIdx, fullAggName, keyExpr, "`base_matched`", mtSubWhere, subAggs)
 				}
 			}
 

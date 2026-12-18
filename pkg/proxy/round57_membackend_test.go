@@ -68,6 +68,7 @@ func extractRound57HitIDs(t *testing.T, res map[string]any) []string {
 }
 
 func TestRound57MemBackendUnsignedLongExactPrecision(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -246,6 +247,7 @@ func jsonStringifyKey(v any) string {
 }
 
 func TestRound57MemBackendMultiValuedAndOpenFloatRangeFields(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -340,6 +342,7 @@ func TestRound57MemBackendMultiValuedAndOpenFloatRangeFields(t *testing.T) {
 }
 
 func TestRound57MemBackendLargeIntAndArrayCoercionUnit(t *testing.T) {
+	t.Parallel()
 	if memIsSignedASCIIDigits("") || memIsSignedASCIIDigits("-") || memIsSignedASCIIDigits("+") || memIsSignedASCIIDigits("12a") {
 		t.Fatalf("expected memIsSignedASCIIDigits false for invalid inputs")
 	}

@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound59_MemBackendAndSQLBackendRewrites(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// Verify ApplyDSNAuth sets UTC time_zone while preserving prefix for existing DSN tests.
@@ -191,6 +192,7 @@ func TestRound59_MemBackendAndSQLBackendRewrites(t *testing.T) {
 }
 
 func TestRound59_TranspilerHooksHelpers(t *testing.T) {
+	t.Parallel()
 	// F10: formatUnsignedLongOrNumericTermsKeyRound59
 	var ulSpec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{"properties":{"ul":{"type":"unsigned_long"},"cnt":{"type":"long"},"price":{"type":"double"},"ver":{"type":"version"}}}`), &ulSpec)

@@ -1372,6 +1372,12 @@ func divideExactBigDecimalPainless(a, b *painlessBigDecimal) (*painlessBigDecima
 	if prefScale64 > math.MaxInt32 || prefScale64 < math.MinInt32 {
 		return nil, &painlessExceptionError{exType: "ArithmeticException", message: "Overflow"}
 	}
+	if prefScale64 < -int64(maxBigDecimalScale) || prefScale64 > int64(maxBigDecimalScale) {
+		return nil, &painlessExceptionError{
+			exType:  "ArithmeticException",
+			message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", prefScale64, maxBigDecimalScale, maxBigDecimalScale),
+		}
+	}
 	prefScale := int(prefScale64)
 	if a == nil || a.unscaled == nil || a.unscaled.Sign() == 0 {
 		return newPainlessBigDecimal(big.NewInt(0), prefScale), nil
@@ -1405,16 +1411,6 @@ func divideExactBigDecimalPainless(a, b *painlessBigDecimal) (*painlessBigDecima
 		}
 	}
 
-	if c2 > c5 {
-		fivePow := new(big.Int).Exp(five, big.NewInt(int64(c2-c5)), nil) // #nosec G115 -- factor count fits in int64
-		num.Mul(num, fivePow)
-	} else if c5 > c2 {
-		num.Lsh(num, c5-c2)
-	}
-	if (a.unscaled.Sign() < 0) != (b.unscaled.Sign() < 0) {
-		num.Neg(num)
-	}
-
 	maxFactor := int64(c2)     // #nosec G115 -- factor count fits in int64
 	if int64(c5) > maxFactor { // #nosec G115 -- factor count fits in int64
 		maxFactor = int64(c5) // #nosec G115 -- factor count fits in int64
@@ -1423,7 +1419,37 @@ func divideExactBigDecimalPainless(a, b *painlessBigDecimal) (*painlessBigDecima
 	if exactScale64 > math.MaxInt32 || exactScale64 < math.MinInt32 {
 		return nil, &painlessExceptionError{exType: "ArithmeticException", message: "Overflow"}
 	}
+	if exactScale64 < -int64(maxBigDecimalScale) || exactScale64 > int64(maxBigDecimalScale) {
+		return nil, &painlessExceptionError{
+			exType:  "ArithmeticException",
+			message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", exactScale64, maxBigDecimalScale, maxBigDecimalScale),
+		}
+	}
 	exactScale := int(exactScale64)
+
+	if c2 > c5 {
+		diff := c2 - c5
+		if diff > uint(maxBigIntBits) || int64(num.BitLen())+int64(float64(diff)*2.322) > int64(maxBigIntBits) {
+			return nil, &painlessExceptionError{
+				exType:  "ArithmeticException",
+				message: fmt.Sprintf("BigDecimal divide result exceeds maximum bit length (%d)", maxBigIntBits),
+			}
+		}
+		fivePow := new(big.Int).Exp(five, big.NewInt(int64(diff)), nil) // #nosec G115 -- bounded by maxBigIntBits
+		num.Mul(num, fivePow)
+	} else if c5 > c2 {
+		shift := c5 - c2
+		if shift > uint(maxBigIntBits) || int64(num.BitLen())+int64(shift) > int64(maxBigIntBits) { // #nosec G115 -- bounded by maxBigIntBits
+			return nil, &painlessExceptionError{
+				exType:  "ArithmeticException",
+				message: fmt.Sprintf("BigDecimal divide result exceeds maximum bit length (%d)", maxBigIntBits),
+			}
+		}
+		num.Lsh(num, shift)
+	}
+	if (a.unscaled.Sign() < 0) != (b.unscaled.Sign() < 0) {
+		num.Neg(num)
+	}
 
 	if exactScale < prefScale {
 		num.Mul(num, bigTenPowPainless(prefScale-exactScale))
@@ -1438,6 +1464,12 @@ func divideExactBigDecimalPainless(a, b *painlessBigDecimal) (*painlessBigDecima
 			num = qTen
 			exactScale--
 		}
+	}
+	if err := checkBigDecimalScalePainless(exactScale); err != nil {
+		return nil, err
+	}
+	if err := checkBigIntBitsPainless(num); err != nil {
+		return nil, err
 	}
 	return &painlessBigDecimal{unscaled: num, scale: exactScale}, nil
 }

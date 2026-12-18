@@ -33,6 +33,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
+	"github.com/es2doris/doris-es-proxy/pkg/spatial"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -4229,48 +4230,10 @@ func parseGeoDistanceUnitMeters(unit string) float64 {
 }
 
 func encodeGeohash(lat, lon float64, precision int) string {
-	const base32 = "0123456789bcdefghjkmnpqrstuvwxyz"
 	if precision <= 0 {
 		precision = 5
 	}
-	if precision > 12 {
-		precision = 12
-	}
-	minLat, maxLat := -90.0, 90.0
-	minLon, maxLon := -180.0, 180.0
-	var hash strings.Builder
-	hash.Grow(precision)
-	isEven := true
-	bit := 0
-	ch := 0
-	for hash.Len() < precision {
-		if isEven {
-			mid := (minLon + maxLon) / 2.0
-			if lon >= mid {
-				ch |= 1 << (4 - bit)
-				minLon = mid
-			} else {
-				maxLon = mid
-			}
-		} else {
-			mid := (minLat + maxLat) / 2.0
-			if lat >= mid {
-				ch |= 1 << (4 - bit)
-				minLat = mid
-			} else {
-				maxLat = mid
-			}
-		}
-		isEven = !isEven
-		if bit < 4 {
-			bit++
-		} else {
-			hash.WriteByte(base32[ch])
-			bit = 0
-			ch = 0
-		}
-	}
-	return hash.String()
+	return spatial.EncodeGeohash(lat, lon, precision)
 }
 
 func encodeGeotile(lat, lon float64, zoom int) string {

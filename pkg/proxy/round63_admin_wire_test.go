@@ -70,6 +70,7 @@ func doRound63Req(t *testing.T, h http.Handler, method, target string, body []by
 }
 
 func TestRound63AnalyzeCyclicAliasStackOverflowGuard(t *testing.T) {
+	t.Parallel()
 	srv := newRound63TestServer(t)
 	h := srv.Handler()
 
@@ -111,6 +112,7 @@ func TestRound63AnalyzeCyclicAliasStackOverflowGuard(t *testing.T) {
 }
 
 func TestRound63ConcurrentClusterStatsNodesHttpAndMaxBodyBytesRace(t *testing.T) {
+	t.Parallel()
 	srv := newRound63TestServer(t)
 	h := srv.Handler()
 
@@ -164,6 +166,7 @@ func TestRound63ConcurrentClusterStatsNodesHttpAndMaxBodyBytesRace(t *testing.T)
 }
 
 func TestRound63WireDecompressionGzipDeflateEmptyBodyAndBombs(t *testing.T) {
+	t.Parallel()
 	srv := newRound63TestServer(t)
 	h := srv.Handler()
 
@@ -278,6 +281,7 @@ func (f *flushTrackingRecorderR63) Flush() {
 }
 
 func TestRound63WireResponseCompressionQualityWeightsFlusherAndMVT(t *testing.T) {
+	t.Parallel()
 	srv := newRound63TestServer(t)
 	h := srv.Handler()
 
@@ -339,6 +343,7 @@ func TestRound63WireResponseCompressionQualityWeightsFlusherAndMVT(t *testing.T)
 }
 
 func TestRound63AcceptMediaNegotiationAndSniffPublishAddress(t *testing.T) {
+	t.Parallel()
 	srv := newRound63TestServer(t)
 	h := srv.Handler()
 
@@ -398,6 +403,7 @@ func TestRound63AcceptMediaNegotiationAndSniffPublishAddress(t *testing.T) {
 }
 
 func TestRound63AdminTemplatesSettingsSyncedFlushRerouteAndNodesUsage(t *testing.T) {
+	t.Parallel()
 	srv := newRound63TestServer(t)
 	srv.SetTargetESVersion("8.15.5")
 	h := srv.Handler()
@@ -500,6 +506,7 @@ func TestRound63AdminTemplatesSettingsSyncedFlushRerouteAndNodesUsage(t *testing
 }
 
 func TestRound63SearchShardsReindexSimulateAndTranslogCoverage(t *testing.T) {
+	t.Parallel()
 	srv := newRound63TestServer(t)
 	h := srv.Handler()
 

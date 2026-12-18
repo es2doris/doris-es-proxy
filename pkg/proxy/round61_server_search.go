@@ -501,51 +501,8 @@ func checkHighlightDocMaxAnalyzedOffsetR61Search(
 	return truncLimit, 0, "", ""
 }
 
-const geohashBase32AlphabetR61Search = "0123456789bcdefghjkmnpqrstuvwxyz"
-
 func encodeGeohashR61Search(lat, lon float64, precision int) string {
-	if precision < 1 {
-		precision = 1
-	}
-	if precision > 12 {
-		precision = 12
-	}
-	latMin, latMax := -90.0, 90.0
-	lonMin, lonMax := -180.0, 180.0
-	var out strings.Builder
-	out.Grow(precision)
-	isEven := true
-	bit := 0
-	chIdx := 0
-	for out.Len() < precision {
-		if isEven {
-			mid := (lonMin + lonMax) / 2.0
-			if lon >= mid {
-				chIdx = (chIdx << 1) | 1
-				lonMin = mid
-			} else {
-				chIdx <<= 1
-				lonMax = mid
-			}
-		} else {
-			mid := (latMin + latMax) / 2.0
-			if lat >= mid {
-				chIdx = (chIdx << 1) | 1
-				latMin = mid
-			} else {
-				chIdx <<= 1
-				latMax = mid
-			}
-		}
-		isEven = !isEven
-		bit++
-		if bit == 5 {
-			out.WriteByte(geohashBase32AlphabetR61Search[chIdx])
-			bit = 0
-			chIdx = 0
-		}
-	}
-	return out.String()
+	return spatial.EncodeGeohash(lat, lon, precision)
 }
 
 func geohashCenterAndEightNeighboursR61Search(hash string) []string {

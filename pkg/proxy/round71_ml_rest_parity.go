@@ -2543,6 +2543,9 @@ func validateAndBuildMLDFAConfig(s *Server, w http.ResponseWriter, r *http.Reque
 	}
 	maxMemBytes, hasClusterMax, _ := getMLMaxModelMemoryLimitLocked(s)
 	s.mu.RUnlock()
+	if st, et, er := s.checkSourceAndDestRBACR81(r, srcIdxExpr, destIdx, "ml/data_frame_analytics"); st != 0 {
+		return nil, st, et, er
+	}
 
 	// Validate source._source vs analyzed_fields
 	var normAF map[string]any

@@ -340,8 +340,8 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	if metaEnv.DorisTableKeyModel != "" {
 		compiled.TableKeyModel = metaEnv.DorisTableKeyModel
 	}
-	// Catalog-persisted indices already have their physical Doris tables created.
-	compiled.LayoutFinalized = true
+	// Preserve Doris layout finalization flag from catalog metadata (or explicit key model).
+	compiled.LayoutFinalized = metaEnv.DorisLayoutFinalized || metaEnv.DorisTableKeyModel != ""
 	if metaEnv.DorisAutoPartitionInterval != "" {
 		compiled.AutoPartitionInterval = metaEnv.DorisAutoPartitionInterval
 	}
@@ -382,7 +382,7 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	out.fieldAddedAtSeqNo = metaEnv.FieldAddedAtSeqNo
 	out.adoptedConstantFields = metaEnv.AdoptedConstantFields
 	out.dorisTableKeyModel = metaEnv.DorisTableKeyModel
-	out.dorisLayoutFinalized = true
+	out.dorisLayoutFinalized = compiled.LayoutFinalized
 	out.dorisAutoPartitionInterval = metaEnv.DorisAutoPartitionInterval
 	out.dorisAutoPartitionColumn = metaEnv.DorisAutoPartitionColumn
 	out.dorisVectorANNActive = metaEnv.DorisVectorANNActive
@@ -1006,7 +1006,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 					compiled.VectorANNColumns[k] = v
 				}
 			}
-			compiled.LayoutFinalized = true
+			compiled.LayoutFinalized = d.dorisLayoutFinalized || (prevSchema != nil && prevSchema.LayoutFinalized)
 			if len(d.fieldAddedAtSeqNo) > 0 {
 				if compiled.FieldAddedAtSeqNo == nil {
 					compiled.FieldAddedAtSeqNo = make(map[string]int64, len(d.fieldAddedAtSeqNo))

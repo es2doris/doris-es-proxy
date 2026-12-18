@@ -45,6 +45,7 @@ func doRound58Req(t *testing.T, handler http.Handler, method, path, body string,
 }
 
 func TestRound58_F2_PITAndScrollLifecycle(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// Setup indices for PIT & Scroll tests.
@@ -243,6 +244,7 @@ func TestRound58_F2_PITAndScrollLifecycle(t *testing.T) {
 }
 
 func TestRound58_F3_TransformAndRollupMaterialization(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Source data + ingest pipeline for pivot & latest transforms
@@ -463,6 +465,7 @@ func TestRound58_F3_TransformAndRollupMaterialization(t *testing.T) {
 }
 
 func TestRound58_F4_TemplatesAndDataStreamAppendOnly(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Namespace isolation between /_index_template and /_template
@@ -665,6 +668,7 @@ func TestRound58_F4_TemplatesAndDataStreamAppendOnly(t *testing.T) {
 }
 
 func TestRound58_F5_IndexResolutionWildcardsHiddenAndSingleDoc(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	doRound58Req(t, handler, http.MethodPut, "/r58_w_01", `{"mappings":{"properties":{"msg_a":{"type":"text"},"msg_b":{"type":"text"}}}}`, nil)
@@ -762,6 +766,7 @@ func TestRound58_F5_IndexResolutionWildcardsHiddenAndSingleDoc(t *testing.T) {
 }
 
 func TestRound58_F6_FieldCapsAndFieldMappingCompliance(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	doRound58Req(t, handler, http.MethodPut, "/r58_books", `{
@@ -841,6 +846,7 @@ func TestRound58_F6_FieldCapsAndFieldMappingCompliance(t *testing.T) {
 }
 
 func TestRound58_F7_GetIndexFlatSettingsMapping405AndAliases(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	doRound58Req(t, handler, http.MethodPut, "/_ingest/pipeline/r58_def_p", `{"processors":[]}`, nil)
@@ -922,6 +928,7 @@ func TestRound58_F7_GetIndexFlatSettingsMapping405AndAliases(t *testing.T) {
 }
 
 func TestRound58_F8_ReindexUpdateDeleteByQueryCompliance(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. 405 Method Not Allowed on non-POST
@@ -994,6 +1001,7 @@ func TestRound58_F8_ReindexUpdateDeleteByQueryCompliance(t *testing.T) {
 }
 
 func TestRound58_F9_HeadersFilterPathAndCatCompliance(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	doRound58Req(t, handler, http.MethodPut, "/r58_cat_small", `{}`, nil)
@@ -1086,6 +1094,7 @@ func TestRound58_F9_HeadersFilterPathAndCatCompliance(t *testing.T) {
 }
 
 func TestRound58_F27_IngestCycleDetectionTerminateAndForeachRestore(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Direct & transitive cycle detection across processors, on_failure, and foreach
@@ -1196,6 +1205,7 @@ func TestRound58_F27_IngestCycleDetectionTerminateAndForeachRestore(t *testing.T
 }
 
 func TestRound58_F28_IngestCSVCompliance(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Reject duplicate target_fields at PUT time
@@ -1262,6 +1272,7 @@ func TestRound58_F28_IngestCSVCompliance(t *testing.T) {
 }
 
 func TestRound58_F29_IngestDissectGrammarPaddingAndReroute(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Invalid dissect patterns rejected at PUT time (400)
@@ -1368,6 +1379,7 @@ func TestRound58_F29_IngestDissectGrammarPaddingAndReroute(t *testing.T) {
 }
 
 func TestRound58_ExtendedHelpersTransformRollupAndRerouteCoverage(t *testing.T) {
+	t.Parallel()
 	// 1. Date math index expression & value comparison helpers
 	if got := resolveDateMathIndexExpr("<logs-{now/d}>"); !strings.HasPrefix(got, "logs-") {
 		t.Fatalf("expected resolved date math prefix logs-, got %q", got)

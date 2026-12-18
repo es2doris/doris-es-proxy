@@ -51,6 +51,7 @@ func loadDocsIntoMemoryBackend(t *testing.T, mb *MemoryBackend, idx *schema.Inde
 }
 
 func TestRound61_MemBackend_KNNTopKHybridAndNestedVectors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var ms esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -205,6 +206,7 @@ func TestRound61_MemBackend_KNNTopKHybridAndNestedVectors(t *testing.T) {
 }
 
 func TestRound61_MemBackend_RawValuesQuantilesRangeHistogramAndGeotile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var ms esast.MappingSpec
 	if err := json.Unmarshal([]byte(`{
@@ -325,6 +327,7 @@ func TestRound61_MemBackend_RawValuesQuantilesRangeHistogramAndGeotile(t *testin
 }
 
 func TestRound61_MemBackend_IgnoredDateNanosPrecisionAndSQLiEscape(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mal := true
 	var ms esast.MappingSpec

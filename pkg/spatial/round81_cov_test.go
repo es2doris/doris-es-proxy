@@ -222,12 +222,12 @@ func TestRound81Cov_Wave2H3LimitsAndGeometry(t *testing.T) {
 
 	// PolygonToCells & PolygonIntersectingCells & BBoxToCells limit guards (fast resolution mismatches)
 	bigOuter := [][2]float64{{-20, -20}, {-20, 20}, {20, 20}, {20, -20}}
-	_, _ = PolygonToCells(bigOuter, nil, 10)
-	_, _ = PolygonIntersectingCells(bigOuter, nil, 10)
+	_, _ = PolygonToCells(bigOuter, nil, 12)
+	_, _ = PolygonIntersectingCells(bigOuter, nil, 12)
 	_, _ = PolygonIntersectingCells(bigOuter, [][][2]float64{
 		{{-5, -5}, {-5, 5}, {5, 5}, {5, -5}},
-	}, 10)
-	_, _ = BBoxToCells(20, -20, -20, 20, 10)
+	}, 12)
+	_, _ = BBoxToCells(20, -20, -20, 20, 12)
 }
 
 func TestRound81Cov_Wave5PrecisionSweep(t *testing.T) {

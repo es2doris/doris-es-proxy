@@ -1320,6 +1320,16 @@ func rewritePPLWhereR73(cond string) string {
 			}
 			continue
 		}
+		if ch == '<' && i+1 < n && cond[i+1] == '>' {
+			b.WriteString("!=")
+			i += 2
+			continue
+		}
+		if ch == '=' && i+1 < n && cond[i+1] == '~' {
+			b.WriteString(" RLIKE ")
+			i += 2
+			continue
+		}
 		if ch == '=' {
 			if i+1 < n && cond[i+1] == '=' {
 				b.WriteString("==")
@@ -1884,17 +1894,27 @@ func (s *Server) executeRuleRetrieverSearchR74(
 		totalCount = int64(len(combined))
 	}
 
-	var paged []map[string]any
+	paged := make([]map[string]any, 0)
 	if from < len(combined) && size > 0 {
 		end := from + size
 		if end > len(combined) {
 			end = len(combined)
 		}
-		paged = combined[from:end]
+		paged = append(paged, combined[from:end]...)
 	}
 	var maxScore any
-	if len(combined) > 0 {
-		maxScore = combined[0]["_score"]
+	var maxScoreVal float64
+	hasMaxScore := false
+	for _, hm := range combined {
+		if sv, okN := extractNumericScoreR72(hm["_score"]); okN {
+			if !hasMaxScore || sv > maxScoreVal {
+				maxScoreVal = sv
+				hasMaxScore = true
+			}
+		}
+	}
+	if hasMaxScore {
+		maxScore = maxScoreVal
 	}
 	aggsOut, _ := innerResp["aggregations"].(map[string]any)
 	_ = httpReq
@@ -2008,7 +2028,7 @@ func rewritePPLNullChecksR75(cond string) string {
 		}
 		var fnLen int
 		var suffix string
-		prevOK := i == 0 || (!isIdentByteR75(cond[i-1]))
+		prevOK := i == 0 || (!isIdentByteR63Mem(cond[i-1]))
 		if prevOK && i+10 <= n && strings.EqualFold(cond[i:i+9], "isnotnull") {
 			fnLen = 9
 			suffix = " IS NOT NULL"
@@ -2068,10 +2088,6 @@ func rewritePPLNullChecksR75(cond string) string {
 		i++
 	}
 	return b.String()
-}
-
-func isIdentByteR75(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
 func translatePPLFillNullStageR75(rest string) (string, error) {

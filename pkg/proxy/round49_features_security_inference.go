@@ -3051,9 +3051,11 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		s.mu.RLock()
 		ep, exists := s.inferenceEndpoints[inferenceID]
+		var epSnap map[string]any
 		var epTaskType string
 		if exists && ep != nil {
-			epTaskType, _ = ep["task_type"].(string)
+			epSnap = deepCloneDocMap(ep)
+			epTaskType, _ = epSnap["task_type"].(string)
 		}
 		s.mu.RUnlock()
 		if !exists {
@@ -3075,6 +3077,10 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		case string:
 			inputs = []string{iv}
 		case []any:
+			if len(iv) > 1024 {
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("inference input batch size [%d] exceeds maximum [1024]", len(iv)))
+				return
+			}
 			for _, item := range iv {
 				inputs = append(inputs, fmt.Sprintf("%v", item))
 			}
@@ -3101,7 +3107,6 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 		}
 		switch epTaskType {
 		case "text_embedding":
-			epSnap := deepCloneDocMap(ep)
 			embeddings := make([]any, 0, len(inputs))
 			for _, inp := range inputs {
 				embeddings = append(embeddings, map[string]any{
@@ -3114,7 +3119,6 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 				"text_embedding": embeddings,
 			})
 		case "sparse_embedding":
-			epSnap := deepCloneDocMap(ep)
 			embeddings := make([]any, 0, len(inputs))
 			for _, inp := range inputs {
 				embeddings = append(embeddings, map[string]any{
@@ -3129,7 +3133,7 @@ func (s *Server) handleInferenceAPI(w http.ResponseWriter, r *http.Request, segs
 			})
 		case "rerank":
 			queryStr, _ := body["query"].(string)
-			serviceName := fmt.Sprintf("%v", ep["service"])
+			serviceName := fmt.Sprintf("%v", epSnap["service"])
 			type rerankEntry struct {
 				index int
 				score float64
@@ -4720,6 +4724,10 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			}
 			s.aliases[appName] = append([]string(nil), indices...)
 			s.mu.Unlock()
+			s.bumpSecurityEpoch()
+			if s.queryCache != nil {
+				s.queryCache.InvalidateAll()
+			}
 			if useDefaultTemplate {
 				emitESDeprecationWarningRound61(w, s, r, "Using default search application template which is subject to change. We recommend storing a template to avoid breaking changes.")
 			}
@@ -4764,6 +4772,10 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			delete(s.searchApplications, appName)
 			delete(s.aliases, appName)
 			s.mu.Unlock()
+			s.bumpSecurityEpoch()
+			if s.queryCache != nil {
+				s.queryCache.InvalidateAll()
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"acknowledged": true,
 				"result":       "deleted",

@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound63_F10_MemBackendStrictCastJSONTypeAndConv(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	ctx := context.Background()
 	if err := mb.ExecDDL(ctx, "CREATE TABLE `doris_es`.`idx_r63` (`_id` VARCHAR(512), `f__kw` VARCHAR(1024), `f__str` STRING)"); err != nil {
@@ -123,6 +124,7 @@ func TestRound63_F10_MemBackendStrictCastJSONTypeAndConv(t *testing.T) {
 }
 
 func TestRound63TargetedConformanceProbe(t *testing.T) {
+	t.Parallel()
 	probePat := os.Getenv("ROUND63_PROBE")
 	logSQL := os.Getenv("ROUND63_LOG_SQL") == "1"
 	for _, a := range os.Args {

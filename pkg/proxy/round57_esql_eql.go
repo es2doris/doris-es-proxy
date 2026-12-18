@@ -2673,7 +2673,7 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 				if l, okL := e.right.(*eqlLitExpr); okL && l != nil {
 					if pat, okS := l.val.(string); okS && pat != "" {
 						ft := strings.ToLower(strings.TrimSpace(colTypes[f.name]))
-						if ft != "" && ft != "nested" && ft != "object" {
+						if ft == "keyword" || ft == "text" || ft == "wildcard" || ft == "constant_keyword" {
 							targetField := f.name
 							if ft == "text" {
 								if _, hasKW := colTypes[f.name+".keyword"]; hasKW {
@@ -2687,7 +2687,11 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 									wc := convertESQLLikeToLuceneWildcardR72(pat)
 									return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc, "case_insensitive": true}}}, true, true
 								}
-								return map[string]any{"regexp": map[string]any{targetField: pat}}, true, true
+								// ES regexp is always full-string anchored and lacks PCRE anchors/lookaround/backrefs.
+								if strings.ContainsAny(pat, "^$") || strings.Contains(pat, `(?`) || strings.Contains(pat, `\1`) {
+									return nil, false, false
+								}
+								return nil, false, false
 							}
 						}
 					}
@@ -2756,10 +2760,13 @@ func escapeLuceneWildcardLiteralR80(s string) string {
 	return sb.String()
 }
 
-func buildEQLStagePushdownR81(st eqlStageSpec, colTypes map[string]string) (any, bool) {
+func buildEQLStagePushdownR81(st eqlStageSpec, colTypes map[string]string, catField string) (any, bool) {
+	if catField == "" {
+		catField = "event.category"
+	}
 	var parts []any
 	if st.category != "" && !strings.EqualFold(st.category, "any") {
-		if catQ, okC := buildComparisonDSLPredicateR72("event.category", "==", st.category, colTypes); okC && catQ != nil {
+		if catQ, okC := buildComparisonDSLPredicateR72(catField, "==", st.category, colTypes); okC && catQ != nil {
 			parts = append(parts, catQ)
 		}
 	}
@@ -2778,6 +2785,10 @@ func buildEQLStagePushdownR81(st eqlStageSpec, colTypes map[string]string) (any,
 }
 
 func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST) any {
+	return buildEQLPushdownQueryWithCatFieldR82(s, ctx, targetIndex, ast, "event.category")
+}
+
+func buildEQLPushdownQueryWithCatFieldR82(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST, catField string) any {
 	if s == nil || ast == nil || ast.untilStage != nil || len(ast.absentAfter) > 0 {
 		return nil
 	}
@@ -2786,7 +2797,7 @@ func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string
 		return nil
 	}
 	if !ast.isSequence {
-		q, ok := buildEQLStagePushdownR81(ast.single, colTypes)
+		q, ok := buildEQLStagePushdownR81(ast.single, colTypes, catField)
 		if !ok {
 			return nil
 		}
@@ -2797,7 +2808,7 @@ func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string
 	}
 	var branches []any
 	for _, st := range ast.stages {
-		q, ok := buildEQLStagePushdownR81(st, colTypes)
+		q, ok := buildEQLStagePushdownR81(st, colTypes, catField)
 		if !ok || q == nil {
 			return nil
 		}
@@ -2987,7 +2998,7 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 	if body["fields"] != nil {
 		searchDSL["fields"] = body["fields"]
 	}
-	pushedEQLQ := buildEQLPushdownQueryR79(s, r.Context(), targetIndex, ast)
+	pushedEQLQ := buildEQLPushdownQueryWithCatFieldR82(s, r.Context(), targetIndex, ast, catField)
 	filterMap, hasExtFilter := body["filter"].(map[string]any)
 	switch {
 	case hasExtFilter && len(filterMap) > 0 && pushedEQLQ != nil:

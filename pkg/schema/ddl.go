@@ -829,7 +829,7 @@ func buildColumnAndIndexDDLWithOptionsInternal(b FieldBinding, opts DorisDDLOpti
 			colDef := fmt.Sprintf("`%s` ARRAY<FLOAT> NOT NULL", b.ColumnName)
 			metricType := "inner_product"
 			switch strings.ToLower(strings.TrimSpace(b.VectorMetric)) {
-			case "l2_norm", "l2_distance":
+			case "l2", "l2_norm", "l2_distance":
 				metricType = "l2_distance"
 			case "dot_product", "cosine", "max_inner_product", "":
 				metricType = "inner_product"

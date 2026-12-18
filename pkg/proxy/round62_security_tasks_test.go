@@ -331,6 +331,7 @@ var (
 )
 
 func TestRound62SQLBackendHardening(t *testing.T) {
+	t.Parallel()
 	// 1. P0 Doris 4.1.3 CHAR(31) normalization for standalone '\x1f' AND '\x1f_vals:'
 	cases := []struct {
 		in   string

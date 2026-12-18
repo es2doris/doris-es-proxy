@@ -18,7 +18,7 @@
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
-ARG VERSION=v0.37.0
+ARG VERSION=v0.38.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -27,6 +27,10 @@ COPY pkg ./pkg
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/doris-es-proxy ./cmd/doris-es-proxy
 
 FROM gcr.io/distroless/static-debian12:nonroot
+ARG VERSION=v0.38.0
+LABEL org.opencontainers.image.source="https://github.com/es2doris/doris-es-proxy" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}"
 COPY --from=builder /out/doris-es-proxy /doris-es-proxy
 EXPOSE 9200
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 CMD ["/doris-es-proxy", "probe", "http://127.0.0.1:9200/healthz"]
