@@ -59,6 +59,7 @@ func doRound48Req(t *testing.T, srv http.Handler, method, path, body string) (in
 }
 
 func TestRound48StoredScriptsAndPainlessExecute(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. PUT stored script
@@ -167,6 +168,7 @@ func TestRound48StoredScriptsAndPainlessExecute(t *testing.T) {
 }
 
 func TestRound48MustacheSearchTemplates(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// Store a Mustache template
@@ -241,6 +243,7 @@ func TestRound48MustacheSearchTemplates(t *testing.T) {
 }
 
 func TestRound48TermVectorsRankEvalMVT(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	doRound48Req(t, handler, http.MethodPut, "/tv_idx/_doc/1?refresh=true", `{"title":"Quick brown fox jumps over lazy fox"}`)
@@ -298,6 +301,7 @@ func TestRound48TermVectorsRankEvalMVT(t *testing.T) {
 }
 
 func TestRound48CatTasksClusterAdminEndpoints(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 	doRound48Req(t, handler, http.MethodPut, "/admin_idx", `{}`)
 
@@ -340,6 +344,7 @@ func TestRound48CatTasksClusterAdminEndpoints(t *testing.T) {
 }
 
 func TestRound48QueriesAndSearchFeatures(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. Wrapper, Pinned, matched_queries, and Search Slice
@@ -518,6 +523,7 @@ func TestRound48QueriesAndSearchFeatures(t *testing.T) {
 }
 
 func TestRound48IngestAndMappingEdgeCases(t *testing.T) {
+	t.Parallel()
 	_, handler := newTestServerWithMock(t)
 
 	// 1. F24: ctx.get('a')?.b and ctx?.get('arr')[0] in ingest script processor
@@ -630,6 +636,7 @@ func TestRound48IngestAndMappingEdgeCases(t *testing.T) {
 }
 
 func TestRound48DeepCoverage_TemplatesStoredScriptsQueriesAndAdmin(t *testing.T) {
+	t.Parallel()
 	srv, handler := newTestServerWithMock(t)
 
 	// Store scripts for queries, sorts, script_fields, runtime_mappings, and aggs

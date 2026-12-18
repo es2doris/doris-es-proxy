@@ -26,6 +26,7 @@ import (
 )
 
 func TestRound40_F2_InnerHitsAndTopHitsStoredFields(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -86,6 +87,7 @@ func TestRound40_F2_InnerHitsAndTopHitsStoredFields(t *testing.T) {
 }
 
 func TestRound40_F9_F17_F18_MemoryBackendRandomScoreNotInAndCaseWithoutElse(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -148,6 +150,7 @@ func TestRound40_F9_F17_F18_MemoryBackendRandomScoreNotInAndCaseWithoutElse(t *t
 }
 
 func TestRound40_F11_FieldCapsHonorsNotIndexedAndDocValuesFalse(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -199,6 +202,7 @@ func TestRound40_F11_FieldCapsHonorsNotIndexedAndDocValuesFalse(t *testing.T) {
 }
 
 func TestRound40_F12_F13_RescoreIdsAndUnicodeSuggester(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -252,6 +256,7 @@ func TestRound40_F12_F13_RescoreIdsAndUnicodeSuggester(t *testing.T) {
 }
 
 func TestRound40_F14_F15_DataStreamWriteAndSearchAndTemplateWildcards(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -304,6 +309,7 @@ func TestRound40_F14_F15_DataStreamWriteAndSearchAndTemplateWildcards(t *testing
 }
 
 func TestRound40_F16_F19_F20_DeletedDocVersionAndScrollAndHitFieldsMeta(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -354,6 +360,7 @@ func TestRound40_F16_F19_F20_DeletedDocVersionAndScrollAndHitFieldsMeta(t *testi
 }
 
 func TestRound40_F24_F25_IngestRedactTargetFieldAndForeachMap(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -406,6 +413,7 @@ func TestRound40_F24_F25_IngestRedactTargetFieldAndForeachMap(t *testing.T) {
 }
 
 func TestRound40_F23_F26_F28_F29_RoutingEnforcementAndReindexRoutingAndOpCreate(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

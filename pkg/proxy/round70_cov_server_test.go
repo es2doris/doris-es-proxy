@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
@@ -118,6 +119,16 @@ func (b *r70CovBackend) DeleteDocsByIDs(ctx context.Context, db, table string, i
 		return err
 	}
 	return b.MemoryBackend.DeleteDocsByIDs(ctx, db, table, ids)
+}
+
+func (b *r70CovBackend) DeleteDocsByIDsBeforeR79(ctx context.Context, db, table string, ids []string, cutoff time.Time) error {
+	b.mu.Lock()
+	err := b.delErr
+	b.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return b.MemoryBackend.DeleteDocsByIDsBeforeR79(ctx, db, table, ids, cutoff)
 }
 
 func (b *r70CovBackend) QueryRows(ctx context.Context, sqlStr string) ([]map[string]any, error) {

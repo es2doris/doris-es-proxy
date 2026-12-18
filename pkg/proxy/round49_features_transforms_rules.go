@@ -120,6 +120,12 @@ func (s *Server) handleTransform(w http.ResponseWriter, r *http.Request) {
 		if _, okVal := s.validateTransformConfigBodyR65(w, r, body, true, false); !okVal {
 			return
 		}
+		if s.hasAuthConfiguredR68() {
+			if rbacSt, rbacET, rbacER := s.checkTransformConfigRBACR81(r, body); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+		}
 		s.mu.Lock()
 		if s.transforms == nil {
 			s.transforms = make(map[string]map[string]any)
@@ -304,23 +310,32 @@ func (s *Server) handleTransformAction(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.RLock()
-		entry, exists := s.transforms[id]
+		var entryCopy map[string]any
+		if entry := s.transforms[id]; entry != nil {
+			entryCopy = deepCloneDocMap(entry)
+		}
 		var isStarted, hasSync bool
 		var destPipeline string
-		if exists && entry != nil {
-			isStarted = entry["state"] == "started"
-			hasSync = entry["sync"] != nil
-			if dstM, okD := entry["dest"].(map[string]any); okD && dstM != nil {
+		if entryCopy != nil {
+			isStarted = entryCopy["state"] == "started"
+			hasSync = entryCopy["sync"] != nil
+			if dstM, okD := entryCopy["dest"].(map[string]any); okD && dstM != nil {
 				destPipeline, _ = dstM["pipeline"].(string)
 				destPipeline = strings.TrimSpace(destPipeline)
 			}
 		}
 		_, pipelineExists := s.pipelines[destPipeline]
 		s.mu.RUnlock()
-		if !exists || entry == nil {
+		if entryCopy == nil {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception",
 				fmt.Sprintf("Transform with id [%s] could not be found", id))
 			return
+		}
+		if s.hasAuthConfiguredR68() {
+			if rbacSt, rbacET, rbacER := s.checkTransformConfigRBACR81(r, entryCopy); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
 		}
 		if r.URL != nil && r.URL.Query().Has("from") && !hasSync {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
@@ -337,7 +352,11 @@ func (s *Server) handleTransformAction(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("Validation Failed: 1: Pipeline with id [%s] could not be found;", destPipeline))
 			return
 		}
-		if err := s.executeTransformStartRound58(r.Context(), id); err != nil {
+		startCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+			httpReq: r,
+			isES8:   s.isES8Mode(r),
+		})
+		if err := s.executeTransformStartRound58(startCtx, id); err != nil {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 			return
 		}
@@ -2897,11 +2916,29 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Task for Rollup Job [%s] not found", jobID))
 			return
 		}
+		jobCfgCopy := deepCloneDocMap(job)
 		switch action {
 		case "_start", "start":
-			job["state"] = "started"
 			s.mu.Unlock()
-			if err := s.executeRollupStartRound58(r.Context(), jobID); err != nil {
+			if s.hasAuthConfiguredR68() {
+				cfgMap, _ := jobCfgCopy["config"].(map[string]any)
+				idxPat, _ := cfgMap["index_pattern"].(string)
+				rIdx, _ := cfgMap["rollup_index"].(string)
+				if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, idxPat, rIdx, "indices:admin/xpack/rollup/job/start"); rbacSt != 0 {
+					writeESError(w, rbacSt, rbacET, rbacER)
+					return
+				}
+			}
+			s.mu.Lock()
+			if curJob := s.rollupJobs[jobID]; curJob != nil {
+				curJob["state"] = "started"
+			}
+			s.mu.Unlock()
+			startCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
+				httpReq: r,
+				isES8:   s.isES8Mode(r),
+			})
+			if err := s.executeRollupStartRound58(startCtx, jobID); err != nil {
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 				return
 			}
@@ -3090,6 +3127,15 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 			"state":  "stopped",
 		}
 		s.mu.Unlock()
+		if s.hasAuthConfiguredR68() {
+			if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, idxPat, rollupIdx, "indices:admin/xpack/rollup/job/put"); rbacSt != 0 {
+				s.mu.Lock()
+				delete(s.rollupJobs, jobID)
+				s.mu.Unlock()
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+		}
 		rollupSchema := s.ensureIndexSchema(r.Context(), rollupIdx)
 		if rollupSchema != nil {
 			s.mu.Lock()

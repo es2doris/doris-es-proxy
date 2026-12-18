@@ -186,8 +186,8 @@ func convertSQLLikeToLuceneWildcardR72(pat string) string {
 }
 
 var (
-	reKQLCmpR72  = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_.]*)\s*(>=|<=|>|<)\s*("[^"]*"|'[^']*'|[0-9]+(?:\.[0-9]+)?|[A-Za-z0-9_.:\-]+)`)
-	reKQLBoolR72 = regexp.MustCompile(`\b(and|or|not)\b`)
+	reKQLCmpR72  = regexp.MustCompile(`(^|[^A-Za-z0-9_.@])(@?[A-Za-z_][A-Za-z0-9_.]*)\s*(>=|<=|>|<)\s*("[^"]*"|'[^']*'|[A-Za-z0-9_.:\-]+)`)
+	reKQLBoolR72 = regexp.MustCompile(`(?i)\b(and|or|not)\b`)
 )
 
 func convertKQLToLuceneQueryR72(kql string) string {
@@ -200,19 +200,19 @@ func convertKQLToLuceneQueryR72(kql string) string {
 		}
 		s := reKQLCmpR72.ReplaceAllStringFunc(seg.String(), func(m string) string {
 			sub := reKQLCmpR72.FindStringSubmatch(m)
-			if len(sub) != 4 {
+			if len(sub) != 5 {
 				return m
 			}
-			f, op, v := sub[1], sub[2], sub[3]
+			pfx, f, op, v := sub[1], sub[2], sub[3], sub[4]
 			switch op {
 			case ">=":
-				return fmt.Sprintf("%s:[%s TO *]", f, v)
+				return fmt.Sprintf("%s%s:[%s TO *]", pfx, f, v)
 			case ">":
-				return fmt.Sprintf("%s:{%s TO *}", f, v)
+				return fmt.Sprintf("%s%s:{%s TO *}", pfx, f, v)
 			case "<=":
-				return fmt.Sprintf("%s:[* TO %s]", f, v)
+				return fmt.Sprintf("%s%s:[* TO %s]", pfx, f, v)
 			case "<":
-				return fmt.Sprintf("%s:{* TO %s}", f, v)
+				return fmt.Sprintf("%s%s:{* TO %s}", pfx, f, v)
 			default:
 				return m
 			}
@@ -1813,6 +1813,22 @@ func extractPartialAndESQLClausesR80(cond string, summary esqlIndexFieldSummaryR
 	return out
 }
 
+func hasESQLBoolKeywordAtR81(cond string, idx int, kw string) bool {
+	if idx < 0 || idx+len(kw) > len(cond) || !strings.EqualFold(cond[idx:idx+len(kw)], kw) {
+		return false
+	}
+	isIdentOrDot := func(c byte) bool {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '@'
+	}
+	if idx > 0 && isIdentOrDot(cond[idx-1]) {
+		return false
+	}
+	if idx+len(kw) < len(cond) && isIdentOrDot(cond[idx+len(kw)]) {
+		return false
+	}
+	return true
+}
+
 func splitESQLTopLevelAndR80(cond string) []string {
 	var out []string
 	depth := 0
@@ -1850,13 +1866,24 @@ func splitESQLTopLevelAndR80(cond string) []string {
 			depth--
 			continue
 		}
-		if depth == 0 && i+5 <= n && strings.EqualFold(cond[i:i+5], " AND ") {
-			part := strings.TrimSpace(cond[start:i])
-			if part != "" {
-				out = append(out, part)
+		if depth == 0 {
+			if (i+1 < n && cond[i:i+2] == "||") || hasESQLBoolKeywordAtR81(cond, i, "OR") {
+				return nil
 			}
-			start = i + 5
-			i += 4
+			sepLen := 0
+			if i+1 < n && cond[i:i+2] == "&&" {
+				sepLen = 2
+			} else if hasESQLBoolKeywordAtR81(cond, i, "AND") {
+				sepLen = 3
+			}
+			if sepLen > 0 {
+				part := strings.TrimSpace(cond[start:i])
+				if part != "" {
+					out = append(out, part)
+				}
+				start = i + sepLen
+				i += sepLen - 1
+			}
 		}
 	}
 	if tail := strings.TrimSpace(cond[start:]); tail != "" {
@@ -1866,7 +1893,7 @@ func splitESQLTopLevelAndR80(cond string) []string {
 }
 
 func resolveSQLTopNGroupOrderR80(ord sqlOrderItem, groupCol, groupKey string, items []sqlSelectItem, metrics []pushdownAggMetricSpecR73) (string, string, bool) {
-	if ord.expr == nil {
+	if ord.expr == nil || ord.nullsFirst != nil {
 		return "", "", false
 	}
 	dir := "asc"
@@ -2283,7 +2310,7 @@ func buildESQLStatsPushdownR73(stages []string, body map[string]any, paramCursor
 	return out
 }
 
-const esqlTopNNullSentinelR78 = "\x00__r78_esql_missing__"
+const esqlTopNNullSentinelR78 = "\U0010FFFF__r78_esql_missing__"
 
 func tryBuildESQLTopNTermsDSLR78(
 	tailStages []string,
@@ -2365,9 +2392,7 @@ func tryBuildESQLTopNTermsDSLR78(
 			}
 			switch m.fn {
 			case "COUNT_STAR":
-				if i == 0 {
-					orderKey = "_count"
-				}
+				orderKey = "_count"
 			case "MIN", "MAX", "SUM", "AVG", "COUNT", "COUNT_DISTINCT":
 				orderKey = fmt.Sprintf("a%d", i)
 			}
@@ -2877,8 +2902,12 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 	}
 
 	baseQ := combineESQueryANDR72(andClauses, true)
+	effLimit := stmt.limit
+	if stmt.top > 0 && (effLimit <= 0 || stmt.top < effLimit) {
+		effLimit = stmt.top
+	}
 	if len(stmt.groupBy) == 1 && len(groupSpecs) == 1 && stmt.having == nil &&
-		stmt.limit > 0 && stmt.limit <= 10000 && stmt.offset == 0 && len(stmt.orderBy) == 1 {
+		effLimit > 0 && effLimit <= 10000 && stmt.offset == 0 && len(stmt.orderBy) == 1 {
 		if g0, okG0 := groupSpecs[0].source["g0"].(map[string]any); okG0 {
 			if tSpec, okT := g0["terms"].(map[string]any); okT {
 				if ordKey, ordDir, okOrd := resolveSQLTopNGroupOrderR80(stmt.orderBy[0], groupCols[0], groupKeys[0], stmt.items, metrics); okOrd {
@@ -2887,7 +2916,7 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 						topTermsAgg := map[string]any{
 							"terms": map[string]any{
 								"field": fieldName,
-								"size":  stmt.limit,
+								"size":  effLimit,
 								"order": map[string]any{ordKey: ordDir},
 							},
 						}
@@ -2963,7 +2992,7 @@ func bindSQLPushedMetricsWithRepR74(e sqlExpr, rep map[string]any, metrics map[s
 			negate: n.negate,
 		}
 	case *sqlLikeExpr:
-		return &sqlLikeExpr{left: bindSQLPushedMetricsWithRepR74(n.left, rep, metrics), pattern: bindSQLPushedMetricsWithRepR74(n.pattern, rep, metrics), negate: n.negate, caseInsensitive: n.caseInsensitive}
+		return &sqlLikeExpr{left: bindSQLPushedMetricsWithRepR74(n.left, rep, metrics), pattern: bindSQLPushedMetricsWithRepR74(n.pattern, rep, metrics), negate: n.negate, isRegex: n.isRegex, caseInsensitive: n.caseInsensitive}
 	case *sqlCaseExpr:
 		whens := make([]sqlCaseWhen, len(n.whens))
 		for i, w := range n.whens {

@@ -794,6 +794,10 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 		}
 	}
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(ctx, aliasFilters)
+	var flsByTarget map[string]flsRuleR68
+	if r != nil {
+		flsByTarget = s.effectiveFLSRulesForTargetsR73(r, targets, rawIndexPattern)
+	}
 	var plans []map[string]any
 	for _, indexName := range targets {
 		idxSchema := s.getOrCompileReadOnlySchema(ctx, indexName)
@@ -802,12 +806,19 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 			reqRT = req.RuntimeMappings
 		}
 		subReq := applyIndexAliasFilter(req, aliasFilters[indexName])
+		if len(flsByTarget) > 0 && subReq != nil {
+			subReq = redactSearchRequestForFLSR74(subReq, indexName, flsByTarget, targets)
+		}
 		trOpts := s.effectiveTranspileOptsForIndexR62Search(r, indexName, idxSchema, reqRT)
 		s.populateCorpusBM25StatsIfNeededR66(ctx, idxSchema, subReq, &trOpts)
 		tr := transpiler.NewTranspiler(idxSchema, trOpts)
 		plan, err := tr.BuildSearchPlan(subReq)
 		fieldBindings := make(map[string]any, len(idxSchema.Fields))
+		rule, hasFLSRule := flsByTarget[indexName]
 		for esPath, fb := range idxSchema.Fields {
+			if hasFLSRule && !flsRuleAllowsFieldR74(esPath, rule) {
+				continue
+			}
 			fieldBindings[esPath] = map[string]any{
 				"column":            fb.ColumnName,
 				"doris_type":        fb.DorisType,
@@ -1729,7 +1740,7 @@ func (s *Server) executeSearchRequest(
 			return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
 		}
 		if hasTermsLookupInSearchRequest(req) {
-			if tlSt, tlType, tlReason := s.validateTermsLookupsExistR63(req); tlSt != 0 {
+			if tlSt, tlType, tlReason := s.validateTermsLookupsExistForReqR81(httpReq, req); tlSt != 0 {
 				return nil, tlSt, tlType, tlReason
 			}
 			req = s.resolveTermsLookupsInSearchRequest(ctx, req)
@@ -2075,6 +2086,15 @@ func (s *Server) executeSearchRequest(
 		}
 		idxNeedsSpatial := queryNeedsRuntimeSpatialEvalR64(flsBaseReq.Query, idxSchema) || queryNeedsRuntimeSpatialEvalR64(aliasFilters[indexName], idxSchema) || queryNeedsRuntimeSpatialEvalR64(flsBaseReq.PostFilter, idxSchema)
 		subReq := *flsBaseReq
+		var rtNames map[string]struct{}
+		if len(effRT) > 0 {
+			rtNames = make(map[string]struct{}, len(effRT))
+			for rk := range effRT {
+				if rk != "" {
+					rtNames[rk] = struct{}{}
+				}
+			}
+		}
 		if needsRuntimeScriptEval {
 			zero := 0
 			fetchAll := 10000
@@ -2095,15 +2115,6 @@ func (s *Server) executeSearchRequest(
 					if _, valErr := valTr.BuildSearchPlan(&valAggReq); valErr != nil {
 						eType, eReason := splitESExceptionErrorR61Search(valErr, "illegal_argument_exception")
 						return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
-					}
-				}
-				var rtNames map[string]struct{}
-				if len(effRT) > 0 {
-					rtNames = make(map[string]struct{}, len(effRT))
-					for rk := range effRT {
-						if rk != "" {
-							rtNames[rk] = struct{}{}
-						}
 					}
 				}
 				prunedQ := pruneRuntimeClausesFromQueryR79(flsBaseReq.Query, rtNames)
@@ -2216,7 +2227,15 @@ func (s *Server) executeSearchRequest(
 		}
 		var subReqPtr *esast.SearchRequest
 		if hasRuntimeMappings || idxNeedsSpatial {
-			subReqPtr = &subReq
+			if af := aliasFilters[indexName]; af != nil &&
+				!queryHasRuntimeScript(af) &&
+				!queryUsesRuntimeFieldR77(af, rtNames) &&
+				!queryHasSpatialLeafR64(af) &&
+				!queryNeedsRuntimeSpatialEvalR64(af, idxSchema) {
+				subReqPtr = applyIndexAliasFilter(&subReq, af)
+			} else {
+				subReqPtr = &subReq
+			}
 		} else {
 			subReqPtr = applyIndexAliasFilter(&subReq, aliasFilters[indexName])
 		}
@@ -2338,7 +2357,8 @@ func (s *Server) executeSearchRequest(
 				rowsBackend = rb
 			}
 		}
-		if len(req.SearchAfter) > 0 && plan.HitsSQL != "" && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings && !needsRuntimeScriptEval {
+		needsParallelCount := len(req.SearchAfter) > 0 || strings.Contains(plan.HitsSQL, "CAST(-1 AS BIGINT) AS `_total_hits`")
+		if needsParallelCount && plan.HitsSQL != "" && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings && !needsRuntimeScriptEval {
 			zeroCnt := 0
 			cntReq := *subReqPtr
 			cntReq.From = &zeroCnt
@@ -2492,7 +2512,7 @@ func (s *Server) executeSearchRequest(
 					}
 				}
 			}
-		} else if ((len(hits) == 0 && from > 0) || len(req.SearchAfter) > 0) && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings {
+		} else if ((len(hits) == 0 && from > 0) || len(req.SearchAfter) > 0 || strings.Contains(plan.HitsSQL, "CAST(-1 AS BIGINT) AS `_total_hits`")) && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings {
 			zero := 0
 			cntReq := *subReqPtr
 			cntReq.From = &zero
@@ -3235,7 +3255,7 @@ func (s *Server) executeSearchRequest(
 		for i := range allHits {
 			allHits[i].TotalHits = totalHitsSum
 		}
-	} else if len(req.SearchAfter) > 0 && totalHitsSum > 0 {
+	} else if totalHitsSum > 0 && (len(req.SearchAfter) > 0 || (len(allHits) > 0 && allHits[0].TotalHits < 0)) {
 		for i := range allHits {
 			allHits[i].TotalHits = totalHitsSum
 		}
@@ -7199,8 +7219,9 @@ func knnSliceNeedsSourceR80(knns []esast.KNNQuery) bool {
 		if knns[i].InnerHits != nil {
 			return true
 		}
-		for j := range knns[i].Filter {
-			if queryNeedsSourceR80(&knns[i].Filter[j]) {
+		filters := knns[i].Filter
+		for j := range filters {
+			if queryNeedsSourceR80(&filters[j]) {
 				return true
 			}
 		}

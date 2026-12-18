@@ -2462,11 +2462,13 @@ func TestR68Top2Feat_SurgicalUncovered(t *testing.T) {
 		_, _ = evalSecurityDocQueryDSL(dlsDoc, q)
 	}
 
-	// 7. handleFieldCapsRound61 dynamic unmapped index fallback (`if !ok` branch 3977)
+	// 7. handleFieldCapsRound61 dynamic unmapped index fallback (`if !ok` branch)
 	r68Top2FeatMustHTTP(t, h, http.MethodPut, "/r68_su_dyn", `{}`, http.StatusOK)
 	r68Top2FeatMustHTTP(t, h, http.MethodPost, "/r68_su_dyn/_doc/1?refresh=true", `{"dyn_i":2.0,"dyn_f":3.5,"dyn_obj":{"nested":"hello"}}`, http.StatusCreated)
+	_ = s.syncCatalogFromBackend(context.Background())
 	s.mu.Lock()
 	delete(s.indices, "r68_su_dyn")
+	s.aliases["r68_su_dyn"] = []string{"r68_su_dyn"}
 	s.mu.Unlock()
 	r68Top2FeatMustHTTP(t, h, http.MethodGet, "/r68_su_dyn,r68_su_ds/_field_caps?fields=*&include_empty_fields=false", ``, http.StatusOK)
 

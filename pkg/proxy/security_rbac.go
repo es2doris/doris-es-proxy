@@ -2625,6 +2625,11 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			isTextStructIndex := segs[0] == "_text_structure" && len(segs) >= 2 && segs[1] == "find_field_structure"
 			isProfilingData := segs[0] == "_profiling" && len(segs) >= 2 && segs[1] != "status"
 			switch {
+			case segs[0] == "_doris":
+				needed = []string{"manage"}
+				if isReadMethod {
+					needed = []string{"monitor", "manage"}
+				}
 			case isFleetSecrets:
 				needed = []string{"manage", "manage_fleet", "manage_fleet_secrets", "manage_security"}
 			case segs[0] == "_connector":
@@ -3035,13 +3040,14 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	}
 	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias" || segs[1] == "_aliases")))) ||
 		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze" || segs[1] == "_disk_usage" || segs[1] == "_field_usage_stats"))
-	isMetadataWriteOp := len(segs) >= 2 && (segs[1] == "_alias" || segs[1] == "_aliases" ||
+	isDorisManageEndpoint := len(segs) >= 3 && segs[1] == "_doris" && (segs[2] == "slowlog" || segs[2] == "ddl" || segs[2] == "promote")
+	isMetadataWriteOp := isDorisManageEndpoint || (len(segs) >= 2 && (segs[1] == "_alias" || segs[1] == "_aliases" ||
 		segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" ||
 		segs[1] == "_open" || segs[1] == "_close" || segs[1] == "_freeze" ||
 		segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
 		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split" ||
-		segs[1] == "_reload_search_analyzers")
-	isDocReadOp := isReadMethod ||
+		segs[1] == "_reload_search_analyzers"))
+	isDocReadOp := (!isDorisManageEndpoint && isReadMethod) ||
 		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_percolate" || segs[1] == "_mpercolate" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
 		(len(segs) == 3 && (segs[1] == "_doc" || !isReservedActionEndpointSegment(segs[1])) && (segs[2] == "_search" || segs[2] == "_msearch" || segs[2] == "_percolate" || segs[2] == "_mpercolate" || segs[2] == "_mget" || segs[2] == "_count" || segs[2] == "_mtermvectors" || segs[2] == "_mtermvector"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
@@ -4917,4 +4923,96 @@ func extractSearchAppIndicesR76(raw any) []string {
 		appendTokens(iv)
 	}
 	return out
+}
+
+func (s *Server) isCallerUnauthorizedForSearchAppIndicesR81(r *http.Request, appName string, idxList []string) bool {
+	if s == nil || r == nil || !s.hasAuthConfiguredR68() {
+		return false
+	}
+	p := securityPrincipalFromRequestR67(r)
+	if p == nil {
+		return true
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.principalIsSuperuserLockedR67(p) {
+		return false
+	}
+	if s.AllowTestFixtureAuth() && (p.username == "entsearch-admin" || p.username == "entsearch-superuser" || p.username == "entsearch-user") {
+		return false
+	}
+	roleMaps, isSuper := s.collectEffectiveRoleMapsLockedR67(p)
+	if isSuper {
+		return false
+	}
+	for _, rm := range roleMaps {
+		if _, hasApp := roleIndexEntriesMatchingTargetLockedR67(rm, appName, s.aliases, []string{"read", "manage"}); hasApp {
+			return false
+		}
+	}
+	resolvedTargets := resolveRBACTargetsLockedR67(s.indices, s.aliases, strings.Join(idxList, ","))
+	if len(resolvedTargets) > 0 {
+		for _, tgt := range resolvedTargets {
+			tgtOK := false
+			for _, rm := range roleMaps {
+				if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, tgt, []string{"read", "manage"}); ok {
+					tgtOK = true
+					break
+				}
+			}
+			if !tgtOK {
+				return true
+			}
+		}
+		return false
+	}
+	for _, idxPat := range idxList {
+		okPat, _ := s.callerAuthorizedForTargetLockedR69(r, idxPat, []string{"read", "manage"}, false)
+		if !okPat {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) checkSourceAndDestRBACR81(r *http.Request, srcPattern, destIndex, actionName string) (int, string, string) {
+	if s == nil || r == nil || !s.hasAuthConfiguredR68() {
+		return 0, "", ""
+	}
+	for _, pat := range strings.Split(srcPattern, ",") {
+		pat = strings.TrimSpace(pat)
+		if pat == "" || strings.HasPrefix(pat, "-") {
+			continue
+		}
+		if !s.checkItemRBACR68(r, pat, []string{"read", "manage", "all"}) {
+			return http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [%s] is unauthorized to read source index [%s]", actionName, pat)
+		}
+		resolved := s.resolveTargetIndices(pat)
+		if _, st, et, er := s.filterAuthorizedTargetsStatusR68(r, pat, resolved, []string{"read", "manage", "all"}); st != 0 {
+			return st, et, er
+		}
+	}
+	destIndex = strings.TrimSpace(destIndex)
+	if destIndex != "" {
+		if !s.checkItemRBACR68(r, destIndex, []string{"write", "index", "create_index", "manage", "all"}) {
+			return http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [%s] is unauthorized to write destination index [%s]", actionName, destIndex)
+		}
+	}
+	return 0, "", ""
+}
+
+func (s *Server) checkTransformConfigRBACR81(r *http.Request, cfg map[string]any) (int, string, string) {
+	if cfg == nil {
+		return 0, "", ""
+	}
+	srcMap, _ := cfg["source"].(map[string]any)
+	var srcIndices []string
+	if srcMap != nil {
+		srcIndices = extractSearchAppIndicesR76(srcMap["index"])
+	}
+	dstMap, _ := cfg["dest"].(map[string]any)
+	destIdx, _ := dstMap["index"].(string)
+	return s.checkSourceAndDestRBACR81(r, strings.Join(srcIndices, ","), destIdx, "indices:admin/xpack/transform")
 }

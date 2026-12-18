@@ -26,14 +26,12 @@ import (
 	"math"
 	"math/bits"
 	"net/netip"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
-	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // SupportsDocValuesQueriesInES8 reports whether field binding `b` supports doc_values-backed
@@ -1638,29 +1636,34 @@ func matchTSDBRoutingGlob(pattern, fieldPath string) bool {
 	if pattern == fieldPath {
 		return true
 	}
-	var sb strings.Builder
-	sb.WriteByte('^')
-	for i := 0; i < len(pattern); i++ {
-		switch pattern[i] {
-		case '*':
-			if i+1 < len(pattern) && pattern[i+1] == '*' {
-				sb.WriteString(".*")
-				i++
-			} else {
-				sb.WriteString(`[^.]*`)
+	pi, si := 0, 0
+	starPI, starSI, starDouble := -1, 0, false
+	for si < len(fieldPath) {
+		if pi < len(pattern) && pattern[pi] == '*' {
+			isDouble := pi+1 < len(pattern) && pattern[pi+1] == '*'
+			for pi < len(pattern) && pattern[pi] == '*' {
+				pi++
 			}
-		case '?':
-			sb.WriteString(`[^.]`)
-		default:
-			sb.WriteString(regexp.QuoteMeta(string(pattern[i])))
+			starPI, starSI, starDouble = pi, si, isDouble
+			continue
 		}
-	}
-	sb.WriteByte('$')
-	re, err := saferegex.Compile(sb.String())
-	if err != nil {
+		if pi < len(pattern) && (pattern[pi] == fieldPath[si] || (pattern[pi] == '?' && fieldPath[si] != '.')) {
+			pi++
+			si++
+			continue
+		}
+		if starPI != -1 && (starDouble || fieldPath[starSI] != '.') {
+			starSI++
+			si = starSI
+			pi = starPI
+			continue
+		}
 		return false
 	}
-	return re.MatchString(fieldPath)
+	for pi < len(pattern) && pattern[pi] == '*' {
+		pi++
+	}
+	return pi == len(pattern)
 }
 
 func matchesAnyTSDBRoutingPath(routingPath []string, fieldPath string) bool {

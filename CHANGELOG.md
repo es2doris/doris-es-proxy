@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-17
+
+### Security
+- **Concurrent Store, SSRF, Painless & Backend Hardening:** Hardened concurrent ML, Enrich, Search Applications, Transform, Rollup, Data Streams, Reindex, and Doris backend HTTP helpers with store caps and stricter bounds (`pkg/proxy/round81_security_concurrency_test.go`), bounded Painless `String.format` specifier argument indices and `BigInteger.modPow` exponents (`pkg/painless/round81_painless_test.go`), fixed multi-CTE `SET_VAR(query_timeout=...)` injection (`pkg/proxy/sqlbackend.go`), and eliminated test races across `pkg/proxy` and `pkg/schema` (`t.Parallel()` expansion across stateless suites and isolation of global-hook schema tests).
+
+### Added
+- **Doris 4.1.x Pushdown, Schema DDL & Go SDK Parity (`80` Subtests):** Added window `SELECT` column projection refinements and Doris 4.x score gating, `AUTO PARTITION` & semi-join multi-index numeric tie-break pushdown, schema `ALTER` DDL column build ordering, pre-1970 `auto_date_histogram` and `linear` retriever / runtime alias pushdown, EQL `:` case-insensitive wildcard pushdown (`pkg/proxy/round57_esql_eql.go`), Painless `.sum()`/`.findAll()`/`ZonedDateTime` parity, and expanded the official `elastic/go-elasticsearch/v8` SDK conformance suite in `e2e/sdkconformance` to `80` named `t.Run` subtests.
+
+### Fixed & Hygiene
+- **Fuzzing (`105` Targets) & Offline Coverage (`96.5%`):** Added 7 `FuzzRound81*` targets (`FuzzRound81LuceneRegexpAndSimpleQueryString`, `FuzzRound81CustomDateFormatsLocaleNanosAndDDL`, `FuzzRound81SearchHighlightAndTermExtractor`, `FuzzRound81OpenSearchMLPluginAndISMPolicies`, `FuzzRound81MLRestParityParsers`, `FuzzRound81BulkNDJSONAndAggsResponse`, `FuzzRound81DorisBackendParsersAndTimeoutHint` — `105` total targets in `Makefile` and `.github/workflows/fuzz.yml`); expanded offline statement coverage across `pkg/analysis`, `pkg/painless`, `pkg/schema`, `pkg/spatial`, `pkg/transpiler`, and `pkg/proxy` to **`96.5%`**; and ratcheted the CI offline merged statement coverage gate in `.github/workflows/ci.yml` from `95.5%` to **`96.0%`**.
+
 ## [0.36.0] - 2026-12-17
 
 ### Security

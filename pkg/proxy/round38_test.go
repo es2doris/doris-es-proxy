@@ -236,21 +236,48 @@ func TestRound38_F11_F12_F13_MemBackendCountCoalescerCancelAndQueryCache(t *test
 		mu.Unlock()
 		return nil
 	})
-	c.Configure(40*time.Millisecond, 1024*1024)
+	c.Configure(time.Hour, 1024*1024)
+	defer func() { _ = c.Close(context.Background()) }()
 
-	ctxCancel, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctxCancel, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	canceledDone := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	var errCanceled, errActive error
 	go func() {
 		defer wg.Done()
+		defer close(canceledDone)
 		errCanceled = c.Submit(ctxCancel, "tbl_f12", []byte(`{"id":"canceled_doc"}`), false)
 	}()
 	go func() {
 		defer wg.Done()
 		errActive = c.Submit(context.Background(), "tbl_f12", []byte(`{"id":"active_doc"}`), false)
 	}()
+	tick := time.NewTicker(time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	buffered := false
+	for !buffered && time.Now().Before(deadline) {
+		if sh := c.getShard("tbl_f12"); sh != nil {
+			sh.mu.Lock()
+			if sh.batch != nil && len(sh.batch.submissions) == 2 {
+				buffered = true
+			}
+			sh.mu.Unlock()
+		}
+		if !buffered {
+			<-tick.C
+		}
+	}
+	tick.Stop()
+	if !buffered {
+		t.Fatalf("timed out waiting for both submissions to buffer")
+	}
+	cancel()
+	<-canceledDone
+	if err := c.FlushTable(context.Background(), "tbl_f12"); err != nil {
+		t.Fatalf("FlushTable failed: %v", err)
+	}
 	wg.Wait()
 	if errCanceled == nil {
 		t.Fatalf("expected cancelled caller to receive error")

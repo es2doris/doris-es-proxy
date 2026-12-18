@@ -8875,19 +8875,18 @@ func sortMemCompositeBucketsR80(rows []AggRow, orderClause string) {
 }
 
 func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp string) bool {
-	tokens := splitSearchDSLClausesR80Mem(dsl)
+	tokens := tokenizeSearchDSLR81Mem(dsl)
 	if len(tokens) == 0 {
 		return false
 	}
-	hasOptional := false
-	optionalMatched := false
-	for _, tok := range tokens {
+	pos := 0
+	evalTerm := func(tok, activeDefaultCol string) bool {
 		polarity := byte(0)
 		if strings.HasPrefix(tok, "+") || strings.HasPrefix(tok, "-") {
 			polarity = tok[0]
 			tok = tok[1:]
 		}
-		fieldCol := defaultCol
+		fieldCol := activeDefaultCol
 		if colon := strings.IndexByte(tok, ':'); colon > 0 {
 			prefix := tok[:colon]
 			if !strings.HasPrefix(prefix, `"`) {
@@ -8900,42 +8899,127 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 		if len(tok) >= 2 && strings.HasPrefix(tok, `"`) && strings.HasSuffix(tok, `"`) {
 			tok = tok[1 : len(tok)-1]
 			matchOp = "MATCH_PHRASE"
-		} else if defaultOp == "AND" {
+		} else if strings.EqualFold(defaultOp, "AND") {
 			matchOp = "MATCH_ALL"
 		}
 		hit := evalFulltextMatch(row, "`"+fieldCol+"`", matchOp, tok)
-		switch polarity {
-		case '+':
-			if !hit {
-				return false
+		if polarity == '-' {
+			return !hit
+		}
+		return hit
+	}
+	var parseOr func(depth int, curDefaultCol string) bool
+	parseNot := func(depth int, curDefaultCol string) bool {
+		if depth > 64 || pos >= len(tokens) {
+			return false
+		}
+		if tokens[pos] == "NOT" {
+			pos++
+			return !parseOr(depth+1, curDefaultCol)
+		}
+		if strings.HasSuffix(tokens[pos], ":(") {
+			fld := strings.TrimSuffix(tokens[pos], ":(")
+			pos++
+			if fld == "" {
+				fld = curDefaultCol
 			}
-		case '-':
-			if hit {
-				return false
+			res := parseOr(depth+1, fld)
+			if pos < len(tokens) && tokens[pos] == ")" {
+				pos++
 			}
-		default:
-			if defaultOp == "AND" {
-				if !hit {
+			return res
+		}
+		if tokens[pos] == "(" {
+			pos++
+			res := parseOr(depth+1, curDefaultCol)
+			if pos < len(tokens) && tokens[pos] == ")" {
+				pos++
+			}
+			return res
+		}
+		if tokens[pos] == ")" || tokens[pos] == "AND" || tokens[pos] == "OR" {
+			pos++
+			return false
+		}
+		tok := tokens[pos]
+		pos++
+		return evalTerm(tok, curDefaultCol)
+	}
+	parseAnd := func(depth int, curDefaultCol string) bool {
+		if depth > 64 || pos >= len(tokens) {
+			return false
+		}
+		type item struct {
+			required bool
+			excluded bool
+			val      bool
+		}
+		var clauses []item
+		for pos < len(tokens) && tokens[pos] != ")" && tokens[pos] != "OR" {
+			if tokens[pos] == "AND" {
+				if len(clauses) == 0 {
+					pos++
+					continue
+				}
+				clauses[len(clauses)-1].required = true
+				pos++
+				rhs := parseNot(depth+1, curDefaultCol)
+				clauses = append(clauses, item{required: true, val: rhs})
+				continue
+			}
+			curTok := tokens[pos]
+			req := strings.HasPrefix(curTok, "+") || strings.EqualFold(defaultOp, "AND")
+			exc := strings.HasPrefix(curTok, "-")
+			val := parseNot(depth+1, curDefaultCol)
+			clauses = append(clauses, item{required: req || exc, excluded: exc, val: val})
+		}
+		if len(clauses) == 0 {
+			return false
+		}
+		hasOpt := false
+		optHit := false
+		for _, c := range clauses {
+			if c.required {
+				if !c.val {
 					return false
 				}
 			} else {
-				hasOptional = true
-				if hit {
-					optionalMatched = true
+				hasOpt = true
+				if c.val {
+					optHit = true
 				}
 			}
 		}
+		if hasOpt {
+			return optHit
+		}
+		return true
 	}
-	if hasOptional {
-		return optionalMatched
+	parseOr = func(depth int, curDefaultCol string) bool {
+		if depth > 64 || pos >= len(tokens) {
+			return false
+		}
+		res := parseAnd(depth+1, curDefaultCol)
+		for pos < len(tokens) && tokens[pos] == "OR" {
+			pos++
+			rhs := parseAnd(depth+1, curDefaultCol)
+			res = res || rhs
+		}
+		return res
 	}
-	return true
+	return parseOr(0, defaultCol)
 }
 
-func splitSearchDSLClausesR80Mem(dsl string) []string {
+func tokenizeSearchDSLR81Mem(dsl string) []string {
 	var out []string
 	var cur strings.Builder
 	inQuotes := false
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
 	for i := 0; i < len(dsl); i++ {
 		ch := dsl[i]
 		if ch == '"' {
@@ -8943,17 +9027,29 @@ func splitSearchDSLClausesR80Mem(dsl string) []string {
 			cur.WriteByte(ch)
 			continue
 		}
-		if !inQuotes && (ch == ' ' || ch == '\t') {
-			if cur.Len() > 0 {
-				out = append(out, cur.String())
-				cur.Reset()
+		if !inQuotes {
+			if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+				flush()
+				continue
 			}
-			continue
+			if ch == '(' {
+				if cur.Len() > 0 && strings.HasSuffix(cur.String(), ":") {
+					cur.WriteByte(ch)
+					flush()
+					continue
+				}
+				flush()
+				out = append(out, "(")
+				continue
+			}
+			if ch == ')' {
+				flush()
+				out = append(out, ")")
+				continue
+			}
 		}
 		cur.WriteByte(ch)
 	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
+	flush()
 	return out
 }

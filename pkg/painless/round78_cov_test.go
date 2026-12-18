@@ -131,8 +131,10 @@ func TestRound78Cov_SumPainlessSliceAndGroovyCollections(t *testing.T) {
 	if got, err := evalPainlessGroovyCollectionMethodR78(".find(", recMap, "(k, v) -> k == 'z'", nil, map[string]any{}, 0); err != nil || got != nil {
 		t.Fatalf("map 2-arg find miss got %v err %v", got, err)
 	}
-	if got, err := evalPainlessGroovyCollectionMethodR78(".findAll(", recMap, "(k, v) -> v >= 2", nil, map[string]any{}, 0); err != nil || len(got.([]any)) != 1 {
-		t.Fatalf("map 2-arg findAll got %v err %v", got, err)
+	if got, err := evalPainlessGroovyCollectionMethodR78(".findAll(", recMap, "(k, v) -> v >= 2", nil, map[string]any{}, 0); err != nil {
+		t.Fatalf("map 2-arg findAll err=%v", err)
+	} else if gotMap, okM := got.(map[string]any); !okM || len(gotMap) != 1 || gotMap["b"] != int64(2) {
+		t.Fatalf("map 2-arg findAll got %#v", got)
 	}
 	if got, err := evalPainlessGroovyCollectionMethodR78(".collect(", recMap, "(k, v) -> k + ':' + v", nil, map[string]any{}, 0); err != nil || len(got.([]any)) != 2 {
 		t.Fatalf("map 2-arg collect got %v err %v", got, err)

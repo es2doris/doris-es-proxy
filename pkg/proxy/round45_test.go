@@ -34,6 +34,7 @@ import (
 )
 
 func TestRound45RuntimeMappingsSuggestAggsAndTypedKeys(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -282,6 +283,7 @@ func TestRound45RuntimeMappingsSuggestAggsAndTypedKeys(t *testing.T) {
 }
 
 func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -343,7 +345,7 @@ func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
 
 	// F23: StreamLoadCoalescer isolates caller context cancellation from shared batch flush
 	var flushCalls atomic.Int32
-	ctxCaller1, cancelCaller1 := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctxCaller1, cancelCaller1 := context.WithCancel(context.Background())
 	defer cancelCaller1()
 	ctxCaller2 := context.Background()
 
@@ -352,19 +354,46 @@ func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
 		<-ctxCaller1.Done()
 		return bgCtx.Err()
 	})
-	coal.Configure(50*time.Millisecond, 1024*1024)
+	coal.Configure(time.Hour, 1024*1024)
+	defer func() { _ = coal.Close(context.Background()) }()
 
+	caller1Done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	var err1, err2 error
 	go func() {
 		defer wg.Done()
+		defer close(caller1Done)
 		err1 = coal.Submit(ctxCaller1, "tbl", []byte(`{"id":1}`), false)
 	}()
 	go func() {
 		defer wg.Done()
 		err2 = coal.Submit(ctxCaller2, "tbl", []byte(`{"id":2}`), false)
 	}()
+	tick := time.NewTicker(time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	buffered := false
+	for !buffered && time.Now().Before(deadline) {
+		if sh := coal.getShard("tbl"); sh != nil {
+			sh.mu.Lock()
+			if sh.batch != nil && len(sh.batch.submissions) == 2 {
+				buffered = true
+			}
+			sh.mu.Unlock()
+		}
+		if !buffered {
+			<-tick.C
+		}
+	}
+	tick.Stop()
+	if !buffered {
+		t.Fatalf("F23 timed out waiting for both submissions to buffer")
+	}
+	cancelCaller1()
+	<-caller1Done
+	if err := coal.FlushTable(context.Background(), "tbl"); err != nil {
+		t.Fatalf("F23 FlushTable failed: %v", err)
+	}
 	wg.Wait()
 	if err1 == nil || err2 != nil {
 		t.Fatalf("F23 expected canceled caller1 to return error (%v) while caller2 succeeds (%v)", err1, err2)
@@ -651,6 +680,7 @@ func TestRound45FilterPathCoalescerStreamLoadMembackendAndIngest(t *testing.T) {
 }
 
 func TestRound45HelperAndTypedKeysPrefixCoverage(t *testing.T) {
+	t.Parallel()
 	if isTableNotFoundError(nil) || !isTableNotFoundError(fmt.Errorf("Unknown table 'foo'")) {
 		t.Fatalf("unexpected isTableNotFoundError result")
 	}

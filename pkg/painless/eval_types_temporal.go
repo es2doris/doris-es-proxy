@@ -183,8 +183,11 @@ func parsePainlessDateTime(v any) (time.Time, bool) {
 	case string:
 		s := strings.TrimSpace(tv)
 		body, zid, hasZone := extractBracketedZoneIDPainless(s)
+		var zLoc *time.Location
+		var okZ bool
 		if hasZone {
 			s = body
+			zLoc, okZ = loadStrictZoneLocationPainless(zid)
 		}
 		for _, layout := range []string{
 			time.RFC3339Nano,
@@ -220,11 +223,16 @@ func parsePainlessDateTime(v any) (time.Time, bool) {
 			"15:04:05",
 			"15:04",
 		} {
+			layoutHasOffset := layout == time.RFC3339Nano || layout == time.RFC3339 || strings.Contains(layout, "Z07")
+			if hasZone && okZ && !layoutHasOffset {
+				if tm, err := time.ParseInLocation(layout, s, zLoc); err == nil {
+					return tm, true
+				}
+				continue
+			}
 			if tm, err := time.Parse(layout, s); err == nil {
-				if hasZone {
-					if zLoc, okZ := loadStrictZoneLocationPainless(zid); okZ {
-						tm = tm.In(zLoc)
-					}
+				if hasZone && okZ {
+					tm = tm.In(zLoc)
 				}
 				return tm, true
 			}

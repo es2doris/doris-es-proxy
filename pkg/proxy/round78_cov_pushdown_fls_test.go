@@ -712,7 +712,6 @@ func TestRound78Cov_ESQLTopNTermsAndSQLPushdown(t *testing.T) {
 		{"SORT env ASC", "LIMIT 0"},
 		{"SORT env ASC", "LIMIT 1001"},
 		{"SORT env ASC", "LIMIT abc"},
-		{"SORT c1 DESC", "LIMIT 5"},
 		{"SORT s DESC", "LIMIT 5"},
 		{"SORT unknown DESC", "LIMIT 5"},
 	}
@@ -739,6 +738,12 @@ func TestRound78Cov_ESQLTopNTermsAndSQLPushdown(t *testing.T) {
 	c = 0
 	if dsl, ok := tryBuildESQLTopNTermsDSLR78([]string{"SORT c0 DESC", "LIMIT ?"}, []any{4}, &c, baseQ, termsGroup, cols, gTypesKW, metrics); !ok || c != 1 {
 		t.Fatalf("expected ok with param cursor=1, got ok=%v c=%d dsl=%v", ok, c, dsl)
+	}
+	c = 0
+	if dsl, ok := tryBuildESQLTopNTermsDSLR78([]string{"SORT c1 DESC", "LIMIT 5"}, nil, &c, baseQ, termsGroup, cols, gTypesKW, metrics); !ok {
+		t.Fatalf("expected ok for SORT c1 DESC (COUNT_STAR at index 1)")
+	} else if order := dsl["aggs"].(map[string]any)["_grp"].(map[string]any)["terms"].(map[string]any)["order"].([]map[string]any); order[0]["_count"] != "desc" {
+		t.Fatalf("expected _count desc order for c1, got %v", order)
 	}
 
 	// 2. KEEP / DROP + BUCKET edge cases in buildESQLStatsPushdownR73

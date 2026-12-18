@@ -507,6 +507,12 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 									"ALTER TABLE `%s`.`%s` ADD %s;",
 									newDBIdent, newTblIdent, idxDef,
 								))
+								if strings.Contains(strings.ToUpper(idxDef), "USING INVERTED") {
+									stmts = append(stmts, fmt.Sprintf(
+										"BUILD INDEX `%s` ON `%s`.`%s`;",
+										invertedIndexNameForColumn(b.ColumnName), newDBIdent, newTblIdent,
+									))
+								}
 							}
 						}
 					} else if oldB.NotIndexed && !b.NotIndexed {
@@ -516,6 +522,12 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 								"ALTER TABLE `%s`.`%s` ADD %s;",
 								newDBIdent, newTblIdent, idxDef,
 							))
+							if strings.Contains(strings.ToUpper(idxDef), "USING INVERTED") {
+								stmts = append(stmts, fmt.Sprintf(
+									"BUILD INDEX `%s` ON `%s`.`%s`;",
+									invertedIndexNameForColumn(b.ColumnName), newDBIdent, newTblIdent,
+								))
+							}
 						}
 					}
 				}
@@ -599,22 +611,28 @@ func canSafeWidenDorisScalarTypeR73(oldT, newT DorisScalarType) bool {
 }
 
 // partitionAlterDDLColumnsBeforeIndexes orders DROP INDEX / MODIFY COLUMN / ADD COLUMN
-// statements ahead of ADD INDEX statements so batched ALTER TABLE execution in Doris 4.x
-// does not stall later column changes behind asynchronous index builds.
+// statements ahead of ADD INDEX statements, and BUILD INDEX after ADD INDEX, so batched
+// ALTER TABLE execution in Doris 4.x does not stall column changes or build missing indexes.
 func partitionAlterDDLColumnsBeforeIndexes(stmts []string) []string {
 	if len(stmts) <= 1 {
 		return stmts
 	}
 	nonIdx := make([]string, 0, len(stmts))
 	idx := make([]string, 0, len(stmts))
+	buildIdx := make([]string, 0, len(stmts))
 	for _, stmt := range stmts {
-		if strings.Contains(strings.ToUpper(stmt), " ADD INDEX ") {
+		upper := strings.ToUpper(strings.TrimSpace(stmt))
+		if strings.HasPrefix(upper, "BUILD INDEX ") {
+			buildIdx = append(buildIdx, stmt)
+			continue
+		}
+		if strings.Contains(upper, " ADD INDEX ") {
 			idx = append(idx, stmt)
 			continue
 		}
 		nonIdx = append(nonIdx, stmt)
 	}
-	return append(nonIdx, idx...)
+	return append(append(nonIdx, idx...), buildIdx...)
 }
 
 func markRawMappingUpgradedArray(spec *esast.MappingSpec, esFieldPath string, sourceJSONPath []string) {

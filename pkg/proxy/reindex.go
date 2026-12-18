@@ -392,7 +392,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.resolveStoredScriptsInQuery(body.Source.Query)
-	if rq, err := s.preResolveSpecialQueriesInQuery(r.Context(), srcTargets, body.Source.Query); err == nil {
+	if rq, err := s.preResolveSpecialQueriesInQuery(withHTTPRequestCtxR69(r.Context(), r), srcTargets, body.Source.Query); err == nil {
 		body.Source.Query = rq
 	}
 	s.resolveTermsLookupsInQuery(withHTTPRequestCtxR69(r.Context(), r), body.Source.Query)
@@ -411,6 +411,29 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		effSort = esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}}
+	}
+	if reindexFLS := s.effectiveFLSRulesForTargetsR73(r, srcTargets, srcPattern); len(reindexFLS) > 0 {
+		if len(body.Source.Sort) > 0 {
+			if sortsHaveScript(body.Source.Sort) {
+				finishSyncTask(nil)
+				writeESError(w, http.StatusForbidden, "security_exception",
+					"action [indices:data/write/reindex] script sort is denied when field level security is active")
+				return
+			}
+			for _, rule := range reindexFLS {
+				effSort = filterSortSliceByFLSR78(effSort, rule)
+			}
+		}
+		if hasSlice && effSliceField != "" && effSliceField != "_id" {
+			for _, rule := range reindexFLS {
+				if !flsRuleAllowsFieldR74(effSliceField, rule) {
+					finishSyncTask(nil)
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:data/write/reindex] slice field [%s] is denied by field level security", effSliceField))
+					return
+				}
+			}
+		}
 	}
 
 	useGlobalSort := len(body.Source.Sort) > 0 && (len(srcTargets) > 1 || sortsHaveScript(effSort) || (sortSpecsUseScore(effSort) && (queryHasRuntimeScript(body.Source.Query) || queryHasNestedScoring(body.Source.Query) || aliasFiltersHaveRuntimeScript(aliasFilters))))
@@ -919,6 +942,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			pendingPhysDelByIdx := make(map[string]map[string]bool)
+			postPruneByIdx := make(map[string]map[string]bool)
 			pendingWriteLinesByIdx := make(map[string]map[string][]byte)
 			pendingWriteOrderByIdx := make(map[string][]string)
 			var idxFlushOrder []string
@@ -1097,7 +1121,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 				} else {
 					nextVer = 1
 				}
-				shredded, err := schema.ShredDocument(sch, pd.id, nextVer, false, pd.source)
+				shredded, err := shredDocumentWithActiveSchemaAndRoutingR71(sch, pd.id, nextVer, false, pd.source, pd.routing)
 				if err != nil {
 					writeESError(w, http.StatusBadRequest, shredErrorType(err), err.Error())
 					return
@@ -1105,10 +1129,17 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 				seqNo := s.allocIndexSeqNo(r.Context(), pd.destIndex)
 				noteIdxFlush(pd.destIndex)
 				if (exists && (nextVer < existing.Version || needsPhysicalDeleteBeforeOverwriteR70(sch))) || (!exists && s.wasDocDeletedRound60(pd.destIndex, pd.id)) {
-					if pendingPhysDelByIdx[pd.destIndex] == nil {
-						pendingPhysDelByIdx[pd.destIndex] = make(map[string]bool)
+					if exists && s.canUseWriteBeforePruneR81(sch) {
+						if postPruneByIdx[pd.destIndex] == nil {
+							postPruneByIdx[pd.destIndex] = make(map[string]bool)
+						}
+						postPruneByIdx[pd.destIndex][pd.id] = true
+					} else {
+						if pendingPhysDelByIdx[pd.destIndex] == nil {
+							pendingPhysDelByIdx[pd.destIndex] = make(map[string]bool)
+						}
+						pendingPhysDelByIdx[pd.destIndex][pd.id] = true
 					}
-					pendingPhysDelByIdx[pd.destIndex][pd.id] = true
 				}
 				if pendingWriteLinesByIdx[pd.destIndex] == nil {
 					pendingWriteLinesByIdx[pd.destIndex] = make(map[string][]byte)
@@ -1171,9 +1202,27 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 				}
+				var (
+					postPruneIDs   []string
+					postPruneSet   map[string]bool
+					postPruneTS    time.Time
+					postPruneTSStr string
+				)
+				if pSet := postPruneByIdx[idxName]; len(pSet) > 0 {
+					postPruneSet = pSet
+					postPruneIDs = make([]string, 0, len(pSet))
+					for id := range pSet {
+						postPruneIDs = append(postPruneIDs, id)
+					}
+					sort.Strings(postPruneIDs)
+					postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), sch)
+				}
 				if writeMap := pendingWriteLinesByIdx[idxName]; len(writeMap) > 0 {
 					for _, id := range pendingWriteOrderByIdx[idxName] {
 						if line, okL := writeMap[id]; okL {
+							if postPruneSet[id] && postPruneTSStr != "" {
+								line = stampIndexedAtOnShreddedRowR79(line, postPruneTSStr)
+							}
 							buf.Write(line)
 							buf.WriteByte('\n')
 						}
@@ -1183,6 +1232,12 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 					if err := s.streamLoad(r.Context(), sch.DorisTable, buf.Bytes(), true); err != nil {
 						writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 						return
+					}
+					if len(postPruneIDs) > 0 {
+						if err := s.pruneBackfilledRowsBeforeR79(r.Context(), sch, postPruneIDs, postPruneTS); err != nil {
+							writeESError(w, http.StatusInternalServerError, "doris_delete_exception", err.Error())
+							return
+						}
 					}
 				}
 			}

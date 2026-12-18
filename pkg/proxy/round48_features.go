@@ -5614,7 +5614,7 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 			}
 			_ = s.coalescer.FlushTable(ctx, sch.DorisTable)
 			trackScoresTrue := true
-			resp, _, errType, _ := s.executeSearchRequest(ctx, t, &esast.SearchRequest{
+			resp, _, errType, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), t, &esast.SearchRequest{
 				Size:             &sz,
 				Query:            innerQ,
 				TrackScores:      &trackScoresTrue,
@@ -5772,7 +5772,7 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 			}
 			_ = s.coalescer.FlushTable(ctx, sch.DorisTable)
 			trackScoresTrue := true
-			resp, _, errType, _ := s.executeSearchRequest(ctx, t, &esast.SearchRequest{
+			resp, _, errType, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), t, &esast.SearchRequest{
 				Size:             &sz,
 				Query:            innerQ,
 				TrackScores:      &trackScoresTrue,
@@ -5833,7 +5833,7 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 				if sch == nil || s.backend == nil {
 					continue
 				}
-				resp, _, errType, _ := s.executeSearchRequest(ctx, t, &esast.SearchRequest{
+				resp, _, errType, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), t, &esast.SearchRequest{
 					Size: &sz,
 				})
 				if errType != "" {

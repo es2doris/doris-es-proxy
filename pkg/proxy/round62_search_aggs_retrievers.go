@@ -1874,9 +1874,7 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	if len(targets) == 0 {
 		_ = targets
 	}
-	s.mu.RLock()
-	ep, exists := s.inferenceEndpoints[tsr.InferenceID]
-	s.mu.RUnlock()
+	ep, exists := s.getInferenceEndpointSnapshotR69(tsr.InferenceID)
 	if !exists || ep == nil {
 		return nil, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("Inference endpoint not found: [%s]", tsr.InferenceID)
 	}

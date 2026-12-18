@@ -853,9 +853,6 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		t.topLevelQueryKNN = prevTopLevelQueryKNN
 		safeScoreSQL = mainQ.ScoreSQL
 		nonScoreMainScoreSQL = mainQ.ScoreSQL
-		if len(req.KNN) > 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc && req.MinScore == nil && req.Collapse == nil && req.PIT == nil && len(req.SearchAfter) == 0 {
-			mainQ.ScoreSQL = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
-		}
 	}
 	if len(req.KNN) > 0 {
 		var knnWheres, knnSafeWheres, knnScores []string
@@ -994,8 +991,10 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	plan := &ExecutionPlan{}
 	if size > 0 {
 		scoreExpr := mainQ.ScoreSQL
-		if len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
-			req.MinScore == nil && req.Collapse == nil && req.PIT == nil && len(req.SearchAfter) == 0 {
+		useDorisScore := len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
+			req.MinScore == nil && req.Collapse == nil && req.PIT == nil &&
+			len(req.SearchAfter) == 0 && isScorePrimarySortR81(effSorts)
+		if useDorisScore {
 			scoreExpr = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
 		}
 		escapedDB := schema.EscapeDorisBacktickIdent(t.Schema.DorisDB)
@@ -1032,7 +1031,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				escapedTable,
 				preCollapseWhere,
 			)
-			winCols := t.collectWindowSelectColsR80(collapseCol, orderBy, nonScoreMainScoreSQL, saPred)
+			winCols := t.collectWindowSelectColsR80(collapseCol, orderBy, saPred)
 			plan.HitsSQL = fmt.Sprintf(
 				"SELECT `_id`, `_version`, %s, `_score`, `_total_hits` "+
 					"FROM ("+
@@ -1086,7 +1085,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			)
 		} else if saPred != "" && saPred != "TRUE" {
 			preAfterWhere := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
-			winCols := t.collectWindowSelectColsR80("", orderBy, nonScoreMainScoreSQL, saPred)
+			winCols := t.collectWindowSelectColsR80("", orderBy, saPred)
 			plan.HitsSQL = fmt.Sprintf(
 				"SELECT `_id`, `_version`, %s, `_score`, `_total_hits` "+
 					"FROM ("+
@@ -1111,6 +1110,11 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			)
 		} else {
 			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
+			flatTotalHitsExpr := totalHitsExpr
+			if useDorisScore {
+				// Doris 4.1 Nereids rejects `COUNT(*) OVER()` in the same SELECT block as native `score()`.
+				flatTotalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
+			}
 			plan.HitsSQL = fmt.Sprintf(
 				"SELECT `_id`, `_version`, %s, CAST(%s AS DOUBLE) AS `_score`, "+
 					"%s "+
@@ -1120,7 +1124,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 					"LIMIT %d OFFSET %d",
 				t.hitsSourceSelectExprR80(),
 				scoreExpr,
-				totalHitsExpr,
+				flatTotalHitsExpr,
 				escapedDB,
 				escapedTable,
 				whereClause,
@@ -1224,19 +1228,31 @@ func (t *Transpiler) hitsSourceSelectExprR80() string {
 	return "`_source`"
 }
 
+func isScorePrimarySortR81(effSorts []esast.SortSpec) bool {
+	if len(effSorts) == 0 {
+		return true
+	}
+	return effSorts[0].Entry.Field == "_score" && !strings.EqualFold(effSorts[0].Entry.Order, "asc")
+}
+
 func (t *Transpiler) collectWindowSelectColsR80(exprs ...string) string {
 	cols := []string{"`_id`", "`_version`"}
+	seen := map[string]bool{"_id": true, "_version": true}
 	if t == nil || !t.Opts.SkipSourceColumn {
 		cols = append(cols, "`_source`")
+		seen["_source"] = true
 	}
-	seen := map[string]bool{"_id": true, "_version": true, "_source": true}
 	var allowedCols map[string]bool
 	if t != nil && t.Schema != nil {
-		allowedCols = make(map[string]bool, len(t.Schema.Fields)+len(t.Schema.NestedRoots)+8)
+		allowedCols = make(map[string]bool, len(t.Schema.Fields)+len(t.Schema.NestedRoots)+12)
+		allowedCols["_source"] = true
 		allowedCols["_doc"] = true
 		allowedCols["_routing"] = true
 		allowedCols["_indexed_at"] = true
+		allowedCols["_all_text"] = true
+		allowedCols["_ignored"] = true
 		allowedCols["__tsid"] = true
+		allowedCols["__tsid_key"] = true
 		allowedCols["__DORIS_DELETE_SIGN__"] = true
 		for _, b := range t.Schema.Fields {
 			if b.ColumnName != "" {
@@ -1263,7 +1279,7 @@ func (t *Transpiler) collectWindowSelectColsR80(exprs ...string) string {
 			return true
 		}
 		switch ident {
-		case "_doc", "_routing", "_indexed_at", "__tsid", "__DORIS_DELETE_SIGN__":
+		case "_source", "_doc", "_routing", "_indexed_at", "_all_text", "_ignored", "__tsid", "__tsid_key", "__DORIS_DELETE_SIGN__":
 			return true
 		}
 		return strings.HasPrefix(ident, "f__") || strings.HasPrefix(ident, "n__") || strings.HasPrefix(ident, "r__")

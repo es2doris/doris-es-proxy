@@ -479,6 +479,18 @@ func (t *Transpiler) isDoris4SearchableField(fname string) bool {
 	if fname == "_all_text" {
 		return true
 	}
+	if _, _, isRT := t.resolveScriptlessRuntimeField(fname); isRT {
+		return false
+	}
+	if t != nil && len(t.Opts.RuntimeMappings) > 0 {
+		clean := strings.TrimSuffix(strings.TrimSpace(fname), ".keyword")
+		if _, ok := t.Opts.RuntimeMappings[fname]; ok {
+			return false
+		}
+		if _, ok := t.Opts.RuntimeMappings[clean]; ok {
+			return false
+		}
+	}
 	if t.Schema == nil {
 		return false
 	}

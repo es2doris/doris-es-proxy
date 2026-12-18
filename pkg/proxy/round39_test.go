@@ -48,6 +48,7 @@ func doRound39JSON(t *testing.T, srv *Server, method, path, body string) (*httpt
 }
 
 func TestRound39_F1_F18_IndexFalseSearchErrorAndFieldMappingEndpoints(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -96,6 +97,7 @@ func TestRound39_F1_F18_IndexFalseSearchErrorAndFieldMappingEndpoints(t *testing
 }
 
 func TestRound39_F9_F14_GeoDistanceSortAndUnaryMinusCaseEval(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -131,6 +133,7 @@ func TestRound39_F9_F14_GeoDistanceSortAndUnaryMinusCaseEval(t *testing.T) {
 }
 
 func TestRound39_F12_DeleteTombstoneVersionAndUpdateByQueryReindexVersions(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -178,6 +181,7 @@ func TestRound39_F12_DeleteTombstoneVersionAndUpdateByQueryReindexVersions(t *te
 }
 
 func TestRound39_F15_F16_F19_PostScriptSearchAndSuggestAndNestedDocID(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -277,6 +281,7 @@ func TestRound39_F15_F16_F19_PostScriptSearchAndSuggestAndNestedDocID(t *testing
 }
 
 func TestRound39_F17_F20_EmptyPercentilesNullAndChainedSiblingPipelineAggs(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -338,6 +343,7 @@ func TestRound39_F17_F20_EmptyPercentilesNullAndChainedSiblingPipelineAggs(t *te
 }
 
 func TestRound39_F25_F26_F27_DataStreamRolloverDeleteAndAliasCollisions(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -386,6 +392,7 @@ func TestRound39_F25_F26_F27_DataStreamRolloverDeleteAndAliasCollisions(t *testi
 }
 
 func TestRound39_F28_F29_F30_EnrichQueryAndRangePolicyAndAnalyzeUnicodeOffsets(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

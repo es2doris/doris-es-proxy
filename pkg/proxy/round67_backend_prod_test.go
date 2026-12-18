@@ -777,16 +777,35 @@ func TestRound67_Coalescer_ShardedO1PendingAndBoundedFlushAll(t *testing.T) {
 		<-fCtx.Done()
 		return fCtx.Err()
 	})
-	cDL.Configure(5*time.Second, 64*1024)
-	go func() { _ = cDL.Submit(ctx, "tbl_dl", []byte(`{"_id":"1"}`+"\n"), false) }()
+	cDL.Configure(time.Hour, 64*1024)
+	var dlWG sync.WaitGroup
+	dlWG.Add(1)
+	defer func() {
+		_ = cDL.Close(context.Background())
+		dlWG.Wait()
+	}()
+	go func() {
+		defer dlWG.Done()
+		_ = cDL.Submit(ctx, "tbl_dl", []byte(`{"_id":"1"}`+"\n"), false)
+	}()
 	dlWaitTicker := time.NewTicker(time.Millisecond)
 	dlWaitDeadline := time.Now().Add(2 * time.Second)
-	for cDL.getShard("tbl_dl") == nil && time.Now().Before(dlWaitDeadline) {
-		<-dlWaitTicker.C
+	dlReady := false
+	for !dlReady && time.Now().Before(dlWaitDeadline) {
+		if sh := cDL.getShard("tbl_dl"); sh != nil {
+			sh.mu.Lock()
+			if sh.batch != nil {
+				dlReady = true
+			}
+			sh.mu.Unlock()
+		}
+		if !dlReady {
+			<-dlWaitTicker.C
+		}
 	}
 	dlWaitTicker.Stop()
-	if cDL.getShard("tbl_dl") == nil {
-		t.Fatalf("timed out waiting for tbl_dl shard")
+	if !dlReady {
+		t.Fatalf("timed out waiting for tbl_dl shard batch")
 	}
 	dlCtx, dlCancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer dlCancel()

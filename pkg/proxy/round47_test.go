@@ -45,6 +45,7 @@ func doRound47Raw(t *testing.T, srv *Server, method, path, body string) (int, st
 }
 
 func TestRound47RootRoutesTemplatesILMAndAliases(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -146,6 +147,7 @@ func TestRound47RootRoutesTemplatesILMAndAliases(t *testing.T) {
 }
 
 func TestRound47RolloverIndexValidationAndReadTargets(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -202,6 +204,7 @@ func TestRound47RolloverIndexValidationAndReadTargets(t *testing.T) {
 }
 
 func TestRound47TermsFormatMultiTermsKeyedAggsAndCollapseInnerHits(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -306,6 +309,7 @@ func TestRound47TermsFormatMultiTermsKeyedAggsAndCollapseInnerHits(t *testing.T)
 }
 
 func TestRound47IngestRerouteDissectGrokPipelinesAndSlicedMutations(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
