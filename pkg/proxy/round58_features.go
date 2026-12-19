@@ -1850,8 +1850,9 @@ func (s *Server) prepareAutoCreateTargetRound58(ctx context.Context, rawTarget s
 		} else {
 			dsMeta = s.dataStreams[target]
 		}
+		dsSnap := deepCloneDocMap(dsMeta)
 		s.mu.Unlock()
-		s.persistDataStream(ctx, target, dsMeta)
+		s.persistDataStream(ctx, target, dsSnap)
 	}
 	return 0, "", ""
 }
