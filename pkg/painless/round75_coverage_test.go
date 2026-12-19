@@ -1043,7 +1043,7 @@ func TestRound75_Round60And61_GeoVectorAndTokens(t *testing.T) {
 	cls := &painlessUserClass{name: "Node"}
 	uo := &painlessUserObject{class: cls, fields: map[string]any{}}
 	uoKey, _ := containerNodeKeyRound60(uo)
-	if s := formatValueCycleWalkRound60(uo, map[cycleNodeKeyRound60]bool{uoKey: true}, false, 0); !strings.Contains(s, "Node@cycle") {
+	if s := formatValueCycleWalkRound60(uo, map[cycleNodeKeyRound60]bool{uoKey: true}, false, 0, nil); !strings.Contains(s, "Node@cycle") {
 		t.Fatalf("expected Node@cycle, got %q", s)
 	}
 	if s := FormatValueSafe(5 * time.Second); s == "" {

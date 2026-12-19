@@ -226,11 +226,15 @@ type RunOptions struct {
 	DefaultAuthHeader string
 }
 
-func (o RunOptions) resolvedAuthHeader() string {
-	if h := strings.TrimSpace(o.DefaultAuthHeader); h != "" {
+func resolveAuthHeader(explicit, user, pass string) string {
+	if h := strings.TrimSpace(explicit); h != "" {
 		return h
 	}
-	return basicAuthHeaderValue(o.DefaultAuthUser, o.DefaultAuthPass)
+	return basicAuthHeaderValue(user, pass)
+}
+
+func (o RunOptions) resolvedAuthHeader() string {
+	return resolveAuthHeader(o.DefaultAuthHeader, o.DefaultAuthUser, o.DefaultAuthPass)
 }
 
 func basicAuthHeaderValue(user, pass string) string {

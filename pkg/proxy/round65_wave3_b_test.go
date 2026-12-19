@@ -25,6 +25,7 @@ import (
 )
 
 func TestRound65Wave3B_ESQLSubfieldsGeoPointAndTokenCount(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	h := srv.Handler()
 
@@ -100,6 +101,7 @@ func TestRound65Wave3B_ESQLSubfieldsGeoPointAndTokenCount(t *testing.T) {
 }
 
 func TestRound65Wave3B_EQLColumnSuggestionScope(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	h := srv.Handler()
 
@@ -151,6 +153,7 @@ func TestRound65Wave3B_EQLColumnSuggestionScope(t *testing.T) {
 }
 
 func TestRound65Wave3B_IngestCombinedApacheECSv1(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	h := srv.Handler()
 
@@ -204,6 +207,7 @@ func TestRound65Wave3B_IngestCombinedApacheECSv1(t *testing.T) {
 }
 
 func TestRound65Wave3B_GeoGridQuantizedGeoHexAndGeoTile(t *testing.T) {
+	t.Parallel()
 	// 1. GeoHex WKT must be Lucene 32-bit quantized and nonChildren must exclude boundary-only corner cells
 	hxDoc := map[string]any{"geocell": "811fbffffffffff"}
 	if err := ApplyGeoGridProcessorR64(hxDoc, map[string]any{

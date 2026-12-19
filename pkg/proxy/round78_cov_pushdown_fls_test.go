@@ -730,10 +730,8 @@ func TestRound78Cov_ESQLTopNTermsAndSQLPushdown(t *testing.T) {
 		t.Fatalf("expected _key asc order, got %v", order)
 	}
 	c = 0
-	if dsl, ok := tryBuildESQLTopNTermsDSLR78([]string{"SORT a DESC", "LIMIT 3"}, nil, &c, baseQ, termsGroup, cols, gTypesKW, metrics); !ok {
-		t.Fatal("expected ok for SORT a DESC")
-	} else if order := dsl["aggs"].(map[string]any)["_grp"].(map[string]any)["terms"].(map[string]any)["order"].([]map[string]any); order[0]["a3"] != "desc" {
-		t.Fatalf("expected a3 desc order, got %v", order)
+	if _, ok := tryBuildESQLTopNTermsDSLR78([]string{"SORT a DESC", "LIMIT 3"}, nil, &c, baseQ, termsGroup, cols, gTypesKW, metrics); ok {
+		t.Fatal("expected false for SORT a DESC (nullable AVG metric falls back to composite)")
 	}
 	c = 0
 	if dsl, ok := tryBuildESQLTopNTermsDSLR78([]string{"SORT c0 DESC", "LIMIT ?"}, []any{4}, &c, baseQ, termsGroup, cols, gTypesKW, metrics); !ok || c != 1 {

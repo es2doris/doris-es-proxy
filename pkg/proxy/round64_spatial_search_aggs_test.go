@@ -53,6 +53,7 @@ func doRawHTTPReqR64(t *testing.T, srv *Server, method, path, body string, heade
 }
 
 func TestRound64_Spatial_GeoLine_Cartesian_GeoHexGrid_And_TimeSeries(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	defer func() { _ = srv.Close(context.Background()) }()
 
@@ -271,6 +272,7 @@ func TestRound64_Spatial_GeoLine_Cartesian_GeoHexGrid_And_TimeSeries(t *testing.
 }
 
 func TestRound64_Spatial_RuntimeGeoShape_And_GeoShapeDocValues(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	defer func() { _ = srv.Close(context.Background()) }()
 
@@ -335,6 +337,7 @@ func TestRound64_Spatial_RuntimeGeoShape_And_GeoShapeDocValues(t *testing.T) {
 }
 
 func TestRound64_CountedTerms_Murmur3_AggregateMetricDouble_UnsignedLong_And_ConstantKeyword(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	defer func() { _ = srv.Close(context.Background()) }()
 	srv.SetTargetESVersion("8.15.5")
@@ -475,6 +478,7 @@ func TestRound64_CountedTerms_Murmur3_AggregateMetricDouble_UnsignedLong_And_Con
 }
 
 func TestRound64_HEAD_FilterPath_Scripts_ILM_Rescore_Collapse_And_F28(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	defer func() { _ = srv.Close(context.Background()) }()
 

@@ -437,11 +437,11 @@ func evalEnumReceiverMethodRound62(recVal any, mBare string, evalCallArgs func()
 			if args[0] == nil || args[1] == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "style or locale is null"}
 			}
-			styleStr := fmt.Sprintf("%v", args[0])
+			styleStr := FormatValueSafe(args[0])
 			if _, valid := normalizeTextStyleRound62(styleStr); !valid {
 				return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: "Invalid TextStyle: " + styleStr}
 			}
-			return DayOfWeekDisplayName(dow.Value, styleStr, fmt.Sprintf("%v", args[1])), true, nil
+			return DayOfWeekDisplayName(dow.Value, styleStr, FormatValueSafe(args[1])), true, nil
 		case "plus", "minus":
 			args, err := evalCallArgs()
 			if err != nil {
@@ -527,11 +527,11 @@ func evalEnumReceiverMethodRound62(recVal any, mBare string, evalCallArgs func()
 			if args[0] == nil || args[1] == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "style or locale is null"}
 			}
-			styleStr := fmt.Sprintf("%v", args[0])
+			styleStr := FormatValueSafe(args[0])
 			if _, valid := normalizeTextStyleRound62(styleStr); !valid {
 				return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: "Invalid TextStyle: " + styleStr}
 			}
-			return MonthDisplayName(mon.Value, styleStr, fmt.Sprintf("%v", args[1])), true, nil
+			return MonthDisplayName(mon.Value, styleStr, FormatValueSafe(args[1])), true, nil
 		case "plus", "minus":
 			args, err := evalCallArgs()
 			if err != nil {
@@ -687,7 +687,7 @@ func addChronoUnitToTimeRound62(tm time.Time, amount int64, unitRaw any) (time.T
 	if unitRaw == nil {
 		return tm, &painlessExceptionError{exType: "NullPointerException", message: "unit"}
 	}
-	u := strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", unitRaw)))
+	u := strings.ToUpper(strings.TrimSpace(FormatValueSafe(unitRaw)))
 	u = strings.TrimPrefix(u, "JAVA.TIME.TEMPORAL.")
 	u = strings.TrimPrefix(u, "CHRONOUNIT.")
 	switch u {
@@ -722,7 +722,7 @@ func addChronoUnitToTimeRound62(tm time.Time, amount int64, unitRaw any) (time.T
 	default:
 		return tm, &painlessExceptionError{
 			exType:  "UnsupportedTemporalTypeException",
-			message: "Unsupported unit: " + fmt.Sprintf("%v", unitRaw),
+			message: "Unsupported unit: " + FormatValueSafe(unitRaw),
 		}
 	}
 }
@@ -837,7 +837,7 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			if !okCF {
 				return nil, true, &painlessExceptionError{
 					exType:  "UnsupportedTemporalTypeException",
-					message: fmt.Sprintf("Unsupported field: %v", args[0]),
+					message: fmt.Sprintf("Unsupported field: %s", FormatValueSafe(args[0])),
 				}
 			}
 			res, wErr := evalWithChronoFieldPainless(tv.Time.Format(time.RFC3339Nano), cf, newVal)
@@ -870,7 +870,7 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			if args[0] == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "unit"}
 			}
-			u := strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", args[0])))
+			u := strings.ToUpper(strings.TrimSpace(FormatValueSafe(args[0])))
 			u = strings.TrimPrefix(u, "JAVA.TIME.TEMPORAL.")
 			u = strings.TrimPrefix(u, "CHRONOUNIT.")
 			tm := tv.Time
@@ -898,7 +898,7 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			default:
 				return nil, true, &painlessExceptionError{
 					exType:  "UnsupportedTemporalTypeException",
-					message: "Unit is too large to be used for truncation: " + fmt.Sprintf("%v", args[0]),
+					message: "Unit is too large to be used for truncation: " + FormatValueSafe(args[0]),
 				}
 			}
 			return newZonedDateTimeFromTimeRound62(tm, tv), true, nil
@@ -909,7 +909,7 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			if args[0] == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "field"}
 			}
-			fExpr := fmt.Sprintf("%v", args[0])
+			fExpr := FormatValueSafe(args[0])
 			if mBare == "get" {
 				upper := strings.ToUpper(fExpr)
 				if strings.Contains(upper, "INSTANT_SECONDS") || strings.Contains(upper, "NANO_OF_DAY") || strings.Contains(upper, "MICRO_OF_DAY") || strings.Contains(upper, "EPOCH_DAY") || strings.Contains(upper, "PROLEPTIC_MONTH") {
@@ -933,7 +933,7 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			if args[0] == nil {
 				return false, true, nil
 			}
-			fExpr := fmt.Sprintf("%v", args[0])
+			fExpr := FormatValueSafe(args[0])
 			if _, ok := evalChronoOrIsoFieldOnTimeRound61(tv.Time, fExpr); ok {
 				return true, true, nil
 			}
@@ -996,7 +996,7 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			if args[0] == nil || args[1] == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "endExclusive or unit"}
 			}
-			u := strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", args[1])))
+			u := strings.ToUpper(strings.TrimSpace(FormatValueSafe(args[1])))
 			u = strings.TrimPrefix(u, "JAVA.TIME.TEMPORAL.")
 			u = strings.TrimPrefix(u, "CHRONOUNIT.")
 			res, uErr := evalTemporalBetweenUnitPainless(u, tv.Time, args[0])
@@ -1080,7 +1080,7 @@ func evalBuiltinDateParseRound62(ev []any, sourceMap, params map[string]any) (an
 	}
 	return nil, &painlessExceptionError{
 		exType:  "IllegalArgumentException",
-		message: fmt.Sprintf("failed to parse date field [%v]", val),
+		message: fmt.Sprintf("failed to parse date field [%s]", FormatValueSafe(val)),
 	}
 }
 
@@ -1827,7 +1827,7 @@ func (d *DissectExtractor) Extract(text string) map[string]any {
 				})
 			} else {
 				if prev, exists := out[f.name]; exists {
-					out[f.name] = fmt.Sprintf("%v%s%s", prev, f.joinSep, captured)
+					out[f.name] = fmt.Sprintf("%s%s%s", FormatValueSafe(prev), f.joinSep, captured)
 				} else {
 					out[f.name] = captured
 				}
@@ -1848,7 +1848,7 @@ func (d *DissectExtractor) Extract(text string) map[string]any {
 		})
 		var sb strings.Builder
 		if existing, hasEx := out[k]; hasEx {
-			_, _ = fmt.Fprintf(&sb, "%v", existing)
+			sb.WriteString(FormatValueSafe(existing))
 		}
 		for idx, p := range pieces {
 			if idx > 0 || sb.Len() > 0 {
@@ -1883,7 +1883,7 @@ func evalGrokOrDissectMethodRound62(recVal any, mBare string, evalCallArgs func(
 			if args[0] == nil {
 				return nil, true, nil
 			}
-			m, exErr := tv.ExtractChecked(fmt.Sprintf("%v", args[0]))
+			m, exErr := tv.ExtractChecked(FormatValueSafe(args[0]))
 			if exErr != nil {
 				return nil, true, exErr
 			}
@@ -1913,7 +1913,7 @@ func evalGrokOrDissectMethodRound62(recVal any, mBare string, evalCallArgs func(
 			if args[0] == nil {
 				return nil, true, nil
 			}
-			m, exErr := tv.ExtractChecked(fmt.Sprintf("%v", args[0]))
+			m, exErr := tv.ExtractChecked(FormatValueSafe(args[0]))
 			if exErr != nil {
 				return nil, true, exErr
 			}
@@ -2137,7 +2137,7 @@ func handleCompositeEmitRound62(budget *evalBudget, rawArgs []any) (any, error) 
 		if isEmptyOptionalOrNilPainless(rawArgs[1]) {
 			return nil, nil
 		}
-		subField := fmt.Sprintf("%v", rawArgs[0])
+		subField := FormatValueSafe(rawArgs[0])
 		entry := map[string]any{subField: rawArgs[1]}
 		if budget != nil {
 			budget.emittedVals = append(budget.emittedVals, entry)

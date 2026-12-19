@@ -26,6 +26,7 @@ import (
 )
 
 func TestRound65Wave3C_PatternReplaceNormalizerSearch(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	createBody := `{
@@ -107,6 +108,7 @@ func TestRound65Wave3C_PatternReplaceNormalizerSearch(t *testing.T) {
 }
 
 func TestRound65Wave3C_FieldCapsTSIDAndConflicts(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 
 	tsdbBody := `{
@@ -179,6 +181,7 @@ func TestRound65Wave3C_FieldCapsTSIDAndConflicts(t *testing.T) {
 }
 
 func TestRound65Wave3C_ES8QueryValidationAndKNN(t *testing.T) {
+	t.Parallel()
 	_, h8 := newRound61AdminTestServer(t, "8.15.5")
 	if rec := doRound63Req(t, h8, http.MethodPut, "/qtest", []byte(`{
 		"mappings": {
@@ -233,6 +236,7 @@ func TestRound65Wave3C_ES8QueryValidationAndKNN(t *testing.T) {
 }
 
 func TestRound65Wave3C_TSDBPassthroughAndDynamicTemplates(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 	tpl := `{
 		"index_patterns": ["k9s*"],

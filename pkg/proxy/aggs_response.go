@@ -1201,9 +1201,6 @@ func compareCompositeSourceValWithSchema(a, b any, entry esast.AggSpec, idxSchem
 	} else if desc {
 		nullFirst = false
 	}
-	if a == nil && b == nil {
-		return 0
-	}
 	if a == nil {
 		if nullFirst {
 			return -1

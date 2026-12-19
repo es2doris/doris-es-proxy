@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound6_CompositeHistogramAndAfterPagination(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -114,6 +115,7 @@ func TestRound6_CompositeHistogramAndAfterPagination(t *testing.T) {
 }
 
 func TestRound6_TermsSetSingleTermScriptAndDynamicArray(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -160,6 +162,7 @@ func TestRound6_TermsSetSingleTermScriptAndDynamicArray(t *testing.T) {
 }
 
 func TestRound6_MatchPhrasePrefixMultiTokenOrderAndSignificantTerms(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -217,6 +220,7 @@ func TestRound6_MatchPhrasePrefixMultiTokenOrderAndSignificantTerms(t *testing.T
 }
 
 func TestRound6_PipelineAggsChainingBucketScriptAndValidation(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -300,6 +304,7 @@ func TestRound6_PipelineAggsChainingBucketScriptAndValidation(t *testing.T) {
 }
 
 func TestRound6_GzipNoContentFilterPathAndSourceWildcards(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -357,6 +362,7 @@ func TestRound6_GzipNoContentFilterPathAndSourceWildcards(t *testing.T) {
 }
 
 func TestRound6_QueryCacheContainsNowInAggsAndTermsLookupExplain(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetQueryCacheTTL(10*time.Second, 100)
@@ -441,6 +447,7 @@ func TestRound6_QueryCacheContainsNowInAggsAndTermsLookupExplain(t *testing.T) {
 }
 
 func TestRound6_MultiMatchFunctionScoreRangeLuceneAndMaxBytes(t *testing.T) {
+	t.Parallel()
 	backend := proxy.NewMemoryBackend(false)
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{
 		UseDoris4SearchFunc: true,

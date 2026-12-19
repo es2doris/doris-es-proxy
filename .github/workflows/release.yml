@@ -49,7 +49,10 @@ jobs:
         run: |
           TAG_VER="${TAG#v}"
           MAIN_VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/doris-es-proxy/main.go | head -n1)
-          DOCKER_VER=$(sed -n 's/^ARG VERSION=\(.*\)/\1/p' Dockerfile | head -n1)
+          DOCKER_VERS=$(sed -n 's/^ARG VERSION=\(.*\)/\1/p' Dockerfile | sort -u)
+          DOCKER_VER_COUNT=$(printf '%s\n' "${DOCKER_VERS}" | grep -c . || true)
+          [ "${DOCKER_VER_COUNT}" -eq 1 ] || { echo "Expected single ARG VERSION in Dockerfile, got: ${DOCKER_VERS}"; exit 1; }
+          DOCKER_VER=$(printf '%s\n' "${DOCKER_VERS}" | head -n1)
           CHART_VER=$(sed -n 's/^version:[[:space:]]*//p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1 | tr -d '"'\''')
           CHART_APP_VER=$(sed -n 's/^appVersion:[[:space:]]*"\(.*\)"/\1/p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1)
           VALUES_TAG=$(sed -n 's/^[[:space:]]*tag:[[:space:]]*"\(.*\)"/\1/p' deploy/helm/doris-es-proxy/values.yaml | head -n1)
@@ -170,7 +173,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
-          helm lint deploy/helm/doris-es-proxy
+          helm lint --strict deploy/helm/doris-es-proxy
           mkdir -p dist/charts
           helm package deploy/helm/doris-es-proxy -d dist/charts
           echo "${GHCR_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin

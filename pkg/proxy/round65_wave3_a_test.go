@@ -26,6 +26,7 @@ import (
 )
 
 func TestRound65Wave3A_TransformValidationAuthStatsCatAndPreview(t *testing.T) {
+	t.Parallel()
 	srv, handler := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Setup source indices and docs
@@ -266,6 +267,7 @@ func TestRound65Wave3A_TransformValidationAuthStatsCatAndPreview(t *testing.T) {
 }
 
 func TestRound65Wave3A_RollupSearchAndTemplates(t *testing.T) {
+	t.Parallel()
 	_, handler := newRound61AdminTestServer(t, "8.15.5")
 
 	// Data stream resolvability for _rollup/data wildcard
@@ -375,6 +377,7 @@ func TestRound65Wave3A_RollupSearchAndTemplates(t *testing.T) {
 }
 
 func TestRound65Wave3A_SnapshotSearchableProfilingGraphHealthAnalytics(t *testing.T) {
+	t.Parallel()
 	srv, handler := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Source-only snapshot partial failure on synthetic source

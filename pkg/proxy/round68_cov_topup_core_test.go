@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
@@ -651,10 +652,11 @@ func TestR68TopCore_CreateIndexPutDocUpdateDoc(t *testing.T) {
 	// Data stream with failure_store and TSDB index
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/_index_template/ds_fs_tpl", `{"index_patterns":["ds_fs-*"],"data_stream":{"failure_store":{"enabled":true}},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"},"m":{"type":"long","time_series_metric":"gauge"},"host":{"type":"keyword","time_series_dimension":true}}},"settings":{"index.mode":"time_series","index.routing_path":["host"]}}}`, http.StatusOK)
 	mustR68TopCoreHTTP(t, srv, http.MethodPut, "/_data_stream/ds_fs-1", `{"failure_store":{"enabled":true}}`, http.StatusOK)
-	doR68TopCoreHTTP(t, srv, http.MethodPut, "/ds_fs-1/_doc/explicit_id", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","m":1}`, nil)
+	tsNow := time.Now().UTC().Format(time.RFC3339)
+	doR68TopCoreHTTP(t, srv, http.MethodPut, "/ds_fs-1/_doc/explicit_id", `{"@timestamp":"`+tsNow+`","host":"h1","m":1}`, nil)
 	doR68TopCoreHTTP(t, srv, http.MethodPost, "/ds_fs-1/_doc?refresh=true", `{"@timestamp":"not-a-date","host":"h1","m":1}`, nil)
-	doR68TopCoreHTTP(t, srv, http.MethodPost, "/ds_fs-1/_doc?refresh=true", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","m":"bad_num"}`, nil)
-	mustR68TopCoreHTTP(t, srv, http.MethodPost, "/ds_fs-1/_doc?refresh=true", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","m":5}`, http.StatusCreated)
+	doR68TopCoreHTTP(t, srv, http.MethodPost, "/ds_fs-1/_doc?refresh=true", `{"@timestamp":"`+tsNow+`","host":"h1","m":"bad_num"}`, nil)
+	mustR68TopCoreHTTP(t, srv, http.MethodPost, "/ds_fs-1/_doc?refresh=true", `{"@timestamp":"`+tsNow+`","host":"h1","m":5}`, http.StatusCreated)
 	// StreamLoad error
 	be.mu.Lock()
 	be.streamErr = errors.New("stream boom")

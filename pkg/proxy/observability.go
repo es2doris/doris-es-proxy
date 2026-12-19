@@ -84,6 +84,7 @@ func (g *sfGroupR67) Do(key string, fn func() (any, error)) (v any, err error, s
 	defer func() {
 		if r := recover(); r != nil {
 			c.err = fmt.Errorf("singleflight panic: %v", r)
+			err = c.err
 		}
 		g.mu.Lock()
 		delete(g.m, key)

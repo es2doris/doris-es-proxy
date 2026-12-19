@@ -52,6 +52,7 @@ func r65Int(v any) int64 {
 }
 
 func TestRound65_SnapshotRepoURLSecurityAndFS(t *testing.T) {
+	t.Parallel()
 	tmpRoot := t.TempDir()
 	pathRepoDir := filepath.Join(tmpRoot, "repo_root")
 	safeSubDir := filepath.Join(pathRepoDir, "safe_sub")
@@ -268,6 +269,7 @@ func TestRound65_SnapshotRepoURLSecurityAndFS(t *testing.T) {
 }
 
 func TestRound65_ShardCacheAuthIsolation(t *testing.T) {
+	t.Parallel()
 	srv, _ := newRound61AdminTestServer(t, "8.15.5")
 	srv.mu.Lock()
 	srv.securityUsers["alice"] = map[string]any{"username": "alice", "roles": []any{"reader"}}
@@ -334,6 +336,7 @@ func TestRound65_ShardCacheAuthIsolation(t *testing.T) {
 }
 
 func TestRound65_CompatHeadersQZeroAndUnwrap(t *testing.T) {
+	t.Parallel()
 	if mt, _, ok := parsePreferredAcceptCompatMediaTypeR65("application/vnd.elasticsearch+json; compatible-with=8; q=0, application/json; q=0.9"); !ok || mt != "application/json" {
 		t.Fatalf("expected q=0 media type skipped, got mt=%q ok=%v", mt, ok)
 	}
@@ -364,6 +367,7 @@ func TestRound65_CompatHeadersQZeroAndUnwrap(t *testing.T) {
 }
 
 func TestRound65_SearchableSnapshotsLicenseProfilingText(t *testing.T) {
+	t.Parallel()
 	srv, handler := newRound61AdminTestServer(t, "8.15.5")
 	repoDir := t.TempDir()
 	srv.SetStaticPathRepo([]string{filepath.ToSlash(repoDir)})
@@ -468,6 +472,7 @@ func TestRound65_SearchableSnapshotsLicenseProfilingText(t *testing.T) {
 }
 
 func TestRound65_RollupTransformAdminTemplatesESQL(t *testing.T) {
+	t.Parallel()
 	_, handler := newRound61AdminTestServer(t, "8.15.5")
 
 	// Source index with explicit mapping + non-rollup index

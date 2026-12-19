@@ -493,25 +493,8 @@ func writeYAMLValueWireR64(buf *strings.Builder, v any, indent int, inSeq bool) 
 }
 
 func extractESResponseFormatOptions(w http.ResponseWriter) (esResponseFormatOptions, bool) {
-	for w != nil {
-		switch tw := w.(type) {
-		case *esFormatResponseWriter:
-			return tw.opts, true
-		case *gzipResponseWriter:
-			w = tw.ResponseWriter
-		case *headResponseWriterR64:
-			w = tw.ResponseWriter
-		case *translogWarningFilterWriterR63:
-			w = tw.ResponseWriter
-		default:
-			if uw, ok := w.(interface{ Unwrap() http.ResponseWriter }); ok {
-				w = uw.Unwrap()
-			} else {
-				return esResponseFormatOptions{}, false
-			}
-		}
-	}
-	return esResponseFormatOptions{}, false
+	opts, hasOpts, _ := unwrapResponseFormatAndHeadR64(w)
+	return opts, hasOpts
 }
 
 func parseESResponseFormatOptions(r *http.Request) (esResponseFormatOptions, bool) {
@@ -2574,6 +2557,9 @@ func (s *Server) pointLookupCtxR79(ctx context.Context, idxSchema *schema.IndexS
 	if idxSchema == nil {
 		return ctx
 	}
+	if needsPhysicalDeleteBeforeOverwriteR70(idxSchema) {
+		ctx = WithPointLookupMultiRowDedup(ctx, true)
+	}
 	if !idxSchema.SourceDisabled() && !idxSchema.SyntheticSource &&
 		!strings.EqualFold(idxSchema.IndexMode, "time_series") &&
 		!strings.EqualFold(idxSchema.IndexMode, "logsdb") {
@@ -2636,7 +2622,6 @@ func stampIndexedAtOnShreddedRowR79(shredded []byte, ts string) []byte {
 
 func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSchema) (time.Time, string) {
 	ts := time.Now().UTC().Add(time.Millisecond).Truncate(time.Millisecond)
-	gotDB := false
 	if s != nil && sc != nil {
 		if rb, ok := s.backend.(SQLRowsBackend); ok {
 			dbName := sc.DorisDB
@@ -2647,19 +2632,17 @@ func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSche
 			safeTable := sanitizeAndEscapeDorisIdent(sc.DorisTable)
 			if safeDB != "" && safeTable != "" {
 				// #nosec G201 -- identifiers sanitized via escapeDorisDBIdent/sanitizeAndEscapeDorisIdent
-				q := fmt.Sprintf("SELECT GREATEST(CURRENT_TIMESTAMP(3), COALESCE(MAX(`_indexed_at`), '1970-01-01 00:00:00.000')) + INTERVAL 1 MILLISECOND AS `cutoff` FROM `%s`.`%s`", safeDB, safeTable)
+				q := fmt.Sprintf("SELECT MILLISECONDS_ADD(GREATEST(CURRENT_TIMESTAMP(3), COALESCE(MAX(`_indexed_at`), CAST('1970-01-01 00:00:00.000' AS DATETIMEV2(3)))), 1) AS `cutoff` FROM `%s`.`%s`", safeDB, safeTable)
 				if rows, err := rb.QueryRows(ctx, q); err == nil && len(rows) > 0 {
 					raw := rows[0]["cutoff"]
 					switch v := raw.(type) {
 					case time.Time:
 						ts = v.UTC().Truncate(time.Millisecond)
-						gotDB = true
 					case string:
 						sVal := strings.TrimSpace(v)
 						for _, layout := range []string{"2006-01-02 15:04:05.000", "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05", time.RFC3339Nano, time.RFC3339} {
 							if parsed, pErr := time.Parse(layout, sVal); pErr == nil {
 								ts = parsed.UTC().Truncate(time.Millisecond)
-								gotDB = true
 								break
 							}
 						}
@@ -2668,7 +2651,7 @@ func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSche
 			}
 		}
 	}
-	if s != nil && !gotDB {
+	if s != nil {
 		ms := ts.UnixMilli()
 		for {
 			cur := atomic.LoadInt64(&s.lastBackfillCutoffMs)
@@ -2685,7 +2668,7 @@ func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSche
 }
 
 func (s *Server) canUseWriteBeforePruneR81(sc *schema.IndexSchema) bool {
-	if s == nil || s.backend == nil || !backfillNeedsPostPruneR79(sc) {
+	if s == nil || s.backend == nil || (!backfillNeedsPostPruneR79(sc) && (sc == nil || !sc.HasAutoPartition())) {
 		return false
 	}
 	_, ok := s.backend.(interface {
@@ -5093,9 +5076,10 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 		if s.enrichPolicies == nil {
 			s.enrichPolicies = make(map[string]map[string]any)
 		}
+		storedCopy := deepCloneDocMap(stored)
 		s.enrichPolicies[name] = stored
 		s.mu.Unlock()
-		s.persistEnrichPolicy(r.Context(), name, stored)
+		s.persistEnrichPolicy(r.Context(), name, storedCopy)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodHead:

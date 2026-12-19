@@ -124,11 +124,12 @@ func (s *Server) handleIngestPipeline(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", cycErr.Error())
 			return
 		}
+		bodyCopy := deepCloneDocMap(body)
 		s.pipelines[id] = body
 		evictFIFOEntriesLockedR67(s.pipelines, maxAdminStoreEntriesR67)
 		s.mu.Unlock()
-		s.resetIngestPipelineStatsRound61(id, body)
-		s.persistIngestPipeline(r.Context(), id, body)
+		s.resetIngestPipelineStatsRound61(id, bodyCopy)
+		s.persistIngestPipeline(r.Context(), id, bodyCopy)
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 	case http.MethodDelete:
 		if id == "" {

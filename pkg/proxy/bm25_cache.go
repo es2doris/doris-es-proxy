@@ -938,6 +938,9 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			if totalRows == -1 {
 				return nil, nil
 			}
+			if totalRows == 0 {
+				return map[string]*transpiler.BM25FieldTermStats{}, nil
+			}
 			if totalRows != -2 && totalRows > maxRows {
 				s.RecordBM25ScanMetric("over_row_cap")
 				return buildApproxBM25StatsR67(reqs, totalRows), nil

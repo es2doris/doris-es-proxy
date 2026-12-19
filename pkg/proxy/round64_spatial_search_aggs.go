@@ -89,11 +89,6 @@ func unwrapResponseFormatAndHeadR64(w http.ResponseWriter) (esResponseFormatOpti
 	return opts, hasOpts, isHead
 }
 
-func extractESResponseFormatOptionsR64(w http.ResponseWriter) (esResponseFormatOptions, bool) {
-	opts, hasOpts, _ := unwrapResponseFormatAndHeadR64(w)
-	return opts, hasOpts
-}
-
 func refreshFormatOptionsMultiFilterPathR64(w http.ResponseWriter, r *http.Request) http.ResponseWriter {
 	if w == nil || r == nil || r.URL == nil || r.URL.RawQuery == "" {
 		return w

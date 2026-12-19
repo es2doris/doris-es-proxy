@@ -578,6 +578,7 @@ func TestRound69Cov2Feat_Round56ESQLSecurityAndMLDataFrame(t *testing.T) {
 }
 
 func TestRound69Cov2Feat_Wave2Expansion(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovCoreR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"

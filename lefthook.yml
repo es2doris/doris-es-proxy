@@ -40,7 +40,7 @@ pre-commit:
 
     helm-lint:
       glob: "deploy/helm/**"
-      run: helm lint deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null
+      run: helm lint --strict deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null
 
     go-mod-tidy:
       glob: "*.{go,mod,sum}"

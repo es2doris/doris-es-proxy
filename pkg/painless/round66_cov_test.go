@@ -393,7 +393,7 @@ func TestRound66CovPainless_TemporalsBigDecStreamsAndErrors(t *testing.T) {
 		}
 	}
 	_, _ = evalRHSExprDepth(nil, "dv", map[string]any{"dv": &DenseVectorFieldVal{Present: false}}, 0)
-	_ = formatValueCycleWalkRound60(map[string]any{"a": 1, "b": "x"}, map[cycleNodeKeyRound60]bool{}, false, 0)
+	_ = formatValueCycleWalkRound60(map[string]any{"a": 1, "b": "x"}, map[cycleNodeKeyRound60]bool{}, false, 0, nil)
 	_ = time.UTC
 }
 

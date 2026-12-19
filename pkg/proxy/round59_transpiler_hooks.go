@@ -639,6 +639,11 @@ func adoptConstantKeywordValuesFromDocsRound59(idxSchema *schema.IndexSchema, do
 			fb.HasConstantValue = true
 			fb.AdoptedConstantValue = true
 			idxSchema.Fields[fname] = fb
+			for i := range idxSchema.OrderedFields {
+				if idxSchema.OrderedFields[i].ESFieldPath == fname {
+					idxSchema.OrderedFields[i] = fb
+				}
+			}
 			if idxSchema.RawMapping != nil && idxSchema.RawMapping.Properties != nil {
 				setConstantKeywordValueInPropsRound59(idxSchema.RawMapping.Properties, strings.Split(fname, "."), adopted)
 			}
@@ -653,6 +658,9 @@ func adoptConstantKeywordValuesFromDocsRound59(idxSchema *schema.IndexSchema, do
 		}
 	}
 	idxSchema.HasUnadoptedConstantKeyword = stillUnadopted
+	if updated {
+		idxSchema.RefreshMappingHash()
+	}
 	return updated, nil
 }
 

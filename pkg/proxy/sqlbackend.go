@@ -131,6 +131,7 @@ type DorisSQLBackend struct {
 	logSQL              atomic.Bool
 	ddlOptsMu           sync.RWMutex
 	ddlOpts             schema.DorisDDLOptions
+	defaultDB           string
 	sqlMetricsMu        sync.RWMutex
 	sqlMetricsRecorder  func(op string, dur time.Duration, err error)
 	alwaysProjectRawDoc atomic.Bool
@@ -161,6 +162,44 @@ func NewDorisSQLBackend(db *sql.DB, streamLoad *StreamLoadClient) *DorisSQLBacke
 		db:         db,
 		streamLoad: streamLoad,
 	}
+}
+
+type pointLookupMultiRowDedupKeyR83 struct{}
+
+// WithPointLookupMultiRowDedup instructs point lookups to order by `_version`
+// so multi-row tables (AUTO PARTITION UNIQUE KEY or per-index DUPLICATE KEY) always return the latest version.
+func WithPointLookupMultiRowDedup(ctx context.Context, enabled bool) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, pointLookupMultiRowDedupKeyR83{}, enabled)
+}
+
+func pointLookupMultiRowDedupFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(pointLookupMultiRowDedupKeyR83{}).(bool)
+	return v
+}
+
+// SetDefaultDB records the default database for pooled connections so ShowDataTelemetry restores it after USE <db>.
+func (b *DorisSQLBackend) SetDefaultDB(db string) {
+	if b == nil {
+		return
+	}
+	b.ddlOptsMu.Lock()
+	b.defaultDB = strings.TrimSpace(db)
+	b.ddlOptsMu.Unlock()
+}
+
+func (b *DorisSQLBackend) defaultDBName() string {
+	if b == nil {
+		return ""
+	}
+	b.ddlOptsMu.RLock()
+	defer b.ddlOptsMu.RUnlock()
+	return b.defaultDB
 }
 
 // SetDDLOptions configures cluster replication and table DDL properties used when
@@ -400,6 +439,44 @@ func (b *DorisSQLBackend) execDeleteWithRetryR79(ctx context.Context, q string, 
 		}
 	}
 	return lastErr
+}
+
+func (b *DorisSQLBackend) execWithRetryResultR83(ctx context.Context, q string, args ...any) (sql.Result, error) {
+	if b.db == nil {
+		return nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var lastErr error
+	_, hasDeadline := ctx.Deadline()
+	const fallbackMaxAttempts = 4
+	for attempt := 0; hasDeadline || attempt < fallbackMaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			if lastErr != nil {
+				return nil, lastErr
+			}
+			return nil, err
+		}
+		res, err := b.db.ExecContext(ctx, q, args...) // #nosec G701 -- callers sanitize identifiers and bind parameterized placeholders
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+		if !isDorisDeleteRetryableErrorR79(err) || (!hasDeadline && attempt == fallbackMaxAttempts-1) {
+			return nil, err
+		}
+		shift := min(attempt, 5)
+		backoff := min((50*time.Millisecond)<<shift, time.Second)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, lastErr
+		case <-timer.C:
+		}
+	}
+	return nil, lastErr
 }
 
 func (b *DorisSQLBackend) ExecDDL(ctx context.Context, ddl string) error {
@@ -2043,8 +2120,9 @@ func (b *DorisSQLBackend) queryWithMissingColumnFallbackWithFullMetaR81(ctx cont
 		if skipDeleteSign && hasDeleteSign {
 			continue
 		}
+		execQ := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, q))
 		// #nosec G701 -- parameterized SQL query on strictly sanitized identifiers
-		rows, err := b.db.QueryContext(ctx, q, args...)
+		rows, err := b.db.QueryContext(ctx, execQ, args...)
 		if err == nil {
 			return rows, sawVariantRawDocErr, sawDeleteSignMissingErr, nil
 		}
@@ -2575,7 +2653,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	safeDB := escapeDorisDBIdent(dbName)
 	safeTable := sanitizeAndEscapeDorisIdent(table)
 	whereClause := "WHERE `_id` = ? LIMIT 1"
-	if strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
+	if pointLookupMultiRowDedupFromContext(ctx) || strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
 		whereClause = "WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1"
 	}
 	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, whereClause)
@@ -2679,7 +2757,7 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 	}
 	inClause := strings.Join(placeholders, ",")
 	whereClause := fmt.Sprintf("WHERE `_id` IN (%s)", inClause)
-	if strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
+	if pointLookupMultiRowDedupFromContext(ctx) || strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
 		whereClause = fmt.Sprintf("WHERE `_id` IN (%s) ORDER BY `_version` ASC", inClause)
 	}
 	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, whereClause)
@@ -2786,12 +2864,11 @@ func (b *DorisSQLBackend) UpsertCatalogEntry(ctx context.Context, dbName string,
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := fmt.Sprintf(
+	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
 		"INSERT INTO `%s`.`_es_catalog` (`entity_type`, `entity_key`, `payload_json`, `updated_epoch_ms`) VALUES (?, ?, ?, ?)",
 		safeDB,
-	)
-	_, err := b.db.ExecContext(ctx, q, entry.EntityType, entry.EntityKey, entry.PayloadJSON, entry.UpdatedEpochMs)
-	return err
+	)))
+	return b.execDeleteWithRetryR79(ctx, q, entry.EntityType, entry.EntityKey, entry.PayloadJSON, entry.UpdatedEpochMs)
 }
 
 func (b *DorisSQLBackend) DeleteCatalogEntry(ctx context.Context, dbName, entityType, entityKey string) (retErr error) {
@@ -2804,12 +2881,11 @@ func (b *DorisSQLBackend) DeleteCatalogEntry(ctx context.Context, dbName, entity
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := fmt.Sprintf(
+	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
 		"DELETE FROM `%s`.`_es_catalog` WHERE `entity_type` = ? AND `entity_key` = ?",
 		safeDB,
-	)
-	_, err := b.db.ExecContext(ctx, q, entityType, entityKey)
-	return err
+	)))
+	return b.execDeleteWithRetryR79(ctx, q, entityType, entityKey)
 }
 
 // PurgeCatalogTombstones physically removes catalog tombstones (`payload_json = '__DELETED__'`)
@@ -2824,11 +2900,11 @@ func (b *DorisSQLBackend) PurgeCatalogTombstones(ctx context.Context, dbName str
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via escapeDorisDBIdent
-	q := fmt.Sprintf(
+	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
 		"DELETE FROM `%s`.`_es_catalog` WHERE `payload_json` = '__DELETED__' AND `updated_epoch_ms` < ?",
 		safeDB,
-	)
-	res, err := b.db.ExecContext(ctx, q, olderThanEpoch)
+	)))
+	res, err := b.execWithRetryResultR83(ctx, q, olderThanEpoch)
 	if err != nil {
 		return 0, err
 	}
@@ -3357,9 +3433,22 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 			// Prefer USE `<db>` + SHOW DATA on Doris 4.x (which rejects SHOW DATA FROM `<db>` with error 1064).
 			if conn, cErr := b.db.Conn(sfCtx); cErr == nil {
 				func() {
-					defer func() { _ = conn.Close() }()
+					switchedDB := false
+					defer func() {
+						if switchedDB {
+							if defDB := b.defaultDBName(); defDB != "" {
+								safeDefDB := escapeDorisDBIdent(defDB)
+								if safeDefDB != "" && !strings.EqualFold(safeDB, safeDefDB) {
+									restoreSQL := prependSQLTraceComment(sfCtx, fmt.Sprintf("USE `%s`", safeDefDB)) // #nosec G201 -- safeDefDB sanitized
+									_, _ = conn.ExecContext(sfCtx, restoreSQL)
+								}
+							}
+						}
+						_ = conn.Close()
+					}()
 					useSQL := prependSQLTraceComment(sfCtx, fmt.Sprintf("USE `%s`", safeDB)) // #nosec G201 -- safeDB sanitized
 					if _, uErr := conn.ExecContext(sfCtx, useSQL); uErr == nil {
+						switchedDB = true
 						sdSQL := prependSQLTraceComment(sfCtx, "SHOW DATA")
 						if sdRows, sdErr := conn.QueryContext(sfCtx, sdSQL); sdErr == nil {
 							scanned, scanErr := scanDynamicStringRows(sdRows)

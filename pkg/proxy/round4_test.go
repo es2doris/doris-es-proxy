@@ -37,6 +37,7 @@ import (
 )
 
 func TestRound4_P0_CoalescerDrain_TermsLookup_CacheAndAutoPromote_MultiIndexMetrics(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	srv.SetBulkCoalesce(50*time.Millisecond, DefaultBulkCoalesceMaxBytes)
@@ -184,6 +185,7 @@ func TestRound4_P0_CoalescerDrain_TermsLookup_CacheAndAutoPromote_MultiIndexMetr
 }
 
 func TestRound4_P0_HybridKNN_And_ShadowConcurrency(t *testing.T) {
+	t.Parallel()
 	shadowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"hits":{"total":{"value":1},"hits":[{"_id":"v1"}]}}`))
@@ -250,6 +252,7 @@ func TestRound4_P0_HybridKNN_And_ShadowConcurrency(t *testing.T) {
 }
 
 func TestRound4_P1_TrackTotalHits_FilterPath_Pretty_ErrorTrace_PipelineAggs_TermsOptions(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -381,6 +384,7 @@ func TestRound4_P1_TrackTotalHits_FilterPath_Pretty_ErrorTrace_PipelineAggs_Term
 }
 
 func TestRound4_P1_P2_Queries_Lucene_Painless_Auth_And_ClientRoutes(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	// P1-1: Setting only basicUser without basicPass must NOT enable empty-password Basic Auth
@@ -535,6 +539,7 @@ func TestRound4_P1_P2_Queries_Lucene_Painless_Auth_And_ClientRoutes(t *testing.T
 }
 
 func TestRound4_HelmAndK8sManifestHardening(t *testing.T) {
+	t.Parallel()
 	helmDep, err := os.ReadFile("../../deploy/helm/doris-es-proxy/templates/deployment.yaml")
 	if err != nil {
 		t.Fatal(err)

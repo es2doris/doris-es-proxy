@@ -239,7 +239,7 @@ func evalPainlessGroovyCollectionMethodR78(mName string, recVal any, argExpr str
 						subMap = make(map[string]any)
 						groups[kStr] = subMap
 					}
-					subMap[fmt.Sprintf("%v", entryMap["key"])] = entryMap["value"]
+					subMap[FormatValueSafe(entryMap["key"])] = entryMap["value"]
 					continue
 				}
 			}
@@ -533,7 +533,7 @@ func resolveMutableReceiverPainless(sourceMap map[string]any, recExpr string, pa
 							return nil, nil, err
 						}
 						if parentMap, isMap := parentVal.(map[string]any); isMap && parentMap != nil && kVal != nil {
-							keyStr := fmt.Sprintf("%v", kVal)
+							keyStr := FormatValueSafe(kVal)
 							val, err := evalRHSExprDepth(sourceMap, recExpr, params, depth+1)
 							if err != nil {
 								return nil, nil, err
@@ -978,7 +978,7 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 		case ".lines()":
 			if recVal != nil {
 				var lErr error
-				srcStream, lErr = splitLinesBoundedPainlessR78(fmt.Sprintf("%v", recVal), params)
+				srcStream, lErr = splitLinesBoundedPainlessR78(FormatValueSafe(recVal), params)
 				if lErr != nil {
 					return nil, true, lErr
 				}
@@ -987,7 +987,7 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 			streamKind = "IntStream"
 			if recVal != nil {
 				var rErr error
-				srcStream, rErr = stringRunesToInt64SliceBoundedR78(fmt.Sprintf("%v", recVal), params)
+				srcStream, rErr = stringRunesToInt64SliceBoundedR78(FormatValueSafe(recVal), params)
 				if rErr != nil {
 					return nil, true, rErr
 				}
@@ -1738,15 +1738,15 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 		delim, prefix, suffix := "", "", ""
 		if len(joinArgs) >= 1 {
 			if dv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[0]), params, depth+1); err == nil && dv != nil {
-				delim = fmt.Sprintf("%v", dv)
+				delim = FormatValueSafe(dv)
 			}
 		}
 		if len(joinArgs) >= 3 {
 			if pv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[1]), params, depth+1); err == nil && pv != nil {
-				prefix = fmt.Sprintf("%v", pv)
+				prefix = FormatValueSafe(pv)
 			}
 			if sv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[2]), params, depth+1); err == nil && sv != nil {
-				suffix = fmt.Sprintf("%v", sv)
+				suffix = FormatValueSafe(sv)
 			}
 		}
 		totalLen := int64(len(prefix)) + int64(len(suffix))
@@ -1850,7 +1850,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 		if strings.HasPrefix(cExpr, sumPfx) && strings.HasSuffix(cExpr, ")") {
 			fnExpr := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(cExpr[len(sumPfx):len(cExpr)-1]), 1)
 			arrowIdx := findNextUnquotedSubstr(fnExpr, "->", 0)
+			isIntSum := sumPfx == "Collectors.summingInt(" || sumPfx == "Collectors.summingLong("
 			sum := 0.0
+			var sumInt int64
 			if arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
 				if len(pNames) > 0 {
@@ -1868,7 +1870,13 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 							}
 							return nil, err
 						}
-						if sumPfx == "Collectors.summingDouble(" || sumPfx == "Collectors.averagingDouble(" {
+						if isIntSum {
+							if iv, ok := toInt64Painless(mv); ok {
+								sumInt += iv
+							} else if f, ok := toFloat64(mv); ok {
+								sumInt += int64(f)
+							}
+						} else if sumPfx == "Collectors.summingDouble(" || sumPfx == "Collectors.averagingDouble(" {
 							if f, ok := toFloat64WithRawPainless(mv); ok {
 								sum += f
 							}
@@ -1892,7 +1900,7 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			if sumPfx == "Collectors.summingDouble(" {
 				return sum, nil
 			}
-			return int64(sum), nil
+			return sumInt, nil
 		}
 	}
 	if (strings.HasPrefix(cExpr, "Collectors.toMap(") || strings.HasPrefix(cExpr, "Collectors.toUnmodifiableMap(")) && strings.HasSuffix(cExpr, ")") {
@@ -1947,7 +1955,7 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 							if len(mapArgs) < 3 {
 								return nil, &painlessExceptionError{
 									exType:  "IllegalStateException",
-									message: fmt.Sprintf("Duplicate key %s (attempted merging values %v and %v)", formatValueForStringPainless(kVal), prevEntry, vVal),
+									message: fmt.Sprintf("Duplicate key %s (attempted merging values %s and %s)", formatValueForStringPainless(kVal), FormatValueSafe(prevEntry), FormatValueSafe(vVal)),
 								}
 							}
 							mFn := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(mapArgs[2]), 2)

@@ -1185,6 +1185,7 @@ func TestRound68TopAPI_ConnectorAPIUncoveredBranches(t *testing.T) {
 }
 
 func TestRound68TopAPI_QueryRulesSynonymsTransformSnapshot(t *testing.T) {
+	t.Parallel()
 	s, h := newR68TopAPIServer(t)
 
 	// 1. Query Rules (handleQueryRules)

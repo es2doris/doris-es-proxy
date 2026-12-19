@@ -19,7 +19,10 @@ package proxy
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
 func FuzzRound82_MustacheStepBudget(f *testing.F) {
@@ -47,6 +50,21 @@ func FuzzRound82_RBACAllAndDataStreamRoutes(f *testing.F) {
 	f.Add("/_data_stream/_promote/ds1", "POST")
 	f.Add("/idx-a/_ilm/retry", "POST")
 	f.Add("/_all/_downgrade", "POST")
+	s := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+	s.mu.Lock()
+	s.securityUsers["limited"] = map[string]any{
+		"username":          "limited",
+		"roles":             []string{"r_limited"},
+		"enabled":           true,
+		"__password_pbkdf2": hashSecuritySecretPBKDF2R67("FuzzPass1!"),
+	}
+	s.securityRoles["r_limited"] = map[string]any{
+		"indices": []any{
+			map[string]any{"names": []any{"idx-a"}, "privileges": []any{"read"}},
+		},
+	}
+	s.mu.Unlock()
+	h := s.Handler()
 	f.Fuzz(func(t *testing.T, path, method string) {
 		if len(path) > 256 || len(path) == 0 || path[0] != '/' {
 			return
@@ -57,10 +75,13 @@ func FuzzRound82_RBACAllAndDataStreamRoutes(f *testing.F) {
 			method = "GET"
 		}
 		req, err := http.NewRequest(method, "http://127.0.0.1:9200"+path, nil)
-		_ = hasWildcardOrAllTargetR82(path)
-		if err == nil && req != nil {
-			_ = req.Method
+		if err != nil || req == nil {
+			return
 		}
+		_ = hasWildcardOrAllTargetR82(path)
+		req.SetBasicAuth("limited", "FuzzPass1!")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
 	})
 }
 

@@ -52,6 +52,7 @@ func doStatusR62Cov(t *testing.T, srv *Server, method, path, body string) (int, 
 }
 
 func TestRound62_Coverage_RRF_Profile_SAYT_And_SignificantText(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Create hybrid text + SAYT + vector + range + numeric index

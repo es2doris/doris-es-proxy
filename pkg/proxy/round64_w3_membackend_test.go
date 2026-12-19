@@ -29,6 +29,7 @@ import (
 )
 
 func TestRound64W3DateHistRangeNullAndParensMemBackend(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_compat", mb, transpiler.TranspilerOptions{})
 	h := s.Handler()
@@ -90,6 +91,7 @@ func TestRound64W3DateHistRangeNullAndParensMemBackend(t *testing.T) {
 }
 
 func TestRound64W3QueryTermDocFreqsAndCutoffWarning(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	s := NewServer("es_compat", mb, transpiler.TranspilerOptions{})
 	h := s.Handler()

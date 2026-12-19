@@ -130,6 +130,8 @@ autoscaling:
   minReplicas: 2
   maxReplicas: 10
   targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: null
+  behavior: {}
 
 podDisruptionBudget:
   enabled: true
@@ -159,6 +161,30 @@ networkPolicy:
 
 podAnnotations: {}
 podLabels: {}
+
+revisionHistoryLimit: null
+priorityClassName: ""
+
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 terminationGracePeriodSeconds: 60
 shutdownTimeout: "25s"

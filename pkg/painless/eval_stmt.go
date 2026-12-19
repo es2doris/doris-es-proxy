@@ -1222,7 +1222,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				msg := ""
 				if argExpr != "" {
 					if v, err := evalRHSExpr(sourceMap, argExpr, params); err == nil && v != nil {
-						msg = fmt.Sprintf("%v", v)
+						msg = FormatValueSafe(v)
 					} else {
 						msg = argExpr
 					}
@@ -1236,7 +1236,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				msg, _ := m["message"].(string)
 				return &painlessExceptionError{exType: exType, message: msg}
 			}
-			return &painlessExceptionError{exType: "RuntimeException", message: fmt.Sprintf("%v", v)}
+			return &painlessExceptionError{exType: "RuntimeException", message: FormatValueSafe(v)}
 		}
 		return &painlessExceptionError{exType: "RuntimeException", message: throwExpr}
 	}
@@ -1248,7 +1248,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 		if val == nil {
 			*ctxOp = ""
 		} else {
-			*ctxOp = fmt.Sprintf("%v", val)
+			*ctxOp = FormatValueSafe(val)
 		}
 		params["_ctx_op"] = *ctxOp
 		if budget != nil {
@@ -1621,7 +1621,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 			if err != nil {
 				return err
 			}
-			keyStr := encodeBracketKey(fmt.Sprintf("%v", kVal))
+			keyStr := encodeBracketKey(FormatValueSafe(kVal))
 			fullKeyPath := append(targetPath, keyStr)
 			params["_last_expr_val"] = resolveParamPath(sourceMap, fullKeyPath)
 			setValueAtPath(sourceMap, fullKeyPath, vVal)
@@ -2065,7 +2065,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					if err != nil {
 						return err
 					}
-					keyStr := fmt.Sprintf("%v", kVal)
+					keyStr := FormatValueSafe(kVal)
 					if !isRootParams {
 						keyStr = encodePainlessMapKeyRound57(kVal)
 					}
@@ -2127,7 +2127,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					}
 					removed := removeKeyValueAtPath(params, parentPath, kVal, vVal)
 					if isRootParams && removed && kVal != nil {
-						unmarkExplicitParamsKey(params, fmt.Sprintf("%v", kVal))
+						unmarkExplicitParamsKey(params, FormatValueSafe(kVal))
 					}
 					params["_last_expr_val"] = removed
 					if rootVar != "" {
@@ -2145,7 +2145,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				}
 				params["_last_expr_val"] = removed
 				if isRootParams && argVal != nil {
-					unmarkExplicitParamsKey(params, fmt.Sprintf("%v", argVal))
+					unmarkExplicitParamsKey(params, FormatValueSafe(argVal))
 				}
 				if rootVar != "" {
 					syncLocalVarAlias(sourceMap, params, rootVar)

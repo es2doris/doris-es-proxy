@@ -134,6 +134,7 @@ func topupBasicAuthR70(user, pass string) [2]string {
 // ============================================================================
 
 func TestRound70CovTopup_Core_ReindexAndRollover(t *testing.T) {
+	t.Parallel()
 	// Plain backend (non-CatalogBackend, non-DorisPhysicalDeleteBackend)
 	ps, ph, pb := newPlainTopupServerR70(t)
 

@@ -1439,7 +1439,7 @@ func detectCrossIndexTopHitsSortShardFailureMapR66(
 						continue
 					}
 					sortNP := nextNested
-					if deepest := deepestNestedSortPathR66(se.Entry.Nested); deepest != "" {
+					if deepest := se.Entry.Nested.DeepestPath(); deepest != "" {
 						sortNP = deepest
 					}
 					refs = append(refs, thSortRef{nestedPath: sortNP, sortEntry: se.Entry})
@@ -1494,18 +1494,6 @@ func detectCrossIndexTopHitsSortShardFailureMapR66(
 		return nil, nil
 	}
 	return failed, firstErr
-}
-
-func deepestNestedSortPathR66(n *esast.NestedSortSpec) string {
-	cur := n
-	path := ""
-	for cur != nil {
-		if p := strings.TrimSpace(cur.Path); p != "" {
-			path = p
-		}
-		cur = cur.Nested
-	}
-	return path
 }
 
 type hlMatchedClauseSpecR66 struct {

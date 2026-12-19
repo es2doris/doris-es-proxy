@@ -54,7 +54,7 @@ repos:
 
       - id: helm-lint
         name: Helm chart lint
-        entry: bash -c 'helm lint deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null'
+        entry: bash -c 'helm lint --strict deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null'
         language: system
         files: '^deploy/helm/'
         pass_filenames: false

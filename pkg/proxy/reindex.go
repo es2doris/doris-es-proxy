@@ -735,9 +735,15 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", rErr.Error())
 							return
 						}
-						if !s.checkItemRBACR68(r, resolvedIdx, []string{"write", "index", "create_index", "manage"}) {
+						neededPrivs := []string{"write", "index", "create_index", "manage"}
+						neededAction := "indices:data/write/index"
+						if opRes == "deleted" {
+							neededPrivs = []string{"delete", "write", "manage"}
+							neededAction = "indices:data/write/delete"
+						}
+						if !s.checkItemRBACR68(r, resolvedIdx, neededPrivs) {
 							writeESError(w, http.StatusForbidden, "security_exception",
-								fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", resolvedIdx))
+								fmt.Sprintf("action [%s] is unauthorized for index [%s]", neededAction, resolvedIdx))
 							return
 						}
 						docDestRawIdx = sIdx

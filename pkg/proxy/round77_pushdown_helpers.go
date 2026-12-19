@@ -750,10 +750,6 @@ func (s *Server) applyFusedPostProcessingR77(
 		}
 	}
 	orderedHits = s.applyFusedCollapseOnHitsR75(ctx, targets, req, orderedHits)
-	if (len(req.SearchAfter) > 0 || (len(req.Sort) > 0 && req.Collapse != nil && req.Collapse.Field != "")) && len(orderedHits) > 0 {
-		orderedHits = sortAndExtractHits(orderedHits, true, true)
-	}
-
 	totalAfterPost := int64(len(orderedHits))
 	var maxScore any
 	for _, hm := range orderedHits {
@@ -762,6 +758,9 @@ func (s *Server) applyFusedPostProcessingR77(
 				maxScore = sc
 			}
 		}
+	}
+	if (len(req.SearchAfter) > 0 || (len(req.Sort) > 0 && req.Collapse != nil && req.Collapse.Field != "")) && len(orderedHits) > 0 {
+		orderedHits = sortAndExtractHits(orderedHits, true, true)
 	}
 	var outHits []map[string]any
 	if from < len(orderedHits) && size > 0 {
@@ -858,7 +857,7 @@ func (s *Server) tryRewriteTwoPhaseAutoDateHistogramR78(
 	if !hasTopAutoDate || hasOtherRuntime {
 		return nil, nil
 	}
-	if len(req.RuntimeMappings) > 0 || queryHasRuntimeScript(req.Query) || queryHasMinScore(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) {
+	if len(req.RuntimeMappings) > 0 || req.MinScore != nil || req.Slice != nil || queryHasRuntimeScript(req.Query) || queryHasMinScore(req.Query) || aliasFiltersHaveRuntimeScript(aliasFilters) {
 		return nil, nil
 	}
 	autoAggs := make(map[string]*esast.AutoDateHistogramAggSpec)

@@ -3272,6 +3272,7 @@ func TestRound71Wave4_ProxyCov2_Wave7DocCrudBulkRound56AndRound63(t *testing.T) 
 }
 
 func TestRound71Wave4_ProxyCov2_Wave7SearchExecRuntimeRound61Round62(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 	r71w4Req(t, s, http.MethodPut, "/w7_srch", `{
 		"settings":{"analysis":{"filter":{"sh":{"type":"shingle","output_unigrams":false}},"analyzer":{"no_uni":{"type":"custom","tokenizer":"standard","filter":["sh"]}}}},
@@ -3524,6 +3525,7 @@ func TestRound71Wave4_ProxyCov2_Wave8DeepPipelineBulkAndSearchErrors(t *testing.
 }
 
 func TestRound71Wave4_ProxyCov2_Wave9RuntimeSubAggsRolloverGetIdxExplainAndSecProfiles(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round56_features.go: handleSecurityRound56 & handleSecuritySuggestUserProfilesR66
@@ -4206,6 +4208,7 @@ func TestRound71Wave4_ProxyCov2_Wave13DateMathMovingFnQuantilesEQLAndInf(t *test
 }
 
 func TestRound71Wave4_ProxyCov2_Wave14MassiveBranchSweepAllNineFiles(t *testing.T) {
+	t.Parallel()
 	s := r71w4NewTestServer(t)
 
 	// 1. round62_search_aggs_runtime.go quick wins

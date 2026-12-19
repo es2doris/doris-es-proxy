@@ -36,6 +36,7 @@ import (
 )
 
 func TestRound64_WireLicenseFeatureUsageAndRepositoryURL(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. F0: GET/HEAD /_license/feature_usage
@@ -144,6 +145,7 @@ func TestRound64_WireLicenseFeatureUsageAndRepositoryURL(t *testing.T) {
 }
 
 func TestRound64_WireProfilerAnalyzeFieldCapsAndFielddata(t *testing.T) {
+	t.Parallel()
 	// 1. ES7 dense profiler & /_analyze unicodeSetFilter warning
 	srv7, h7 := newRound60MemoryServer(t, "7.10.2")
 	_ = srv7
@@ -208,6 +210,7 @@ func TestRound64_WireProfilerAnalyzeFieldCapsAndFielddata(t *testing.T) {
 }
 
 func TestRound64_WireDataStreamsAsyncEnrichESQLTermsEnum(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 	_ = srv
 
@@ -350,6 +353,7 @@ func TestRound64_WireDataStreamsAsyncEnrichESQLTermsEnum(t *testing.T) {
 }
 
 func TestRound64_WireIngestGeoGridRerouteGrokAndMustacheCaps(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. geo_grid processor pipeline creation + simulate + doc ingest
@@ -428,6 +432,7 @@ func TestRound64_WireIngestGeoGridRerouteGrokAndMustacheCaps(t *testing.T) {
 }
 
 func TestRound64_WireProtocolDeflateYAMLCSVOpenSearchAndBoundedContexts(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Raw RFC-1951 deflate even when CMF/FLG happens to satisfy %31==0

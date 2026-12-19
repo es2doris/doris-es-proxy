@@ -412,7 +412,7 @@ func resolveDateTimeFormatterLayoutPainless(fmtVal any) string {
 	if fmtVal == nil {
 		return time.RFC3339Nano
 	}
-	s := strings.TrimSpace(fmt.Sprintf("%v", fmtVal))
+	s := strings.TrimSpace(FormatValueSafe(fmtVal))
 	if idx := strings.Index(s, "@@"); idx >= 0 {
 		s = strings.TrimSpace(s[:idx])
 	}
@@ -443,7 +443,7 @@ func parseZoneLocationPainless(zVal any) *time.Location {
 	if zVal == nil {
 		return time.UTC
 	}
-	s := strings.TrimSpace(fmt.Sprintf("%v", zVal))
+	s := strings.TrimSpace(FormatValueSafe(zVal))
 	if s == "" || strings.EqualFold(s, "Z") || strings.EqualFold(s, "UTC") || strings.EqualFold(s, "GMT") || s == "ZoneOffset.UTC" {
 		return time.UTC
 	}
@@ -662,14 +662,14 @@ func addMonthsClampedPainless(tm time.Time, months int) time.Time {
 func attachZoneToFormatterPainless(fmtVal, zVal any) string {
 	base := "ISO_ZONED_DATE_TIME"
 	if fmtVal != nil {
-		base = strings.TrimSpace(fmt.Sprintf("%v", fmtVal))
+		base = strings.TrimSpace(FormatValueSafe(fmtVal))
 		if idx := strings.Index(base, "@@"); idx >= 0 {
 			base = strings.TrimSpace(base[:idx])
 		}
 	}
 	zStr := "UTC"
 	if zVal != nil {
-		zStr = strings.TrimSpace(fmt.Sprintf("%v", zVal))
+		zStr = strings.TrimSpace(FormatValueSafe(zVal))
 	}
 	return base + "@@" + zStr
 }
@@ -679,7 +679,7 @@ func splitFormatterAndZonePainless(fmtVal any) (string, *time.Location) {
 	if fmtVal == nil {
 		return layout, nil
 	}
-	s := strings.TrimSpace(fmt.Sprintf("%v", fmtVal))
+	s := strings.TrimSpace(FormatValueSafe(fmtVal))
 	if idx := strings.Index(s, "@@"); idx >= 0 {
 		zPart := strings.TrimSpace(s[idx+2:])
 		if zPart != "" {
@@ -961,7 +961,7 @@ func evalLocalDateUntilPeriodPainless(recVal, endVal any) painlessPeriod {
 }
 
 func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
-	unit := strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", unitVal)))
+	unit := strings.ToUpper(strings.TrimSpace(FormatValueSafe(unitVal)))
 	unit = strings.TrimPrefix(unit, "CHRONOUNIT.")
 	_, isOT1 := v1.(*painlessOffsetTime)
 	_, isOT2 := v2.(*painlessOffsetTime)
@@ -1011,22 +1011,44 @@ func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
 	if !ok1 || !ok2 {
 		return 0, nil
 	}
+	exactSecDiff := func() (int64, int64) {
+		ds := t2.Unix() - t1.Unix()
+		dn := int64(t2.Nanosecond() - t1.Nanosecond())
+		if ds > 0 && dn < 0 {
+			ds--
+			dn += 1_000_000_000
+		} else if ds < 0 && dn > 0 {
+			ds++
+			dn -= 1_000_000_000
+		}
+		return ds, dn
+	}
 	switch unit {
 	case "NANOS":
-		return t2.Sub(t1).Nanoseconds(), nil
+		ds, dn := exactSecDiff()
+		return ds*1_000_000_000 + dn, nil
 	case "MICROS":
-		return t2.Sub(t1).Microseconds(), nil
+		ds, dn := exactSecDiff()
+		return ds*1_000_000 + dn/1_000, nil
 	case "MILLIS":
-		return t2.Sub(t1).Milliseconds(), nil
+		ds, dn := exactSecDiff()
+		return ds*1_000 + dn/1_000_000, nil
 	case "SECONDS":
-		return int64(t2.Sub(t1) / time.Second), nil
+		ds, _ := exactSecDiff()
+		return ds, nil
 	case "MINUTES":
-		return int64(t2.Sub(t1) / time.Minute), nil
+		ds, _ := exactSecDiff()
+		return ds / 60, nil
 	case "HOURS":
-		return int64(t2.Sub(t1) / time.Hour), nil
+		ds, _ := exactSecDiff()
+		return ds / 3600, nil
 	case "HALF_DAYS":
-		return int64(t2.Sub(t1) / (12 * time.Hour)), nil
+		ds, _ := exactSecDiff()
+		return ds / (12 * 3600), nil
 	case "DAYS", "WEEKS":
+		if t1.Location() != nil {
+			t2 = t2.In(t1.Location())
+		}
 		// Exact calendar day difference via epoch-day formula (no 292-year time.Duration overflow),
 		// with truncation toward zero based on time-of-day matching java.time.ChronoUnit.DAYS.between.
 		toEpochDay := func(t time.Time) int64 {

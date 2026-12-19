@@ -124,13 +124,13 @@ func TestRound79_UseDoris4SearchFunc_ScoreConsistencyGates(t *testing.T) {
 	minScore := 0.5
 	matchQ := &esast.Query{Match: map[string]esast.MatchEntry{"title": {Query: "doris"}}}
 
-	// 1. Plain match uses score() in HitsSQL.
+	// 1. Plain match uses native score() directly in HitsSQL (Round 83 drops REGEXP_REPLACE wrapper).
 	plainPlan, err := tr.BuildSearchPlan(&esast.SearchRequest{Size: &size, Query: matchQ})
 	if err != nil {
 		t.Fatalf("plain BuildSearchPlan failed: %v", err)
 	}
-	if !strings.Contains(plainPlan.HitsSQL, "COALESCE(score(), 1.0)") {
-		t.Fatalf("expected COALESCE(score(), 1.0) in plain HitsSQL, got:\n%s", plainPlan.HitsSQL)
+	if !strings.Contains(plainPlan.HitsSQL, "CAST(score() AS DOUBLE) AS `_score`") {
+		t.Fatalf("expected direct score() in plain HitsSQL, got:\n%s", plainPlan.HitsSQL)
 	}
 
 	// 2. MinScore, Collapse, PIT, SearchAfter must not inject score() in HitsSQL.

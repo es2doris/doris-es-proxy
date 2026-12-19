@@ -69,6 +69,7 @@ func mustRequestR7(t *testing.T, ts *httptest.Server, method, path, body string)
 }
 
 func TestRound7_TermsSetScriptASTSecurityAndSelfCorruption(t *testing.T) {
+	t.Parallel()
 	rawMapping := []byte(`{
 		"properties": {
 			"tags": {"type": "keyword"},
@@ -159,6 +160,7 @@ func TestRound7_TermsSetScriptASTSecurityAndSelfCorruption(t *testing.T) {
 }
 
 func TestRound7_CoalescerConcurrentStressAndCrossTableIsolation(t *testing.T) {
+	t.Parallel()
 	slowTblStarted := make(chan struct{})
 	unblockSlowTbl := make(chan struct{})
 	var slowOnce sync.Once
@@ -224,6 +226,7 @@ func TestRound7_CoalescerConcurrentStressAndCrossTableIsolation(t *testing.T) {
 }
 
 func TestRound7_PipelineAggValidationOverflowAndScientificNotation(t *testing.T) {
+	t.Parallel()
 	backend := NewMemoryBackend(false)
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -335,6 +338,7 @@ func TestRound7_PipelineAggValidationOverflowAndScientificNotation(t *testing.T)
 }
 
 func TestRound7_TopHitsScoreSortDoris4SearchGuardAndLuceneEdgeCases(t *testing.T) {
+	t.Parallel()
 	rawMapping := []byte(`{
 		"properties": {
 			"title": {"type": "text"},
@@ -389,6 +393,7 @@ func TestRound7_TopHitsScoreSortDoris4SearchGuardAndLuceneEdgeCases(t *testing.T
 }
 
 func TestRound7_RangeDateMathCompositeNumericTermsAndWildcardFieldExpand(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
 	if _, ok := schema.ParseESDateBoundToEpochMillis("nowhere", now, false); ok {
 		t.Fatalf("expected 'nowhere' not to parse as ES date-math 'now'")

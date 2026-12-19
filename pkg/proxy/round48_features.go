@@ -362,6 +362,7 @@ func (s *Server) handleScriptsAPI(w http.ResponseWriter, r *http.Request) {
 		if params, okP := scriptMap["params"].(map[string]any); okP && len(params) > 0 {
 			stored["params"] = params
 		}
+		storedCopy := deepCloneDocMap(stored)
 		s.mu.Lock()
 		if s.scripts == nil {
 			s.scripts = make(map[string]map[string]any)
@@ -369,7 +370,7 @@ func (s *Server) handleScriptsAPI(w http.ResponseWriter, r *http.Request) {
 		s.scripts[id] = stored
 		evictFIFOEntriesLockedR67(s.scripts, maxAdminStoreEntriesR67)
 		s.mu.Unlock()
-		s.persistStoredScript(r.Context(), id, stored)
+		s.persistStoredScript(r.Context(), id, storedCopy)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodHead:
@@ -2778,6 +2779,32 @@ func (s *Server) computeSingleTermVectorResponseWithRequestRound61(
 		return nil, http.StatusBadRequest, "illegal_argument_exception", "[doc] must be an object"
 	}
 
+	if rawIndex != "" {
+		s.mu.RLock()
+		_, isConcreteIdxPre := s.indices[rawIndex]
+		preAlTargets := append([]string(nil), s.aliases[rawIndex]...)
+		preAuth := false
+		if !isConcreteIdxPre && len(preAlTargets) > 0 {
+			preAuth = s.checkItemRBACLockedR70(r, rawIndex, []string{"read"})
+			if !preAuth {
+				allOK := true
+				for _, at := range preAlTargets {
+					if !s.checkItemRBACLockedR70(r, at, []string{"read"}) {
+						allOK = false
+						break
+					}
+				}
+				preAuth = allOK
+			}
+		} else {
+			preAuth = s.checkItemRBACLockedR70(r, rawIndex, []string{"read"})
+		}
+		s.mu.RUnlock()
+		if !preAuth {
+			return nil, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/read/termvectors] is unauthorized for index [%s]", rawIndex)
+		}
+	}
 	if rawIndex != "" && !s.indexExistsInCatalog(ctx, rawIndex) {
 		return nil, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", rawIndex)
 	}

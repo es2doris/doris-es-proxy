@@ -3326,7 +3326,7 @@ func (s *Server) serveNodesStatsRound60(w http.ResponseWriter, r *http.Request, 
 		}
 		if selected["breaker"] {
 			nodeStats["breakers"] = map[string]any{
-				"request": map[string]any{"limit_size_in_bytes": s.maxBodyBytes, "limit_size": "100mb", "estimated_size_in_bytes": 0, "estimated_size": "0b", "overhead": 1.0, "tripped": 0},
+				"request": map[string]any{"limit_size_in_bytes": atomic.LoadInt64(&s.maxBodyBytes), "limit_size": "100mb", "estimated_size_in_bytes": 0, "estimated_size": "0b", "overhead": 1.0, "tripped": 0},
 			}
 		}
 		if selected["script"] {

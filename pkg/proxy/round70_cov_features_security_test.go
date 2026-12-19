@@ -86,6 +86,7 @@ func r70BearerHdr(tok string) [2]string {
 }
 
 func TestRound70Cov_FeaturesSec_ReindexBranches(t *testing.T) {
+	t.Parallel()
 	s, h := newR70FeatSecServer(t)
 
 	// Setup source indices & destination indices

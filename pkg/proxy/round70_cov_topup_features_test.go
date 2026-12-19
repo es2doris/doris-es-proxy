@@ -985,6 +985,7 @@ func TestRound70CovTopup_Features_QuerySearchAndAggs(t *testing.T) {
 
 // 5. Transpiler score, MemBackend, OLE2, Downsample, MLT, Reroute, RemoteReindex, SearchFields
 func TestRound70CovTopup_Features_RuntimeHelpersAndEdgePaths(t *testing.T) {
+	t.Parallel()
 	s, h := newR70TopFeatServer(t)
 	sch := schema.CompileIndexSchema(s.dorisDB, "r70_rt", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -1479,6 +1480,7 @@ func TestRound70CovTopup_Features_DeepBranches(t *testing.T) {
 
 // 7. Additional high-ROI uncovered branches: remote reindex errors, EQL maxspan/errors, completion, field formatting, security readRequestBody errors
 func TestRound70CovTopup_Features_MoreEdgeCases(t *testing.T) {
+	t.Parallel()
 	s, h := newR70TopFeatServer(t)
 
 	// --- SecurityAPI readRequestBody errors + role metadata nil + expired oauth2 grant ---

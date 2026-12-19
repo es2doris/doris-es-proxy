@@ -483,7 +483,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 		}
 		opStr := ""
 		if finalVal != nil {
-			opStr = fmt.Sprintf("%v", finalVal)
+			opStr = FormatValueSafe(finalVal)
 		}
 		if params != nil {
 			params["_ctx_op"] = opStr
@@ -2982,5 +2982,5 @@ func evalURLSameFileRound59(recVal any, argExpr string, sourceMap, params map[st
 }
 
 func evalArraysHashCodeRound59(val any, deep bool, sourceMap, params map[string]any, depth int) int64 {
-	return evalArraysHashCodeCycleSafeRound60(val, deep, sourceMap, params, depth, nil)
+	return evalArraysHashCodeCycleSafeRound60(val, deep, sourceMap, params, depth, nil, newWalkBudgetR83())
 }

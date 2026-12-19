@@ -938,9 +938,9 @@ func TestRound70Cov_Wave3_Eval_Round59_Round60(t *testing.T) {
 	}
 	cycMap := map[string]any{"a": []any{1, 2}}
 	cycMap["self"] = cycMap
-	_ = formatValueCycleWalkRound60(cycMap, make(map[cycleNodeKeyRound60]bool), true, 0)
+	_ = formatValueCycleWalkRound60(cycMap, make(map[cycleNodeKeyRound60]bool), true, 0, nil)
 	cycSlice := []any{1}
-	_ = formatValueCycleWalkRound60(cycSlice, make(map[cycleNodeKeyRound60]bool), false, 0)
+	_ = formatValueCycleWalkRound60(cycSlice, make(map[cycleNodeKeyRound60]bool), false, 0, nil)
 }
 
 func TestRound70Cov_Wave4_Round54_Round61_And_EvalDeep(t *testing.T) {

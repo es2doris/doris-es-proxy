@@ -1829,7 +1829,12 @@ func tokenizeEQL(input string) ([]eqlToken, error) {
 					break
 				}
 			}
-			toks = append(toks, eqlToken{kind: eqlTokIdent, val: input[start:i], raw: input[start:i]})
+			ident := input[start:i]
+			if (strings.EqualFold(ident, "like") || strings.EqualFold(ident, "regex")) && i < n && input[i] == '~' {
+				i++
+				ident = input[start:i]
+			}
+			toks = append(toks, eqlToken{kind: eqlTokIdent, val: ident, raw: ident})
 			continue
 		}
 		return nil, fmt.Errorf("unexpected character %q in EQL query", ch)
@@ -2190,7 +2195,18 @@ func (p *eqlParser) parseComparison() (eqlExpr, error) {
 		p.pos++
 		return &eqlInExpr{left: left, list: list, negate: negate}, nil
 	}
-	if p.matchKw("like") || p.matchKw("like~") {
+	if p.matchKw("like~") {
+		pat, pErr := p.parsePrimary()
+		if pErr != nil {
+			return nil, pErr
+		}
+		var ex eqlExpr = &eqlBinExpr{op: "like~", left: left, right: pat}
+		if negate {
+			ex = &eqlNotExpr{sub: ex}
+		}
+		return ex, nil
+	}
+	if p.matchKw("like") {
 		pat, pErr := p.parsePrimary()
 		if pErr != nil {
 			return nil, pErr
@@ -2201,7 +2217,18 @@ func (p *eqlParser) parseComparison() (eqlExpr, error) {
 		}
 		return ex, nil
 	}
-	if p.matchKw("regex") || p.matchKw("regex~") {
+	if p.matchKw("regex~") {
+		pat, pErr := p.parsePrimary()
+		if pErr != nil {
+			return nil, pErr
+		}
+		var ex eqlExpr = &eqlBinExpr{op: "regex~", left: left, right: pat}
+		if negate {
+			ex = &eqlNotExpr{sub: ex}
+		}
+		return ex, nil
+	}
+	if p.matchKw("regex") {
 		pat, pErr := p.parsePrimary()
 		if pErr != nil {
 			return nil, pErr
@@ -2383,17 +2410,21 @@ func evalEQLExpr(ex eqlExpr, doc map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if e.op == "==" && rv == nil {
-			return lv == nil, nil
+		if e.op == "==" && (lv == nil || rv == nil) {
+			return lv == nil && rv == nil, nil
 		}
-		if e.op == "!=" && rv == nil {
-			return lv != nil, nil
+		if e.op == "!=" && (lv == nil || rv == nil) {
+			return lv != nil || rv != nil, nil
 		}
 		if lv == nil || rv == nil {
 			return false, nil
 		}
-		if e.op == "regex" || e.op == "~" {
-			re, rErr := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", rv))
+		if e.op == "regex" || e.op == "regex~" || e.op == "~" {
+			patStr := fmt.Sprintf("%v", rv)
+			if e.op == "regex~" {
+				patStr = "(?i)" + patStr
+			}
+			re, rErr := painless.CompileBoundedRawRegex(patStr)
 			if rErr != nil {
 				return nil, fmt.Errorf("invalid regex [%v]: %v", rv, rErr)
 			}
@@ -2549,7 +2580,10 @@ func eqlCompareAny(lv, rv any, op string) bool {
 		return compareESQLValues(lv, rv) > 0
 	case ">=":
 		return compareESQLValues(lv, rv) >= 0
-	case ":", "like":
+	case "like":
+		pat := fmt.Sprintf("%v", rv)
+		return matchESQLLike(fmt.Sprintf("%v", lv), pat)
+	case ":", "like~":
 		pat := fmt.Sprintf("%v", rv)
 		return matchESQLLike(strings.ToLower(fmt.Sprintf("%v", lv)), strings.ToLower(pat))
 	}
@@ -2618,8 +2652,7 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 		if !ok || !exact {
 			return nil, false, false
 		}
-		neg, okN := negateESQLDSLNode3VLR79(sub, depth+1)
-		return neg, okN, okN
+		return map[string]any{"bool": map[string]any{"must_not": []any{sub}}}, true, true
 	case *eqlInExpr:
 		fe, okF := e.left.(*eqlFieldExpr)
 		if !okF || fe == nil || len(e.list) == 0 {
@@ -2668,7 +2701,7 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 					"minimum_should_match": 1,
 				},
 			}, true, lExact && rExact
-		case "LIKE", "RLIKE", "REGEX", ":":
+		case "LIKE", "LIKE~", "RLIKE", "REGEX", "REGEX~", ":":
 			if f, okF := e.left.(*eqlFieldExpr); okF && f != nil {
 				if l, okL := e.right.(*eqlLitExpr); okL && l != nil {
 					if pat, okS := l.val.(string); okS && pat != "" {
@@ -2683,9 +2716,9 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 								}
 							}
 							if targetField != "" {
-								if opUpper == "LIKE" || opUpper == ":" {
+								if opUpper == "LIKE" || opUpper == "LIKE~" || opUpper == ":" {
 									wc := convertESQLLikeToLuceneWildcardR72(pat)
-									return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc, "case_insensitive": true}}}, true, true
+									return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc, "case_insensitive": opUpper == "LIKE~" || opUpper == ":"}}}, true, true
 								}
 								// ES regexp is always full-string anchored and lacks PCRE anchors/lookaround/backrefs.
 								if strings.ContainsAny(pat, "^$") || strings.Contains(pat, `(?`) || strings.Contains(pat, `\1`) {
@@ -2785,16 +2818,26 @@ func buildEQLStagePushdownR81(st eqlStageSpec, colTypes map[string]string, catFi
 }
 
 func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST) any {
-	return buildEQLPushdownQueryWithCatFieldR82(s, ctx, targetIndex, ast, "event.category")
+	return buildEQLPushdownQueryWithCatFieldR82(s, ctx, targetIndex, ast, "event.category", nil)
 }
 
-func buildEQLPushdownQueryWithCatFieldR82(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST, catField string) any {
+func buildEQLPushdownQueryWithCatFieldR82(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST, catField string, rmDefs map[string]map[string]any) any {
 	if s == nil || ast == nil || ast.untilStage != nil || len(ast.absentAfter) > 0 {
 		return nil
 	}
 	colTypes := eqlTargetColTypesR79(s, ctx, targetIndex)
 	if len(colTypes) == 0 {
 		return nil
+	}
+	if len(rmDefs) > 0 {
+		cloned := make(map[string]string, len(colTypes))
+		for k, v := range colTypes {
+			if _, shadowed := rmDefs[k]; shadowed {
+				continue
+			}
+			cloned[k] = v
+		}
+		colTypes = cloned
 	}
 	if !ast.isSequence {
 		q, ok := buildEQLStagePushdownR81(ast.single, colTypes, catField)
@@ -2998,7 +3041,7 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 	if body["fields"] != nil {
 		searchDSL["fields"] = body["fields"]
 	}
-	pushedEQLQ := buildEQLPushdownQueryWithCatFieldR82(s, r.Context(), targetIndex, ast, catField)
+	pushedEQLQ := buildEQLPushdownQueryWithCatFieldR82(s, r.Context(), targetIndex, ast, catField, rmDefs)
 	filterMap, hasExtFilter := body["filter"].(map[string]any)
 	switch {
 	case hasExtFilter && len(filterMap) > 0 && pushedEQLQ != nil:

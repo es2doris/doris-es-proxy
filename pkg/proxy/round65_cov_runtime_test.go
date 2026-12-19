@@ -45,6 +45,7 @@ func buildR65RuntimeSchema(t *testing.T, rawMapping string, es8 bool) *schema.In
 }
 
 func TestRound65CovRuntime_MemBackendR63CastsAndBitwise(t *testing.T) {
+	t.Parallel()
 	row := map[string]any{
 		"_id":     "doc1",
 		"_source": `{"raw":"ok"}`,
@@ -169,6 +170,7 @@ func TestRound65CovRuntime_MemBackendR63CastsAndBitwise(t *testing.T) {
 }
 
 func TestRound65CovRuntime_MemBackendAggAndExprs(t *testing.T) {
+	t.Parallel()
 	// 1. BigInt parsing & bucketing
 	if _, ok := parseMemBigIntR65(""); ok {
 		t.Fatal("expected false on empty")
@@ -342,6 +344,7 @@ func parseMustBigIntR65(s string) *big.Int {
 }
 
 func TestRound65CovRuntime_Round48Features(t *testing.T) {
+	t.Parallel()
 	// 1. evalMoreLikeThisOnDoc
 	doc := map[string]any{
 		"__meta_id": "doc_target",
@@ -422,6 +425,7 @@ func TestRound65CovRuntime_Round48Features(t *testing.T) {
 }
 
 func TestRound65CovRuntime_Round61ServerSearchHelpers(t *testing.T) {
+	t.Parallel()
 	sc := buildR65RuntimeSchema(t, `{
 		"properties": {
 			"kw":     {"type": "keyword"},
@@ -591,6 +595,7 @@ func TestRound65CovRuntime_Round61ServerSearchHelpers(t *testing.T) {
 }
 
 func TestRound65CovRuntime_ServerHelpersAndExplainE2E(t *testing.T) {
+	t.Parallel()
 	// 1. handleDorisExplain E2E (ES7 & ES8)
 	srv, handler := newRound61AdminTestServer(t, "7.17.0")
 	_, _, _, _ = doRound61AdminReq(t, handler, http.MethodPut, "/exp_idx", `{"mappings":{"properties":{"kw":{"type":"keyword"},"cnt":{"type":"long"},"ts":{"type":"date"}}}}`, nil)
@@ -812,6 +817,7 @@ func TestRound65CovRuntime_ServerHelpersAndExplainE2E(t *testing.T) {
 }
 
 func TestRound65CovRuntime_MemBackendMissingDiversifiedAndAdminEdge(t *testing.T) {
+	t.Parallel()
 	baseRows := []map[string]any{
 		{
 			"_id":       "d1",

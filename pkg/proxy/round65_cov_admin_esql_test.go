@@ -42,6 +42,7 @@ func r65CovBMustHTTP(t *testing.T, h http.Handler, method, path, body string, wa
 }
 
 func TestRound65CovAdminESQL_ResolveIndexAliasesAndHealth(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// Setup open, closed, dot-hidden, explicit-hidden indices + TSDB + data stream.
@@ -236,6 +237,7 @@ func TestRound65CovAdminESQL_ResolveIndexAliasesAndHealth(t *testing.T) {
 }
 
 func TestRound65CovAdminESQL_DataStreamModifyAndLazyRollover(t *testing.T) {
+	t.Parallel()
 	_, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// Setup indices & data streams for _data_stream/_modify
@@ -390,6 +392,7 @@ func TestRound65CovAdminESQL_DataStreamModifyAndLazyRollover(t *testing.T) {
 }
 
 func TestRound65CovAdminESQL_RuntimeHelpersR62(t *testing.T) {
+	t.Parallel()
 	// 1. matchesTermsFilterPrecompiledWithSchemaR62Search
 	if !matchesTermsFilterPrecompiledWithSchemaR62Search("alpha", map[string]any{"partition": 0, "num_partitions": 1}, nil, "keyword") {
 		t.Fatalf("expected partition 0/1 match")
@@ -555,6 +558,7 @@ func TestRound65CovAdminESQL_RuntimeHelpersR62(t *testing.T) {
 }
 
 func TestRound65CovAdminESQL_ESQLFunctionsStagesAndSimulate(t *testing.T) {
+	t.Parallel()
 	// 1. Direct coverage of remaining branches in evalESQLFuncRound57 & computeESQLMedianOrPercentile
 	for _, tc := range []struct {
 		fn   string
@@ -928,6 +932,7 @@ func jsonMarshalStrR65(s string) string {
 }
 
 func TestRound65CovAdminESQL_PutMappingAndSchemaHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. handlePutMappingR61CRUD across ES 8, ES 7, and edge cases
 	srv8, h8 := newRound61AdminTestServer(t, "8.15.5")
 	r65CovBMustHTTP(t, h8, http.MethodPut, "/r65_pm_1", `{"mappings":{"properties":{"f1":{"type":"keyword"}}}}`, http.StatusOK)
@@ -1074,6 +1079,7 @@ func TestRound65CovAdminESQL_PutMappingAndSchemaHelpers(t *testing.T) {
 }
 
 func TestRound65CovAdminESQL_SpatialUnindexedAndILM(t *testing.T) {
+	t.Parallel()
 	// 1. queryUsesUnindexedFieldR64
 	idxFalse := false
 	sc := schema.CompileIndexSchema("es_db", "r65_unidx", &esast.MappingSpec{
@@ -1232,6 +1238,7 @@ func TestRound65CovAdminESQL_SpatialUnindexedAndILM(t *testing.T) {
 }
 
 func TestRound65CovAdminESQL_NodeIngestStatsAndCollectDocs(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// 1. Run real ingest pipelines (success + failure) then query GET /_nodes/stats/ingest?human=true
@@ -1304,6 +1311,7 @@ func TestRound65CovAdminESQL_NodeIngestStatsAndCollectDocs(t *testing.T) {
 }
 
 func TestRound65CovAdminESQL_SnapshotAutoscalingSLMSortAndDeprecations(t *testing.T) {
+	t.Parallel()
 	// 1. mergeSimulatedIndexTemplateOverrideRound61
 	p1, p2 := 10, 20
 	v1, v2 := 1, 2
@@ -1530,6 +1538,7 @@ func TestRound65CovAdminESQL_SnapshotAutoscalingSLMSortAndDeprecations(t *testin
 }
 
 func TestRound65CovAdminESQL_SQLHelpersIngestDynamicTemplatesAndUpgrade(t *testing.T) {
+	t.Parallel()
 	// 1. sqlbackend.go string scanning helpers
 	lambdaSample := "'a->b', 'a''->b', 'a\\'->b', \"x->y\", \"x\\\"->y\", `k->v`, `k``->v`, (a -> b) -> c"
 	if idx := findTopLevelLambdaArrowR64(lambdaSample); idx < 0 {

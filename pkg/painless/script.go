@@ -272,14 +272,14 @@ func ValidateUBQAndUpdateCtx(ctxMap map[string]any, origID string, isUBQ bool, i
 	}
 	if origID != "" {
 		if curID, exists := ctxMap["_id"]; exists && curID != nil {
-			if fmt.Sprintf("%v", curID) != origID {
+			if FormatValueSafe(curID) != origID {
 				pErr := FormatModifyCtxIDError(isUBQ, isES8)
 				return fmt.Errorf("illegal_argument_exception: %s", strings.TrimPrefix(pErr.Error(), "illegal_argument_exception: "))
 			}
 		}
 	}
 	if rawOp, exists := ctxMap["op"]; exists && rawOp != nil {
-		opStr := fmt.Sprintf("%v", rawOp)
+		opStr := FormatValueSafe(rawOp)
 		if isUBQ {
 			if err := ValidateUBQCtxOp(opStr, isES8); err != nil {
 				return err

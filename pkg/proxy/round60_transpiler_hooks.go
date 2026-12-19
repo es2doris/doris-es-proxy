@@ -20,6 +20,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,11 +37,7 @@ func cloneFieldMetaMapRound60(in map[string]string) map[string]string {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(in)
 }
 
 // applyFieldMappingEntryRound60 enriches a `GET _mapping/field` entry with `meta`, explicit

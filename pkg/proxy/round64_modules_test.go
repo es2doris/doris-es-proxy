@@ -69,6 +69,7 @@ func esqlColMapR64(resp map[string]any) map[string]string {
 }
 
 func TestRound64_Modules_F9_ESQL(t *testing.T) {
+	t.Parallel()
 	// 1. Verify ESQLSupportedFeaturesMapR64 (16 ES 8.15 keys) & RecordESQLFeatureUsageR64
 	feat := ESQLSupportedFeaturesMapR64()
 	if len(feat) != 16 {
@@ -191,6 +192,7 @@ func TestRound64_Modules_F9_ESQL(t *testing.T) {
 }
 
 func TestRound64_Modules_F9_EQL_C35_C36(t *testing.T) {
+	t.Parallel()
 	// 1. EQL: non-greedy sequence + missing event interleaving + .keyword field expansion
 	stageEvents := []any{map[string]any{"_id": "1"}, map[string]any{"_id": "2"}}
 	absent := map[int][]eqlStageSpec{
@@ -386,6 +388,7 @@ func TestRound64_Modules_F9_EQL_C35_C36(t *testing.T) {
 }
 
 func TestRound64_Modules_F4_Downsample(t *testing.T) {
+	t.Parallel()
 	// 1. ValidateDownsampleUnsupportedAggR64 & ValidateDownsampleAggsSpecMapR64 (`20_unsupported_aggs.yml`)
 	dsSchema := &schema.IndexSchema{
 		Fields: map[string]schema.FieldBinding{
@@ -499,6 +502,7 @@ func TestRound64_Modules_F4_Downsample(t *testing.T) {
 }
 
 func TestRound64_Modules_F13_GeoGrid(t *testing.T) {
+	t.Parallel()
 	// 1. Validation checks
 	if err := ValidateGeoGridProcessorR64(map[string]any{"tile_type": "geotile"}); err == nil {
 		t.Fatalf("expected error on missing field")
@@ -575,6 +579,7 @@ func TestRound64_Modules_F13_GeoGrid(t *testing.T) {
 }
 
 func TestRound64_Modules_F3_F18_F24_F26_F28(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	defer func() { _ = srv.Close(context.Background()) }()
 	h := srv.Handler()

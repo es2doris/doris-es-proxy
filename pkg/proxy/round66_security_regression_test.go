@@ -759,7 +759,7 @@ func TestRound66_P2_NormalizerRefreshAutoscalingAcceptQAndGraphExplore(t *testin
 	}
 	for _, e := range entries {
 		if e.EntityType == "index" && e.EntityKey == "norm_sync_idx" {
-			e.UpdatedEpochMs = time.Now().UnixMilli() + 1000
+			e.UpdatedEpochMs = srv.allocVersion(0) + 1000
 			if err := mem.UpsertCatalogEntry(context.Background(), "es_db", e); err != nil {
 				t.Fatal(err)
 			}

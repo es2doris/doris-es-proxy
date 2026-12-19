@@ -2393,7 +2393,7 @@ func tryBuildESQLTopNTermsDSLR78(
 			switch m.fn {
 			case "COUNT_STAR":
 				orderKey = "_count"
-			case "MIN", "MAX", "SUM", "AVG", "COUNT", "COUNT_DISTINCT":
+			case "COUNT", "COUNT_DISTINCT":
 				orderKey = fmt.Sprintf("a%d", i)
 			}
 			if orderKey != "" {
@@ -2906,7 +2906,7 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 	if stmt.top > 0 && (effLimit <= 0 || stmt.top < effLimit) {
 		effLimit = stmt.top
 	}
-	if len(stmt.groupBy) == 1 && len(groupSpecs) == 1 && stmt.having == nil &&
+	if len(stmt.groupBy) == 1 && len(groupSpecs) == 1 && stmt.having == nil && !stmt.distinct &&
 		effLimit > 0 && effLimit <= 10000 && stmt.offset == 0 && len(stmt.orderBy) == 1 {
 		if g0, okG0 := groupSpecs[0].source["g0"].(map[string]any); okG0 {
 			if tSpec, okT := g0["terms"].(map[string]any); okT {

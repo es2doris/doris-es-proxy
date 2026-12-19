@@ -102,9 +102,9 @@ func TestRound65_F2_F5_Spatial_HardeningHeadUnwrapAndGridConformance(t *testing.
 	if !hasOpts || !isHead || len(opts.filterPaths) != 1 || opts.filterPaths[0] != "hits.total" {
 		t.Fatalf("unwrapResponseFormatAndHeadR64 through custom Unwrap() failed: opts=%+v hasOpts=%v isHead=%v", opts, hasOpts, isHead)
 	}
-	exOpts, okEx := extractESResponseFormatOptionsR64(headW)
+	exOpts, okEx := extractESResponseFormatOptions(headW)
 	if !okEx || len(exOpts.filterPaths) != 1 {
-		t.Fatalf("extractESResponseFormatOptionsR64 failed: %+v %v", exOpts, okEx)
+		t.Fatalf("extractESResponseFormatOptions failed: %+v %v", exOpts, okEx)
 	}
 
 	reqMulti := httptest.NewRequest(http.MethodHead, "/_search?filter_path=hits.hits,took", nil)

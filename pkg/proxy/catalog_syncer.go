@@ -134,6 +134,22 @@ type CatalogSyncer struct {
 	localWriteByKey map[string]int64
 }
 
+func (cs *CatalogSyncer) seedSeenDigestR83(entityType, entityKey, payloadJSON string, epochMs int64) {
+	if cs == nil || entityType == "" || entityKey == "" {
+		return
+	}
+	cs.stateMu.Lock()
+	if cs.seenDigests == nil {
+		cs.seenDigests = make(map[string]catalogEntryDigestR67)
+	}
+	dk := entityType + "\x00" + entityKey
+	cs.seenDigests[dk] = catalogEntryDigestR67{
+		epochMs:     epochMs,
+		payloadHash: hashCatalogPayloadR67(payloadJSON),
+	}
+	cs.stateMu.Unlock()
+}
+
 func (cs *CatalogSyncer) recordLocalCatalogWriteR71(entityType, entityKey string) {
 	if cs == nil || entityType == "" || entityKey == "" {
 		return
@@ -576,7 +592,14 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		digestKey := e.EntityType + "\x00" + e.EntityKey
 		prev, seen := cs.seenDigests[digestKey]
 		payloadHash := hashCatalogPayloadR67(e.PayloadJSON)
-		if seen && prev.payloadHash == payloadHash && e.UpdatedEpochMs <= prev.epochMs {
+		missingLocalIndex := false
+		if e.EntityType == "index" && e.PayloadJSON != "__DELETED__" && cs.server != nil {
+			cs.server.mu.RLock()
+			_, exists := cs.server.indices[e.EntityKey]
+			cs.server.mu.RUnlock()
+			missingLocalIndex = !exists
+		}
+		if seen && prev.payloadHash == payloadHash && e.UpdatedEpochMs <= prev.epochMs && !missingLocalIndex {
 			continue
 		}
 		if seen && !usedFull && e.UpdatedEpochMs < prev.epochMs {

@@ -1952,6 +1952,11 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 
 	_ = s.syncCatalogFromBackend(r.Context())
 	srcIndex := s.resolveIndexName(strings.TrimSpace(rawSrcIndex))
+	if !s.checkItemRBACR68(r, srcIndex, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/xpack/downsample] is unauthorized for source index [%s]", srcIndex))
+		return
+	}
 	s.mu.RLock()
 	srcSchema := s.indices[srcIndex]
 	srcSettings := deepCloneDocMap(s.indexCustomSettings[srcIndex])
@@ -1966,6 +1971,11 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 	if s.callerHasDLSOrFLSOnIndexR69(r, srcIndex) {
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("Rollup forbidden for index [%s] with document level or field level security settings.", srcIndex))
+		return
+	}
+	if isRestrictedSecurityIndexR69(targetIndex) && !s.checkItemRBACR68(r, targetIndex, []string{"create_index", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/xpack/downsample] is unauthorized for restricted target index [%s]", targetIndex))
 		return
 	}
 	if targetExists || hasTargetCollision || srcIndex == targetIndex {
@@ -2626,7 +2636,9 @@ func inspectESQLFromTargetSchemasForReqR73(s *Server, ctx context.Context, r *ht
 		}
 		tsdbMode := isIndexTSDB(sch, s.indexCustomSettings[idx])
 		if sch.RawMapping != nil {
-			sum.hasMappings = true
+			if len(sch.RawMapping.Properties) > 0 || len(sch.RawMapping.Runtime) > 0 || len(sch.Fields) > 0 {
+				sum.hasMappings = true
+			}
 			if sch.RawMapping.Dynamic != nil {
 				switch dv := sch.RawMapping.Dynamic.(type) {
 				case bool:
@@ -3519,7 +3531,14 @@ func executeESQLLookupJoinStageWithBodyRound63(
 	} else {
 		lookupSummary := inspectESQLFromTargetSchemasForReqR73(s, r.Context(), r, lookupIdx)
 		lookupColTypes = lookupSummary.colTypes
-		lookupCols = lookupSummary.cols
+		lookupCols = make([]string, 0, len(lookupSummary.cols))
+		for _, col := range lookupSummary.cols {
+			if !lookupSummary.allowsFieldR73(col) {
+				delete(lookupColTypes, col)
+				continue
+			}
+			lookupCols = append(lookupCols, col)
+		}
 		dslBytes := []byte(`{"size":10000,"query":{"match_all":{}}}`)
 		var r2 *http.Request
 		if r != nil {
@@ -3578,12 +3597,20 @@ func executeESQLLookupJoinStageWithBodyRound63(
 				missingKey = true
 				break
 			}
-			if arr, ok := kv.([]any); ok && len(arr) > 1 {
-				writeESError(w, http.StatusInternalServerError, "esql_illegal_argument_exception",
-					fmt.Sprintf("LOOKUP JOIN in [%s] on [%s] failed: only single valued keys are supported", lookupIdx, jc))
-				return nil, nil, nil, false
+			if arr, ok := kv.([]any); ok {
+				if len(arr) > 1 {
+					writeESError(w, http.StatusInternalServerError, "esql_illegal_argument_exception",
+						fmt.Sprintf("LOOKUP JOIN in [%s] on [%s] failed: only single valued keys are supported", lookupIdx, jc))
+					return nil, nil, nil, false
+				}
+				if len(arr) == 0 {
+					missingKey = true
+					break
+				}
+				kv = arr[0]
 			}
-			_, _ = fmt.Fprintf(&kb, "%v|", kv)
+			kv = normalizeESQLNumber(kv)
+			_, _ = fmt.Fprintf(&kb, "%v\x00", kv)
 		}
 		if missingKey {
 			continue
@@ -3621,12 +3648,20 @@ func executeESQLLookupJoinStageWithBodyRound63(
 				missing = true
 				break
 			}
-			if arr, ok := kv.([]any); ok && len(arr) > 1 {
-				writeESError(w, http.StatusInternalServerError, "esql_illegal_argument_exception",
-					fmt.Sprintf("LOOKUP JOIN on [%s] failed: only single valued keys are supported", jc))
-				return nil, nil, nil, false
+			if arr, ok := kv.([]any); ok {
+				if len(arr) > 1 {
+					writeESError(w, http.StatusInternalServerError, "esql_illegal_argument_exception",
+						fmt.Sprintf("LOOKUP JOIN on [%s] failed: only single valued keys are supported", jc))
+					return nil, nil, nil, false
+				}
+				if len(arr) == 0 {
+					missing = true
+					break
+				}
+				kv = arr[0]
 			}
-			_, _ = fmt.Fprintf(&kb, "%v|", kv)
+			kv = normalizeESQLNumber(kv)
+			_, _ = fmt.Fprintf(&kb, "%v\x00", kv)
 		}
 		var matched map[string]any
 		if !missing {

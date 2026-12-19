@@ -1271,6 +1271,7 @@ func TestRound70Cov_AdminOps_CRUDAndIndices(t *testing.T) {
 // ============================================================================
 
 func TestRound70Cov_AdminOps_TasksReindexAndBulk(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 2. validateReindexPreflightRound61
@@ -1808,6 +1809,7 @@ func (b *r70FullMockBackend) PurgeCatalogTombstones(_ context.Context, _ string,
 }
 
 func TestRound70Cov_AdminOps_CatalogSyncerStreamLoadAndReadyz(t *testing.T) {
+	t.Parallel()
 	// 1. probeReadyzOnceR67
 	if st, _ := probeReadyzOnceR67(nil, nil); st != http.StatusServiceUnavailable { //nolint:staticcheck // deliberately exercising nil-context guard
 		t.Fatalf("expected 503 for nil server, got %d", st)
@@ -3230,6 +3232,7 @@ func TestRound70Cov_AdminOps_SnapshotRestoreSAMLMLTHealthFieldMap(t *testing.T) 
 }
 
 func TestRound70Cov_AdminOps_StreamLoadRetryAndSQLEval(t *testing.T) {
+	t.Parallel()
 	// 1. streamload.go: loadSingleNDJSONBatchWithOptions
 	var mode atomic.Int32
 	var hits atomic.Int32
@@ -3567,6 +3570,7 @@ func TestRound70Cov_AdminOps_FieldCapsPITWordClxAndMappings(t *testing.T) {
 }
 
 func TestRound70Cov_AdminOps_RemoteReindexScriptDownsampleAndHooks(t *testing.T) {
+	t.Parallel()
 	s, h := newAdminOpsTestServerR70(t)
 
 	// 1. round61_tasks_ingest.go: executeRemoteReindexRound61 with script (noop, delete, mutate index/id) & routing variants

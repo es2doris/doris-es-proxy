@@ -15,10 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
+ARG VERSION=v0.39.0
+
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
-ARG VERSION=v0.38.0
+ARG VERSION
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -27,7 +29,7 @@ COPY pkg ./pkg
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/doris-es-proxy ./cmd/doris-es-proxy
 
 FROM gcr.io/distroless/static-debian12:nonroot
-ARG VERSION=v0.38.0
+ARG VERSION
 LABEL org.opencontainers.image.source="https://github.com/es2doris/doris-es-proxy" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"

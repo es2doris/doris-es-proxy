@@ -2123,7 +2123,7 @@ func normalizeRoundingModePainless(v any) string {
 	if v == nil {
 		return "HALF_UP"
 	}
-	mode := fmt.Sprintf("%v", v)
+	mode := FormatValueSafe(v)
 	norm := strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(mode)), "ROUNDINGMODE."), "ROUND_")
 	switch norm {
 	case "UP", "0":
@@ -3220,11 +3220,6 @@ func (uo *painlessUserObject) String() string {
 	if uo == nil || uo.class == nil {
 		return "Object"
 	}
-	if uo.class.findMethod("toString") != nil {
-		if res, err := evalUserClassMethodWithArgsPainless(uo, uo.class, "toString", nil, false, nil, nil, 0); err == nil && res != nil {
-			return fmt.Sprintf("%v", res)
-		}
-	}
 	return fmt.Sprintf("%s@%p", uo.class.name, uo)
 }
 
@@ -3401,7 +3396,7 @@ func ApplyUpdateWithResult(rawSource json.RawMessage, req *UpdateRequest, docExi
 			if v == nil {
 				req.MetaRouting = ""
 			} else {
-				req.MetaRouting = strings.TrimSpace(fmt.Sprintf("%v", v))
+				req.MetaRouting = strings.TrimSpace(FormatValueSafe(v))
 			}
 		}
 		if req.AllowMetaMutation {
@@ -3409,13 +3404,13 @@ func ApplyUpdateWithResult(rawSource json.RawMessage, req *UpdateRequest, docExi
 				if v == nil {
 					req.MetaID = ""
 				} else {
-					req.MetaID = strings.TrimSpace(fmt.Sprintf("%v", v))
+					req.MetaID = strings.TrimSpace(FormatValueSafe(v))
 				}
 			}
 			if v, exists := scriptParams["_ctx_index"]; exists {
 				if v == nil {
 					req.MetaIndex = ""
-				} else if s := strings.TrimSpace(fmt.Sprintf("%v", v)); s != "" {
+				} else if s := strings.TrimSpace(FormatValueSafe(v)); s != "" {
 					req.MetaIndex = s
 				}
 			}
@@ -3932,7 +3927,7 @@ func latchCtxMetaOnBudget(budget *evalBudget, path []string, val any) {
 		if val == nil {
 			budget.ctxOp = ""
 		} else {
-			budget.ctxOp = fmt.Sprintf("%v", val)
+			budget.ctxOp = FormatValueSafe(val)
 		}
 		budget.hasCtxOp = true
 	}
@@ -4892,7 +4887,7 @@ func expandDynamicBrackets(s string, sourceMap map[string]any, params map[string
 								if f, ok := toFloat64(idxVal); ok && f == float64(int64(f)) {
 									keyStr = strconv.FormatInt(int64(f), 10)
 								} else {
-									keyStr = fmt.Sprintf("%v", idxVal)
+									keyStr = FormatValueSafe(idxVal)
 								}
 							}
 							if keyStr != "" {
@@ -4990,7 +4985,7 @@ func expandDynamicBrackets(s string, sourceMap map[string]any, params map[string
 			if f, ok := toFloat64(idxVal); ok && f == float64(int64(f)) {
 				keyStr = strconv.FormatInt(int64(f), 10)
 			} else {
-				keyStr = fmt.Sprintf("%v", idxVal)
+				keyStr = FormatValueSafe(idxVal)
 			}
 		}
 		if keyStr == "" {
@@ -5094,7 +5089,7 @@ func mutateCtxDirectMapKey(keyStr string, val any, isRemove, ifAbsentOnly bool, 
 		}
 		opStr := ""
 		if val != nil {
-			opStr = fmt.Sprintf("%v", val)
+			opStr = FormatValueSafe(val)
 		}
 		params["_ctx_op"] = opStr
 		latchCtxMetaOnBudget(budget, []string{"_ctx_op"}, opStr)
@@ -5775,38 +5770,38 @@ func painlessValuesEqualDepthR78(a, b any, depth int) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
 			}
 			return painlessValuesEqualDepthR78(x, y, depth+d+1)
 		}
-		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0)
+		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0, newWalkBudgetR83())
 	}
 	if ma, okA := a.(map[string]any); okA {
 		mb, okB := b.(map[string]any)
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
 			}
 			return painlessValuesEqualDepthR78(x, y, depth+d+1)
 		}
-		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0)
+		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0, newWalkBudgetR83())
 	}
 	if isNumericValuePainless(a) || isNumericValuePainless(b) {
 		if !isNumericValuePainless(a) || !isNumericValuePainless(b) {
@@ -5873,15 +5868,15 @@ func painlessDeepEquals(a, b any) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depth, budget)
 			}
 			return painlessJavaObjectEquals(x, y)
 		}
-		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0)
+		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0, newWalkBudgetR83())
 	}
 	return painlessJavaObjectEquals(a, b)
 }
@@ -5980,7 +5975,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 		if err != nil {
 			return nil, err
 		}
-		return applyArithmetic(leftVal, rightVal, isAdd), nil
+		return applyArithmeticWithBudgetR83(leftVal, rightVal, isAdd, sourceMap, params, depth)
 	}
 	if opIdx, opCh := findTopLevelMulDiv(rhs); opIdx > 0 {
 		leftVal, err := evalRHSExprDepth(sourceMap, rhs[:opIdx], params, depth+1)
@@ -6394,7 +6389,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				return recVal, nil
 			case ".translateEscapes()":
-				return translateEscapesPainless(fmt.Sprintf("%v", recVal)), nil
+				return translateEscapesPainless(FormatValueSafe(recVal)), nil
 			case ".getMostSignificantBits()", ".getLeastSignificantBits()", ".version()", ".variant()":
 				return evalUUIDZeroArgMethodPainless(mSuffix, recVal)
 			case ".firstKey()", ".lastKey()", ".firstEntry()", ".lastEntry()", ".pollFirstEntry()", ".pollLastEntry()", ".descendingKeySet()", ".navigableKeySet()", ".descendingMap()",
@@ -6532,25 +6527,25 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				return recVal, nil
 			case ".toLowerCase()":
-				return strings.ToLower(fmt.Sprintf("%v", recVal)), nil
+				return strings.ToLower(FormatValueSafe(recVal)), nil
 			case ".toUpperCase()":
-				return strings.ToUpper(fmt.Sprintf("%v", recVal)), nil
+				return strings.ToUpper(FormatValueSafe(recVal)), nil
 			case ".trim()", ".strip()":
-				return strings.TrimSpace(fmt.Sprintf("%v", recVal)), nil
+				return strings.TrimSpace(FormatValueSafe(recVal)), nil
 			case ".stripLeading()":
-				return strings.TrimLeftFunc(fmt.Sprintf("%v", recVal), unicode.IsSpace), nil
+				return strings.TrimLeftFunc(FormatValueSafe(recVal), unicode.IsSpace), nil
 			case ".stripTrailing()":
-				return strings.TrimRightFunc(fmt.Sprintf("%v", recVal), unicode.IsSpace), nil
+				return strings.TrimRightFunc(FormatValueSafe(recVal), unicode.IsSpace), nil
 			case ".isBlank()":
-				return strings.TrimSpace(fmt.Sprintf("%v", recVal)) == "", nil
+				return strings.TrimSpace(FormatValueSafe(recVal)) == "", nil
 			case ".toCharArray()":
-				return stringToCharArrayBoundedR78(fmt.Sprintf("%v", recVal), params)
+				return stringToCharArrayBoundedR78(FormatValueSafe(recVal), params)
 			case ".lines()":
-				return splitLinesBoundedPainlessR78(fmt.Sprintf("%v", recVal), params)
+				return splitLinesBoundedPainlessR78(FormatValueSafe(recVal), params)
 			case ".chars()", ".codePoints()":
-				return stringRunesToInt64SliceBoundedR78(fmt.Sprintf("%v", recVal), params)
+				return stringRunesToInt64SliceBoundedR78(FormatValueSafe(recVal), params)
 			case ".getBytes()":
-				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), "", params)
+				return encodeStringBytesToPainlessByteSliceR77(FormatValueSafe(recVal), "", params)
 			case ".withoutPadding()":
 				if s, ok := recVal.(string); ok && strings.HasPrefix(s, "__base64_encoder:") {
 					if !strings.HasSuffix(s, ":nopad") {
@@ -6607,10 +6602,10 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".getMessage()":
 				if m, ok := recVal.(map[string]any); ok {
 					if msg, hasMsg := m["message"]; hasMsg {
-						return fmt.Sprintf("%v", msg), nil
+						return FormatValueSafe(msg), nil
 					}
 				}
-				return fmt.Sprintf("%v", recVal), nil
+				return FormatValueSafe(recVal), nil
 			case ".toString()":
 				if m, ok := recVal.(map[string]any); ok {
 					if _, isStats := isSummaryStatisticsMapPainless(m); isStats {
@@ -6892,13 +6887,13 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					return hex.EncodeToString(sum[:]), nil
 				}
 			case ".encodeBase64()":
-				raw := fmt.Sprintf("%v", recVal)
+				raw := FormatValueSafe(recVal)
 				if (len(raw)+2)/3*4 > MaxPainlessStringBytes {
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes)}
 				}
 				return base64.StdEncoding.EncodeToString([]byte(raw)), nil
 			case ".decodeBase64()":
-				s := strings.TrimSpace(fmt.Sprintf("%v", recVal))
+				s := strings.TrimSpace(FormatValueSafe(recVal))
 				if len(s) > MaxPainlessStringBytes*2 {
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes)}
 				}
@@ -6977,7 +6972,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return &painlessPattern{re: pm.re, raw: pm.re.String()}, nil
 					}
 				}
-				pat := fmt.Sprintf("%v", recVal)
+				pat := FormatValueSafe(recVal)
 				if isRawRegexLiteralPainless(pat) && len(pat) >= 2 && pat[0] == '/' && pat[len(pat)-1] == '/' {
 					pat = strings.ReplaceAll(pat[1:len(pat)-1], `\/`, `/`)
 				}
@@ -7017,17 +7012,17 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return v, nil
 					}
 				}
-				return fmt.Sprintf("%v", recVal), nil
+				return FormatValueSafe(recVal), nil
 			case ".getSimpleName()":
 				if cls, ok := recVal.(painlessClassObject); ok {
 					return cls.simpleName, nil
 				}
-				return fmt.Sprintf("%v", recVal), nil
+				return FormatValueSafe(recVal), nil
 			case ".name()":
 				if cf, ok := recVal.(painlessChronoField); ok {
 					return string(cf), nil
 				}
-				return fmt.Sprintf("%v", recVal), nil
+				return FormatValueSafe(recVal), nil
 			case ".find()":
 				if pm, ok := recVal.(*painlessMatcher); ok && pm != nil {
 					regStart := 0
@@ -7412,7 +7407,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if argVal == nil {
 					return false, nil
 				}
-				fieldPath := fmt.Sprintf("%v", argVal)
+				fieldPath := FormatValueSafe(argVal)
 				if isFieldMappedInContextRound62(sourceMap, params, fieldPath) {
 					return true, nil
 				}
@@ -7594,7 +7589,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 					if !strings.Contains(recExpr, "(") {
 						if (recExpr == "ctx" || recExpr == "ctx?") && params["ctx"] == nil && kVal != nil {
-							keyStr := fmt.Sprintf("%v", kVal)
+							keyStr := FormatValueSafe(kVal)
 							switch keyStr {
 							case "_id", "_index", "_routing", "_version":
 								metaKey, err := checkCtxMetaLHS([]string{"ctx", keyStr}, sourceMap, params)
@@ -7641,7 +7636,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if len(parentPath) == 0 && len(rawPath) == 1 && decodeBracketSeg(rawPath[0]) == "params" {
 							removed := removeKeyValueAtPath(params, nil, kVal, vVal)
 							if removed && kVal != nil {
-								unmarkExplicitParamsKey(params, fmt.Sprintf("%v", kVal))
+								unmarkExplicitParamsKey(params, FormatValueSafe(kVal))
 							}
 							return removed, nil
 						}
@@ -7671,7 +7666,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				if !strings.Contains(recExpr, "(") {
 					if (recExpr == "ctx" || recExpr == "ctx?") && params["ctx"] == nil && argVal != nil {
-						return mutateCtxDirectMapKey(fmt.Sprintf("%v", argVal), nil, true, false, sourceMap, params)
+						return mutateCtxDirectMapKey(FormatValueSafe(argVal), nil, true, false, sourceMap, params)
 					}
 					if recExpr == "ctx._source" || recExpr == "ctx?._source" || recExpr == "ctx._source?" || recExpr == "ctx?._source?" {
 						return removeKeyOrIndexAtPath(sourceMap, nil, argVal), nil
@@ -7697,7 +7692,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if len(parentPath) == 0 && len(rawPath) == 1 && decodeBracketSeg(rawPath[0]) == "params" {
 						removed := removeKeyOrIndexAtPath(params, nil, argVal)
 						if argVal != nil {
-							unmarkExplicitParamsKey(params, fmt.Sprintf("%v", argVal))
+							unmarkExplicitParamsKey(params, FormatValueSafe(argVal))
 						}
 						return removed, nil
 					}
@@ -8073,7 +8068,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 					part := "null"
 					if elVal != nil {
-						part = fmt.Sprintf("%v", elVal)
+						part = FormatValueSafe(elVal)
 					}
 					if err := sj.addPart(part); err != nil {
 						return nil, err
@@ -8280,7 +8275,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if err != nil {
 						return nil, err
 					}
-					rawKeyStr := fmt.Sprintf("%v", kVal)
+					rawKeyStr := FormatValueSafe(kVal)
 					rawEncKey := encodeBracketKey(rawKeyStr)
 					keyStr := encodePainlessMapKeyRound57(kVal)
 					encKey := encodeBracketKey(keyStr)
@@ -8367,7 +8362,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if err != nil {
 						return nil, err
 					}
-					rawKeyStr := fmt.Sprintf("%v", kVal)
+					rawKeyStr := FormatValueSafe(kVal)
 					rawEncKey := encodeBracketKey(rawKeyStr)
 					keyStr := encodePainlessMapKeyRound57(kVal)
 					encKey := encodeBracketKey(keyStr)
@@ -8521,7 +8516,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					defVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
 					if (recExpr == "ctx" || recExpr == "ctx?") && params["ctx"] == nil {
 						if kVal != nil {
-							if v, exists := lookupCtxMapKeyPainless(fmt.Sprintf("%v", kVal), sourceMap, params); exists && v != nil {
+							if v, exists := lookupCtxMapKeyPainless(FormatValueSafe(kVal), sourceMap, params); exists && v != nil {
 								return v, nil
 							}
 						}
@@ -8548,7 +8543,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if b, bOk := icVal.(bool); bOk {
 							ignoreCase = b
 						} else if icVal != nil {
-							ignoreCase = strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", icVal)), "true")
+							ignoreCase = strings.EqualFold(strings.TrimSpace(FormatValueSafe(icVal)), "true")
 						}
 						offsetIdx = 1
 					}
@@ -8564,7 +8559,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 					toff, ooff, rlen := int(tf), int(of), int(lf)
 					sRunes := []rune(s)
-					oRunes := []rune(fmt.Sprintf("%v", otherVal))
+					oRunes := []rune(FormatValueSafe(otherVal))
 					if toff < 0 || ooff < 0 || rlen < 0 || toff+rlen > len(sRunes) || ooff+rlen > len(oRunes) {
 						return false, nil
 					}
@@ -8602,7 +8597,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							}
 							replStr := "null"
 							if replVal != nil {
-								replStr = fmt.Sprintf("%v", replVal)
+								replStr = FormatValueSafe(replVal)
 							}
 							next := string(runes[:start]) + replStr + string(runes[end:])
 							if len(next) > MaxPainlessStringBytes {
@@ -8687,8 +8682,8 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					oldVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
 					newVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
 					if s, ok := recVal.(string); ok && oldVal != nil && newVal != nil {
-						oldStr := fmt.Sprintf("%v", oldVal)
-						newStr := fmt.Sprintf("%v", newVal)
+						oldStr := FormatValueSafe(oldVal)
+						newStr := FormatValueSafe(newVal)
 						cnt := strings.Count(s, oldStr)
 						if oldStr == "" {
 							cnt = len([]rune(s)) + 1
@@ -8774,7 +8769,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 									restoreParam()
 									return nil, &painlessExceptionError{exType: "NullPointerException", message: "replacer returned null"}
 								}
-								replStr := fmt.Sprintf("%v", mv)
+								replStr := FormatValueSafe(mv)
 								expanded, expErr := expandJavaReplacementForMatchRound57(pm.re, pm.input, shifted, replStr)
 								if expErr != nil {
 									restoreParam()
@@ -8802,7 +8797,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return nil, &painlessExceptionError{exType: "NullPointerException", message: "replacement"}
 					}
 					if pm.re != nil {
-						subReplaced, repErr := applyJavaMatcherReplacement(pm.re, pm.input[regStart:regEnd], fmt.Sprintf("%v", replVal), mName == ".replaceFirst(")
+						subReplaced, repErr := applyJavaMatcherReplacement(pm.re, pm.input[regStart:regEnd], FormatValueSafe(replVal), mName == ".replaceFirst(")
 						if repErr != nil {
 							return nil, repErr
 						}
@@ -8824,7 +8819,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if isEmptyOptionalOrNilPainless(patVal) || isEmptyOptionalOrNilPainless(replVal) {
 							return nil, &painlessExceptionError{exType: "NullPointerException", message: "null argument"}
 						}
-						patStr := fmt.Sprintf("%v", patVal)
+						patStr := FormatValueSafe(patVal)
 						if !isQuotedStringExprPainless(rawPatExpr) && isRawRegexLiteralPainless(patStr) && len(patStr) >= 2 && patStr[0] == '/' && patStr[len(patStr)-1] == '/' {
 							patStr = strings.ReplaceAll(patStr[1:len(patStr)-1], `\/`, `/`)
 						}
@@ -8832,7 +8827,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if compErr != nil {
 							return nil, compErr
 						}
-						return applyJavaMatcherReplacement(re, s, fmt.Sprintf("%v", replVal), mName == ".replaceFirst(")
+						return applyJavaMatcherReplacement(re, s, FormatValueSafe(replVal), mName == ".replaceFirst(")
 					}
 				}
 				return recVal, nil
@@ -8859,7 +8854,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								if cf, cOk := toFloat64(chVal); cOk && cf >= 0 && cf <= 0x10FFFF {
 									chRune = rune(int32(cf)) // #nosec G115 -- bounds-checked Unicode code point
 								} else if chVal != nil {
-									cr := []rune(fmt.Sprintf("%v", chVal))
+									cr := []rune(FormatValueSafe(chVal))
 									if len(cr) > 0 {
 										chRune = cr[0]
 									}
@@ -8896,7 +8891,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, &painlessExceptionError{exType: "NullPointerException", message: "null argument"}
 						}
 						if sb, isSB := sbVal.(*painlessStringBuilder); isSB && sb != nil {
-							replStr := fmt.Sprintf("%v", replVal)
+							replStr := FormatValueSafe(replVal)
 							expanded := replStr
 							if pm.re != nil {
 								var expErr error
@@ -9084,7 +9079,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if cf, ok := parseChronoFieldArgPainless(cfVal); ok {
 					return evalTemporalRangePainless(recVal, cf)
 				}
-				return nil, &painlessExceptionError{exType: "UnsupportedTemporalTypeException", message: fmt.Sprintf("Unsupported field: %v", cfVal)}
+				return nil, &painlessExceptionError{exType: "UnsupportedTemporalTypeException", message: fmt.Sprintf("Unsupported field: %s", FormatValueSafe(cfVal))}
 			case ".isSupported(":
 				cfVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(argExpr), params, depth+1)
 				if err != nil {
@@ -9194,7 +9189,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				offSec, okO := parseZoneOffsetSecondsPainless(offVal)
 				if !okO {
-					return nil, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %v", offVal)}
+					return nil, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(offVal))}
 				}
 				if s, isStr := recVal.(string); isStr {
 					if !strings.Contains(s, "-") {
@@ -9321,11 +9316,11 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if sb == nil {
 						return false, nil
 					}
-					return fmt.Sprintf("%v", recVal) == sb.buf, nil
+					return FormatValueSafe(recVal) == sb.buf, nil
 				}
-				return fmt.Sprintf("%v", recVal) == fmt.Sprintf("%v", cv), nil
+				return FormatValueSafe(recVal) == FormatValueSafe(cv), nil
 			case ".formatted(":
-				fmtStr := fmt.Sprintf("%v", recVal)
+				fmtStr := FormatValueSafe(recVal)
 				if strings.TrimSpace(argExpr) == "" {
 					return fmtStr, nil
 				}
@@ -9360,7 +9355,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						}
 						addStr := "null"
 						if v0 != nil {
-							addStr = fmt.Sprintf("%v", v0)
+							addStr = FormatValueSafe(v0)
 						}
 						if len(args) >= 3 {
 							sVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
@@ -9417,7 +9412,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							}
 							insStr := "null"
 							if insVal != nil {
-								insStr = fmt.Sprintf("%v", insVal)
+								insStr = FormatValueSafe(insVal)
 							}
 							next := string(runes[:idx]) + insStr + string(runes[idx:])
 							if len(next) > MaxPainlessStringBytes {
@@ -9501,12 +9496,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".matcher(":
 				inStr := ""
 				if argVal != nil {
-					inStr = fmt.Sprintf("%v", argVal)
+					inStr = FormatValueSafe(argVal)
 				}
 				if pp, ok := recVal.(*painlessPattern); ok && pp != nil {
 					return &painlessMatcher{re: pp.re, pat: pp, input: inStr}, nil
 				}
-				patStr := fmt.Sprintf("%v", recVal)
+				patStr := FormatValueSafe(recVal)
 				if !isQuotedStringExprPainless(recExpr) && isRawRegexLiteralPainless(patStr) && len(patStr) >= 2 && patStr[0] == '/' && patStr[len(patStr)-1] == '/' {
 					patStr = strings.ReplaceAll(patStr[1:len(patStr)-1], `\/`, `/`)
 				}
@@ -9557,7 +9552,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".reset(":
 				if pm, ok := recVal.(*painlessMatcher); ok && pm != nil {
 					if argVal != nil {
-						pm.input = fmt.Sprintf("%v", argVal)
+						pm.input = FormatValueSafe(argVal)
 					} else {
 						pm.input = ""
 					}
@@ -9573,9 +9568,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".getBytes(":
 				csName := ""
 				if argVal != nil {
-					csName = fmt.Sprintf("%v", argVal)
+					csName = FormatValueSafe(argVal)
 				}
-				return encodeStringBytesToPainlessByteSliceR77(fmt.Sprintf("%v", recVal), csName, params)
+				return encodeStringBytesToPainlessByteSliceR77(FormatValueSafe(recVal), csName, params)
 			case ".encodeToString(", ".encode(":
 				if s, ok := recVal.(string); ok && strings.HasPrefix(s, "__base64_encoder:") {
 					rawBytes := toBytesPainless(argVal)
@@ -9597,7 +9592,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if _, isArr := argVal.([]any); isArr {
 						inStr = strings.TrimSpace(string(toBytesPainless(argVal)))
 					} else {
-						inStr = strings.TrimSpace(fmt.Sprintf("%v", argVal))
+						inStr = strings.TrimSpace(FormatValueSafe(argVal))
 					}
 					if strings.HasPrefix(s, "__base64_decoder:mime") {
 						inStr = strings.NewReplacer("\r", "", "\n", "").Replace(inStr)
@@ -9625,7 +9620,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if argVal == nil {
 						return "", &painlessExceptionError{exType: "NullPointerException", message: "formatter"}
 					}
-					fStr := strings.TrimSpace(fmt.Sprintf("%v", argVal))
+					fStr := strings.TrimSpace(FormatValueSafe(argVal))
 					if fStr == "ISO_OFFSET_TIME" || fStr == "DateTimeFormatter.ISO_OFFSET_TIME" || fStr == "ISO_TIME" || fStr == "DateTimeFormatter.ISO_TIME" {
 						return ot.String(), nil
 					}
@@ -9637,7 +9632,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					return tm.Format(layout), nil
 				}
 				if ot, isOT := argVal.(*painlessOffsetTime); isOT && ot != nil {
-					fStr := strings.TrimSpace(fmt.Sprintf("%v", recVal))
+					fStr := strings.TrimSpace(FormatValueSafe(recVal))
 					if fStr == "ISO_OFFSET_TIME" || fStr == "DateTimeFormatter.ISO_OFFSET_TIME" || fStr == "ISO_TIME" || fStr == "DateTimeFormatter.ISO_TIME" {
 						return ot.String(), nil
 					}
@@ -9671,7 +9666,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 					return tm.Format(layout), nil
 				}
-				return fmt.Sprintf("%v", recVal), nil
+				return FormatValueSafe(recVal), nil
 			case ".withZone(":
 				return attachZoneToFormatterPainless(recVal, argVal), nil
 			case ".withLocale(":
@@ -9773,10 +9768,10 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if toff < 0 || int(toff) > len(runes) {
 							return false, nil
 						}
-						return strings.HasPrefix(string(runes[int(toff):]), fmt.Sprintf("%v", pVal)), nil
+						return strings.HasPrefix(string(runes[int(toff):]), FormatValueSafe(pVal)), nil
 					}
 					if argVal != nil {
-						return strings.HasPrefix(s, fmt.Sprintf("%v", argVal)), nil
+						return strings.HasPrefix(s, FormatValueSafe(argVal)), nil
 					}
 				}
 				return false, nil
@@ -9792,7 +9787,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return nil, nil
 			case ".endsWith(":
 				if s, ok := recVal.(string); ok && argVal != nil {
-					return strings.HasSuffix(s, fmt.Sprintf("%v", argVal)), nil
+					return strings.HasSuffix(s, FormatValueSafe(argVal)), nil
 				}
 				return false, nil
 			case ".matches(":
@@ -9843,12 +9838,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if tv, ok := recVal.([]any); ok {
 					sep := ""
 					if argVal != nil {
-						sep = fmt.Sprintf("%v", argVal)
+						sep = FormatValueSafe(argVal)
 					}
 					parts := make([]string, len(tv))
 					totalLen := int64(0)
 					for i, item := range tv {
-						parts[i] = fmt.Sprintf("%v", item)
+						parts[i] = FormatValueSafe(item)
 						totalLen += int64(len(parts[i]))
 						if i > 0 {
 							totalLen += int64(len(sep))
@@ -9859,7 +9854,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 					return strings.Join(parts, sep), nil
 				}
-				return fmt.Sprintf("%v", recVal), nil
+				return FormatValueSafe(recVal), nil
 			case ".contains(":
 				switch tv := recVal.(type) {
 				case []any:
@@ -9870,13 +9865,13 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 				case string:
 					if argVal != nil {
-						return strings.Contains(tv, fmt.Sprintf("%v", argVal)), nil
+						return strings.Contains(tv, FormatValueSafe(argVal)), nil
 					}
 				}
 				return false, nil
 			case ".containsKey(":
 				if (recExpr == "ctx" || recExpr == "ctx?") && params["ctx"] == nil && argVal != nil {
-					_, exists := lookupCtxMapKeyPainless(fmt.Sprintf("%v", argVal), sourceMap, params)
+					_, exists := lookupCtxMapKeyPainless(FormatValueSafe(argVal), sourceMap, params)
 					return exists, nil
 				}
 				if m, ok := recVal.(map[string]any); ok {
@@ -9934,7 +9929,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					return val, nil
 				}
 				if (recExpr == "ctx" || recExpr == "ctx?") && params["ctx"] == nil && argVal != nil {
-					v, _ := lookupCtxMapKeyPainless(fmt.Sprintf("%v", argVal), sourceMap, params)
+					v, _ := lookupCtxMapKeyPainless(FormatValueSafe(argVal), sourceMap, params)
 					return v, nil
 				}
 				switch tv := recVal.(type) {
@@ -10095,7 +10090,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return int64(-1), nil
 			case ".splitOnToken(":
 				if s, ok := recVal.(string); ok && argVal != nil {
-					tokenStr := fmt.Sprintf("%v", argVal)
+					tokenStr := FormatValueSafe(argVal)
 					return splitOnTokenBoundedPainlessR78(s, tokenStr, params)
 				}
 				return markTypedArraySliceRound59(getOrInitEvalBudget(params), []any{}, "String[]"), nil
@@ -10112,7 +10107,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if isEmptyOptionalOrNilPainless(v0) {
 						return nil, &painlessExceptionError{exType: "NullPointerException", message: "Cannot invoke CharSequence.length() because input is null"}
 					}
-					inStr := fmt.Sprintf("%v", v0)
+					inStr := FormatValueSafe(v0)
 					limit := 0
 					if len(splitArgs) >= 2 {
 						v1, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(splitArgs[1]), params, depth+1)
@@ -10157,7 +10152,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, &painlessExceptionError{exType: "NullPointerException", message: "Cannot invoke CharSequence.length() because input is null"}
 						}
 						patStr := strings.ReplaceAll(s[1:len(s)-1], `\/`, `/`)
-						inputStr := fmt.Sprintf("%v", sepVal)
+						inputStr := FormatValueSafe(sepVal)
 						if patStr == "" {
 							return markTypedArraySliceRound59(getOrInitEvalBudget(params), javaSplitEmptyPatternRound57(inputStr, limit), "String[]"), nil
 						}
@@ -10170,7 +10165,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if isEmptyOptionalOrNilPainless(sepVal) {
 						return nil, &painlessExceptionError{exType: "NullPointerException", message: "Cannot invoke String.length() because regex is null"}
 					}
-					sepStr := fmt.Sprintf("%v", sepVal)
+					sepStr := FormatValueSafe(sepVal)
 					isRegexLit := isRawRegexLiteralPainless(rawSepExpr) || (!isQuotedStringExprPainless(rawSepExpr) && isRawRegexLiteralPainless(sepStr))
 					if isRegexLit && len(sepStr) >= 2 && sepStr[0] == '/' && sepStr[len(sepStr)-1] == '/' {
 						sepStr = strings.ReplaceAll(sepStr[1:len(sepStr)-1], `\/`, `/`)
@@ -10191,7 +10186,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if argVal == nil {
 					return false, nil
 				}
-				return strings.EqualFold(fmt.Sprintf("%v", recVal), fmt.Sprintf("%v", argVal)), nil
+				return strings.EqualFold(FormatValueSafe(recVal), FormatValueSafe(argVal)), nil
 			case ".compareTo(":
 				if yr1, ok1 := recVal.(painlessYear); ok1 {
 					if yr2, ok2 := argVal.(painlessYear); ok2 {
@@ -10226,20 +10221,20 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return int64(compareJavaDoubleTotalOrderPainless(fa, fb)), nil
 					}
 				}
-				return int64(strings.Compare(fmt.Sprintf("%v", recVal), fmt.Sprintf("%v", argVal))), nil
+				return int64(strings.Compare(FormatValueSafe(recVal), FormatValueSafe(argVal))), nil
 			case ".compareToIgnoreCase(":
 				if argVal == nil {
 					return int64(1), nil
 				}
-				return int64(strings.Compare(strings.ToLower(fmt.Sprintf("%v", recVal)), strings.ToLower(fmt.Sprintf("%v", argVal)))), nil
+				return int64(strings.Compare(strings.ToLower(FormatValueSafe(recVal)), strings.ToLower(FormatValueSafe(argVal)))), nil
 			case ".concat(":
 				if arr, ok := recVal.([]any); ok {
 					return applyArithmetic(arr, argVal, true), nil
 				}
 				if argVal == nil {
-					return applyArithmetic(fmt.Sprintf("%v", recVal), "", true), nil
+					return applyArithmetic(FormatValueSafe(recVal), "", true), nil
 				}
-				return applyArithmetic(fmt.Sprintf("%v", recVal), fmt.Sprintf("%v", argVal), true), nil
+				return applyArithmetic(FormatValueSafe(recVal), FormatValueSafe(argVal), true), nil
 			case ".plusYears(", ".minusYears(", ".plusMonths(", ".minusMonths(", ".plusWeeks(", ".minusWeeks(", ".plusDays(", ".minusDays(",
 				".plusHours(", ".minusHours(", ".plusMinutes(", ".minusMinutes(", ".plusSeconds(", ".minusSeconds(", ".plusMillis(", ".minusMillis(", ".plusNanos(", ".minusNanos(",
 				".plus(", ".minus(", ".multipliedBy(",
@@ -10286,7 +10281,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							}
 							af, _ := toFloat64(amtVal)
 							amt := int64(af)
-							switch strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", uVal))) {
+							switch strings.ToUpper(strings.TrimSpace(FormatValueSafe(uVal))) {
 							case "YEARS":
 								return painlessYear{year: yr.year + sign*amt}, nil
 							case "DECADES":
@@ -10395,7 +10390,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							uVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(pArgs[1]), params, depth+1)
 							if nf, nOk := toFloat64(nVal); nOk {
 								n := time.Duration(int64(nf)) * sign
-								unitStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", uVal))), "CHRONOUNIT.")
+								unitStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(FormatValueSafe(uVal))), "CHRONOUNIT.")
 								switch unitStr {
 								case "DAYS", "DAY":
 									return dur + n*24*time.Hour, nil
@@ -10447,7 +10442,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					return dur, nil
 				}
 				if tm, ok := parsePainlessDateTime(recVal); ok {
-					rawRecStr := strings.TrimSpace(fmt.Sprintf("%v", recVal))
+					rawRecStr := strings.TrimSpace(FormatValueSafe(recVal))
 					isLocalDateOnly := len(rawRecStr) == 10 && rawRecStr[4] == '-' && rawRecStr[7] == '-'
 					isYearMonthOnly := len(rawRecStr) == 7 && rawRecStr[4] == '-'
 					isLocalTimeOnly := isLocalTimeOnlyStringPainless(recVal)
@@ -10472,7 +10467,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return t.Format(time.RFC3339Nano)
 					}
 					if mName == ".truncatedTo(" {
-						unitStr := strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", argVal)))
+						unitStr := strings.ToUpper(strings.TrimSpace(FormatValueSafe(argVal)))
 						unitStr = strings.TrimPrefix(unitStr, "CHRONOUNIT.")
 						switch unitStr {
 						case "DAYS", "DAY":
@@ -10501,7 +10496,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							uVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(pArgs[1]), params, depth+1)
 							if nf, nOk := toFloat64(nVal); nOk {
 								n := int64(nf) * int64(sign)
-								unitStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", uVal))), "CHRONOUNIT.")
+								unitStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(FormatValueSafe(uVal))), "CHRONOUNIT.")
 								switch unitStr {
 								case "YEARS", "YEAR":
 									tm = addMonthsClampedPainless(tm, int(n)*12)
@@ -10885,7 +10880,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if err != nil || val == nil {
 					return true, err
 				}
-				return fmt.Sprintf("%v", val) == "", nil
+				return FormatValueSafe(val) == "", nil
 			}
 			dv, err := resolveDocValuesSliceWithParamsRound60(sourceMap, params, strings.TrimSuffix(base, ".values"))
 			if err != nil {
@@ -10906,7 +10901,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if bb, isBB := val.(*ByteBufferVal); isBB && bb != nil {
 					return bb.Limit(), nil
 				}
-				return int64(utf8.RuneCountInString(fmt.Sprintf("%v", val))), nil
+				return int64(utf8.RuneCountInString(FormatValueSafe(val))), nil
 			}
 			dv, err := resolveDocValuesSliceWithParamsRound60(sourceMap, params, strings.TrimSuffix(base, ".values"))
 			if err != nil {
@@ -11368,7 +11363,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if err != nil {
 						return nil, err
 					}
-					mOut[fmt.Sprintf("%v", kVal)] = vVal
+					mOut[FormatValueSafe(kVal)] = vVal
 				}
 				return mOut, nil
 			}
@@ -11757,7 +11752,7 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 						ctorVal = string(toBytesPainless(tv))
 					}
 				default:
-					ctorVal = fmt.Sprintf("%v", tv)
+					ctorVal = FormatValueSafe(tv)
 				}
 			} else if len(cArgs) == 2 {
 				if _, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(cArgs[1]), params, depth+1); err != nil {
@@ -11837,7 +11832,7 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 				return nil, true, err
 			}
 			if !isNumericValuePainless(argVal) && argVal != nil {
-				s := fmt.Sprintf("%v", argVal)
+				s := FormatValueSafe(argVal)
 				if len(s) > MaxPainlessStringBytes {
 					s = s[:MaxPainlessStringBytes]
 				}
@@ -11999,7 +11994,7 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 				if bd == nil {
 					return nil, true, &painlessExceptionError{
 						exType:  "NumberFormatException",
-						message: fmt.Sprintf("For input string: %q", fmt.Sprintf("%v", arg0Val)),
+						message: fmt.Sprintf("For input string: %q", FormatValueSafe(arg0Val)),
 					}
 				}
 				if len(cArgs) >= 2 {
@@ -12050,7 +12045,7 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 				if radix < 2 || radix > 36 {
 					return nil, true, &painlessExceptionError{exType: "NumberFormatException", message: fmt.Sprintf("Radix out of range: %d", radix)}
 				}
-				s := strings.TrimSpace(fmt.Sprintf("%v", arg0Val))
+				s := strings.TrimSpace(FormatValueSafe(arg0Val))
 				if s == "" {
 					return nil, true, &painlessExceptionError{exType: "NumberFormatException", message: "Zero length BigInteger"}
 				}
@@ -12100,7 +12095,7 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 			if err1 != nil {
 				return nil, true, err1
 			}
-			mode = normalizeRoundingModePainless(fmt.Sprintf("%v", v1))
+			mode = normalizeRoundingModePainless(FormatValueSafe(v1))
 		}
 		ctorVal = painlessMathContext{precision: prec, roundingMode: mode}
 	} else if isBitSet {
@@ -12132,7 +12127,7 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 			if v0 == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "The delimiter must not be null"}
 			}
-			sj.delim = fmt.Sprintf("%v", v0)
+			sj.delim = FormatValueSafe(v0)
 		}
 		if len(cArgs) >= 3 {
 			v1, err1 := evalRHSExprDepth(sourceMap, strings.TrimSpace(cArgs[1]), params, depth+1)
@@ -12146,8 +12141,8 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 			if v1 == nil || v2 == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "The prefix and suffix must not be null"}
 			}
-			sj.prefix = fmt.Sprintf("%v", v1)
-			sj.suffix = fmt.Sprintf("%v", v2)
+			sj.prefix = FormatValueSafe(v1)
+			sj.suffix = FormatValueSafe(v2)
 		}
 		if int64(len(sj.delim)) > int64(MaxPainlessStringBytes) || int64(len(sj.prefix))+int64(len(sj.suffix)) > int64(MaxPainlessStringBytes) {
 			return nil, true, fmt.Errorf("StringJoiner exceeds max length (%d bytes)", MaxPainlessStringBytes)
@@ -12523,6 +12518,83 @@ func findTopLevelMulDiv(expr string) (int, byte) {
 
 func applyMulDiv(a, b any, op byte) any {
 	return applyMulDivRound58(a, b, op)
+}
+
+func evalUserObjectToStringWithBudgetR83(v any, sourceMap, params map[string]any, depth int, concatFloat bool) (string, error) {
+	if uo, ok := v.(*painlessUserObject); ok && uo != nil && uo.class != nil && uo.class.findMethod("toString") != nil {
+		res, err := evalUserClassMethodWithArgsPainless(uo, uo.class, "toString", nil, false, sourceMap, params, depth+1)
+		if err != nil {
+			return "", err
+		}
+		if res == nil {
+			return "null", nil
+		}
+		// Never re-invoke user toString() if it returned a user object (e.g. `return this`).
+		if _, stillUO := res.(*painlessUserObject); stillUO {
+			return FormatValueSafe(res), nil
+		}
+		if concatFloat {
+			return formatValueForStringConcatPainless(res), nil
+		}
+		return formatValueForStringPainless(res), nil
+	}
+	if concatFloat {
+		return formatValueForStringConcatPainless(v), nil
+	}
+	return formatValueForStringPainless(v), nil
+}
+
+func applyArithmeticWithBudgetR83(a, b any, isAdd bool, sourceMap, params map[string]any, depth int) (any, error) {
+	if isAdd {
+		if _, ok := a.([]any); ok {
+			return applyArithmetic(a, b, true), nil
+		}
+		if _, ok := a.(map[string]any); ok {
+			if _, ok2 := b.(map[string]any); ok2 {
+				return applyArithmetic(a, b, true), nil
+			}
+		}
+		_, aIsStr := a.(string)
+		_, bIsStr := b.(string)
+		if aIsStr || bIsStr {
+			as, err := evalUserObjectToStringWithBudgetR83(a, sourceMap, params, depth, true)
+			if err != nil {
+				return nil, err
+			}
+			if len(as) >= MaxPainlessStringBytes {
+				return as[:MaxPainlessStringBytes], nil
+			}
+			bs, err := evalUserObjectToStringWithBudgetR83(b, sourceMap, params, depth, true)
+			if err != nil {
+				return nil, err
+			}
+			if len(as)+len(bs) > MaxPainlessStringBytes {
+				bs = bs[:MaxPainlessStringBytes-len(as)]
+			}
+			return as + bs, nil
+		}
+	}
+	if res, ok := applyNumericAddSubRound58(a, b, isAdd); ok {
+		return res, nil
+	}
+	if isAdd {
+		as, err := evalUserObjectToStringWithBudgetR83(a, sourceMap, params, depth, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(as) >= MaxPainlessStringBytes {
+			return as[:MaxPainlessStringBytes], nil
+		}
+		bs, err := evalUserObjectToStringWithBudgetR83(b, sourceMap, params, depth, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(as)+len(bs) > MaxPainlessStringBytes {
+			bs = bs[:MaxPainlessStringBytes-len(as)]
+		}
+		return as + bs, nil
+	}
+	return a, nil
 }
 
 func applyArithmetic(a, b any, isAdd bool) any {
@@ -13307,7 +13379,7 @@ func removeKeyValueAtPath(root map[string]any, parentPath []string, keyVal, expe
 	if targetMap == nil {
 		return false
 	}
-	k := fmt.Sprintf("%v", keyVal)
+	k := FormatValueSafe(keyVal)
 	if len(parentPath) > 0 {
 		k = encodePainlessMapKeyRound57(keyVal)
 	} else if keyVal == nil {
@@ -13326,7 +13398,7 @@ func removeKeyOrIndexAtPath(root map[string]any, parentPath []string, keyOrIdx a
 		if root == nil || keyOrIdx == nil {
 			return nil
 		}
-		k := fmt.Sprintf("%v", keyOrIdx)
+		k := FormatValueSafe(keyOrIdx)
 		if old, exists := root[k]; exists {
 			delete(root, k)
 			return old
@@ -13356,7 +13428,7 @@ func removeKeyOrIndexAtPath(root map[string]any, parentPath []string, keyOrIdx a
 			return old
 		}
 		if _, isStr := keyOrIdx.(string); !isStr {
-			if idx, ok := parseSliceIndex(fmt.Sprintf("%v", keyOrIdx), len(target)); ok {
+			if idx, ok := parseSliceIndex(FormatValueSafe(keyOrIdx), len(target)); ok {
 				return removeAt(idx)
 			}
 		}
@@ -14013,7 +14085,7 @@ func evalPainlessPredicateLambda(body string, sourceMap, params map[string]any, 
 			return b, nil
 		}
 		if val != nil {
-			return strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", val)), "true"), nil
+			return strings.EqualFold(strings.TrimSpace(FormatValueSafe(val)), "true"), nil
 		}
 		return false, nil
 	}
@@ -14264,7 +14336,7 @@ func resolveStringSearchNeedlePainless(subVal any) (string, bool) {
 			return string(rune(iv)), true // #nosec G115 -- bounds checked in 0..0x10FFFF
 		}
 	}
-	return fmt.Sprintf("%v", subVal), true
+	return FormatValueSafe(subVal), true
 }
 
 func encodeStringBytesToPainlessByteSliceR77(s, charset string, params map[string]any) ([]any, error) {
@@ -14348,7 +14420,7 @@ func toBytesPainless(v any) []byte {
 		}
 		return out
 	default:
-		return []byte(fmt.Sprintf("%v", v))
+		return []byte(FormatValueSafe(v))
 	}
 }
 
@@ -14810,7 +14882,7 @@ func evalOptionalOrElseThrowSupplierPainless(argExpr string, sourceMap, params m
 							return nil, err
 						}
 						if mv != nil {
-							msgStr = fmt.Sprintf("%v", mv)
+							msgStr = FormatValueSafe(mv)
 						}
 					}
 					return nil, &painlessExceptionError{exType: exType, message: msgStr}
@@ -14890,7 +14962,7 @@ func translateEscapesPainless(s string) string {
 }
 
 func evalUUIDZeroArgMethodPainless(mSuffix string, recVal any) (any, error) {
-	s, ok := parseAndFormatUUIDPainless(strings.TrimSpace(fmt.Sprintf("%v", recVal)))
+	s, ok := parseAndFormatUUIDPainless(strings.TrimSpace(FormatValueSafe(recVal)))
 	if !ok {
 		return int64(0), nil
 	}
@@ -14934,7 +15006,7 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			if err != nil {
 				return nil, err
 			}
-			hf.prefix = fmt.Sprintf("%v", v)
+			hf.prefix = FormatValueSafe(v)
 		}
 		return hf, nil
 	case ".withSuffix(":
@@ -14943,7 +15015,7 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			if err != nil {
 				return nil, err
 			}
-			hf.suffix = fmt.Sprintf("%v", v)
+			hf.suffix = FormatValueSafe(v)
 		}
 		return hf, nil
 	case ".withDelimiter(":
@@ -14952,7 +15024,7 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			if err != nil {
 				return nil, err
 			}
-			hf.delimiter = fmt.Sprintf("%v", v)
+			hf.delimiter = FormatValueSafe(v)
 		}
 		return hf, nil
 	case ".formatHex(":
@@ -15005,7 +15077,7 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 		if err != nil {
 			return nil, err
 		}
-		s := fmt.Sprintf("%v", v0)
+		s := FormatValueSafe(v0)
 		if len(args) >= 3 {
 			fVal, err1 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
 			if err1 != nil {
@@ -15128,7 +15200,7 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 		if err != nil {
 			return int64(0), err
 		}
-		s := fmt.Sprintf("%v", v0)
+		s := FormatValueSafe(v0)
 		if len(args) >= 3 {
 			fVal, err1 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
 			if err1 != nil {
@@ -16266,7 +16338,7 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if a0 == nil {
 				return nil, fmt.Errorf("NullPointerException: The empty value must not be null")
 			}
-			ev := fmt.Sprintf("%v", a0)
+			ev := FormatValueSafe(a0)
 			if int64(len(ev)) > int64(MaxPainlessStringBytes) {
 				return nil, fmt.Errorf("StringJoiner emptyValue exceeds max length (%d bytes)", MaxPainlessStringBytes)
 			}

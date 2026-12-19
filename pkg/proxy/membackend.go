@@ -8918,6 +8918,35 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 			pos++
 			return !parseNot(depth+1, curDefaultCol)
 		}
+		negGroup := false
+		if strings.HasPrefix(tokens[pos], "-(") || strings.HasPrefix(tokens[pos], "+(") {
+			negGroup = tokens[pos][0] == '-'
+			tokens[pos] = "("
+		}
+		if strings.HasPrefix(tokens[pos], "-") && strings.HasSuffix(tokens[pos], ":(") {
+			fld := strings.TrimSuffix(strings.TrimPrefix(tokens[pos], "-"), ":(")
+			pos++
+			if fld == "" {
+				fld = curDefaultCol
+			}
+			res := parseOr(depth+1, fld)
+			if pos < len(tokens) && tokens[pos] == ")" {
+				pos++
+			}
+			return !res
+		}
+		if strings.HasPrefix(tokens[pos], "+") && strings.HasSuffix(tokens[pos], ":(") {
+			fld := strings.TrimSuffix(strings.TrimPrefix(tokens[pos], "+"), ":(")
+			pos++
+			if fld == "" {
+				fld = curDefaultCol
+			}
+			res := parseOr(depth+1, fld)
+			if pos < len(tokens) && tokens[pos] == ")" {
+				pos++
+			}
+			return res
+		}
 		if strings.HasSuffix(tokens[pos], ":(") {
 			fld := strings.TrimSuffix(tokens[pos], ":(")
 			pos++
@@ -8935,6 +8964,9 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 			res := parseOr(depth+1, curDefaultCol)
 			if pos < len(tokens) && tokens[pos] == ")" {
 				pos++
+			}
+			if negGroup {
+				return !res
 			}
 			return res
 		}
@@ -8979,8 +9011,12 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 		}
 		hasOpt := false
 		optHit := false
+		hasReqPos := false
 		for _, c := range clauses {
 			if c.required {
+				if !c.excluded {
+					hasReqPos = true
+				}
 				if !c.val {
 					return false
 				}
@@ -8990,6 +9026,9 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 					optHit = true
 				}
 			}
+		}
+		if hasReqPos {
+			return true
 		}
 		if hasOpt {
 			return optHit
@@ -9035,6 +9074,11 @@ func tokenizeSearchDSLR81Mem(dsl string) []string {
 			}
 			if ch == '(' {
 				if cur.Len() > 0 && strings.HasSuffix(cur.String(), ":") {
+					cur.WriteByte(ch)
+					flush()
+					continue
+				}
+				if cur.Len() == 1 && (cur.String() == "-" || cur.String() == "+") {
 					cur.WriteByte(ch)
 					flush()
 					continue

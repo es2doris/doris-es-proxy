@@ -1257,14 +1257,19 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		vv := evalSQLExprOnRowDepthR74(e.val, row, grpRows, depth+1)
 		lo := evalSQLExprOnRowDepthR74(e.low, row, grpRows, depth+1)
 		hi := evalSQLExprOnRowDepthR74(e.high, row, grpRows, depth+1)
-		if vv == nil || lo == nil || hi == nil {
+		if vv == nil {
 			return nil
 		}
-		inRange := compareESQLValues(vv, lo) >= 0 && compareESQLValues(vv, hi) <= 0
-		if e.negate {
-			return !inRange
+		if lo != nil && compareESQLValues(vv, lo) < 0 {
+			return e.negate
 		}
-		return inRange
+		if hi != nil && compareESQLValues(vv, hi) > 0 {
+			return e.negate
+		}
+		if lo == nil || hi == nil {
+			return nil
+		}
+		return !e.negate
 	case *sqlLikeExpr:
 		lv := evalSQLExprOnRowDepthR74(e.left, row, grpRows, depth+1)
 		pv := evalSQLExprOnRowDepthR74(e.pattern, row, grpRows, depth+1)

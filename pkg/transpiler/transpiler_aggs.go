@@ -187,12 +187,16 @@ func (t *Transpiler) appendAggBranches(
 			}
 			useSemiJoin := !spec.IsSignificantTerms() && !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline
 			semiJoinLimit := size
-			if useSemiJoin && termsSpec.Size > 0 &&
+			effTermsSize := termsSpec.Size
+			if effTermsSize <= 0 {
+				effTermsSize = 10
+			}
+			if useSemiJoin &&
 				termsSpec.ShardSize == nil && pushMinDoc <= 1 &&
 				termsSpec.ParsedInclude == nil && termsSpec.ParsedExclude == nil &&
 				b.ESType != "ip" && b.ESType != "version" &&
-				termsSpec.Size < semiJoinLimit {
-				semiJoinLimit = termsSpec.Size
+				effTermsSize < semiJoinLimit {
+				semiJoinLimit = effTermsSize
 			}
 			buildParentSQL := func(buildFn func(int) string) (string, string) {
 				fullSQL := buildFn(size)
@@ -2694,7 +2698,7 @@ func (t *Transpiler) appendAggBranches(
 				"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
 					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` "+
 					"FROM `base_matched` WHERE %s "+
-					"GROUP BY `_bucket_key` ORDER BY `_bucket_key` ASC LIMIT %d"+
+					"GROUP BY `_bucket_key` ORDER BY TRY_CAST(`_bucket_key` AS BIGINT) ASC LIMIT %d"+
 					") `_agg_sub_%d`",
 				quoteStr(fullAggName), keyExpr, wCond, t.maxAggBuckets(), *subIdx,
 			))

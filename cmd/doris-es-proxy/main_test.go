@@ -406,6 +406,7 @@ func TestRound62CLISecurityHardening(t *testing.T) {
 }
 
 func TestRound65_ServerCLIAndSubcommandErrors(t *testing.T) {
+	t.Parallel()
 	// 1. Flag validation and help output without starting listeners.
 	var helpBuf bytes.Buffer
 	err := runServerErr(context.Background(), []string{"--help"}, &helpBuf, nil)
@@ -1183,14 +1184,14 @@ func TestRound67_SleepSubcommand(t *testing.T) {
 }
 
 func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
-	if version != "v0.38.0" {
-		t.Fatalf("expected version v0.38.0, got %q", version)
+	if version != "v0.39.0" {
+		t.Fatalf("expected version v0.39.0, got %q", version)
 	}
 	var verBuf bytes.Buffer
 	if err := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &verBuf, &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("version subcommand failed: %v", err)
 	}
-	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.38.0" {
+	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.39.0" {
 		t.Fatalf("unexpected version output: %q", verBuf.String())
 	}
 

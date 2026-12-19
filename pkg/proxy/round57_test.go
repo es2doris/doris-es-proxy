@@ -1227,6 +1227,7 @@ func TestRound57F8_SecurityAPIKeyQueryDSLPrivilegesCacheAndAuth(t *testing.T) {
 }
 
 func TestRound57F9_FleetCapabilitiesIngestSimulateScriptsMLAndOps(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// 1. Fleet global_checkpoints lowercase key + /_fleet/secrets CRUD with redaction
@@ -1635,6 +1636,7 @@ func TestRound57F27_F28_F29_IngestValidationJavaRegexAndStrictConvert(t *testing
 }
 
 func TestRound57F_ExtendedBranchCoverage(t *testing.T) {
+	t.Parallel()
 	srv := newRound57TestServer()
 
 	// --- 1. SQL Engine extended scalar functions, aggregates, predicates, comments, params, translate DSL, type mapping ---

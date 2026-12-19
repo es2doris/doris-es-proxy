@@ -866,7 +866,7 @@ func TestRound82TopupA_SecurityConnectorsAppsTextProfAndAsync(t *testing.T) {
 	}
 
 	// buildProfilingTopNFunctionsR65 with limit <= 0 (L5633)
-	_ = buildProfilingTopNFunctionsR65(context.Background(), r82taReq(http.MethodGet, "/", ""), srv, nil, 0)
+	_ = buildProfilingTopNFunctionsR65(context.Background(), r82taReq(http.MethodGet, "/", ""), srv, nil, nil, 0)
 
 	// asyncCaptureResponseWriter.Write sets code=200 when unset (L5688-5690)
 	var rw asyncCaptureResponseWriter

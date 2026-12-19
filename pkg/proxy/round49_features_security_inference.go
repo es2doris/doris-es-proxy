@@ -2535,9 +2535,10 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				return
 			}
 			mappingSnap := deepCloneDocMap(entry)
+			mappingPersistCopy := deepCloneDocMap(mappingSnap)
 			s.securityRoleMappings[mappingName] = mappingSnap
 			s.mu.Unlock()
-			s.persistSecurityRoleMappingCatalogR73(r.Context(), mappingName, deepCloneDocMap(mappingSnap))
+			s.persistSecurityRoleMappingCatalogR73(r.Context(), mappingName, mappingPersistCopy)
 			s.bumpSecurityEpoch()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"role_mapping": map[string]any{"created": !existed},
@@ -5096,7 +5097,7 @@ func (s *Server) handleTextStructureAPI(w http.ResponseWriter, r *http.Request, 
 			indexPat := strings.TrimSpace(r.URL.Query().Get("index"))
 			fieldName := strings.TrimSpace(r.URL.Query().Get("field"))
 			if indexPat != "" && fieldName != "" {
-				rawTargets := s.resolveTargetIndices(indexPat)
+				rawTargets, aliasFilters := s.resolveTargetIndicesWithFilters(indexPat)
 				if len(rawTargets) == 0 && !hasExclusionOrWildcard(indexPat) {
 					rawTargets = []string{s.resolveIndexName(indexPat)}
 				}
@@ -5104,11 +5105,13 @@ func (s *Server) handleTextStructureAPI(w http.ResponseWriter, r *http.Request, 
 				if !okAuth {
 					return
 				}
-				tsDLS := s.applyDynamicDLSFiltersR67(r, authTargets, nil)
+				tsReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), indexPat))
+				tsCtx := withSearchExecMetaR61Search(tsReq.Context(), &searchExecMetaR61Search{httpReq: tsReq, isES8: s.isES8Mode(r)})
+				tsDLS := s.applyDynamicDLSFiltersR67(tsReq, authTargets, aliasFilters)
 				for _, tsIdx := range authTargets {
-					docs, _ := s.collectSourceDocsForJob(r.Context(), []string{tsIdx}, tsDLS[tsIdx], nil)
+					docs, _ := s.collectSourceDocsForJob(tsCtx, []string{tsIdx}, tsDLS[tsIdx], nil)
 					for _, doc := range docs {
-						doc = s.redactDocumentByFLSR68(r, tsIdx, doc)
+						doc = s.redactDocumentByFLSR68(tsReq, tsIdx, doc)
 						for _, val := range extractDocFieldValues(doc, fieldName) {
 							if val != nil {
 								lines = append(lines, fmt.Sprintf("%v", val))
@@ -5503,11 +5506,18 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 			return
 		}
-		authProfTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, "profiling-stackframes", []string{"profiling-stackframes"}, []string{"read"})
+		rawPat := "profiling-stackframes"
+		resolvedProfTargets, profAliasFilters := s.resolveTargetIndicesWithFilters(rawPat)
+		if len(resolvedProfTargets) == 0 {
+			resolvedProfTargets = []string{rawPat}
+		}
+		authProfTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, resolvedProfTargets, []string{"read"})
 		if !okProf {
 			return
 		}
-		profDLS := s.applyDynamicDLSFiltersR67(r, authProfTargets, nil)
+		profReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawPat))
+		profCtx := withSearchExecMetaR61Search(profReq.Context(), &searchExecMetaR61Search{httpReq: profReq, isES8: s.isES8Mode(r)})
+		profDLS := s.applyDynamicDLSFiltersR67(profReq, authProfTargets, profAliasFilters)
 		// Compute node list from stackframes if present; default Size=47 matches standard 1-trace flamegraph tree.
 		size := 47
 		symbols := []any{"root"}
@@ -5516,9 +5526,9 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 		totalArr := []any{1}
 		parentArr := []any{-1}
 		for _, pIdx := range authProfTargets {
-			if docs, dErr := s.collectSourceDocsForJob(r.Context(), []string{pIdx}, profDLS[pIdx], nil); dErr == nil && len(docs) > 0 {
+			if docs, dErr := s.collectSourceDocsForJob(profCtx, []string{pIdx}, profDLS[pIdx], nil); dErr == nil && len(docs) > 0 {
 				for _, d := range docs {
-					d = s.redactDocumentByFLSR68(r, pIdx, d)
+					d = s.redactDocumentByFLSR68(profReq, pIdx, d)
 					fn := ""
 					if vals := extractDocFieldValues(d, "Stackframe.function.name"); len(vals) > 0 && vals[0] != nil {
 						fn = fmt.Sprintf("%v", vals[0])
@@ -5552,17 +5562,30 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		targetIndices, idsField, _ := extractProfilingQueryOpts()
-		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, strings.Join(targetIndices, ","), targetIndices, []string{"read"})
+		rawPat := strings.Join(targetIndices, ",")
+		resolvedTargets, profAliasFilters := s.resolveTargetIndicesWithFilters(rawPat)
+		if len(resolvedTargets) == 0 && !hasExclusionOrWildcard(rawPat) {
+			for _, ti := range targetIndices {
+				for _, part := range strings.Split(ti, ",") {
+					if p := strings.TrimSpace(part); p != "" {
+						resolvedTargets = append(resolvedTargets, s.resolveIndexName(p))
+					}
+				}
+			}
+		}
+		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, resolvedTargets, []string{"read"})
 		if !okProf {
 			return
 		}
-		profDLS := s.applyDynamicDLSFiltersR67(r, authTargets, nil)
+		profReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawPat))
+		profCtx := withSearchExecMetaR61Search(profReq.Context(), &searchExecMetaR61Search{httpReq: profReq, isES8: s.isES8Mode(r)})
+		profDLS := s.applyDynamicDLSFiltersR67(profReq, authTargets, profAliasFilters)
 		stackTraces := make(map[string]any)
 		frames := make(map[string]any)
 		for _, pIdx := range authTargets {
-			if docs, dErr := s.collectSourceDocsForJob(r.Context(), []string{pIdx}, profDLS[pIdx], nil); dErr == nil {
+			if docs, dErr := s.collectSourceDocsForJob(profCtx, []string{pIdx}, profDLS[pIdx], nil); dErr == nil {
 				for _, d := range docs {
-					d = s.redactDocumentByFLSR68(r, pIdx, d)
+					d = s.redactDocumentByFLSR68(profReq, pIdx, d)
 					cnt := int64(1)
 					if cVals := extractDocFieldValues(d, "Stacktrace.count"); len(cVals) > 0 {
 						if cf, okC := toInt64(cVals[0]); okC && cf > 0 {
@@ -5596,11 +5619,18 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		_, _, limit := extractProfilingQueryOpts()
-		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, "profiling-stackframes", []string{"profiling-stackframes"}, []string{"read"})
+		rawPat := "profiling-stackframes"
+		resolvedTargets, profAliasFilters := s.resolveTargetIndicesWithFilters(rawPat)
+		if len(resolvedTargets) == 0 {
+			resolvedTargets = []string{rawPat}
+		}
+		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, resolvedTargets, []string{"read"})
 		if !okProf {
 			return
 		}
-		topn := buildProfilingTopNFunctionsR65(r.Context(), r, s, authTargets, limit)
+		profReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawPat))
+		profCtx := withSearchExecMetaR61Search(profReq.Context(), &searchExecMetaR61Search{httpReq: profReq, isES8: s.isES8Mode(r)})
+		topn := buildProfilingTopNFunctionsR65(profCtx, profReq, s, authTargets, profAliasFilters, limit)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"topn":           topn,
 			"topn_functions": topn,
@@ -5615,11 +5645,18 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			return
 		}
 		_, _, limit := extractProfilingQueryOpts()
-		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, "profiling-stackframes", []string{"profiling-stackframes"}, []string{"read"})
+		rawPat := "profiling-stackframes"
+		resolvedTargets, profAliasFilters := s.resolveTargetIndicesWithFilters(rawPat)
+		if len(resolvedTargets) == 0 {
+			resolvedTargets = []string{rawPat}
+		}
+		authTargets, okProf := s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, resolvedTargets, []string{"read"})
 		if !okProf {
 			return
 		}
-		topn := buildProfilingTopNFunctionsR65(r.Context(), r, s, authTargets, limit)
+		profReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawPat))
+		profCtx := withSearchExecMetaR61Search(profReq.Context(), &searchExecMetaR61Search{httpReq: profReq, isES8: s.isES8Mode(r)})
+		topn := buildProfilingTopNFunctionsR65(profCtx, profReq, s, authTargets, profAliasFilters, limit)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"topn":           topn,
 			"topn_functions": topn,
@@ -5629,13 +5666,13 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 	}
 }
 
-func buildProfilingTopNFunctionsR65(ctx context.Context, r *http.Request, s *Server, targets []string, limit int) []any {
+func buildProfilingTopNFunctionsR65(ctx context.Context, r *http.Request, s *Server, targets []string, aliasFilters map[string]*esast.Query, limit int) []any {
 	if limit <= 0 {
 		limit = 10
 	}
 	seen := make(map[string]bool)
 	var funcs []string
-	profDLS := s.applyDynamicDLSFiltersR67(r, targets, nil)
+	profDLS := s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
 	for _, pIdx := range targets {
 		if docs, err := s.collectSourceDocsForJob(ctx, []string{pIdx}, profDLS[pIdx], nil); err == nil {
 			for _, d := range docs {

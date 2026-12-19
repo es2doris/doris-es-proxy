@@ -451,6 +451,7 @@ func TestR61Search_F13_UnifiedFetchStoredFieldsSyntheticAndIgnored(t *testing.T)
 // ============================================================================
 
 func TestR61Search_F15_F16_ExactQuantilesPipelineMovingFnAndNestedTopHits(t *testing.T) {
+	t.Parallel()
 	// 1. `stripAndApplyExactQuantilesR61Search`: strips `__raw_vals__*` and computes exact TDigest/HDR/boxplot/MAD
 	qReq := mustParseSearchReqR61Search(t, `{
 		"aggs": {

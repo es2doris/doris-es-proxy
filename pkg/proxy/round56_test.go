@@ -50,6 +50,7 @@ func doRound56Raw(t *testing.T, srv *Server, method, path, body string) (int, st
 }
 
 func TestRound56DataStreamLifecycleDownsampleAndEscapedDocIDs(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
