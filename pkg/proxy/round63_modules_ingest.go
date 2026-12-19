@@ -1195,7 +1195,7 @@ func (s *Server) preResolveMultiTargetPercolateRound63(
 func parseIngestWeekDateRound63(normInput string, formats []any, tzName string) (time.Time, bool) {
 	loc := time.UTC
 	if strings.TrimSpace(tzName) != "" {
-		if l, err := parseIngestTimezoneRound63(tzName); err == nil && l != nil {
+		if l, err := parseIngestTimezone(tzName); err == nil && l != nil {
 			loc = l
 		}
 	}
@@ -1215,34 +1215,6 @@ func parseIngestWeekDateRound63(normInput string, formats []any, tzName string) 
 		}
 	}
 	return time.Time{}, false
-}
-
-func parseIngestTimezoneRound63(tzName string) (*time.Location, error) {
-	tz := strings.TrimSpace(tzName)
-	if tz == "" || strings.EqualFold(tz, "UTC") || tz == "Z" {
-		return time.UTC, nil
-	}
-	if loc, err := time.LoadLocation(tz); err == nil {
-		return loc, nil
-	}
-	if len(tz) >= 3 && (tz[0] == '+' || tz[0] == '-') {
-		clean := strings.ReplaceAll(tz[1:], ":", "")
-		if len(clean) == 2 {
-			clean += "00"
-		}
-		if len(clean) == 4 {
-			hh, e1 := strconv.Atoi(clean[:2])
-			mm, e2 := strconv.Atoi(clean[2:4])
-			if e1 == nil && e2 == nil {
-				sec := hh*3600 + mm*60
-				if tz[0] == '-' {
-					sec = -sec
-				}
-				return time.FixedZone(tz, sec), nil
-			}
-		}
-	}
-	return time.UTC, fmt.Errorf("unknown timezone %s", tz)
 }
 
 func parseSingleWeekDatePatternRound63(input, pat string, defaultLoc *time.Location) (time.Time, bool) {
@@ -1424,7 +1396,7 @@ func parseSingleWeekDatePatternRound63(input, pat string, defaultLoc *time.Locat
 				nsec = v
 			}
 		case 'Z':
-			if parsedLoc, lErr := parseIngestTimezoneRound63(raw); lErr == nil {
+			if parsedLoc, lErr := parseIngestTimezone(raw); lErr == nil {
 				loc = parsedLoc
 			}
 		}

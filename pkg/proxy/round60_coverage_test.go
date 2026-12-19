@@ -71,6 +71,7 @@ func doRound60CovReq(t *testing.T, h http.Handler, method, path, body string, he
 }
 
 func TestRound60CoverageTasksEndpointsAndLifecycle(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound60CovServer(t, "8.17.0")
 	reg := srv.getTaskRegistry()
 
@@ -350,6 +351,7 @@ func TestRound60CoverageTasksEndpointsAndLifecycle(t *testing.T) {
 }
 
 func TestRound60CoverageFeaturesClusterNodesRefreshBulkMGet(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound60CovServer(t, "8.17.0")
 
 	// 1. Wire compatibility headers
@@ -584,6 +586,7 @@ func TestRound60CoverageFeaturesClusterNodesRefreshBulkMGet(t *testing.T) {
 }
 
 func TestRound60CoverageSearchPainlessAndExplain(t *testing.T) {
+	t.Parallel()
 	// 1. Unit coverage of formatting, source extraction, emit contexts, moving_fn, and explain boost
 	dblCases := map[float64]string{
 		math.NaN():   "NaN",
@@ -841,6 +844,7 @@ func TestRound60CoverageSearchPainlessAndExplain(t *testing.T) {
 }
 
 func TestRound60CoverageTranspilerHooksMappingsTypedKeysHDRMaxBuckets(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound60CovServer(t, "8.17.0")
 
 	// 1. Field mapping defaults & metadata across all types

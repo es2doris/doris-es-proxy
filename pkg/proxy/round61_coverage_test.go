@@ -32,6 +32,7 @@ import (
 )
 
 func TestRound61Coverage_AdminHealthMetadataStatsAndFieldCaps(t *testing.T) {
+	t.Parallel()
 	// 1. evalWaitForNodesCondR61Admin all operators + invalid
 	for _, tc := range []struct {
 		expr    string
@@ -155,6 +156,7 @@ func TestRound61Coverage_AdminHealthMetadataStatsAndFieldCaps(t *testing.T) {
 }
 
 func TestRound61Coverage_SearchProfileNamedScoresFormatsSuggestAndPercolate(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "8.15.5")
 
 	// 1. Direct search formatters, spatial extractors, fuzzy edits, geo distance helpers, flattened scalars
@@ -325,6 +327,7 @@ func TestRound61Coverage_SearchProfileNamedScoresFormatsSuggestAndPercolate(t *t
 }
 
 func TestRound61Coverage_TasksIngestAndPainlessProxyHelpers(t *testing.T) {
+	t.Parallel()
 	srv, _ := newServerR61CRUDTest(t, "8.15.5")
 
 	// 1. toFloat64Round61 & formatCatDurationNanosRound61
@@ -453,6 +456,7 @@ func TestRound61Coverage_TasksIngestAndPainlessProxyHelpers(t *testing.T) {
 }
 
 func TestRound61Coverage_DiskUsageSuggestHighlightRuntimeTasksAndParsers(t *testing.T) {
+	t.Parallel()
 	_, h := newServerR61CRUDTest(t, "8.15.5")
 
 	// 1. Create index with diverse types + completion contexts + index doc + run _disk_usage, _field_usage_stats, _capabilities, _scripts/painless/_context
@@ -663,6 +667,7 @@ func TestRound61Coverage_DiskUsageSuggestHighlightRuntimeTasksAndParsers(t *test
 }
 
 func TestRound61Coverage_IntervalsCompoundScriptScoreRuntimeRowsResolveAndIngest(t *testing.T) {
+	t.Parallel()
 	srv, h := newServerR61CRUDTest(t, "8.15.5")
 
 	// 1. evalRuntimeMappingsOnHitRows across all runtime field types

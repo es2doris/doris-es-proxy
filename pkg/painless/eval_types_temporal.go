@@ -1026,14 +1026,46 @@ func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
 		return int64(t2.Sub(t1) / time.Hour), nil
 	case "HALF_DAYS":
 		return int64(t2.Sub(t1) / (12 * time.Hour)), nil
-	case "DAYS":
-		d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
-		d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
-		return int64(d2.Sub(d1).Hours() / 24), nil
-	case "WEEKS":
-		d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
-		d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
-		return int64(d2.Sub(d1).Hours() / (24 * 7)), nil
+	case "DAYS", "WEEKS":
+		// Exact calendar day difference via epoch-day formula (no 292-year time.Duration overflow),
+		// with truncation toward zero based on time-of-day matching java.time.ChronoUnit.DAYS.between.
+		toEpochDay := func(t time.Time) int64 {
+			y := int64(t.Year())
+			m := int64(t.Month())
+			d := int64(t.Day())
+			if m <= 2 {
+				y--
+			}
+			era := y / 400
+			if y < 0 && y%400 != 0 {
+				era--
+			}
+			yoe := y - era*400
+			mp := m - 3
+			if m <= 2 {
+				mp = m + 9
+			}
+			doy := (153*mp+2)/5 + d - 1
+			doe := yoe*365 + yoe/4 - yoe/100 + doy
+			return era*146097 + doe - 719468
+		}
+		todNanos := func(t time.Time) int64 {
+			return int64(t.Hour())*3600_000_000_000 +
+				int64(t.Minute())*60_000_000_000 +
+				int64(t.Second())*1_000_000_000 +
+				int64(t.Nanosecond())
+		}
+		days := toEpochDay(t2) - toEpochDay(t1)
+		n1, n2 := todNanos(t1), todNanos(t2)
+		if days > 0 && n2 < n1 {
+			days--
+		} else if days < 0 && n2 > n1 {
+			days++
+		}
+		if unit == "WEEKS" {
+			return days / 7, nil
+		}
+		return days, nil
 	case "MONTHS", "YEARS", "DECADES", "CENTURIES", "MILLENNIA":
 		p := evalLocalDateUntilPeriodPainless(t1, t2)
 		totalM := int64(p.years*12 + p.months)

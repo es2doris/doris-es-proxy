@@ -542,24 +542,6 @@ func resolveMustachePathR69(scope any, path string) (any, bool) {
 	return cur, true
 }
 
-func isMustacheTruthyR69(v any) bool {
-	if v == nil {
-		return false
-	}
-	switch tv := v.(type) {
-	case bool:
-		return tv
-	case string:
-		return tv != ""
-	case []any:
-		return len(tv) > 0
-	case map[string]any:
-		return len(tv) > 0
-	default:
-		return true
-	}
-}
-
 func formatMustacheScalarR69(v any) string {
 	if v == nil {
 		return ""
@@ -671,7 +653,7 @@ func renderMustacheStringWithBudgetR70(tmpl string, budget *mustacheBudgetR70, s
 				return ""
 			}
 			val, ok := lookup(key)
-			truthy := ok && isMustacheTruthyR69(val)
+			truthy := ok && isMustacheTruthy(val)
 			if kind == "^" {
 				if !truthy {
 					return renderMustacheStringWithBudgetR70(inner, budget, scopes...)

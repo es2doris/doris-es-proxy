@@ -294,15 +294,24 @@ func (s *Server) buildShardRequestCacheKeyWithAuthR71(
 		}
 		_, _ = fmt.Fprintf(h, "idx=%s|fc=%d|seq=%d|ur=%d|", t, fieldsCount, seq, unrefCount)
 		_, _ = h.Write([]byte(mappingDigest))
+		if saAuthorized := isSearchAppAuthorizedCtxR68(httpReq); saAuthorized {
+			_, _ = fmt.Fprintf(h, "sa=%t|sapp=%s|", saAuthorized, searchAppNameFromAuthorizedRequestR76(httpReq))
+		}
 		_, _ = h.Write([]byte{';'})
 	}
 	if precomputedAuthDigest != "" {
 		_, _ = h.Write([]byte("authDigest="))
 		_, _ = h.Write([]byte(precomputedAuthDigest))
+		if saAuthorized := isSearchAppAuthorizedCtxR68(httpReq); saAuthorized {
+			_, _ = fmt.Fprintf(h, "sa=%t|sapp=%s|", saAuthorized, searchAppNameFromAuthorizedRequestR76(httpReq))
+		}
 		_, _ = h.Write([]byte{';'})
 	} else {
 		_, _ = h.Write([]byte("authHex="))
 		_, _ = h.Write([]byte(authHex))
+		if saAuthorized := isSearchAppAuthorizedCtxR68(httpReq); saAuthorized {
+			_, _ = fmt.Fprintf(h, "sa=%t|sapp=%s|", saAuthorized, searchAppNameFromAuthorizedRequestR76(httpReq))
+		}
 		_, _ = h.Write([]byte{';'})
 	}
 	s.mu.RUnlock()
@@ -452,6 +461,9 @@ func (s *Server) appendAuthPrincipalToCacheKeyLockedR65(h hash.Hash, httpReq *ht
 	if runAs != "" {
 		s.appendUserAndRolesToCacheKeyLockedR65(h, "runas", runAs)
 	}
+	if saAuthorized := isSearchAppAuthorizedCtxR68(httpReq); saAuthorized {
+		_, _ = fmt.Fprintf(h, "sa=%t|sapp=%s|", saAuthorized, searchAppNameFromAuthorizedRequestR76(httpReq))
+	}
 	_, _ = h.Write([]byte{';'})
 }
 
@@ -469,14 +481,18 @@ func (s *Server) computeAuthPrincipalDigestHexR80(httpReq *http.Request) string 
 		runAs := strings.TrimSpace(httpReq.Header.Get("es-security-runas-user"))
 		ctxPrincipal := securityPrincipalFromRequestR67(httpReq)
 		if ctxPrincipal == nil {
-			memoKey = "hdr:" + authHdr + "\x00" + runAs
+			memoKey = "hdr:" + authHdr + "\x00" + runAs + "\x00" + searchAppNameFromAuthorizedRequestR76(httpReq)
+			if isSearchAppAuthorizedCtxR68(httpReq) {
+				memoKey += "|sa"
+			}
 		} else if ctxPrincipal.hasRoleDescriptors || len(ctxPrincipal.roleDescriptors) > 0 {
 			canMemo = false
 		} else {
-			memoKey = fmt.Sprintf("ctx:%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s\x00%s",
+			memoKey = fmt.Sprintf("ctx:%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s\x00%s\x00%t\x00%s",
 				authHdr, runAs, ctxPrincipal.username, ctxPrincipal.authType,
 				ctxPrincipal.isStaticAdmin, ctxPrincipal.isServiceToken,
-				strings.Join(ctxPrincipal.roles, "\x1f"), ctxPrincipal.apiKeyID)
+				strings.Join(ctxPrincipal.roles, "\x1f"), ctxPrincipal.apiKeyID,
+				isSearchAppAuthorizedCtxR68(httpReq), searchAppNameFromAuthorizedRequestR76(httpReq))
 		}
 	}
 	if canMemo {

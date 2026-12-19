@@ -813,12 +813,6 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		dbName = s.dorisDB
 	}
 	now := time.Now()
-	if s.bm25Cache != nil && mode == BM25ModeAuto && req.AliasFilter == nil {
-		if _, over := s.bm25Cache.getOverRowCap(bm25TablePrefixR67(dbName, idxSchema.DorisTable), now); over {
-			s.RecordBM25ScanMetric("skipped_over_row_cap")
-			return
-		}
-	}
 
 	if req == nil || ((req.Query == nil || !queryUsesFulltextBM25ScoringR78(req.Query)) &&
 		len(req.Rescore) == 0 &&

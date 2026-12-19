@@ -3662,7 +3662,20 @@ func (s *Server) executeRemoteReindexRound61(
 					curDoc = mutatedDoc
 				}
 				if sIdx := strings.TrimSpace(updSpec.MetaIndex); sIdx != "" {
-					targetIdx = sIdx
+					resolvedMetaIdx := s.resolveIndexName(sIdx)
+					if wi, _, wErr := s.resolveWriteIndexWithFilter(sIdx); wErr == nil && wi != "" {
+						resolvedMetaIdx = wi
+					}
+					privs := []string{"write", "index", "create_index", "manage"}
+					if opRes == "delete" {
+						privs = []string{"delete", "write", "manage"}
+					}
+					if !s.checkItemRBACR68(r, resolvedMetaIdx, privs) {
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", resolvedMetaIdx))
+						return
+					}
+					targetIdx = resolvedMetaIdx
 				}
 				if updSpec.MetaID != "" {
 					targetID = updSpec.MetaID
@@ -3701,7 +3714,7 @@ func (s *Server) executeRemoteReindexRound61(
 				continue
 			}
 
-			ingRes, ingSt, ingET, ingER := s.applyWritePipelinesFullRound61(targetIdx, targetID, parsed.Dest.Pipeline, "", effRouting, curDoc, false)
+			ingRes, ingSt, ingET, ingER := s.applyWritePipelinesFullWithPrincipalR70(targetIdx, "", targetID, parsed.Dest.Pipeline, "", effRouting, curDoc, false, securityPrincipalFromRequestR67(r))
 			if ingSt != 0 {
 				writeESError(w, ingSt, ingET, ingER)
 				return
@@ -3709,6 +3722,13 @@ func (s *Server) executeRemoteReindexRound61(
 			if ingRes.Dropped {
 				totalNoops++
 				continue
+			}
+			if ingRes.ResolvedWriteIdx != "" && ingRes.ResolvedWriteIdx != targetIdx {
+				if !s.checkItemRBACR68(r, ingRes.ResolvedWriteIdx, []string{"write", "index", "create_index", "manage"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", ingRes.ResolvedWriteIdx))
+					return
+				}
 			}
 			targetIdx = ingRes.ResolvedWriteIdx
 			targetID = ingRes.DocID

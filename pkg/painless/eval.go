@@ -3090,12 +3090,84 @@ func (bs *painlessBitSet) String() string {
 
 // painlessStringJoiner represents a java.util.StringJoiner in Painless.
 type painlessStringJoiner struct {
-	delim    string
-	prefix   string
-	suffix   string
-	parts    []string
-	emptyVal *string
-	hasValue bool
+	delim      string
+	prefix     string
+	suffix     string
+	parts      []string
+	partsBytes int64
+	emptyVal   *string
+	hasValue   bool
+}
+
+func (sj *painlessStringJoiner) contentBytesLen() int64 {
+	if sj == nil || len(sj.parts) == 0 {
+		return 0
+	}
+	if sj.partsBytes > 0 || sj.hasValue {
+		return sj.partsBytes
+	}
+	var total int64
+	for i, p := range sj.parts {
+		total += int64(len(p))
+		if i > 0 {
+			total += int64(len(sj.delim))
+		}
+	}
+	return total
+}
+
+func (sj *painlessStringJoiner) totalByteLen() int64 {
+	if sj == nil {
+		return 0
+	}
+	if !sj.hasValue && len(sj.parts) == 0 {
+		if sj.emptyVal != nil {
+			return int64(len(*sj.emptyVal))
+		}
+		return int64(len(sj.prefix)) + int64(len(sj.suffix))
+	}
+	return int64(len(sj.prefix)) + sj.contentBytesLen() + int64(len(sj.suffix))
+}
+
+func (sj *painlessStringJoiner) addPart(part string) error {
+	if sj == nil {
+		return nil
+	}
+	curContent := sj.contentBytesLen()
+	added := int64(len(part))
+	if len(sj.parts) > 0 {
+		added += int64(len(sj.delim))
+	}
+	newContent := curContent + added
+	newTotal := int64(len(sj.prefix)) + newContent + int64(len(sj.suffix))
+	if newTotal > int64(MaxPainlessStringBytes) {
+		return fmt.Errorf("StringJoiner output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+	}
+	sj.parts = append(sj.parts, part)
+	sj.partsBytes = newContent
+	sj.hasValue = true
+	return nil
+}
+
+func (sj *painlessStringJoiner) mergeJoiner(other *painlessStringJoiner) error {
+	if sj == nil || other == nil || len(other.parts) == 0 {
+		return nil
+	}
+	otherContent := other.contentBytesLen()
+	curContent := sj.contentBytesLen()
+	added := otherContent
+	if len(sj.parts) > 0 {
+		added += int64(len(sj.delim))
+	}
+	newContent := curContent + added
+	newTotal := int64(len(sj.prefix)) + newContent + int64(len(sj.suffix))
+	if newTotal > int64(MaxPainlessStringBytes) {
+		return fmt.Errorf("StringJoiner output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+	}
+	sj.parts = append(sj.parts, strings.Join(other.parts, other.delim))
+	sj.partsBytes = newContent
+	sj.hasValue = true
+	return nil
 }
 
 func (sj *painlessStringJoiner) length() int64 {
@@ -7380,9 +7452,8 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, oErr
 						}
 						if otherSJ, isOSJ := otherVal.(*painlessStringJoiner); isOSJ && otherSJ != nil {
-							if len(otherSJ.parts) > 0 {
-								sj.parts = append(sj.parts, strings.Join(otherSJ.parts, otherSJ.delim))
-								sj.hasValue = true
+							if err := sj.mergeJoiner(otherSJ); err != nil {
+								return nil, err
 							}
 						}
 						return sj, nil
@@ -8000,12 +8071,13 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if eErr != nil {
 						return nil, eErr
 					}
-					if elVal == nil {
-						sj.parts = append(sj.parts, "null")
-					} else {
-						sj.parts = append(sj.parts, fmt.Sprintf("%v", elVal))
+					part := "null"
+					if elVal != nil {
+						part = fmt.Sprintf("%v", elVal)
 					}
-					sj.hasValue = true
+					if err := sj.addPart(part); err != nil {
+						return nil, err
+					}
 					return sj, nil
 				}
 				if !strings.Contains(recExpr, "(") {
@@ -12076,6 +12148,9 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 			}
 			sj.prefix = fmt.Sprintf("%v", v1)
 			sj.suffix = fmt.Sprintf("%v", v2)
+		}
+		if int64(len(sj.delim)) > int64(MaxPainlessStringBytes) || int64(len(sj.prefix))+int64(len(sj.suffix)) > int64(MaxPainlessStringBytes) {
+			return nil, true, fmt.Errorf("StringJoiner exceeds max length (%d bytes)", MaxPainlessStringBytes)
 		}
 		ctorVal = sj
 	} else if userCls != nil {
@@ -16192,9 +16267,15 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				return nil, fmt.Errorf("NullPointerException: The empty value must not be null")
 			}
 			ev := fmt.Sprintf("%v", a0)
+			if int64(len(ev)) > int64(MaxPainlessStringBytes) {
+				return nil, fmt.Errorf("StringJoiner emptyValue exceeds max length (%d bytes)", MaxPainlessStringBytes)
+			}
 			sj.emptyVal = &ev
 			return sj, nil
 		case ".toString(":
+			if sj.totalByteLen() > int64(MaxPainlessStringBytes) {
+				return nil, fmt.Errorf("StringJoiner output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+			}
 			return sj.String(), nil
 		}
 	}

@@ -8909,13 +8909,14 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 		return hit
 	}
 	var parseOr func(depth int, curDefaultCol string) bool
-	parseNot := func(depth int, curDefaultCol string) bool {
+	var parseNot func(depth int, curDefaultCol string) bool
+	parseNot = func(depth int, curDefaultCol string) bool {
 		if depth > 64 || pos >= len(tokens) {
 			return false
 		}
 		if tokens[pos] == "NOT" {
 			pos++
-			return !parseOr(depth+1, curDefaultCol)
+			return !parseNot(depth+1, curDefaultCol)
 		}
 		if strings.HasSuffix(tokens[pos], ":(") {
 			fld := strings.TrimSuffix(tokens[pos], ":(")

@@ -328,14 +328,14 @@ func TestRound69CovWatcher_MustacheRendering(t *testing.T) {
 		t.Fatalf("expected missing b to fail")
 	}
 
-	// isMustacheTruthyR69
+	// isMustacheTruthy (unified from isMustacheTruthyR69)
 	for _, falsy := range []any{nil, false, "", []any{}, map[string]any{}} {
-		if isMustacheTruthyR69(falsy) {
+		if isMustacheTruthy(falsy) {
 			t.Fatalf("expected %#v to be falsy", falsy)
 		}
 	}
 	for _, truthy := range []any{true, "hi", []any{1}, map[string]any{"k": 1}, 123} {
-		if !isMustacheTruthyR69(truthy) {
+		if !isMustacheTruthy(truthy) {
 			t.Fatalf("expected %#v to be truthy", truthy)
 		}
 	}

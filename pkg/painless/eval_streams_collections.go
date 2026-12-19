@@ -220,6 +220,7 @@ func evalPainlessGroovyCollectionMethodR78(mName string, recVal any, argExpr str
 		}
 		return true, nil
 	case ".groupBy(":
+		_, isMapRecv := recVal.(map[string]any)
 		groups := make(map[string]any)
 		for _, el := range items {
 			keyVal, err := evalOne(el)
@@ -227,10 +228,22 @@ func evalPainlessGroovyCollectionMethodR78(mName string, recVal any, argExpr str
 				return nil, err
 			}
 			kStr := encodePainlessMapKeyRound57(keyVal)
-			bucket, _ := groups[kStr].([]any)
 			if err := chargeBoundedSliceAllocationR78(budget, 1, "groupBy"); err != nil {
 				return nil, err
 			}
+			if isMapRecv {
+				entryMap, okE := el.(map[string]any)
+				if okE {
+					subMap, okS := groups[kStr].(map[string]any)
+					if !okS {
+						subMap = make(map[string]any)
+						groups[kStr] = subMap
+					}
+					subMap[fmt.Sprintf("%v", entryMap["key"])] = entryMap["value"]
+					continue
+				}
+			}
+			bucket, _ := groups[kStr].([]any)
 			groups[kStr] = append(bucket, el)
 		}
 		return groups, nil
@@ -248,8 +261,12 @@ func sumPainlessSliceR78(recVal any, argExpr string, sourceMap, params map[strin
 		switch rv := recVal.(type) {
 		case []int64:
 			if argTrim == "" {
+				budget := getOrInitEvalBudget(params)
 				var total int64
 				for _, v := range rv {
+					if err := budget.step(); err != nil {
+						return nil, err
+					}
 					total += v
 				}
 				return total, nil
@@ -260,8 +277,12 @@ func sumPainlessSliceR78(recVal any, argExpr string, sourceMap, params map[strin
 			}
 		case []float64:
 			if argTrim == "" {
+				budget := getOrInitEvalBudget(params)
 				var total float64
 				for _, v := range rv {
+					if err := budget.step(); err != nil {
+						return nil, err
+					}
 					total += v
 				}
 				return total, nil
@@ -1728,9 +1749,21 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 				suffix = fmt.Sprintf("%v", sv)
 			}
 		}
-		parts := make([]string, len(items))
+		totalLen := int64(len(prefix)) + int64(len(suffix))
+		if totalLen > int64(MaxPainlessStringBytes) {
+			return nil, fmt.Errorf("joining output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+		}
+		parts := make([]string, 0, min(len(items), MaxPainlessSliceItems))
 		for i, it := range items {
-			parts[i] = formatValueForStringPainless(it)
+			part := formatValueForStringPainless(it)
+			totalLen += int64(len(part))
+			if i > 0 {
+				totalLen += int64(len(delim))
+			}
+			if totalLen > int64(MaxPainlessStringBytes) {
+				return nil, fmt.Errorf("joining output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+			}
+			parts = append(parts, part)
 		}
 		return prefix + strings.Join(parts, delim) + suffix, nil
 	}

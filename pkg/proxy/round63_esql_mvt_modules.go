@@ -506,6 +506,13 @@ func (s *Server) serveMVTRound63(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
+		if !okAuth {
+			return
+		}
+	}
 	ensureESCompatHeaders(w, r)
 	w.Header().Set("Content-Type", "application/vnd.mapbox-vector-tile")
 	if r.Method == http.MethodHead {
@@ -1293,6 +1300,17 @@ func (s *Server) serveILMMoveToStepRound63(w http.ResponseWriter, r *http.Reques
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	targets := s.resolveTargetIndices(rawIndex)
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
+		if !okAuth {
+			return
+		}
+	} else if !s.checkItemRBACR68(r, rawIndex, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/ilm/retry] is unauthorized for [%s]", rawIndex))
+		return
+	}
 	if len(targets) == 0 {
 		if !s.hasExplicitTargetESVersion() {
 			writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", rawIndex))
@@ -1463,6 +1481,13 @@ func (s *Server) serveILMRemovePolicyRound63(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
+		if !okAuth {
+			return
+		}
+	}
 	s.mu.Lock()
 	for _, idx := range targets {
 		if cs := s.indexCustomSettings[idx]; cs != nil {
@@ -1495,6 +1520,17 @@ func (s *Server) serveILMRetryRound63(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	targets := s.resolveTargetIndices(rawIndex)
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
+		if !okAuth {
+			return
+		}
+	} else if !s.checkItemRBACR68(r, rawIndex, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/ilm/retry] is unauthorized for [%s]", rawIndex))
+		return
+	}
 	if len(targets) == 0 {
 		if !s.hasExplicitTargetESVersion() {
 			writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", rawIndex))

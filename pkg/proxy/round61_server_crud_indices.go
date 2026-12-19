@@ -2059,7 +2059,7 @@ func (s *Server) handlePutMappingR61CRUD(w http.ResponseWriter, r *http.Request)
 	}
 	if len(validTargets) > 0 {
 		var okAuth bool
-		validTargets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, validTargets, []string{"write", "index", "create_doc", "manage"})
+		validTargets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, validTargets, []string{"manage"})
 		if !okAuth {
 			return
 		}

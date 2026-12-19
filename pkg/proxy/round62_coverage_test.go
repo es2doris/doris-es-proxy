@@ -352,6 +352,7 @@ func TestRound62_Coverage_RRF_Profile_SAYT_And_SignificantText(t *testing.T) {
 }
 
 func TestRound62_Coverage_Runtime_Lookup_Explain_TSDB_Join_And_DataStreams(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Lookup runtime field (`target_field` = regular field and `_id`) + negative query/sort/agg checks
@@ -666,6 +667,7 @@ func TestRound62_Coverage_Runtime_Lookup_Explain_TSDB_Join_And_DataStreams(t *te
 }
 
 func TestRound62_Coverage_DirectHelpers_MemBackend_DateMath_QueryRefs_And_Painless(t *testing.T) {
+	t.Parallel()
 	// 1. Direct `evalColumnFuncR62Mem` + `MURMUR_HASH3_32`
 	hexIPv6 := hex.EncodeToString([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1})
 	b64 := base64.StdEncoding.EncodeToString([]byte("hello"))
@@ -818,6 +820,7 @@ func TestRound62_Coverage_DirectHelpers_MemBackend_DateMath_QueryRefs_And_Painle
 }
 
 func TestRound62_Coverage_Batch2_MovingWindow_Highlight_Ingest_ESQL_And_Wrappers(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. `evalMovingWindow` across all MovingFunctions.* and custom Painless script
@@ -1061,6 +1064,7 @@ func TestRound62_Coverage_Batch2_MovingWindow_Highlight_Ingest_ESQL_And_Wrappers
 }
 
 func TestRound62_Coverage_Batch3_PainlessMathOptional_GlobalSortReindex_SubComposite_And_MemAggs(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Painless `Math.*` static calls (`eval.go:15733-15958`) + `Optional.*` methods (`eval.go:10876-10994`)
@@ -1202,6 +1206,7 @@ func TestRound62_Coverage_Batch3_PainlessMathOptional_GlobalSortReindex_SubCompo
 }
 
 func TestRound62_Coverage_Batch4_SigScore_Temporal_Rollup_HistSubAgg_And_TSDBBulk(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 
 	// 1. Direct `computeSignificantScoreR62Search` across all heuristic formulas

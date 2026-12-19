@@ -32,7 +32,7 @@ demo:
 	bash examples/quickstart.sh
 
 test:
-	CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
 
 bench:
 	go test -bench=. -benchmem -run=^$$ ./pkg/...
@@ -52,7 +52,7 @@ fuzz:
 
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \
-	CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -cover -coverpkg=./... -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./... -args -test.gocoverdir="$$COVDIR" && \
+	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -cover -coverpkg=./... -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./... -args -test.gocoverdir="$$COVDIR" && \
 	go tool covdata textfmt -i="$$COVDIR" -o=coverage.out && \
 	go tool cover -func=coverage.out | tail -1
 
@@ -87,14 +87,7 @@ lint:
 	go mod tidy -diff
 	go -C e2e/sdkconformance mod tidy -diff
 	actionlint
-	@missing=0; \
-	for f in $$(git ls-files '*.go' '*.yml' '*.yaml' '*.sh'); do \
-		case "$$f" in deploy/helm/doris-es-proxy/templates/*) continue ;; esac; \
-		if ! head -n 10 "$$f" | grep -q "Apache License, Version 2.0"; then \
-			echo "Missing ASF-2.0 header: $$f"; missing=1; \
-		fi; \
-	done; \
-	exit "$$missing"
+	bash scripts/check-asf-headers.sh
 	GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=5m ./...
 
 check: lint test

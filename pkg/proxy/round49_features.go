@@ -3011,6 +3011,13 @@ func (s *Server) handleAddIndexBlock(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if len(validTargets) > 0 {
+		var okAuth bool
+		validTargets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, validTargets, []string{"manage"})
+		if !okAuth {
+			return
+		}
+	}
 	indicesRes := make([]any, 0, len(validTargets))
 	s.mu.Lock()
 	if s.indexCustomSettings == nil {
@@ -3064,6 +3071,11 @@ func (s *Server) handlePromoteDataStream(w http.ResponseWriter, r *http.Request)
 		writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: name is missing;")
 		return
 	}
+	if !s.checkItemRBACR68(r, name, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/data_stream/promote] is unauthorized for [%s]", name))
+		return
+	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	s.mu.Lock()
 	ds, exists := s.dataStreams[name]
@@ -3087,8 +3099,14 @@ func (s *Server) handleIndexDowngrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rawIndex := strings.TrimSpace(r.PathValue("index"))
-	if _, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex); !ok {
+	targets, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex)
+	if !ok {
 		return
+	}
+	if len(targets) > 0 {
+		if _, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"}); !okAuth {
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 }

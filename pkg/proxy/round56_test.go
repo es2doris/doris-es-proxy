@@ -150,6 +150,7 @@ func TestRound56DataStreamLifecycleDownsampleAndEscapedDocIDs(t *testing.T) {
 }
 
 func TestRound56MLDataFrameTrainedModelsAndAnomalySubRoutes(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -281,6 +282,7 @@ func TestRound56MLDataFrameTrainedModelsAndAnomalySubRoutes(t *testing.T) {
 }
 
 func TestRound56SecurityProfilesSettingsAndCCSAPIKey(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -380,6 +382,7 @@ func TestRound56SecurityProfilesSettingsAndCCSAPIKey(t *testing.T) {
 }
 
 func TestRound56ESQLEngineTransformsGeoIPAndResolveCluster(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -467,6 +470,7 @@ func TestRound56ESQLEngineTransformsGeoIPAndResolveCluster(t *testing.T) {
 }
 
 func TestRound56IngestForeachRerouteAndJSONProcessors(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -616,6 +620,7 @@ func TestRound56IngestForeachRerouteAndJSONProcessors(t *testing.T) {
 }
 
 func TestRound56ExtendedESQLFunctionsMLAndSecuritySubRoutes(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 
@@ -813,6 +818,7 @@ func TestRound56ExtendedESQLFunctionsMLAndSecuritySubRoutes(t *testing.T) {
 }
 
 func TestRound56ErrorAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	mb := NewMemoryBackend(false)
 	srv := NewServer("es_db", mb, transpiler.TranspilerOptions{})
 

@@ -1382,6 +1382,7 @@ func mustacheErrTypeAndReason(err error) (string, string) {
 const (
 	maxMustacheDepth       = 32
 	maxMustacheOutputBytes = 4 << 20
+	maxMustacheStepsR82    = 50000
 )
 
 func isExplicitES7RequestForMustacheR64(s *Server, r *http.Request) bool {
@@ -1602,10 +1603,24 @@ func evalMustacheBlock(tpl string, ctx map[string]any, dotVal any) string {
 }
 
 func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth int, budget *int) (string, error) {
+	steps := maxMustacheStepsR82
+	return evalMustacheBlockWithStepsR82(tpl, ctx, dotVal, depth, budget, &steps)
+}
+
+func evalMustacheBlockWithStepsR82(tpl string, ctx map[string]any, dotVal any, depth int, budget, steps *int) (string, error) {
 	if depth > maxMustacheDepth {
 		return "", &mustacheTemplateError{
 			errType: "script_exception",
 			reason:  fmt.Sprintf("mustache template recursion depth exceeded maximum [%d]", maxMustacheDepth),
+		}
+	}
+	if steps != nil {
+		*steps--
+		if *steps < 0 {
+			return "", &mustacheTemplateError{
+				errType: "script_exception",
+				reason:  fmt.Sprintf("mustache template evaluation exceeded maximum step budget [%d]", maxMustacheStepsR82),
+			}
 		}
 	}
 	var out strings.Builder
@@ -1638,6 +1653,15 @@ func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth 
 	i := 0
 	n := len(tpl)
 	for i < n {
+		if steps != nil {
+			*steps--
+			if *steps < 0 {
+				return "", &mustacheTemplateError{
+					errType: "script_exception",
+					reason:  fmt.Sprintf("mustache template evaluation exceeded maximum step budget [%d]", maxMustacheStepsR82),
+				}
+			}
+		}
 		openIdx := strings.Index(tpl[i:], "{{")
 		if openIdx < 0 {
 			if err := writeStr(tpl[i:]); err != nil {
@@ -1780,11 +1804,7 @@ func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth 
 				endIdx := strings.Index(tpl[afterOpenTag:], endMarker)
 				if endIdx >= 0 {
 					innerTpl := tpl[afterOpenTag : afterOpenTag+endIdx]
-					urlBudget := maxMustacheOutputBytes
-					if budget != nil {
-						urlBudget = *budget
-					}
-					innerRendered, err := evalMustacheBlockBounded(innerTpl, ctx, dotVal, depth+1, &urlBudget)
+					innerRendered, err := evalMustacheBlockWithStepsR82(innerTpl, ctx, dotVal, depth+1, budget, steps)
 					if err != nil {
 						return "", err
 					}
@@ -1808,7 +1828,7 @@ func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth 
 			truthy := exists && isMustacheTruthy(val)
 			if prefix == '^' {
 				if !truthy {
-					sub, err := evalMustacheBlockBounded(innerTpl, ctx, dotVal, depth+1, budget)
+					sub, err := evalMustacheBlockWithStepsR82(innerTpl, ctx, dotVal, depth+1, budget, steps)
 					if err != nil {
 						return "", err
 					}
@@ -1818,7 +1838,7 @@ func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth 
 				switch tv := val.(type) {
 				case []any:
 					for _, elem := range tv {
-						sub, err := evalMustacheBlockBounded(innerTpl, ctx, elem, depth+1, budget)
+						sub, err := evalMustacheBlockWithStepsR82(innerTpl, ctx, elem, depth+1, budget, steps)
 						if err != nil {
 							return "", err
 						}
@@ -1826,7 +1846,7 @@ func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth 
 					}
 				case []string:
 					for _, elem := range tv {
-						sub, err := evalMustacheBlockBounded(innerTpl, ctx, elem, depth+1, budget)
+						sub, err := evalMustacheBlockWithStepsR82(innerTpl, ctx, elem, depth+1, budget, steps)
 						if err != nil {
 							return "", err
 						}
@@ -1840,13 +1860,13 @@ func evalMustacheBlockBounded(tpl string, ctx map[string]any, dotVal any, depth 
 					for k, v := range tv {
 						mergedCtx[k] = v
 					}
-					sub, err := evalMustacheBlockBounded(innerTpl, mergedCtx, tv, depth+1, budget)
+					sub, err := evalMustacheBlockWithStepsR82(innerTpl, mergedCtx, tv, depth+1, budget, steps)
 					if err != nil {
 						return "", err
 					}
 					out.WriteString(sub)
 				default:
-					sub, err := evalMustacheBlockBounded(innerTpl, ctx, dotVal, depth+1, budget)
+					sub, err := evalMustacheBlockWithStepsR82(innerTpl, ctx, dotVal, depth+1, budget, steps)
 					if err != nil {
 						return "", err
 					}
@@ -4704,11 +4724,14 @@ func (s *Server) handleIndexOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(targets) > 0 {
 			var okAuth bool
-			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"write", "index", "create_doc", "manage"})
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
 			if !okAuth {
 				return
 			}
 		}
+	} else if !s.checkItemRBACR68(r, "_all", []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception", "action [indices:admin/open] is unauthorized")
+		return
 	}
 	s.mu.Lock()
 	for _, idx := range targets {
@@ -4745,11 +4768,14 @@ func (s *Server) handleIndexClose(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(targets) > 0 {
 			var okAuth bool
-			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"write", "index", "create_doc", "manage"})
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
 			if !okAuth {
 				return
 			}
 		}
+	} else if !s.checkItemRBACR68(r, "_all", []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception", "action [indices:admin/close] is unauthorized")
+		return
 	}
 	s.mu.Lock()
 	if s.closedIndices == nil {

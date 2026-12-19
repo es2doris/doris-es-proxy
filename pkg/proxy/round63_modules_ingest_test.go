@@ -263,6 +263,7 @@ func TestRound63_WP1_CatAllocationSnapshotStatusClusterInfoReindex(t *testing.T)
 }
 
 func TestRound63_WP2_MVT_SQL_EQL_Downsample_ESQL_SLM_ILM(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	defer func() { _ = srv.Close(context.Background()) }()
 	h := srv.Handler()
@@ -580,6 +581,7 @@ func TestRound63_WP2_MVT_SQL_EQL_Downsample_ESQL_SLM_ILM(t *testing.T) {
 }
 
 func TestRound63_WP3_TermvectorsPayloads_MLT_Percolator_Mustache(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	defer func() { _ = srv.Close(context.Background()) }()
 	h := srv.Handler()
@@ -816,6 +818,7 @@ func buildMinimalTestOLE2DocBase64(bodyText string) string {
 }
 
 func TestRound63_WP4_IngestWeekDate_Attachment_UserAgent_GrokGuard_Reroute_UBQ(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	defer func() { _ = srv.Close(context.Background()) }()
 	h := srv.Handler()
@@ -928,6 +931,7 @@ func TestRound63_WP4_IngestWeekDate_Attachment_UserAgent_GrokGuard_Reroute_UBQ(t
 }
 
 func TestRound63_WP5_HelperBranchCoverage(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	defer func() { _ = srv.Close(context.Background()) }()
 	h := srv.Handler()
@@ -1231,6 +1235,7 @@ func discoverRound63ModulesRestSpecDirs(root string) []string {
 }
 
 func TestRound63_OwnedConformanceCategories(t *testing.T) {
+	t.Parallel()
 	cacheDir := strings.TrimSpace(os.Getenv("CONFORMANCE_CACHE_DIR"))
 	catsEnv := strings.TrimSpace(os.Getenv("ROUND63_SUITE_CATS"))
 	if cacheDir == "" || catsEnv == "" {

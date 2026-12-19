@@ -118,16 +118,16 @@ func TestRound77Cov_TopupA_ESQLParseComparison(t *testing.T) {
 	if got := evalESQLExpr("num NOT IN (10, 20)", row); got != false {
 		t.Fatalf("num NOT IN miss = %v, want false", got)
 	}
-	if got := evalESQLExpr("nilval IN (1, 2)", row); got != false {
-		t.Fatalf("nilval IN = %v, want false", got)
+	if got := evalESQLExpr("nilval IN (1, 2)", row); got != nil {
+		t.Fatalf("nilval IN = %v, want nil (3VL)", got)
 	}
 
 	// LIKE / NOT LIKE / RLIKE / NOT RLIKE
 	if got := evalESQLExpr(`name LIKE "alpha%"`, row); got != true {
 		t.Fatalf("LIKE = %v, want true", got)
 	}
-	if got := evalESQLExpr(`nilval LIKE "a%"`, row); got != false {
-		t.Fatalf("nilval LIKE = %v, want false", got)
+	if got := evalESQLExpr(`nilval LIKE "a%"`, row); got != nil {
+		t.Fatalf("nilval LIKE = %v, want nil (3VL)", got)
 	}
 	if got := evalESQLExpr(`name NOT LIKE "beta%"`, row); got != true {
 		t.Fatalf("NOT LIKE = %v, want true", got)
@@ -138,14 +138,14 @@ func TestRound77Cov_TopupA_ESQLParseComparison(t *testing.T) {
 	if got := evalESQLExpr(`name RLIKE "alpha_[0-9]+"`, row); got != true {
 		t.Fatalf("RLIKE = %v, want true", got)
 	}
-	if got := evalESQLExpr(`nilval RLIKE ".*"`, row); got != false {
-		t.Fatalf("nilval RLIKE = %v, want false", got)
+	if got := evalESQLExpr(`nilval RLIKE ".*"`, row); got != nil {
+		t.Fatalf("nilval RLIKE = %v, want nil (3VL)", got)
 	}
 	if got := evalESQLExpr(`name NOT RLIKE "^beta"`, row); got != true {
 		t.Fatalf("NOT RLIKE = %v, want true", got)
 	}
-	if got := evalESQLExpr(`nilval NOT RLIKE "^beta"`, row); got != false {
-		t.Fatalf("nilval NOT RLIKE = %v, want false", got)
+	if got := evalESQLExpr(`nilval NOT RLIKE "^beta"`, row); got != nil {
+		t.Fatalf("nilval NOT RLIKE = %v, want nil (3VL)", got)
 	}
 	// NOT followed by unrelated token after parseAddSub restores savedPos
 	if got := evalESQLExpr("num NOT foo", row); got != int64(10) {
@@ -182,8 +182,8 @@ func TestRound77Cov_TopupA_ESQLParseComparison(t *testing.T) {
 	if got := evalESQLExpr("num > 5 && num < 20", row); got != true {
 		t.Fatalf("&& = %v, want true", got)
 	}
-	if got := evalESQLExpr("NOT nilval", row); got != false {
-		t.Fatalf("NOT nilval = %v, want false", got)
+	if got := evalESQLExpr("NOT nilval", row); got != nil {
+		t.Fatalf("NOT nilval = %v, want nil (3VL)", got)
 	}
 	if got := evalESQLExpr("-nilval", row); got != nil {
 		t.Fatalf("-nilval = %v, want nil", got)

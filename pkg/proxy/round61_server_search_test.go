@@ -69,6 +69,7 @@ func mustDecodeJSONDocR61Search(t *testing.T, raw string) map[string]any {
 // ============================================================================
 
 func TestR61Search_F11_KNNValidationAndNestedInnerHits(t *testing.T) {
+	t.Parallel()
 	knnReq := mustParseSearchReqR61Search(t, `{
 		"knn": {
 			"field": "chunks.vec",
@@ -215,6 +216,7 @@ func TestR61Search_F11_KNNValidationAndNestedInnerHits(t *testing.T) {
 // ============================================================================
 
 func TestR61Search_F13_UnifiedFetchStoredFieldsSyntheticAndIgnored(t *testing.T) {
+	t.Parallel()
 	// 1. `?force_synthetic_source=true` validation & reconstruction
 	unstoredTextSchema := mustCompileSchemaR61Search(t, "bad_synth", `{
 		"properties": {
@@ -716,6 +718,7 @@ func TestR61Search_F15_F16_ExactQuantilesPipelineMovingFnAndNestedTopHits(t *tes
 // ============================================================================
 
 func TestR61Search_F17_IntervalsEvalAndScoring(t *testing.T) {
+	t.Parallel()
 	ivSchema := mustCompileSchemaR61Search(t, "iv_idx", `{
 		"properties": {
 			"body": {"type": "text"},
@@ -774,6 +777,7 @@ func TestR61Search_F17_IntervalsEvalAndScoring(t *testing.T) {
 // ============================================================================
 
 func TestR61Search_F18_HighlightAndCompletionSuggest(t *testing.T) {
+	t.Parallel()
 	hlSchema := mustCompileSchemaR61Search(t, "hl_idx", `{
 		"_source": {"mode": "synthetic"},
 		"properties": {
@@ -945,6 +949,7 @@ func TestR61Search_F18_HighlightAndCompletionSuggest(t *testing.T) {
 // ============================================================================
 
 func TestR61Search_F19_PITCollapseProfileMatchedQueriesPercolateRankEval(t *testing.T) {
+	t.Parallel()
 	// 1. PIT validation & `_shard_doc` tie-breaker
 	pitReq := mustParseSearchReqR61Search(t, `{"pit": {"id": "pit-abc"}}`)
 	if st, errT, errR := validatePITWithIndexPathR61Search("my_idx", pitReq); st != http.StatusBadRequest || errT != "illegal_argument_exception" || !strings.Contains(errR, "[pit] cannot be used with index") {
@@ -1074,6 +1079,7 @@ func TestR61Search_F19_PITCollapseProfileMatchedQueriesPercolateRankEval(t *test
 // ============================================================================
 
 func TestR61Search_F24_F25_F26_F28_ScriptFieldsScriptScoreAndExplain(t *testing.T) {
+	t.Parallel()
 	srv, _ := newRound60MemoryServer(t, "8.15.5")
 	scSchema := mustCompileSchemaR61Search(t, "sc_idx", `{
 		"properties": {
@@ -1160,6 +1166,7 @@ func TestR61Search_F24_F25_F26_F28_ScriptFieldsScriptScoreAndExplain(t *testing.
 // ============================================================================
 
 func TestR61Search_ConcurrentRaceSafety(t *testing.T) {
+	t.Parallel()
 	sc := mustCompileSchemaR61Search(t, "race_idx", `{
 		"_source": {"mode": "synthetic"},
 		"properties": {

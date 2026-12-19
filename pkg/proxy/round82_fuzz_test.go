@@ -1,0 +1,122 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package proxy
+
+import (
+	"net/http"
+	"testing"
+)
+
+func FuzzRound82_MustacheStepBudget(f *testing.F) {
+	f.Add("{{#a}}{{#a}}{{x}}{{/a}}{{/a}}", "hello")
+	f.Add("{{#url}}{{x}}{{/url}}", "a b&c=1")
+	f.Add("{{!comment}}{{^empty}}ok{{/empty}}", "")
+	f.Fuzz(func(t *testing.T, tpl, val string) {
+		if len(tpl) > 512 {
+			tpl = tpl[:512]
+		}
+		if len(val) > 256 {
+			val = val[:256]
+		}
+		b := 4096
+		_, _ = evalMustacheBlockBounded(tpl, map[string]any{
+			"a": []any{1, 2, 3},
+			"x": val,
+		}, nil, 0, &b)
+	})
+}
+
+func FuzzRound82_RBACAllAndDataStreamRoutes(f *testing.F) {
+	f.Add("/_all/_mapping", "PUT")
+	f.Add("/_data_stream/_modify", "POST")
+	f.Add("/_data_stream/_promote/ds1", "POST")
+	f.Add("/idx-a/_ilm/retry", "POST")
+	f.Add("/_all/_downgrade", "POST")
+	f.Fuzz(func(t *testing.T, path, method string) {
+		if len(path) > 256 || len(path) == 0 || path[0] != '/' {
+			return
+		}
+		switch method {
+		case "GET", "POST", "PUT", "DELETE", "HEAD":
+		default:
+			method = "GET"
+		}
+		req, err := http.NewRequest(method, "http://127.0.0.1:9200"+path, nil)
+		_ = hasWildcardOrAllTargetR82(path)
+		if err == nil && req != nil {
+			_ = req.Method
+		}
+	})
+}
+
+func FuzzRound82_ESQLAndSQL3VL(f *testing.F) {
+	f.Add("NOT (n == 1)", "a", int64(1), true)
+	f.Add("1 NOT IN (2, n) OR msg == 'a'", "a", int64(0), false)
+	f.Add("msg LIKE 'a%' AND NOT (msg RLIKE 'z+')", "abc", int64(5), true)
+	f.Fuzz(func(t *testing.T, expr, msg string, n int64, isNull bool) {
+		if len(expr) > 256 {
+			expr = expr[:256]
+		}
+		if len(msg) > 128 {
+			msg = msg[:128]
+		}
+		row := map[string]any{"msg": msg}
+		if isNull {
+			row["n"] = nil
+		} else {
+			row["n"] = n
+		}
+		_ = evalESQLCond(expr, row)
+	})
+}
+
+func FuzzRound82_Doris4SearchDSLMemNotPrecedence(f *testing.F) {
+	f.Add("NOT foo AND bar", "bar baz", "body", "OR")
+	f.Add("(a OR NOT b) AND c", "a c", "body", "AND")
+	f.Add("NOT NOT x", "x", "body", "OR")
+	f.Fuzz(func(t *testing.T, dsl, text, col, op string) {
+		if len(dsl) > 256 {
+			dsl = dsl[:256]
+		}
+		if len(text) > 256 {
+			text = text[:256]
+		}
+		if col == "" || len(col) > 32 {
+			col = "body"
+		}
+		if op != "AND" {
+			op = "OR"
+		}
+		_ = evalDoris4SearchDSLR80Mem(map[string]any{col: text}, dsl, col, op)
+	})
+}
+
+func FuzzRound82_PPLWhereAndInjectHitsWindow(f *testing.F) {
+	f.Add("a <> 'x' AND b =~ 'foo.*'", "SELECT `_id`, `_version`, '' AS `_source`, `_score` FROM (SELECT `_id`, `_version` FROM t) s")
+	f.Add("c == 'y' OR d != 'z'", "SELECT `_id`, `_version`, `_source`, `_score` FROM t")
+	f.Fuzz(func(t *testing.T, ppl, sql string) {
+		if len(ppl) > 256 {
+			ppl = ppl[:256]
+		}
+		if len(sql) > 512 {
+			sql = sql[:512]
+		}
+		_ = rewritePPLWhereR73(ppl)
+		_, _ = injectHitsSelectColumns(sql, true, true)
+	})
+}

@@ -2241,12 +2241,19 @@ func (s *Server) callerHasDLSOrFLSOnIndexR69(r *http.Request, targetIdx string) 
 	if s == nil || r == nil || targetIdx == "" {
 		return false
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.callerHasDLSOrFLSOnIndexLockedR82(r, targetIdx)
+}
+
+func (s *Server) callerHasDLSOrFLSOnIndexLockedR82(r *http.Request, targetIdx string) bool {
+	if s == nil || r == nil || targetIdx == "" {
+		return false
+	}
 	p := securityPrincipalFromRequestR67(r)
 	if p == nil || p.isStaticAdmin {
 		return false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	if s.principalIsSuperuserLockedR67(p) {
 		return false
 	}
@@ -2460,7 +2467,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		}
 		return denyRBAC()
 	}
-	if len(segs) > 0 && strings.HasPrefix(segs[0], "_") {
+	if len(segs) > 0 && strings.HasPrefix(segs[0], "_") && segs[0] != "_all" {
 		// Top-level system/cluster/security/global route (default-deny).
 		switch segs[0] {
 		case "_security":
@@ -2603,11 +2610,40 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				return denyRBAC()
 			}
 			if len(segs) >= 2 && segs[1] != "" {
-				dsTarget := resolveESIndexDateMathR62Search(segs[1])
-				for _, rm := range roleMaps {
-					if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"create_index", "manage"}); ok {
-						s.mu.RUnlock()
-						return true
+				switch {
+				case segs[1] == "_modify":
+					for _, rm := range roleMaps {
+						if roleHasAnyIndexRoleEntryLockedR69(rm, []string{"manage"}) {
+							s.mu.RUnlock()
+							return true
+						}
+					}
+					return denyRBAC()
+				case (segs[1] == "_migrate" || segs[1] == "_promote") && len(segs) >= 3 && segs[2] != "":
+					dsTarget := resolveESIndexDateMathR62Search(segs[2])
+					for _, rm := range roleMaps {
+						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"manage"}); ok {
+							s.mu.RUnlock()
+							return true
+						}
+					}
+					return denyRBAC()
+				case len(segs) >= 3 && segs[2] == "_rollover":
+					dsTarget := resolveESIndexDateMathR62Search(segs[1])
+					for _, rm := range roleMaps {
+						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"manage"}); ok {
+							s.mu.RUnlock()
+							return true
+						}
+					}
+					return denyRBAC()
+				default:
+					dsTarget := resolveESIndexDateMathR62Search(segs[1])
+					for _, rm := range roleMaps {
+						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"create_index", "manage"}); ok {
+							s.mu.RUnlock()
+							return true
+						}
 					}
 				}
 			}
@@ -2983,19 +3019,6 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			}
 			return denyRBAC()
 
-		case "_all":
-			needed := []string{"write", "index", "create_index", "delete", "delete_index", "manage"}
-			if isReadMethod {
-				needed = []string{"read", "view_index_metadata"}
-			}
-			for _, rm := range roleMaps {
-				if s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, needed) {
-					s.mu.RUnlock()
-					return true
-				}
-			}
-			return denyRBAC()
-
 		default:
 			return denyRBAC()
 		}
@@ -3046,7 +3069,11 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		segs[1] == "_open" || segs[1] == "_close" || segs[1] == "_freeze" ||
 		segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
 		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split" ||
-		segs[1] == "_reload_search_analyzers"))
+		segs[1] == "_reload_search_analyzers" ||
+		segs[1] == "_downgrade" ||
+		(segs[1] == "_ilm" && !isReadMethod) ||
+		(segs[1] == "_upgrade" && !isReadMethod) ||
+		(segs[1] == "_searchable_snapshots" && !isReadMethod)))
 	isDocReadOp := (!isDorisManageEndpoint && isReadMethod) ||
 		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_percolate" || segs[1] == "_mpercolate" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
 		(len(segs) == 3 && (segs[1] == "_doc" || !isReservedActionEndpointSegment(segs[1])) && (segs[2] == "_search" || segs[2] == "_msearch" || segs[2] == "_percolate" || segs[2] == "_mpercolate" || segs[2] == "_mget" || segs[2] == "_count" || segs[2] == "_mtermvectors" || segs[2] == "_mtermvector"))
@@ -3108,7 +3135,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		}
 		return false
 	}
-	if strings.ContainsAny(rawTarget, "*?") {
+	if hasWildcardOrAllTargetR82(rawTarget) {
 		explicitOK := true
 		for _, alTok := range directTokens {
 			if !isTargetAuthorizedLocked(alTok) {
@@ -4923,6 +4950,18 @@ func extractSearchAppIndicesR76(raw any) []string {
 		appendTokens(iv)
 	}
 	return out
+}
+
+func hasWildcardOrAllTargetR82(rawTarget string) bool {
+	if strings.ContainsAny(rawTarget, "*?") {
+		return true
+	}
+	for _, tok := range strings.Split(rawTarget, ",") {
+		if strings.TrimSpace(tok) == "_all" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) isCallerUnauthorizedForSearchAppIndicesR81(r *http.Request, appName string, idxList []string) bool {

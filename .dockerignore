@@ -30,5 +30,8 @@ docs
 deploy
 examples
 scripts
+CHANGELOG.md
+docker-compose.yml
+.gitleaks.toml
 **/*_test.go
 **/testdata

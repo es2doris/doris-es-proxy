@@ -1251,6 +1251,18 @@ func (s *Server) handleModifyDataStreamR62Search(w http.ResponseWriter, r *http.
 						fmt.Sprintf("Validation Failed: 1: data_stream and index are required for [%s];", op))
 					return
 				}
+				if !s.checkItemRBACLockedR70(r, dsName, []string{"manage"}) || !s.checkItemRBACLockedR70(r, idxName, []string{"manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/data_stream/modify] is unauthorized for data_stream [%s] and index [%s]", dsName, idxName))
+					return
+				}
+				if op == "add_backing_index" && (!s.checkItemRBACLockedR70(r, idxName, []string{"read", "manage"}) || s.callerHasDLSOrFLSOnIndexLockedR82(r, idxName)) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/data_stream/modify] is unauthorized to attach index [%s] to data_stream [%s]", idxName, dsName))
+					return
+				}
 				if rawFS, hasFS := spec["failure_store"]; hasFS {
 					if _, okB := parseOptionalBoolAny(rawFS); !okB {
 						s.mu.Unlock()
@@ -1532,7 +1544,11 @@ func (s *Server) handleRolloverR62Search(w http.ResponseWriter, r *http.Request)
 
 	_ = s.syncCatalogFromBackend(r.Context())
 	s.mu.RLock()
-	dsObj, isDS := s.dataStreams[alias]
+	rawDS, isDS := s.dataStreams[alias]
+	var dsObj map[string]any
+	if isDS && rawDS != nil {
+		dsObj = deepCloneDocMap(rawDS)
+	}
 	s.mu.RUnlock()
 
 	if !isDS {
@@ -1582,6 +1598,11 @@ func (s *Server) handleRolloverR62Search(w http.ResponseWriter, r *http.Request)
 	if targetFailureStore {
 		s.mu.RLock()
 		curDS := s.dataStreams[alias]
+		if curDS == nil {
+			s.mu.RUnlock()
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+alias+"] missing")
+			return
+		}
 		var fsIndices []any
 		if fsMap, okFS := curDS["failure_store"].(map[string]any); okFS {
 			fsIndices, _ = fsMap["indices"].([]any)
@@ -1670,6 +1691,11 @@ func (s *Server) handleRolloverR62Search(w http.ResponseWriter, r *http.Request)
 		}
 		s.mu.Lock()
 		liveDS := s.dataStreams[alias]
+		if liveDS == nil {
+			s.mu.Unlock()
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+alias+"] missing")
+			return
+		}
 		liveDS["generation"] = nextGen
 		fsMap, _ := liveDS["failure_store"].(map[string]any)
 		if fsMap == nil {
@@ -1776,6 +1802,11 @@ func (s *Server) handleRolloverR62Search(w http.ResponseWriter, r *http.Request)
 
 	s.mu.Lock()
 	liveDS := s.dataStreams[alias]
+	if liveDS == nil {
+		s.mu.Unlock()
+		writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+alias+"] missing")
+		return
+	}
 	liveDS["generation"] = nextGen
 	preferILM, _ := liveDS["prefer_ilm"].(bool)
 	nextManagedBy, _ := liveDS["next_generation_managed_by"].(string)
@@ -1822,6 +1853,12 @@ func (s *Server) handleMigrateToDataStreamR62Search(w http.ResponseWriter, r *ht
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	s.mu.Lock()
+	if !s.checkItemRBACLockedR70(r, name, []string{"manage"}) {
+		s.mu.Unlock()
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/data_stream/migrate] is unauthorized for [%s]", name))
+		return
+	}
 	if _, alreadyDS := s.dataStreams[name]; alreadyDS {
 		s.mu.Unlock()
 		writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", "data_stream ["+name+"] already exists")
@@ -1833,6 +1870,14 @@ func (s *Server) handleMigrateToDataStreamR62Search(w http.ResponseWriter, r *ht
 		return
 	}
 	targets := append([]string(nil), s.aliases[name]...)
+	for _, tgt := range targets {
+		if !s.checkItemRBACLockedR70(r, tgt, []string{"manage"}) {
+			s.mu.Unlock()
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/data_stream/migrate] is unauthorized on index [%s]", tgt))
+			return
+		}
+	}
 	if len(targets) == 0 {
 		s.mu.Unlock()
 		writeESError(w, http.StatusNotFound, "index_not_found_exception", "alias ["+name+"] missing")

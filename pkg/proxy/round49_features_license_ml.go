@@ -2578,7 +2578,15 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 			}
 			indices := toStringSlice(df["indices"])
 			var matchedIndices []string
+			hasAuth := s.hasStaticAuthConfiguredR69() || s.hasDynamicSecurityLockedR67()
+			var unauthorizedConcrete string
 			for _, pat := range indices {
+				if hasAuth && !strings.ContainsAny(pat, "*?") && pat != "_all" {
+					if !s.checkItemRBACLockedR70(r, pat, []string{"read", "view_index_metadata", "manage"}) {
+						unauthorizedConcrete = pat
+						break
+					}
+				}
 				for idxName := range s.indices {
 					if pat == "_all" || matchWildcardPattern(pat, idxName) {
 						matchedIndices = append(matchedIndices, idxName)
@@ -2587,6 +2595,28 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 				if targets, okA := s.aliases[pat]; okA {
 					matchedIndices = append(matchedIndices, targets...)
 				}
+			}
+			if unauthorizedConcrete != "" {
+				s.mu.Unlock()
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:data/read/search] is unauthorized for index [%s]", unauthorizedConcrete))
+				return
+			}
+			if hasAuth && len(matchedIndices) > 0 {
+				var authMatched []string
+				for _, mIdx := range matchedIndices {
+					if s.checkItemRBACLockedR70(r, mIdx, []string{"read", "view_index_metadata", "manage"}) {
+						authMatched = append(authMatched, mIdx)
+					}
+				}
+				if len(authMatched) == 0 {
+					joined := strings.Join(indices, ",")
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:data/read/search] is unauthorized for index [%s]", joined))
+					return
+				}
+				matchedIndices = authMatched
 			}
 			if len(matchedIndices) == 0 && !allowNoIdx {
 				joined := strings.Join(indices, ",")
@@ -2598,6 +2628,7 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 				}
 				return
 			}
+			flsByIdxStart := s.effectiveFLSRulesLockedR82(r, matchedIndices, strings.Join(indices, ","))
 			// Check detector required fields have mappings on matched indices
 			if ac, ok := job["analysis_config"].(map[string]any); ok {
 				if dets, okD := ac["detectors"].([]any); okD && len(matchedIndices) > 0 {
@@ -2610,6 +2641,9 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 							}
 							hasMapping := false
 							for _, mIdx := range matchedIndices {
+								if rule, hasFLS := flsByIdxStart[mIdx]; hasFLS && !flsRuleAllowsFieldR74(fn, rule) {
+									continue
+								}
 								if idxS := s.indices[mIdx]; idxS != nil {
 									if _, okF := idxS.Fields[fn]; okF {
 										hasMapping = true

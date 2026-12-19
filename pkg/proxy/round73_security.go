@@ -296,12 +296,19 @@ func (s *Server) effectiveFLSRulesForTargetsR73(r *http.Request, targets []strin
 	if s == nil || r == nil || len(targets) == 0 {
 		return nil
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effectiveFLSRulesLockedR82(r, targets, rawTarget)
+}
+
+func (s *Server) effectiveFLSRulesLockedR82(r *http.Request, targets []string, rawTarget string) map[string]flsRuleR68 {
+	if s == nil || r == nil || len(targets) == 0 {
+		return nil
+	}
 	p := securityPrincipalFromRequestR67(r)
 	if p == nil || p.isStaticAdmin {
 		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	if s.principalIsSuperuserLockedR67(p) {
 		return nil
 	}

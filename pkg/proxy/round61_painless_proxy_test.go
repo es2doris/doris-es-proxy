@@ -30,6 +30,7 @@ import (
 )
 
 func TestRound61PainlessProxy_TopologicalRuntimeMappingsAndCycleDetection(t *testing.T) {
+	t.Parallel()
 	idxSchema := &schema.IndexSchema{
 		IndexName: "rt_test",
 		RawMapping: &esast.MappingSpec{
@@ -124,6 +125,7 @@ func TestRound61PainlessProxy_TopologicalRuntimeMappingsAndCycleDetection(t *tes
 }
 
 func TestRound61PainlessProxy_PrepareDocGuardsBooleanDupsFlattenedAndMeta(t *testing.T) {
+	t.Parallel()
 	fFalse := false
 	fTrue := true
 	idxSchema := &schema.IndexSchema{
@@ -200,6 +202,7 @@ func TestRound61PainlessProxy_PrepareDocGuardsBooleanDupsFlattenedAndMeta(t *tes
 }
 
 func TestRound61PainlessProxy_ScriptFieldsAndScriptScoreErrorEnvelopesAndExplain(t *testing.T) {
+	t.Parallel()
 	// 1. Compile error in script_fields ("while (true) {}") -> root_cause[0].type="script_exception", failed_shards[0].reason.caused_by.type="illegal_argument_exception"
 	compErr := painless.CompileValidate("while (true) {}")
 	status, payload := FormatScriptFieldsPhaseErrorRound61("test_idx", "bar", "while (true) {}", compErr)
@@ -250,6 +253,7 @@ func TestRound61PainlessProxy_ScriptFieldsAndScriptScoreErrorEnvelopesAndExplain
 }
 
 func TestRound61PainlessProxy_ContextsAPIStoredScriptGuardAndUpdateFieldsAPI(t *testing.T) {
+	t.Parallel()
 	ctxList := GetPainlessContextsPayloadRound61()["contexts"].([]string)
 	if len(ctxList) == 0 || ctxList[0] != "aggregation_selector" {
 		t.Fatalf("unexpected contexts list: %v", ctxList)

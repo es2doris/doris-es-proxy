@@ -1880,7 +1880,7 @@ func validateSingleFieldProperty(fullPath, fType string, prop esast.FieldPropert
 				return fmt.Errorf("mapper_parsing_exception: [bit] vectors require [dims] to be a multiple of 8 on field [%s], got [%d]", fullPath, dims)
 			}
 			switch sim {
-			case "", "l2_norm", "dot_product", "cosine", "max_inner_product":
+			case "", "l2", "l2_norm", "dot_product", "cosine", "max_inner_product":
 			default:
 				return fmt.Errorf("mapper_parsing_exception: unknown [similarity] [%s] on [%s] field [%s]", prop.Similarity, fType, fullPath)
 			}

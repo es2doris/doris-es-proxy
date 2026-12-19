@@ -4237,6 +4237,13 @@ func (s *Server) handleFreezeIndexRound57(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
+		if !okAuth {
+			return
+		}
+	}
 	if freeze {
 		hasCompat7 := false
 		for _, hdrName := range []string{"Accept", "Content-Type"} {

@@ -75,6 +75,7 @@ func doTestJSONReqR63(t *testing.T, h http.Handler, method, urlPath, body string
 // parallel goroutines hammer `PUT /_mapping`, `PUT /_settings`, `/_search` with per-request `runtime_mappings`
 // `lookup` + `indices_boost` + `significant_text`, and index-time mapped field scripts simultaneously under `-race`.
 func TestRound63ConcurrentRaceStress(t *testing.T) {
+	t.Parallel()
 	backend := NewMemoryBackend(false)
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetTargetESVersion("8.15.5")
@@ -332,6 +333,7 @@ func TestRound63ConcurrentRaceStress(t *testing.T) {
 
 // TestRound63TargetedConformanceHelper runs filtered upstream YAML specs when R63_SPEC_FILTER or -r63.filter is set.
 func TestRound63TargetedConformanceHelper(t *testing.T) {
+	t.Parallel()
 	filter := strings.TrimSpace(os.Getenv("R63_SPEC_FILTER"))
 	if filter == "" && r63SpecFilterFlag != nil {
 		filter = strings.TrimSpace(*r63SpecFilterFlag)
@@ -536,6 +538,7 @@ func TestRound63ShardRequestCacheAndStats(t *testing.T) {
 }
 
 func TestRound63DataStreamTSDBAndLifecycleHelpers(t *testing.T) {
+	t.Parallel()
 	backend := NewMemoryBackend(false)
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetTargetESVersion("8.15.5")
@@ -731,6 +734,7 @@ func TestRound63DataStreamTSDBAndLifecycleHelpers(t *testing.T) {
 }
 
 func TestRound63SearchHighlightSortAndAggUnitCoverage(t *testing.T) {
+	t.Parallel()
 	backend := NewMemoryBackend(false)
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetTargetESVersion("8.15.5")
@@ -993,6 +997,7 @@ func TestRound63SearchHighlightSortAndAggUnitCoverage(t *testing.T) {
 }
 
 func TestRound63DeepBranchUnitCoverage(t *testing.T) {
+	t.Parallel()
 	backend := NewMemoryBackend(false)
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetTargetESVersion("8.15.5")

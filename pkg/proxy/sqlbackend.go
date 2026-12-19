@@ -327,10 +327,17 @@ func isDorisSchemaChangeRetryableError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "schema_change") ||
+		strings.Contains(msg, "schema change") ||
 		strings.Contains(msg, "is not normal") ||
 		strings.Contains(msg, "doing schema change") ||
+		strings.Contains(msg, "cannot do schema change") ||
 		strings.Contains(msg, "alter job") ||
+		strings.Contains(msg, "being altered") ||
+		strings.Contains(msg, "altering") ||
+		strings.Contains(msg, "state is rollup") ||
+		strings.Contains(msg, "tablet state is") ||
 		strings.Contains(msg, "table state is") ||
+		strings.Contains(msg, "metadata is busy") ||
 		strings.Contains(msg, "not normal") ||
 		strings.Contains(msg, "schema change is running") ||
 		strings.Contains(msg, "unfinished alter") ||
@@ -1570,6 +1577,11 @@ func injectHitsSelectColumns(q string, includeRawDoc, includeRouting bool) (stri
 			needRawDoc := includeRawDoc && !hasRawDoc
 			needRouting := includeRouting && !hasRouting
 			out.WriteString(matchedNeedle)
+			wrapsWindowNoSrc := matchedNeedle == needleEmpty && selectBlockWrapsNestedHitsSelect(rest, "SELECT `_id`, `_version`, ")
+			if wrapsWindowNoSrc {
+				needRawDoc = false
+				needRouting = false
+			}
 			if needRawDoc || needRouting {
 				wrapsNested := selectBlockWrapsNestedHitsSelect(rest, needleFull) ||
 					selectBlockWrapsNestedHitsSelect(rest, needleEmpty)
@@ -2562,7 +2574,11 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	safeTable := sanitizeAndEscapeDorisIdent(table)
-	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, "WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1")
+	whereClause := "WHERE `_id` = ? LIMIT 1"
+	if strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
+		whereClause = "WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1"
+	}
+	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, whereClause)
 	rows, sawVariantErr, sawDeleteSignErr, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, id)
 	if err != nil {
 		return nil, false, err
@@ -2662,7 +2678,11 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 		args[i] = id
 	}
 	inClause := strings.Join(placeholders, ",")
-	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, fmt.Sprintf("WHERE `_id` IN (%s) ORDER BY `_version` ASC", inClause))
+	whereClause := fmt.Sprintf("WHERE `_id` IN (%s)", inClause)
+	if strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
+		whereClause = fmt.Sprintf("WHERE `_id` IN (%s) ORDER BY `_version` ASC", inClause)
+	}
+	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, whereClause)
 	rows, sawVariantErr, sawDeleteSignErr, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, args...)
 	if err != nil {
 		return err

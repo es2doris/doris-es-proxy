@@ -47,9 +47,16 @@ repos:
 
       - id: asf-headers
         name: ASF-2.0 license header check
-        entry: bash -c 'missing=0; for f in $(git ls-files "*.go" "*.yml" "*.yaml" "*.sh"); do [ -f "$f" ] || continue; case "$f" in deploy/helm/doris-es-proxy/templates/*) continue ;; esac; head -n 10 "$f" | grep -q "Apache License, Version 2.0" || { echo "Missing ASF-2.0 header: $f"; missing=1; }; done; exit "$missing"'
+        entry: bash scripts/check-asf-headers.sh
         language: system
         files: '\.(go|yml|yaml|sh)$'
+        pass_filenames: false
+
+      - id: helm-lint
+        name: Helm chart lint
+        entry: bash -c 'helm lint deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null'
+        language: system
+        files: '^deploy/helm/'
         pass_filenames: false
 
       - id: actionlint

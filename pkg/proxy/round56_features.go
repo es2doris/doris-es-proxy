@@ -1000,6 +1000,14 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 					}
 					if fn != "" {
 						ngramFieldSet[fn] = true
+						if len(ngramSpecs) >= 32 {
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "too many n_gram_encoding processors in preview")
+							return
+						}
+						if len(ngs) > 16 {
+							writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "too many n_grams entries in n_gram_encoding processor")
+							return
+						}
 						ngramSpecs = append(ngramSpecs, ngramSpec{field: fn, featurePrefix: pref, length: ngLen, ngrams: ngs})
 					}
 				}
@@ -1041,6 +1049,7 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 						}
 						fv[k] = fmt.Sprintf("%v", v)
 					}
+					ngramTotalKeys := 0
 					for _, spec := range ngramSpecs {
 						rawText := strVal(srcDoc[spec.field])
 						runes := []rune(rawText)
@@ -1052,9 +1061,14 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 							if limit <= 0 || limit > len(runes)-n+1 {
 								limit = len(runes) - n + 1
 							}
+							if limit > 0 && ngramTotalKeys+limit > 4096 {
+								writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "n_gram_encoding preview key budget exceeded")
+								return
+							}
 							for pos := 0; pos < limit; pos++ {
 								key := fmt.Sprintf("%s.%d%d", spec.featurePrefix, n, pos)
 								fv[key] = string(runes[pos : pos+n])
+								ngramTotalKeys++
 							}
 						}
 					}
@@ -1150,23 +1164,37 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			"scaled_float": "numerical", "short": "numerical", "text": "categorical",
 			"unsigned_long": "numerical",
 		}
-		idxSel := map[string]any{}
-		var fieldSelection []any
-		var includedNames []string
-		for _, si := range splitMLCommaList(srcIdx) {
+		rawExplainSrcIndices := splitMLCommaList(srcIdx)
+		for _, si := range rawExplainSrcIndices {
 			s.mu.RLock()
-			idxS := s.indices[si]
 			_, exists := s.indices[si]
 			s.mu.RUnlock()
 			if !exists {
 				writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", si))
 				return
 			}
+		}
+		authExplainIndices, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, srcIdx, rawExplainSrcIndices, []string{"read", "view_index_metadata", "manage"})
+		if !okAuth {
+			return
+		}
+		flsByIdxExplain := s.effectiveFLSRulesForTargetsR73(r, authExplainIndices, srcIdx)
+		idxSel := map[string]any{}
+		var fieldSelection []any
+		var includedNames []string
+		for _, si := range authExplainIndices {
+			s.mu.RLock()
+			idxS := s.indices[si]
+			s.mu.RUnlock()
+			flsRule, hasFLS := flsByIdxExplain[si]
 			idxSel[si] = map[string]any{"included": true}
 			if idxS != nil {
 				var fNames []string
 				for fname := range idxS.Fields {
 					if strings.HasPrefix(fname, "_") {
+						continue
+					}
+					if hasFLS && !flsRuleAllowsFieldR74(fname, flsRule) {
 						continue
 					}
 					fNames = append(fNames, fname)
@@ -1293,6 +1321,30 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			if !ok {
 				return
 			}
+			if rawDest, hasDest := body["dest"]; hasDest && rawDest != nil {
+				s.mu.RLock()
+				jobSnap, snapOK := s.mlDataFrameAnalytics[id]
+				var curSrcIdx, curState string
+				if snapOK && jobSnap != nil {
+					curSrcIdx = extractMLSourceIndex(func() map[string]any { m, _ := jobSnap["source"].(map[string]any); return m }())
+					curState = strVal(jobSnap["_state"])
+				}
+				s.mu.RUnlock()
+				if !snapOK || jobSnap == nil {
+					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "Unknown data_frame_analytics job ["+id+"]")
+					return
+				}
+				if curState == "started" {
+					writeESError(w, http.StatusBadRequest, "status_exception", "Cannot update data_frame_analytics job ["+id+"] while running")
+					return
+				}
+				dm, _ := rawDest.(map[string]any)
+				newDestIdx := strings.TrimSpace(strVal(dm["index"]))
+				if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, curSrcIdx, newDestIdx, "ml/data_frame_analytics"); rbacSt != 0 {
+					writeESError(w, rbacSt, rbacET, rbacER)
+					return
+				}
+			}
 			s.mu.Lock()
 			job, exists := s.mlDataFrameAnalytics[id]
 			if !exists || job == nil {
@@ -1361,6 +1413,10 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			srcIdx := extractMLSourceIndex(srcMap)
 			destIdx, _ := destMap["index"].(string)
 			destIdx = strings.TrimSpace(destIdx)
+			if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, srcIdx, destIdx, "ml/data_frame_analytics"); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
 
 			// Verify concrete source indices exist before start
 			s.mu.RLock()
@@ -4236,9 +4292,15 @@ func (p *esqlParser) parseOr() any {
 				p.next()
 			}
 			right := p.parseAnd()
-			lb, _ := left.(bool)
-			rb, _ := right.(bool)
-			left = lb || rb
+			lb, lok := left.(bool)
+			rb, rok := right.(bool)
+			if (lok && lb) || (rok && rb) {
+				left = true
+			} else if lok && rok && !lb && !rb {
+				left = false
+			} else {
+				left = nil
+			}
 		} else {
 			break
 		}
@@ -4254,9 +4316,15 @@ func (p *esqlParser) parseAnd() any {
 				p.next()
 			}
 			right := p.parseNot()
-			lb, _ := left.(bool)
-			rb, _ := right.(bool)
-			left = lb && rb
+			lb, lok := left.(bool)
+			rb, rok := right.(bool)
+			if (lok && !lb) || (rok && !rb) {
+				left = false
+			} else if lok && rok && lb && rb {
+				left = true
+			} else {
+				left = nil
+			}
 		} else {
 			break
 		}
@@ -4279,9 +4347,12 @@ func (p *esqlParser) parseNot() any {
 			return nil
 		}
 		if v == nil {
-			return false
+			return nil
 		}
-		bv, _ := v.(bool)
+		bv, okB := v.(bool)
+		if !okB {
+			return nil
+		}
 		return !bv
 	}
 	return p.parseComparison()
@@ -4308,11 +4379,14 @@ func (p *esqlParser) parseComparison() any {
 			negIn = true
 		} else if p.matchIdentCI("LIKE") {
 			pat := p.parseAddSub()
-			return left != nil && pat != nil && !matchESQLLike(fmt.Sprintf("%v", left), fmt.Sprintf("%v", pat))
+			if left == nil || pat == nil {
+				return nil
+			}
+			return !matchESQLLike(fmt.Sprintf("%v", left), fmt.Sprintf("%v", pat))
 		} else if p.matchIdentCI("RLIKE") {
 			pat := p.parseAddSub()
 			if left == nil || pat == nil {
-				return false
+				return nil
 			}
 			re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pat))
 			return err == nil && !re.MatchString(fmt.Sprintf("%v", left))
@@ -4337,31 +4411,39 @@ func (p *esqlParser) parseComparison() any {
 			}
 		}
 		if left == nil {
-			return false
+			return nil
 		}
 		found := false
+		sawNull := false
 		for _, it := range items {
-			if it != nil && compareESQLValues(left, it) == 0 {
+			if it == nil {
+				sawNull = true
+				continue
+			}
+			if compareESQLValues(left, it) == 0 {
 				found = true
 				break
 			}
 		}
-		if negIn {
-			return !found
+		if found {
+			return !negIn
 		}
-		return found
+		if sawNull {
+			return nil
+		}
+		return negIn
 	}
 	if p.matchIdentCI("LIKE") {
 		pat := p.parseAddSub()
 		if left == nil || pat == nil {
-			return false
+			return nil
 		}
 		return matchESQLLike(fmt.Sprintf("%v", left), fmt.Sprintf("%v", pat))
 	}
 	if p.matchIdentCI("RLIKE") {
 		pat := p.parseAddSub()
 		if left == nil || pat == nil {
-			return false
+			return nil
 		}
 		re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pat))
 		return err == nil && re.MatchString(fmt.Sprintf("%v", left))
@@ -5789,6 +5871,18 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			}
 			if len(nextCols) > 0 {
 				colOrder = nextCols
+				for ri, rRow := range rows {
+					if rRow == nil {
+						continue
+					}
+					kept := make(map[string]any, len(seenKeep))
+					for k := range seenKeep {
+						if v, ok := rRow[k]; ok {
+							kept[k] = v
+						}
+					}
+					rows[ri] = kept
+				}
 			}
 
 		case esqlStageHasKeyword(upper, "DROP") && len(st) > 4:

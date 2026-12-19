@@ -216,7 +216,7 @@ func TestRound78_GetDocByID_SourceDisabledWithoutRawDoc(t *testing.T) {
 		if strings.Contains(query, "_raw_doc") || strings.Contains(query, "_routing") || strings.Contains(query, "__DORIS_DELETE_SIGN__") {
 			return round68SQLSpec{err: errors.New("Unknown column in field list")}
 		}
-		if strings.Contains(query, "ORDER BY `_version`") {
+		if strings.Contains(query, "WHERE `_id` = ?") {
 			if len(args) > 0 && args[0].Value == "missing_doc" {
 				return round68SQLSpec{
 					cols: []string{"_id", "_version", "_source"},

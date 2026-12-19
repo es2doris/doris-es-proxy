@@ -1481,7 +1481,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		if strings.EqualFold(slResp.Status, "Label Already Exists") {
 			existingStatus := strings.ToUpper(strings.TrimSpace(slResp.ExistingJobStatus))
 			switch existingStatus {
-			case "VISIBLE":
+			case "VISIBLE", "FINISHED":
 				if attempt > 1 {
 					return nil
 				}
@@ -1505,6 +1505,15 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				if pollState != "VISIBLE" && attempt < maxAttempts {
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
 					continue
+				}
+			case "RUNNING":
+				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
+				if pollState == "VISIBLE" && attempt > 1 {
+					if resp.Request != nil && resp.Request.URL != nil &&
+						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
+						c.recordDiscoveredRedirectBE(streamLoadNormalizedBase(resp.Request.URL), feBaseSet)
+					}
+					return nil
 				}
 			case "PREPARE":
 				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)

@@ -25,7 +25,11 @@ metadata:
   labels:
     {{- include "doris-es-proxy.labels" . | nindent 4 }}
 spec:
+{{- if not (kindIs "invalid" .Values.podDisruptionBudget.maxUnavailable) }}
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+{{- else if not (kindIs "invalid" .Values.podDisruptionBudget.minAvailable) }}
   minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+{{- end }}
   selector:
     matchLabels:
       {{- include "doris-es-proxy.selectorLabels" . | nindent 6 }}
