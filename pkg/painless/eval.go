@@ -4357,7 +4357,7 @@ func EvalFilter(sourceMap map[string]any, scriptSource string, params map[string
 		if f, ok := toFloat64(v); ok {
 			return f != 0, nil
 		}
-		return fmt.Sprintf("%v", v) == "true", nil
+		return FormatValueSafe(v) == "true", nil
 	}
 }
 
