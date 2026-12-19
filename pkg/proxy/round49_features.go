@@ -2365,7 +2365,7 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 						if pm, okM := pv.(map[string]any); okM {
 							cp := deepCloneDocMap(pm)
 							s.pipelines[pk] = cp
-							restoredPipes[pk] = cp
+							restoredPipes[pk] = deepCloneDocMap(cp)
 						}
 					}
 				}
@@ -2377,7 +2377,7 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 						if cm, okM := cv.(map[string]any); okM {
 							cp := deepCloneDocMap(cm)
 							s.componentTemplates[ck] = cp
-							restoredCTs[ck] = cp
+							restoredCTs[ck] = deepCloneDocMap(cp)
 						}
 					}
 				}
@@ -2411,29 +2411,6 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 					"total":      shardCount,
 					"failed":     0,
 					"successful": shardCount,
-				},
-			},
-		})
-	case "_status":
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"snapshots": []any{
-				map[string]any{
-					"snapshot":   snap,
-					"repository": repo,
-					"uuid":       snap + "-uuid",
-					"state":      "SUCCESS",
-					"shards_stats": map[string]any{
-						"initializing": 0,
-						"started":      0,
-						"finalizing":   0,
-						"done":         1,
-						"failed":       0,
-						"total":        1,
-					},
 				},
 			},
 		})
@@ -4105,11 +4082,6 @@ func (s *Server) validateTransformConfigBodyR65(w http.ResponseWriter, r *http.R
 		seenFields := make(map[string]string)
 		if gbMap, okGB := pivotCfg["group_by"].(map[string]any); okGB {
 			for gk, rawG := range gbMap {
-				if prev, dup := seenFields[gk]; dup {
-					writeESError(w, http.StatusBadRequest, "validation_exception",
-						fmt.Sprintf("Validation Failed: 1: duplicate field [%s] detected (previously defined in [%s]);", gk, prev))
-					return nil, false
-				}
 				seenFields[gk] = "group_by"
 				if gm, okGM := rawG.(map[string]any); okGM && gm != nil {
 					if termsM, okTM := gm["terms"].(map[string]any); okTM && termsM != nil {

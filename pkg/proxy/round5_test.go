@@ -31,6 +31,7 @@ import (
 )
 
 func TestRound5_P0_CompositeHistogram_MatchBoolPrefix_BackslashQuote_NestedMultiValued(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -233,6 +234,7 @@ func TestRound5_P0_CompositeHistogram_MatchBoolPrefix_BackslashQuote_NestedMulti
 }
 
 func TestRound5_P1_SourceFilter_PipelineAggs_TermsLookup_Coalescer_And_ArrayAggs(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	srv.SetBulkCoalesce(200*time.Millisecond, 8*1024*1024)
@@ -422,6 +424,7 @@ func TestRound5_P1_SourceFilter_PipelineAggs_TermsLookup_Coalescer_And_ArrayAggs
 }
 
 func TestRound5_P1_P2_Lucene_WireFormat_Templates_ILM_Scroll(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	srv.SetAuth("elastic", "secret", "")

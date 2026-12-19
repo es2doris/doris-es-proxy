@@ -439,6 +439,7 @@ func TestRound62Admin_F4_F5_F7_F25_IndicesFieldCapsSyntheticSourceAndSQLIdent(t 
 }
 
 func TestRound62Admin_F28_ScrollBoundsExpiryAndStateCaps(t *testing.T) {
+	t.Parallel()
 	srv, h := newR62AdminTestServer(t, "es_compat", "8.15.5")
 
 	_, _, _, _ = doR62AdminReq(t, h, http.MethodPut, "/scr_idx", `{"mappings":{"properties":{"n":{"type":"long"}}}}`, nil)

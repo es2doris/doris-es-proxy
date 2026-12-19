@@ -57,7 +57,7 @@ coverage:
 	go tool cover -func=coverage.out | tail -1
 
 helm-lint:
-	helm lint deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null
+	helm lint --strict deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null
 
 test-e2e:
 	DORIS_E2E_DSN="$(DORIS_E2E_DSN)" DORIS_E2E_HTTP="$(DORIS_E2E_HTTP)" go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -v ./e2e -run TestLiveApacheDoris_E2E

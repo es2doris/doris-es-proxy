@@ -170,19 +170,19 @@ func valuesEqualWithBudgetR78(a, b any, sourceMap, params map[string]any, depth 
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep, budget)
 			}
 			return valuesEqualWithBudgetR78(x, y, sourceMap, params, depth+depthStep+1)
 		}
-		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0)
+		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0, newWalkBudgetR83())
 	}
 	if _, okB := b.([]any); okB {
 		return false
@@ -192,19 +192,19 @@ func valuesEqualWithBudgetR78(a, b any, sourceMap, params map[string]any, depth 
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep, budget)
 			}
 			return valuesEqualWithBudgetR78(x, y, sourceMap, params, depth+depthStep+1)
 		}
-		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0)
+		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0, newWalkBudgetR83())
 	}
 	if _, okB := b.(map[string]any); okB {
 		return false
@@ -618,13 +618,28 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 			if math.IsInf(f, -1) || f <= float64(math.MinInt32) {
 				return int64(math.MinInt32), true, nil
 			}
-			return int64(math.Floor(f + 0.5)), true, nil
+			f32 := float32(f)
+			// Match JDK Math.round(float) (JDK-6430675: 0.49999997f -> 0, -0.5f -> 0).
+			if math.Abs(float64(f32)) >= float64(1<<23) {
+				return int64(f32), true, nil
+			}
+			if f32 == 0.49999997 {
+				return int64(0), true, nil
+			}
+			return int64(math.Floor(float64(f32) + 0.5)), true, nil
 		}
 		if math.IsInf(f, 1) || f >= float64(math.MaxInt64) {
 			return int64(math.MaxInt64), true, nil
 		}
 		if math.IsInf(f, -1) || f <= float64(math.MinInt64) {
 			return int64(math.MinInt64), true, nil
+		}
+		// Match JDK Math.round(double) (JDK-6430675: 0.49999999999999994 -> 0, -0.5 -> 0).
+		if math.Abs(f) >= float64(1<<52) {
+			return int64(f), true, nil
+		}
+		if f == 0.49999999999999994 {
+			return int64(0), true, nil
 		}
 		return int64(math.Floor(f + 0.5)), true, nil
 	case "Math.floor", "Math.ceil", "Math.rint", "Math.sqrt",
@@ -1344,7 +1359,7 @@ func evalRegexMatchPainlessErr(lhsVal, rhsVal any, isRegexLit, fullMatch bool) (
 			message: "Cannot invoke regex match on null",
 		}
 	}
-	lhsStr := fmt.Sprintf("%v", lhsVal)
+	lhsStr := FormatValueSafe(lhsVal)
 	if pp, ok := rhsVal.(*painlessPattern); ok && pp != nil && pp.re != nil {
 		if fullMatch {
 			re, err := compileBoundedWrappedRegexRound61("^(?:", pp.re.String(), ")$")
@@ -1358,7 +1373,7 @@ func evalRegexMatchPainlessErr(lhsVal, rhsVal any, isRegexLit, fullMatch bool) (
 		}
 		return pp.re.MatchString(lhsStr), nil
 	}
-	pat := fmt.Sprintf("%v", rhsVal)
+	pat := FormatValueSafe(rhsVal)
 	trimmedPat := strings.TrimSpace(pat)
 	if isRegexLit || isRawRegexLiteralPainless(trimmedPat) {
 		if pp, ok, err := parseRegexLiteralWithFlagsRound58(trimmedPat); ok {
@@ -1593,7 +1608,7 @@ func evalJavaTimeFactoryRound58(fnName string, args []string, sourceMap, params 
 		if fv, ok := toFloat64(v); ok {
 			return int64(fv), nil
 		}
-		return 0, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid numeric temporal value: %v", v)}
+		return 0, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid numeric temporal value: %s", FormatValueSafe(v))}
 	}
 
 	evalInts := func(indices ...int) ([]int64, error) {
@@ -1634,7 +1649,7 @@ func evalJavaTimeFactoryRound58(fnName string, args []string, sourceMap, params 
 		if mi := parseMonthIndexPainless(v); mi >= 1 && mi <= 12 {
 			return mi, nil
 		}
-		return 0, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid value for MonthOfYear: %v", v)}
+		return 0, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid value for MonthOfYear: %s", FormatValueSafe(v))}
 	}
 
 	switch fnName {
@@ -1936,7 +1951,7 @@ func evalJavaTimeFactoryRound58(fnName string, args []string, sourceMap, params 
 }
 
 func parseStrictZoneOrOffsetLocRound58(zVal any, requireOffset bool) (*time.Location, error) {
-	s := strings.TrimSpace(fmt.Sprintf("%v", zVal))
+	s := strings.TrimSpace(FormatValueSafe(zVal))
 	if requireOffset {
 		u := strings.ToUpper(s)
 		isOffsetForm := u == "Z" || u == "UTC" || u == "GMT" || u == "UT" ||
@@ -1947,7 +1962,7 @@ func parseStrictZoneOrOffsetLocRound58(zVal any, requireOffset bool) (*time.Loca
 		if !isOffsetForm {
 			return nil, &painlessExceptionError{
 				exType:  "DateTimeException",
-				message: fmt.Sprintf("Invalid ZoneOffset: %v", zVal),
+				message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(zVal)),
 			}
 		}
 	}
@@ -1960,7 +1975,7 @@ func parseStrictZoneOrOffsetLocRound58(zVal any, requireOffset bool) (*time.Loca
 	if requireOffset {
 		return nil, &painlessExceptionError{
 			exType:  "DateTimeException",
-			message: fmt.Sprintf("Invalid ZoneOffset: %v", zVal),
+			message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(zVal)),
 		}
 	}
 	if s == "" {
@@ -2162,7 +2177,7 @@ func evalStringCharAtOrCodePointRound58(s string, argVal any, asCodePoint bool) 
 		}
 	}
 	if !ok {
-		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Invalid index: %v", argVal)}
+		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Invalid index: %s", FormatValueSafe(argVal))}
 	}
 	idx := int(iv)
 	runes := []rune(s)

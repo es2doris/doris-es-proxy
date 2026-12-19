@@ -141,6 +141,7 @@ func (m *mockDorisBackend) StreamLoad(_ context.Context, _ string, ndjson []byte
 }
 
 func TestEndToEnd_OpenMetadataLifecycle_CreateIndex_Bulk_Update_Search(t *testing.T) {
+	t.Parallel()
 	backend := newMockDorisBackend()
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -235,6 +236,7 @@ func TestEndToEnd_OpenMetadataLifecycle_CreateIndex_Bulk_Update_Search(t *testin
 }
 
 func TestNormalizeDorisSQL_RewritesArrayExistsToBooleanScalar(t *testing.T) {
+	t.Parallel()
 	in := "SELECT * FROM `db`.`tbl` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (array_exists(_el -> (json_extract_string(_el, '$.name') = 'user_id') AND (json_extract_string(_el, '$.dataType') = 'INT'), `n__columns`))"
 	got := normalizeDorisSQL(in)
 	want := "SELECT * FROM `db`.`tbl` WHERE (array_contains(array_exists(_el -> (json_extract_string(_el, '$.name') = 'user_id') AND (json_extract_string(_el, '$.dataType') = 'INT'), IFNULL(`n__columns`, CAST([] AS ARRAY<STRING>))), true))"
@@ -244,6 +246,7 @@ func TestNormalizeDorisSQL_RewritesArrayExistsToBooleanScalar(t *testing.T) {
 }
 
 func TestStreamLoadClient_RedirectAuthAndErrorHandling(t *testing.T) {
+	t.Parallel()
 	var beGotAuth string
 	var beStatus = "Success"
 	var beFiltered int64
@@ -435,6 +438,7 @@ func TestDorisSQLBackend_AllMethods(t *testing.T) {
 }
 
 func TestServerAllRESTEndpointsAndShadowVerification(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(true)
 	srv := NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 
@@ -566,6 +570,7 @@ func TestServerAllRESTEndpointsAndShadowVerification(t *testing.T) {
 }
 
 func TestCriticalBugs_FieldPromoteBackfill_MultiIndexSortAndAggs_IngestPipeline_DynamicMultiValued(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -819,6 +824,7 @@ func TestCriticalBugs_FieldPromoteBackfill_MultiIndexSortAndAggs_IngestPipeline_
 }
 
 func TestServer_DeepEvalProtocolAndMultiIndexFixes(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("logs_db", NewMemoryBackend(true), transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -923,6 +929,7 @@ func TestServer_DeepEvalProtocolAndMultiIndexFixes(t *testing.T) {
 }
 
 func TestObservabilityTracePropagationStreamLoadRetryAndHelmChart(t *testing.T) {
+	t.Parallel()
 	// 1. SQL Trace comment propagation & sanitization
 	ctx := WithTraceMeta(context.Background(), TraceMeta{
 		Traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
@@ -1008,6 +1015,7 @@ func TestObservabilityTracePropagationStreamLoadRetryAndHelmChart(t *testing.T) 
 }
 
 func TestClientSDKKibanaDiscoverAndGrafanaLogsCompat(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("logs_db", NewMemoryBackend(true), transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -1144,6 +1152,7 @@ func TestClientSDKKibanaDiscoverAndGrafanaLogsCompat(t *testing.T) {
 }
 
 func TestBulkCoalescerAndQueryResultCache(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("logs_db", NewMemoryBackend(true), transpiler.TranspilerOptions{})
 	srv.SetBulkCoalesce(150*time.Millisecond, 64*1024)
 	srv.SetQueryCacheTTL(5*time.Second, 8)
@@ -1246,6 +1255,7 @@ func TestBulkCoalescerAndQueryResultCache(t *testing.T) {
 }
 
 func TestInboundAuthMiddlewareAndRound3DeepEvalFixes(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("logs_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	srv.SetAuth("elastic", "s3cr3t!", "my-raw-api-key")
 	srv.SetQueryCacheTTL(10*time.Second, 32)

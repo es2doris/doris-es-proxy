@@ -216,21 +216,13 @@ func (s *Server) handleDataStreamLifecycle(w http.ResponseWriter, r *http.Reques
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 			return
 		}
-		s.mu.Lock()
-		ds, exists := s.dataStreams[name]
-		if !exists || ds == nil {
-			s.mu.Unlock()
-			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
-			return
-		}
-		s.mu.Unlock()
 		if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, name, []string{"manage"}) {
 			writeESError(w, http.StatusForbidden, "security_exception",
 				fmt.Sprintf("action [indices:admin/data_stream/lifecycle/put] is unauthorized for data stream [%s]", name))
 			return
 		}
 		s.mu.Lock()
-		ds, exists = s.dataStreams[name]
+		ds, exists := s.dataStreams[name]
 		if !exists || ds == nil {
 			s.mu.Unlock()
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
@@ -245,6 +237,19 @@ func (s *Server) handleDataStreamLifecycle(w http.ResponseWriter, r *http.Reques
 	case http.MethodGet, http.MethodHead:
 		expandWildcards := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("expand_wildcards")))
 		includeDefaults := isTruthyBoolQueryParam(r, "include_defaults")
+		if s.hasAuthConfiguredR68() && name != "" && name != "*" && name != "_all" {
+			for _, part := range strings.Split(name, ",") {
+				part = strings.TrimSpace(part)
+				if part == "" || part == "_all" || strings.HasPrefix(part, "-") || strings.ContainsAny(part, "*?") {
+					continue
+				}
+				if !s.checkItemRBACR68(r, part, []string{"read", "view_index_metadata", "manage"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/data_stream/lifecycle/get] is unauthorized for data stream [%s]", part))
+					return
+				}
+			}
+		}
 		s.mu.RLock()
 		if expandWildcards != "none" && name != "" && name != "*" && name != "_all" {
 			for _, part := range strings.Split(name, ",") {
@@ -348,21 +353,13 @@ func (s *Server) handleDataStreamLifecycle(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusOK, resp)
 
 	case http.MethodDelete:
-		s.mu.Lock()
-		ds, exists := s.dataStreams[name]
-		if !exists || ds == nil {
-			s.mu.Unlock()
-			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
-			return
-		}
-		s.mu.Unlock()
 		if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, name, []string{"delete_index", "manage"}) {
 			writeESError(w, http.StatusForbidden, "security_exception",
 				fmt.Sprintf("action [indices:admin/data_stream/lifecycle/delete] is unauthorized for data stream [%s]", name))
 			return
 		}
 		s.mu.Lock()
-		ds, exists = s.dataStreams[name]
+		ds, exists := s.dataStreams[name]
 		if !exists || ds == nil {
 			s.mu.Unlock()
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+name+"] missing")
@@ -2486,6 +2483,7 @@ func (s *Server) handleMLTrainedModelInfer(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	infCfg, _ := model["inference_config"].(map[string]any)
+	infCfg = deepCloneDocMap(infCfg)
 	s.mu.Unlock()
 
 	results := make([]any, 0, len(docsArr))
@@ -5934,10 +5932,19 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				if oldCol == "" || newCol == "" {
 					continue
 				}
-				for i, c := range colOrder {
-					if c == oldCol {
-						colOrder[i] = newCol
+				if oldCol != newCol {
+					filtered := make([]string, 0, len(colOrder))
+					for _, c := range colOrder {
+						if c == newCol {
+							continue
+						}
+						if c == oldCol {
+							filtered = append(filtered, newCol)
+						} else {
+							filtered = append(filtered, c)
+						}
 					}
+					colOrder = filtered
 				}
 				if colTypes[oldCol] != "" {
 					colTypes[newCol] = colTypes[oldCol]

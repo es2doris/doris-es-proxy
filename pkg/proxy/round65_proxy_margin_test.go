@@ -62,6 +62,7 @@ func doR65MarginReq(t *testing.T, srv *Server, method, path, body string, header
 }
 
 func TestRound65_Wave1A_RRFWindowPinnedMovingPercentilesCumulativeAndLegacySort(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	srv.SetTargetESVersion("8.15.5")
 
@@ -300,6 +301,7 @@ func TestRound65_Wave1A_RRFWindowPinnedMovingPercentilesCumulativeAndLegacySort(
 }
 
 func TestRound65_Wave1B_DenseVectorElementTypesAndScriptUpsertDefaultOp(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	srv.SetTargetESVersion("8.15.5")
 
@@ -358,6 +360,7 @@ func TestRound65_Wave1B_DenseVectorElementTypesAndScriptUpsertDefaultOp(t *testi
 }
 
 func TestRound65_Wave1C_TSDBSettingsMappingsAnalysisNoSubobjectsAndSyntheticIP(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	srv.SetTargetESVersion("8.15.5")
 
@@ -529,6 +532,7 @@ func TestRound65_Wave1C_TSDBSettingsMappingsAnalysisNoSubobjectsAndSyntheticIP(t
 }
 
 func TestRound65_Wave1D_BoxplotHintTopMetricsMaxSizeAndMultiTermsPostSort(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	srv.SetTargetESVersion("8.15.5")
 
@@ -646,6 +650,7 @@ func TestRound65_Wave1D_BoxplotHintTopMetricsMaxSizeAndMultiTermsPostSort(t *tes
 }
 
 func TestRound65_Track123_MonitoringRoutesHistogramULAndAdminCoverage(t *testing.T) {
+	t.Parallel()
 	srv, _ := newTestServer()
 	srv.SetTargetESVersion("8.15.5")
 

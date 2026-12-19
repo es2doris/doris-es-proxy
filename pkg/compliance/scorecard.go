@@ -67,10 +67,7 @@ type SuiteOptions struct {
 }
 
 func (o SuiteOptions) resolvedAuthHeader() string {
-	if h := strings.TrimSpace(o.DefaultAuthHeader); h != "" {
-		return h
-	}
-	return basicAuthHeaderValue(o.DefaultAuthUser, o.DefaultAuthPass)
+	return resolveAuthHeader(o.DefaultAuthHeader, o.DefaultAuthUser, o.DefaultAuthPass)
 }
 
 // SectionFailure records a single failed section or parse error during scorecard execution.

@@ -474,6 +474,7 @@ func TestRound69CovRBAC_DynamicRBACRoutesAndTargetsStatus(t *testing.T) {
 }
 
 func TestRound69CovRBAC_ReindexBranchesConflictsAndRemote(t *testing.T) {
+	t.Parallel()
 	s, h := newServerCovRBACR69(t)
 	s.authMu.Lock()
 	s.basicAuthUser = "elastic"

@@ -76,14 +76,14 @@ func TestRound81_ESQL_SQL_EQL_PushdownSoundness(t *testing.T) {
 	if q, ok, exact := translateEQLExprToESDSLWithExactR81(partialAnd, colTypes, 0); ok || exact || q != nil {
 		t.Fatalf("expected NOT over partial AND to refuse pushdown, got ok=%v exact=%v q=%v", ok, exact, q)
 	}
-	// EQL LIKE uses convertESQLLikeToLuceneWildcardR72 (?/* preserved, %/_ mapped to */?), ignores bare text without .keyword, and sets case_insensitive:true.
+	// EQL LIKE uses convertESQLLikeToLuceneWildcardR72 (?/* preserved, %/_ mapped to */?), ignores bare text without .keyword, and is case-sensitive (like~ is case-insensitive).
 	likeExpr := &eqlBinExpr{op: "LIKE", left: &eqlFieldExpr{name: "proc"}, right: &eqlLitExpr{val: "foo_bar*"}}
 	likeQ, okL, exL := translateEQLExprToESDSLWithExactR81(likeExpr, colTypes, 0)
 	if !okL || !exL {
 		t.Fatalf("expected keyword LIKE pushdown ok=true exact=true, got ok=%v exact=%v", okL, exL)
 	}
 	likeJSON, _ := json.Marshal(likeQ)
-	if !strings.Contains(string(likeJSON), `"case_insensitive":true`) || !strings.Contains(string(likeJSON), `"foo?bar*"`) {
+	if !strings.Contains(string(likeJSON), `"case_insensitive":false`) || !strings.Contains(string(likeJSON), `"foo?bar*"`) {
 		t.Fatalf("unexpected EQL LIKE DSL: %s", string(likeJSON))
 	}
 	textLike := &eqlBinExpr{op: "LIKE", left: &eqlFieldExpr{name: "msg"}, right: &eqlLitExpr{val: "hello*"}}

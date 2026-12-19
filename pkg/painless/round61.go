@@ -462,7 +462,7 @@ func AnalyzeStandardFielddataTokens(val any) []any {
 			}
 			return
 		}
-		for _, tok := range tokenizeStandardAnalyzerWordsRound61(fmt.Sprintf("%v", v)) {
+		for _, tok := range tokenizeStandardAnalyzerWordsRound61(FormatValueSafe(v)) {
 			seen[tok] = struct{}{}
 		}
 	}
@@ -530,7 +530,7 @@ func CountStandardAnalyzerTokens(val any) (int64, bool) {
 			}
 		}
 		hasAny = true
-		total += int64(len(tokenizeStandardAnalyzerWordsRound61(fmt.Sprintf("%v", v))))
+		total += int64(len(tokenizeStandardAnalyzerWordsRound61(FormatValueSafe(v))))
 	}
 	walk(val)
 	return total, hasAny
@@ -568,7 +568,7 @@ func formatFlattenedScalarRound61(v any) (string, bool) {
 		}
 		return strconv.FormatFloat(f64, 'f', -1, 32), true
 	default:
-		return fmt.Sprintf("%v", tv), true
+		return FormatValueSafe(tv), true
 	}
 }
 
@@ -1749,7 +1749,7 @@ func ParseGeoShapeDocValuesWithOpts(raw any, quantize bool) (*GeoShapeDocValues,
 				gs.finalizeBounds()
 				return gs, nil
 			}
-			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("missing GeoJSON type in %v", tv)}
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("missing GeoJSON type in %s", FormatValueSafe(tv))}
 		}
 		switch typ {
 		case "POINT":
@@ -2158,7 +2158,7 @@ func normalizeMurmur3DocValuesRound61(raw any, forceHash bool) []any {
 				}
 			}
 		}
-		hashes = append(hashes, ComputePainlessMurmur3Hash(fmt.Sprintf("%v", it)))
+		hashes = append(hashes, ComputePainlessMurmur3Hash(FormatValueSafe(it)))
 	}
 	sort.Slice(hashes, func(i, j int) bool { return hashes[i] < hashes[j] })
 	out := make([]any, 0, len(hashes))
@@ -2628,14 +2628,14 @@ func byteVectorElemFromFloatRound61(f float64, idx int, raw any) (int8, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, &painlessExceptionError{
 			exType:  "IllegalArgumentException",
-			message: fmt.Sprintf("byte vector element out of range [-128, 127] at index %d: %v", idx, raw),
+			message: fmt.Sprintf("byte vector element out of range [-128, 127] at index %d: %s", idx, FormatValueSafe(raw)),
 		}
 	}
 	iv := int64(f)
 	if float64(iv) != f || iv < -128 || iv > 127 {
 		return 0, &painlessExceptionError{
 			exType:  "IllegalArgumentException",
-			message: fmt.Sprintf("byte vector element out of range [-128, 127] at index %d: %v", idx, raw),
+			message: fmt.Sprintf("byte vector element out of range [-128, 127] at index %d: %s", idx, FormatValueSafe(raw)),
 		}
 	}
 	return int8(iv), nil
@@ -2711,7 +2711,7 @@ func parseVectorValueRound61(val any, elemType string) ([]float32, []int8, error
 				if v < -128 || v > 127 {
 					return nil, nil, &painlessExceptionError{
 						exType:  "IllegalArgumentException",
-						message: fmt.Sprintf("byte vector element out of range [-128, 127] at index %d: %v", i, v),
+						message: fmt.Sprintf("byte vector element out of range [-128, 127] at index %d: %s", i, FormatValueSafe(v)),
 					}
 				}
 				i8[i] = int8(v)
@@ -3538,7 +3538,7 @@ func (m *UpdateMetadataVal) getField(prop string) (any, bool, error) {
 		if ins, _ := m.Params["__upsert_insert_mode"].(bool); ins {
 			reqGuard, _ := m.Params["__upsert_forbid_routing"].(bool)
 			curRouting := m.Params["_ctx_routing"]
-			if reqGuard || curRouting == nil || fmt.Sprintf("%v", curRouting) == "" {
+			if reqGuard || curRouting == nil || FormatValueSafe(curRouting) == "" {
 				return nil, true, &painlessExceptionError{
 					exType:  "IllegalArgumentException",
 					message: "routing is unavailable for insert",
@@ -3556,7 +3556,7 @@ func (m *UpdateMetadataVal) setField(prop string, val any) error {
 	}
 	switch prop {
 	case "op", "_op":
-		opStr := fmt.Sprintf("%v", val)
+		opStr := FormatValueSafe(val)
 		isES8, _ := m.Params["__is_es8"].(bool)
 		if isUBQ, _ := m.Params["__is_ubq"].(bool); isUBQ {
 			if err := ValidateUBQCtxOp(opStr, isES8); err != nil {

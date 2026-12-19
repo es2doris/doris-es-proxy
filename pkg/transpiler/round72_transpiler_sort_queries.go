@@ -35,13 +35,7 @@ import (
 )
 
 func deepestNestedSortPath(nested *esast.NestedSortSpec) string {
-	deepest := ""
-	for cur := nested; cur != nil; cur = cur.Nested {
-		if cur.Path != "" {
-			deepest = cur.Path
-		}
-	}
-	return deepest
+	return nested.DeepestPath()
 }
 
 func parseFiniteFloatValue(v any) (float64, bool) {

@@ -3317,6 +3317,13 @@ func (s *Server) handleFieldCapsRound61(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if len(targets) > 0 {
+		var okAuth bool
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "manage"})
+		if !okAuth {
+			return
+		}
+	}
 	if closedIdx := s.findClosedTargetIndex(r, rawIndex); closedIdx != "" && !isTruthyBoolQueryParam(r, "ignore_unavailable") {
 		writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx))
 		return
@@ -3877,6 +3884,9 @@ func (s *Server) handleFieldCapsRound61(w http.ResponseWriter, r *http.Request) 
 		}
 
 		for esPath, fb := range augSchema.Fields {
+			if esPath == "_tsid" && isTimeSeriesMode {
+				continue
+			}
 			isRuntime := runtimeFieldNames[esPath]
 			if strings.EqualFold(fb.ESType, "composite") {
 				continue

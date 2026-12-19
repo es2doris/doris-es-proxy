@@ -1616,13 +1616,18 @@ func (s *Server) upsertCatalogEntryCheckedR73(ctx context.Context, cb CatalogBac
 	if s == nil || cb == nil || entityType == "" || entityKey == "" {
 		return
 	}
+	epochMs := s.allocVersion(0)
 	if err := cb.UpsertCatalogEntry(ctx, s.dorisDB, CatalogEntry{
 		EntityType:     entityType,
 		EntityKey:      entityKey,
 		PayloadJSON:    payloadJSON,
-		UpdatedEpochMs: s.allocVersion(0),
+		UpdatedEpochMs: epochMs,
 	}); err != nil {
 		s.logCatalogErrorR73("upsert", entityType, entityKey, err)
+		return
+	}
+	if s.catalogSyncer != nil {
+		s.catalogSyncer.seedSeenDigestR83(entityType, entityKey, payloadJSON, epochMs)
 	}
 }
 
@@ -3858,9 +3863,10 @@ func (s *Server) handleILMPolicy(w http.ResponseWriter, r *http.Request) {
 			"modified_date": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 			"policy":        polInner,
 		}
+		storedPolCopy := deepCloneDocMap(storedPol)
 		s.ilmPolicies[policy] = storedPol
 		s.mu.Unlock()
-		s.persistILMPolicy(r.Context(), policy, storedPol)
+		s.persistILMPolicy(r.Context(), policy, storedPolCopy)
 		writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 	case http.MethodDelete:
 		if policy == "" {
@@ -4473,6 +4479,12 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	_ = s.coalescer.FlushAll(r.Context())
 	s.FlushPendingIndexSeqStates(r.Context())
 	s.queryCache.InvalidateAll()
+	if r != nil && r.URL != nil {
+		tp := strings.Trim(r.URL.Path, "/")
+		if strings.HasSuffix(tp, "_forcemerge") || strings.Contains(r.URL.Path, "/_forcemerge/") {
+			s.clearUnmergedOverwrittenSourcesForTargetsR83(targets)
+		}
+	}
 	totalShards := 0
 	successfulShards := 0
 	for _, t := range targets {
@@ -4902,9 +4914,10 @@ func (s *Server) handleIndexTemplate(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			s.mu.Lock()
+			compCopy := deepCloneDocMap(comp)
 			s.componentTemplates[name] = comp
 			s.mu.Unlock()
-			s.persistComponentTemplate(r.Context(), name, comp)
+			s.persistComponentTemplate(r.Context(), name, compCopy)
 			s.queryCache.InvalidateAll()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true})
 		case http.MethodHead:

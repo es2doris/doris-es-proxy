@@ -430,6 +430,7 @@ func TestRound63TargetedConformanceHelper(t *testing.T) {
 }
 
 func TestRound63ShardRequestCacheAndStats(t *testing.T) {
+	t.Parallel()
 	backend := NewMemoryBackend(false)
 	srv := NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	srv.SetTargetESVersion("8.15.5")

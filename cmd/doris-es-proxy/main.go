@@ -51,7 +51,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.38.0"
+var version = "v0.39.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -777,6 +777,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		})
 
 		sqlBackend = proxy.NewDorisSQLBackend(sqlDB, slClient)
+		sqlBackend.SetDefaultDB(*dorisDB)
 		if sqlDB != nil {
 			sqlDB.SetMaxOpenConns(*dorisMaxOpenConns)
 			sqlDB.SetMaxIdleConns(*dorisMaxIdleConns)

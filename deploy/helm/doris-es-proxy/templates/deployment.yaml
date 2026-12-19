@@ -27,6 +27,13 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- if not (kindIs "invalid" .Values.revisionHistoryLimit) }}
+  revisionHistoryLimit: {{ int .Values.revisionHistoryLimit }}
+  {{- end }}
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "doris-es-proxy.selectorLabels" . | nindent 6 }}
@@ -51,14 +58,12 @@ spec:
       serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . }}
       {{- end }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken | default false }}
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName | quote }}
+      {{- end }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        fsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -176,7 +181,14 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.doris.existingSecret | default (include "doris-es-proxy.fullname" .) }}
                   key: {{ if .Values.doris.existingSecret }}{{ .Values.doris.existingSecretPasswordKey | default "doris-password" }}{{ else }}DORIS_PASSWORD{{ end }}
+            {{- if and (or .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (not (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass)) }}
+            {{- fail "auth.basicAuthUser and auth.basicAuthPass must both be set when configuring basic auth" }}
+            {{- end }}
             {{- if or .Values.auth.basicAuthUser .Values.auth.basicAuthPass .Values.auth.apiKey .Values.auth.existingSecret }}
+            {{- $existingAuthType := lower (.Values.auth.existingSecretAuthType | default "") }}
+            {{- $mountBasic := or (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (and .Values.auth.existingSecret (or (eq $existingAuthType "basic") (eq $existingAuthType ""))) }}
+            {{- $mountApiKey := or .Values.auth.apiKey (and .Values.auth.existingSecret (or (eq $existingAuthType "apikey") (eq $existingAuthType ""))) }}
+            {{- if $mountBasic }}
             - name: BASIC_AUTH_USER
               valueFrom:
                 secretKeyRef:
@@ -189,12 +201,15 @@ spec:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
                   key: {{ .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}
                   optional: true
+            {{- end }}
+            {{- if $mountApiKey }}
             - name: API_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
                   key: {{ .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}
                   optional: true
+            {{- end }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -256,11 +271,7 @@ spec:
             {{- end }}
           {{- end }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
+            {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       {{- if or .Values.tls.enabled .Values.extraVolumes }}

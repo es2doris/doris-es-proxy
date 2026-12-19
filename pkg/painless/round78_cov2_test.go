@@ -899,10 +899,10 @@ func TestRound78TopupD_Round57To60HelpersAndEdgePaths(t *testing.T) {
 	if err := validateAcyclicWalkRound60(map[string]any{"__parent_map": map[string]any{}}, map[cycleNodeKeyRound60]bool{}, 0); err != nil {
 		t.Fatalf("validateAcyclicWalkRound60 err=%v", err)
 	}
-	if h := computeJavaHashCodeCycleSafeRound60(nil, nil, 0); h != 0 {
+	if h := computeJavaHashCodeCycleSafeRound60(nil, nil, 0, nil); h != 0 {
 		t.Fatalf("expected 0 hash for nil, got %d", h)
 	}
-	if h := computeJavaHashCodeCycleSafeRound60(map[string]any{"__parent_map": 1}, nil, 0); h != 0 {
+	if h := computeJavaHashCodeCycleSafeRound60(map[string]any{"__parent_map": 1}, nil, 0, nil); h != 0 {
 		t.Fatalf("expected 0 hash for map with only internal key, got %d", h)
 	}
 	if h := computeJavaHashCodeScalarRound60(DayOfWeekEnum{Value: 3}); h != 3 {

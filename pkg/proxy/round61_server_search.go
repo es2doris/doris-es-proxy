@@ -501,10 +501,6 @@ func checkHighlightDocMaxAnalyzedOffsetR61Search(
 	return truncLimit, 0, "", ""
 }
 
-func encodeGeohashR61Search(lat, lon float64, precision int) string {
-	return spatial.EncodeGeohash(lat, lon, precision)
-}
-
 func geohashCenterAndEightNeighboursR61Search(hash string) []string {
 	latMin, latMax, lonMin, lonMax, ok := spatial.DecodeGeohashBBox(hash)
 	if !ok {
@@ -533,7 +529,7 @@ func geohashCenterAndEightNeighboursR61Search(hash string) []string {
 			} else if nLon < -180.0 {
 				nLon += 360.0
 			}
-			nh := encodeGeohashR61Search(nLat, nLon, p)
+			nh := spatial.EncodeGeohash(nLat, nLon, p)
 			if !seen[nh] {
 				seen[nh] = true
 				out = append(out, nh)
@@ -659,7 +655,7 @@ func parseCompletionGeoContextHashR61Search(raw any, precision int) (string, boo
 	if err != nil {
 		return "", false
 	}
-	return encodeGeohashR61Search(lat, lon, precision), true
+	return spatial.EncodeGeohash(lat, lon, precision), true
 }
 
 type completionDocEntryR61Search struct {

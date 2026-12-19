@@ -382,8 +382,36 @@ func (s *Server) restoreSnapshotIndexArtifacts(
 	if restoredSchema == nil {
 		restoredSchema = s.indices[targetIdx]
 	}
+	prevRestoredSchema := restoredSchema
+	modeUpgraded := false
+	if restoredSchema != nil && len(s.indexCustomSettings[targetIdx]) > 0 {
+		if mode, routingPath, startTime, endTime, tsErr := schema.ExtractTSDBSettings(s.indexCustomSettings[targetIdx]); tsErr == nil && mode == "time_series" && !strings.EqualFold(restoredSchema.IndexMode, "time_series") {
+			cloned := restoredSchema.CloneIndexSchema()
+			cloned.IndexMode = "time_series"
+			cloned.RoutingPath = routingPath
+			cloned.TimeSeriesStartTime = startTime
+			cloned.TimeSeriesEndTime = endTime
+			cloned.SyntheticSource = true
+			schema.ApplyIndexModeDefaults(cloned)
+			s.indices[targetIdx] = cloned
+			restoredSchema = cloned
+			modeUpgraded = true
+		} else if strings.EqualFold(extractIndexModeSettingR62Search(s.indexCustomSettings[targetIdx]), "logsdb") && !strings.EqualFold(restoredSchema.IndexMode, "logsdb") {
+			cloned := restoredSchema.CloneIndexSchema()
+			cloned.IndexMode = "logsdb"
+			schema.ApplyIndexModeDefaults(cloned)
+			s.indices[targetIdx] = cloned
+			restoredSchema = cloned
+			modeUpgraded = true
+		}
+	}
 	s.mu.Unlock()
 
+	if modeUpgraded && prevRestoredSchema != nil && restoredSchema != nil {
+		for _, stmt := range schema.GenerateAlterTableDDLWithOptions(prevRestoredSchema, restoredSchema, s.DorisDDLOptions()) {
+			_ = s.backend.ExecDDL(ctx, stmt)
+		}
+	}
 	if restoredSchema != nil {
 		s.persistIndex(ctx, targetIdx, restoredSchema)
 	}
@@ -4257,7 +4285,7 @@ func (s *Server) handleFreezeIndexRound57(w http.ResponseWriter, r *http.Request
 				"It is no longer possible to freeze indices, but existing frozen indices can still be unfrozen")
 			return
 		}
-		if s.hasExplicitTargetESVersion() && !strings.HasPrefix(strings.TrimSpace(s.targetESVersion), "7.") {
+		if s.hasExplicitTargetESVersion() && !strings.HasPrefix(strings.TrimSpace(s.getTargetESVersion()), "7.") {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("no handler found for uri [%s] and method [POST]", r.URL.Path))
 			return

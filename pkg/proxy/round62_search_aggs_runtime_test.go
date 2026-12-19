@@ -132,6 +132,7 @@ func TestRound62Search_F26_ConcurrentAutoDimsCopyOnWrite(t *testing.T) {
 // TestRound62Search_F28_ServerCloseGlobalRegistryCleanup verifies `Server.Close` removes `s`
 // from all package-level server state registries.
 func TestRound62Search_F28_ServerCloseGlobalRegistryCleanup(t *testing.T) {
+	t.Parallel()
 	srv := NewServer("es_r62_close", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	h := srv.Handler()
 

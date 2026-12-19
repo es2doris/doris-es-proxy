@@ -116,7 +116,8 @@ func TestRound69Cov2Server_BulkTSDBRBACAndErrors(t *testing.T) {
 		}
 	}`)
 	mustAdminCov2ServerR69(t, h, adminHdr, http.MethodPut, "/_data_stream/tsdb_ds_cov2", ``)
-	mustAdminCov2ServerR69(t, h, adminHdr, http.MethodPost, "/tsdb_ds_cov2/_doc?refresh=true", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":0.5}`)
+	tsNow := time.Now().UTC().Format(time.RFC3339)
+	mustAdminCov2ServerR69(t, h, adminHdr, http.MethodPost, "/tsdb_ds_cov2/_doc?refresh=true", `{"@timestamp":"`+tsNow+`","host":"h1","cpu":0.5}`)
 
 	// Create standalone TSDB index and seed one doc so fresh bulk hits uncached GetDocByID (L10483-10505)
 	mustAdminCov2ServerR69(t, h, adminHdr, http.MethodPut, "/tsdb_cov2", `{
@@ -127,7 +128,7 @@ func TestRound69Cov2Server_BulkTSDBRBACAndErrors(t *testing.T) {
 			"cpu":{"type":"double","time_series_metric":"gauge"}
 		}}
 	}`)
-	tsCreated := mustAdminCov2ServerR69(t, h, adminHdr, http.MethodPost, "/tsdb_cov2/_doc?refresh=true", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":0.5}`)
+	tsCreated := mustAdminCov2ServerR69(t, h, adminHdr, http.MethodPost, "/tsdb_cov2/_doc?refresh=true", `{"@timestamp":"`+tsNow+`","host":"h1","cpu":0.5}`)
 	tsID, _ := tsCreated["_id"].(string)
 
 	// Fresh bulk request:
@@ -137,11 +138,11 @@ func TestRound69Cov2Server_BulkTSDBRBACAndErrors(t *testing.T) {
 	// 4) index into tsdb_cov2 with auto ID and missing @timestamp -> errID = nil (L10474-10478)
 	bulkTSDB := strings.Join([]string{
 		`{"create":{"_index":"tsdb_ds_cov2"}}`,
-		`{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":0.6}`,
+		`{"@timestamp":"` + tsNow + `","host":"h1","cpu":0.6}`,
 		`{"index":{"_index":"tsdb_cov2","_id":"` + tsID + `"}}`,
-		`{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":0.9}`,
+		`{"@timestamp":"` + tsNow + `","host":"h1","cpu":0.9}`,
 		`{"index":{"_index":"tsdb_cov2","_id":"bad_cpu"}}`,
-		`{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":"not_a_number"}`,
+		`{"@timestamp":"` + tsNow + `","host":"h1","cpu":"not_a_number"}`,
 		`{"index":{"_index":"tsdb_cov2"}}`,
 		`{"host":"h1","cpu":0.2}`,
 	}, "\n") + "\n"
@@ -318,16 +319,17 @@ func TestRound69Cov2Server_CreateIndexPutDocUpdateDocPaths(t *testing.T) {
 		}
 	}`)
 	mustAdminCov2ServerR69(t, h, nil, http.MethodPut, "/_data_stream/tsdb_fs_r69", ``)
+	tsNowFS := time.Now().UTC().Format(time.RFC3339)
 	// Invalid cpu type triggers shred/mapping error -> failure store redirect (L5875-5885)
-	st, fsResp, fsRaw := doHTTPCov2ServerR69(t, h, http.MethodPost, "/tsdb_fs_r69/_doc", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":"bad_dbl"}`, nil)
+	st, fsResp, fsRaw := doHTTPCov2ServerR69(t, h, http.MethodPost, "/tsdb_fs_r69/_doc", `{"@timestamp":"`+tsNowFS+`","host":"h1","cpu":"bad_dbl"}`, nil)
 	if st >= 500 {
 		t.Fatalf("unexpected 5xx on failure store redirect: %d %s", st, fsRaw)
 	}
 	_ = fsResp
 
 	// Valid TSDB doc in data stream, then duplicate POST with same @timestamp+host -> 409 conflict (L5993-6000)
-	mustAdminCov2ServerR69(t, h, nil, http.MethodPost, "/tsdb_fs_r69/_doc?refresh=true", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":1.5}`)
-	st, _, _ = doHTTPCov2ServerR69(t, h, http.MethodPost, "/tsdb_fs_r69/_doc", `{"@timestamp":"2026-01-01T00:00:00Z","host":"h1","cpu":2.5}`, nil)
+	mustAdminCov2ServerR69(t, h, nil, http.MethodPost, "/tsdb_fs_r69/_doc?refresh=true", `{"@timestamp":"`+tsNowFS+`","host":"h1","cpu":1.5}`)
+	st, _, _ = doHTTPCov2ServerR69(t, h, http.MethodPost, "/tsdb_fs_r69/_doc", `{"@timestamp":"`+tsNowFS+`","host":"h1","cpu":2.5}`, nil)
 	if st != http.StatusConflict {
 		t.Fatalf("expected 409 on TSDB data stream duplicate, got %d", st)
 	}

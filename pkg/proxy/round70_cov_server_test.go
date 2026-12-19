@@ -568,6 +568,7 @@ func TestRound70Cov_Server_MemEvalAggBranchAndResolveColumnValue(t *testing.T) {
 }
 
 func TestRound70Cov_Server_ServerUnitHelpers(t *testing.T) {
+	t.Parallel()
 	s, _, _ := newR70CovServer(t)
 
 	// 1. setDocVersion: nil maps, invalid inputs, and global eviction >= maxGlobalDocMetaEntriesR67

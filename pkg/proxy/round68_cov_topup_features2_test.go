@@ -1268,6 +1268,7 @@ func TestR68Top2Feat_FieldCaps_Templates_Downsample_ESQL(t *testing.T) {
 }
 
 func TestR68Top2Feat_ExtraCoverage(t *testing.T) {
+	t.Parallel()
 	s, h := r68Top2FeatNewES8Server(t)
 
 	// ---- 1. Remote & Edge Reindex (handleReindex + executeRemoteReindexRound61) ----
@@ -1579,6 +1580,7 @@ func TestR68Top2Feat_Autoscaling_XPack_MPercolate(t *testing.T) {
 }
 
 func TestR68Top2Feat_RemoteReindex_Analyze_Mappings_Scroll(t *testing.T) {
+	t.Parallel()
 	// 1. Remote reindex branches (executeRemoteReindexRound61)
 	sRem, hRem := r68Top2FeatNewServer(t)
 	sRem.SetStaticRemoteReindexWhitelist("remote.test:9200")

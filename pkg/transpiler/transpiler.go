@@ -995,7 +995,11 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			req.MinScore == nil && req.Collapse == nil && req.PIT == nil &&
 			len(req.SearchAfter) == 0 && isScorePrimarySortR81(effSorts)
 		if useDorisScore {
-			scoreExpr = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
+			if queryHasCustomScoringWrapperR83(req.Query) {
+				scoreExpr = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
+			} else {
+				scoreExpr = "score()"
+			}
 		}
 		escapedDB := schema.EscapeDorisBacktickIdent(t.Schema.DorisDB)
 		escapedTable := schema.EscapeDorisBacktickIdent(t.Schema.DorisTable)
@@ -1330,4 +1334,62 @@ func (t *Transpiler) collectWindowSelectColsR80(exprs ...string) string {
 		}
 	}
 	return strings.Join(cols, ", ")
+}
+
+func nonUnitBoostR83(b *float64) bool {
+	return b != nil && *b != 1.0
+}
+
+func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
+	if q == nil {
+		return false
+	}
+	if q.FunctionScore != nil || q.ScriptScore != nil || q.Boosting != nil ||
+		q.RankFeature != nil || q.DistanceFeature != nil || q.Pinned != nil ||
+		q.Hybrid != nil || q.DisMax != nil {
+		return true
+	}
+	if q.ConstantScore != nil && nonUnitBoostR83(q.ConstantScore.Boost) {
+		return true
+	}
+	if q.MultiMatch != nil && nonUnitBoostR83(q.MultiMatch.Boost) {
+		return true
+	}
+	if q.QueryString != nil && nonUnitBoostR83(q.QueryString.Boost) {
+		return true
+	}
+	if q.SimpleQueryString != nil && nonUnitBoostR83(q.SimpleQueryString.Boost) {
+		return true
+	}
+	for _, m := range q.Match {
+		if m.Boost != 0 && m.Boost != 1.0 {
+			return true
+		}
+	}
+	for _, p := range q.MatchPhrase {
+		if p.Boost != 0 && p.Boost != 1.0 {
+			return true
+		}
+	}
+	for _, p := range q.MatchPhrasePrefix {
+		if p.Boost != 0 && p.Boost != 1.0 {
+			return true
+		}
+	}
+	if q.Bool != nil {
+		if nonUnitBoostR83(q.Bool.Boost) {
+			return true
+		}
+		for i := range q.Bool.Must {
+			if queryHasCustomScoringWrapperR83(&q.Bool.Must[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.Should {
+			if queryHasCustomScoringWrapperR83(&q.Bool.Should[i]) {
+				return true
+			}
+		}
+	}
+	return false
 }

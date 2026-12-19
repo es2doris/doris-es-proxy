@@ -65,6 +65,7 @@ func doRound63ModulesReq(t *testing.T, h http.Handler, method, path, body string
 }
 
 func TestRound63_WP1_CatAllocationSnapshotStatusClusterInfoReindex(t *testing.T) {
+	t.Parallel()
 	srv := newRound63ModulesIngestTestServer("8.15.5")
 	defer func() { _ = srv.Close(context.Background()) }()
 	h := srv.Handler()

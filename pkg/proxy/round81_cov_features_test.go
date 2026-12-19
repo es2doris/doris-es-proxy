@@ -426,7 +426,8 @@ func TestRound81CovFeat_FieldCapsAndMonitoringBulk(t *testing.T) {
 	// With FLS + dynamic index filter
 	flsP := &securityPrincipalR67{
 		username:           "fc_fls",
-		roles:              []string{"fc_fls_role"},
+		authType:           "api_key",
+		roles:              []string{"superuser"},
 		hasRoleDescriptors: true,
 		roleDescriptors: map[string]any{
 			"fc_fls_role": map[string]any{

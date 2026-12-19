@@ -74,6 +74,7 @@ func mustDecodeJSONMapR65(t *testing.T, rec *httptest.ResponseRecorder) map[stri
 }
 
 func TestRound65_DLS_TermsEnumFailClosedAndFeatures(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -310,6 +311,7 @@ func TestRound65_DLS_TermsEnumFailClosedAndFeatures(t *testing.T) {
 }
 
 func TestRound65_Wire_MiddlewareYAMLHeadAndAcceptQ0(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	srv.authMu.Lock()
 	srv.basicAuthUser = "secuser"
@@ -452,6 +454,7 @@ func TestRound65_Wire_MiddlewareYAMLHeadAndAcceptQ0(t *testing.T) {
 }
 
 func TestRound65_Modules_NodesClusterStatsDownsamplePercolateAndIngest(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -625,6 +628,7 @@ func TestRound65_Modules_NodesClusterStatsDownsamplePercolateAndIngest(t *testin
 }
 
 func TestRound65_Modules_UncoveredHelpers(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 

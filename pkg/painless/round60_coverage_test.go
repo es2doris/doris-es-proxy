@@ -222,10 +222,10 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 		for _, v := range vals {
 			_ = FormatValueSafe(v)
 		}
-		if got := formatValueCycleWalkRound60("deep", make(map[cycleNodeKeyRound60]bool), true, 65); got != "..." {
+		if got := formatValueCycleWalkRound60("deep", make(map[cycleNodeKeyRound60]bool), true, 65, nil); got != "..." {
 			t.Fatalf("expected '...' at depth 65, got %q", got)
 		}
-		braceStr := formatValueCycleWalkRound60(map[string]any{"k": "v"}, make(map[cycleNodeKeyRound60]bool), true, 0)
+		braceStr := formatValueCycleWalkRound60(map[string]any{"k": "v"}, make(map[cycleNodeKeyRound60]bool), true, 0, nil)
 		if braceStr != "{k=v}" {
 			t.Fatalf("expected Java brace map {k=v}, got %q", braceStr)
 		}
@@ -238,10 +238,10 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 		if got := formatArraysToStringCycleSafeRound60(nil, false); got != "null" {
 			t.Fatalf("expected null, got %q", got)
 		}
-		if got := formatArraysToStringWalkRound60(nil, false, make(map[cycleNodeKeyRound60]bool), 0); got != "null" {
+		if got := formatArraysToStringWalkRound60(nil, false, make(map[cycleNodeKeyRound60]bool), 0, nil); got != "null" {
 			t.Fatalf("expected null, got %q", got)
 		}
-		if got := formatArraysToStringWalkRound60([]any{1}, false, make(map[cycleNodeKeyRound60]bool), 65); got != "[...]" {
+		if got := formatArraysToStringWalkRound60([]any{1}, false, make(map[cycleNodeKeyRound60]bool), 65, nil); got != "[...]" {
 			t.Fatalf("expected [...], got %q", got)
 		}
 		arrWithNilAndCycle := []any{nil, cycSlice}
@@ -256,41 +256,41 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 	})
 
 	t.Run("EqualityAndHashCodes", func(t *testing.T) {
-		eqFn := func(a, b any, seen map[cyclePairKeyRound60]bool, depth int) bool {
+		eqFn := func(a, b any, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool {
 			return a == b
 		}
 		s1 := []any{1, 2}
 		s2 := []any{1, 2}
 		s3 := []any{1, 3}
-		if slicesEqualCycleSafeRound60(s1, []any{1}, eqFn, nil, 0) {
+		if slicesEqualCycleSafeRound60(s1, []any{1}, eqFn, nil, 0, nil) {
 			t.Fatal("expected unequal length slices to be false")
 		}
-		if !slicesEqualCycleSafeRound60(s1, s2, eqFn, nil, 65) {
+		if !slicesEqualCycleSafeRound60(s1, s2, eqFn, nil, 65, nil) {
 			t.Fatal("expected true beyond max depth")
 		}
-		if !slicesEqualCycleSafeRound60(s1, s1, eqFn, nil, 0) {
+		if !slicesEqualCycleSafeRound60(s1, s1, eqFn, nil, 0, nil) {
 			t.Fatal("expected identical slice pointer to be true")
 		}
-		if slicesEqualCycleSafeRound60(s1, s3, eqFn, nil, 0) {
+		if slicesEqualCycleSafeRound60(s1, s3, eqFn, nil, 0, nil) {
 			t.Fatal("expected differing slices to be false")
 		}
 
 		m1 := map[string]any{"a": 1, "__meta": "ignore"}
 		m2 := map[string]any{"a": 1}
 		m3 := map[string]any{"a": 2}
-		if mapsEqualCycleSafeRound60(m1, map[string]any{"a": 1, "b": 2}, eqFn, nil, 0) {
+		if mapsEqualCycleSafeRound60(m1, map[string]any{"a": 1, "b": 2}, eqFn, nil, 0, nil) {
 			t.Fatal("expected unequal map len to be false")
 		}
-		if !mapsEqualCycleSafeRound60(m1, m2, eqFn, nil, 65) {
+		if !mapsEqualCycleSafeRound60(m1, m2, eqFn, nil, 65, nil) {
 			t.Fatal("expected true beyond max depth")
 		}
-		if !mapsEqualCycleSafeRound60(m1, m1, eqFn, nil, 0) {
+		if !mapsEqualCycleSafeRound60(m1, m1, eqFn, nil, 0, nil) {
 			t.Fatal("expected same map pointer to be true")
 		}
-		if !mapsEqualCycleSafeRound60(m1, m2, eqFn, nil, 0) {
+		if !mapsEqualCycleSafeRound60(m1, m2, eqFn, nil, 0, nil) {
 			t.Fatal("expected equal visible map entries to be true")
 		}
-		if mapsEqualCycleSafeRound60(m1, m3, eqFn, nil, 0) {
+		if mapsEqualCycleSafeRound60(m1, m3, eqFn, nil, 0, nil) {
 			t.Fatal("expected differing map entries to be false")
 		}
 
@@ -332,16 +332,16 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 		}
 		for _, in := range hashInputs {
 			_ = computeJavaHashCodeScalarRound60(in)
-			_ = computeJavaHashCodeCycleSafeRound60(in, nil, 0)
+			_ = computeJavaHashCodeCycleSafeRound60(in, nil, 0, nil)
 		}
-		if got := computeJavaHashCodeCycleSafeRound60("x", nil, 65); got != 0 {
+		if got := computeJavaHashCodeCycleSafeRound60("x", nil, 65, nil); got != 0 {
 			t.Fatalf("expected 0 at depth > 64, got %d", got)
 		}
 		cycArr := make([]any, 1)
 		cycArr[0] = cycArr
-		_ = evalArraysHashCodeCycleSafeRound60(nil, true, nil, nil, 0, nil)
-		_ = evalArraysHashCodeCycleSafeRound60("not-array", false, nil, nil, 0, nil)
-		_ = evalArraysHashCodeCycleSafeRound60([]any{[]any{int64(1), int64(2)}, cycArr}, true, nil, nil, 0, nil)
+		_ = evalArraysHashCodeCycleSafeRound60(nil, true, nil, nil, 0, nil, nil)
+		_ = evalArraysHashCodeCycleSafeRound60("not-array", false, nil, nil, 0, nil, nil)
+		_ = evalArraysHashCodeCycleSafeRound60([]any{[]any{int64(1), int64(2)}, cycArr}, true, nil, nil, 0, nil, nil)
 
 		// Exercise syncSliceHeaderAliasesRound60 branches
 		syncSliceHeaderAliasesRound60(nil, []any{}, []any{1})

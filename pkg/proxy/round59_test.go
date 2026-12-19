@@ -682,6 +682,7 @@ func TestRound59_F7_EnrichSnapshotIsolationPersistenceGeoMatchAndREST(t *testing
 }
 
 func TestRound59_F8_SnapshotRestoreMountAndGlobalState(t *testing.T) {
+	t.Parallel()
 	mem := NewMemoryBackend(false)
 	srv := NewServer("es_db", mem, transpiler.TranspilerOptions{})
 	h := srv.Handler()
@@ -999,6 +1000,7 @@ func TestRound59_F27_F28_F29_IngestProcessorsCompliance(t *testing.T) {
 }
 
 func TestRound59_GeoShapesAndHelperEdgeCasesUnit(t *testing.T) {
+	t.Parallel()
 	// Exercise diverse GeoJSON & WKT representations + spatial relations directly for high branch coverage.
 	inputs := []any{
 		"12.5, 45.2",

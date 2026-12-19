@@ -1326,7 +1326,7 @@ func wrapMappingsResponseForTypeR61CRUD(idx *schema.IndexSchema, mappings map[st
 		}
 	}
 	if includeTypeName || pathType != "" {
-		if len(mappings) == 0 && idx != nil && idx.RawMapping == nil && idx.LegacyTypeName == "" {
+		if len(mappings) == 0 && idx != nil && idx.LegacyTypeName == "" {
 			return map[string]any{}
 		}
 		return map[string]any{typeName: mappings}
@@ -1784,6 +1784,11 @@ func (s *Server) handleGetMappingsWithTypesR61CRUD(w http.ResponseWriter, r *htt
 			return
 		}
 	}
+	flsRawPat := "*"
+	if !isAll {
+		flsRawPat = strings.TrimSpace(r.PathValue("index"))
+	}
+	flsRules := s.resolveFLSRulesForRequestR70(r.WithContext(withRequestedTargetCtxR71(r.Context(), flsRawPat)), targets)
 
 	s.mu.RLock()
 	lookupIdxLocked := func(indexName string) (*schema.IndexSchema, bool) {
@@ -1801,7 +1806,11 @@ func (s *Server) handleGetMappingsWithTypesR61CRUD(w http.ResponseWriter, r *htt
 	if pathType == "" {
 		for _, indexName := range targets {
 			if idx, exists := lookupIdxLocked(indexName); exists {
-				mappings := wrapMappingsResponseForTypeR61CRUD(idx, buildMappingResponseMapRound59(idx), incType, "")
+				mBody := buildMappingResponseMapRound59(idx)
+				if rule, hasFLS := flsRules[indexName]; hasFLS {
+					mBody = pruneMappingResponseByFLSR83(mBody, rule)
+				}
+				mappings := wrapMappingsResponseForTypeR61CRUD(idx, mBody, incType, "")
 				out[indexName] = map[string]any{
 					"mappings": mappings,
 				}
@@ -1840,6 +1849,9 @@ func (s *Server) handleGetMappingsWithTypesR61CRUD(w http.ResponseWriter, r *htt
 		if idxMatched {
 			totalMatched++
 			mBody := buildMappingResponseMapRound59(idx)
+			if rule, hasFLS := flsRules[indexName]; hasFLS {
+				mBody = pruneMappingResponseByFLSR83(mBody, rule)
+			}
 			if incType {
 				out[indexName] = map[string]any{"mappings": map[string]any{tName: mBody}}
 			} else {
@@ -2128,14 +2140,6 @@ func (s *Server) handlePutMappingR61CRUD(w http.ResponseWriter, r *http.Request)
 				}
 			}
 			if oldSchema != nil {
-				if oldSchema.IndexMode == "time_series" {
-					if err := schema.ValidateTSDBRuntimeFieldsRoutingPath(oldSchema.RoutingPath, spec.Runtime); err != nil {
-						s.mu.RUnlock()
-						et, er := splitSchemaErrorPrefixR61CRUD(err, "illegal_argument_exception")
-						writeESError(w, http.StatusBadRequest, et, er)
-						return
-					}
-				}
 				if err := schema.ValidateTSDBRuntimeShadowing(oldSchema, spec.Runtime); err != nil {
 					s.mu.RUnlock()
 					et, er := splitSchemaErrorPrefixR61CRUD(err, "illegal_argument_exception")
@@ -5443,4 +5447,73 @@ func aggsReferenceIDFieldR61CRUD(aggs map[string]esast.AggSpec) bool {
 		}
 	}
 	return false
+}
+
+func pruneMappingResponseByFLSR83(m map[string]any, rule flsRuleR68) map[string]any {
+	if m == nil {
+		return nil
+	}
+	if !rule.hasGrant && len(rule.grants) == 0 && len(rule.excepts) == 0 {
+		return m
+	}
+	out := deepCloneDocMap(m)
+	if props, ok := out["properties"].(map[string]any); ok {
+		pruned := pruneMappingPropertiesByFLSR83("", props, rule)
+		if len(pruned) > 0 {
+			out["properties"] = pruned
+		} else {
+			delete(out, "properties")
+		}
+	}
+	if rt, ok := out["runtime"].(map[string]any); ok {
+		for rk := range rt {
+			if !flsRuleAllowsFieldR74(rk, rule) {
+				delete(rt, rk)
+			}
+		}
+		if len(rt) == 0 {
+			delete(out, "runtime")
+		}
+	}
+	return out
+}
+
+func pruneMappingPropertiesByFLSR83(prefix string, props map[string]any, rule flsRuleR68) map[string]any {
+	out := make(map[string]any, len(props))
+	for fieldName, rawDef := range props {
+		fullPath := fieldName
+		if prefix != "" {
+			fullPath = prefix + "." + fieldName
+		}
+		def, ok := rawDef.(map[string]any)
+		if !ok || def == nil {
+			if flsRuleAllowsFieldR74(fullPath, rule) {
+				out[fieldName] = rawDef
+			}
+			continue
+		}
+		if nestedProps, hasNested := def["properties"].(map[string]any); hasNested {
+			prunedNested := pruneMappingPropertiesByFLSR83(fullPath, nestedProps, rule)
+			if len(prunedNested) > 0 {
+				def["properties"] = prunedNested
+				out[fieldName] = def
+			}
+			continue
+		}
+		if !flsRuleAllowsFieldR74(fullPath, rule) {
+			continue
+		}
+		if subFields, hasSub := def["fields"].(map[string]any); hasSub {
+			for subName := range subFields {
+				if !flsRuleAllowsFieldR74(fullPath+"."+subName, rule) {
+					delete(subFields, subName)
+				}
+			}
+			if len(subFields) == 0 {
+				delete(def, "fields")
+			}
+		}
+		out[fieldName] = def
+	}
+	return out
 }

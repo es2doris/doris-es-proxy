@@ -4469,13 +4469,18 @@ func (s *Server) executeTransformStartRound58(ctx context.Context, transformID s
 		route  string
 		rawSrc json.RawMessage
 	}
+	var httpReq *http.Request
+	if sm := searchExecMetaFromCtxR61Search(ctx); sm != nil {
+		httpReq = sm.httpReq
+	}
+	callerPrincipal := securityPrincipalFromRequestR67(httpReq)
 	prepared := make([]preparedDoc, 0, len(matDocs))
 	for _, md := range matDocs {
 		rawDoc, errJ := json.Marshal(md.Source)
 		if errJ != nil {
 			continue
 		}
-		curRaw, curIdx, curID, curRoute, dropped, pErr := s.applyEffectiveAndFinalPipelinesWithRouting(destIdx, md.ID, destPipeline, "", "", rawDoc)
+		curRaw, curIdx, curID, curRoute, dropped, _, _, pErr := s.applyEffectiveAndFinalPipelinesWithPrincipalR70(destIdx, "", md.ID, destPipeline, "", "", rawDoc, callerPrincipal)
 		if pErr != nil {
 			return pErr
 		}
@@ -4484,6 +4489,16 @@ func (s *Server) executeTransformStartRound58(ctx context.Context, transformID s
 		}
 		if curIdx == "" {
 			curIdx = destIdx
+		}
+		if curIdx != destIdx {
+			resolvedIdx, _, rErr := s.resolveWriteIndexWithFilter(curIdx)
+			if rErr != nil {
+				return rErr
+			}
+			if !s.checkItemRBACR68(httpReq, resolvedIdx, []string{"write", "index", "create_index", "manage"}) {
+				return fmt.Errorf("security_exception: action [indices:data/write/index] is unauthorized for index [%s]", resolvedIdx)
+			}
+			curIdx = resolvedIdx
 		}
 		if curID == "" {
 			curID = md.ID

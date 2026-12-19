@@ -4405,6 +4405,16 @@ type NestedSortSpec struct {
 	MaxChildren *int            `json:"max_children,omitempty"`
 }
 
+func (ns *NestedSortSpec) DeepestPath() string {
+	path := ""
+	for cur := ns; cur != nil; cur = cur.Nested {
+		if p := strings.TrimSpace(cur.Path); p != "" {
+			path = p
+		}
+	}
+	return path
+}
+
 func (ns *NestedSortSpec) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {

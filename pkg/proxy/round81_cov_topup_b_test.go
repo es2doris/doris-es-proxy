@@ -30,6 +30,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
+	"github.com/es2doris/doris-es-proxy/pkg/spatial"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -1013,7 +1014,7 @@ func TestRound81TopB_R61ServerSearchAndSuggest(t *testing.T) {
 	}
 
 	// 4. Completion suggest helpers + evaluateCompletionSuggestSpecWithAliasesR61Search
-	gh := encodeGeohashR61Search(40.7128, -74.0060, 5)
+	gh := spatial.EncodeGeohash(40.7128, -74.0060, 5)
 	if len(gh) != 5 {
 		t.Fatalf("expected 5-char geohash, got %q", gh)
 	}

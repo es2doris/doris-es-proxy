@@ -392,6 +392,7 @@ func TestRound69CovWatcher_MustacheRendering(t *testing.T) {
 }
 
 func TestRound69CovWatcher_HTTPTransformScriptAndConditions(t *testing.T) {
+	t.Parallel()
 	srv, h := newRound61AdminTestServer(t, "8.15.5")
 
 	// Prepare index and stored script

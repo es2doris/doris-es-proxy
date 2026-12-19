@@ -138,7 +138,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if b, ok := v.(bool); ok {
 				return b, true, nil
 			}
-			return strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", v)), "true"), true, nil
+			return strings.EqualFold(strings.TrimSpace(FormatValueSafe(v)), "true"), true, nil
 		}
 		return false, true, nil
 	case "Integer.toString", "Long.toString", "Short.toString", "Byte.toString":
@@ -153,8 +153,15 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					base = int(bf)
 				}
 			}
-			if f, ok := toFloat64(v); ok {
-				iv := int64(f)
+			var iv int64
+			var okInt bool
+			if iv, okInt = toInt64Painless(v); !okInt {
+				if f, ok := toFloat64(v); ok {
+					iv = int64(f)
+					okInt = true
+				}
+			}
+			if okInt {
 				switch fnName {
 				case "Integer.toString":
 					iv = int64(int32(iv)) // #nosec G115 -- intentional Java 32-bit signed integer wrap
@@ -165,7 +172,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				}
 				return strconv.FormatInt(iv, base), true, nil
 			}
-			return fmt.Sprintf("%v", v), true, nil
+			return FormatValueSafe(v), true, nil
 		}
 		return "", true, nil
 	case "Double.toString", "Float.toString":
@@ -181,7 +188,8 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				}
 				return formatJavaFloatingPainless(f, bitWidth), true, nil
 			}
-			return formatValueForStringPainless(v), true, nil
+			s, err := evalUserObjectToStringWithBudgetR83(v, sourceMap, params, depth, false)
+			return s, true, err
 		}
 		return "", true, nil
 	case "Boolean.toString":
@@ -196,7 +204,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				}
 				return "false", true, nil
 			}
-			if strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", v)), "true") {
+			if strings.EqualFold(strings.TrimSpace(FormatValueSafe(v)), "true") {
 				return "true", true, nil
 			}
 		}
@@ -349,11 +357,11 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			v2, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
 			b1, ok1 := v1.(bool)
 			if !ok1 {
-				b1 = strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", v1)), "true")
+				b1 = strings.EqualFold(strings.TrimSpace(FormatValueSafe(v1)), "true")
 			}
 			b2, ok2 := v2.(bool)
 			if !ok2 {
-				b2 = strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", v2)), "true")
+				b2 = strings.EqualFold(strings.TrimSpace(FormatValueSafe(v2)), "true")
 			}
 			if b1 == b2 {
 				return int64(0), true, nil
@@ -451,7 +459,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					return "UNNECESSARY", true, nil
 				}
 			}
-			return strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", v0))), true, nil
+			return strings.ToUpper(strings.TrimSpace(FormatValueSafe(v0))), true, nil
 		}
 		return "HALF_UP", true, nil
 	case "Integer.sum", "Long.sum":
@@ -716,7 +724,8 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					if v2 == nil {
 						return nil, true, nil
 					}
-					return formatValueForStringPainless(v2), true, nil
+					s, err := evalUserObjectToStringWithBudgetR83(v2, sourceMap, params, depth, false)
+					return s, true, err
 				}
 				return "null", true, nil
 			}
@@ -725,7 +734,8 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					return formatSummaryStatisticsToStringPainless(m), true, nil
 				}
 			}
-			return formatValueForStringPainless(v1), true, nil
+			s, err := evalUserObjectToStringWithBudgetR83(v1, sourceMap, params, depth, false)
+			return s, true, err
 		}
 		return "null", true, nil
 	case "Objects.requireNonNull":
@@ -738,7 +748,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				msg := "null"
 				if len(args) >= 2 {
 					if mVal, err2 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1); err2 == nil && mVal != nil {
-						msg = fmt.Sprintf("%v", mVal)
+						msg = FormatValueSafe(mVal)
 					}
 				}
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: msg}
@@ -821,7 +831,8 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					return formatSummaryStatisticsToStringPainless(m), true, nil
 				}
 			}
-			return formatValueForStringPainless(v), true, nil
+			s, err := evalUserObjectToStringWithBudgetR83(v, sourceMap, params, depth, false)
+			return s, true, err
 		}
 		return "", true, nil
 	case "String.format":
@@ -834,7 +845,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				fmtArgIdx = 1
 			}
 			fmtVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[fmtArgIdx]), params, depth+1)
-			fmtStr := fmt.Sprintf("%v", fmtVal)
+			fmtStr := FormatValueSafe(fmtVal)
 			fmtArgs := make([]any, 0, len(args)-fmtArgIdx-1)
 			for _, a := range args[fmtArgIdx+1:] {
 				av, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(a), params, depth+1)
@@ -857,7 +868,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 	case "String.join":
 		if len(args) >= 2 {
 			sepVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			sepStr := fmt.Sprintf("%v", sepVal)
+			sepStr := FormatValueSafe(sepVal)
 			joinBounded := func(items []any) (string, error) {
 				parts := make([]string, len(items))
 				totalLen := int64(0)
@@ -925,7 +936,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return "", true, err
 			}
-			s := strings.TrimSpace(fmt.Sprintf("%v", v))
+			s := strings.TrimSpace(FormatValueSafe(v))
 			if dec, dErr := base64.StdEncoding.DecodeString(s); dErr == nil {
 				return string(dec), true, nil
 			}
@@ -955,7 +966,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return "", true, err
 			}
-			if dec, dErr := hex.DecodeString(strings.TrimSpace(fmt.Sprintf("%v", v))); dErr == nil {
+			if dec, dErr := hex.DecodeString(strings.TrimSpace(FormatValueSafe(v))); dErr == nil {
 				return string(dec), true, nil
 			}
 		}
@@ -980,7 +991,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return nil, true, err
 			}
 			if dv != nil {
-				delim = fmt.Sprintf("%v", dv)
+				delim = FormatValueSafe(dv)
 			}
 		}
 		return painlessHexFormat{delimiter: delim}, true, nil
@@ -1037,7 +1048,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return nil, true, err
 			}
-			rawStr := fmt.Sprintf("%v", v)
+			rawStr := FormatValueSafe(v)
 			dec := json.NewDecoder(strings.NewReader(rawStr))
 			dec.UseNumber()
 			var parsed any
@@ -1059,7 +1070,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		cls := painlessClassForValuePainless(val)
 		return nil, true, &painlessExceptionError{
 			exType:  "painless_explain_error",
-			message: fmt.Sprintf("to_string=[%v], java_class=[%s]", val, cls.fullName),
+			message: fmt.Sprintf("to_string=[%s], java_class=[%s]", FormatValueSafe(val), cls.fullName),
 		}
 	case "Arrays.asList", "Stream.of":
 		if argStr == "" {
@@ -1126,7 +1137,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					if painlessJavaObjectEquals(existing, av) {
 						return nil, true, &painlessExceptionError{
 							exType:  "IllegalArgumentException",
-							message: fmt.Sprintf("duplicate element: %v", av),
+							message: fmt.Sprintf("duplicate element: %s", FormatValueSafe(av)),
 						}
 					}
 				}
@@ -1433,7 +1444,8 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if arr, ok := v.([]any); ok {
 				return formatArraysToStringPainless(arr, fnName == "Arrays.deepToString"), true, nil
 			}
-			return formatValueForStringPainless(v), true, nil
+			s, err := evalUserObjectToStringWithBudgetR83(v, sourceMap, params, depth, false)
+			return s, true, err
 		}
 		return "null", true, nil
 	case "Arrays.hashCode", "Arrays.deepHashCode":
@@ -1855,7 +1867,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return "", true, err
 			}
 			if v != nil {
-				return strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", v))), true, nil
+				return strings.ToUpper(strings.TrimSpace(FormatValueSafe(v))), true, nil
 			}
 		}
 		return "UTF-8", true, nil
@@ -2184,7 +2196,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if v == nil {
 				return "", true, &painlessExceptionError{exType: "NullPointerException", message: "pattern"}
 			}
-			pat := fmt.Sprintf("%v", v)
+			pat := FormatValueSafe(v)
 			if err := validateJavaDateTimePatternRound58(pat); err != nil {
 				return "", true, err
 			}
@@ -2194,7 +2206,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 	case "ZoneId.of", "ZoneOffset.of":
 		if len(args) >= 1 {
 			v, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			return fmt.Sprintf("%v", v), true, nil
+			return FormatValueSafe(v), true, nil
 		}
 		return "UTC", true, nil
 	case "Instant.now":
@@ -2532,7 +2544,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return "", true, err
 			}
-			s := strings.TrimSpace(fmt.Sprintf("%v", v))
+			s := strings.TrimSpace(FormatValueSafe(v))
 			formatted, ok := parseAndFormatUUIDPainless(s)
 			if !ok {
 				return "", true, &painlessExceptionError{
@@ -2558,7 +2570,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if pp, isPP := v.(*painlessPattern); isPP && pp != nil && len(args) == 1 {
 				return pp, true, nil
 			}
-			patStr := fmt.Sprintf("%v", v)
+			patStr := FormatValueSafe(v)
 			flags := 0
 			if len(args) >= 2 {
 				fVal, fErr := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
@@ -2590,13 +2602,13 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 	case "Pattern.quote":
 		if len(args) >= 1 {
 			v, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			return regexp.QuoteMeta(fmt.Sprintf("%v", v)), true, nil
+			return regexp.QuoteMeta(FormatValueSafe(v)), true, nil
 		}
 		return "", true, nil
 	case "Matcher.quoteReplacement":
 		if len(args) >= 1 {
 			v, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			s := fmt.Sprintf("%v", v)
+			s := FormatValueSafe(v)
 			s = strings.ReplaceAll(s, `\`, `\\`)
 			s = strings.ReplaceAll(s, `$`, `\$`)
 			return s, true, nil
@@ -2744,8 +2756,8 @@ func evalComparatorObjectPairPainless(pc *painlessComparator, a, b any, sourceMa
 		if a == nil || b == nil {
 			return 0, fmt.Errorf("NullPointerException: Cannot compare null with CASE_INSENSITIVE_ORDER")
 		}
-		sa := strings.ToLower(fmt.Sprintf("%v", a))
-		sb := strings.ToLower(fmt.Sprintf("%v", b))
+		sa := strings.ToLower(FormatValueSafe(a))
+		sb := strings.ToLower(FormatValueSafe(b))
 		if sa < sb {
 			c = -1
 		} else if sa > sb {
@@ -2882,7 +2894,7 @@ func evalCharacterStaticPainless(fnName string, args []string, sourceMap, params
 	case "toString", "valueOf":
 		cp, ok := toCodePoint(a0)
 		if !ok {
-			return fmt.Sprintf("%v", a0), nil
+			return FormatValueSafe(a0), nil
 		}
 		if cp < 0 || cp > 0x10FFFF {
 			return nil, fmt.Errorf("IllegalArgumentException: Not a valid Unicode code point: 0x%X", cp)
@@ -2962,7 +2974,7 @@ func evalCharacterStaticPainless(fnName string, args []string, sourceMap, params
 		}
 		idxF, _ := toFloat64(a1)
 		idx := int(idxF)
-		u16 := utf16.Encode([]rune(fmt.Sprintf("%v", a0)))
+		u16 := utf16.Encode([]rune(FormatValueSafe(a0)))
 		if idx < 0 || idx >= len(u16) {
 			return nil, fmt.Errorf("StringIndexOutOfBoundsException: index %d, length %d", idx, len(u16))
 		}
@@ -2984,7 +2996,7 @@ func evalCharacterStaticPainless(fnName string, args []string, sourceMap, params
 		}
 		idxF, _ := toFloat64(a1)
 		idx := int(idxF)
-		u16 := utf16.Encode([]rune(fmt.Sprintf("%v", a0)))
+		u16 := utf16.Encode([]rune(FormatValueSafe(a0)))
 		if idx <= 0 || idx > len(u16) {
 			return nil, fmt.Errorf("StringIndexOutOfBoundsException: index %d, length %d", idx, len(u16))
 		}
@@ -3011,7 +3023,7 @@ func evalCharacterStaticPainless(fnName string, args []string, sourceMap, params
 		bF, _ := toFloat64(a1)
 		eF, _ := toFloat64(a2)
 		beginIdx, endIdx := int(bF), int(eF)
-		u16 := utf16.Encode([]rune(fmt.Sprintf("%v", a0)))
+		u16 := utf16.Encode([]rune(FormatValueSafe(a0)))
 		if beginIdx < 0 || endIdx > len(u16) || beginIdx > endIdx {
 			return nil, fmt.Errorf("IndexOutOfBoundsException: beginIndex %d, endIndex %d, length %d", beginIdx, endIdx, len(u16))
 		}

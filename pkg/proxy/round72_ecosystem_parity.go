@@ -1330,6 +1330,11 @@ func rewritePPLWhereR73(cond string) string {
 			i += 2
 			continue
 		}
+		if ch == '!' && i+1 < n && cond[i+1] == '~' {
+			b.WriteString(" NOT RLIKE ")
+			i += 2
+			continue
+		}
 		if ch == '=' {
 			if i+1 < n && cond[i+1] == '=' {
 				b.WriteString("==")

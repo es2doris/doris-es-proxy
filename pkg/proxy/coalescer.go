@@ -1252,6 +1252,7 @@ type QueryResultCache struct {
 	entries         map[[32]byte]queryCacheEntry
 	hits            int64
 	misses          int64
+	invalidationGen atomic.Uint64
 	securityEpochFn func() uint64
 }
 
@@ -1315,6 +1316,7 @@ func (qc *QueryResultCache) Stats() (hits, misses int64) {
 // InvalidateAll clears all cached query responses (invoked on StreamLoad and DDL writes).
 func (qc *QueryResultCache) InvalidateAll() {
 	qc.mu.Lock()
+	qc.invalidationGen.Add(1)
 	if len(qc.entries) > 0 {
 		qc.entries = make(map[[32]byte]queryCacheEntry)
 	}
@@ -1336,6 +1338,7 @@ func (qc *QueryResultCache) InvalidateIndices(indices ...string) {
 		return
 	}
 	qc.mu.Lock()
+	qc.invalidationGen.Add(1)
 	for k, e := range qc.entries {
 		for _, t := range e.targets {
 			baseTarget := t
@@ -1355,10 +1358,6 @@ func (qc *QueryResultCache) InvalidateIndices(indices ...string) {
 		}
 	}
 	qc.mu.Unlock()
-}
-
-func isWordByteNowCheck(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 func isNowDateMathString(s string) bool {
@@ -1385,9 +1384,9 @@ func containsStandaloneNowToken(s string) bool {
 			return false
 		}
 		pos := offset + idx
-		prevWord := pos > 0 && isWordByteNowCheck(lower[pos-1])
+		prevWord := pos > 0 && isIdentByteR63Mem(lower[pos-1])
 		nextPos := pos + 3
-		nextWord := nextPos < len(lower) && isWordByteNowCheck(lower[nextPos])
+		nextWord := nextPos < len(lower) && isIdentByteR63Mem(lower[nextPos])
 		if !prevWord && !nextWord {
 			return true
 		}
@@ -1787,9 +1786,10 @@ func (qc *QueryResultCache) GetWithMetaForAuth(targets []string, req *esast.Sear
 
 // QueryCacheDigestKeyR80 holds a precomputed query cache key digest scoped to a security epoch.
 type QueryCacheDigestKeyR80 struct {
-	Digest [32]byte
-	Epoch  uint64
-	Valid  bool
+	Digest          [32]byte
+	Epoch           uint64
+	InvalidationGen uint64
+	Valid           bool
 }
 
 // BuildKeyDigestForAuthWithParams precomputes the cache digest once for lookup + fill reuse.
@@ -1803,14 +1803,16 @@ func (qc *QueryResultCache) BuildKeyDigestForAuthWithParams(
 		return QueryCacheDigestKeyR80{}
 	}
 	epoch := qc.currentSecurityEpoch()
+	invGen := qc.invalidationGen.Load()
 	key, ok := buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, epoch, urlParams)
 	if !ok {
 		return QueryCacheDigestKeyR80{}
 	}
 	return QueryCacheDigestKeyR80{
-		Digest: sha256.Sum256([]byte(key)),
-		Epoch:  epoch,
-		Valid:  true,
+		Digest:          sha256.Sum256([]byte(key)),
+		Epoch:           epoch,
+		InvalidationGen: invGen,
+		Valid:           true,
 	}
 }
 
@@ -1915,7 +1917,7 @@ func (qc *QueryResultCache) PutWithMetaByDigest(dk QueryCacheDigestKeyR80, targe
 
 	qc.mu.Lock()
 	defer qc.mu.Unlock()
-	if qc.ttl <= 0 {
+	if qc.ttl <= 0 || qc.invalidationGen.Load() != dk.InvalidationGen {
 		return
 	}
 	now := time.Now()

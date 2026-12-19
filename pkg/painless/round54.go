@@ -243,7 +243,7 @@ func (o *painlessOptional) hashCode() int64 {
 }
 
 func computeJavaHashCodePainless(v any) int64 {
-	return computeJavaHashCodeCycleSafeRound60(v, nil, 0)
+	return computeJavaHashCodeCycleSafeRound60(v, nil, 0, newWalkBudgetR83())
 }
 
 // ============================================================================
@@ -497,7 +497,7 @@ func summaryStatisticsCombinePainless(m map[string]any, other any) error {
 func formatSummaryStatisticsToStringPainless(m map[string]any) string {
 	statType, ok := isSummaryStatisticsMapPainless(m)
 	if !ok {
-		return fmt.Sprintf("%v", m)
+		return FormatValueSafe(m)
 	}
 	count, _ := toInt64Painless(m["count"])
 	avg, _ := toFloat64AllowNonFinitePainless(m["average"])
@@ -575,7 +575,7 @@ func parseZoneOffsetSecondsPainless(v any) (int, bool) {
 	if v == nil {
 		return 0, false
 	}
-	s := strings.TrimSpace(fmt.Sprintf("%v", v))
+	s := strings.TrimSpace(FormatValueSafe(v))
 	if s == "" {
 		return 0, false
 	}
@@ -1674,7 +1674,7 @@ func evalValueHashCodePainless(v any, sourceMap, params map[string]any, depth in
 			}
 		}
 	}
-	return computeJavaHashCodeCycleSafeRound60(v, nil, depth)
+	return computeJavaHashCodeCycleSafeRound60(v, nil, depth, newWalkBudgetR83())
 }
 
 // ============================================================================
@@ -1861,7 +1861,7 @@ func (uri *painlessURI) compareTo(o *painlessURI) int64 {
 		if c := cmpOptStr(u1, u1Def, u2, u2Def, false); c != 0 {
 			return c
 		}
-		if c := cmpOptStr(fmt.Sprintf("%v", h1), true, fmt.Sprintf("%v", h2), true, true); c != 0 {
+		if c := cmpOptStr(FormatValueSafe(h1), true, FormatValueSafe(h2), true, true); c != 0 {
 			return c
 		}
 		if pDiff := uri.getPort() - o.getPort(); pDiff != 0 {
@@ -2306,7 +2306,7 @@ func evalRound54ZeroArgMethodPainless(mSuffix, recExpr string, recVal any, sourc
 				if val == nil {
 					return false, nil
 				}
-				return re.MatchString(fmt.Sprintf("%v", val)), nil
+				return re.MatchString(FormatValueSafe(val)), nil
 			},
 		}, true, nil
 	case ".asMatchPredicate()":
@@ -2323,7 +2323,7 @@ func evalRound54ZeroArgMethodPainless(mSuffix, recExpr string, recVal any, sourc
 				if val == nil {
 					return false, nil
 				}
-				return fullRe.MatchString(fmt.Sprintf("%v", val)), nil
+				return fullRe.MatchString(FormatValueSafe(val)), nil
 			},
 		}, true, nil
 	case ".negate()":
@@ -2886,7 +2886,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "zone"}
 		}
 		cp := *clk
-		cp.zone = fmt.Sprintf("%v", zVal)
+		cp.zone = FormatValueSafe(zVal)
 		return &cp, true, nil
 	}
 
@@ -2940,7 +2940,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			}
 			offSec, ok := parseZoneOffsetSecondsPainless(v)
 			if !ok {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %v", v)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(v))}
 			}
 			res, err := newPainlessOffsetTime(ot.hour, ot.minute, ot.second, ot.nano, offSec)
 			return res, true, err
@@ -2951,7 +2951,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			}
 			offSec, ok := parseZoneOffsetSecondsPainless(v)
 			if !ok {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %v", v)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(v))}
 			}
 			diffSec := offSec - ot.offsetSeconds
 			shifted := ot.addNanos(int64(diffSec) * 1_000_000_000)
@@ -3012,7 +3012,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 					return nil, true, errU
 				}
 				amt, _ := toInt64Painless(v0)
-				uStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", uVal))), "CHRONOUNIT.")
+				uStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(FormatValueSafe(uVal))), "CHRONOUNIT.")
 				switch uStr {
 				case "HOURS":
 					return ot.addNanos(sign * amt * 3600 * 1_000_000_000), true, nil
@@ -3037,7 +3037,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			if err != nil {
 				return nil, true, err
 			}
-			uStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", uVal))), "CHRONOUNIT.")
+			uStr := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(FormatValueSafe(uVal))), "CHRONOUNIT.")
 			switch uStr {
 			case "DAYS":
 				return &painlessOffsetTime{offsetSeconds: ot.offsetSeconds}, true, nil
@@ -3065,7 +3065,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			}
 			tm, ok := parsePainlessDateTime(dVal)
 			if !ok {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid LocalDate: %v", dVal)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid LocalDate: %s", FormatValueSafe(dVal))}
 			}
 			return fmt.Sprintf("%04d-%02d-%02dT%s", tm.Year(), int(tm.Month()), tm.Day(), ot.String()), true, nil
 		case ".toEpochSecond(":
@@ -3075,7 +3075,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			}
 			tm, ok := parsePainlessDateTime(dVal)
 			if !ok {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid LocalDate: %v", dVal)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid LocalDate: %s", FormatValueSafe(dVal))}
 			}
 			epochDay := time.Date(tm.Year(), tm.Month(), tm.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400
 			secOfDay := int64(ot.hour*3600 + ot.minute*60 + ot.second)
@@ -3087,7 +3087,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			}
 			oOT, ok := parsePainlessOffsetTime(oVal)
 			if !ok {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid OffsetTime: %v", oVal)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid OffsetTime: %s", FormatValueSafe(oVal))}
 			}
 			switch mName {
 			case ".isBefore(":
@@ -3115,7 +3115,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 		if v0 == nil {
 			return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "input is null"}
 		}
-		s := fmt.Sprintf("%v", v0)
+		s := FormatValueSafe(v0)
 		if s == "" {
 			return []any{}, true, nil
 		}
@@ -3244,7 +3244,7 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 				otherURI = o
 			} else {
 				var uErr error
-				otherURI, uErr = newPainlessURIFromString(fmt.Sprintf("%v", v0))
+				otherURI, uErr = newPainlessURIFromString(FormatValueSafe(v0))
 				if uErr != nil {
 					return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: uErr.Error()}
 				}
@@ -3340,7 +3340,7 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 			if v0 == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "URI(null)"}
 			}
-			uri, uErr := newPainlessURIFromString(fmt.Sprintf("%v", v0))
+			uri, uErr := newPainlessURIFromString(FormatValueSafe(v0))
 			return uri, true, uErr
 		case 3:
 			// URI(scheme, ssp, fragment)
@@ -3358,15 +3358,15 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 			}
 			var sb strings.Builder
 			if sVal != nil {
-				_, _ = fmt.Fprintf(&sb, "%v", sVal)
+				sb.WriteString(FormatValueSafe(sVal))
 				sb.WriteByte(':')
 			}
 			if sspVal != nil {
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", sspVal), "#"))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(sspVal), "#"))
 			}
 			if fragVal != nil {
 				sb.WriteByte('#')
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", fragVal), ""))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(fragVal), ""))
 			}
 			uri, uErr := newPainlessURIFromString(sb.String())
 			return uri, true, uErr
@@ -3389,24 +3389,24 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 				return nil, true, err3
 			}
 			if pVal != nil {
-				pStr := fmt.Sprintf("%v", pVal)
-				if pStr != "" && !strings.HasPrefix(pStr, "/") && hVal != nil && fmt.Sprintf("%v", hVal) != "" {
+				pStr := FormatValueSafe(pVal)
+				if pStr != "" && !strings.HasPrefix(pStr, "/") && hVal != nil && FormatValueSafe(hVal) != "" {
 					return nil, true, &painlessExceptionError{exType: "URISyntaxException", message: fmt.Sprintf("Relative path in absolute URI: %s", pStr)}
 				}
 			}
 			var sb strings.Builder
 			if sVal != nil {
-				_, _ = fmt.Fprintf(&sb, "%v:", sVal)
+				sb.WriteString(FormatValueSafe(sVal) + ":")
 			}
 			if hVal != nil {
-				_, _ = fmt.Fprintf(&sb, "//%v", hVal)
+				sb.WriteString("//" + FormatValueSafe(hVal))
 			}
 			if pVal != nil {
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", pVal), "?#"))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(pVal), "?#"))
 			}
 			if fVal != nil {
 				sb.WriteByte('#')
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", fVal), ""))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(fVal), ""))
 			}
 			uri, uErr := newPainlessURIFromString(sb.String())
 			return uri, true, uErr
@@ -3433,29 +3433,29 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 				return nil, true, err4
 			}
 			if pVal != nil {
-				pStr := fmt.Sprintf("%v", pVal)
-				if pStr != "" && !strings.HasPrefix(pStr, "/") && aVal != nil && fmt.Sprintf("%v", aVal) != "" {
+				pStr := FormatValueSafe(pVal)
+				if pStr != "" && !strings.HasPrefix(pStr, "/") && aVal != nil && FormatValueSafe(aVal) != "" {
 					return nil, true, &painlessExceptionError{exType: "URISyntaxException", message: fmt.Sprintf("Relative path in absolute URI: %s", pStr)}
 				}
 			}
 			var sb strings.Builder
 			if sVal != nil {
-				_, _ = fmt.Fprintf(&sb, "%v:", sVal)
+				sb.WriteString(FormatValueSafe(sVal) + ":")
 			}
 			if aVal != nil {
 				sb.WriteString("//")
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", aVal), "/?#"))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(aVal), "/?#"))
 			}
 			if pVal != nil {
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", pVal), "?#"))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(pVal), "?#"))
 			}
 			if qVal != nil {
 				sb.WriteByte('?')
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", qVal), "#"))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(qVal), "#"))
 			}
 			if fVal != nil {
 				sb.WriteByte('#')
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", fVal), ""))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(fVal), ""))
 			}
 			uri, uErr := newPainlessURIFromString(sb.String())
 			return uri, true, uErr
@@ -3490,36 +3490,36 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 				return nil, true, err6
 			}
 			if pVal != nil {
-				pStr := fmt.Sprintf("%v", pVal)
-				if pStr != "" && !strings.HasPrefix(pStr, "/") && hVal != nil && fmt.Sprintf("%v", hVal) != "" {
+				pStr := FormatValueSafe(pVal)
+				if pStr != "" && !strings.HasPrefix(pStr, "/") && hVal != nil && FormatValueSafe(hVal) != "" {
 					return nil, true, &painlessExceptionError{exType: "URISyntaxException", message: fmt.Sprintf("Relative path in absolute URI: %s", pStr)}
 				}
 			}
 			var sb strings.Builder
 			if sVal != nil {
-				_, _ = fmt.Fprintf(&sb, "%v:", sVal)
+				sb.WriteString(FormatValueSafe(sVal) + ":")
 			}
 			if hVal != nil {
 				sb.WriteString("//")
 				if uVal != nil {
-					sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", uVal), "@/?#"))
+					sb.WriteString(quoteURIComponentPainless(FormatValueSafe(uVal), "@/?#"))
 					sb.WriteByte('@')
 				}
-				_, _ = fmt.Fprintf(&sb, "%v", hVal)
+				sb.WriteString(FormatValueSafe(hVal))
 				if port, ok := toInt64Painless(portVal); ok && port >= 0 {
 					_, _ = fmt.Fprintf(&sb, ":%d", port)
 				}
 			}
 			if pVal != nil {
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", pVal), "?#"))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(pVal), "?#"))
 			}
 			if qVal != nil {
 				sb.WriteByte('?')
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", qVal), "#"))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(qVal), "#"))
 			}
 			if fVal != nil {
 				sb.WriteByte('#')
-				sb.WriteString(quoteURIComponentPainless(fmt.Sprintf("%v", fVal), ""))
+				sb.WriteString(quoteURIComponentPainless(FormatValueSafe(fVal), ""))
 			}
 			uri, uErr := newPainlessURIFromString(sb.String())
 			return uri, true, uErr
@@ -3534,7 +3534,7 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 			if v0 == nil {
 				return nil, true, &painlessExceptionError{exType: "MalformedURLException", message: "null"}
 			}
-			uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%v", v0))
+			uObj, uErr := newPainlessURLFromString(FormatValueSafe(v0))
 			return uObj, true, uErr
 		case 2:
 			v0, err0 := evalArg(0)
@@ -3546,7 +3546,7 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 				return nil, true, err1
 			}
 			if base, ok := v0.(*painlessURL); ok && base != nil {
-				ref, rErr := url.Parse(fmt.Sprintf("%v", v1))
+				ref, rErr := url.Parse(FormatValueSafe(v1))
 				if rErr != nil {
 					return nil, true, &painlessExceptionError{exType: "MalformedURLException", message: rErr.Error()}
 				}
@@ -3554,18 +3554,18 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 				uObj, uErr := newPainlessURLFromString(resolved.String())
 				return uObj, true, uErr
 			}
-			uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%v", v1))
+			uObj, uErr := newPainlessURLFromString(FormatValueSafe(v1))
 			return uObj, true, uErr
 		case 3:
 			// URL(protocol, host, file)
 			pVal, _ := evalArg(0)
 			hVal, _ := evalArg(1)
 			fVal, _ := evalArg(2)
-			fileStr := fmt.Sprintf("%v", fVal)
+			fileStr := FormatValueSafe(fVal)
 			if fileStr != "" && !strings.HasPrefix(fileStr, "/") {
 				fileStr = "/" + fileStr
 			}
-			uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%v://%v%s", pVal, hVal, fileStr))
+			uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%s://%s%s", FormatValueSafe(pVal), FormatValueSafe(hVal), fileStr))
 			return uObj, true, uErr
 		case 4:
 			// URL(protocol, host, port, file)
@@ -3573,16 +3573,16 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 			hVal, _ := evalArg(1)
 			portVal, _ := evalArg(2)
 			fVal, _ := evalArg(3)
-			fileStr := fmt.Sprintf("%v", fVal)
+			fileStr := FormatValueSafe(fVal)
 			if fileStr != "" && !strings.HasPrefix(fileStr, "/") {
 				fileStr = "/" + fileStr
 			}
 			port, _ := toInt64Painless(portVal)
 			if port >= 0 {
-				uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%v://%v:%d%s", pVal, hVal, port, fileStr))
+				uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%s://%s:%d%s", FormatValueSafe(pVal), FormatValueSafe(hVal), port, fileStr))
 				return uObj, true, uErr
 			}
-			uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%v://%v%s", pVal, hVal, fileStr))
+			uObj, uErr := newPainlessURLFromString(fmt.Sprintf("%s://%s%s", FormatValueSafe(pVal), FormatValueSafe(hVal), fileStr))
 			return uObj, true, uErr
 		}
 	case "Locale":
@@ -3594,7 +3594,7 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 			if v0 == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "language"}
 			}
-			lang := fmt.Sprintf("%v", v0)
+			lang := FormatValueSafe(v0)
 			if len(cArgs) >= 2 {
 				v1, err1 := evalArg(1)
 				if err1 != nil {
@@ -3603,7 +3603,7 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 				if v1 == nil {
 					return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "country"}
 				}
-				ctry := fmt.Sprintf("%v", v1)
+				ctry := FormatValueSafe(v1)
 				if ctry != "" {
 					return lang + "_" + ctry, true, nil
 				}
@@ -4032,7 +4032,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		if pVal == nil || oVal == nil {
 			return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "prefix or offset is null"}
 		}
-		pfx := fmt.Sprintf("%v", pVal)
+		pfx := FormatValueSafe(pVal)
 		switch pfx {
 		case "", "UTC", "GMT", "UT":
 		default:
@@ -4040,7 +4040,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		}
 		offSec, ok := parseZoneOffsetSecondsPainless(oVal)
 		if !ok {
-			return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %v", oVal)}
+			return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(oVal))}
 		}
 		if offSec == 0 {
 			if pfx == "" {
@@ -4076,7 +4076,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		if budget != nil {
 			nowMs = budget.nowMillis
 		}
-		return &painlessClock{kind: "SystemClock", zone: fmt.Sprintf("%v", zVal), baseNowMs: nowMs}, true, nil
+		return &painlessClock{kind: "SystemClock", zone: FormatValueSafe(zVal), baseNowMs: nowMs}, true, nil
 	case "Clock.fixed":
 		iVal, err0 := evalArg(0)
 		if err0 != nil {
@@ -4091,9 +4091,9 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		}
 		tm, ok := parsePainlessDateTime(iVal)
 		if !ok {
-			return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid Instant: %v", iVal)}
+			return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid Instant: %s", FormatValueSafe(iVal))}
 		}
-		return &painlessClock{kind: "FixedClock", zone: fmt.Sprintf("%v", zVal), fixedTime: tm.UTC(), hasFixed: true}, true, nil
+		return &painlessClock{kind: "FixedClock", zone: FormatValueSafe(zVal), fixedTime: tm.UTC(), hasFixed: true}, true, nil
 	case "Clock.offset":
 		cVal, err0 := evalArg(0)
 		if err0 != nil {
@@ -4132,7 +4132,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		if budget != nil {
 			nowMs = budget.nowMillis
 		}
-		return &painlessClock{kind: "TickClock", zone: fmt.Sprintf("%v", zVal), tickNanos: tickNanos, baseNowMs: nowMs}, true, nil
+		return &painlessClock{kind: "TickClock", zone: FormatValueSafe(zVal), tickNanos: tickNanos, baseNowMs: nowMs}, true, nil
 	case "Clock.tick":
 		cVal, err0 := evalArg(0)
 		if err0 != nil {
@@ -4164,13 +4164,13 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			if err1 != nil {
 				return nil, true, err1
 			}
-			h, m, s, n, okT := parseLocalTimeComponentsPainless(fmt.Sprintf("%v", ltVal))
+			h, m, s, n, okT := parseLocalTimeComponentsPainless(FormatValueSafe(ltVal))
 			if !okT {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid LocalTime: %v", ltVal)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid LocalTime: %s", FormatValueSafe(ltVal))}
 			}
 			offSec, okO := parseZoneOffsetSecondsPainless(offVal)
 			if !okO {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %v", offVal)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(offVal))}
 			}
 			res, err := newPainlessOffsetTime(h, m, s, n, offSec)
 			return res, true, err
@@ -4198,7 +4198,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			}
 			offSec, okO := parseZoneOffsetSecondsPainless(offVal)
 			if !okO {
-				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %v", offVal)}
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid ZoneOffset: %s", FormatValueSafe(offVal))}
 			}
 			res, err := newPainlessOffsetTime(h, m, s, n, offSec)
 			return res, true, err
@@ -4220,9 +4220,9 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			if fVal == nil || fVal == painlessEmptyOptional {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "formatter"}
 			}
-			tm, ok := parseDateTimeWithFormatterStrictPainless(fmt.Sprintf("%v", v0), fVal)
+			tm, ok := parseDateTimeWithFormatterStrictPainless(FormatValueSafe(v0), fVal)
 			if !ok {
-				return nil, true, &painlessExceptionError{exType: "DateTimeParseException", message: fmt.Sprintf("Text %q could not be parsed as OffsetTime", fmt.Sprintf("%v", v0))}
+				return nil, true, &painlessExceptionError{exType: "DateTimeParseException", message: fmt.Sprintf("Text %q could not be parsed as OffsetTime", FormatValueSafe(v0))}
 			}
 			_, offSec := tm.Zone()
 			res, err := newPainlessOffsetTime(tm.Hour(), tm.Minute(), tm.Second(), tm.Nanosecond(), offSec)
@@ -4230,7 +4230,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		}
 		ot, ok := parsePainlessOffsetTime(v0)
 		if !ok {
-			return nil, true, &painlessExceptionError{exType: "DateTimeParseException", message: fmt.Sprintf("Text %q could not be parsed as OffsetTime", fmt.Sprintf("%v", v0))}
+			return nil, true, &painlessExceptionError{exType: "DateTimeParseException", message: fmt.Sprintf("Text %q could not be parsed as OffsetTime", FormatValueSafe(v0))}
 		}
 		return ot, true, nil
 	case "OffsetTime.now":
@@ -4248,7 +4248,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			if clk, isClk := v0.(*painlessClock); isClk && clk != nil {
 				tm = clk.currentTime(nowMs)
 			} else if v0 != nil {
-				loc := parseZoneLocationPainless(fmt.Sprintf("%v", v0))
+				loc := parseZoneLocationPainless(FormatValueSafe(v0))
 				tm = tm.In(loc)
 			}
 		}
@@ -4268,7 +4268,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		if !ok || zVal == nil {
 			return nil, true, &painlessExceptionError{exType: "DateTimeException", message: "Invalid Instant or ZoneId"}
 		}
-		loc := parseZoneLocationPainless(fmt.Sprintf("%v", zVal))
+		loc := parseZoneLocationPainless(FormatValueSafe(zVal))
 		tm = tm.In(loc)
 		_, offSec := tm.Zone()
 		res, err := newPainlessOffsetTime(tm.Hour(), tm.Minute(), tm.Second(), tm.Nanosecond(), offSec)
@@ -4284,7 +4284,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		if v0 == nil {
 			return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "URI.create(null)"}
 		}
-		uri, uErr := newPainlessURIFromString(fmt.Sprintf("%v", v0))
+		uri, uErr := newPainlessURIFromString(FormatValueSafe(v0))
 		if uErr != nil {
 			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: uErr.Error()}
 		}

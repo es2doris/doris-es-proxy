@@ -969,6 +969,7 @@ func (s *Server) handleGetIndexR62Search(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	flsRules := s.resolveFLSRulesForRequestR70(r.WithContext(withRequestedTargetCtxR71(r.Context(), rawIndex)), targets)
 	wantAliases, wantMappings, wantSettings, hasFeatureFilter := parseIndexGetFeaturesR62Search(r, pathFeatureSeg)
 	human := isTruthyBoolQueryParam(r, "human")
 	flat := isTruthyBoolQueryParam(r, "flat_settings")
@@ -1004,7 +1005,11 @@ func (s *Server) handleGetIndexR62Search(w http.ResponseWriter, r *http.Request,
 			entry["aliases"] = map[string]any{}
 		}
 		if wantMappings {
-			entry["mappings"] = wrapMappingsResponseForTypeR61CRUD(idx, buildMappingResponseMapRound59(idx), incType, "")
+			mBody := buildMappingResponseMapRound59(idx)
+			if rule, hasFLS := flsRules[indexName]; hasFLS {
+				mBody = pruneMappingResponseByFLSR83(mBody, rule)
+			}
+			entry["mappings"] = wrapMappingsResponseForTypeR61CRUD(idx, mBody, incType, "")
 		} else if hasFeatureFilter {
 			entry["mappings"] = map[string]any{}
 		}
@@ -1113,24 +1118,17 @@ func (s *Server) handleIndexStatsR62Search(w http.ResponseWriter, r *http.Reques
 	_, _ = w.Write(rec.Body.Bytes())
 }
 
-func (s *Server) clearUnmergedOverwrittenSourcesForRawTargetR66(rawIndex string) {
-	if s == nil {
+func (s *Server) clearUnmergedOverwrittenSourcesForTargetsR83(targets []string) {
+	if s == nil || len(targets) == 0 {
 		return
 	}
-	resolvedRaw := resolveCommaDateMathTokensR62Search(strings.TrimSpace(rawIndex))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.unmergedDeletedSources) == 0 {
 		return
 	}
-	if resolvedRaw == "" || resolvedRaw == "_all" || resolvedRaw == "*" {
-		s.unmergedDeletedSources = make(map[string][][]byte)
-		return
-	}
-	for idxName := range s.unmergedDeletedSources {
-		if matchMultiWildcardWithExclusions(resolvedRaw, idxName) {
-			delete(s.unmergedDeletedSources, idxName)
-		}
+	for _, idxName := range targets {
+		delete(s.unmergedDeletedSources, idxName)
 	}
 }
 
@@ -1159,7 +1157,16 @@ func (s *Server) handleRefreshFlushForceMergeR62Search(w http.ResponseWriter, r 
 				"setting only_expunge_deletes and max_num_segments at the same time is deprecated and will be rejected in a future version")
 		}
 		if q.Has("wait_for_completion") && !isTruthyBoolQueryParam(r, "wait_for_completion") {
-			s.clearUnmergedOverwrittenSourcesForRawTargetR66(strings.TrimSpace(r.PathValue("index")))
+			rawFM := strings.TrimSpace(r.PathValue("index"))
+			fmTargets := s.resolveTargetIndices(rawFM)
+			if !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+				var okFM bool
+				fmTargets, okFM = s.filterAuthorizedTargetsForRequestR68(w, r, rawFM, fmTargets, []string{"write", "index", "create_index", "delete", "delete_index", "manage"})
+				if !okFM {
+					return
+				}
+			}
+			s.clearUnmergedOverwrittenSourcesForTargetsR83(fmTargets)
 			ownerUsername := ""
 			if sp := securityPrincipalFromRequestR67(r); sp != nil {
 				ownerUsername = sp.username
@@ -1172,9 +1179,6 @@ func (s *Server) handleRefreshFlushForceMergeR62Search(w http.ResponseWriter, r 
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"task": entry.fullID})
 			return
 		}
-	}
-	if isForceMerge {
-		s.clearUnmergedOverwrittenSourcesForRawTargetR66(strings.TrimSpace(r.PathValue("index")))
 	}
 	s.handleRefresh(w, r)
 }

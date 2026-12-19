@@ -73,6 +73,7 @@ func mustReqJSON(t *testing.T, ts *httptest.Server, method, path string, payload
 }
 
 func TestRound8_RewriteDorisArrayExistsOuterQuotesAndEscapedQuotes(t *testing.T) {
+	t.Parallel()
 	// R8-P0-1: Verify outer SQL string literal containing "array_exists(" is not corrupted,
 	// and doubled single quotes ('') inside array_exists(...) lambda do not desynchronize quote tracking.
 	q1 := "SELECT * FROM `es_compat`.`logs` WHERE `f__msg` = 'error in array_exists(a, b) call' AND array_exists(_x -> _x = 'it''s, ok', `f__tags`)"
@@ -86,6 +87,7 @@ func TestRound8_RewriteDorisArrayExistsOuterQuotesAndEscapedQuotes(t *testing.T)
 }
 
 func TestRound8_CoalescerDetachedContextAndZeroWindowFlush(t *testing.T) {
+	t.Parallel()
 	// R8-P0-2: Verify FlushTable and FlushAll detach from caller cancellation and do not return early when window == 0.
 	var flushes int32
 	c := newStreamLoadCoalescer(func(ctx context.Context, table string, ndjson []byte, syncRefresh bool) error {
@@ -132,6 +134,7 @@ func TestRound8_CoalescerDetachedContextAndZeroWindowFlush(t *testing.T) {
 }
 
 func TestRound8_ScrollPitOrderByTiebreakerAndDeleteScrollArray(t *testing.T) {
+	t.Parallel()
 	// R8-P0-3: Verify handleScroll preserves sort/pit and guarantees _id tiebreaker,
 	// and DELETE /_search/scroll accepts scroll_id as a JSON array.
 	srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
@@ -189,6 +192,7 @@ func TestRound8_ScrollPitOrderByTiebreakerAndDeleteScrollArray(t *testing.T) {
 }
 
 func TestRound8_FilteredAliasesIsWriteIndexAndTemplateFormats(t *testing.T) {
+	t.Parallel()
 	// R8-P0-4 & R8-P1-5:
 	// - Filtered aliases in PUT /{index}, POST /_aliases, PUT /{index}/_alias/{name}
 	// - Query cache isolation between filtered alias and underlying index
@@ -314,6 +318,7 @@ func TestRound8_FilteredAliasesIsWriteIndexAndTemplateFormats(t *testing.T) {
 }
 
 func TestRound8_ExtendedMetricBucketAndPipelineAggregations(t *testing.T) {
+	t.Parallel()
 	// R8-P0-5, R8-P0-6, R8-P0-10, R8-P1-2, R8-P1-3, R8-P2-4:
 	// Verify extended_stats, string_stats, boxplot, percentile_ranks, top_metrics, rate,
 	// global, reverse_nested, sampler, ip_range, anonymous filters + other_bucket, keyed buckets,
@@ -588,6 +593,7 @@ func TestRound8_ExtendedMetricBucketAndPipelineAggregations(t *testing.T) {
 }
 
 func TestRound8_DateMathRoundingAndEmptyHistogramHardBounds(t *testing.T) {
+	t.Parallel()
 	// R8-P0-7 & R8-P2-1:
 	// 1. ParseESDateBoundToEpochMillis rounds date-only strings with day/month offsets to 23:59:59.999 when roundUp=true,
 	//    and intermediate /d before +1h is floored rather than rounded to end-of-day.
@@ -640,6 +646,7 @@ func TestRound8_DateMathRoundingAndEmptyHistogramHardBounds(t *testing.T) {
 }
 
 func TestRound8_PainlessStringsRegexTernaryElvisAndNullSafe(t *testing.T) {
+	t.Parallel()
 	// R8-P0-9: Verify Painless string methods (.contains, .startsWith, .endsWith, .toLowerCase, .toUpperCase, .trim, .length, .isEmpty),
 	// regex operators (=~, ==~), Elvis (?:), ternary (? :), and null-safe navigation (?.).
 	rawDoc := json.RawMessage(`{"msg":"  ERR-500: Database Timeout  ","tags":["prod","critical"],"meta":null}`)
@@ -671,6 +678,7 @@ func TestRound8_PainlessStringsRegexTernaryElvisAndNullSafe(t *testing.T) {
 }
 
 func TestRound8_DefaultPipelinePrecedenceAndBulkPipeline(t *testing.T) {
+	t.Parallel()
 	// R8-P1-4: Verify index.default_pipeline, index.final_pipeline, and per-item Bulk action pipeline.
 	srv := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -751,6 +759,7 @@ func TestRound8_DefaultPipelinePrecedenceAndBulkPipeline(t *testing.T) {
 }
 
 func TestRound8_MultiValueSortModeAndDeterministicSortSpec(t *testing.T) {
+	t.Parallel()
 	// R8-P0-8 & R8-P1-1: Verify sort on multi-valued array columns uses array_min/array_max/array_avg/array_sum,
 	// and SortSpec.UnmarshalJSON handles reserved keys deterministically.
 	rawMapping := []byte(`{"properties":{"tags":{"type":"keyword","multi_valued":true},"scores":{"type":"double","multi_valued":true}}}`)
@@ -792,6 +801,7 @@ func TestRound8_MultiValueSortModeAndDeterministicSortSpec(t *testing.T) {
 }
 
 func TestRound8_LuceneParserBoostRegexDanglingOpsAndDoris4Pushdown(t *testing.T) {
+	t.Parallel()
 	// R8-P1-6 & R8-P1-7:
 	// - Dangling +, -, NOT in query_string do not eat the next token or emit bogus term("NOT")
 	// - Regex boost field:/pat/^2.5 and escaped \/ are preserved
@@ -837,6 +847,7 @@ func TestRound8_LuceneParserBoostRegexDanglingOpsAndDoris4Pushdown(t *testing.T)
 }
 
 func TestRound8_ApplyDSNAuthAndHelmServiceMonitorTemplate(t *testing.T) {
+	t.Parallel()
 	// R8-P1-9 & R8-P1-10:
 	// 1. ApplyDSNAuth injects user and password when DSN lacks credentials or has $(DORIS_PASSWORD) placeholder
 	dsn := ApplyDSNAuth("root:@tcp(doris-fe:9030)/es_compat", "admin", "s3cr3t!")
@@ -864,6 +875,7 @@ func TestRound8_ApplyDSNAuthAndHelmServiceMonitorTemplate(t *testing.T) {
 }
 
 func TestRound8_StreamLoadRedirectHostGuardAndMaxBodyEnforcement(t *testing.T) {
+	t.Parallel()
 	// R8-P2-2 & R8-P2-3:
 	// 1. StreamLoadClient strips Authorization header when redirected to an untrusted external host without _stream_load path
 	var leakedAuth string

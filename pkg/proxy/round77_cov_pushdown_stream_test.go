@@ -97,8 +97,8 @@ func TestRound77Cov_Pushdown_ApplyFusedPostProcessing(t *testing.T) {
 	}
 
 	out, tot, maxScore := srv.applyFusedPostProcessingR77(ctx, []string{"r77_post_idx"}, req, makeHits(), 1, 1)
-	if tot != 1 || len(out) != 1 || out[0]["_id"] != "3" {
-		t.Fatalf("expected hit 3 after post_filter+rescore+sort+search_after, got tot=%d out=%v", tot, out)
+	if tot != 2 || len(out) != 1 || out[0]["_id"] != "3" {
+		t.Fatalf("expected hit 3 with pre-search_after tot=2 after post_filter+rescore+sort+search_after, got tot=%d out=%v", tot, out)
 	}
 	if out[0]["sort"] == nil || maxScore == nil {
 		t.Fatalf("expected sort values and maxScore, got sort=%v maxScore=%v", out[0]["sort"], maxScore)

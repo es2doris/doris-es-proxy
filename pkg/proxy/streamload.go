@@ -915,7 +915,7 @@ func (c *StreamLoadClient) checkStreamLoadRedirect(req *http.Request, via []*htt
 			req.Header.Set("Authorization", auth)
 		}
 		for _, h := range []string{
-			"Expect", "format", "read_json_by_line", "strip_outer_array",
+			"Expect", "format", "read_json_by_line", "strip_outer_array", "timezone",
 			"hidden_columns", "function_column.sequence_col", "label",
 			"traceparent", "X-Request-ID", "X-Opaque-Id",
 		} {
@@ -1405,6 +1405,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		req.Header.Set("format", "json")
 		req.Header.Set("read_json_by_line", "true")
 		req.Header.Set("strip_outer_array", "false")
+		req.Header.Set("timezone", "+00:00")
 		if !isDuplicateModel {
 			req.Header.Set("hidden_columns", "__DORIS_DELETE_SIGN__")
 			req.Header.Set("function_column.sequence_col", "_version")
@@ -1514,6 +1515,11 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 						c.recordDiscoveredRedirectBE(streamLoadNormalizedBase(resp.Request.URL), feBaseSet)
 					}
 					return nil
+				}
+				if (pollState == "ABORTED" || pollState == "UNKNOWN") && attempt < maxAttempts {
+					batchLabel = buildStreamLoadBatchLabelR68(table)
+					lastErr = fmt.Errorf("doris stream load aborted after running label exists %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
+					continue
 				}
 			case "PREPARE":
 				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)

@@ -2415,9 +2415,9 @@ func TestRound65_F27b_Reach1250Plus(t *testing.T) {
 		(*FieldVal)(nil),
 	}
 	for _, v := range fmtInputs {
-		_ = formatValueCycleWalkRound60(v, seen, false, 0)
+		_ = formatValueCycleWalkRound60(v, seen, false, 0, nil)
 	}
-	if got := formatValueCycleWalkRound60("deep", seen, false, 65); got != "..." {
+	if got := formatValueCycleWalkRound60("deep", seen, false, 65, nil); got != "..." {
 		t.Fatalf("expected depth cutoff '...', got %q", got)
 	}
 }

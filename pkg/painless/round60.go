@@ -272,207 +272,323 @@ func cloneValueWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool, dep
 	}
 }
 
-// FormatValueSafe formats any Painless value into a Java-compatible string
-// while guarding against cyclic Maps and Lists ("(this Map)" / "(this Collection)").
-func FormatValueSafe(val any) string {
-	seen := make(map[cycleNodeKeyRound60]bool)
-	return formatValueCycleWalkRound60(val, seen, true, 0)
+const maxPainlessWalkNodesR83 = 10_000
+
+// walkBudgetR83 bounds total node visits and emitted bytes across cyclic/DAG
+// container walks so exponential shared DAGs cannot cause CPU or memory DoS.
+type walkBudgetR83 struct {
+	remainingNodes int
+	remainingBytes int
 }
 
-func formatValueCycleWalkRound60(v any, seen map[cycleNodeKeyRound60]bool, javaMapBrace bool, depth int) string {
-	if v == nil || v == painlessEmptyOptional {
-		return "null"
+func newWalkBudgetR83() *walkBudgetR83 {
+	return &walkBudgetR83{
+		remainingNodes: maxPainlessWalkNodesR83,
+		remainingBytes: MaxPainlessStringBytes,
 	}
-	if depth > 64 {
+}
+
+func (b *walkBudgetR83) takeNode() bool {
+	if b == nil {
+		return true
+	}
+	if b.remainingNodes <= 0 {
+		return false
+	}
+	b.remainingNodes--
+	return true
+}
+
+func (b *walkBudgetR83) takeBytes(n int) bool {
+	if b == nil || n <= 0 {
+		return true
+	}
+	if b.remainingBytes < n {
+		b.remainingBytes = 0
+		return false
+	}
+	b.remainingBytes -= n
+	return true
+}
+
+func (b *walkBudgetR83) takeString(s string) string {
+	if b == nil {
+		return s
+	}
+	if len(s) > b.remainingBytes {
+		out := s[:b.remainingBytes]
+		b.remainingBytes = 0
+		return out
+	}
+	b.remainingBytes -= len(s)
+	return s
+}
+
+func (b *walkBudgetR83) exhausted() bool {
+	return b != nil && (b.remainingNodes <= 0 || b.remainingBytes <= 0)
+}
+
+// FormatValueSafe formats any Painless value into a Java-compatible string
+// while guarding against cyclic Maps and Lists ("(this Map)" / "(this Collection)")
+// and bounding total traversal nodes and emitted bytes on shared DAGs.
+func FormatValueSafe(val any) string {
+	if s, ok := val.(string); ok {
+		return s
+	}
+	seen := make(map[cycleNodeKeyRound60]bool)
+	return formatValueCycleWalkRound60(val, seen, true, 0, newWalkBudgetR83())
+}
+
+func formatValueCycleWalkRound60(v any, seen map[cycleNodeKeyRound60]bool, javaMapBrace bool, depth int, budget *walkBudgetR83) string {
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if v == nil || v == painlessEmptyOptional {
+		return budget.takeString("null")
+	}
+	if depth > 64 || !budget.takeNode() || budget.remainingBytes <= 0 {
 		return "..."
 	}
 	switch tv := v.(type) {
 	case string:
-		return tv
+		return budget.takeString(tv)
 	case *painlessOptional:
 		if tv == nil || !tv.present {
-			return "Optional.empty"
+			return budget.takeString("Optional.empty")
 		}
-		return "Optional[" + formatValueCycleWalkRound60(tv.val, seen, javaMapBrace, depth+1) + "]"
+		budget.takeBytes(len("Optional[]"))
+		return "Optional[" + formatValueCycleWalkRound60(tv.val, seen, javaMapBrace, depth+1, budget) + "]"
 	case float64:
-		return FormatJavaFloat64(tv)
+		return budget.takeString(FormatJavaFloat64(tv))
 	case float32:
-		return FormatJavaFloat32(tv)
+		return budget.takeString(FormatJavaFloat32(tv))
 	case *IPAddressVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *DenseVectorVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *DenseVectorFieldVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *GeoBoundingBoxVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case time.Duration:
-		return formatDurationISO8601Painless(tv)
+		return budget.takeString(formatDurationISO8601Painless(tv))
 	case *ZonedDateTimeVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *InstantVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case DayOfWeekEnum:
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *DayOfWeekEnum:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case MonthEnum:
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *MonthEnum:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *GrokExtractor:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *DissectExtractor:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *GeoPointVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *GeoShapeDocValues:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *BytesRefVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *ByteBufferVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *FieldVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *VersionVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *UpdateMetadataVal:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case *PainlessLambda:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	case []float64:
-		parts := make([]string, len(tv))
+		var sb strings.Builder
+		budget.takeBytes(2)
+		sb.WriteByte('[')
 		for i, f := range tv {
-			parts[i] = formatValueCycleWalkRound60(f, seen, javaMapBrace, depth+1)
+			if i > 0 {
+				budget.takeBytes(2)
+				sb.WriteString(", ")
+			}
+			if budget.exhausted() {
+				sb.WriteString("...")
+				break
+			}
+			sb.WriteString(formatValueCycleWalkRound60(f, seen, javaMapBrace, depth+1, budget))
 		}
-		return "[" + strings.Join(parts, ", ") + "]"
+		sb.WriteByte(']')
+		return sb.String()
 	case []any:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
 		key, track := containerNodeKeyRound60(tv)
 		if track {
 			if seen[key] {
-				return "(this Collection)"
+				return budget.takeString("(this Collection)")
 			}
 			seen[key] = true
 			defer delete(seen, key)
 		}
-		parts := make([]string, len(tv))
+		var sb strings.Builder
+		budget.takeBytes(2)
+		sb.WriteByte('[')
 		for i, el := range tv {
-			parts[i] = formatValueCycleWalkRound60(el, seen, javaMapBrace, depth+1)
+			if i > 0 {
+				budget.takeBytes(2)
+				sb.WriteString(", ")
+			}
+			if budget.exhausted() {
+				sb.WriteString("...")
+				break
+			}
+			sb.WriteString(formatValueCycleWalkRound60(el, seen, javaMapBrace, depth+1, budget))
 		}
-		return "[" + strings.Join(parts, ", ") + "]"
+		sb.WriteByte(']')
+		return sb.String()
 	case map[string]any:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
 		if _, isStats := isSummaryStatisticsMapPainless(tv); isStats {
-			return formatSummaryStatisticsToStringPainless(tv)
+			return budget.takeString(formatSummaryStatisticsToStringPainless(tv))
 		}
 		if excType, hasExc := tv["__exc_type"].(string); hasExc && excType != "" {
 			msg, _ := tv["message"].(string)
 			if msg != "" {
-				return excType + ": " + msg
+				return budget.takeString(excType + ": " + msg)
 			}
-			return excType
+			return budget.takeString(excType)
 		}
 		key, track := containerNodeKeyRound60(tv)
 		if track {
 			if seen[key] {
-				return "(this Map)"
+				return budget.takeString("(this Map)")
 			}
 			seen[key] = true
 			defer delete(seen, key)
 		}
 		keys := visiblePainlessMapKeys(tv)
+		var sb strings.Builder
 		if javaMapBrace {
-			parts := make([]string, 0, len(keys))
-			for _, k := range keys {
-				ks := fmt.Sprintf("%v", decodePainlessMapKeyRound57(k))
-				vs := formatValueCycleWalkRound60(tv[k], seen, true, depth+1)
-				parts = append(parts, ks+"="+vs)
+			budget.takeBytes(2)
+			sb.WriteByte('{')
+			for i, k := range keys {
+				if i > 0 {
+					budget.takeBytes(2)
+					sb.WriteString(", ")
+				}
+				if budget.exhausted() {
+					sb.WriteString("...")
+					break
+				}
+				ks := formatValueCycleWalkRound60(decodePainlessMapKeyRound57(k), seen, javaMapBrace, depth+1, budget)
+				budget.takeBytes(1)
+				vs := formatValueCycleWalkRound60(tv[k], seen, true, depth+1, budget)
+				sb.WriteString(ks)
+				sb.WriteByte('=')
+				sb.WriteString(vs)
 			}
-			return "{" + strings.Join(parts, ", ") + "}"
+			sb.WriteByte('}')
+			return sb.String()
 		}
 		// Preserve Go map[...] formatting when acyclic so existing tests match,
 		// while remaining 100% immune to cyclic map recursion.
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			ks := fmt.Sprintf("%v", decodePainlessMapKeyRound57(k))
-			vs := formatValueCycleWalkRound60(tv[k], seen, false, depth+1)
-			parts = append(parts, ks+":"+vs)
+		budget.takeBytes(5)
+		sb.WriteString("map[")
+		for i, k := range keys {
+			if i > 0 {
+				budget.takeBytes(1)
+				sb.WriteByte(' ')
+			}
+			if budget.exhausted() {
+				sb.WriteString("...")
+				break
+			}
+			ks := formatValueCycleWalkRound60(decodePainlessMapKeyRound57(k), seen, javaMapBrace, depth+1, budget)
+			budget.takeBytes(1)
+			vs := formatValueCycleWalkRound60(tv[k], seen, false, depth+1, budget)
+			sb.WriteString(ks)
+			sb.WriteByte(':')
+			sb.WriteString(vs)
 		}
-		return "map[" + strings.Join(parts, " ") + "]"
+		sb.WriteByte(']')
+		return sb.String()
 	case *painlessUserObject:
 		if tv == nil {
-			return "null"
+			return budget.takeString("null")
 		}
 		key, track := containerNodeKeyRound60(tv)
 		if track {
 			if seen[key] {
-				return fmt.Sprintf("%s@cycle", tv.class.name)
+				if tv.class != nil {
+					return budget.takeString(fmt.Sprintf("%s@cycle", tv.class.name))
+				}
+				return budget.takeString("Object@cycle")
 			}
 			seen[key] = true
 			defer delete(seen, key)
 		}
-		return tv.String()
+		return budget.takeString(tv.String())
 	default:
-		return fmt.Sprintf("%v", v)
+		return budget.takeString(fmt.Sprintf("%v", v))
 	}
 }
 
@@ -481,43 +597,57 @@ func formatArraysToStringCycleSafeRound60(arr []any, deep bool) string {
 		return "null"
 	}
 	seen := make(map[cycleNodeKeyRound60]bool)
-	return formatArraysToStringWalkRound60(arr, deep, seen, 0)
+	return formatArraysToStringWalkRound60(arr, deep, seen, 0, newWalkBudgetR83())
 }
 
-func formatArraysToStringWalkRound60(arr []any, deep bool, seen map[cycleNodeKeyRound60]bool, depth int) string {
-	if arr == nil {
-		return "null"
+func formatArraysToStringWalkRound60(arr []any, deep bool, seen map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) string {
+	if budget == nil {
+		budget = newWalkBudgetR83()
 	}
-	if depth > 64 {
+	if arr == nil {
+		return budget.takeString("null")
+	}
+	if depth > 64 || !budget.takeNode() || budget.remainingBytes <= 0 {
 		return "[...]"
 	}
 	key, track := containerNodeKeyRound60(arr)
 	if track {
 		if seen[key] {
-			return "[...]"
+			return budget.takeString("[...]")
 		}
 		seen[key] = true
 		defer delete(seen, key)
 	}
-	parts := make([]string, len(arr))
+	var sb strings.Builder
+	budget.takeBytes(2)
+	sb.WriteByte('[')
 	for i, el := range arr {
+		if i > 0 {
+			budget.takeBytes(2)
+			sb.WriteString(", ")
+		}
+		if budget.exhausted() {
+			sb.WriteString("...")
+			break
+		}
 		if el == nil {
-			parts[i] = "null"
+			sb.WriteString(budget.takeString("null"))
 			continue
 		}
 		if sub, ok := el.([]any); ok {
 			if deep {
-				parts[i] = formatArraysToStringWalkRound60(sub, true, seen, depth+1)
+				sb.WriteString(formatArraysToStringWalkRound60(sub, true, seen, depth+1, budget))
 				continue
 			}
 			if subKey, subTrack := containerNodeKeyRound60(sub); subTrack && seen[subKey] {
-				parts[i] = "(this Collection)"
+				sb.WriteString(budget.takeString("(this Collection)"))
 				continue
 			}
 		}
-		parts[i] = formatValueCycleWalkRound60(el, seen, false, depth+1)
+		sb.WriteString(formatValueCycleWalkRound60(el, seen, false, depth+1, budget))
 	}
-	return "[" + strings.Join(parts, ", ") + "]"
+	sb.WriteByte(']')
+	return sb.String()
 }
 
 type cyclePairKeyRound60 struct {
@@ -525,12 +655,18 @@ type cyclePairKeyRound60 struct {
 	b cycleNodeKeyRound60
 }
 
-func slicesEqualCycleSafeRound60(sa, sb []any, eqFn func(a, b any, seen map[cyclePairKeyRound60]bool, depth int) bool, seen map[cyclePairKeyRound60]bool, depth int) bool {
+func slicesEqualCycleSafeRound60(sa, sb []any, eqFn func(a, b any, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool {
 	if len(sa) != len(sb) {
 		return false
 	}
 	if depth > 64 {
 		return true
+	}
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if !budget.takeNode() {
+		return false
 	}
 	ka, ta := containerNodeKeyRound60(sa)
 	kb, tb := containerNodeKeyRound60(sb)
@@ -549,19 +685,25 @@ func slicesEqualCycleSafeRound60(sa, sb []any, eqFn func(a, b any, seen map[cycl
 		defer delete(seen, pk)
 	}
 	for i := range sa {
-		if !eqFn(sa[i], sb[i], seen, depth+1) {
+		if !eqFn(sa[i], sb[i], seen, depth+1, budget) {
 			return false
 		}
 	}
 	return true
 }
 
-func mapsEqualCycleSafeRound60(ma, mb map[string]any, eqFn func(a, b any, seen map[cyclePairKeyRound60]bool, depth int) bool, seen map[cyclePairKeyRound60]bool, depth int) bool {
+func mapsEqualCycleSafeRound60(ma, mb map[string]any, eqFn func(a, b any, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool {
 	if visiblePainlessMapLen(ma) != visiblePainlessMapLen(mb) {
 		return false
 	}
 	if depth > 64 {
 		return true
+	}
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if !budget.takeNode() {
+		return false
 	}
 	ka, ta := containerNodeKeyRound60(ma)
 	kb, tb := containerNodeKeyRound60(mb)
@@ -584,18 +726,24 @@ func mapsEqualCycleSafeRound60(ma, mb map[string]any, eqFn func(a, b any, seen m
 			continue
 		}
 		vb, exists := mb[k]
-		if !exists || !eqFn(va, vb, seen, depth+1) {
+		if !exists || !eqFn(va, vb, seen, depth+1, budget) {
 			return false
 		}
 	}
 	return true
 }
 
-func computeJavaHashCodeCycleSafeRound60(v any, seen map[cycleNodeKeyRound60]bool, depth int) int64 {
+func computeJavaHashCodeCycleSafeRound60(v any, seen map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) int64 {
 	if v == nil || v == painlessEmptyOptional {
 		return 0
 	}
 	if depth > 64 {
+		return 0
+	}
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if !budget.takeNode() {
 		return 0
 	}
 	if seen == nil {
@@ -613,7 +761,10 @@ func computeJavaHashCodeCycleSafeRound60(v any, seen map[cycleNodeKeyRound60]boo
 		}
 		var h int32 = 1
 		for _, el := range tv {
-			eh := int32(computeJavaHashCodeCycleSafeRound60(el, seen, depth+1)) // #nosec G115 -- 32-bit Java hashCode
+			if budget.remainingNodes <= 0 {
+				break
+			}
+			eh := int32(computeJavaHashCodeCycleSafeRound60(el, seen, depth+1, budget)) // #nosec G115 -- 32-bit Java hashCode
 			h = 31*h + eh
 		}
 		return int64(h)
@@ -631,17 +782,24 @@ func computeJavaHashCodeCycleSafeRound60(v any, seen map[cycleNodeKeyRound60]boo
 			if isInternalPainlessMapKey(tv, k) {
 				continue
 			}
-			kh := int32(computeJavaHashCodeCycleSafeRound60(decodePainlessMapKeyRound57(k), seen, depth+1)) // #nosec G115 -- 32-bit Java hashCode
-			vh := int32(computeJavaHashCodeCycleSafeRound60(mv, seen, depth+1))                             // #nosec G115 -- 32-bit Java hashCode
+			if budget.remainingNodes <= 0 {
+				break
+			}
+			kh := int32(computeJavaHashCodeCycleSafeRound60(decodePainlessMapKeyRound57(k), seen, depth+1, budget)) // #nosec G115 -- 32-bit Java hashCode
+			vh := int32(computeJavaHashCodeCycleSafeRound60(mv, seen, depth+1, budget))                             // #nosec G115 -- 32-bit Java hashCode
 			h += kh ^ vh
 		}
 		return int64(h)
 	default:
-		return computeJavaHashCodeScalarRound60(v)
+		return computeJavaHashCodeScalarWithBudgetR83(v, seen, depth, budget)
 	}
 }
 
 func computeJavaHashCodeScalarRound60(v any) int64 {
+	return computeJavaHashCodeScalarWithBudgetR83(v, nil, 0, newWalkBudgetR83())
+}
+
+func computeJavaHashCodeScalarWithBudgetR83(v any, seen map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) int64 {
 	switch tv := v.(type) {
 	case *painlessOptional:
 		return tv.hashCode()
@@ -703,15 +861,21 @@ func computeJavaHashCodeScalarRound60(v any) int64 {
 		return int64(h)
 	default:
 		var h int32
-		for _, r := range FormatValueSafe(v) {
+		for _, r := range formatValueCycleWalkRound60(v, seen, true, depth+1, budget) {
 			h = 31*h + r
 		}
 		return int64(h)
 	}
 }
 
-func evalArraysHashCodeCycleSafeRound60(val any, deep bool, sourceMap, params map[string]any, depth int, seen map[cycleNodeKeyRound60]bool) int64 {
+func evalArraysHashCodeCycleSafeRound60(val any, deep bool, sourceMap, params map[string]any, depth int, seen map[cycleNodeKeyRound60]bool, budget *walkBudgetR83) int64 {
 	if val == nil || depth > 64 {
+		return 0
+	}
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if !budget.takeNode() {
 		return 0
 	}
 	if seen == nil {
@@ -719,7 +883,7 @@ func evalArraysHashCodeCycleSafeRound60(val any, deep bool, sourceMap, params ma
 	}
 	arr, ok := val.([]any)
 	if !ok {
-		return computeJavaHashCodeCycleSafeRound60(val, seen, depth+1)
+		return computeJavaHashCodeCycleSafeRound60(val, seen, depth+1, budget)
 	}
 	key, track := containerNodeKeyRound60(arr)
 	if track {
@@ -731,15 +895,18 @@ func evalArraysHashCodeCycleSafeRound60(val any, deep bool, sourceMap, params ma
 	}
 	var h int32 = 1
 	for _, el := range arr {
+		if budget.remainingNodes <= 0 {
+			break
+		}
 		var eh int32
 		if deep {
 			if sub, isSub := el.([]any); isSub {
-				eh = int32(evalArraysHashCodeCycleSafeRound60(sub, true, sourceMap, params, depth+1, seen)) // #nosec G115 -- 32-bit Java hashCode
+				eh = int32(evalArraysHashCodeCycleSafeRound60(sub, true, sourceMap, params, depth+1, seen, budget)) // #nosec G115 -- 32-bit Java hashCode
 				h = 31*h + eh
 				continue
 			}
 		}
-		eh = int32(computeJavaHashCodeCycleSafeRound60(el, seen, depth+1)) // #nosec G115 -- 32-bit Java hashCode
+		eh = int32(computeJavaHashCodeCycleSafeRound60(el, seen, depth+1, budget)) // #nosec G115 -- 32-bit Java hashCode
 		h = 31*h + eh
 	}
 	return int64(h)
@@ -1695,7 +1862,7 @@ func ValidateUpdateCtxMutations(origID string, ctxMap map[string]any) error {
 	if idVal, hasID := ctxMap["_id"]; hasID {
 		curID := ""
 		if idVal != nil {
-			curID = fmt.Sprintf("%v", idVal)
+			curID = FormatValueSafe(idVal)
 		}
 		if curID != origID {
 			return fmt.Errorf("illegal_argument_exception: Cannot modify _id in update script")
@@ -1710,7 +1877,7 @@ func ValidateUpdateCtxMutations(origID string, ctxMap map[string]any) error {
 		}
 	}
 	if opVal, hasOp := ctxMap["op"]; hasOp && opVal != nil {
-		opStr := fmt.Sprintf("%v", opVal)
+		opStr := FormatValueSafe(opVal)
 		allowCreate, _ := ctxMap["__allow_create_op"].(bool)
 		if !isValidUpdateCtxOpRound60(opStr, allowCreate) {
 			return fmt.Errorf("illegal_argument_exception: Operation [%s] is not supported, only [index, delete, noop, none] are allowed", opStr)
@@ -2629,7 +2796,7 @@ func normalizeSingleFieldDocValuesWithOptsRound61(raw any, fieldType string, kee
 			if it == nil {
 				continue
 			}
-			vStrs = append(vStrs, fmt.Sprintf("%v", it))
+			vStrs = append(vStrs, FormatValueSafe(it))
 		}
 		sort.Slice(vStrs, func(i, j int) bool { return CompareSemverStringsES(vStrs[i], vStrs[j]) < 0 })
 		out := make([]any, 0, len(vStrs))
@@ -2784,7 +2951,7 @@ func normalizeSingleFieldDocValuesWithOptsRound61(raw any, fieldType string, kee
 				entries = append(entries, ipEntry{addr: ipV.Addr, str: ipV.String()})
 				continue
 			}
-			s := strings.TrimSpace(fmt.Sprintf("%v", it))
+			s := strings.TrimSpace(FormatValueSafe(it))
 			if addr, err := netip.ParseAddr(s); err == nil {
 				entries = append(entries, ipEntry{addr: addr, str: addr.String()})
 			} else {
@@ -2815,7 +2982,7 @@ func normalizeSingleFieldDocValuesWithOptsRound61(raw any, fieldType string, kee
 	case "keyword", "constant_keyword", "wildcard":
 		strs := make([]string, 0, len(items))
 		for _, it := range items {
-			strs = append(strs, fmt.Sprintf("%v", it))
+			strs = append(strs, FormatValueSafe(it))
 		}
 		sort.Strings(strs)
 		out := make([]any, 0, len(strs))
@@ -2831,7 +2998,7 @@ func normalizeSingleFieldDocValuesWithOptsRound61(raw any, fieldType string, kee
 		if forFieldsAPI {
 			strs := make([]string, 0, len(items))
 			for _, it := range items {
-				strs = append(strs, fmt.Sprintf("%v", it))
+				strs = append(strs, FormatValueSafe(it))
 			}
 			sort.Strings(strs)
 			out := make([]any, len(strs))
@@ -2843,7 +3010,7 @@ func normalizeSingleFieldDocValuesWithOptsRound61(raw any, fieldType string, kee
 		tokens := make([]string, 0, len(items)*2)
 		seenTok := make(map[string]bool)
 		for _, it := range items {
-			for _, tok := range tokenizeStandardAnalyzerWordsRound61(fmt.Sprintf("%v", it)) {
+			for _, tok := range tokenizeStandardAnalyzerWordsRound61(FormatValueSafe(it)) {
 				if tok != "" && !seenTok[tok] {
 					seenTok[tok] = true
 					tokens = append(tokens, tok)
@@ -3866,7 +4033,7 @@ func parseESDurationMillisRound60(v any) (float64, error) {
 	if iv, ok := isIntegerValuePainless(v); ok {
 		return float64(iv), nil
 	}
-	s := strings.TrimSpace(fmt.Sprintf("%v", v))
+	s := strings.TrimSpace(FormatValueSafe(v))
 	m := reESDurationUnitRound60.FindStringSubmatch(s)
 	if m == nil {
 		return 0, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse duration [%s]", s)}
@@ -3906,7 +4073,7 @@ func parseESDistanceMetersRound60(v any) (float64, error) {
 	if iv, ok := isIntegerValuePainless(v); ok {
 		return float64(iv), nil
 	}
-	s := strings.TrimSpace(fmt.Sprintf("%v", v))
+	s := strings.TrimSpace(FormatValueSafe(v))
 	m := reESDistanceUnitRound60.FindStringSubmatch(s)
 	if m == nil {
 		return 0, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse distance [%s]", s)}
@@ -4017,7 +4184,7 @@ func evalRandomScoreRound60(seed int64, fieldName string, hasField bool, sourceM
 		}
 		buf.WriteString(fieldName)
 		buf.WriteByte(0)
-		fmt.Fprintf(&buf, "%v", fieldVal)
+		buf.WriteString(FormatValueSafe(fieldVal))
 	} else {
 		// Lucene internal doc/id fallback so ranking is deterministic per document & seed
 		var docSalt any
@@ -4033,7 +4200,7 @@ func evalRandomScoreRound60(seed int64, fieldName string, hasField bool, sourceM
 			docSalt = params["_ctx_id"]
 		}
 		if docSalt != nil {
-			fmt.Fprintf(&buf, "%v", docSalt)
+			buf.WriteString(FormatValueSafe(docSalt))
 		} else if sourceMap != nil {
 			b, _ := json.Marshal(sourceMap)
 			buf.Write(b)
@@ -4077,7 +4244,7 @@ func extractFloatVectorRound60(val any, sourceMap, params map[string]any, isDocA
 		for i, el := range tv {
 			fv, ok := toFloat64WithRawPainless(el)
 			if !ok {
-				return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("non-numeric vector element: %v", el)}
+				return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("non-numeric vector element: %s", FormatValueSafe(el))}
 			}
 			out[i] = fv
 		}
@@ -4236,7 +4403,7 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 			budget.emittedVals = append(budget.emittedVals, pt)
 			return pt, nil
 		}
-		combined := fmt.Sprintf("%v,%v", rawArgs[0], rawArgs[1])
+		combined := fmt.Sprintf("%s,%s", FormatValueSafe(rawArgs[0]), FormatValueSafe(rawArgs[1]))
 		if budget != nil {
 			budget.emittedVals = append(budget.emittedVals, combined)
 		}
@@ -4261,7 +4428,7 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 		} else if fv, ok := toFloat64(v); ok && fv == math.Trunc(fv) {
 			lv = int64(fv)
 		} else {
-			return nil, &painlessExceptionError{exType: "ClassCastException", message: fmt.Sprintf("Cannot emit %v in long_field context", v)}
+			return nil, &painlessExceptionError{exType: "ClassCastException", message: fmt.Sprintf("Cannot emit %s in long_field context", FormatValueSafe(v))}
 		}
 		budget.emittedVals = append(budget.emittedVals, lv)
 		return lv, nil
@@ -4285,7 +4452,7 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 		} else if fv, ok := toFloat64(v); ok {
 			tm = time.UnixMilli(int64(fv)).UTC()
 		} else {
-			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Cannot emit %v in date_field context", v)}
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Cannot emit %s in date_field context", FormatValueSafe(v))}
 		}
 		formatted := tm.Format("2006-01-02T15:04:05.000Z")
 		budget.emittedVals = append(budget.emittedVals, formatted)
@@ -4310,7 +4477,7 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 	case "geo_point":
 		gp, ok := parseGeoPointValRound60(v)
 		if !ok {
-			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid geo_point emit value: %v", v)}
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid geo_point emit value: %s", FormatValueSafe(v))}
 		}
 		pt := map[string]any{
 			"type":        "Point",
@@ -4642,7 +4809,7 @@ func evalMovingFunctionsStaticRound60(method string, evalArgs []any) (any, error
 			sigma, _ := toFloat64(evalArgs[2])
 			mode := "upper"
 			if len(evalArgs) >= 4 {
-				mode = strings.ToLower(fmt.Sprintf("%v", evalArgs[3]))
+				mode = strings.ToLower(FormatValueSafe(evalArgs[3]))
 			}
 			if mode == "lower" {
 				return mean - sigma*sd, nil
@@ -4730,13 +4897,13 @@ func getOrInitMetadataMapRound60(sourceMap, params map[string]any) map[string]an
 func pickChangedMetaKeyRound60(m map[string]any, uKey, bKey string, origVal any) (any, bool) {
 	origStr := ""
 	if origVal != nil {
-		origStr = fmt.Sprintf("%v", origVal)
+		origStr = FormatValueSafe(origVal)
 	}
 	valStr := func(v any) string {
 		if v == nil {
 			return ""
 		}
-		return fmt.Sprintf("%v", v)
+		return FormatValueSafe(v)
 	}
 	if uVal, ok := m[uKey]; ok && valStr(uVal) != origStr {
 		return uVal, true
@@ -4804,7 +4971,7 @@ func syncMetadataMapToParamsRound60(budget *evalBudget, evalParams, origParams m
 		origOp = "index"
 	}
 	if opVal, changed := pickChangedMetaKeyRound60(m, "_op", "op", origOp); changed && opVal != nil {
-		opStr := fmt.Sprintf("%v", opVal)
+		opStr := FormatValueSafe(opVal)
 		evalParams["_ctx_op"] = opStr
 		budget.ctxOp = opStr
 		budget.hasCtxOp = true
@@ -4870,12 +5037,12 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 	case "bytes":
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				sz, err := parseESByteSizeRound60(fmt.Sprintf("%v", raw))
+				sz, err := parseESByteSizeRound60(FormatValueSafe(raw))
 				if err != nil {
 					return nil, err
 				}
@@ -4886,12 +5053,12 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) == 0 || evalArgs[0] == nil {
 			return nil, nil
 		}
-		return parseESByteSizeRound60(fmt.Sprintf("%v", evalArgs[0]))
+		return parseESByteSizeRound60(FormatValueSafe(evalArgs[0]))
 
 	case "lowercase":
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
@@ -4909,7 +5076,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 	case "uppercase":
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
@@ -4927,12 +5094,12 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 	case "trim":
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				res := strings.TrimSpace(fmt.Sprintf("%v", raw))
+				res := strings.TrimSpace(FormatValueSafe(raw))
 				setValueAtPath(target, fPath, res)
 				return res, nil
 			}
@@ -4940,22 +5107,22 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) == 0 || evalArgs[0] == nil {
 			return nil, nil
 		}
-		return strings.TrimSpace(fmt.Sprintf("%v", evalArgs[0])), nil
+		return strings.TrimSpace(FormatValueSafe(evalArgs[0])), nil
 
 	case "gsub":
 		// Mutating 4-arg `(ctx, field, pattern, replacement)` OR value 3-arg `(str, pattern, replacement)`
 		if len(evalArgs) >= 4 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				re, err := CompileBoundedRegex(fmt.Sprintf("%v", evalArgs[2]))
+				re, err := CompileBoundedRegex(FormatValueSafe(evalArgs[2]))
 				if err != nil {
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 				}
-				res := re.ReplaceAllString(fmt.Sprintf("%v", raw), fmt.Sprintf("%v", evalArgs[3]))
+				res := re.ReplaceAllString(FormatValueSafe(raw), FormatValueSafe(evalArgs[3]))
 				setValueAtPath(target, fPath, res)
 				return res, nil
 			}
@@ -4964,23 +5131,23 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			re, err := CompileBoundedRegex(fmt.Sprintf("%v", evalArgs[1]))
+			re, err := CompileBoundedRegex(FormatValueSafe(evalArgs[1]))
 			if err != nil {
 				return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 			}
-			return re.ReplaceAllString(fmt.Sprintf("%v", evalArgs[0]), fmt.Sprintf("%v", evalArgs[2])), nil
+			return re.ReplaceAllString(FormatValueSafe(evalArgs[0]), FormatValueSafe(evalArgs[2])), nil
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.gsub requires (value, pattern, replacement) or (ctx, field, pattern, replacement)"}
 
 	case "split":
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				parts, err := splitProcessorRegexRound60(fmt.Sprintf("%v", raw), fmt.Sprintf("%v", evalArgs[2]))
+				parts, err := splitProcessorRegexRound60(FormatValueSafe(raw), FormatValueSafe(evalArgs[2]))
 				if err != nil {
 					return nil, err
 				}
@@ -4992,19 +5159,19 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return splitProcessorRegexRound60(fmt.Sprintf("%v", evalArgs[0]), fmt.Sprintf("%v", evalArgs[1]))
+			return splitProcessorRegexRound60(FormatValueSafe(evalArgs[0]), FormatValueSafe(evalArgs[1]))
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.split requires (value, separator) or (ctx, field, separator)"}
 
 	case "join":
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				joined := joinProcessorSliceRound60(raw, fmt.Sprintf("%v", evalArgs[2]))
+				joined := joinProcessorSliceRound60(raw, FormatValueSafe(evalArgs[2]))
 				setValueAtPath(target, fPath, joined)
 				return joined, nil
 			}
@@ -5013,7 +5180,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return joinProcessorSliceRound60(evalArgs[0], fmt.Sprintf("%v", evalArgs[1])), nil
+			return joinProcessorSliceRound60(evalArgs[0], FormatValueSafe(evalArgs[1])), nil
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.join requires (list, separator) or (ctx, field, separator)"}
 
@@ -5022,12 +5189,12 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				if fieldsSlice, isS := evalArgs[1].([]any); isS {
 					for _, f := range fieldsSlice {
-						deletePathInMapRound60(target, strings.Split(fmt.Sprintf("%v", f), "."))
+						deletePathInMapRound60(target, strings.Split(FormatValueSafe(f), "."))
 					}
 					return target, nil
 				}
 				for _, f := range evalArgs[1:] {
-					deletePathInMapRound60(target, strings.Split(fmt.Sprintf("%v", f), "."))
+					deletePathInMapRound60(target, strings.Split(FormatValueSafe(f), "."))
 				}
 				return target, nil
 			}
@@ -5037,8 +5204,8 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 	case "rename":
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				srcSegs := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
-				dstSegs := strings.Split(fmt.Sprintf("%v", evalArgs[2]), ".")
+				srcSegs := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				dstSegs := strings.Split(FormatValueSafe(evalArgs[2]), ".")
 				if hasPathInMapRound60(target, srcSegs) {
 					val := resolveParamPath(target, srcSegs)
 					deletePathInMapRound60(target, srcSegs)
@@ -5052,7 +5219,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 	case "append":
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				cur := resolveParamPath(target, fPath)
 				res := appendProcessorValuesRound60(cur, evalArgs[2])
 				setValueAtPath(target, fPath, res)
@@ -5067,17 +5234,17 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 	case "convert":
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				conv, err := convertProcessorScalarRound60(raw, fmt.Sprintf("%v", evalArgs[2]))
+				conv, err := convertProcessorScalarRound60(raw, FormatValueSafe(evalArgs[2]))
 				if err != nil {
 					return nil, err
 				}
 				if len(evalArgs) >= 4 && evalArgs[3] != nil {
-					dstPath := strings.Split(fmt.Sprintf("%v", evalArgs[3]), ".")
+					dstPath := strings.Split(FormatValueSafe(evalArgs[3]), ".")
 					setValueAtPath(target, dstPath, conv)
 				} else {
 					setValueAtPath(target, fPath, conv)
@@ -5086,24 +5253,24 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			}
 		}
 		if len(evalArgs) >= 2 {
-			return convertProcessorScalarRound60(evalArgs[0], fmt.Sprintf("%v", evalArgs[1]))
+			return convertProcessorScalarRound60(evalArgs[0], FormatValueSafe(evalArgs[1]))
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.convert requires (value, type) or (ctx, field, type)"}
 
 	case "json":
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				parsed, err := parseJSONProcessorValueRound60(fmt.Sprintf("%v", raw))
+				parsed, err := parseJSONProcessorValueRound60(FormatValueSafe(raw))
 				if err != nil {
 					return nil, err
 				}
-				if len(evalArgs) >= 3 && evalArgs[2] != nil && fmt.Sprintf("%v", evalArgs[2]) != "" {
-					setValueAtPath(target, strings.Split(fmt.Sprintf("%v", evalArgs[2]), "."), parsed)
+				if len(evalArgs) >= 3 && evalArgs[2] != nil && FormatValueSafe(evalArgs[2]) != "" {
+					setValueAtPath(target, strings.Split(FormatValueSafe(evalArgs[2]), "."), parsed)
 				} else if pm, isM := parsed.(map[string]any); isM {
 					for k, v := range pm {
 						target[k] = v
@@ -5116,19 +5283,19 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return parseJSONProcessorValueRound60(fmt.Sprintf("%v", evalArgs[0]))
+			return parseJSONProcessorValueRound60(FormatValueSafe(evalArgs[0]))
 		}
 		return nil, nil
 
 	case "urlDecode":
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
-				fPath := strings.Split(fmt.Sprintf("%v", evalArgs[1]), ".")
+				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
-				dec, err := url.PathUnescape(strings.ReplaceAll(fmt.Sprintf("%v", raw), "+", " "))
+				dec, err := url.PathUnescape(strings.ReplaceAll(FormatValueSafe(raw), "+", " "))
 				if err != nil {
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 				}
@@ -5137,7 +5304,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			}
 		}
 		if len(evalArgs) >= 1 && evalArgs[0] != nil {
-			dec, err := url.PathUnescape(strings.ReplaceAll(fmt.Sprintf("%v", evalArgs[0]), "+", " "))
+			dec, err := url.PathUnescape(strings.ReplaceAll(FormatValueSafe(evalArgs[0]), "+", " "))
 			if err != nil {
 				return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 			}
@@ -5152,7 +5319,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) == 0 || evalArgs[0] == nil {
 			return nil, nil
 		}
-		return evalURIPartsProcessorRound60(fmt.Sprintf("%v", evalArgs[0]))
+		return evalURIPartsProcessorRound60(FormatValueSafe(evalArgs[0]))
 	}
 	return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Unknown Processors method [%s]", method)}
 }
@@ -5161,22 +5328,22 @@ func lowercaseValueOrSliceRound60(v any) any {
 	if s, ok := v.([]any); ok {
 		out := make([]any, len(s))
 		for i, el := range s {
-			out[i] = strings.ToLower(fmt.Sprintf("%v", el))
+			out[i] = strings.ToLower(FormatValueSafe(el))
 		}
 		return out
 	}
-	return strings.ToLower(fmt.Sprintf("%v", v))
+	return strings.ToLower(FormatValueSafe(v))
 }
 
 func uppercaseValueOrSliceRound60(v any) any {
 	if s, ok := v.([]any); ok {
 		out := make([]any, len(s))
 		for i, el := range s {
-			out[i] = strings.ToUpper(fmt.Sprintf("%v", el))
+			out[i] = strings.ToUpper(FormatValueSafe(el))
 		}
 		return out
 	}
-	return strings.ToUpper(fmt.Sprintf("%v", v))
+	return strings.ToUpper(FormatValueSafe(v))
 }
 
 func splitProcessorRegexRound60(val, sepPattern string) ([]any, error) {
@@ -5199,11 +5366,11 @@ func joinProcessorSliceRound60(val any, sep string) string {
 	if s, ok := val.([]any); ok {
 		parts := make([]string, len(s))
 		for i, el := range s {
-			parts[i] = fmt.Sprintf("%v", el)
+			parts[i] = FormatValueSafe(el)
 		}
 		return strings.Join(parts, sep)
 	}
-	return fmt.Sprintf("%v", val)
+	return FormatValueSafe(val)
 }
 
 func appendProcessorValuesRound60(cur, add any) []any {
@@ -5240,7 +5407,7 @@ func convertProcessorScalarRound60(val any, targetType string) (any, error) {
 		}
 		return out, nil
 	}
-	str := strings.TrimSpace(fmt.Sprintf("%v", val))
+	str := strings.TrimSpace(FormatValueSafe(val))
 	switch strings.ToLower(strings.TrimSpace(targetType)) {
 	case "integer", "int", "long":
 		if iv, ok := isIntegerValuePainless(val); ok {
@@ -5251,17 +5418,17 @@ func convertProcessorScalarRound60(val any, targetType string) (any, error) {
 			if fv, fErr := strconv.ParseFloat(str, 64); fErr == nil && fv == math.Trunc(fv) {
 				return int64(fv), nil
 			}
-			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%v] to %s", val, targetType)}
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%s] to %s", FormatValueSafe(val), targetType)}
 		}
 		return iv, nil
 	case "float", "double":
 		fv, err := strconv.ParseFloat(str, 64)
 		if err != nil {
-			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%v] to %s", val, targetType)}
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%s] to %s", FormatValueSafe(val), targetType)}
 		}
 		return fv, nil
 	case "string":
-		return fmt.Sprintf("%v", val), nil
+		return FormatValueSafe(val), nil
 	case "boolean":
 		if b, ok := val.(bool); ok {
 			return b, nil
@@ -5272,12 +5439,12 @@ func convertProcessorScalarRound60(val any, targetType string) (any, error) {
 		case "false":
 			return false, nil
 		default:
-			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%v] to boolean", val)}
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%s] to boolean", FormatValueSafe(val))}
 		}
 	case "ip":
 		addr, err := netip.ParseAddr(str)
 		if err != nil {
-			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%v] to ip", val)}
+			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("unable to convert [%s] to ip", FormatValueSafe(val))}
 		}
 		return addr.String(), nil
 	case "auto":
@@ -5341,13 +5508,13 @@ func evalCommunityIDProcessorRound60(args []any) (string, error) {
 	if len(args) < 2 {
 		return "", &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.communityId requires at least sourceIp and destinationIp"}
 	}
-	srcAddr, err := netip.ParseAddr(strings.TrimSpace(fmt.Sprintf("%v", args[0])))
+	srcAddr, err := netip.ParseAddr(strings.TrimSpace(FormatValueSafe(args[0])))
 	if err != nil {
-		return "", &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid source IP: %v", args[0])}
+		return "", &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid source IP: %s", FormatValueSafe(args[0]))}
 	}
-	dstAddr, err := netip.ParseAddr(strings.TrimSpace(fmt.Sprintf("%v", args[1])))
+	dstAddr, err := netip.ParseAddr(strings.TrimSpace(FormatValueSafe(args[1])))
 	if err != nil {
-		return "", &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid destination IP: %v", args[1])}
+		return "", &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid destination IP: %s", FormatValueSafe(args[1]))}
 	}
 	ip1 := srcAddr.AsSlice()
 	ip2 := dstAddr.AsSlice()
@@ -5360,7 +5527,7 @@ func evalCommunityIDProcessorRound60(args []any) (string, error) {
 		}
 	}
 	if proto == 0 && len(args) > 3 && args[3] != nil {
-		switch strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", args[3]))) {
+		switch strings.ToLower(strings.TrimSpace(FormatValueSafe(args[3]))) {
 		case "icmp":
 			proto = 1
 		case "igmp":
@@ -5384,7 +5551,7 @@ func evalCommunityIDProcessorRound60(args []any) (string, error) {
 		case "sctp":
 			proto = 132
 		default:
-			if iv, pErr := strconv.Atoi(strings.TrimSpace(fmt.Sprintf("%v", args[3]))); pErr == nil {
+			if iv, pErr := strconv.Atoi(strings.TrimSpace(FormatValueSafe(args[3]))); pErr == nil {
 				proto = uint8(iv) // #nosec G115 -- IANA protocol byte
 			}
 		}
@@ -5552,7 +5719,7 @@ func evalRound60PreOpExpr(sourceMap map[string]any, rhs string, params map[strin
 		if v == nil {
 			return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "IPAddress cannot be null"}
 		}
-		ip, err := ParseIPAddressVal(fmt.Sprintf("%v", v))
+		ip, err := ParseIPAddressVal(FormatValueSafe(v))
 		return ip, true, err
 	}
 	if strings.HasPrefix(rhs, "new GeoPoint(") && findMatchingDelimiter(rhs, 12, '(', ')') == len(rhs)-1 {
@@ -5568,7 +5735,7 @@ func evalRound60PreOpExpr(sourceMap map[string]any, rhs string, params map[strin
 			}
 			gp, ok := parseGeoPointValRound60(v)
 			if !ok {
-				return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid GeoPoint: %v", v)}
+				return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid GeoPoint: %s", FormatValueSafe(v))}
 			}
 			return gp, true, nil
 		}
@@ -5623,7 +5790,7 @@ func evalRound60PreOpExpr(sourceMap map[string]any, rhs string, params map[strin
 			if v == nil {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "Version cannot be null"}
 			}
-			return NewVersionVal(fmt.Sprintf("%v", v)), true, nil
+			return NewVersionVal(FormatValueSafe(v)), true, nil
 		}
 	}
 	return nil, false, nil
@@ -5720,7 +5887,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 		if len(ev) != 1 || ev[0] == nil {
 			return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "languageTag"}
 		}
-		return fmt.Sprintf("%v", ev[0]), true, nil
+		return FormatValueSafe(ev[0]), true, nil
 
 	case "field":
 		ev, err := evalAllArgs()
@@ -5730,7 +5897,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 		if len(ev) == 0 || ev[0] == nil {
 			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: "field() requires a non-null field name"}
 		}
-		fName := fmt.Sprintf("%v", ev[0])
+		fName := FormatValueSafe(ev[0])
 		if dvf, handled, dvErr := resolveDenseVectorFieldValRound61(fName, sourceMap, params); handled {
 			return dvf, true, dvErr
 		}
@@ -5745,7 +5912,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 		if len(ev) == 0 || ev[0] == nil {
 			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: "$() requires a non-null field name"}
 		}
-		fName := fmt.Sprintf("%v", ev[0])
+		fName := FormatValueSafe(ev[0])
 		if dvf, handled, dvErr := resolveDenseVectorFieldValRound61(fName, sourceMap, params); handled {
 			if dvErr != nil {
 				return nil, true, dvErr
@@ -5830,7 +5997,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 		}
 		origTm, okO := parseFlexibleESDateTimeRound60(ev[0])
 		if !okO {
-			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse date origin [%v]", ev[0])}
+			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse date origin [%s]", FormatValueSafe(ev[0]))}
 		}
 		scaleMs, err := parseESDurationMillisRound60(ev[1])
 		if err != nil {
@@ -5846,7 +6013,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 		}
 		valTm, okV := parseFlexibleESDateTimeRound60(ev[4])
 		if !okV {
-			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse date value [%v]", ev[4])}
+			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse date value [%s]", FormatValueSafe(ev[4]))}
 		}
 		distMs := math.Abs(float64(valTm.UTC().UnixMilli() - origTm.UTC().UnixMilli()))
 		mode := strings.ToLower(strings.TrimPrefix(fnName, "decayDate"))
@@ -5863,7 +6030,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 		}
 		origGP, okO := parseGeoPointValRound60(ev[0])
 		if !okO {
-			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse geo origin [%v]", ev[0])}
+			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse geo origin [%s]", FormatValueSafe(ev[0]))}
 		}
 		scaleM, err := parseESDistanceMetersRound60(ev[1])
 		if err != nil {
@@ -5879,7 +6046,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 		}
 		valGP, okV := parseGeoPointValRound60(ev[4])
 		if !okV {
-			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse geo value [%v]", ev[4])}
+			return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("cannot parse geo value [%s]", FormatValueSafe(ev[4]))}
 		}
 		distM := origGP.ArcDistance(valGP.Lat, valGP.Lon)
 		mode := strings.ToLower(strings.TrimPrefix(fnName, "decayGeo"))
@@ -5903,7 +6070,7 @@ func evalRound60StaticOrBuiltinCall(fnName string, args []string, argStr string,
 			}
 		}
 		if len(ev) == 2 {
-			res, err := evalRandomScoreRound60(seed, fmt.Sprintf("%v", ev[1]), true, sourceMap, params)
+			res, err := evalRandomScoreRound60(seed, FormatValueSafe(ev[1]), true, sourceMap, params)
 			return res, true, err
 		}
 		res, err := evalRandomScoreRound60(seed, "", false, sourceMap, params)
@@ -6488,7 +6655,7 @@ func evalRound60ReceiverMethod(recVal any, mBare, argStr string, sourceMap, para
 			if len(args) == 0 || args[0] == nil {
 				return nil, true, &painlessExceptionError{exType: "IllegalArgumentException", message: mBare + "() requires field name"}
 			}
-			subName := fmt.Sprintf("%v", args[0])
+			subName := FormatValueSafe(args[0])
 			if !tv.WriteMode {
 				if dvf, handled, dvErr := resolveDenseVectorFieldValRound61(subName, tv.Doc, tv.Params); handled {
 					if dvErr != nil {
@@ -6665,7 +6832,7 @@ func evalGeoPointMethodRound60(gp *GeoPointVal, mBare string, evalCallArgs func(
 			return nil, true, err
 		}
 		if len(args) == 1 {
-			d, err := gp.GeohashDistance(fmt.Sprintf("%v", args[0]))
+			d, err := gp.GeohashDistance(FormatValueSafe(args[0]))
 			return d, true, err
 		}
 	}
@@ -7060,7 +7227,7 @@ func resolveDestFieldNameRound60(arg any) string {
 	if dstFV, ok := arg.(*FieldVal); ok && dstFV != nil {
 		return dstFV.Name
 	}
-	return fmt.Sprintf("%v", arg)
+	return FormatValueSafe(arg)
 }
 
 // resolveWrapperPropertyRound60 resolves property access (`.lat`, `.lon`, `.value`,

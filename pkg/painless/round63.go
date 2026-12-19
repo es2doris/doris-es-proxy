@@ -290,7 +290,7 @@ func (v *VersionVal) CompareTo(other any) int64 {
 	case string:
 		otherStr = ov
 	default:
-		otherStr = fmt.Sprintf("%v", other)
+		otherStr = FormatValueSafe(other)
 	}
 	return int64(CompareSemverStringsES(v.Raw, otherStr))
 }
@@ -323,7 +323,7 @@ func lookupConstantKeywordValueRound63(sourceMap, params map[string]any, fieldPa
 			}
 		case map[string]any:
 			if raw, ok := cm[clean]; ok && raw != nil {
-				return fmt.Sprintf("%v", raw), true
+				return FormatValueSafe(raw), true
 			}
 		}
 	}

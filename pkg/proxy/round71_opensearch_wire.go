@@ -61,9 +61,10 @@ func (s *Server) handleSearchPipelineR71(w http.ResponseWriter, r *http.Request,
 		if _, existed := s.searchPipelines[rawID]; !existed && len(s.searchPipelines) >= maxAdminStoreEntriesR67 {
 			evictFIFOEntriesLockedR67(s.searchPipelines, maxAdminStoreEntriesR67)
 		}
+		plPersistCopy := deepCloneDocMap(plObj)
 		s.searchPipelines[rawID] = plObj
 		s.mu.Unlock()
-		s.persistSearchPipelineCatalogR72(r.Context(), rawID, deepCloneDocMap(plObj))
+		s.persistSearchPipelineCatalogR72(r.Context(), rawID, plPersistCopy)
 		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
 
 	case http.MethodGet, http.MethodHead:

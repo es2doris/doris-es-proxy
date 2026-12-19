@@ -60,6 +60,7 @@ func seedRound72EcosystemIndex(t *testing.T, h http.Handler, idx string) {
 }
 
 func TestRound72_OpenSearch30CompatCORSAndCapabilities(t *testing.T) {
+	t.Parallel()
 	s := NewServer("es_compat", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	s.SetAllowTestFixtureAuth(true)
 	h := s.Handler()

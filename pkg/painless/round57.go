@@ -1541,38 +1541,38 @@ func painlessJavaObjectEqualsWithBudget(a, b any, sourceMap, params map[string]a
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
 			}
 			return painlessJavaObjectEqualsWithBudget(x, y, sourceMap, params, depth+d+1)
 		}
-		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0)
+		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0, newWalkBudgetR83())
 	}
 	if ma, okA := a.(map[string]any); okA {
 		mb, okB := b.(map[string]any)
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int) bool {
+		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
 			}
 			return painlessJavaObjectEqualsWithBudget(x, y, sourceMap, params, depth+d+1)
 		}
-		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0)
+		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0, newWalkBudgetR83())
 	}
 	return painlessValuesEqual(a, b)
 }
@@ -2083,7 +2083,7 @@ func encodePainlessMapKeyRound57(kVal any) string {
 	if bi, ok := kVal.(*painlessBigInteger); ok && bi != nil && bi.val != nil {
 		return painlessBigIntKeyPref + bi.val.String()
 	}
-	return fmt.Sprintf("%v", kVal)
+	return FormatValueSafe(kVal)
 }
 
 func decodePainlessMapKeyRound57(kStr string) any {

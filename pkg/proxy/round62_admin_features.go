@@ -906,6 +906,12 @@ func (s *Server) serveAnalyzeR62Admin(w http.ResponseWriter, r *http.Request) {
 				switch cfRaw := aDef["char_filter"].(type) {
 				case []any:
 					checkSteps(cfRaw)
+				case []string:
+					for _, s := range cfRaw {
+						if s == "htmlStrip" {
+							usedHTMLStrip = true
+						}
+					}
 				case string:
 					if cfRaw == "htmlStrip" {
 						usedHTMLStrip = true

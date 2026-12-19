@@ -260,7 +260,7 @@ func parseJavaFloatingPainless(v any, bits int, isValueOf bool) (float64, error)
 	if !ok {
 		return 0, &painlessExceptionError{
 			exType:  "NumberFormatException",
-			message: fmt.Sprintf("For input string: %q", fmt.Sprintf("%v", v)),
+			message: fmt.Sprintf("For input string: %q", FormatValueSafe(v)),
 		}
 	}
 	trimmed := trimJavaASCIIControlSpacePainless(s)
@@ -361,7 +361,7 @@ func extractStrictRadixArgPainless(rVal any) (int, error) {
 	if !ok || radix < 2 || radix > 36 {
 		return 0, &painlessExceptionError{
 			exType:  "NumberFormatException",
-			message: fmt.Sprintf("radix %v less than Character.MIN_RADIX or greater than Character.MAX_RADIX", rVal),
+			message: fmt.Sprintf("radix %s less than Character.MIN_RADIX or greater than Character.MAX_RADIX", FormatValueSafe(rVal)),
 		}
 	}
 	return int(radix), nil
@@ -448,7 +448,7 @@ func parseJavaSignedIntegralPainless(fnName string, args []string, sourceMap, pa
 	if !ok || !isStrictJavaRadixDigitsPainless(s, true, true) {
 		return 0, &painlessExceptionError{
 			exType:  "NumberFormatException",
-			message: fmt.Sprintf("For input string: %q", fmt.Sprintf("%v", v)),
+			message: fmt.Sprintf("For input string: %q", FormatValueSafe(v)),
 		}
 	}
 	iv, pErr := strconv.ParseInt(s, radix, bitSize)
@@ -488,7 +488,7 @@ func parseJavaUnsignedIntegralPainless(fnName string, args []string, sourceMap, 
 	if !ok || !isStrictJavaRadixDigitsPainless(s, true, false) {
 		return 0, &painlessExceptionError{
 			exType:  "NumberFormatException",
-			message: fmt.Sprintf("For input string: %q", fmt.Sprintf("%v", v)),
+			message: fmt.Sprintf("For input string: %q", FormatValueSafe(v)),
 		}
 	}
 	clean := s
@@ -704,7 +704,7 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	rawStr, isStr := v.(string)
 	if !isStr {
-		rawStr = fmt.Sprintf("%v", v)
+		rawStr = FormatValueSafe(v)
 	}
 	parseErr := func() error {
 		return &painlessExceptionError{

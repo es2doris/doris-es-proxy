@@ -50,6 +50,7 @@ func (m *mockBM25SQLBackend) QueryRows(ctx context.Context, sqlStr string) ([]ma
 }
 
 func TestRound66LiveBM25PreQueryAndCorpusStats(t *testing.T) {
+	t.Parallel()
 	mockBackend := &mockBM25SQLBackend{
 		MemoryBackend: NewMemoryBackend(false),
 		rowResults: map[string][]map[string]any{
@@ -87,6 +88,7 @@ func TestRound66LiveBM25PreQueryAndCorpusStats(t *testing.T) {
 }
 
 func TestRound66MatrixStatsWithBucketSelector(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 	if rec := doRound65Req(t, h, http.MethodPut, "/test1", `{"mappings":{"properties":{"value1":{"type":"double"},"value2":{"type":"double"},"value3":{"type":"double"}}}}`, nil); rec.Code != 200 {
@@ -142,6 +144,7 @@ func TestRound66MatrixStatsWithBucketSelector(t *testing.T) {
 }
 
 func TestRound66Cluster12AggregateMetricRuntime(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 	if rec := doRound65Req(t, h, http.MethodPut, "/source_r66", `{
@@ -186,6 +189,7 @@ func TestRound66Cluster12AggregateMetricRuntime(t *testing.T) {
 }
 
 func TestRound66Cluster5DSTDebug(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 	if rec := doRound65Req(t, h, http.MethodPut, "/ds_src", `{
@@ -213,6 +217,7 @@ func TestRound66Cluster5DSTDebug(t *testing.T) {
 }
 
 func TestRound66Task1CollapseMaxScoreSQLAndCluster1TSIDOrder(t *testing.T) {
+	t.Parallel()
 	// 1. CollapseMaxScoreSQL execution via SQLRowsBackend
 	mockBackend := &mockBM25SQLBackend{
 		MemoryBackend: NewMemoryBackend(false),
@@ -255,6 +260,7 @@ func TestRound66Task1CollapseMaxScoreSQLAndCluster1TSIDOrder(t *testing.T) {
 }
 
 func TestRound66Cluster3MatrixStatsRejectAndCluster4TSDBRate(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -317,6 +323,7 @@ func TestRound66Cluster3MatrixStatsRejectAndCluster4TSDBRate(t *testing.T) {
 }
 
 func TestRound66Cluster5OffsetCluster6ImplicitSortCluster7GeoGrid(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -380,6 +387,7 @@ func TestRound66Cluster5OffsetCluster6ImplicitSortCluster7GeoGrid(t *testing.T) 
 }
 
 func TestRound66Cluster8SignificantTextAndCluster9PartialTopHitsSort(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -455,6 +463,7 @@ func TestRound66Cluster8SignificantTextAndCluster9PartialTopHitsSort(t *testing.
 }
 
 func TestRound66Cluster10TopMetricsCluster11MatchedFieldsCluster13RRF(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -554,6 +563,7 @@ func TestRound66Cluster10TopMetricsCluster11MatchedFieldsCluster13RRF(t *testing
 }
 
 func TestRound66Cluster14IngestCluster15InnerHitsCluster16Capabilities(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 
@@ -626,6 +636,7 @@ func TestRound66Cluster14IngestCluster15InnerHitsCluster16Capabilities(t *testin
 }
 
 func TestRound66Wave25_FinalFiveClosures(t *testing.T) {
+	t.Parallel()
 	srv := newRound65Server("8.15.5")
 	h := srv.Handler()
 

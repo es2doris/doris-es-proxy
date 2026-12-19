@@ -800,11 +800,25 @@ func (s *Server) serveSyncedFlushR63Admin(w http.ResponseWriter, r *http.Request
 	var targets []string
 	if rawIndex == "" || rawIndex == "_all" || rawIndex == "*" {
 		targets = s.resolveTargetIndices("")
+		if !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+			var okAuth bool
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, "*", targets, []string{"write", "index", "create_index", "delete", "delete_index", "manage"})
+			if !okAuth {
+				return
+			}
+		}
 	} else {
 		var ok bool
 		targets, _, ok = s.resolveValidatedReadTargets(w, r, rawIndex)
 		if !ok {
 			return
+		}
+		if len(targets) > 0 && !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+			var okAuth bool
+			targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"write", "index", "create_index", "delete", "delete_index", "manage"})
+			if !okAuth {
+				return
+			}
 		}
 		if !isTruthyBoolQueryParam(r, "ignore_unavailable") {
 			if closedIdx := s.findClosedTargetIndex(r, rawIndex); closedIdx != "" {
