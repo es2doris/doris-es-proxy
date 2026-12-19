@@ -495,9 +495,10 @@ func (s *Server) createOrAutoCreateDataStreamR62Search(
 	}
 	dsObj["__created_seq"] = maxSeq + 1
 	s.dataStreams[streamName] = dsObj
+	snap := deepCloneDocMap(dsObj)
 	s.mu.Unlock()
-	s.persistDataStream(ctx, streamName, dsObj)
-	return deepCloneDocMap(dsObj), 0, "", ""
+	s.persistDataStream(ctx, streamName, snap)
+	return deepCloneDocMap(snap), 0, "", ""
 }
 
 func (s *Server) enrichDataStreamResponseMapLockedR62Search(ds map[string]any) map[string]any {
@@ -1970,6 +1971,7 @@ func (s *Server) handleMigrateToDataStreamR62Search(w http.ResponseWriter, r *ht
 		}
 	}
 	s.dataStreams[name] = dsObj
+	dsSnap := deepCloneDocMap(dsObj)
 	delete(s.aliases, name)
 	delete(s.aliasMeta, name)
 	s.mu.Unlock()
@@ -1977,7 +1979,7 @@ func (s *Server) handleMigrateToDataStreamR62Search(w http.ResponseWriter, r *ht
 	for t, sc := range migratedSchemas {
 		s.persistIndex(r.Context(), t, sc)
 	}
-	s.persistDataStream(r.Context(), name, dsObj)
+	s.persistDataStream(r.Context(), name, dsSnap)
 	s.persistAlias(r.Context(), name, nil)
 	s.queryCache.InvalidateAll()
 	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"acknowledged": true})
