@@ -205,3 +205,33 @@ func TestRound82_StringJoinerAndCollectorsJoiningBounds(t *testing.T) {
 		t.Fatalf("unexpected legitimate StringJoiner/Collectors.joining result: %#v", res)
 	}
 }
+
+func TestRound82_EvalFilterCyclicValueSafe(t *testing.T) {
+	t.Parallel()
+
+	// Regression test for FuzzPainlessEval crasher: {"":"0"} with "ctx.rr=ctx".
+	// Previously EvalFilter called fmt.Sprintf("%v", v) on the self-referential
+	// ctx map, triggering a fatal 1GB goroutine stack overflow.
+	got, err := EvalFilter(map[string]any{"": "0"}, `ctx.rr=ctx`, map[string]any{"_score": 2.0})
+	if err != nil {
+		t.Fatalf("EvalFilter cyclic ctx returned unexpected error: %v", err)
+	}
+	if got {
+		t.Fatal("expected false for cyclic ctx map in EvalFilter")
+	}
+
+	// Self-referential list returned directly must also not stack overflow.
+	gotList, err := EvalFilter(map[string]any{}, `def l = []; l.add(l); return l;`, nil)
+	if err != nil {
+		t.Fatalf("EvalFilter cyclic list returned unexpected error: %v", err)
+	}
+	if gotList {
+		t.Fatal("expected false for cyclic list in EvalFilter")
+	}
+
+	// Legitimate string "true" continues to evaluate as true.
+	gotStr, err := EvalFilter(map[string]any{}, `return "true";`, nil)
+	if err != nil || !gotStr {
+		t.Fatalf("expected true,nil for string \"true\", got %v,%v", gotStr, err)
+	}
+}
