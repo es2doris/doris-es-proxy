@@ -135,8 +135,8 @@ func TestRound84_ProcessorsSplitBounds(t *testing.T) {
 
 	// Oversized split exceeding MaxPainlessSliceItems.
 	overInput := strings.Repeat("a,", MaxPainlessSliceItems+5) + "a"
-	if _, err := splitProcessorRegexRound60(overInput, ","); err == nil {
-		t.Fatal("expected error when splitProcessorRegexRound60 exceeds MaxPainlessSliceItems")
+	if _, err := splitProcessorRegexBoundedR84(overInput, ",", nil); err == nil {
+		t.Fatal("expected error when splitProcessorRegexBoundedR84 exceeds MaxPainlessSliceItems")
 	}
 	if _, err := evalProcessorsStaticRound60("split", []string{"params.s", "','"}, []any{overInput, ","}, nil, map[string]any{}); err == nil {
 		t.Fatal("expected error when Processors.split exceeds MaxPainlessSliceItems")

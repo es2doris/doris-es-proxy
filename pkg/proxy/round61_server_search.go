@@ -2683,7 +2683,7 @@ func evalSearchScriptFieldsR61Search(
 			docMap["__meta_seq_no"] = h.SeqNo
 		}
 		if s != nil {
-			s.populateMissingTokenCountValuesFromBackendR63(idxSchema, h.ID, docMap)
+			s.populateMissingTokenCountValuesFromBackendR63(idxSchema, h.ID, docMap, hitIdx, flsTargets, flsRules)
 		}
 
 		for _, entry := range parsedEntries {

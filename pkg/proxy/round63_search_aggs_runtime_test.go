@@ -1051,7 +1051,7 @@ func TestRound63DeepBranchUnitCoverage(t *testing.T) {
 		synSc := srv.indices["syn_tc_r63"]
 		srv.mu.RUnlock()
 		dm := map[string]any{}
-		srv.populateMissingTokenCountValuesFromBackendR63(synSc, "1", dm)
+		srv.populateMissingTokenCountValuesFromBackendR63(synSc, "1", dm, "", nil, nil)
 	}
 
 	// 4. Percolator index + multi-doc percolate query with _name clauses -> collectPercolateMultiDocMatchedQueriesMapR63

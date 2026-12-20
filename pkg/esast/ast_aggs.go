@@ -2594,14 +2594,21 @@ func (p *PercentilesBucketAggSpec) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (p *PercentilesBucketAggSpec) EffectivePath() string {
-	if p == nil || p.BucketsPath == nil {
+func effectiveBucketsPath(bp any) string {
+	if bp == nil {
 		return ""
 	}
-	if s, ok := p.BucketsPath.(string); ok {
+	if s, ok := bp.(string); ok {
 		return strings.TrimSpace(s)
 	}
-	return fmt.Sprintf("%v", p.BucketsPath)
+	return fmt.Sprintf("%v", bp)
+}
+
+func (p *PercentilesBucketAggSpec) EffectivePath() string {
+	if p == nil {
+		return ""
+	}
+	return effectiveBucketsPath(p.BucketsPath)
 }
 
 func (p *PercentilesBucketAggSpec) EffectivePercents() []float64 {
@@ -2720,13 +2727,10 @@ func (p *PipelineAggSpec) EffectiveSigma() float64 {
 
 // EffectivePath returns the primary buckets_path string.
 func (p *PipelineAggSpec) EffectivePath() string {
-	if p == nil || p.BucketsPath == nil {
+	if p == nil {
 		return ""
 	}
-	if s, ok := p.BucketsPath.(string); ok {
-		return strings.TrimSpace(s)
-	}
-	return fmt.Sprintf("%v", p.BucketsPath)
+	return effectiveBucketsPath(p.BucketsPath)
 }
 
 // BucketSelectorAggSpec models a `bucket_selector` or `bucket_script` pipeline aggregation.

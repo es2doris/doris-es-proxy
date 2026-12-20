@@ -100,6 +100,7 @@ func (s *Server) invalidateShardRequestCacheR63() {
 	}
 	st := s.shardReqCache
 	st.mu.Lock()
+	st.invalidationGen.Add(1)
 	clear(st.entries)
 	if st.lruList != nil {
 		st.lruList.Init()
@@ -116,6 +117,7 @@ func (s *Server) cleanupShardRequestCacheR63() {
 	}
 	st := s.shardReqCache
 	st.mu.Lock()
+	st.invalidationGen.Add(1)
 	clear(st.entries)
 	if st.lruList != nil {
 		st.lruList.Init()

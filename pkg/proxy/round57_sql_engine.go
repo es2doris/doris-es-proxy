@@ -2348,8 +2348,16 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		sizeVal = stmt.limit
 	}
 	hasFilter := false
-	mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
-	pushdownFieldTypes := resolveSQLPushdownFieldTypesR74(s, r.Context(), stmt.from)
+	schemaTarget := stmt.from
+	if len(authTargets) > 0 {
+		schemaTarget = strings.Join(authTargets, ",")
+	}
+	var mappedFields map[string]string
+	var pushdownFieldTypes map[string]string
+	if schemaTarget != "" {
+		mappedFields = resolveSQLTableMappedFieldsRound63(s, r.Context(), schemaTarget)
+		pushdownFieldTypes = resolveSQLPushdownFieldTypesR74(s, r.Context(), schemaTarget)
+	}
 	if len(authTargets) > 0 {
 		if flsRules := s.effectiveFLSRulesForTargetsR73(r, authTargets, stmt.from); len(flsRules) > 0 {
 			for fn := range mappedFields {
@@ -2862,24 +2870,35 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				}
 			}
 		}
-		mappedFields := resolveSQLTableMappedFieldsRound63(s, r.Context(), stmt.from)
-		pushdownFieldTypes := resolveSQLPushdownFieldTypesR74(s, r.Context(), stmt.from)
+		var mappedFields map[string]string
+		var pushdownFieldTypes map[string]string
 		hasActiveSQLFLS := false
 		if stmt.from != "" {
 			sqlTargets := s.resolveTargetIndices(stmt.from)
 			if len(sqlTargets) == 0 && !hasExclusionOrWildcard(stmt.from) {
 				sqlTargets = []string{s.resolveIndexName(stmt.from)}
 			}
-			if flsRules := s.effectiveFLSRulesForTargetsR73(r, sqlTargets, stmt.from); len(flsRules) > 0 {
-				hasActiveSQLFLS = true
-				for fn := range mappedFields {
-					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
-						delete(mappedFields, fn)
+			authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, stmt.from, sqlTargets, []string{"read", "manage", "all"})
+			if rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+			sqlTargets = authTargets
+			if len(sqlTargets) > 0 {
+				authFrom := strings.Join(sqlTargets, ",")
+				mappedFields = resolveSQLTableMappedFieldsRound63(s, r.Context(), authFrom)
+				pushdownFieldTypes = resolveSQLPushdownFieldTypesR74(s, r.Context(), authFrom)
+				if flsRules := s.effectiveFLSRulesForTargetsR73(r, sqlTargets, stmt.from); len(flsRules) > 0 {
+					hasActiveSQLFLS = true
+					for fn := range mappedFields {
+						if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+							delete(mappedFields, fn)
+						}
 					}
-				}
-				for fn := range pushdownFieldTypes {
-					if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
-						delete(pushdownFieldTypes, fn)
+					for fn := range pushdownFieldTypes {
+						if aggFieldDeniedByFLSRulesR69(fn, sqlTargets, flsRules) {
+							delete(pushdownFieldTypes, fn)
+						}
 					}
 				}
 			}

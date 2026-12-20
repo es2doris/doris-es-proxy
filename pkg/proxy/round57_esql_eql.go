@@ -684,7 +684,8 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			monday := t.AddDate(0, 0, -(wd - 1))
 			if nMult > 1 {
 				epochMon := time.Date(1969, 12, 29, 0, 0, 0, 0, time.UTC)
-				days := int64(monday.Sub(epochMon) / (24 * time.Hour))
+				mondayUTC := time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, time.UTC)
+				days := floorDivInt64(mondayUTC.Unix()-epochMon.Unix(), 86400)
 				wks := floorDivInt64(days, 7)
 				tr = epochMon.AddDate(0, 0, int(floorDivInt64(wks, int64(nMult))*int64(nMult)*7))
 			} else {
@@ -3105,7 +3106,7 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 		writeESError(w, http.StatusBadRequest, "verification_exception", err.Error())
 		return
 	}
-	if colErr := validateEQLQueryColumnsRound63(s, r.Context(), targetIndex, queryStr, ast, rmDefs); colErr != nil {
+	if colErr := validateEQLQueryColumnsRound63(s, r.Context(), r, targetIndex, queryStr, ast, rmDefs); colErr != nil {
 		writeESError(w, http.StatusBadRequest, "verification_exception", colErr.Error())
 		return
 	}
@@ -3345,7 +3346,23 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 						uKeyExprs = stageKeysFor(0)
 					}
 					for _, tup := range extractEQLJoinKeyTuplesRound63(cand.doc, uKeyExprs) {
-						delete(active, tup.key)
+						if !ast.hasMaxspan || len(ast.absentAfter[len(ast.stages)]) == 0 {
+							delete(active, tup.key)
+							continue
+						}
+						if progs := active[tup.key]; len(progs) > 0 {
+							kept := progs[:0]
+							for _, pr := range progs {
+								if len(pr.events) == len(ast.stages) && cand.ts-pr.startTS > ast.maxspanMS {
+									kept = append(kept, pr)
+								}
+							}
+							if len(kept) == 0 {
+								delete(active, tup.key)
+							} else {
+								active[tup.key] = kept
+							}
+						}
 					}
 				}
 			}

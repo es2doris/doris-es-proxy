@@ -1226,51 +1226,6 @@ func (s *Server) findIndicesUsingSynonymSetLocked(setID string) []map[string]any
 	return details
 }
 
-type parsedSynonymRule struct {
-	explicit bool
-	lhs      []string // lowercased single/multi-word phrases
-	rhs      []string // lowercased phrases
-	equiv    []string // lowercased equivalent terms/phrases
-}
-
-func parseSynonymRuleStrings(ruleStrs []string) []parsedSynonymRule {
-	var out []parsedSynonymRule
-	for _, raw := range ruleStrs {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if strings.Contains(trimmed, "=>") {
-			parts := strings.SplitN(trimmed, "=>", 2)
-			var lhs, rhs []string
-			for _, p := range strings.Split(parts[0], ",") {
-				if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
-					lhs = append(lhs, p)
-				}
-			}
-			for _, p := range strings.Split(parts[1], ",") {
-				if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
-					rhs = append(rhs, p)
-				}
-			}
-			if len(lhs) > 0 && len(rhs) > 0 {
-				out = append(out, parsedSynonymRule{explicit: true, lhs: lhs, rhs: rhs})
-			}
-		} else {
-			var eq []string
-			for _, p := range strings.Split(trimmed, ",") {
-				if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
-					eq = append(eq, p)
-				}
-			}
-			if len(eq) >= 2 {
-				out = append(out, parsedSynonymRule{explicit: false, equiv: eq})
-			}
-		}
-	}
-	return out
-}
-
 func (s *Server) resolveTextEmbeddingFromEndpointWithDimsLocked(modelID, modelText string, targetDims int) ([]float64, int, string, string) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
@@ -2476,8 +2431,18 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				}
 				if hasRD {
 					normRD := normalizeAPIKeyRoleDescriptorsR68(newRD)
+					isRestrictedKeyCaller := callerP != nil && strings.EqualFold(callerP.authType, "api_key") && (len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors)
+					isCrossOwner := callerP != nil && kOwner != callerP.username
+					keepFlag := len(normRD) > 0
+					if (isRestrictedKeyCaller || isCrossOwner) && len(normRD) > 0 {
+						callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+						if !callerEffSuper {
+							normRD = s.intersectRoleDescriptorMapWithMapsLockedR85(normRD, callerEffMaps)
+							keepFlag = true
+						}
+					}
 					kObj["role_descriptors"] = normRD
-					kObj["__has_role_descriptors"] = len(normRD) > 0
+					kObj["__has_role_descriptors"] = keepFlag
 				}
 				if hasMeta {
 					kObj["metadata"] = deepCloneIngestValue(newMeta)
@@ -2559,8 +2524,18 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 			changed := false
 			if hasRD {
 				normRD := normalizeAPIKeyRoleDescriptorsR68(rawRD)
+				isRestrictedKeyCaller := callerP != nil && strings.EqualFold(callerP.authType, "api_key") && (len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors)
+				isCrossOwner := callerP != nil && kOwner != callerP.username
+				keepFlag := len(normRD) > 0
+				if (isRestrictedKeyCaller || isCrossOwner) && len(normRD) > 0 {
+					callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+					if !callerEffSuper {
+						normRD = s.intersectRoleDescriptorMapWithMapsLockedR85(normRD, callerEffMaps)
+						keepFlag = true
+					}
+				}
 				kObj["role_descriptors"] = normRD
-				kObj["__has_role_descriptors"] = len(normRD) > 0
+				kObj["__has_role_descriptors"] = keepFlag
 				changed = true
 			}
 			if md, hasMeta := body["metadata"]; hasMeta {
@@ -4362,6 +4337,11 @@ func (s *Server) handleMigrationSystemFeaturesRound57(w http.ResponseWriter, r *
 		s.migrationSystemFeatures["kibana"] = true
 		s.migrationSystemFeatures["security"] = true
 		if fn, okF := body["feature_name"].(string); okF && fn != "" {
+			if _, exists := s.migrationSystemFeatures[fn]; !exists && len(s.migrationSystemFeatures) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "migration system features store limit reached")
+				return
+			}
 			s.migrationSystemFeatures[fn] = true
 		}
 		s.mu.Unlock()

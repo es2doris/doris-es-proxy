@@ -222,10 +222,10 @@ func TestRound65CovTranspiler_HistBucketsSchemaAndMissing(t *testing.T) {
 	t.Parallel()
 	sch := buildRound65Wave3CovSchema(t)
 
-	// formatHistogramBucketKeySQLR65 & formatHistogramBucketKeySQLWithRawParamsR65
+	// formatHistogramBucketKeySQLWithRawParamsR65
 	ulB := sch.Fields["uid"]
 	dblB := sch.Fields["price"]
-	if s := formatHistogramBucketKeySQLR65("col", 0, 10, dblB); !strings.Contains(s, "CAST(FLOOR") || strings.Contains(s, "LARGEINT") {
+	if s := formatHistogramBucketKeySQLWithRawParamsR65("col", 0, 10, RawHistParamStrings{}, dblB); !strings.Contains(s, "CAST(FLOOR") || strings.Contains(s, "LARGEINT") {
 		t.Fatalf("unexpected double histogram bucket SQL: %s", s)
 	}
 	if s := formatHistogramBucketKeySQLWithRawParamsR65("col", 0, 10, RawHistParamStrings{Interval: "9223372036854775807"}, ulB); !strings.Contains(s, "AS LARGEINT") {

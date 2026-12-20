@@ -72,15 +72,6 @@ func cloneStringMap(in map[string]string) map[string]string {
 	return maps.Clone(in)
 }
 
-func cloneCompletionContexts(in []esast.CompletionContextDef) []esast.CompletionContextDef {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]esast.CompletionContextDef, len(in))
-	copy(out, in)
-	return out
-}
-
 func completionContextsEqual(a, b []esast.CompletionContextDef) bool {
 	if len(a) != len(b) {
 		return false

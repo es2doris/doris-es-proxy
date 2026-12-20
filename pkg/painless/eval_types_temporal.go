@@ -408,6 +408,33 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 	return sb.String()
 }
 
+func stripSingleQuotedLiteralsPainless(pattern string) string {
+	var sb strings.Builder
+	sb.Grow(len(pattern))
+	n := len(pattern)
+	inQuote := false
+	for i := 0; i < n; i++ {
+		if pattern[i] == '\'' {
+			if i+1 < n && pattern[i+1] == '\'' {
+				if !inQuote {
+					sb.WriteByte(' ')
+				}
+				i++
+				continue
+			}
+			inQuote = !inQuote
+			if !inQuote {
+				sb.WriteByte(' ')
+			}
+			continue
+		}
+		if !inQuote {
+			sb.WriteByte(pattern[i])
+		}
+	}
+	return sb.String()
+}
+
 func resolveDateTimeFormatterLayoutPainless(fmtVal any) string {
 	if fmtVal == nil {
 		return time.RFC3339Nano
@@ -432,8 +459,9 @@ func resolveDateTimeFormatterLayoutPainless(fmtVal any) string {
 		"DateTimeFormatter.ISO_INSTANT", "DateTimeFormatter.ISO_DATE_TIME":
 		return time.RFC3339Nano
 	}
-	if !strings.Contains(s, "2006") && !strings.Contains(s, "Mon") && !strings.Contains(s, "Jan") &&
-		!strings.Contains(s, "MST") && !strings.Contains(s, "Z07") && !strings.Contains(s, "-0700") && !strings.Contains(s, "-07:00") {
+	unquoted := stripSingleQuotedLiteralsPainless(s)
+	if !strings.Contains(unquoted, "2006") && !strings.Contains(unquoted, "Mon") && !strings.Contains(unquoted, "Jan") &&
+		!strings.Contains(unquoted, "MST") && !strings.Contains(unquoted, "Z07") && !strings.Contains(unquoted, "-0700") && !strings.Contains(unquoted, "-07:00") {
 		return translateJavaDateTimePatternToGo(s)
 	}
 	return s

@@ -52,6 +52,20 @@ repos:
         files: '\.(go|yml|yaml|sh)$'
         pass_filenames: false
 
+      - id: shellcheck
+        name: shellcheck shell scripts
+        entry: shellcheck
+        language: system
+        files: '\.sh$'
+        pass_filenames: true
+
+      - id: version-parity
+        name: version parity check
+        entry: bash scripts/check-version-parity.sh
+        language: system
+        files: '^(cmd/doris-es-proxy/main\.go|Dockerfile|deploy/helm/doris-es-proxy/Chart\.yaml|deploy/kubernetes/doris-es-proxy\.yaml|docs/dsip-doris-es-proxy\.md)$'
+        pass_filenames: false
+
       - id: helm-lint
         name: Helm chart lint
         entry: bash -c 'helm lint --strict deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null'

@@ -643,7 +643,7 @@ func TestRound79Cov_OpsSec_SQLBackendAndStreamLoad(t *testing.T) {
 
 	// Blocked metadata host check in loadSingleNDJSONBatchWithOptions
 	slBlocked := NewStreamLoadClient(StreamLoadConfig{FEHTTPEndpoint: "http://169.254.169.254:8030", Database: "db"})
-	if err := slBlocked.loadSingleNDJSONBatch(context.Background(), "t", []byte(`{"_id":"1"}`), false); err == nil {
+	if err := slBlocked.loadSingleNDJSONBatchWithOptions(context.Background(), "t", []byte(`{"_id":"1"}`), false, StreamLoadOptions{}); err == nil {
 		t.Fatal("expected blocked metadata FE endpoint error")
 	}
 }

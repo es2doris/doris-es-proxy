@@ -2881,7 +2881,7 @@ func (s *Server) computeSingleTermVectorResponseWithRequestRound61(
 			if realtime {
 				_ = s.coalescer.FlushTable(ctx, roSchema.DorisTable)
 			}
-			if existing, okFound, err := s.backend.GetDocByID(ctx, roSchema.DorisDB, roSchema.DorisTable, docID); err == nil && okFound && existing != nil {
+			if existing, okFound, err := s.backend.GetDocByID(s.pointLookupCtxR79(ctx, roSchema), roSchema.DorisDB, roSchema.DorisTable, docID); err == nil && okFound && existing != nil {
 				found = true
 				ver = existing.Version
 				rawDocBytes = existing.EffectiveSource()
@@ -5153,49 +5153,6 @@ func collectMatchedQueryNames(idxSchema *schema.IndexSchema, docMap map[string]a
 	}
 	walk(idxSchema, docMap, q)
 	return out
-}
-
-func collectIdsQueriesWithInnerHits(q *esast.Query, out *[]*esast.IdsQuery) {
-	if q == nil || out == nil {
-		return
-	}
-	if q.Ids != nil && len(q.Ids.ResolvedInnerHits) > 0 {
-		*out = append(*out, q.Ids)
-	}
-	if q.Bool != nil {
-		for i := range q.Bool.Must {
-			collectIdsQueriesWithInnerHits(&q.Bool.Must[i], out)
-		}
-		for i := range q.Bool.Should {
-			collectIdsQueriesWithInnerHits(&q.Bool.Should[i], out)
-		}
-		for i := range q.Bool.Filter {
-			collectIdsQueriesWithInnerHits(&q.Bool.Filter[i], out)
-		}
-	}
-	if q.ConstantScore != nil {
-		collectIdsQueriesWithInnerHits(&q.ConstantScore.Filter, out)
-	}
-	if q.Boosting != nil {
-		collectIdsQueriesWithInnerHits(&q.Boosting.Positive, out)
-	}
-	if q.DisMax != nil {
-		for i := range q.DisMax.Queries {
-			collectIdsQueriesWithInnerHits(&q.DisMax.Queries[i], out)
-		}
-	}
-	if q.FunctionScore != nil && q.FunctionScore.Query != nil {
-		collectIdsQueriesWithInnerHits(q.FunctionScore.Query, out)
-	}
-	if q.ScriptScore != nil && q.ScriptScore.Query != nil {
-		collectIdsQueriesWithInnerHits(q.ScriptScore.Query, out)
-	}
-	if q.Wrapper != nil && q.Wrapper.Decoded != nil {
-		collectIdsQueriesWithInnerHits(q.Wrapper.Decoded, out)
-	}
-	if q.Pinned != nil && q.Pinned.Organic != nil {
-		collectIdsQueriesWithInnerHits(q.Pinned.Organic, out)
-	}
 }
 
 // ============================================================================

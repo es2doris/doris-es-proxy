@@ -28,6 +28,7 @@ func FuzzRound84_TranspilerScoringVariantCompositeLucene(f *testing.F) {
 	f.Add("body:hello AND host:web*", "after_k", 1.5, true)
 	f.Add("title:\"foo bar\"^2", "100", 0.0, false)
 	f.Add("(a OR b) AND NOT c", "", 2.0, true)
+	f.Add("body:hello^2.5 host:web", "k2", 1.0, true)
 	f.Fuzz(func(t *testing.T, qs, afterVal string, boost float64, useD4 bool) {
 		if len(qs) > 256 {
 			qs = qs[:256]
@@ -44,6 +45,7 @@ func FuzzRound84_TranspilerScoringVariantCompositeLucene(f *testing.F) {
 				"host":       {Type: "keyword"},
 				"seq":        {Type: "long"},
 				"@timestamp": {Type: "date"},
+				"ts_nanos":   {Type: "date_nanos"},
 			},
 		})
 		tr := NewTranspiler(sc, TranspilerOptions{UseDoris4SearchFunc: useD4})
@@ -69,8 +71,9 @@ func FuzzRound84_TranspilerScoringVariantCompositeLucene(f *testing.F) {
 						Size: 10,
 						Sources: []map[string]esast.AggSpec{
 							{"s": {Terms: &esast.TermsAggSpec{Field: "seq"}}},
+							{"h": {Terms: &esast.TermsAggSpec{Field: "host"}}},
 						},
-						After: map[string]any{"s": afterVal},
+						After: map[string]any{"s": afterVal, "h": afterVal},
 					},
 				},
 			},

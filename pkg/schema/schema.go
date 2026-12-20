@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"net"
 	"regexp"
@@ -3315,7 +3316,7 @@ func deepMergeMappingPropertiesWithSubobjects(
 				merged.Meta = cloneStringMap(v.Meta)
 			}
 			if len(v.Contexts) > 0 {
-				merged.Contexts = cloneCompletionContexts(v.Contexts)
+				merged.Contexts = deepCloneCompletionContexts(v.Contexts)
 			}
 			if v.IndexPrefixes != nil {
 				merged.IndexPrefixes = v.IndexPrefixes
@@ -3711,7 +3712,7 @@ func (s *IndexSchema) registerLeafField(
 	}
 
 	metaMap := cloneStringMap(prop.Meta)
-	ctxSlice := cloneCompletionContexts(prop.Contexts)
+	ctxSlice := deepCloneCompletionContexts(prop.Contexts)
 	var tsDimCopy *bool
 	if prop.TimeSeriesDimension != nil {
 		v := *prop.TimeSeriesDimension
@@ -4486,14 +4487,6 @@ func seedDeclaredPropertyTypes(props map[string]esast.FieldProperty, prefix stri
 			seedDeclaredPropertyTypes(prop.Properties, full, childSub, dst)
 		}
 	}
-}
-
-func cloneDeclaredMap(in map[string]string) map[string]string {
-	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
 }
 
 func newInferOptions(existing *esast.MappingSpec) inferOptions {
@@ -5283,7 +5276,7 @@ func inferValuePropertyWithOpts(val any, fieldName, fullPath string, depth int, 
 				}
 				if depth+1 < maxInferredDepth {
 					childOpts := opts
-					childOpts.declared = cloneDeclaredMap(opts.declared)
+					childOpts.declared = maps.Clone(opts.declared)
 					if tmplProp.Dynamic != nil {
 						childOpts.dynamicMode = normalizeDynamicMode(tmplProp.Dynamic)
 					}

@@ -59,14 +59,15 @@ type bm25CacheEntryR67 struct {
 }
 
 type bm25CorpusCacheR67 struct {
-	mu            sync.RWMutex
-	ttl           time.Duration
-	overCapTTL    time.Duration
-	entries       map[string]bm25CacheEntryR67
-	overCap       map[string]bm25OverRowCapEntryR67
-	underCap      map[string]bm25OverRowCapEntryR67
-	sf            sfGroupR67
-	forcePrecount atomic.Bool
+	mu              sync.RWMutex
+	ttl             time.Duration
+	overCapTTL      time.Duration
+	entries         map[string]bm25CacheEntryR67
+	overCap         map[string]bm25OverRowCapEntryR67
+	underCap        map[string]bm25OverRowCapEntryR67
+	sf              sfGroupR67
+	forcePrecount   atomic.Bool
+	invalidationGen atomic.Uint64
 }
 
 func newBM25CorpusCacheR67() *bm25CorpusCacheR67 {
@@ -188,6 +189,7 @@ func (c *bm25CorpusCacheR67) invalidateTableWithOptions(db, table string, resetO
 		return strings.Contains(k, mid)
 	}
 	c.mu.Lock()
+	c.invalidationGen.Add(1)
 	for k := range c.entries {
 		if matches(k) {
 			delete(c.entries, k)
@@ -261,7 +263,14 @@ func (c *bm25CorpusCacheR67) getOverRowCap(tableFilterKey string, now time.Time)
 }
 
 func (c *bm25CorpusCacheR67) markOverRowCap(tableFilterKey string, totalRows int64, now time.Time) {
+	c.markOverRowCapWithGen(tableFilterKey, totalRows, now, 0, false)
+}
+
+func (c *bm25CorpusCacheR67) markOverRowCapWithGen(tableFilterKey string, totalRows int64, now time.Time, startGen uint64, checkGen bool) {
 	if c == nil {
+		return
+	}
+	if checkGen && c.invalidationGen.Load() != startGen {
 		return
 	}
 	ttl := c.overCapTTL
@@ -269,6 +278,10 @@ func (c *bm25CorpusCacheR67) markOverRowCap(tableFilterKey string, totalRows int
 		ttl = defaultBM25OverRowCapTTL
 	}
 	c.mu.Lock()
+	if checkGen && c.invalidationGen.Load() != startGen {
+		c.mu.Unlock()
+		return
+	}
 	if len(c.overCap) >= maxBM25CacheEntriesR67 {
 		c.overCap = make(map[string]bm25OverRowCapEntryR67)
 	}
@@ -293,7 +306,14 @@ func (c *bm25CorpusCacheR67) getUnderRowCap(tableFilterKey string, now time.Time
 }
 
 func (c *bm25CorpusCacheR67) markUnderRowCap(tableFilterKey string, totalRows int64, now time.Time) {
+	c.markUnderRowCapWithGen(tableFilterKey, totalRows, now, 0, false)
+}
+
+func (c *bm25CorpusCacheR67) markUnderRowCapWithGen(tableFilterKey string, totalRows int64, now time.Time, startGen uint64, checkGen bool) {
 	if c == nil {
+		return
+	}
+	if checkGen && c.invalidationGen.Load() != startGen {
 		return
 	}
 	ttl := c.ttl
@@ -301,6 +321,10 @@ func (c *bm25CorpusCacheR67) markUnderRowCap(tableFilterKey string, totalRows in
 		ttl = defaultBM25StatsCacheTTL
 	}
 	c.mu.Lock()
+	if checkGen && c.invalidationGen.Load() != startGen {
+		c.mu.Unlock()
+		return
+	}
 	if c.underCap == nil || len(c.underCap) >= maxBM25CacheEntriesR67 {
 		c.underCap = make(map[string]bm25OverRowCapEntryR67)
 	}
@@ -325,7 +349,14 @@ func (c *bm25CorpusCacheR67) get(key string, now time.Time) (map[string]*transpi
 }
 
 func (c *bm25CorpusCacheR67) put(key string, stats map[string]*transpiler.BM25FieldTermStats, now time.Time) {
+	c.putWithGen(key, stats, now, 0, false)
+}
+
+func (c *bm25CorpusCacheR67) putWithGen(key string, stats map[string]*transpiler.BM25FieldTermStats, now time.Time, startGen uint64, checkGen bool) {
 	if c == nil || len(stats) == 0 {
+		return
+	}
+	if checkGen && c.invalidationGen.Load() != startGen {
 		return
 	}
 	ttl := c.ttl
@@ -333,6 +364,10 @@ func (c *bm25CorpusCacheR67) put(key string, stats map[string]*transpiler.BM25Fi
 		ttl = defaultBM25StatsCacheTTL
 	}
 	c.mu.Lock()
+	if checkGen && c.invalidationGen.Load() != startGen {
+		c.mu.Unlock()
+		return
+	}
 	if len(c.entries) >= maxBM25CacheEntriesR67 {
 		for k, e := range c.entries {
 			if !now.Before(e.expiresAt) {
@@ -861,9 +896,16 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		maxRows := s.BM25MaxRows()
 		_, isDorisSQL := rowsBackend.(*DorisSQLBackend)
 		runPrecount := mode == BM25ModeAuto && maxRows > 0 && (isDorisSQL || (s.bm25Cache != nil && s.bm25Cache.forcePrecount.Load()))
+		var startGen uint64
+		if s.bm25Cache != nil {
+			startGen = s.bm25Cache.invalidationGen.Load()
+		}
 		skipPrecountUnderCap := false
 		if runPrecount && s.bm25Cache != nil {
-			if _, under := s.bm25Cache.getUnderRowCap(tableFilterKey, time.Now()); under {
+			if cachedRows, under := s.bm25Cache.getUnderRowCap(tableFilterKey, time.Now()); under {
+				if cachedRows == 0 {
+					return map[string]*transpiler.BM25FieldTermStats{}, nil
+				}
 				skipPrecountUnderCap = true
 			}
 		}
@@ -910,9 +952,9 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 						return int64(0), err
 					}
 					if tr > maxRows {
-						s.bm25Cache.markOverRowCap(tableFilterKey, tr, time.Now())
+						s.bm25Cache.markOverRowCapWithGen(tableFilterKey, tr, time.Now(), startGen, true)
 					} else if tr >= 0 {
-						s.bm25Cache.markUnderRowCap(tableFilterKey, tr, time.Now())
+						s.bm25Cache.markUnderRowCapWithGen(tableFilterKey, tr, time.Now(), startGen, true)
 					}
 					return tr, nil
 				})
@@ -1005,7 +1047,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		totalRows, _ := sqlRowValToInt64R66(row["__bm25_total_rows"])
 		if mode == BM25ModeAuto && maxRows > 0 && totalRows > maxRows {
 			if s.bm25Cache != nil {
-				s.bm25Cache.markOverRowCap(tableFilterKey, totalRows, time.Now())
+				s.bm25Cache.markOverRowCapWithGen(tableFilterKey, totalRows, time.Now(), startGen, true)
 			}
 			s.RecordBM25ScanMetric("over_row_cap")
 			return buildApproxBM25StatsR67(reqs, totalRows), nil
@@ -1038,7 +1080,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			}
 		}
 		if s.bm25Cache != nil {
-			s.bm25Cache.put(cacheKey, scanned, time.Now())
+			s.bm25Cache.putWithGen(cacheKey, scanned, time.Now(), startGen, true)
 		}
 		s.RecordBM25ScanMetric("scanned")
 		return scanned, nil

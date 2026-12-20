@@ -26,6 +26,7 @@ func FuzzRound82_BBoxAndPolygonToCells(f *testing.F) {
 	f.Add(37.7, -122.5, 37.8, -122.4, 7, 6)
 	f.Add(-90.0, -180.0, 90.0, 180.0, 12, 5)
 	f.Add(0.0, 179.0, 10.0, -179.0, 8, 12)
+	f.Add(85.0, -179.5, -85.0, 179.5, 1, 1)
 	f.Add(math.NaN(), 0.0, 1.0, 1.0, 3, 20)
 	f.Fuzz(func(t *testing.T, lat1, lon1, lat2, lon2 float64, res, ghPrec int) {
 		if math.IsNaN(lat1) || math.IsNaN(lon1) || math.IsNaN(lat2) || math.IsNaN(lon2) ||
@@ -41,6 +42,10 @@ func FuzzRound82_BBoxAndPolygonToCells(f *testing.F) {
 		_, _ = BBoxToCells(lat1, lon1, lat2, lon2, res)
 		ring := [][2]float64{{lon1, lat1}, {lon2, lat1}, {lon2, lat2}, {lon1, lat2}, {lon1, lat1}}
 		_, _ = PolygonToCells(ring, nil, res)
-		_ = EncodeGeohash(lat1, lon1, ghPrec)
+		_, _ = PolygonIntersectingCells(ring, nil, res)
+		gh := EncodeGeohash(lat1, lon1, ghPrec)
+		if gh != "" {
+			_, _, _, _, _ = DecodeGeohashBBox(gh)
+		}
 	})
 }

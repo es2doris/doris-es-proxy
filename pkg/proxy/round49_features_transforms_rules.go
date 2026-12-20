@@ -1247,6 +1247,11 @@ func (s *Server) handleAutoscaling(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "autoscaling policy must specify non-empty [roles] or [deciders]")
 			return
 		}
+		if existing == nil && len(s.autoscalingPolicies) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "autoscaling policy store limit reached")
+			return
+		}
 		if existing == nil {
 			existing = map[string]any{"roles": []any{}, "deciders": map[string]any{}}
 		} else {
@@ -2166,6 +2171,16 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 				s.persistQueryRulesetCatalogR73(r.Context(), rulesetID, rulesSnap)
 				writeJSON(w, http.StatusOK, map[string]any{"result": "updated"})
 			} else {
+				if _, existsRS := s.queryRulesets[rulesetID]; !existsRS && len(s.queryRulesets) >= maxAdminStoreEntriesR67 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "query ruleset store limit reached")
+					return
+				}
+				if len(rules) >= maxAdminStoreEntriesR67 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "query ruleset rule limit reached")
+					return
+				}
 				rules = append(rules, cloned)
 				sortQueryRulesByPriorityR68(rules)
 				s.queryRulesets[rulesetID] = rules
@@ -3058,6 +3073,12 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 				}
 			}
 		}
+		if s.hasAuthConfiguredR68() {
+			if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, idxPat, rollupIdx, "indices:admin/xpack/rollup/job/put"); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+		}
 		isES8 := s.isES8Mode(r)
 		s.mu.Lock()
 		if s.rollupJobs == nil {
@@ -3156,15 +3177,6 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 			"state":  "stopped",
 		}
 		s.mu.Unlock()
-		if s.hasAuthConfiguredR68() {
-			if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, idxPat, rollupIdx, "indices:admin/xpack/rollup/job/put"); rbacSt != 0 {
-				s.mu.Lock()
-				delete(s.rollupJobs, jobID)
-				s.mu.Unlock()
-				writeESError(w, rbacSt, rbacET, rbacER)
-				return
-			}
-		}
 		rollupSchema := s.ensureIndexSchema(r.Context(), rollupIdx)
 		if rollupSchema != nil {
 			s.mu.Lock()
@@ -3828,6 +3840,12 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
+			if s.hasAuthConfiguredR68() {
+				if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, indexName, []string{indexName}, []string{"read", "monitor", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+					writeESError(w, rbacSt, rbacET, rbacER)
+					return
+				}
+			}
 			s.mu.RLock()
 			info, exists := s.ccrFollowers[indexName]
 			if !exists {
@@ -3857,9 +3875,20 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 					}
 				}
 				sort.Strings(keys)
+				s.mu.RUnlock()
+				if s.hasAuthConfiguredR68() && len(keys) > 0 {
+					if authKeys, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, indexName, keys, []string{"read", "monitor", "view_index_metadata", "manage", "all"}); rbacSt == 0 {
+						keys = authKeys
+					} else {
+						keys = nil
+					}
+				}
+				s.mu.RLock()
 				entries = make([]any, 0, len(keys))
 				for _, k := range keys {
-					entries = append(entries, buildCCRIndexStatsEntry(k, s.ccrFollowers[k]))
+					if info, ok := s.ccrFollowers[k]; ok {
+						entries = append(entries, buildCCRIndexStatsEntry(k, info))
+					}
 				}
 			} else {
 				info, exists := s.ccrFollowers[indexName]

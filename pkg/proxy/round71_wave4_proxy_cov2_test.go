@@ -806,19 +806,8 @@ func TestRound71Wave4_ProxyCov2_Round57SynonymsInferenceEQLSLMSAML(t *testing.T)
 	t.Parallel()
 	s := r71w4NewTestServer(t)
 
-	// 1. Direct unit tests for parseSynonymRuleStrings, collectSynonymRulesFromFilterDefLocked,
+	// 1. Direct unit tests for collectSynonymRulesFromFilterDefLocked,
 	//    resolveTextEmbeddingFromEndpointWithDimsLocked, resolveSparseEmbeddingFromEndpointLocked, recordAnalyticsAggsMapR65
-	rules := parseSynonymRuleStrings([]string{
-		"",
-		"# comment line",
-		"ipod, i-pod => ipod",
-		"big, large, huge",
-		"single_ignored",
-	})
-	if len(rules) != 2 || !rules[0].explicit || rules[1].explicit {
-		t.Fatalf("unexpected parsed synonym rules: %+v", rules)
-	}
-
 	s.mu.Lock()
 	if s.synonymSets == nil {
 		s.synonymSets = make(map[string][]map[string]any)
@@ -2850,7 +2839,6 @@ func TestRound71Wave4_ProxyCov2_Wave6Round57SynInfRound48AndDocCrud(t *testing.T
 	s := r71w4NewTestServer(t)
 
 	// 1. round57_features.go L6691-6940: Synonyms + Embeddings + preprocessSearchBodyRound57 + analytics tracker
-	_ = parseSynonymRuleStrings([]string{"", "# comment", "fast, quick => speedy", "big, large", "solo_ignored"})
 	s.mu.Lock()
 	if s.synonymSets == nil {
 		s.synonymSets = make(map[string][]map[string]any)
@@ -4050,8 +4038,6 @@ func TestRound71Wave4_ProxyCov2_Wave12DeepSurgicalBranchesAllNineFiles(t *testin
 		FieldMaskingSpan: &esast.FieldMaskingSpanQuery{Query: &esast.Query{Name: "fm", MatchAll: map[string]any{}}},
 	}
 	_ = collectMatchedQueryNames(tsSc, map[string]any{}, spanQ)
-	var idsIH []*esast.IdsQuery
-	collectIdsQueriesWithInnerHits(&esast.Query{Bool: &esast.BoolQuery{Must: esast.QuerySlice{{Ids: &esast.IdsQuery{Values: []string{"1"}, ResolvedInnerHits: map[string]any{"_id": "1"}}}}}}, &idsIH)
 	_ = collectCollapseCandidateValues(HitRow{Source: []byte(`{"host":["h1","h2"]}`)}, "host", tsSc)
 
 	// 6. round63_modules_ingest.go + round57_features.go + round56_features.go

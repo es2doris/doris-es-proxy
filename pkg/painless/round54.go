@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"net/url"
 	"path"
 	"regexp"
@@ -250,6 +251,44 @@ func computeJavaHashCodePainless(v any) int64 {
 // F21: IntSummaryStatistics, LongSummaryStatistics, DoubleSummaryStatistics
 // ============================================================================
 
+func exactIntAveragePainless(sum, count int64) float64 {
+	if count == 0 {
+		return 0
+	}
+	avg, _ := new(big.Rat).SetFrac(big.NewInt(sum), big.NewInt(count)).Float64()
+	return avg
+}
+
+func newIntLongSummaryStatisticsMapPainless(statType string, count, minVal, maxVal, sumVal int64) (map[string]any, error) {
+	if count < 0 {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: "Negative count value",
+		}
+	}
+	if count == 0 {
+		return newSummaryStatisticsMapPainless(statType, false, 0, 0, 0, 0)
+	}
+	if statType == "IntSummaryStatistics" {
+		minVal = int64(int32(minVal)) // #nosec G115 -- IntSummaryStatistics min is int32
+		maxVal = int64(int32(maxVal)) // #nosec G115 -- IntSummaryStatistics max is int32
+	}
+	if minVal > maxVal {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: "Minimum greater than maximum",
+		}
+	}
+	return map[string]any{
+		"__type":  statType,
+		"count":   count,
+		"sum":     sumVal,
+		"min":     minVal,
+		"max":     maxVal,
+		"average": exactIntAveragePainless(sumVal, count),
+	}, nil
+}
+
 func newSummaryStatisticsMapPainless(statType string, hasArgs bool, count int64, minVal, maxVal, sumVal float64) (map[string]any, error) {
 	if count < 0 {
 		return nil, &painlessExceptionError{
@@ -325,22 +364,24 @@ func newSummaryStatisticsMapPainless(statType string, hasArgs bool, count int64,
 	avg := sumVal / float64(count)
 	switch statType {
 	case "IntSummaryStatistics":
+		sumI := int64(sumVal)
 		return map[string]any{
 			"__type":  "IntSummaryStatistics",
 			"count":   count,
-			"sum":     int64(sumVal),
+			"sum":     sumI,
 			"min":     int64(int32(minVal)), // #nosec G115 -- IntSummaryStatistics min is int32
 			"max":     int64(int32(maxVal)), // #nosec G115 -- IntSummaryStatistics max is int32
-			"average": avg,
+			"average": exactIntAveragePainless(sumI, count),
 		}, nil
 	case "LongSummaryStatistics":
+		sumI := int64(sumVal)
 		return map[string]any{
 			"__type":  "LongSummaryStatistics",
 			"count":   count,
-			"sum":     int64(sumVal),
+			"sum":     sumI,
 			"min":     int64(minVal),
 			"max":     int64(maxVal),
-			"average": avg,
+			"average": exactIntAveragePainless(sumI, count),
 		}, nil
 	default:
 		return map[string]any{
@@ -388,23 +429,28 @@ func summaryStatisticsAcceptPainless(m map[string]any, val any) error {
 		minV, _ := toFloat64AllowNonFinitePainless(m["min"])
 		maxV, _ := toFloat64AllowNonFinitePainless(m["max"])
 		newSum := sum + fv
-		if math.IsNaN(fv) || math.IsNaN(sum) || math.IsNaN(newSum) || (count > 0 && (math.IsNaN(minV) || math.IsNaN(maxV))) {
+		if math.IsNaN(fv) || (count > 0 && (math.IsNaN(minV) || math.IsNaN(maxV))) {
 			m["sum"] = math.NaN()
 			m["min"] = math.NaN()
 			m["max"] = math.NaN()
 			m["average"] = math.NaN()
 			return nil
 		}
-		if count == 0 || fv < minV {
+		if count == 0 {
 			minV = fv
-		}
-		if count == 0 || fv > maxV {
 			maxV = fv
+		} else {
+			minV = math.Min(minV, fv)
+			maxV = math.Max(maxV, fv)
 		}
 		m["sum"] = newSum
 		m["min"] = minV
 		m["max"] = maxV
-		m["average"] = newSum / float64(newCount)
+		if math.IsNaN(newSum) {
+			m["average"] = math.NaN()
+		} else {
+			m["average"] = newSum / float64(newCount)
+		}
 		return nil
 	}
 	iv, _ := toInt64Painless(val)
@@ -424,7 +470,7 @@ func summaryStatisticsAcceptPainless(m map[string]any, val any) error {
 	m["sum"] = newSum
 	m["min"] = minV
 	m["max"] = maxV
-	m["average"] = float64(newSum) / float64(newCount)
+	m["average"] = exactIntAveragePainless(newSum, newCount)
 	return nil
 }
 
@@ -455,23 +501,28 @@ func summaryStatisticsCombinePainless(m map[string]any, other any) error {
 		maxV, _ := toFloat64AllowNonFinitePainless(m["max"])
 		oMax, _ := toFloat64AllowNonFinitePainless(om["max"])
 		newSum := sum + oSum
-		if math.IsNaN(sum) || math.IsNaN(oSum) || math.IsNaN(newSum) || math.IsNaN(oMin) || math.IsNaN(oMax) || (count > 0 && (math.IsNaN(minV) || math.IsNaN(maxV))) {
+		if math.IsNaN(oMin) || math.IsNaN(oMax) || (count > 0 && (math.IsNaN(minV) || math.IsNaN(maxV))) {
 			m["sum"] = math.NaN()
 			m["min"] = math.NaN()
 			m["max"] = math.NaN()
 			m["average"] = math.NaN()
 			return nil
 		}
-		if count == 0 || oMin < minV {
+		if count == 0 {
 			minV = oMin
-		}
-		if count == 0 || oMax > maxV {
 			maxV = oMax
+		} else {
+			minV = math.Min(minV, oMin)
+			maxV = math.Max(maxV, oMax)
 		}
 		m["sum"] = newSum
 		m["min"] = minV
 		m["max"] = maxV
-		m["average"] = newSum / float64(newCount)
+		if math.IsNaN(newSum) {
+			m["average"] = math.NaN()
+		} else {
+			m["average"] = newSum / float64(newCount)
+		}
 		return nil
 	}
 	sum, _ := toInt64Painless(m["sum"])
@@ -490,7 +541,7 @@ func summaryStatisticsCombinePainless(m map[string]any, other any) error {
 	m["sum"] = newSum
 	m["min"] = minV
 	m["max"] = maxV
-	m["average"] = float64(newSum) / float64(newCount)
+	m["average"] = exactIntAveragePainless(newSum, newCount)
 	return nil
 }
 
@@ -3323,6 +3374,13 @@ func evalRound54ConstructorPainless(clsName, argStr string, sourceMap, params ma
 				return nil, true, err3
 			}
 			cnt, _ := toInt64Painless(v0)
+			if clsName == "IntSummaryStatistics" || clsName == "LongSummaryStatistics" {
+				minI, _ := toInt64Painless(v1)
+				maxI, _ := toInt64Painless(v2)
+				sumI, _ := toInt64Painless(v3)
+				stats, err := newIntLongSummaryStatisticsMapPainless(clsName, cnt, minI, maxI, sumI)
+				return stats, true, err
+			}
 			minF, _ := toFloat64AllowNonFinitePainless(v1)
 			maxF, _ := toFloat64AllowNonFinitePainless(v2)
 			sumF, _ := toFloat64AllowNonFinitePainless(v3)

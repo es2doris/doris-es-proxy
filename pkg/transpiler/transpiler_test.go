@@ -893,8 +893,8 @@ func TestTranspiler_Round3DeepEvalFixes(t *testing.T) {
 	if !strings.Contains(plan3.AggsSQL, "json_extract_string(`_nel`, '$."+`"kind"`+"')") {
 		t.Fatalf("expected nested terms agg to strip .keyword suffix ('$.kind'), got:\n%s", plan3.AggsSQL)
 	}
-	if !strings.Contains(plan3.AggsSQL, "> 'checkout\x1fprod'") {
-		t.Fatalf("expected composite after cursor filter > 'checkout\\x1fprod', got:\n%s", plan3.AggsSQL)
+	if !strings.Contains(plan3.AggsSQL, "CAST(`f__service` AS STRING) > 'checkout'") || !strings.Contains(plan3.AggsSQL, "CAST(`f__env` AS STRING) > 'prod'") {
+		t.Fatalf("expected composite after cursor tuple comparison for ('checkout', 'prod'), got:\n%s", plan3.AggsSQL)
 	}
 }
 

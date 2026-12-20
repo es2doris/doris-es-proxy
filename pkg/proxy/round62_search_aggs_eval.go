@@ -3859,7 +3859,7 @@ func (s *Server) resolveLookupRuntimeFieldFetchR62Search(
 				batchIDs = append(batchIDs, idStr)
 			}
 			if len(batchIDs) > 0 {
-				if docsByID, gErr := s.backend.GetDocsByIDs(ctx, tSchema.DorisDB, tSchema.DorisTable, batchIDs); gErr == nil {
+				if docsByID, gErr := s.backend.GetDocsByIDs(s.pointLookupCtxR79(ctx, tSchema), tSchema.DorisDB, tSchema.DorisTable, batchIDs); gErr == nil {
 					af := aliasFilters[tName]
 					for _, idStr := range batchIDs {
 						h, ok := docsByID[idStr]

@@ -1486,8 +1486,12 @@ func (s *Server) executeSearchRequest(
 		}
 	}
 	if strings.TrimSpace(rawIndexPattern) == ".tasks" {
-		if execMetaEarly != nil && execMetaEarly.httpReq != nil {
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(execMetaEarly.httpReq, ".tasks", []string{".tasks"}, []string{"read", "manage", "all"}); rbacSt != 0 {
+		var tasksHTTPReq *http.Request
+		if execMetaEarly != nil {
+			tasksHTTPReq = execMetaEarly.httpReq
+		}
+		if tasksHTTPReq != nil {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(tasksHTTPReq, ".tasks", []string{".tasks"}, []string{"read", "manage", "all"}); rbacSt != 0 {
 				return nil, rbacSt, rbacET, rbacER
 			}
 		}
@@ -1495,10 +1499,19 @@ func (s *Server) executeSearchRequest(
 		_, hasTasksIdx := s.indices[".tasks"]
 		s.mu.RUnlock()
 		if !hasTasksIdx {
-			taskHits := s.synthesizeTasksIndexHitsR62Search()
+			taskHits := s.synthesizeTasksIndexHitsR62Search(tasksHTTPReq)
+			var dlsQ *esast.Query
+			if tasksHTTPReq != nil {
+				if dlsMap := s.applyDynamicDLSFiltersR67(tasksHTTPReq, []string{".tasks"}, nil); len(dlsMap) > 0 {
+					dlsQ = dlsMap[".tasks"]
+				}
+			}
 			var matched []HitRow
 			for _, th := range taskHits {
 				docMap := decodeHitDocMapRound60(th)
+				if dlsQ != nil && !evalBranchMatchesDoc(nil, docMap, dlsQ) {
+					continue
+				}
 				if req == nil || req.Query == nil || evalBranchMatchesDoc(nil, docMap, req.Query) {
 					matched = append(matched, th)
 				}
@@ -1508,6 +1521,13 @@ func (s *Server) executeSearchRequest(
 				matched[i].TotalHits = tot
 			}
 			resp := buildESResponse(".tasks", nil, req, matched, []AggRow{{AggName: "__meta_total", DocCount: tot, Value: float64(tot)}}, 1, nil)
+			if tasksHTTPReq != nil {
+				var aggSpecs map[string]esast.AggSpec
+				if req != nil {
+					aggSpecs = req.EffectiveAggs()
+				}
+				s.applyDynamicFLSOnResponseWithSortAndAggsR69(tasksHTTPReq, []string{".tasks"}, resp, nil, aggSpecs)
+			}
 			return resp, http.StatusOK, "", ""
 		}
 	}
@@ -1933,10 +1953,10 @@ func (s *Server) executeSearchRequest(
 	for k, v := range req.RuntimeMappings {
 		combinedRuntimeFields[k] = v
 	}
-	rawSchemasByIdxR78 := make(map[string]*schema.IndexSchema, len(targets))
-	for _, indexName := range targets {
-		if sc := s.getOrCompileReadOnlySchema(ctx, indexName); sc != nil {
-			rawSchemasByIdxR78[indexName] = sc
+	rawSchemasByIdxR78 := make(map[string]*schema.IndexSchema, len(rawSchemasForVal))
+	for i, sc := range rawSchemasForVal {
+		if sc != nil && i < len(rawSchemaTargetsR66) {
+			rawSchemasByIdxR78[rawSchemaTargetsR66[i]] = sc
 			if sc.RawMapping != nil {
 				for k, v := range sc.RawMapping.Runtime {
 					if _, exists := combinedRuntimeFields[k]; !exists {
@@ -3865,8 +3885,6 @@ func (s *Server) executeSearchRequest(
 	if shardReqCacheEnabled && partialFailedShards == 0 {
 		if rawBytes, mErr := json.Marshal(resp); mErr == nil {
 			s.storeRawAndRecordShardRequestCacheMissWithGenR84(shardReqCacheKey, targets, rawBytes, allUnindexedFields, shardReqCacheStartGen)
-		} else if encoded, eErr := json.Marshal(resp); eErr == nil {
-			s.storeRawAndRecordShardRequestCacheMissWithGenR84(shardReqCacheKey, targets, encoded, allUnindexedFields, shardReqCacheStartGen)
 		}
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
 		if queryCacheDigest.Valid {
@@ -4675,7 +4693,7 @@ func hitIsAfterSearchAfter(h HitRow, sorts []esast.SortSpec, searchAfter []any, 
 					if ns, ok := parseDateNanosValueRound58(strVal, b.Format); ok {
 						vb = ns
 					}
-				} else if b.ESType == "date" || b.DorisType == schema.DorisBigInt {
+				} else if b.ESType == "date" || (b.ESType == "" && b.DorisType == schema.DorisDateTimeV2) {
 					if ms, ok := schema.ParseESDateToEpochMillis(strVal, time.Now().UTC()); ok {
 						vb = ms
 					}
@@ -6516,7 +6534,7 @@ func collectCollapseCandidateValues(h HitRow, field string, idxSchema *schema.In
 			} else if strVal, ok := v.(string); ok {
 				if b.EffectiveLowercase(true) {
 					v = strings.ToLower(strVal)
-				} else if b.ESType == "date" || b.DorisType == schema.DorisBigInt {
+				} else if b.ESType == "date" || (b.ESType == "" && b.DorisType == schema.DorisDateTimeV2) {
 					if ms, ok := schema.ParseESDateToEpochMillis(strVal, time.Now().UTC()); ok {
 						v = ms
 					}

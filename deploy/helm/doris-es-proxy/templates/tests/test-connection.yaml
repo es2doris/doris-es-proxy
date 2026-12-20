@@ -22,12 +22,21 @@ kind: Pod
 metadata:
   name: "{{ include "doris-es-proxy.fullname" . }}-test-connection"
   labels:
-    {{- include "doris-es-proxy.labels" . | nindent 4 }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion | default .Chart.Version | quote }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/component: helm-test
   annotations:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   restartPolicy: Never
+  activeDeadlineSeconds: 60
+  {{- if .Values.serviceAccount.create }}
+  serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . }}
+  {{- else if .Values.serviceAccount.name }}
+  serviceAccountName: {{ .Values.serviceAccount.name }}
+  {{- end }}
   automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken | default false }}
   {{- with .Values.imagePullSecrets }}
   imagePullSecrets:
@@ -46,5 +55,12 @@ spec:
         - --insecure
         {{- end }}
         - "{{ if .Values.tls.enabled }}https{{ else }}http{{ end }}://{{ include "doris-es-proxy.fullname" . }}:{{ .Values.service.port }}/healthz"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
       securityContext:
         {{- toYaml .Values.securityContext | nindent 8 }}

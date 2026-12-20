@@ -1822,18 +1822,91 @@ func expandJavaReplacementForMatchRound57(re *regexp.Regexp, input string, loc [
 	return sb.String(), nil
 }
 
+const (
+	maxRegexReplacementSlotsR85   = MaxPinnedElements
+	maxRegexReplacementMatchesR85 = 100_000
+)
+
+// findBoundedSubmatchIndicesR85 bounds both match count and total index-slot allocation
+// while preserving exact RE2 semantics for ^, \A, \b, \B, $, \z, and (?m).
+func findBoundedSubmatchIndicesR85(re *regexp.Regexp, s string, firstOnly bool, budget *evalBudget) ([][]int, error) {
+	if re == nil {
+		return nil, nil
+	}
+	if budget != nil && budget.stickyErr != nil {
+		return nil, budget.stickyErr
+	}
+	if firstOnly {
+		if budget != nil {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
+		}
+		loc := re.FindStringSubmatchIndex(s)
+		if loc == nil {
+			return nil, nil
+		}
+		return [][]int{loc}, nil
+	}
+	slotsPerMatch := 2 * (re.NumSubexp() + 1)
+	maxBySlots := maxRegexReplacementSlotsR85 / slotsPerMatch
+	if maxBySlots <= 0 {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("regex capture group count (%d) exceeds replacement slot budget (%d)", re.NumSubexp(), maxRegexReplacementSlotsR85),
+		}
+	}
+	maxMatches := min(maxRegexReplacementMatchesR85, maxBySlots)
+	budgetLimited := false
+	if budget != nil {
+		remaining := MaxPainlessSteps - budget.steps
+		if remaining <= 0 {
+			return nil, budget.step()
+		}
+		if remaining < maxMatches {
+			maxMatches = remaining
+			budgetLimited = true
+		}
+	}
+	locs := re.FindAllStringSubmatchIndex(s, maxMatches+1)
+	if len(locs) > maxMatches {
+		if budgetLimited {
+			budget.steps = MaxPainlessSteps + 1
+			return nil, fmt.Errorf("painless script exceeded maximum step budget (%d)", MaxPainlessSteps)
+		}
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("replaceAll match count exceeds maximum (%d)", maxMatches),
+		}
+	}
+	if len(locs) == 0 && budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+	}
+	return locs, nil
+}
+
 func applyJavaMatcherReplacement(re *regexp.Regexp, s, repl string, firstOnly bool) (string, error) {
+	return applyJavaMatcherReplacementBudgeted(re, s, repl, firstOnly, nil)
+}
+
+func applyJavaMatcherReplacementBudgeted(re *regexp.Regexp, s, repl string, firstOnly bool, budget *evalBudget) (string, error) {
 	if re == nil {
 		return s, nil
 	}
+	locs, err := findBoundedSubmatchIndicesR85(re, s, firstOnly, budget)
+	if err != nil {
+		return "", err
+	}
+	if len(locs) == 0 {
+		return s, nil
+	}
 	if firstOnly {
-		loc := re.FindStringSubmatchIndex(s)
-		if loc == nil {
-			return s, nil
-		}
-		expanded, err := expandJavaReplacementForMatchRound57(re, s, loc, repl)
-		if err != nil {
-			return "", err
+		loc := locs[0]
+		expanded, expErr := expandJavaReplacementForMatchRound57(re, s, loc, repl)
+		if expErr != nil {
+			return "", expErr
 		}
 		outLen := int64(loc[0]) + int64(len(expanded)) + int64(len(s)-loc[1])
 		if outLen > int64(MaxPainlessStringBytes) {
@@ -1841,18 +1914,19 @@ func applyJavaMatcherReplacement(re *regexp.Regexp, s, repl string, firstOnly bo
 		}
 		return s[:loc[0]] + expanded + s[loc[1]:], nil
 	}
-	locs := re.FindAllStringSubmatchIndex(s, -1)
-	if len(locs) == 0 {
-		return s, nil
-	}
 	var out strings.Builder
 	out.Grow(min(len(s)+len(repl), MaxPainlessStringBytes))
 	lastEnd := 0
 	for _, loc := range locs {
+		if budget != nil {
+			if stepErr := budget.step(); stepErr != nil {
+				return "", stepErr
+			}
+		}
 		gap := loc[0] - lastEnd
-		expanded, err := expandJavaReplacementForMatchRound57(re, s, loc, repl)
-		if err != nil {
-			return "", err
+		expanded, expErr := expandJavaReplacementForMatchRound57(re, s, loc, repl)
+		if expErr != nil {
+			return "", expErr
 		}
 		if int64(out.Len())+int64(gap)+int64(len(expanded))+int64(len(s)-loc[1]) > int64(MaxPainlessStringBytes) {
 			return "", fmt.Errorf("replaceAll output exceeds max length (%d bytes)", MaxPainlessStringBytes)

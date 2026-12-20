@@ -164,7 +164,7 @@ networkPolicy:
 podAnnotations: {}
 podLabels: {}
 
-revisionHistoryLimit: null
+revisionHistoryLimit: 5
 priorityClassName: ""
 
 strategy:

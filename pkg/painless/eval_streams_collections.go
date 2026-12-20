@@ -1006,7 +1006,11 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 		default:
 			if bs, isBS := recVal.(*painlessBitSet); isBS {
 				streamKind = "IntStream"
-				srcStream = bs.streamSlice()
+				var bsErr error
+				srcStream, bsErr = bs.streamSliceBudgeted(getOrInitEvalBudget(params))
+				if bsErr != nil {
+					return nil, true, bsErr
+				}
 			} else if opt, isOpt := recVal.(*painlessOptional); isOpt {
 				switch opt.kind {
 				case "OptionalInt":
@@ -1507,7 +1511,9 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 			hasTerminal = true
 			isOptional = true
 			optKind = "OptionalDouble"
+			bigSum := new(big.Int)
 			sum := 0.0
+			allInt := streamKind != "DoubleStream"
 			var cnt int64
 			for {
 				it, ok, err := curIter()
@@ -1518,12 +1524,23 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 					break
 				}
 				cnt++
+				if allInt {
+					if iv, okI := extractExactIntegralPainless(it, true); okI {
+						bigSum.Add(bigSum, big.NewInt(iv))
+						sum += float64(iv)
+						continue
+					}
+					allInt = false
+				}
 				if f, okF := toFloat64WithRawPainless(it); okF {
 					sum += f
 				}
 			}
 			if cnt == 0 {
 				terminalVal = nil
+			} else if allInt {
+				avg, _ := new(big.Rat).SetFrac(bigSum, big.NewInt(cnt)).Float64()
+				terminalVal = avg
 			} else {
 				terminalVal = sum / float64(cnt)
 			}

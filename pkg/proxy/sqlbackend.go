@@ -421,6 +421,7 @@ func (b *DorisSQLBackend) execDeleteWithRetryR79(ctx context.Context, q string, 
 			}
 			return err
 		}
+		q = injectDorisQueryTimeoutHintR80(ctx, q)
 		_, err := b.db.ExecContext(ctx, q, args...) // #nosec G701 -- callers sanitize identifiers and bind parameterized placeholders
 		if err == nil {
 			return nil

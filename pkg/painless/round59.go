@@ -2547,8 +2547,8 @@ func applyLazyStreamIntermediateRound59(
 			}
 			switch stepName {
 			case "mapToInt", "mapToLong":
-				if f, okF := toFloat64(mv); okF {
-					mv = int64(f)
+				if iv, okI := coerceStreamIntegralPainlessR85(mv); okI {
+					mv = iv
 				}
 			case "mapToDouble":
 				if f, okF := toFloat64WithRawPainless(mv); okF {
@@ -2583,8 +2583,8 @@ func applyLazyStreamIntermediateRound59(
 		coerceElem := func(el any) any {
 			switch stepName {
 			case "flatMapToInt", "flatMapToLong":
-				if f, okF := toFloat64(el); okF {
-					return int64(f)
+				if iv, okI := coerceStreamIntegralPainlessR85(el); okI {
+					return iv
 				}
 			case "flatMapToDouble":
 				if f, okF := toFloat64WithRawPainless(el); okF {
@@ -2983,4 +2983,26 @@ func evalURLSameFileRound59(recVal any, argExpr string, sourceMap, params map[st
 
 func evalArraysHashCodeRound59(val any, deep bool, sourceMap, params map[string]any, depth int) int64 {
 	return evalArraysHashCodeCycleSafeRound60(val, deep, sourceMap, params, depth, nil, newWalkBudgetR83())
+}
+
+// coerceStreamIntegralPainlessR85 converts stream mapper values for mapToInt/mapToLong/flatMapToInt/flatMapToLong
+// without routing exact int64 values through float64 (which wraps math.MaxInt64 to math.MinInt64 on amd64).
+func coerceStreamIntegralPainlessR85(v any) (int64, bool) {
+	if iv, ok := extractExactIntegralPainless(v, false); ok {
+		return iv, true
+	}
+	f, ok := toFloat64(v)
+	if !ok {
+		return 0, false
+	}
+	if math.IsNaN(f) {
+		return 0, true
+	}
+	if f >= 9223372036854775808.0 {
+		return math.MaxInt64, true
+	}
+	if f <= -9223372036854775808.0 {
+		return math.MinInt64, true
+	}
+	return int64(f), true
 }

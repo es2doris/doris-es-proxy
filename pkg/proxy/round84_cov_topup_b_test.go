@@ -54,44 +54,12 @@ func doRound84CovBReq(h http.Handler, method, target, body string) *httptest.Res
 }
 
 // -----------------------------------------------------------------------------
-// round49_features.go: extractSettingStringsLockedR65, resolveSymlinkBestEffortDepthR65,
+// round49_features.go: resolveSymlinkBestEffortDepthR65,
 // persistFSSnapshotsDiskPayloadR65, handleSnapshotActionOrItem
 // -----------------------------------------------------------------------------
 
 func TestRound84CovB_Round49ExtractSettingsAndSymlink(t *testing.T) {
 	t.Parallel()
-
-	if got := extractSettingStringsLockedR65(nil, "path.repo"); got != nil {
-		t.Fatalf("expected nil for empty settings, got %v", got)
-	}
-	if got := extractSettingStringsLockedR65(map[string]any{"other": "x"}, "path.repo"); got != nil {
-		t.Fatalf("expected nil for missing key, got %v", got)
-	}
-	if got := extractSettingStringsLockedR65(map[string]any{
-		"path": map[string]any{"repo": " /tmp/a , /tmp/b , "},
-	}, "path.repo"); len(got) != 2 || got[0] != "/tmp/a" || got[1] != "/tmp/b" {
-		t.Fatalf("unexpected nested string result: %v", got)
-	}
-	if got := extractSettingStringsLockedR65(map[string]any{
-		"path.repo": []string{"/tmp/c, /tmp/d", ""},
-	}, "path.repo"); len(got) != 2 || got[0] != "/tmp/c" || got[1] != "/tmp/d" {
-		t.Fatalf("unexpected []string result: %v", got)
-	}
-	if got := extractSettingStringsLockedR65(map[string]any{
-		"path.repo": []any{nil, "/tmp/e", " /tmp/f , /tmp/g "},
-	}, "path.repo"); len(got) != 3 || got[0] != "/tmp/e" {
-		t.Fatalf("unexpected []any result: %v", got)
-	}
-	if got := extractSettingStringsLockedR65(map[string]any{
-		"path.repo": 123,
-	}, "path.repo"); len(got) != 0 {
-		t.Fatalf("unexpected int result: %v", got)
-	}
-	if got := extractSettingStringsLockedR65(map[string]any{
-		"path": map[string]any{"repo": nil},
-	}, "path.repo"); got != nil {
-		t.Fatalf("expected nil for nested nil, got %v", got)
-	}
 
 	// resolveSymlinkBestEffortDepthR65 edge cases
 	if _, err := resolveSymlinkBestEffortDepthR65("/tmp/x", 41); err == nil {

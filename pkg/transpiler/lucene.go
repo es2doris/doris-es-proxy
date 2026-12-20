@@ -242,30 +242,55 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 		compiled.ScoreSQL = fmt.Sprintf("((%s) * %.4f)", compiled.ScoreSQL, *qsq.Boost)
 	}
 	if !isSimple && flags.whitespace && (flags.queryType == "" || flags.queryType == "best_fields" || flags.queryType == "most_fields") && flags.quoteFieldSuffix == "" && flags.timeZone == "" && flags.phraseSlop == 0 && flags.fuzziness == nil && flags.fuzzyPrefixLength == 0 && flags.fuzzyMaxExpansions == 0 && flags.analyzer == "" && flags.quoteAnalyzer == "" && flags.zeroTermsQuery == "" && flags.escape && (flags.lenient == nil || !*flags.lenient) && flags.autoGenerateSynonymsPhraseQuery == nil && compiled.WhereSQL != "FALSE" {
-		if rewrittenRaw, ok := t.rewriteDoris4SearchQuery(raw); ok && t.Opts.UseDoris4SearchFunc && nctx == nil && qsq.MinimumShouldMatch == nil && defaultField != "__unmatched_wildcard__" && !strings.ContainsAny(raw, "[{><~/^\\") && !strings.Contains(compiled.WhereSQL, "`_doc`[") && !strings.Contains(compiled.WhereSQL, "array_exists(") && !strings.Contains(compiled.EffectiveSafeWhere(), "array_exists(") && !strings.Contains(compiled.WhereSQL, "array_contains(") && !strings.Contains(compiled.WhereSQL, " LIKE ") && !strings.Contains(compiled.WhereSQL, " REGEXP ") && !strings.Contains(compiled.WhereSQL, "`n__") && !strings.Contains(compiled.WhereSQL, " IS NOT NULL") && !strings.Contains(compiled.WhereSQL, "array_size(") {
-			if len(expandedFields) > 1 {
-				if canEmitMultiFieldDoris4SearchDisjunction(rewrittenRaw, defaultOp) {
-					var searchPreds []string
-					allSupported := true
-					for _, ef := range expandedFields {
-						fname := strings.Split(ef, "^")[0]
-						fb := schema.FieldBinding{}
-						if t.Schema != nil {
-							fb = t.Schema.ResolveEffectiveField(fname, false)
+		hasBoostedField := false
+		for _, ef := range expandedFields {
+			if strings.Contains(ef, "^") {
+				hasBoostedField = true
+				break
+			}
+		}
+		if !hasBoostedField {
+			if rewrittenRaw, ok := t.rewriteDoris4SearchQuery(raw); ok && t.Opts.UseDoris4SearchFunc && nctx == nil && qsq.MinimumShouldMatch == nil && defaultField != "__unmatched_wildcard__" && !strings.ContainsAny(raw, "[{><~/^\\") && !strings.Contains(compiled.WhereSQL, "`_doc`[") && !strings.Contains(compiled.WhereSQL, "array_exists(") && !strings.Contains(compiled.EffectiveSafeWhere(), "array_exists(") && !strings.Contains(compiled.WhereSQL, "array_contains(") && !strings.Contains(compiled.WhereSQL, " LIKE ") && !strings.Contains(compiled.WhereSQL, " REGEXP ") && !strings.Contains(compiled.WhereSQL, "`n__") && !strings.Contains(compiled.WhereSQL, " IS NOT NULL") && !strings.Contains(compiled.WhereSQL, "array_size(") {
+				if len(expandedFields) > 1 {
+					if canEmitMultiFieldDoris4SearchDisjunction(rewrittenRaw, defaultOp) {
+						var searchPreds []string
+						allSupported := true
+						for _, ef := range expandedFields {
+							fname := strings.Split(ef, "^")[0]
+							fb := schema.FieldBinding{}
+							if t.Schema != nil {
+								fb = t.Schema.ResolveEffectiveField(fname, false)
+							}
+							if t.isDoris4SearchableField(fname) && (t.Schema == nil || !isExactKeywordField(fname, fb) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (!fb.EffectiveLowercase(true) || strings.ToLower(raw) == raw) && (strings.Contains(raw, ":") || !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r")))) {
+								col := strings.Trim(t.sqlColumnRef(fname, false, nctx), "`")
+								searchPreds = append(searchPreds, fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp)))
+							} else {
+								allSupported = false
+								break
+							}
 						}
-						if t.isDoris4SearchableField(fname) && (t.Schema == nil || !isExactKeywordField(fname, fb) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (!fb.EffectiveLowercase(true) || strings.ToLower(raw) == raw) && (strings.Contains(raw, ":") || !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r")))) {
-							col := strings.Trim(t.sqlColumnRef(fname, false, nctx), "`")
-							searchPreds = append(searchPreds, fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp)))
-						} else {
-							allSupported = false
-							break
+						if allSupported && len(searchPreds) > 0 {
+							pred := strings.Join(searchPreds, " OR ")
+							if len(searchPreds) > 1 {
+								pred = "(" + pred + ")"
+							}
+							return CompiledQuery{
+								WhereSQL:          pred,
+								SafeWhereSQL:      compiled.EffectiveSafeWhere(),
+								ScoreSQL:          compiled.ScoreSQL,
+								UsesFulltextMatch: true,
+							}
 						}
-					}
-					if allSupported && len(searchPreds) > 0 {
-						pred := strings.Join(searchPreds, " OR ")
-						if len(searchPreds) > 1 {
-							pred = "(" + pred + ")"
+					} else if hasOnlyFieldedDoris4Clauses(rewrittenRaw) {
+						col := "_all_text"
+						for _, ef := range expandedFields {
+							fname := strings.Split(ef, "^")[0]
+							if t.isDoris4SearchableField(fname) {
+								col = strings.Trim(t.sqlColumnRef(fname, false, nctx), "`")
+								break
+							}
 						}
+						pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
 						return CompiledQuery{
 							WhereSQL:          pred,
 							SafeWhereSQL:      compiled.EffectiveSafeWhere(),
@@ -275,12 +300,8 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 					}
 				} else if hasOnlyFieldedDoris4Clauses(rewrittenRaw) {
 					col := "_all_text"
-					for _, ef := range expandedFields {
-						fname := strings.Split(ef, "^")[0]
-						if t.isDoris4SearchableField(fname) {
-							col = strings.Trim(t.sqlColumnRef(fname, false, nctx), "`")
-							break
-						}
+					if t.isDoris4SearchableField(defaultField) {
+						col = strings.Trim(t.sqlColumnRef(defaultField, false, nctx), "`")
 					}
 					pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
 					return CompiledQuery{
@@ -289,29 +310,17 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 						ScoreSQL:          compiled.ScoreSQL,
 						UsesFulltextMatch: true,
 					}
-				}
-			} else if hasOnlyFieldedDoris4Clauses(rewrittenRaw) {
-				col := "_all_text"
-				if t.isDoris4SearchableField(defaultField) {
-					col = strings.Trim(t.sqlColumnRef(defaultField, false, nctx), "`")
-				}
-				pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
-				return CompiledQuery{
-					WhereSQL:          pred,
-					SafeWhereSQL:      compiled.EffectiveSafeWhere(),
-					ScoreSQL:          compiled.ScoreSQL,
-					UsesFulltextMatch: true,
-				}
-			} else if t.isDoris4SearchableField(defaultField) &&
-				(t.Schema == nil || t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove <= 0 || len([]rune(strings.TrimSpace(raw))) <= t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove) &&
-				(t.Schema == nil || !isExactKeywordField(defaultField, t.Schema.ResolveEffectiveField(defaultField, false)) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (strings.Contains(raw, ":") || ((!t.Schema.ResolveEffectiveField(defaultField, false).EffectiveLowercase(true) || strings.ToLower(raw) == raw) && !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r"))))) {
-				col := strings.Trim(t.sqlColumnRef(defaultField, false, nctx), "`")
-				pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
-				return CompiledQuery{
-					WhereSQL:          pred,
-					SafeWhereSQL:      compiled.EffectiveSafeWhere(),
-					ScoreSQL:          compiled.ScoreSQL,
-					UsesFulltextMatch: true,
+				} else if t.isDoris4SearchableField(defaultField) &&
+					(t.Schema == nil || t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove <= 0 || len([]rune(strings.TrimSpace(raw))) <= t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove) &&
+					(t.Schema == nil || !isExactKeywordField(defaultField, t.Schema.ResolveEffectiveField(defaultField, false)) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (strings.Contains(raw, ":") || ((!t.Schema.ResolveEffectiveField(defaultField, false).EffectiveLowercase(true) || strings.ToLower(raw) == raw) && !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r"))))) {
+					col := strings.Trim(t.sqlColumnRef(defaultField, false, nctx), "`")
+					pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
+					return CompiledQuery{
+						WhereSQL:          pred,
+						SafeWhereSQL:      compiled.EffectiveSafeWhere(),
+						ScoreSQL:          compiled.ScoreSQL,
+						UsesFulltextMatch: true,
+					}
 				}
 			}
 		}
@@ -495,7 +504,10 @@ func (t *Transpiler) isDoris4SearchableField(fname string) bool {
 		return false
 	}
 	b := t.Schema.ResolveEffectiveField(fname, false)
-	if b.NotIndexed || b.EnabledFalse || b.LowercaseNormalizer || b.ESType == "ip" || b.ESType == "binary" || b.ESType == "constant_keyword" || b.ESType == "wildcard" || b.ESType == "version" || b.NullValue != nil {
+	if b.NotIndexed || b.EnabledFalse || b.LowercaseNormalizer || b.ESType == "ip" || b.ESType == "binary" || b.ESType == "constant_keyword" || b.ESType == "wildcard" || b.ESType == "version" || b.ESType == "geo_point" || b.ESType == "completion" || b.ESType == "search_as_you_type" || b.NullValue != nil {
+		return false
+	}
+	if an := strings.ToLower(strings.TrimSpace(b.Analyzer)); an != "" && an != "standard" && an != "english" && an != "default" {
 		return false
 	}
 	return b.Kind == schema.StoragePromotedScalar && (b.DorisType == schema.DorisString || b.DorisType == schema.DorisVarchar)

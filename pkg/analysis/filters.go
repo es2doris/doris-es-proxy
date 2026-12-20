@@ -882,6 +882,8 @@ func buildTokenFilter(displayName string, typeName string, def map[string]any, i
 								}
 								sb.WriteString(s[loc[0] : loc[0]+rLen])
 								prev = loc[0] + rLen
+							} else {
+								prev = loc[0]
 							}
 						} else {
 							prev = loc[1]

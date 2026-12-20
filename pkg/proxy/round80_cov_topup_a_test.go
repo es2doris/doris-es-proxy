@@ -1042,11 +1042,11 @@ func TestRound80TopA_EQLDownsampleILMTemplatesAndDataFrame(t *testing.T) {
 		t.Fatalf("create eql index failed: %d", st)
 	}
 	astPrefix := r80TopAEQLParse(t, `any where user != null`)
-	if err := validateEQLQueryColumnsRound63(srv, ctx, "r80_eql_idx", `any where user != null`, astPrefix, nil); err != nil {
+	if err := validateEQLQueryColumnsRound63(srv, ctx, nil, "r80_eql_idx", `any where user != null`, astPrefix, nil); err != nil {
 		t.Fatalf("expected prefix subfield validation to pass, got %v", err)
 	}
 	astTypo := r80TopAEQLParse(t, `any where hostt == "a"`)
-	if err := validateEQLQueryColumnsRound63(srv, ctx, "r80_eql_idx", `any where hostt == "a"`, astTypo, nil); err == nil || !strings.Contains(err.Error(), "did you mean [host]") {
+	if err := validateEQLQueryColumnsRound63(srv, ctx, nil, "r80_eql_idx", `any where hostt == "a"`, astTypo, nil); err == nil || !strings.Contains(err.Error(), "did you mean [host]") {
 		t.Fatalf("expected suggestion error, got %v", err)
 	}
 

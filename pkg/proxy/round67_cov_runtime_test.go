@@ -1677,7 +1677,7 @@ func TestRound67Cov_Runtime_R63SearchAggsHelpers(t *testing.T) {
 
 	sfReqR63 := mustUnmarshalR67CovRT[esast.SearchRequest](t, `{"script_fields":{"x":{"script":"doc['price'].value + 1"}}}`)
 	_, _, _, _, _, _ = evalMultiIndexScriptFieldsWithPartialFailuresR63(srv, httptest.NewRequest(http.MethodPost, "/r63_sa_idx,other_sort_idx/_search", nil), []string{"r63_sa_idx", "other_sort_idx"}, "r63_sa_idx", []HitRow{{Index: "r63_sa_idx", ID: "1", Source: []byte(`{"price":5}`), Schema: sc}}, map[string]*schema.IndexSchema{"r63_sa_idx": sc, "other_sort_idx": scOther}, &sfReqR63)
-	srv.populateMissingTokenCountValuesFromBackendR63(sc, "doc-tc", docMap)
+	srv.populateMissingTokenCountValuesFromBackendR63(sc, "doc-tc", docMap, "", nil, nil)
 }
 
 func TestRound67Cov_Runtime_R64SpatialAndILM(t *testing.T) {

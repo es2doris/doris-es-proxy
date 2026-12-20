@@ -895,7 +895,7 @@ func TestRound82Cov_SearchCore_Round63Runtime(t *testing.T) {
 		if err := srv.backfillIndexSchemaPreserveVersionR63(context.Background(), "", nil); err != nil {
 			t.Fatalf("expected nil err for empty backfill, got %v", err)
 		}
-		srv.populateMissingTokenCountValuesFromBackendR63(nil, "", nil)
+		srv.populateMissingTokenCountValuesFromBackendR63(nil, "", nil, "", nil, nil)
 
 		if st, _, _ := srv.validateTermsLookupsExistForReqR81(nil, nil); st != 0 {
 			t.Fatalf("expected 0 for nil req, got %d", st)

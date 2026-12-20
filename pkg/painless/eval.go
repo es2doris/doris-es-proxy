@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"math/bits"
 	"reflect"
 	"regexp"
 	"sort"
@@ -1934,19 +1935,46 @@ func alignBigDecimalsPainlessChecked(a, b *painlessBigDecimal) (*big.Int, *big.I
 	return ua, new(big.Int).Set(b.unscaled), b.scale, nil
 }
 
+func compareBigDecimalSciPainless(a, b *painlessBigDecimal) int {
+	sa := 0
+	if a != nil && a.unscaled != nil {
+		sa = a.unscaled.Sign()
+	}
+	sb := 0
+	if b != nil && b.unscaled != nil {
+		sb = b.unscaled.Sign()
+	}
+	if sa < sb {
+		return -1
+	}
+	if sa > sb {
+		return 1
+	}
+	if sa == 0 {
+		return 0
+	}
+	da := new(big.Int).Abs(a.unscaled).String()
+	db := new(big.Int).Abs(b.unscaled).String()
+	expA := new(big.Int).Sub(big.NewInt(int64(len(da)-1)), big.NewInt(int64(a.scale)))
+	expB := new(big.Int).Sub(big.NewInt(int64(len(db)-1)), big.NewInt(int64(b.scale)))
+	cmp := expA.Cmp(expB)
+	if cmp == 0 {
+		sigA := strings.TrimRight(da, "0")
+		sigB := strings.TrimRight(db, "0")
+		cmp = strings.Compare(sigA, sigB)
+	}
+	if sa < 0 {
+		return -cmp
+	}
+	return cmp
+}
+
 func compareBigDecimalPainless(a, b *painlessBigDecimal) int {
 	ua, ub, _, err := alignBigDecimalsPainlessChecked(a, b)
 	if err != nil {
-		// Compare sign and approximate magnitude without huge power-of-10 allocation if misaligned beyond bounds
-		fa := a.float64Value()
-		fb := b.float64Value()
-		if fa < fb {
-			return -1
-		}
-		if fa > fb {
-			return 1
-		}
-		return 0
+		// Compare sign, exact base-10 exponent, and normalized mantissa without
+		// overflowing float64 or allocating huge powers of 10.
+		return compareBigDecimalSciPainless(a, b)
 	}
 	return ua.Cmp(ub)
 }
@@ -2880,6 +2908,10 @@ func (bs *painlessBitSet) getBit(bitIdx int) (bool, error) {
 }
 
 func (bs *painlessBitSet) getRange(fromIdx, toIdx int) (*painlessBitSet, error) {
+	return bs.getRangeBudgeted(fromIdx, toIdx, nil)
+}
+
+func (bs *painlessBitSet) getRangeBudgeted(fromIdx, toIdx int, budget *evalBudget) (*painlessBitSet, error) {
 	if fromIdx < 0 || toIdx < 0 || fromIdx > toIdx {
 		return nil, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex: %d, toIndex: %d", fromIdx, toIdx)}
 	}
@@ -2889,116 +2921,259 @@ func (bs *painlessBitSet) getRange(fromIdx, toIdx int) (*painlessBitSet, error) 
 			message: fmt.Sprintf("BitSet toIndex %d exceeds maximum (%d)", toIdx, maxBitSetBits),
 		}
 	}
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+	}
 	res := newPainlessBitSet()
+	if bs == nil || len(bs.words) == 0 {
+		return res, nil
+	}
 	limit := len(bs.words) * 64
 	if toIdx < limit {
 		limit = toIdx
 	}
-	for i := fromIdx; i < limit; i++ {
-		if b, _ := bs.getBit(i); b {
-			_ = res.setBit(i-fromIdx, true)
-		}
+	if fromIdx >= limit {
+		return res, nil
 	}
+	numBits := limit - fromIdx
+	resWords := (numBits + 63) / 64
+	res.words = make([]uint64, resWords)
+	startWord := fromIdx / 64
+	bitOffset := uint(fromIdx % 64) // #nosec G115 -- fromIdx >= 0
+	for i := 0; i < resWords; i++ {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
+		}
+		srcIdx := startWord + i
+		var w uint64
+		if bitOffset == 0 {
+			w = bs.words[srcIdx]
+		} else {
+			w = bs.words[srcIdx] >> bitOffset
+			if srcIdx+1 < len(bs.words) {
+				w |= bs.words[srcIdx+1] << (64 - bitOffset)
+			}
+		}
+		res.words[i] = w
+	}
+	if rem := uint(numBits % 64); rem != 0 { // #nosec G115 -- numBits > 0
+		res.words[resWords-1] &= (uint64(1) << rem) - 1
+	}
+	res.trimWords()
 	return res, nil
 }
 
 func (bs *painlessBitSet) nextSetBit(fromIdx int) (int64, error) {
+	return bs.nextSetBitBudgeted(fromIdx, nil)
+}
+
+func (bs *painlessBitSet) nextSetBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
 	if fromIdx < 0 {
 		return -1, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex < 0: %d", fromIdx)}
 	}
-	maxBit := len(bs.words) * 64
-	for i := fromIdx; i < maxBit; i++ {
-		if b, _ := bs.getBit(i); b {
-			return int64(i), nil
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return -1, err
 		}
 	}
-	return -1, nil
+	if bs == nil || len(bs.words) == 0 {
+		return -1, nil
+	}
+	wordIdx := fromIdx / 64
+	if wordIdx >= len(bs.words) {
+		return -1, nil
+	}
+	w := bs.words[wordIdx] & (^uint64(0) << uint(fromIdx%64)) // #nosec G115 -- fromIdx >= 0
+	for {
+		if w != 0 {
+			return int64(wordIdx*64 + bits.TrailingZeros64(w)), nil
+		}
+		wordIdx++
+		if wordIdx >= len(bs.words) {
+			return -1, nil
+		}
+		if budget != nil && (wordIdx&63) == 0 {
+			if err := budget.step(); err != nil {
+				return -1, err
+			}
+		}
+		w = bs.words[wordIdx]
+	}
 }
 
 func (bs *painlessBitSet) nextClearBit(fromIdx int) (int64, error) {
+	return bs.nextClearBitBudgeted(fromIdx, nil)
+}
+
+func (bs *painlessBitSet) nextClearBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
 	if fromIdx < 0 {
 		return -1, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex < 0: %d", fromIdx)}
 	}
-	maxBit := len(bs.words) * 64
-	for i := fromIdx; i < maxBit; i++ {
-		if b, _ := bs.getBit(i); !b {
-			return int64(i), nil
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return -1, err
 		}
 	}
-	if fromIdx > maxBit {
+	if bs == nil {
 		return int64(fromIdx), nil
 	}
-	return int64(maxBit), nil
+	wordIdx := fromIdx / 64
+	if wordIdx >= len(bs.words) {
+		return int64(fromIdx), nil
+	}
+	w := (^bs.words[wordIdx]) & (^uint64(0) << uint(fromIdx%64)) // #nosec G115 -- fromIdx >= 0
+	for {
+		if w != 0 {
+			return int64(wordIdx*64 + bits.TrailingZeros64(w)), nil
+		}
+		wordIdx++
+		if wordIdx >= len(bs.words) {
+			return int64(len(bs.words) * 64), nil
+		}
+		if budget != nil && (wordIdx&63) == 0 {
+			if err := budget.step(); err != nil {
+				return -1, err
+			}
+		}
+		w = ^bs.words[wordIdx]
+	}
 }
 
 func (bs *painlessBitSet) previousSetBit(fromIdx int) (int64, error) {
+	return bs.previousSetBitBudgeted(fromIdx, nil)
+}
+
+func (bs *painlessBitSet) previousSetBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
 	if fromIdx < 0 {
 		if fromIdx == -1 {
 			return -1, nil
 		}
 		return -1, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex < -1: %d", fromIdx)}
 	}
-	start := fromIdx
-	maxBit := len(bs.words)*64 - 1
-	if start > maxBit {
-		start = maxBit
-	}
-	for i := start; i >= 0; i-- {
-		if b, _ := bs.getBit(i); b {
-			return int64(i), nil
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return -1, err
 		}
 	}
-	return -1, nil
+	if bs == nil || len(bs.words) == 0 {
+		return -1, nil
+	}
+	wordIdx := fromIdx / 64
+	var w uint64
+	if wordIdx >= len(bs.words) {
+		wordIdx = len(bs.words) - 1
+		w = bs.words[wordIdx]
+	} else {
+		w = bs.words[wordIdx] & (^uint64(0) >> uint(63-(fromIdx%64))) // #nosec G115 -- fromIdx >= 0
+	}
+	for {
+		if w != 0 {
+			return int64(wordIdx*64 + (63 - bits.LeadingZeros64(w))), nil
+		}
+		if wordIdx == 0 {
+			return -1, nil
+		}
+		wordIdx--
+		if budget != nil && (wordIdx&63) == 0 {
+			if err := budget.step(); err != nil {
+				return -1, err
+			}
+		}
+		w = bs.words[wordIdx]
+	}
 }
 
 func (bs *painlessBitSet) previousClearBit(fromIdx int) (int64, error) {
+	return bs.previousClearBitBudgeted(fromIdx, nil)
+}
+
+func (bs *painlessBitSet) previousClearBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
 	if fromIdx < 0 {
 		if fromIdx == -1 {
 			return -1, nil
 		}
 		return -1, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex < -1: %d", fromIdx)}
 	}
-	maxBit := len(bs.words) * 64
-	if fromIdx >= maxBit {
-		return int64(fromIdx), nil
-	}
-	for i := fromIdx; i >= 0; i-- {
-		if b, _ := bs.getBit(i); !b {
-			return int64(i), nil
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return -1, err
 		}
 	}
-	return -1, nil
+	if bs == nil {
+		return int64(fromIdx), nil
+	}
+	wordIdx := fromIdx / 64
+	if wordIdx >= len(bs.words) {
+		return int64(fromIdx), nil
+	}
+	w := (^bs.words[wordIdx]) & (^uint64(0) >> uint(63-(fromIdx%64))) // #nosec G115 -- fromIdx >= 0
+	for {
+		if w != 0 {
+			return int64(wordIdx*64 + (63 - bits.LeadingZeros64(w))), nil
+		}
+		if wordIdx == 0 {
+			return -1, nil
+		}
+		wordIdx--
+		if budget != nil && (wordIdx&63) == 0 {
+			if err := budget.step(); err != nil {
+				return -1, err
+			}
+		}
+		w = ^bs.words[wordIdx]
+	}
 }
 
 func (bs *painlessBitSet) cardinality() int64 {
-	if bs == nil {
-		return 0
-	}
-	var count int64
-	for _, w := range bs.words {
-		for x := w; x != 0; x &= x - 1 {
-			count++
+	c, _ := bs.cardinalityBudgeted(nil)
+	return c
+}
+
+func (bs *painlessBitSet) cardinalityBudgeted(budget *evalBudget) (int64, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return 0, err
 		}
 	}
-	return count
+	if bs == nil {
+		return 0, nil
+	}
+	var count int64
+	for i, w := range bs.words {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return 0, err
+			}
+		}
+		count += int64(bits.OnesCount64(w))
+	}
+	return count, nil
 }
 
 func (bs *painlessBitSet) length() int64 {
+	l, _ := bs.lengthBudgeted(nil)
+	return l
+}
+
+func (bs *painlessBitSet) lengthBudgeted(budget *evalBudget) (int64, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return 0, err
+		}
+	}
 	if bs == nil {
-		return 0
+		return 0, nil
 	}
 	bs.trimWords()
 	if len(bs.words) == 0 {
-		return 0
+		return 0, nil
 	}
 	lastIdx := len(bs.words) - 1
-	w := bs.words[lastIdx]
-	bitPos := 0
-	for w > 0 {
-		bitPos++
-		w >>= 1
-	}
-	return int64(lastIdx*64 + bitPos)
+	return int64(lastIdx*64 + (64 - bits.LeadingZeros64(bs.words[lastIdx]))), nil
 }
 
 func (bs *painlessBitSet) size() int64 {
@@ -3009,29 +3184,55 @@ func (bs *painlessBitSet) size() int64 {
 }
 
 func (bs *painlessBitSet) intersects(other *painlessBitSet) bool {
+	ok, _ := bs.intersectsBudgeted(other, nil)
+	return ok
+}
+
+func (bs *painlessBitSet) intersectsBudgeted(other *painlessBitSet, budget *evalBudget) (bool, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return false, err
+		}
+	}
 	if bs == nil || other == nil {
-		return false
+		return false, nil
 	}
 	minW := len(bs.words)
 	if len(other.words) < minW {
 		minW = len(other.words)
 	}
 	for i := 0; i < minW; i++ {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return false, err
+			}
+		}
 		if (bs.words[i] & other.words[i]) != 0 {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (bs *painlessBitSet) and(other *painlessBitSet) {
-	if bs == nil || other == nil {
-		return
+	_ = bs.andBudgeted(other, nil)
+}
+
+func (bs *painlessBitSet) andBudgeted(other *painlessBitSet, budget *evalBudget) error {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return err
+		}
 	}
-	if bs == other {
-		return
+	if bs == nil || other == nil || bs == other {
+		return nil
 	}
 	for i := range bs.words {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return err
+			}
+		}
 		if i < len(other.words) {
 			bs.words[i] &= other.words[i]
 		} else {
@@ -3039,9 +3240,19 @@ func (bs *painlessBitSet) and(other *painlessBitSet) {
 		}
 	}
 	bs.trimWords()
+	return nil
 }
 
 func (bs *painlessBitSet) or(other *painlessBitSet) error {
+	return bs.orBudgeted(other, nil)
+}
+
+func (bs *painlessBitSet) orBudgeted(other *painlessBitSet, budget *evalBudget) error {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return err
+		}
+	}
 	if bs == nil || other == nil || bs == other {
 		return nil
 	}
@@ -3051,6 +3262,11 @@ func (bs *painlessBitSet) or(other *painlessBitSet) error {
 		}
 	}
 	for i := range other.words {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return err
+			}
+		}
 		bs.words[i] |= other.words[i]
 	}
 	bs.trimWords()
@@ -3058,6 +3274,15 @@ func (bs *painlessBitSet) or(other *painlessBitSet) error {
 }
 
 func (bs *painlessBitSet) xor(other *painlessBitSet) error {
+	return bs.xorBudgeted(other, nil)
+}
+
+func (bs *painlessBitSet) xorBudgeted(other *painlessBitSet, budget *evalBudget) error {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return err
+		}
+	}
 	if bs == nil || other == nil {
 		return nil
 	}
@@ -3071,6 +3296,11 @@ func (bs *painlessBitSet) xor(other *painlessBitSet) error {
 		}
 	}
 	for i := range other.words {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return err
+			}
+		}
 		bs.words[i] ^= other.words[i]
 	}
 	bs.trimWords()
@@ -3078,74 +3308,174 @@ func (bs *painlessBitSet) xor(other *painlessBitSet) error {
 }
 
 func (bs *painlessBitSet) andNot(other *painlessBitSet) {
+	_ = bs.andNotBudgeted(other, nil)
+}
+
+func (bs *painlessBitSet) andNotBudgeted(other *painlessBitSet, budget *evalBudget) error {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return err
+		}
+	}
 	if bs == nil || other == nil {
-		return
+		return nil
 	}
 	minW := len(bs.words)
 	if len(other.words) < minW {
 		minW = len(other.words)
 	}
 	for i := 0; i < minW; i++ {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return err
+			}
+		}
 		bs.words[i] &^= other.words[i]
 	}
 	bs.trimWords()
+	return nil
 }
 
 func (bs *painlessBitSet) toByteArray() []any {
-	if bs == nil {
+	out, err := bs.toByteArrayBudgeted(nil)
+	if err != nil {
 		return []any{}
+	}
+	return out
+}
+
+func (bs *painlessBitSet) toByteArrayBudgeted(budget *evalBudget) ([]any, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+	}
+	if bs == nil {
+		return []any{}, nil
 	}
 	bs.trimWords()
 	if len(bs.words) == 0 {
-		return []any{}
+		return []any{}, nil
 	}
-	var raw []byte
-	for _, w := range bs.words {
-		for b := 0; b < 8; b++ {
-			raw = append(raw, byte((w>>uint(b*8))&0xFF)) // #nosec G115 -- masked to 8 bits
+	lastW := bs.words[len(bs.words)-1]
+	usedBytesInLast := (64 - bits.LeadingZeros64(lastW) + 7) / 8
+	byteLen := (len(bs.words)-1)*8 + usedBytesInLast
+	if byteLen > MaxPainlessSliceItems {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("BitSet.toByteArray() length %d exceeds maximum (%d items)", byteLen, MaxPainlessSliceItems),
 		}
 	}
-	for len(raw) > 0 && raw[len(raw)-1] == 0 {
-		raw = raw[:len(raw)-1]
+	if err := recordAllocatedElementsRound61(budget, byteLen); err != nil {
+		return nil, err
 	}
-	out := make([]any, len(raw))
-	for i, b := range raw {
-		sb := int64(b)
-		if sb >= 128 {
-			sb -= 256
+	out := make([]any, byteLen)
+	idx := 0
+	for wi, w := range bs.words {
+		if budget != nil && wi > 0 && (wi&63) == 0 {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
 		}
-		out[i] = sb
+		for b := 0; b < 8 && idx < byteLen; b++ {
+			out[idx] = int64(int8((w >> uint(b*8)) & 0xFF)) // #nosec G115 -- intentional signed Java byte
+			idx++
+		}
 	}
-	return out
+	return out, nil
 }
 
 func (bs *painlessBitSet) toLongArray() []any {
-	if bs == nil {
+	out, err := bs.toLongArrayBudgeted(nil)
+	if err != nil {
 		return []any{}
-	}
-	bs.trimWords()
-	out := make([]any, len(bs.words))
-	for i, w := range bs.words {
-		out[i] = int64(w) // #nosec G115 -- Intentional Java 64-bit signed long bit pattern
 	}
 	return out
 }
 
-func (bs *painlessBitSet) streamSlice() []any {
-	if bs == nil {
-		return []any{}
-	}
-	var out []any
-	maxBit := len(bs.words) * 64
-	for i := 0; i < maxBit; i++ {
-		if b, _ := bs.getBit(i); b {
-			out = append(out, int64(i))
+func (bs *painlessBitSet) toLongArrayBudgeted(budget *evalBudget) ([]any, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
 		}
 	}
-	if out == nil {
+	if bs == nil {
+		return []any{}, nil
+	}
+	bs.trimWords()
+	if len(bs.words) == 0 {
+		return []any{}, nil
+	}
+	if len(bs.words) > MaxPainlessSliceItems {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("BitSet.toLongArray() length %d exceeds maximum (%d items)", len(bs.words), MaxPainlessSliceItems),
+		}
+	}
+	if err := recordAllocatedElementsRound61(budget, len(bs.words)); err != nil {
+		return nil, err
+	}
+	out := make([]any, len(bs.words))
+	for i, w := range bs.words {
+		if budget != nil && i > 0 && (i&63) == 0 {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
+		}
+		out[i] = int64(w) // #nosec G115 -- Intentional Java 64-bit signed long bit pattern
+	}
+	return out, nil
+}
+
+func (bs *painlessBitSet) streamSlice() []any {
+	out, err := bs.streamSliceBudgeted(nil)
+	if err != nil {
 		return []any{}
 	}
 	return out
+}
+
+func (bs *painlessBitSet) streamSliceBudgeted(budget *evalBudget) ([]any, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+	}
+	if bs == nil || len(bs.words) == 0 {
+		return []any{}, nil
+	}
+	var out []any
+	for wi, w := range bs.words {
+		if budget != nil && wi > 0 && (wi&63) == 0 {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
+		}
+		base := wi * 64
+		for w != 0 {
+			if len(out) >= MaxPainlessSliceItems {
+				return nil, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("BitSet.stream() exceeds maximum (%d items)", MaxPainlessSliceItems),
+				}
+			}
+			if budget != nil && budget.pinnedElements+len(out) >= MaxPinnedElements {
+				return nil, recordAllocatedElementsRound61(budget, len(out)+1)
+			}
+			tz := bits.TrailingZeros64(w)
+			out = append(out, int64(base+tz))
+			w &= w - 1
+		}
+	}
+	if len(out) > 0 {
+		if err := recordAllocatedElementsRound61(budget, len(out)); err != nil {
+			return nil, err
+		}
+	}
+	if out == nil {
+		return []any{}, nil
+	}
+	return out, nil
 }
 
 func (bs *painlessBitSet) equals(other any) bool {
@@ -3166,18 +3496,67 @@ func (bs *painlessBitSet) equals(other any) bool {
 	return true
 }
 
-func (bs *painlessBitSet) String() string {
-	if bs == nil {
-		return "{}"
-	}
-	var parts []string
-	maxBit := len(bs.words) * 64
-	for i := 0; i < maxBit; i++ {
-		if b, _ := bs.getBit(i); b {
-			parts = append(parts, strconv.Itoa(i))
+func (bs *painlessBitSet) toStringBudgeted(budget *evalBudget) (string, error) {
+	return bs.formatStringBounded(budget, true)
+}
+
+func (bs *painlessBitSet) formatStringBounded(budget *evalBudget, errOnOverflow bool) (string, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return "", err
 		}
 	}
-	return "{" + strings.Join(parts, ", ") + "}"
+	if bs == nil || len(bs.words) == 0 {
+		return "{}", nil
+	}
+	var sb strings.Builder
+	sb.WriteByte('{')
+	var numBuf [20]byte
+	first := true
+	for wi, w := range bs.words {
+		if budget != nil && wi > 0 && (wi&63) == 0 {
+			if err := budget.step(); err != nil {
+				return "", err
+			}
+		}
+		base := wi * 64
+		for w != 0 {
+			tz := bits.TrailingZeros64(w)
+			digits := strconv.AppendInt(numBuf[:0], int64(base+tz), 10)
+			addLen := len(digits)
+			if !first {
+				addLen += 2
+			}
+			if int64(sb.Len())+int64(addLen)+1 > int64(MaxPainlessStringBytes) {
+				if errOnOverflow {
+					return "", &painlessExceptionError{
+						exType:  "IllegalArgumentException",
+						message: fmt.Sprintf("BitSet.toString() output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+					}
+				}
+				const suffix = ", ...}"
+				if int64(sb.Len())+int64(len(suffix)) <= int64(MaxPainlessStringBytes) {
+					sb.WriteString(suffix)
+				} else {
+					sb.WriteByte('}')
+				}
+				return sb.String(), nil
+			}
+			if !first {
+				sb.WriteString(", ")
+			}
+			sb.Write(digits)
+			first = false
+			w &= w - 1
+		}
+	}
+	sb.WriteByte('}')
+	return sb.String(), nil
+}
+
+func (bs *painlessBitSet) String() string {
+	s, _ := bs.formatStringBounded(nil, false)
+	return s
 }
 
 // painlessStringJoiner represents a java.util.StringJoiner in Painless.
@@ -6451,7 +6830,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					return newEmptyPainlessSlice(), nil
 				}
 				if bs, isBS := recVal.(*painlessBitSet); isBS {
-					return bs.streamSlice(), nil
+					return bs.streamSliceBudgeted(getOrInitEvalBudget(params))
 				}
 				if s, ok := recVal.([]any); ok {
 					return s, nil
@@ -6503,13 +6882,14 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 				}
 				if bs, isBS := recVal.(*painlessBitSet); isBS && bs != nil {
+					budget := getOrInitEvalBudget(params)
 					switch mSuffix {
 					case ".cardinality()":
-						return bs.cardinality(), nil
+						return bs.cardinalityBudgeted(budget)
 					case ".toByteArray()":
-						return bs.toByteArray(), nil
+						return bs.toByteArrayBudgeted(budget)
 					case ".toLongArray()":
-						return bs.toLongArray(), nil
+						return bs.toLongArrayBudgeted(budget)
 					}
 				}
 				if bi, isBI := recVal.(*painlessBigInteger); isBI && bi != nil {
@@ -6699,6 +7079,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				return FormatValueSafe(recVal), nil
 			case ".toString()":
+				if bs, isBS := recVal.(*painlessBitSet); isBS && bs != nil {
+					return bs.toStringBudgeted(getOrInitEvalBudget(params))
+				}
 				if m, ok := recVal.(map[string]any); ok {
 					if _, isStats := isSummaryStatisticsMapPainless(m); isStats {
 						return formatSummaryStatisticsToStringPainless(m), nil
@@ -7035,7 +7418,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if mSuffix == ".size()" {
 						return tv.size(), nil
 					}
-					return tv.length(), nil
+					return tv.lengthBudgeted(getOrInitEvalBudget(params))
 				case *painlessStringJoiner:
 					return tv.length(), nil
 				case painlessYear:
@@ -7395,7 +7778,14 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return evalUserObjectMethodPainless(tv, "isEmpty", "", sourceMap, params, depth+1)
 			}
 		case *painlessBitSet:
-			return tv == nil || tv.length() == 0, nil
+			if tv == nil {
+				return true, nil
+			}
+			l, err := tv.lengthBudgeted(getOrInitEvalBudget(params))
+			if err != nil {
+				return nil, err
+			}
+			return l == 0, nil
 		case *painlessStringBuilder:
 			return tv == nil || len(tv.buf) == 0, nil
 		case string:
@@ -8806,13 +9196,10 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if len(pNames) > 0 && pm.re != nil {
 							pName := pNames[0]
 							body := normReplArg[arrowIdx+2:]
-							var locs [][]int
-							if mName == ".replaceFirst(" {
-								if loc := pm.re.FindStringSubmatchIndex(pm.input[regStart:regEnd]); loc != nil {
-									locs = [][]int{loc}
-								}
-							} else {
-								locs = pm.re.FindAllStringSubmatchIndex(pm.input[regStart:regEnd], -1)
+							budget := getOrInitEvalBudget(params)
+							locs, locErr := findBoundedSubmatchIndicesR85(pm.re, pm.input[regStart:regEnd], mName == ".replaceFirst(", budget)
+							if locErr != nil {
+								return nil, locErr
 							}
 							if len(locs) == 0 {
 								return pm.input, nil
@@ -8825,12 +9212,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 									delete(params, pName)
 								}
 							}
-							budget := getOrInitEvalBudget(params)
+							defer restoreParam()
 							var out strings.Builder
+							out.Grow(min(len(pm.input), MaxPainlessStringBytes))
 							lastPos := 0
 							for _, loc := range locs {
 								if err := budget.step(); err != nil {
-									restoreParam()
 									return nil, err
 								}
 								shifted := make([]int, len(loc))
@@ -8854,21 +9241,17 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								}
 								mv, err := evalPainlessLambdaBody(body, sourceMap, params, depth+1)
 								if err != nil {
-									restoreParam()
 									return nil, err
 								}
 								if mv == nil {
-									restoreParam()
 									return nil, &painlessExceptionError{exType: "NullPointerException", message: "replacer returned null"}
 								}
 								replStr := FormatValueSafe(mv)
 								expanded, expErr := expandJavaReplacementForMatchRound57(pm.re, pm.input, shifted, replStr)
 								if expErr != nil {
-									restoreParam()
 									return nil, expErr
 								}
 								if int64(out.Len())+int64(len(gap))+int64(len(expanded))+int64(len(pm.input)-shifted[1]) > int64(MaxPainlessStringBytes) {
-									restoreParam()
 									return nil, fmt.Errorf("replaceAll output exceeds max length (%d bytes)", MaxPainlessStringBytes)
 								}
 								out.WriteString(gap)
@@ -8876,7 +9259,6 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								lastPos = shifted[1]
 							}
 							out.WriteString(pm.input[lastPos:])
-							restoreParam()
 							return out.String(), nil
 						}
 						return pm.input, nil
@@ -8889,9 +9271,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return nil, &painlessExceptionError{exType: "NullPointerException", message: "replacement"}
 					}
 					if pm.re != nil {
-						subReplaced, repErr := applyJavaMatcherReplacement(pm.re, pm.input[regStart:regEnd], FormatValueSafe(replVal), mName == ".replaceFirst(")
+						subReplaced, repErr := applyJavaMatcherReplacementBudgeted(pm.re, pm.input[regStart:regEnd], FormatValueSafe(replVal), mName == ".replaceFirst(", getOrInitEvalBudget(params))
 						if repErr != nil {
 							return nil, repErr
+						}
+						if int64(regStart)+int64(len(subReplaced))+int64(len(pm.input)-regEnd) > int64(MaxPainlessStringBytes) {
+							return nil, fmt.Errorf("replaceAll output exceeds max length (%d bytes)", MaxPainlessStringBytes)
 						}
 						return pm.input[:regStart] + subReplaced + pm.input[regEnd:], nil
 					}
@@ -8919,7 +9304,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if compErr != nil {
 							return nil, compErr
 						}
-						return applyJavaMatcherReplacement(re, s, FormatValueSafe(replVal), mName == ".replaceFirst(")
+						return applyJavaMatcherReplacementBudgeted(re, s, FormatValueSafe(replVal), mName == ".replaceFirst(", getOrInitEvalBudget(params))
 					}
 				}
 				return recVal, nil
@@ -9369,7 +9754,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return nil, err
 					}
 					if otherBS, okO := otherVal.(*painlessBitSet); okO {
-						if err := bs.or(otherBS); err != nil {
+						if err := bs.orBudgeted(otherBS, getOrInitEvalBudget(params)); err != nil {
 							return nil, err
 						}
 					}
@@ -10050,7 +10435,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								message: fmt.Sprintf("BitSet toIndex %d exceeds maximum (%d)", i1, maxBitSetBits),
 							}
 						}
-						return tv.getRange(int(i0), int(i1))
+						return tv.getRangeBudgeted(int(i0), int(i1), getOrInitEvalBudget(params))
 					}
 					idx, errI := extractInt64BoundArgPainless(argVal)
 					if errI != nil {
@@ -16339,7 +16724,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				return nil, err
 			}
 			if other, okO := a0.(*painlessBitSet); okO {
-				bs.and(other)
+				if err := bs.andBudgeted(other, budget); err != nil {
+					return nil, err
+				}
 				return nil, nil
 			}
 		case ".xor(":
@@ -16348,7 +16735,7 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				return nil, err
 			}
 			if other, okO := a0.(*painlessBitSet); okO {
-				if err := bs.xor(other); err != nil {
+				if err := bs.xorBudgeted(other, budget); err != nil {
 					return nil, err
 				}
 				return nil, nil
@@ -16359,7 +16746,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				return nil, err
 			}
 			if other, okO := a0.(*painlessBitSet); okO {
-				bs.andNot(other)
+				if err := bs.andNotBudgeted(other, budget); err != nil {
+					return nil, err
+				}
 				return nil, nil
 			}
 		case ".clear(":
@@ -16450,39 +16839,39 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				return nil, err0
 			}
 			f0, _ := toFloat64(a0)
-			return bs.nextSetBit(int(f0))
+			return bs.nextSetBitBudgeted(int(f0), budget)
 		case ".nextClearBit(":
 			a0, err0 := evalArg(0)
 			if err0 != nil {
 				return nil, err0
 			}
 			f0, _ := toFloat64(a0)
-			return bs.nextClearBit(int(f0))
+			return bs.nextClearBitBudgeted(int(f0), budget)
 		case ".previousSetBit(":
 			a0, err0 := evalArg(0)
 			if err0 != nil {
 				return nil, err0
 			}
 			f0, _ := toFloat64(a0)
-			return bs.previousSetBit(int(f0))
+			return bs.previousSetBitBudgeted(int(f0), budget)
 		case ".previousClearBit(":
 			a0, err0 := evalArg(0)
 			if err0 != nil {
 				return nil, err0
 			}
 			f0, _ := toFloat64(a0)
-			return bs.previousClearBit(int(f0))
+			return bs.previousClearBitBudgeted(int(f0), budget)
 		case ".intersects(":
 			a0, err0 := evalArg(0)
 			if err0 != nil {
 				return nil, err0
 			}
 			if other, okO := a0.(*painlessBitSet); okO {
-				return bs.intersects(other), nil
+				return bs.intersectsBudgeted(other, budget)
 			}
 			return false, nil
 		case ".toString(":
-			return bs.String(), nil
+			return bs.toStringBudgeted(budget)
 		}
 	}
 

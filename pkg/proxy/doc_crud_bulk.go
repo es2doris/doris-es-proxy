@@ -553,7 +553,7 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 	)
 	if pendPhysDel {
 		if s.canUseWriteBeforePruneR81(idxSchema) {
-			postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), idxSchema)
+			postPruneTS, postPruneTSStr = s.nextBackfillCutoffForIDsR84(r.Context(), idxSchema, []string{docID})
 			shredded = stampIndexedAtOnShreddedRowR79(shredded, postPruneTSStr)
 			postPruneDup = true
 		} else if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
@@ -5646,7 +5646,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			sort.Strings(delIDs)
 			sort.Strings(postPruneIDs)
 			if len(postPruneIDs) > 0 {
-				postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), tblSchema)
+				postPruneTS, postPruneTSStr = s.nextBackfillCutoffForIDsR84(r.Context(), tblSchema, postPruneIDs)
 			}
 			if len(delIDs) > 0 {
 				var pErr error
