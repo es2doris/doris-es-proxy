@@ -1116,9 +1116,6 @@ func TestRound82TopupA_PureHelpersExtra(t *testing.T) {
 	if sanitizeServiceTokenCopyR67(nil) != nil {
 		t.Fatal("expected nil sanitized token")
 	}
-	if sanitizeConnectorSecretCopyR67(nil) != nil {
-		t.Fatal("expected nil sanitized secret")
-	}
 	if redactInferenceEndpointCopyR67(nil) != nil {
 		t.Fatal("expected nil redacted inference endpoint")
 	}

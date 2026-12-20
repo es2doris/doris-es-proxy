@@ -51,19 +51,20 @@ type shardRequestCacheEntryR63 struct {
 }
 
 type shardRequestCacheStoreR63 struct {
-	mu             sync.RWMutex
-	entries        map[string]shardRequestCacheEntryR63
-	lruList        *list.List
-	lruIndex       map[string]*list.Element
-	maxSize        int
-	maxBytes       int64
-	maxEntryBytes  int64
-	ttl            time.Duration
-	totalBytes     int64
-	hitsByIdx      map[string]*atomic.Int64
-	missesByIdx    map[string]int64
-	evictionsByIdx map[string]int64
-	bytesByIdx     map[string]int64
+	mu              sync.RWMutex
+	invalidationGen atomic.Uint64
+	entries         map[string]shardRequestCacheEntryR63
+	lruList         *list.List
+	lruIndex        map[string]*list.Element
+	maxSize         int
+	maxBytes        int64
+	maxEntryBytes   int64
+	ttl             time.Duration
+	totalBytes      int64
+	hitsByIdx       map[string]*atomic.Int64
+	missesByIdx     map[string]int64
+	evictionsByIdx  map[string]int64
+	bytesByIdx      map[string]int64
 }
 
 func newShardRequestCacheStoreR63() *shardRequestCacheStoreR63 {
@@ -197,8 +198,44 @@ func searchBodyIsNonDeterministicForCacheR63(req *esast.SearchRequest, rawBody [
 	if req != nil && (queryHasRandomScoreR63(req.Query) || queryHasRandomScoreR63(req.PostFilter)) {
 		return true
 	}
-	if len(rawBody) > 0 && bytes.Contains(bytes.ToLower(rawBody), []byte("random_score")) {
+	if len(rawBody) > 0 && bytesContainsFoldASCII(rawBody, "random_score") {
 		return true
+	}
+	return false
+}
+
+func bytesContainsFoldASCII(haystack []byte, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(haystack) < n {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			cj := haystack[i+j]
+			if cj >= 'A' && cj <= 'Z' {
+				cj += 'a' - 'A'
+			}
+			if cj != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
 	}
 	return false
 }
@@ -329,8 +366,9 @@ func (s *Server) buildShardRequestCacheKeyWithAuthR71(
 			}
 		}
 	}
-	if len(bytes.TrimSpace(rawBody)) > 0 {
-		_, _ = h.Write(bytes.TrimSpace(rawBody))
+	trimmedBody := bytes.TrimSpace(rawBody)
+	if len(trimmedBody) > 0 {
+		_, _ = h.Write(trimmedBody)
 		_, _ = h.Write([]byte{0})
 	}
 	if req != nil {
@@ -642,18 +680,25 @@ func (s *Server) lookupAndRecordShardRequestCacheRawR77(key string, targets []st
 	return payload, unindexed, true
 }
 
-func (s *Server) lookupShardRequestCacheR63(key string) (map[string]any, []string, bool) {
-	payload, unindexed, ok := s.lookupShardRequestCacheRawR63(key)
-	if !ok || len(payload) == 0 {
-		return nil, nil, false
+func (s *Server) shardRequestCacheGenR84() uint64 {
+	st := s.getOrCreateShardRequestCacheR63()
+	if st == nil {
+		return 0
 	}
-	var cloned map[string]any
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	dec.UseNumber()
-	if err := dec.Decode(&cloned); err != nil || cloned == nil {
-		return nil, nil, false
+	return st.invalidationGen.Load()
+}
+
+func (s *Server) storeRawAndRecordShardRequestCacheMissWithGenR84(key string, targets []string, encoded []byte, unindexed []string, startGen uint64) {
+	st := s.getOrCreateShardRequestCacheR63()
+	if st == nil || key == "" || len(encoded) == 0 {
+		return
 	}
-	return cloned, unindexed, true
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.invalidationGen.Load() != startGen {
+		return
+	}
+	s.storeRawAndRecordShardRequestCacheMissLockedR84(st, key, targets, encoded, unindexed)
 }
 
 func (s *Server) storeRawAndRecordShardRequestCacheMissR71(key string, targets []string, encoded []byte, unindexed []string) {
@@ -663,6 +708,10 @@ func (s *Server) storeRawAndRecordShardRequestCacheMissR71(key string, targets [
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	s.storeRawAndRecordShardRequestCacheMissLockedR84(st, key, targets, encoded, unindexed)
+}
+
+func (s *Server) storeRawAndRecordShardRequestCacheMissLockedR84(st *shardRequestCacheStoreR63, key string, targets []string, encoded []byte, unindexed []string) {
 	for _, t := range targets {
 		if t != "" {
 			st.missesByIdx[t]++
@@ -756,6 +805,7 @@ func (s *Server) clearShardRequestCacheEntriesR63(targets []string) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.invalidationGen.Add(1)
 	if len(targets) == 0 {
 		for _, entry := range st.entries {
 			for _, et := range entry.targets {

@@ -624,40 +624,103 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			return nil, true
 		}
 		rawUnit := normalizeBucketDateUnitR74(fmt.Sprintf("%v", args[0]))
-		unitStr := strings.ToLower(rawUnit)
+		unitStr := strings.ToLower(strings.TrimSpace(rawUnit))
 		t, ok := parseESQLDateTime(args[1])
 		if !ok {
 			return nil, true
 		}
 		t = t.UTC()
+		floorDivInt64 := func(a, b int64) int64 {
+			q := a / b
+			if (a^b) < 0 && a%b != 0 {
+				q--
+			}
+			return q
+		}
+		parseLeadingPosInt := func(s string) (int, string) {
+			i := 0
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+				i++
+			}
+			if i == 0 {
+				return 1, strings.TrimSpace(s)
+			}
+			n, err := strconv.Atoi(s[:i])
+			if err != nil || n <= 0 {
+				return 1, strings.TrimSpace(s[i:])
+			}
+			return n, strings.TrimSpace(s[i:])
+		}
+		nMult, baseUnit := parseLeadingPosInt(unitStr)
+		if baseUnit == "" {
+			baseUnit = unitStr
+		}
 		var tr time.Time
 		switch {
-		case strings.Contains(unitStr, "year") || strings.HasSuffix(unitStr, "y"):
-			tr = time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-		case strings.Contains(unitStr, "month") || rawUnit == "1M" || rawUnit == "M":
-			tr = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
-		case strings.Contains(unitStr, "week") || strings.HasSuffix(unitStr, "w"):
+		case baseUnit == "quarter" || baseUnit == "quarters" || baseUnit == "q":
+			qm := ((int(t.Month())-1)/3)*3 + 1
+			tr = time.Date(t.Year(), time.Month(qm), 1, 0, 0, 0, 0, time.UTC)
+		case strings.Contains(baseUnit, "year") || baseUnit == "y":
+			y := t.Year()
+			if nMult > 1 {
+				y = int(floorDivInt64(int64(y), int64(nMult)) * int64(nMult))
+			}
+			tr = time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC)
+		case strings.Contains(baseUnit, "month") || rawUnit == "1M" || rawUnit == "M" || (strings.HasSuffix(rawUnit, "M") && !strings.Contains(unitStr, "ms")):
+			if nMult > 1 {
+				totalM := int64(t.Year())*12 + int64(t.Month()-1)
+				tm := floorDivInt64(totalM, int64(nMult)) * int64(nMult)
+				y := int(floorDivInt64(tm, 12))
+				mo := int(tm - int64(y)*12 + 1)
+				tr = time.Date(y, time.Month(mo), 1, 0, 0, 0, 0, time.UTC)
+			} else {
+				tr = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+			}
+		case strings.Contains(baseUnit, "week") || baseUnit == "w":
 			wd := int(t.Weekday())
 			if wd == 0 {
 				wd = 7
 			}
 			monday := t.AddDate(0, 0, -(wd - 1))
-			tr = time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, time.UTC)
-		case strings.Contains(unitStr, "day") || strings.HasSuffix(unitStr, "d"):
-			tr = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-		case strings.Contains(unitStr, "hour") || strings.HasSuffix(unitStr, "h"):
-			tr = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, time.UTC)
-		case strings.Contains(unitStr, "minute") || strings.HasSuffix(unitStr, "m"):
-			if durMS, valid := parsePositiveESDurationMillis(unitStr); valid && durMS > 0 {
-				tr = time.UnixMilli((t.UnixMilli() / durMS) * durMS).UTC()
+			if nMult > 1 {
+				epochMon := time.Date(1969, 12, 29, 0, 0, 0, 0, time.UTC)
+				days := int64(monday.Sub(epochMon) / (24 * time.Hour))
+				wks := floorDivInt64(days, 7)
+				tr = epochMon.AddDate(0, 0, int(floorDivInt64(wks, int64(nMult))*int64(nMult)*7))
+			} else {
+				tr = time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, time.UTC)
+			}
+		case strings.Contains(baseUnit, "day") || baseUnit == "d":
+			if nMult > 1 {
+				durMS := int64(nMult) * 86_400_000
+				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
+			} else {
+				tr = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+			}
+		case strings.Contains(baseUnit, "hour") || baseUnit == "h":
+			if nMult > 1 {
+				durMS := int64(nMult) * 3_600_000
+				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
+			} else {
+				tr = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, time.UTC)
+			}
+		case strings.Contains(baseUnit, "minute") || baseUnit == "m":
+			if nMult > 1 {
+				durMS := int64(nMult) * 60_000
+				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
 			} else {
 				tr = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
 			}
-		case strings.Contains(unitStr, "second") || strings.HasSuffix(unitStr, "s"):
-			tr = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+		case strings.Contains(baseUnit, "second") || baseUnit == "s":
+			if nMult > 1 {
+				durMS := int64(nMult) * 1_000
+				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
+			} else {
+				tr = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+			}
 		default:
 			if durMS, valid := parsePositiveESDurationMillis(unitStr); valid && durMS > 0 {
-				tr = time.UnixMilli((t.UnixMilli() / durMS) * durMS).UTC()
+				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
 			} else {
 				return nil, true
 			}
@@ -1361,7 +1424,11 @@ func (s *Server) executeESQLExtraStageWithBody(
 		// Also check cached _docs on policy if `_execute` captured them (skip cache when caller has active DLS)
 		resolvedEnrichSrcs := make([]string, 0, len(srcIndices))
 		for _, si := range srcIndices {
-			resolvedEnrichSrcs = append(resolvedEnrichSrcs, s.resolveIndexName(si))
+			if strings.ContainsAny(si, "*?") || si == "_all" {
+				resolvedEnrichSrcs = append(resolvedEnrichSrcs, s.resolveTargetIndices(si)...)
+			} else {
+				resolvedEnrichSrcs = append(resolvedEnrichSrcs, s.resolveIndexName(si))
+			}
 		}
 		hasEnrichDLS := r != nil && len(resolvedEnrichSrcs) > 0 && len(s.applyDynamicDLSFiltersR67(r, resolvedEnrichSrcs, nil)) > 0
 		if cachedDocs, okCD := polCopy["_docs"].([]any); okCD && !hasEnrichDLS {
@@ -2050,6 +2117,13 @@ func (p *eqlParser) parseQuery() (*eqlQueryAST, error) {
 				return nil, fmt.Errorf("expected ']' after until stage")
 			}
 			p.pos++
+			if p.matchKw("by") {
+				keys, bErr := p.parseByKeyList()
+				if bErr != nil {
+					return nil, bErr
+				}
+				ust.byKeys = append(ust.byKeys, keys...)
+			}
 			ast.untilStage = &ust
 		}
 		if p.cur().kind != eqlTokEOF {
@@ -2717,7 +2791,7 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 							}
 							if targetField != "" {
 								if opUpper == "LIKE" || opUpper == "LIKE~" || opUpper == ":" {
-									wc := convertESQLLikeToLuceneWildcardR72(pat)
+									wc := convertLikeToLuceneWildcardR72(pat, true)
 									return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc, "case_insensitive": opUpper == "LIKE~" || opUpper == ":"}}}, true, true
 								}
 								// ES regexp is always full-string anchored and lacks PCRE anchors/lookaround/backrefs.
@@ -2733,13 +2807,28 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 		case "==", "=", "!=", "<", "<=", ">", ">=":
 			if f, okF := e.left.(*eqlFieldExpr); okF && f != nil {
 				if l, okL := e.right.(*eqlLitExpr); okL && l != nil && l.val != nil {
+					if opUpper == "!=" {
+						eqDSL, ok := buildComparisonDSLPredicateR72(f.name, "==", l.val, colTypes)
+						if ok {
+							return map[string]any{"bool": map[string]any{"must_not": []any{eqDSL}}}, true, true
+						}
+						return nil, false, false
+					}
 					dsl, ok := buildComparisonDSLPredicateR72(f.name, opUpper, l.val, colTypes)
 					return dsl, ok, ok
 				}
 			}
 			if f, okF := e.right.(*eqlFieldExpr); okF && f != nil {
 				if l, okL := e.left.(*eqlLitExpr); okL && l != nil && l.val != nil {
-					dsl, ok := buildComparisonDSLPredicateR72(f.name, reverseComparisonOpR72(opUpper), l.val, colTypes)
+					revOp := reverseComparisonOpR72(opUpper)
+					if revOp == "!=" {
+						eqDSL, ok := buildComparisonDSLPredicateR72(f.name, "==", l.val, colTypes)
+						if ok {
+							return map[string]any{"bool": map[string]any{"must_not": []any{eqDSL}}}, true, true
+						}
+						return nil, false, false
+					}
+					dsl, ok := buildComparisonDSLPredicateR72(f.name, revOp, l.val, colTypes)
 					return dsl, ok, ok
 				}
 			}

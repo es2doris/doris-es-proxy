@@ -513,16 +513,16 @@ func TestRound64_Infra_ShardRequestCacheByteBudgetAndCap(t *testing.T) {
 	srv.storeAndRecordShardRequestCacheMissR63("small_keep", []string{"idx_a"}, map[string]any{"ok": true}, nil)
 	hugePayload := map[string]any{"blob": strings.Repeat("a", (1<<20)+128)}
 	srv.storeAndRecordShardRequestCacheMissR63("too_big", []string{"idx_a"}, hugePayload, nil)
-	if _, _, ok := srv.lookupShardRequestCacheR63("too_big"); ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("too_big"); ok {
 		t.Fatalf("expected >1 MiB entry not to be cached")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheR63("small_keep"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("small_keep"); !ok {
 		t.Fatalf("expected existing entry not to be evicted by rejected >1 MiB entry")
 	}
 
 	// Updating an existing key with an oversized payload removes the stale entry.
 	srv.storeAndRecordShardRequestCacheMissR63("small_keep", []string{"idx_a"}, hugePayload, nil)
-	if _, _, ok := srv.lookupShardRequestCacheR63("small_keep"); ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("small_keep"); ok {
 		t.Fatalf("expected stale small_keep entry to be removed when overwritten by >1 MiB payload")
 	}
 	store.mu.RLock()
@@ -564,19 +564,19 @@ func TestRound64_Infra_ShardRequestCacheByteBudgetAndCap(t *testing.T) {
 	srv.storeAndRecordShardRequestCacheMissR63("k2", []string{"idx_b"}, p83, nil)
 
 	// Touch k1 so k2 becomes the LRU victim.
-	if _, _, ok := srv.lookupShardRequestCacheR63("k1"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
 		t.Fatalf("expected k1 cache hit")
 	}
 	// Inserting k3 pushes totalBytes (249) over 200, so LRU k2 is evicted while k1 & k3 remain.
 	srv.storeAndRecordShardRequestCacheMissR63("k3", []string{"idx_b"}, p83, nil)
 
-	if _, _, ok := srv.lookupShardRequestCacheR63("k2"); ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k2"); ok {
 		t.Fatalf("expected LRU k2 to be evicted on byte budget pressure")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheR63("k1"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
 		t.Fatalf("expected recently accessed k1 to remain in cache")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheR63("k3"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k3"); !ok {
 		t.Fatalf("expected newly inserted k3 to be in cache")
 	}
 	_, _, evicts, memBytes := srv.getShardRequestCacheStatsR63("idx_b")

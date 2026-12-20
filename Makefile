@@ -88,7 +88,10 @@ lint:
 	go -C e2e/sdkconformance mod tidy -diff
 	actionlint
 	bash scripts/check-asf-headers.sh
-	GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=5m ./...
+	bash scripts/check-version-parity.sh
+	shellcheck scripts/*.sh
+	GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=10m ./...
+	go -C e2e/sdkconformance vet ./...
 
 check: lint test
 
@@ -102,6 +105,7 @@ scan-vuln:
 
 scan-sast:
 	gosec -quiet ./...
+	cd e2e/sdkconformance && gosec -quiet ./...
 
 scan-secrets:
 	gitleaks detect --source . --no-git -v

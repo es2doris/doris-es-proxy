@@ -169,17 +169,6 @@ func sanitizeServiceTokenCopyR67(tObj map[string]any) map[string]any {
 	return cp
 }
 
-func sanitizeConnectorSecretCopyR67(entry map[string]any) map[string]any {
-	if entry == nil {
-		return nil
-	}
-	cp := deepCloneDocMap(entry)
-	delete(cp, "value")
-	delete(cp, "__value")
-	cp["has_value"] = true
-	return cp
-}
-
 func isSensitiveSettingKeyR67(k string) bool {
 	lk := strings.ToLower(strings.TrimSpace(k))
 	switch lk {
@@ -1686,9 +1675,36 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			_, hasExplicitRDMap := rawRDVal.(map[string]any)
 			hasRoleDescsFlag := hasExplicitRDField && hasExplicitRDMap
 			if hasAnySecurity && !ownerIsStatic {
+				callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+				hasAPIKeyPriv := callerEffSuper
+				if !hasAPIKeyPriv && callerP != nil {
+					neededAPIKeyPrivs := []string{"manage_api_key", "manage_own_api_key", "manage_security", "manage", "all"}
+					for _, rm := range callerEffMaps {
+						if roleHasClusterPrivilegeR67(rm, neededAPIKeyPrivs) {
+							hasAPIKeyPriv = true
+							break
+						}
+					}
+				}
+				if !isGrant && !hasAPIKeyPriv {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]", ownerUsername))
+					return
+				}
+				if callerP != nil && strings.EqualFold(callerP.authType, "api_key") && callerP.apiKeyID != "" {
+					if parentKey := s.securityAPIKeys[callerP.apiKeyID]; parentKey != nil {
+						if parentExp, okPE := toInt64(parentKey["expiration"]); okPE && parentExp > 0 {
+							if expVal == nil {
+								expVal = parentExp
+							} else if reqExp, okRE := toInt64(expVal); okRE && reqExp > parentExp {
+								expVal = parentExp
+							}
+						}
+					}
+				}
 				isRestrictedKeyCaller := !isGrant && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && (len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors)
 				if isRestrictedKeyCaller {
-					callerEffMaps, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
 					if !callerEffSuper {
 						if rdMap, okRD := rawRDVal.(map[string]any); okRD && len(rdMap) > 0 {
 							if s.roleDescriptorsExceedRoleMapsLockedR69(rdMap, callerEffMaps) {

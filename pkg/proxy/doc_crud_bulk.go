@@ -1796,6 +1796,10 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, st, et, er)
 			return
 		}
+	} else if !s.indexExistsRound59(r.Context(), indexName) {
+		writeESError(w, http.StatusNotFound, "index_not_found_exception",
+			fmt.Sprintf("no such index [%s]", rawReqIndex))
+		return
 	}
 
 	roSchema := s.getOrCompileReadOnlySchema(r.Context(), indexName)
@@ -2200,7 +2204,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			)
 			if pendPhysDel {
 				if s.canUseWriteBeforePruneR81(idxSchema) {
-					postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), idxSchema)
+					postPruneTS, postPruneTSStr = s.nextBackfillCutoffForIDsR84(r.Context(), idxSchema, []string{docID})
 					shredded = stampIndexedAtOnShreddedRowR79(shredded, postPruneTSStr)
 					postPruneDup = true
 				} else if _, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID}); pErr != nil {
@@ -2209,19 +2213,12 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			if err := s.streamLoad(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), syncRefresh); err != nil {
+			if err := s.streamLoadWithDocIDs(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), []string{docID}, syncRefresh); err != nil {
 				s.queryCache.InvalidateIndices(origIndex, indexName)
 				writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 				return
 			}
 			if postPruneDup {
-				if !syncRefresh && s.coalescer != nil && s.coalescer.Enabled() {
-					if fErr := s.coalescer.FlushTable(r.Context(), idxSchema.DorisTable); fErr != nil {
-						s.queryCache.InvalidateIndices(origIndex, indexName)
-						writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
-						return
-					}
-				}
 				if pErr := s.pruneBackfilledRowsBeforeR79(r.Context(), idxSchema, []string{docID}, postPruneTS); pErr != nil {
 					s.queryCache.InvalidateIndices(origIndex, indexName)
 					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
@@ -2861,6 +2858,25 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", rErr.Error())
 						return
 					}
+					if resolvedIdx != indexName {
+						neededPrivs := []string{"write", "index", "create_doc", "manage"}
+						neededAction := "indices:data/write/bulk[s]"
+						if isDel {
+							neededPrivs = []string{"delete", "write", "manage"}
+							neededAction = "indices:data/write/delete"
+						}
+						if !s.checkItemRBACR68(r, resolvedIdx, neededPrivs) {
+							finishSyncTask(nil)
+							writeESError(w, http.StatusForbidden, "security_exception",
+								fmt.Sprintf("action [%s] is unauthorized for index [%s]", neededAction, resolvedIdx))
+							return
+						}
+						if destDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{resolvedIdx}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"}); destDLS != nil {
+							if dlsF := destDLS[resolvedIdx]; dlsF != nil {
+								resolvedFilter = combineQueryWithAliasFilter(resolvedFilter, dlsF)
+							}
+						}
+					}
 					targetIdx = resolvedIdx
 					targetAliasFilter = resolvedFilter
 					effRawIdx = updItem.MetaIndex
@@ -2910,6 +2926,13 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 									fmt.Sprintf("action [indices:data/write/bulk[s]] is unauthorized for index [%s]", resolvedIdx))
 								return
 							}
+							if resolvedIdx != indexName {
+								if destDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{resolvedIdx}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"}); destDLS != nil {
+									if dlsF := destDLS[resolvedIdx]; dlsF != nil {
+										resolvedFilter = combineQueryWithAliasFilter(resolvedFilter, dlsF)
+									}
+								}
+							}
 							targetIdx = resolvedIdx
 							targetAliasFilter = resolvedFilter
 							effRawIdx = nextIdx
@@ -2945,6 +2968,8 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 				if !isDel && (targetDocID != h.ID || targetIdx != indexName) {
 					oldID = h.ID
 					oldIndex = indexName
+					candIDsByIdx[targetIdx] = append(candIDsByIdx[targetIdx], targetDocID)
+				} else if isDel && (targetDocID != h.ID || targetIdx != indexName) {
 					candIDsByIdx[targetIdx] = append(candIDsByIdx[targetIdx], targetDocID)
 				}
 				pending = append(pending, pendingUpdate{
@@ -3019,7 +3044,7 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 						if destExisted && prevBatchVer+1 > minVer {
 							minVer = prevBatchVer + 1
 						}
-					} else if pu.oldID != "" {
+					} else if pu.oldID != "" || (pu.isDel && (pu.id != pu.origHit.ID || pu.targetIndex != pu.origHit.Index)) {
 						if exMap := existingByIdx[pu.targetIndex]; exMap != nil {
 							if exDoc, exists := exMap[pu.id]; exists {
 								if pu.targetAliasFilter != nil && !s.docMatchesAliasFilter(r.Context(), pu.targetIndex, pu.id, exDoc.Source, pu.targetAliasFilter) {

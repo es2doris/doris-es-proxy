@@ -140,9 +140,9 @@ func TestRound79_TermsOrderHaving_And_CompositeDescTypedAfterPushdown(t *testing
 	for _, wantSub := range []string{
 		"(`f__cat` IS NOT NULL AND `f__num` IS NOT NULL AND `f__ts` IS NOT NULL)",
 		"(CAST(`f__cat` AS STRING) < 'mid')",
-		"((CAST(`f__cat` AS STRING) = 'mid') AND (TRY_CAST(CAST(`f__num` AS STRING) AS DOUBLE) > 42))",
-		"((CAST(`f__cat` AS STRING) = 'mid') AND (TRY_CAST(CAST(`f__num` AS STRING) AS DOUBLE) = 42) AND (TRY_CAST(CAST(`f__ts` AS STRING) AS DOUBLE) < 1773014400000))",
-		"ORDER BY MIN(CAST(`f__cat` AS STRING)) DESC, MIN(TRY_CAST(CAST(`f__num` AS STRING) AS DOUBLE)) ASC, MIN(TRY_CAST(CAST(`f__ts` AS STRING) AS DOUBLE)) DESC LIMIT 3",
+		"((CAST(`f__cat` AS STRING) = 'mid') AND (TRY_CAST(CAST(`f__num` AS STRING) AS BIGINT) > 42))",
+		"((CAST(`f__cat` AS STRING) = 'mid') AND (TRY_CAST(CAST(`f__num` AS STRING) AS BIGINT) = 42) AND (TRY_CAST(CAST(`f__ts` AS STRING) AS BIGINT) < 1773014400000))",
+		"ORDER BY MIN(CAST(`f__cat` AS STRING)) DESC, MIN(TRY_CAST(CAST(`f__num` AS STRING) AS BIGINT)) ASC, MIN(TRY_CAST(CAST(`f__ts` AS STRING) AS BIGINT)) DESC LIMIT 3",
 	} {
 		if !strings.Contains(compPlan.AggsSQL, wantSub) {
 			t.Fatalf("expected %q in composite SQL:\n%s", wantSub, compPlan.AggsSQL)

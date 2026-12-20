@@ -305,8 +305,11 @@ func TestRound80TopA_SQLTimeoutHintAndMustacheBudget(t *testing.T) {
 	if got := injectDorisQueryTimeoutHintR80(ctxLong, cteSQL); !strings.Contains(got, ") SELECT /*+ SET_VAR(query_timeout=3600) */ * FROM cte") {
 		t.Fatalf("expected hint on outer CTE SELECT, got %q", got)
 	}
-	if got := injectDorisQueryTimeoutHintR80(ctxLong, "INSERT INTO t VALUES (1)"); got != "INSERT INTO t VALUES (1)" {
-		t.Fatalf("expected non-SELECT unchanged, got %q", got)
+	if got := injectDorisQueryTimeoutHintR80(ctxLong, "SHOW TABLES"); got != "SHOW TABLES" {
+		t.Fatalf("expected non-DML unchanged, got %q", got)
+	}
+	if got := injectDorisQueryTimeoutHintR80(ctxLong, "INSERT INTO t VALUES (1)"); !strings.Contains(got, "INSERT /*+ SET_VAR(query_timeout=3600) */") {
+		t.Fatalf("expected INSERT to receive timeout hint, got %q", got)
 	}
 
 	// renderMustacheStringWithBudgetR70

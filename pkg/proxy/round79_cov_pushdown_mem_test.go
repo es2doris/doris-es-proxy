@@ -2327,23 +2327,7 @@ func TestRound79Cov_Pushdown_PITExclusionExplainAndBounds(t *testing.T) {
 		t.Fatalf("expected 200 on exclusion search, got %d: %s", recExcl.Code, recExcl.Body.String())
 	}
 
-	// 2. round58_features: isPITActive (10 stmts)
-	if srv.isPITActive("") || srv.isPITActive("missing") {
-		t.Fatalf("expected false for empty/missing PIT")
-	}
-	recPIT := httptest.NewRecorder()
-	h.ServeHTTP(recPIT, httptest.NewRequest(http.MethodPost, "/res_a/_pit?keep_alive=1m", nil))
-	if recPIT.Code != http.StatusOK {
-		t.Fatalf("expected 200 creating PIT, got %d: %s", recPIT.Code, recPIT.Body.String())
-	}
-	var pitResp map[string]any
-	_ = json.Unmarshal(recPIT.Body.Bytes(), &pitResp)
-	pitID, _ := pitResp["id"].(string)
-	if !srv.isPITActive(pitID) || srv.isPITActive("other_pit") {
-		t.Fatalf("expected active PIT %q", pitID)
-	}
-
-	// 3. round58_features: compareCatValues & negotiateCatFormat (14+ stmts)
+	// 2. round58_features: compareCatValues & negotiateCatFormat (14+ stmts)
 	if compareCatValues("5kb", "10kb") != -1 || compareCatValues("10kb", "5kb") != 1 || compareCatValues("10kb", "10kb") != 0 {
 		t.Fatalf("unexpected compareCatValues duration/size results")
 	}

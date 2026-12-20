@@ -333,7 +333,7 @@ func TestRound64_WireDataStreamsAsyncEnrichESQLTermsEnum(t *testing.T) {
 	// 5. F9 C36: terms_enum DLS API key owner binding (Basic Auth owner preserved)
 	_ = doRound63Req(t, h, http.MethodPut, "/dls_idx", []byte(`{"mappings":{"properties":{"secret":{"type":"keyword"}}}}`), nil)
 	_ = doRound63Req(t, h, http.MethodPost, "/dls_idx/_doc/1?refresh=true", []byte(`{"secret":"top"}`), nil)
-	_ = doRound63Req(t, h, http.MethodPost, "/_security/role/dls_r", []byte(`{"indices":[{"names":["dls_idx"],"privileges":["read"],"query":{"term":{"secret":"other"}}}]}`), nil)
+	_ = doRound63Req(t, h, http.MethodPost, "/_security/role/dls_r", []byte(`{"cluster":["manage_own_api_key"],"indices":[{"names":["dls_idx"],"privileges":["read"],"query":{"term":{"secret":"other"}}}]}`), nil)
 	_ = doRound63Req(t, h, http.MethodPost, "/_security/user/bob", []byte(`{"password":"secret","roles":["dls_r"]}`), nil)
 	basicHdr := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("bob:secret"))}
 	rec = doRound63Req(t, h, http.MethodPost, "/_security/api_key", []byte(`{"name":"bob_key"}`), basicHdr)

@@ -38,10 +38,10 @@ import (
 func TestRound75_Doris_CoalescerSelectiveFlushDeadlineOrderAndClose(t *testing.T) {
 	t.Parallel()
 
-	// 1. deriveCoalescerFlushContext must not clamp batch deadline to short caller deadline.
+	// 1. deriveCoalescerFlushContextWithTimeout must not clamp batch deadline to short caller deadline.
 	shortCtx, shortCancel := context.WithTimeout(context.Background(), 2*time.Millisecond)
 	defer shortCancel()
-	derivedCtx, derivedCancel := deriveCoalescerFlushContext(shortCtx)
+	derivedCtx, derivedCancel := deriveCoalescerFlushContextWithTimeout(shortCtx, 60*time.Second)
 	defer derivedCancel()
 	dl, ok := derivedCtx.Deadline()
 	if !ok || time.Until(dl) < 15*time.Second {

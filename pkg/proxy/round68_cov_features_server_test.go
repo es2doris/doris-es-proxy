@@ -235,7 +235,6 @@ func TestRound68CovFS_BM25CacheAndSQLBackendRawDoc(t *testing.T) {
 	nilSrv.invalidateBM25ForIndexFullR68("idx")
 
 	var nilCache *bm25CorpusCacheR67
-	nilCache.invalidateAll()
 	nilCache.invalidateTableWithOptions("db", "tbl", true)
 	if _, ok := nilCache.getOverRowCap("k", time.Now()); ok {
 		t.Fatalf("expected false from nil getOverRowCap")
@@ -277,10 +276,6 @@ func TestRound68CovFS_BM25CacheAndSQLBackendRawDoc(t *testing.T) {
 	c.markOverRowCap("new_oc", 999, now)
 	if len(c.overCap) != 1 || len(c.entries) != 1 {
 		t.Fatalf("expected cache eviction reset, got entries=%d overCap=%d", len(c.entries), len(c.overCap))
-	}
-	c.invalidateAll()
-	if len(c.entries) != 0 || len(c.overCap) != 0 {
-		t.Fatalf("expected empty cache after invalidateAll")
 	}
 
 	// 3. dedupAndCapBM25ReqsR67, mergeBM25StatsIntoOptsR67, extractOuterWherePredicateR67, buildApproxBM25StatsR67.

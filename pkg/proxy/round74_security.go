@@ -234,6 +234,96 @@ func globPatternSubsetR76(sub, sup string) bool {
 	return dfs(0, 0)
 }
 
+func flsRuleAllowsIntervalsRuleR84(ir *esast.IntervalsRule, fls flsRuleR68) bool {
+	if ir == nil {
+		return true
+	}
+	checkFilter := func(f *esast.IntervalsFilter) bool {
+		if f == nil {
+			return true
+		}
+		if f.Script != nil && (fls.hasGrant || len(fls.excepts) > 0) {
+			if src, ok := extractPainlessSourceIfApplicableRound60(f.Script); ok && !flsAllowsScriptSourceR84(src, fls) {
+				return false
+			} else if !ok {
+				return false
+			}
+		}
+		for _, sub := range []*esast.IntervalsRule{
+			f.After, f.Before, f.ContainedBy, f.Containing,
+			f.NotContainedBy, f.NotContaining, f.NotOverlapping, f.Overlapping,
+		} {
+			if !flsRuleAllowsIntervalsRuleR84(sub, fls) {
+				return false
+			}
+		}
+		return true
+	}
+	if ir.Match != nil {
+		if ir.Match.UseField != "" && !flsRuleAllowsFieldR74(ir.Match.UseField, fls) {
+			return false
+		}
+		if !checkFilter(ir.Match.Filter) {
+			return false
+		}
+	}
+	if ir.Prefix != nil {
+		if ir.Prefix.UseField != "" && !flsRuleAllowsFieldR74(ir.Prefix.UseField, fls) {
+			return false
+		}
+		if !checkFilter(ir.Prefix.Filter) {
+			return false
+		}
+	}
+	if ir.Wildcard != nil {
+		if ir.Wildcard.UseField != "" && !flsRuleAllowsFieldR74(ir.Wildcard.UseField, fls) {
+			return false
+		}
+		if !checkFilter(ir.Wildcard.Filter) {
+			return false
+		}
+	}
+	if ir.Fuzzy != nil {
+		if ir.Fuzzy.UseField != "" && !flsRuleAllowsFieldR74(ir.Fuzzy.UseField, fls) {
+			return false
+		}
+		if !checkFilter(ir.Fuzzy.Filter) {
+			return false
+		}
+	}
+	if ir.AllOf != nil {
+		if !checkFilter(ir.AllOf.Filter) {
+			return false
+		}
+		for i := range ir.AllOf.Intervals {
+			if !flsRuleAllowsIntervalsRuleR84(&ir.AllOf.Intervals[i], fls) {
+				return false
+			}
+		}
+	}
+	if ir.AnyOf != nil {
+		if !checkFilter(ir.AnyOf.Filter) {
+			return false
+		}
+		for i := range ir.AnyOf.Intervals {
+			if !flsRuleAllowsIntervalsRuleR84(&ir.AnyOf.Intervals[i], fls) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func flsAllowsScriptSourceR84(src string, fls flsRuleR68) bool {
+	if (!fls.hasGrant && len(fls.excepts) == 0) || strings.TrimSpace(src) == "" {
+		return true
+	}
+	if strings.Contains(src, "doc[") || strings.Contains(src, "params._source") || strings.Contains(src, "_source") || strings.Contains(src, "field(") {
+		return false
+	}
+	return true
+}
+
 func flsRuleAllowsFieldR74(field string, rule flsRuleR68) bool {
 	if field == "" {
 		return true
@@ -2013,8 +2103,8 @@ func rewriteQueryForFLSR74(q *esast.Query, rule flsRuleR68, depth int) *esast.Qu
 			return matchNoneQueryWithNameR74(cp.Name)
 		}
 	}
-	for f := range cp.Intervals {
-		if !flsRuleAllowsFieldR74(f, rule) {
+	for f, ir := range cp.Intervals {
+		if !flsRuleAllowsFieldR74(f, rule) || !flsRuleAllowsIntervalsRuleR84(&ir, rule) {
 			return matchNoneQueryWithNameR74(cp.Name)
 		}
 	}

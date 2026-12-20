@@ -900,16 +900,24 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 			castType = "BIGINT"
 		}
 	case int, int64:
-		castType = "BIGINT"
+		if iv, ok := v.(int64); ok && (iv < -(1<<53) || iv > (1<<53)) {
+			castType = "BIGINT"
+		} else {
+			castType = "DOUBLE"
+		}
 	case float64:
-		if v == math.Trunc(v) {
+		if v == math.Trunc(v) && (v < -float64(1<<53) || v > float64(1<<53)) {
 			castType = "BIGINT"
 		} else {
 			castType = "DOUBLE"
 		}
 	case json.Number:
-		if _, err := v.Int64(); err == nil {
-			castType = "BIGINT"
+		if iv, err := v.Int64(); err == nil {
+			if iv >= -(1<<53) && iv <= (1<<53) {
+				castType = "DOUBLE"
+			} else {
+				castType = "BIGINT"
+			}
 		} else if _, errU := strconv.ParseUint(v.String(), 10, 64); errU == nil {
 			castType = "LARGEINT"
 		} else {

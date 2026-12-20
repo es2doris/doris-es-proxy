@@ -144,7 +144,7 @@ func TestRound72_ESQLAndSQLPushdown(t *testing.T) {
 	if got := convertKQLToLuceneQueryR72(`status >= 200 and env: "a and b" or not active: false`); !strings.Contains(got, "status:[200 TO *] AND env: \"a and b\" OR NOT active: false") {
 		t.Fatalf("unexpected KQL conversion: %q", got)
 	}
-	if wc := convertSQLLikeToLuceneWildcardR72(`ab_cd\%e*f?g`); wc != `ab?cd%e\*f\?g` {
+	if wc := convertLikeToLuceneWildcardR72(`ab_cd\%e*f?g`, false); wc != `ab?cd%e\*f\?g` {
 		t.Fatalf("unexpected LIKE->wildcard conversion: %q", wc)
 	}
 

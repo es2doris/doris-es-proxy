@@ -1054,6 +1054,12 @@ func queryUsesFulltextBM25ScoringR78(q *esast.Query) bool {
 	if q.FunctionScore != nil && queryUsesFulltextBM25ScoringR78(q.FunctionScore.Query) {
 		return true
 	}
+	if q.ScriptScore != nil && queryUsesFulltextBM25ScoringR78(q.ScriptScore.Query) {
+		return true
+	}
+	if q.SparseVector != nil {
+		return true
+	}
 	if q.Nested != nil && queryUsesFulltextBM25ScoringR78(&q.Nested.Query) {
 		return true
 	}

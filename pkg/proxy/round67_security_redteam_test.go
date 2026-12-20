@@ -282,7 +282,7 @@ func TestRound67_RedTeam_CryptographicCredentialsAndEpochInvalidation(t *testing
 
 	// 1. User creation stores PBKDF2 hash, strips secrets on GET, bumps epoch.
 	ep0 := s.SecurityEpoch()
-	c, _, raw := doR67Req(t, h, http.MethodPut, "/_security/role/limited_role", `{"cluster":["monitor"],"indices":[{"names":["logs-*"],"privileges":["read"]}]}`, nil)
+	c, _, raw := doR67Req(t, h, http.MethodPut, "/_security/role/limited_role", `{"cluster":["monitor","manage_own_api_key"],"indices":[{"names":["logs-*"],"privileges":["read"]}]}`, nil)
 	if c != http.StatusOK {
 		t.Fatalf("put role failed (%d): %s", c, raw)
 	}

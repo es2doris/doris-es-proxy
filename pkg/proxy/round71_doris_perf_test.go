@@ -350,8 +350,8 @@ func TestRound71_PointLookupSQLRetryAndQueryCacheAndMetrics(t *testing.T) {
 
 	// Table-scoped DDL cap invalidation.
 	b.clearTableColCaps()
-	b.recordPointTableColCapsWithCtx(context.Background(), "es_r71", "tbl_a", []string{"`_id`", "`_version`", "`_source`"})
-	b.recordPointTableColCapsWithCtx(context.Background(), "es_r71", "tbl_b", []string{"`_id`", "`_version`", "`_source`"})
+	b.recordPointTableColCapsWithMetaR81(context.Background(), "es_r71", "tbl_a", []string{"`_id`", "`_version`", "`_source`"}, false, false)
+	b.recordPointTableColCapsWithMetaR81(context.Background(), "es_r71", "tbl_b", []string{"`_id`", "`_version`", "`_source`"}, false, false)
 	b.clearTableColCapsForDDL("ALTER TABLE `es_r71`.`tbl_a` ADD COLUMN `x` STRING")
 	b.tableColCapsMu.RLock()
 	_, hasA := b.tableColCaps["es_r71\x00tbl_a"]
@@ -431,7 +431,7 @@ func TestRound71_PointLookupSQLRetryAndQueryCacheAndMetrics(t *testing.T) {
 	}
 
 	// Verify sha256 digest map keys compile cleanly.
-	kStr, _ := buildQueryCacheKeyWithAuth([]string{"idx_b"}, reqA, "")
+	kStr, _ := buildQueryCacheKeyWithAuthAndParams([]string{"idx_b"}, reqA, "", 0, nil)
 	d := sha256.Sum256([]byte(kStr))
 	qc.mu.RLock()
 	_, stillPresent := qc.entries[d]

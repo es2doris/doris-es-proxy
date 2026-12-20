@@ -158,6 +158,8 @@ networkPolicy:
   enabled: false
   ingress: []
   egress: []
+  extraIngress: []
+  extraEgress: []
 
 podAnnotations: {}
 podLabels: {}

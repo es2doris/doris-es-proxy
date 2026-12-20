@@ -253,7 +253,7 @@ func TestRound67TopUp2Proxy_ResolveClusterAndDynamicRBAC(t *testing.T) {
 	if !isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/_security/_authenticate") ||
 		!isDynamicRBACSelfAllowedPathR67(http.MethodPost, "/_security/user/_has_privileges") ||
 		!isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/_security/user/_privileges") ||
-		!isDynamicRBACSelfAllowedPathR67(http.MethodPost, "/_security/api_key") ||
+		isDynamicRBACSelfAllowedPathR67(http.MethodPost, "/_security/api_key") ||
 		!isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/idx/_terms_enum") ||
 		!isDynamicRBACSelfAllowedPathR67(http.MethodPost, "/_monitoring/bulk") ||
 		isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/_cluster/settings") {

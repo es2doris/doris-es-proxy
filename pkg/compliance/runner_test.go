@@ -4578,7 +4578,7 @@ func TestRound58_F0_AsyncAndCursorTrackingCleanup(t *testing.T) {
 		t.Fatalf("ParseSpecFile failed: %v", err)
 	}
 	var rep SuiteReport
-	runSpecDocument(t, srv.Client(), srv.URL, "cleanup.yml", doc, &rep)
+	runSpecDocumentWithAuth(t, srv.Client(), srv.URL, "cleanup.yml", doc, &rep, resolveRunnerTargetVersion(""), "")
 
 	mu.Lock()
 	defer mu.Unlock()

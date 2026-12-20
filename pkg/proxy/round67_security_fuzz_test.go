@@ -203,10 +203,6 @@ func FuzzRound66SecurityConnectorInferenceHandlers(f *testing.F) {
 					}
 				}
 			}
-			secCopy := sanitizeConnectorSecretCopyR67(obj)
-			if secCopy["value"] != nil || secCopy["__value"] != nil || secCopy["has_value"] != true {
-				t.Fatalf("sanitizeConnectorSecretCopyR67 leaked value or missed has_value: %+v", secCopy)
-			}
 		}
 
 		var method, target string

@@ -21,7 +21,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -173,23 +172,6 @@ func bm25TablePrefixR67(db, table string) string {
 	return db + "\x00" + table + "\x00"
 }
 
-func (c *bm25CorpusCacheR67) invalidateAll() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	if len(c.entries) > 0 {
-		c.entries = make(map[string]bm25CacheEntryR67)
-	}
-	if len(c.overCap) > 0 {
-		c.overCap = make(map[string]bm25OverRowCapEntryR67)
-	}
-	if len(c.underCap) > 0 {
-		c.underCap = make(map[string]bm25OverRowCapEntryR67)
-	}
-	c.mu.Unlock()
-}
-
 func (c *bm25CorpusCacheR67) invalidateTableWithOptions(db, table string, resetOverCap bool) {
 	if c == nil || table == "" {
 		return
@@ -199,20 +181,26 @@ func (c *bm25CorpusCacheR67) invalidateTableWithOptions(db, table string, resetO
 		prefix = bm25TablePrefixR67(db, table)
 	}
 	mid := "\x00" + table + "\x00"
+	matches := func(k string) bool {
+		if prefix != "" {
+			return strings.HasPrefix(k, prefix)
+		}
+		return strings.Contains(k, mid)
+	}
 	c.mu.Lock()
 	for k := range c.entries {
-		if (prefix != "" && strings.HasPrefix(k, prefix)) || strings.Contains(k, mid) {
+		if matches(k) {
 			delete(c.entries, k)
 		}
 	}
 	for k := range c.underCap {
-		if (prefix != "" && strings.HasPrefix(k, prefix)) || strings.Contains(k, mid) {
+		if matches(k) {
 			delete(c.underCap, k)
 		}
 	}
 	if resetOverCap {
 		for k := range c.overCap {
-			if (prefix != "" && strings.HasPrefix(k, prefix)) || strings.Contains(k, mid) {
+			if matches(k) {
 				delete(c.overCap, k)
 			}
 		}
@@ -911,7 +899,10 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 					if totalOver, over := s.bm25Cache.getOverRowCap(tableFilterKey, time.Now()); over {
 						return totalOver, nil
 					}
-					if _, under := s.bm25Cache.getUnderRowCap(tableFilterKey, time.Now()); under {
+					if cachedRows, under := s.bm25Cache.getUnderRowCap(tableFilterKey, time.Now()); under {
+						if cachedRows == 0 {
+							return int64(0), nil
+						}
 						return int64(-2), nil
 					}
 					tr, err := doPrecount()
@@ -1108,8 +1099,4 @@ func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 		}
 	}
 	return false
-}
-
-func (s *Server) formatBM25MetricLabelsSummary() string {
-	return strconv.FormatInt(s.BM25MaxRows(), 10)
 }

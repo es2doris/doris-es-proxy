@@ -5111,6 +5111,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 
 	case "gsub":
 		// Mutating 4-arg `(ctx, field, pattern, replacement)` OR value 3-arg `(str, pattern, replacement)`
+		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 4 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
@@ -5122,7 +5123,10 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if err != nil {
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 				}
-				res := re.ReplaceAllString(FormatValueSafe(raw), FormatValueSafe(evalArgs[3]))
+				res, err := replaceAllStringBoundedR84(re, FormatValueSafe(raw), FormatValueSafe(evalArgs[3]), budget)
+				if err != nil {
+					return nil, err
+				}
 				setValueAtPath(target, fPath, res)
 				return res, nil
 			}
@@ -5135,7 +5139,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if err != nil {
 				return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 			}
-			return re.ReplaceAllString(FormatValueSafe(evalArgs[0]), FormatValueSafe(evalArgs[2])), nil
+			return replaceAllStringBoundedR84(re, FormatValueSafe(evalArgs[0]), FormatValueSafe(evalArgs[2]), budget)
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.gsub requires (value, pattern, replacement) or (ctx, field, pattern, replacement)"}
 
@@ -5147,7 +5151,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				parts, err := splitProcessorRegexRound60(FormatValueSafe(raw), FormatValueSafe(evalArgs[2]))
+				parts, err := splitProcessorRegexBoundedR84(FormatValueSafe(raw), FormatValueSafe(evalArgs[2]), params)
 				if err != nil {
 					return nil, err
 				}
@@ -5159,7 +5163,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return splitProcessorRegexRound60(FormatValueSafe(evalArgs[0]), FormatValueSafe(evalArgs[1]))
+			return splitProcessorRegexBoundedR84(FormatValueSafe(evalArgs[0]), FormatValueSafe(evalArgs[1]), params)
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.split requires (value, separator) or (ctx, field, separator)"}
 
@@ -5171,7 +5175,10 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				joined := joinProcessorSliceRound60(raw, FormatValueSafe(evalArgs[2]))
+				joined, err := joinProcessorSliceRound60(raw, FormatValueSafe(evalArgs[2]))
+				if err != nil {
+					return nil, err
+				}
 				setValueAtPath(target, fPath, joined)
 				return joined, nil
 			}
@@ -5180,7 +5187,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return joinProcessorSliceRound60(evalArgs[0], FormatValueSafe(evalArgs[1])), nil
+			return joinProcessorSliceRound60(evalArgs[0], FormatValueSafe(evalArgs[1]))
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.join requires (list, separator) or (ctx, field, separator)"}
 
@@ -5346,7 +5353,152 @@ func uppercaseValueOrSliceRound60(v any) any {
 	return strings.ToUpper(FormatValueSafe(v))
 }
 
+func chargeBoundedStringAllocationR84(budget *evalBudget, byteLen int, kind string) error {
+	if byteLen > MaxPainlessStringBytes {
+		return &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("%s output exceeds max length (%d bytes)", kind, MaxPainlessStringBytes),
+		}
+	}
+	if byteLen > 0 {
+		// Scale bytes by 100 matching MaxPainlessStringBytes = MaxPainlessSliceItems * 100.
+		if err := recordAllocatedElementsRound61(budget, (byteLen+99)/100); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func submatchLenR84(re *regexp.Regexp, loc []int, name string, fallback int64) int64 {
+	if name == "0" {
+		return fallback
+	}
+	if idx, err := strconv.Atoi(name); err == nil && idx >= 0 {
+		if 2*idx+1 < len(loc) {
+			if loc[2*idx] < 0 {
+				return 0
+			}
+			return int64(loc[2*idx+1] - loc[2*idx])
+		}
+		return 0
+	}
+	if re != nil {
+		if idx := re.SubexpIndex(name); idx >= 0 && 2*idx+1 < len(loc) {
+			if loc[2*idx] < 0 {
+				return 0
+			}
+			return int64(loc[2*idx+1] - loc[2*idx])
+		}
+	}
+	return 0
+}
+
+func estimateExpandedStringLenR84(re *regexp.Regexp, repl string, loc []int) int64 {
+	if !strings.ContainsRune(repl, '$') {
+		return int64(len(repl))
+	}
+	matchLen := int64(loc[1] - loc[0])
+	var total int64
+	for i := 0; i < len(repl); {
+		j := strings.IndexByte(repl[i:], '$')
+		if j < 0 {
+			total += int64(len(repl) - i)
+			break
+		}
+		total += int64(j)
+		i += j + 1
+		if i >= len(repl) {
+			total++
+			break
+		}
+		if repl[i] == '$' {
+			total++
+			i++
+			continue
+		}
+		if repl[i] == '{' {
+			closeIdx := strings.IndexByte(repl[i+1:], '}')
+			if closeIdx < 0 {
+				total += 2
+				continue
+			}
+			name := repl[i+1 : i+1+closeIdx]
+			i += closeIdx + 2
+			total += submatchLenR84(re, loc, name, matchLen)
+			continue
+		}
+		start := i
+		if repl[i] >= '0' && repl[i] <= '9' {
+			for i < len(repl) && repl[i] >= '0' && repl[i] <= '9' {
+				i++
+			}
+		} else {
+			for i < len(repl) && (repl[i] == '_' || (repl[i] >= '0' && repl[i] <= '9') || (repl[i] >= 'a' && repl[i] <= 'z') || (repl[i] >= 'A' && repl[i] <= 'Z')) {
+				i++
+			}
+		}
+		if i == start {
+			total++
+			continue
+		}
+		total += submatchLenR84(re, loc, repl[start:i], matchLen)
+	}
+	return total
+}
+
+func replaceAllStringBoundedR84(re *regexp.Regexp, src, repl string, budget *evalBudget) (string, error) {
+	if re == nil {
+		if err := chargeBoundedStringAllocationR84(budget, len(src), "Processors.gsub"); err != nil {
+			return "", err
+		}
+		return src, nil
+	}
+	locs := re.FindAllStringSubmatchIndex(src, -1)
+	if len(locs) == 0 {
+		if err := chargeBoundedStringAllocationR84(budget, len(src), "Processors.gsub"); err != nil {
+			return "", err
+		}
+		return src, nil
+	}
+	var out strings.Builder
+	out.Grow(min(len(src)+len(repl), MaxPainlessStringBytes))
+	var dst []byte
+	lastEnd := 0
+	maxBytes := int64(MaxPainlessStringBytes)
+	for _, loc := range locs {
+		gap := loc[0] - lastEnd
+		tail := len(src) - loc[1]
+		estRepl := estimateExpandedStringLenR84(re, repl, loc)
+		if estRepl > maxBytes || int64(out.Len())+int64(gap)+estRepl+int64(tail) > maxBytes {
+			return "", &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("Processors.gsub output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+			}
+		}
+		dst = re.ExpandString(dst[:0], repl, src, loc)
+		if int64(out.Len())+int64(gap)+int64(len(dst))+int64(tail) > maxBytes {
+			return "", &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("Processors.gsub output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+			}
+		}
+		out.WriteString(src[lastEnd:loc[0]])
+		out.Write(dst)
+		lastEnd = loc[1]
+	}
+	out.WriteString(src[lastEnd:])
+	res := out.String()
+	if err := chargeBoundedStringAllocationR84(budget, len(res), "Processors.gsub"); err != nil {
+		return "", err
+	}
+	return res, nil
+}
+
 func splitProcessorRegexRound60(val, sepPattern string) ([]any, error) {
+	return splitProcessorRegexBoundedR84(val, sepPattern, nil)
+}
+
+func splitProcessorRegexBoundedR84(val, sepPattern string, params map[string]any) ([]any, error) {
 	re, err := CompileBoundedRegex(sepPattern)
 	if err != nil {
 		if pe, ok := err.(*painlessExceptionError); ok {
@@ -5354,7 +5506,16 @@ func splitProcessorRegexRound60(val, sepPattern string) ([]any, error) {
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 	}
-	parts := re.Split(val, -1)
+	parts := re.Split(val, MaxPainlessSliceItems+1)
+	if len(parts) > MaxPainlessSliceItems {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("Processors.split result exceeds max items (%d)", MaxPainlessSliceItems),
+		}
+	}
+	if err := chargeBoundedSliceAllocationR78(getOrInitEvalBudget(params), len(parts), "String[]"); err != nil {
+		return nil, err
+	}
 	out := make([]any, len(parts))
 	for i, p := range parts {
 		out[i] = p
@@ -5362,15 +5523,49 @@ func splitProcessorRegexRound60(val, sepPattern string) ([]any, error) {
 	return out, nil
 }
 
-func joinProcessorSliceRound60(val any, sep string) string {
+func joinProcessorSliceRound60(val any, sep string) (string, error) {
 	if s, ok := val.([]any); ok {
-		parts := make([]string, len(s))
-		for i, el := range s {
-			parts[i] = FormatValueSafe(el)
+		if len(s) == 0 {
+			return "", nil
 		}
-		return strings.Join(parts, sep)
+		sepLen := int64(len(sep))
+		maxBytes := int64(MaxPainlessStringBytes)
+		if len(s) > 1 && sepLen > 0 && int64(len(s)-1) > maxBytes/sepLen {
+			return "", &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("Processors.join output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+			}
+		}
+		var out strings.Builder
+		var totalLen int64
+		for i, el := range s {
+			part := FormatValueSafe(el)
+			addLen := int64(len(part))
+			if i > 0 {
+				addLen += sepLen
+			}
+			if addLen > maxBytes-totalLen {
+				return "", &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("Processors.join output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+				}
+			}
+			if i > 0 {
+				out.WriteString(sep)
+			}
+			out.WriteString(part)
+			totalLen += addLen
+		}
+		return out.String(), nil
 	}
-	return FormatValueSafe(val)
+	res := FormatValueSafe(val)
+	if len(res) > MaxPainlessStringBytes {
+		return "", &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("Processors.join output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+		}
+	}
+	return res, nil
 }
 
 func appendProcessorValuesRound60(cur, add any) []any {

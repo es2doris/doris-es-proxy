@@ -622,7 +622,7 @@ func TestRound68_CatalogSyncer_MicrosPurgeStopCancelAndDeleteLock(t *testing.T) 
 	var purgedEpochs []int64
 	var loadSinceCount atomic.Int64
 	db := openRound68MockDB(t, func(isExec bool, query string, args []driver.NamedValue) round68SQLSpec {
-		if isExec && strings.Contains(query, "DELETE FROM") && strings.Contains(query, "__DELETED__") {
+		if isExec && strings.HasPrefix(strings.TrimSpace(query), "DELETE ") && strings.Contains(query, "FROM") && strings.Contains(query, "__DELETED__") {
 			if len(args) == 1 {
 				if v, ok := args[0].Value.(int64); ok {
 					mu.Lock()
@@ -959,26 +959,26 @@ func TestRound68_QueryCache_O1LRUEvictionAndTouch(t *testing.T) {
 	srv.storeAndRecordShardRequestCacheMissR63("k2", []string{"idx_a"}, map[string]any{"v": 2}, nil)
 
 	// Touch k1 so k2 becomes LRU, then insert k3 -> k2 must be evicted, k1 & k3 retained!
-	if _, _, ok := srv.lookupShardRequestCacheR63("k1"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
 		t.Fatalf("expected k1 cache hit")
 	}
 	srv.storeAndRecordShardRequestCacheMissR63("k3", []string{"idx_b"}, map[string]any{"v": 3}, nil)
 
-	if _, _, ok := srv.lookupShardRequestCacheR63("k2"); ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k2"); ok {
 		t.Fatalf("expected k2 to be evicted as LRU")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheR63("k1"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
 		t.Fatalf("expected touched k1 to remain in cache")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheR63("k3"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k3"); !ok {
 		t.Fatalf("expected k3 to remain in cache")
 	}
 
 	srv.clearShardRequestCacheEntriesR63([]string{"idx_a"})
-	if _, _, ok := srv.lookupShardRequestCacheR63("k1"); ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); ok {
 		t.Fatalf("expected idx_a entry k1 cleared")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheR63("k3"); !ok {
+	if _, _, ok := srv.lookupShardRequestCacheRawR63("k3"); !ok {
 		t.Fatalf("expected idx_b entry k3 preserved")
 	}
 }

@@ -106,7 +106,7 @@ func TestRound77_Doris41_TableColCapsMixedCaseDBAndMultiTable(t *testing.T) {
 	}
 
 	b := NewDorisSQLBackend(nil, nil)
-	b.recordPointTableColCapsWithCtx(context.Background(), "ProdES", "Orders", []string{"_id", "_version", "_source"})
+	b.recordPointTableColCapsWithMetaR81(context.Background(), "ProdES", "Orders", []string{"_id", "_version", "_source"}, false, false)
 	if got := b.tableColCaps["ProdES\x00Orders"]; got&tableColCapSkipRawDoc == 0 {
 		t.Fatalf("expected cap bit to be stored under exact mixed-case DB key, got %v", got)
 	}

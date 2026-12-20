@@ -746,21 +746,6 @@ func (s *Server) applyPITContextFilters(pitID string, targets []string, aliasFil
 	return out
 }
 
-func (s *Server) isPITActive(pitID string) bool {
-	pitID = strings.TrimSpace(pitID)
-	if pitID == "" {
-		return false
-	}
-	now := time.Now()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.pits == nil {
-		return false
-	}
-	entry, ok := s.pits[pitID]
-	return ok && entry != nil && !now.After(entry.ExpiresAt)
-}
-
 func (s *Server) sweepScrollStoreLockedR62Admin(now time.Time) {
 	for tok, entry := range s.scrollContexts {
 		if entry == nil || s.invalidatedScrollSessions[entry.SessionID] || now.After(entry.ExpiresAt) {
@@ -5007,6 +4992,16 @@ func (s *Server) tryEvaluateRollupSearchAggs(ctx context.Context, rawIndex strin
 		}
 	}
 	s.mu.RUnlock()
+
+	if meta := searchExecMetaFromCtxR61Search(ctx); meta != nil && meta.httpReq != nil && len(rollupIndices) > 0 {
+		authRollup := make([]string, 0, len(rollupIndices))
+		for _, ri := range rollupIndices {
+			if s.checkItemRBACR68(meta.httpReq, ri, []string{"read", "view_index_metadata", "manage"}) {
+				authRollup = append(authRollup, ri)
+			}
+		}
+		rollupIndices = authRollup
+	}
 
 	if len(rollupIndices) == 0 {
 		return nil, false

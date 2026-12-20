@@ -78,7 +78,7 @@ func TestRound80_Security_RestrictedAPIKeyRunAsAndDeletedElasticEscalation(t *te
 	adminHdr := map[string]string{"Authorization": basicAuthHdrR80("admin", "AdminPass1!")}
 
 	// Setup low-priv role + elastic user + target super user + unrestricted key + restricted key
-	code, _, raw := doReqWithHdrsR80(t, h, http.MethodPost, "/_security/role/limited", `{"indices":[{"names":["public-*"],"privileges":["read"]}]}`, adminHdr)
+	code, _, raw := doReqWithHdrsR80(t, h, http.MethodPost, "/_security/role/limited", `{"cluster":["manage_own_api_key"],"indices":[{"names":["public-*"],"privileges":["read"]}]}`, adminHdr)
 	if code != http.StatusOK {
 		t.Fatalf("create role limited failed: %d %s", code, raw)
 	}
@@ -120,7 +120,7 @@ func TestRound80_Security_RestrictedAPIKeyRunAsAndDeletedElasticEscalation(t *te
 	s.mu.Lock()
 	s.securityRoles["unrestr_runas"] = map[string]any{
 		"run_as":  []any{"runner"},
-		"cluster": []any{"monitor"},
+		"cluster": []any{"monitor", "manage_own_api_key"},
 	}
 	s.securityUsers["proxy_svc"] = map[string]any{
 		"username":          "proxy_svc",

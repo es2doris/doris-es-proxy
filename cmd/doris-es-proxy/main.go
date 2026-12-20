@@ -51,7 +51,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.39.0"
+var version = "v0.40.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -360,7 +360,7 @@ func resolveVectorANNConfig(requestedMode string, allowUniqueKeyANN bool, tableK
 		}
 		return "off", "off", false, false, nil
 	case "hnsw", "ivf":
-		return norm, norm, allowUniqueKeyANN || isDupKey, allowUniqueKeyANN, nil
+		return norm, norm, true, allowUniqueKeyANN, nil
 	default:
 		return "", "", false, false, fmt.Errorf("invalid --doris-vector-ann %q: must be one of off, auto, hnsw, ivf", requestedMode)
 	}
@@ -440,9 +440,24 @@ func runProbeSubcommandErr(ctx context.Context, args []string, stdout, stderr io
 	if *timeout <= 0 {
 		return fmt.Errorf("--timeout must be > 0, got %s", *timeout)
 	}
-	targetURL := "http://127.0.0.1:9200/healthz"
+	targetURL := ""
 	if fs.NArg() > 0 && strings.TrimSpace(fs.Arg(0)) != "" {
 		targetURL = strings.TrimSpace(fs.Arg(0))
+	} else {
+		port := "9200"
+		if listenAddr := strings.TrimSpace(os.Getenv("LISTEN_ADDR")); listenAddr != "" {
+			if _, p, err := net.SplitHostPort(listenAddr); err == nil && p != "" {
+				port = p
+			} else if strings.HasPrefix(listenAddr, ":") && len(listenAddr) > 1 {
+				port = listenAddr[1:]
+			}
+		}
+		scheme := "http"
+		if strings.TrimSpace(os.Getenv("TLS_CERT_FILE")) != "" {
+			scheme = "https"
+			*insecure = true
+		}
+		targetURL = fmt.Sprintf("%s://127.0.0.1:%s/healthz", scheme, port)
 	}
 	u, err := url.Parse(targetURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -461,7 +476,7 @@ func runProbeSubcommandErr(ctx context.Context, args []string, stdout, stderr io
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- operator-supplied probe URL in CLI probe subcommand
 	if err != nil {
 		return fmt.Errorf("probe %s failed: %w", redactURLCredentials(targetURL), err)
 	}

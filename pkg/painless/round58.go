@@ -2219,8 +2219,9 @@ func evalStringRepeatRound58(s string, argVal any) (any, error) {
 		iv = int64(math.MaxInt)
 	}
 	n := int(iv)
-	if len(s) > 0 && n > (MaxPainlessSliceItems*64)/len(s) {
-		n = (MaxPainlessSliceItems * 64) / len(s)
+	maxBytes := min(MaxPainlessSliceItems*64, MaxPainlessStringBytes)
+	if len(s) > 0 && n > maxBytes/len(s) {
+		n = maxBytes / len(s)
 	}
 	return strings.Repeat(s, n), nil
 }

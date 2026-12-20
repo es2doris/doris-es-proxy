@@ -34,6 +34,7 @@ import (
 )
 
 func TestDataHubFullWorkflow_IndexTemplates_MultiIndexSearch_Aggregations_E2E(t *testing.T) {
+	t.Parallel()
 	backend := NewMemDorisBackend()
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -156,6 +157,7 @@ func TestDataHubFullWorkflow_IndexTemplates_MultiIndexSearch_Aggregations_E2E(t 
 }
 
 func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
+	t.Parallel()
 	backend := NewMemDorisBackend()
 	srv1 := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	if err := srv1.BootstrapCatalog(context.Background()); err != nil {
@@ -379,6 +381,7 @@ func TestV02ExplainPaginationAggsAndStatelessCatalog_E2E(t *testing.T) {
 }
 
 func TestV03SecurityGzipSubAggsShadowSlowlogAndEcosystem_E2E(t *testing.T) {
+	t.Parallel()
 	backend := NewMemDorisBackend()
 
 	// Spin up Replica 1 and Replica 2 sharing the same Doris backend (without calling BootstrapCatalog on Replica 2 after Replica 1 creates indices/aliases)
@@ -618,6 +621,7 @@ func TestV03SecurityGzipSubAggsShadowSlowlogAndEcosystem_E2E(t *testing.T) {
 }
 
 func TestV04DisMaxTopHitsCompositePromoteValidateAnalyzeRolloverMetrics_E2E(t *testing.T) {
+	t.Parallel()
 	mem := NewMemDorisBackend()
 	srv := proxy.NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())
@@ -906,6 +910,7 @@ func TestV04DisMaxTopHitsCompositePromoteValidateAnalyzeRolloverMetrics_E2E(t *t
 }
 
 func TestSDKWireCompatDynamicMappingAutoPromoteAndPIT_E2E(t *testing.T) {
+	t.Parallel()
 	mem := NewMemDorisBackend()
 	srv := proxy.NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	srv.SetAutoPromoteThreshold(2)
@@ -1119,6 +1124,7 @@ func TestSDKWireCompatDynamicMappingAutoPromoteAndPIT_E2E(t *testing.T) {
 }
 
 func TestVectorKNNAndHybridSearch_E2E(t *testing.T) {
+	t.Parallel()
 	mem := NewMemDorisBackend()
 	srv := proxy.NewServer("es_compat", mem, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())

@@ -654,7 +654,7 @@ func TestRound80CovAdmin_Round49_SecurityAndApplication(t *testing.T) {
 	adminHdr := map[string]string{"Authorization": r80AdminBasicAuth("admin", "AdminPass1!")}
 
 	// Create low-privilege role & user & disabled user
-	if c, _, raw := doR80AdminCovReq(t, h, http.MethodPost, "/_security/role/r80_reader", `{"indices":[{"names":["r80_pub_*"],"privileges":["read"]}]}`, adminHdr); c != http.StatusOK {
+	if c, _, raw := doR80AdminCovReq(t, h, http.MethodPost, "/_security/role/r80_reader", `{"cluster":["manage_own_api_key"],"indices":[{"names":["r80_pub_*"],"privileges":["read"]}]}`, adminHdr); c != http.StatusOK {
 		t.Fatalf("create role: %d %s", c, raw)
 	}
 	if c, _, raw := doR80AdminCovReq(t, h, http.MethodPost, "/_security/user/r80_u1", `{"password":"UserPass1!","roles":["r80_reader"]}`, adminHdr); c != http.StatusOK {

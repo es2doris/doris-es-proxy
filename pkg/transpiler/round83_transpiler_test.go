@@ -45,8 +45,8 @@ func TestRound83_UseDorisScorePlainAndCustomWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plain transpile failed: %v", err)
 	}
-	if !strings.Contains(plainPlan.HitsSQL, "CAST(score() AS DOUBLE) AS `_score`") {
-		t.Fatalf("expected direct score() in HitsSQL, got: %s", plainPlan.HitsSQL)
+	if !strings.Contains(plainPlan.HitsSQL, "score() AS `_score`") {
+		t.Fatalf("expected bare score() AS `_score` in HitsSQL, got: %s", plainPlan.HitsSQL)
 	}
 	if strings.Contains(plainPlan.HitsSQL, "REGEXP_REPLACE") {
 		t.Fatalf("expected no REGEXP_REPLACE for plain useDorisScore match, got: %s", plainPlan.HitsSQL)
@@ -63,8 +63,8 @@ func TestRound83_UseDorisScorePlainAndCustomWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("boosted transpile failed: %v", err)
 	}
-	if !strings.Contains(boostedPlan.HitsSQL, "COALESCE(score(), 1.0) * (") {
-		t.Fatalf("expected multiplicative score() fallback for boosted query, got: %s", boostedPlan.HitsSQL)
+	if strings.Contains(boostedPlan.HitsSQL, "COALESCE(score(), 1.0) * (") {
+		t.Fatalf("unexpected BM25^2 multiplicative score() for boosted query, got: %s", boostedPlan.HitsSQL)
 	}
 }
 

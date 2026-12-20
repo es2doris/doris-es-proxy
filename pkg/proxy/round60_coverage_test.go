@@ -243,16 +243,6 @@ func TestRound60CoverageTasksEndpointsAndLifecycle(t *testing.T) {
 	if sl := buildByQuerySlicesBreakdown(3, 5, 2, 1, 1, 0, 1, 1, 100); len(sl) != 3 {
 		t.Fatalf("expected 3 slices, got %d", len(sl))
 	}
-	for _, goodSl := range []any{nil, "auto", "4", json.Number("3"), float64(2), int(5)} {
-		if _, err := parseSlicesCountRound60(nil, goodSl); err != nil {
-			t.Fatalf("expected valid slices %#v, got %v", goodSl, err)
-		}
-	}
-	for _, badSl := range []any{"0", "bad", json.Number("0"), float64(1.5), int(0), true} {
-		if _, err := parseSlicesCountRound60(nil, badSl); err == nil {
-			t.Fatalf("expected error on slices %#v", badSl)
-		}
-	}
 
 	byQueryErrors := []struct {
 		path  string

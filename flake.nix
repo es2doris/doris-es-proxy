@@ -45,6 +45,7 @@
             pre-commit
             lefthook
             kubernetes-helm
+            shellcheck
             jq
           ];
 

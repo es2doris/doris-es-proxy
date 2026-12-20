@@ -566,7 +566,7 @@ func TestCriticalBug2_FulltextInSelect_MinimumShouldMatch_LuceneRangeAndExists_D
 	for _, want := range []string{
 		"LATERAL VIEW EXPLODE(`f__tags`) `_sub_t` AS `_sub_elem`",
 		"SELECT '__meta_total' AS `_agg_name`, '_count' AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` FROM `base_matched` WHERE `f__group` = 'admin'",
-		`TRY_CAST(json_extract_string(_el, '$."likes"') AS BIGINT) >= 10`,
+		`TRY_CAST(json_extract_string(_el, '$."likes"') AS DOUBLE) >= 10`,
 		`lower(json_extract_string(_el, '$."author"')) = lower('alice')`,
 		`json_extract_string(_el, '$."dyn_flag"') = 'yes'`,
 	} {
@@ -585,8 +585,8 @@ func TestCriticalBug2_FulltextInSelect_MinimumShouldMatch_LuceneRangeAndExists_D
 	}
 	for _, want := range []string{
 		"`f__group` > 'admin'",
-		"CAST(`_doc`['dyn_num'] AS BIGINT) > 42",
-		"CAST(`_doc`['dyn_num'] AS BIGINT) ASC",
+		"CAST(`_doc`['dyn_num'] AS DOUBLE) > 42",
+		"CAST(`_doc`['dyn_num'] AS DOUBLE) ASC",
 	} {
 		if !strings.Contains(deepPlanHits.HitsSQL, want) {
 			t.Fatalf("expected deepPlanHits.HitsSQL to contain %q, got:\n%s", want, deepPlanHits.HitsSQL)
@@ -884,7 +884,7 @@ func TestTranspiler_Round3DeepEvalFixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(plan3.HitsSQL, `TRY_CAST(json_extract_string(_el, '$."ts"') AS BIGINT) >= 1790812800000`) {
+	if !strings.Contains(plan3.HitsSQL, `TRY_CAST(json_extract_string(_el, '$."ts"') AS DOUBLE) >= 1790812800000`) {
 		t.Fatalf(`expected nested date range to normalize ISO string to epoch millis in json_extract_string, got:`+"\n%s", plan3.HitsSQL)
 	}
 	if !strings.Contains(plan3.AggsSQL, "COALESCE(CAST(`f__env` AS STRING), 'N/A')") {

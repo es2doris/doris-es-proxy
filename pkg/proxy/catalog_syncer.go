@@ -143,6 +143,10 @@ func (cs *CatalogSyncer) seedSeenDigestR83(entityType, entityKey, payloadJSON st
 		cs.seenDigests = make(map[string]catalogEntryDigestR67)
 	}
 	dk := entityType + "\x00" + entityKey
+	if prev, ok := cs.seenDigests[dk]; ok && epochMs < prev.epochMs {
+		cs.stateMu.Unlock()
+		return
+	}
 	cs.seenDigests[dk] = catalogEntryDigestR67{
 		epochMs:     epochMs,
 		payloadHash: hashCatalogPayloadR67(payloadJSON),
@@ -1532,44 +1536,6 @@ func (s *Server) syncCatalogIfStale(ctx context.Context) error {
 		return nil
 	}
 	return s.syncCatalogFromBackend(ctx)
-}
-
-func appendBoundedStringMapEntry(outer map[string]map[string]string, key1, key2, val string, capPerKey int) {
-	inner, ok := outer[key1]
-	if !ok {
-		inner = make(map[string]string)
-		outer[key1] = inner
-	}
-	if _, exists := inner[key2]; !exists && capPerKey > 0 && len(inner) >= capPerKey {
-		evict := len(inner) - capPerKey + 1
-		for k := range inner {
-			delete(inner, k)
-			evict--
-			if evict <= 0 {
-				break
-			}
-		}
-	}
-	inner[key2] = val
-}
-
-func appendBoundedInt64MapEntry(outer map[string]map[string]int64, key1, key2 string, val int64, capPerKey int) {
-	inner, ok := outer[key1]
-	if !ok {
-		inner = make(map[string]int64)
-		outer[key1] = inner
-	}
-	if _, exists := inner[key2]; !exists && capPerKey > 0 && len(inner) >= capPerKey {
-		evict := len(inner) - capPerKey + 1
-		for k := range inner {
-			delete(inner, k)
-			evict--
-			if evict <= 0 {
-				break
-			}
-		}
-	}
-	inner[key2] = val
 }
 
 func syncCatalogMapEntityLockedR72(

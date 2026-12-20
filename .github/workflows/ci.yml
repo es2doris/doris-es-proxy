@@ -76,7 +76,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.0%)
+      - name: Merged coverage gate (>= 97.2%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -95,7 +95,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.0) { printf "Coverage %.1f%% is below 97.0%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.2) { printf "Coverage %.1f%% is below 97.2%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -133,13 +133,16 @@ jobs:
       - name: Check ASF-2.0 license headers
         run: bash scripts/check-asf-headers.sh
 
+      - name: Shellcheck scripts
+        run: shellcheck scripts/*.sh
+
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         env:
           GOFLAGS: -gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l
         with:
           version: v2.15.0
-          args: --concurrency=2 --timeout=5m
+          args: --concurrency=2 --timeout=10m
 
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
@@ -199,25 +202,7 @@ jobs:
           go-version: stable
 
       - name: Verify repository version consistency
-        run: |
-          MAIN_VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/doris-es-proxy/main.go | head -n1)
-          DOCKER_VERS=$(sed -n 's/^ARG VERSION=\(.*\)/\1/p' Dockerfile | sort -u)
-          DOCKER_VER_COUNT=$(printf '%s\n' "${DOCKER_VERS}" | grep -c . || true)
-          [ "${DOCKER_VER_COUNT}" -eq 1 ] || { echo "Expected single ARG VERSION in Dockerfile, got: ${DOCKER_VERS}"; exit 1; }
-          DOCKER_VER=$(printf '%s\n' "${DOCKER_VERS}" | head -n1)
-          CHART_VER=$(sed -n 's/^version:[[:space:]]*//p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1 | tr -d '"'\''')
-          CHART_APP_VER=$(sed -n 's/^appVersion:[[:space:]]*"\(.*\)"/\1/p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1)
-          VALUES_TAG=$(sed -n 's/^[[:space:]]*tag:[[:space:]]*"\(.*\)"/\1/p' deploy/helm/doris-es-proxy/values.yaml | head -n1)
-          K8S_TAG=$(sed -n 's/^[[:space:]]*image:[[:space:]]*.*:\([^[:space:]]*\)/\1/p' deploy/kubernetes/doris-es-proxy.yaml | head -n1)
-          echo "main=${MAIN_VER} Dockerfile=${DOCKER_VER} Chart.version=${CHART_VER} Chart.appVersion=${CHART_APP_VER} values.tag=${VALUES_TAG} k8s=${K8S_TAG}"
-          [ "${MAIN_VER}" = "${DOCKER_VER}" ] || { echo "Dockerfile version mismatch"; exit 1; }
-          [ "v${CHART_VER}" = "${MAIN_VER}" ] || { echo "Chart.yaml version mismatch"; exit 1; }
-          [ "${CHART_APP_VER}" = "${MAIN_VER}" ] || { echo "Chart.yaml appVersion mismatch"; exit 1; }
-          [ "${K8S_TAG}" = "${MAIN_VER}" ] || { echo "doris-es-proxy.yaml image tag mismatch"; exit 1; }
-          if [ -n "${VALUES_TAG}" ] && [ "${VALUES_TAG}" != "${MAIN_VER}" ]; then
-            echo "values.yaml image.tag mismatch"
-            exit 1
-          fi
+        run: bash scripts/check-version-parity.sh
 
       - name: Run quickstart demo (in-memory Doris SQL engine)
         run: bash examples/quickstart.sh
@@ -267,6 +252,10 @@ jobs:
           printf '%s\n' "$OS_OUT" | grep -q -- 'scheme: https'
           printf '%s\n' "$OS_OUT" | grep -q -- '--es-distribution=opensearch'
           printf '%s\n' "$OS_OUT" | grep -q -- '--doris-store-row-column=false'
+          printf '%s\n' "$OS_OUT" | grep -q -- '--insecure'
+          NP_EXTRA_OUT="$(helm template test-np deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set 'networkPolicy.extraIngress[0].ports[0].port=9090' --set 'networkPolicy.extraEgress[0].ports[0].port=4317')"
+          printf '%s\n' "$NP_EXTRA_OUT" | grep -q -- 'port: 9090'
+          printf '%s\n' "$NP_EXTRA_OUT" | grep -q -- 'port: 4317'
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

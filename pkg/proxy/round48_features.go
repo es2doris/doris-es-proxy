@@ -4130,6 +4130,9 @@ func (s *Server) handleCatTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	for _, e := range s.getTaskRegistry().activeEntries() {
+		if !s.callerCanAccessTaskR78(r, e) {
+			continue
+		}
 		parent := e.parentTaskID
 		if parent == "" {
 			parent = "-"

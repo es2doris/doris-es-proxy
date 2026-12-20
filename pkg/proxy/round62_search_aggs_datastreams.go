@@ -2567,6 +2567,9 @@ func (s *Server) prepareAutoCreateTargetR62Search(
 	}
 
 	if isDS {
+		if !s.checkItemRBACR68(r, target, []string{"write", "index", "create_doc", "manage", "all"}) {
+			return http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", target)
+		}
 		if !isCreateOp && s.isDataStream(target) {
 			return http.StatusBadRequest, "illegal_argument_exception", "only write ops with an op_type of create are allowed in data streams"
 		}

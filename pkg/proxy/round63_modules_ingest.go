@@ -21,11 +21,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -3828,23 +3826,6 @@ func roleSliceAllowsTermsEnumR64(roleObjs []map[string]any, schemas map[string]*
 		}
 	}
 	return true
-}
-
-func verifyStoredSecretHashOrPlainR66(rec map[string]any, hashField string, plainFields []string, candidateSecret string) bool {
-	if rec == nil || candidateSecret == "" {
-		return false
-	}
-	if storedHash, ok := rec[hashField].(string); ok && storedHash != "" {
-		sum := sha256.Sum256([]byte(candidateSecret))
-		candHash := hex.EncodeToString(sum[:])
-		return len(storedHash) == len(candHash) && subtle.ConstantTimeCompare([]byte(candHash), []byte(storedHash)) == 1
-	}
-	for _, pf := range plainFields {
-		if storedPlain, ok := rec[pf].(string); ok && storedPlain != "" {
-			return len(storedPlain) == len(candidateSecret) && subtle.ConstantTimeCompare([]byte(storedPlain), []byte(candidateSecret)) == 1
-		}
-	}
-	return false
 }
 
 func verifySecurityUserPasswordR66(uObj map[string]any, pass string) bool {

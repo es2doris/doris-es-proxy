@@ -129,8 +129,8 @@ func TestRound79_UseDoris4SearchFunc_ScoreConsistencyGates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plain BuildSearchPlan failed: %v", err)
 	}
-	if !strings.Contains(plainPlan.HitsSQL, "CAST(score() AS DOUBLE) AS `_score`") {
-		t.Fatalf("expected direct score() in plain HitsSQL, got:\n%s", plainPlan.HitsSQL)
+	if !strings.Contains(plainPlan.HitsSQL, "score() AS `_score`") {
+		t.Fatalf("expected bare score() AS `_score` in plain HitsSQL, got:\n%s", plainPlan.HitsSQL)
 	}
 
 	// 2. MinScore, Collapse, PIT, SearchAfter must not inject score() in HitsSQL.

@@ -390,7 +390,7 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 		if idx := findLuceneFieldColon(rest); idx > 0 {
 			field := unescapeLuceneToken(rest[:idx])
 			val := rest[idx+1:]
-			if val == "" || hasMatchingOuterParens(val) || strings.HasPrefix(val, "+") || strings.HasPrefix(val, "-") || strings.HasPrefix(val, "!") {
+			if val == "" || hasMatchingOuterParens(val) || strings.HasPrefix(val, "+") || strings.HasPrefix(val, "-") || strings.HasPrefix(val, "!") || strings.Contains(val, ":") || strings.Contains(val, "^") {
 				return "", false
 			}
 			if !t.isDoris4SearchableField(field) {
@@ -495,7 +495,7 @@ func (t *Transpiler) isDoris4SearchableField(fname string) bool {
 		return false
 	}
 	b := t.Schema.ResolveEffectiveField(fname, false)
-	if b.NotIndexed || b.EnabledFalse || b.LowercaseNormalizer || b.ESType == "ip" || b.ESType == "binary" || b.ESType == "constant_keyword" || b.NullValue != nil {
+	if b.NotIndexed || b.EnabledFalse || b.LowercaseNormalizer || b.ESType == "ip" || b.ESType == "binary" || b.ESType == "constant_keyword" || b.ESType == "wildcard" || b.ESType == "version" || b.NullValue != nil {
 		return false
 	}
 	return b.Kind == schema.StoragePromotedScalar && (b.DorisType == schema.DorisString || b.DorisType == schema.DorisVarchar)

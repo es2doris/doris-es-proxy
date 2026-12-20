@@ -4411,6 +4411,18 @@ func (p *esqlParser) parseComparison() any {
 		if left == nil {
 			return nil
 		}
+		var leftVals []any
+		switch lv := left.(type) {
+		case []any:
+			leftVals = lv
+		case []string:
+			leftVals = make([]any, len(lv))
+			for i, s := range lv {
+				leftVals[i] = s
+			}
+		default:
+			leftVals = []any{left}
+		}
 		found := false
 		sawNull := false
 		for _, it := range items {
@@ -4418,15 +4430,24 @@ func (p *esqlParser) parseComparison() any {
 				sawNull = true
 				continue
 			}
-			if compareESQLValues(left, it) == 0 {
-				found = true
+			for _, lv := range leftVals {
+				if lv == nil {
+					sawNull = true
+					continue
+				}
+				if compareESQLValues(lv, it) == 0 {
+					found = true
+					break
+				}
+			}
+			if found {
 				break
 			}
 		}
 		if found {
 			return !negIn
 		}
-		if sawNull {
+		if sawNull || len(leftVals) == 0 {
 			return nil
 		}
 		return negIn
@@ -4755,6 +4776,16 @@ func evalESQLFunc(name string, args []any) any {
 			return fv
 		}
 		return nil
+	case "LOWER":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return strings.ToLower(fmt.Sprintf("%v", args[0]))
+	case "UPPER":
+		if len(args) == 0 || args[0] == nil {
+			return nil
+		}
+		return strings.ToUpper(fmt.Sprintf("%v", args[0]))
 	case "TO_BOOLEAN", "TO_BOOL":
 		if len(args) == 0 || args[0] == nil {
 			return nil
@@ -5066,7 +5097,18 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		cnt := int64(0)
 		for _, r := range grpRows {
-			if evalESQLExpr(arg, r) != nil {
+			v := evalESQLExpr(arg, r)
+			switch sv := v.(type) {
+			case nil:
+			case []any:
+				for _, el := range sv {
+					if el != nil {
+						cnt++
+					}
+				}
+			case []string:
+				cnt += int64(len(sv))
+			default:
 				cnt++
 			}
 		}
@@ -5076,7 +5118,7 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		seen := make(map[string]bool)
 		addDistinct := func(val any) {
 			if val != nil {
-				seen[fmt.Sprintf("%T:%v", val, val)] = true
+				seen[canonicalGroupKeyR84(val)] = true
 			}
 		}
 		for _, r := range grpRows {
@@ -5102,19 +5144,28 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		allInt := true
 		sumInt := int64(0)
 		sumFlt := 0.0
-		for _, r := range grpRows {
-			v := evalESQLExpr(arg, r)
-			if v == nil {
-				continue
+		addSumVal := func(val any) {
+			if val == nil {
+				return
 			}
-			if iv, ok := esqlAsInt64Exact(v); ok {
+			if iv, ok := esqlAsInt64Exact(val); ok {
 				hasVal = true
 				sumInt += iv
 				sumFlt += float64(iv)
-			} else if fv, ok := toFloat64(v); ok {
+			} else if fv, ok := toFloat64(val); ok {
 				hasVal = true
 				allInt = false
 				sumFlt += fv
+			}
+		}
+		for _, r := range grpRows {
+			v := evalESQLExpr(arg, r)
+			if arr, okA := v.([]any); okA {
+				for _, el := range arr {
+					addSumVal(el)
+				}
+			} else {
+				addSumVal(v)
 			}
 		}
 		if !hasVal {
@@ -5128,14 +5179,23 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 	case "AVG":
 		cnt := 0
 		sum := 0.0
-		for _, r := range grpRows {
-			v := evalESQLExpr(arg, r)
-			if v == nil {
-				continue
+		addAvgVal := func(val any) {
+			if val == nil {
+				return
 			}
-			if fv, ok := toFloat64(v); ok {
+			if fv, ok := toFloat64(val); ok {
 				sum += fv
 				cnt++
+			}
+		}
+		for _, r := range grpRows {
+			v := evalESQLExpr(arg, r)
+			if arr, okA := v.([]any); okA {
+				for _, el := range arr {
+					addAvgVal(el)
+				}
+			} else {
+				addAvgVal(v)
 			}
 		}
 		if cnt == 0 {
@@ -5145,18 +5205,27 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 
 	case "MIN", "MAX":
 		var best any
-		for _, r := range grpRows {
-			v := evalESQLExpr(arg, r)
-			if v == nil {
-				continue
+		addBestVal := func(val any) {
+			if val == nil {
+				return
 			}
 			if best == nil {
-				best = v
-				continue
+				best = val
+				return
 			}
-			cmp := compareESQLValues(v, best)
+			cmp := compareESQLValues(val, best)
 			if (fn == "MIN" && cmp < 0) || (fn == "MAX" && cmp > 0) {
-				best = v
+				best = val
+			}
+		}
+		for _, r := range grpRows {
+			v := evalESQLExpr(arg, r)
+			if arr, okA := v.([]any); okA {
+				for _, el := range arr {
+					addBestVal(el)
+				}
+			} else {
+				addBestVal(v)
 			}
 		}
 		if best == nil {
@@ -5961,6 +6030,8 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 						if oldCol != newCol {
 							delete(row, oldCol)
 						}
+					} else if oldCol != newCol {
+						delete(row, newCol)
 					}
 				}
 			}

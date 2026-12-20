@@ -30,6 +30,7 @@ import (
 )
 
 func TestOpenMetadataFullWorkflow_E2E(t *testing.T) {
+	t.Parallel()
 	backend := NewMemDorisBackend()
 	srv := proxy.NewServer("es_compat", backend, transpiler.TranspilerOptions{})
 	ts := httptest.NewServer(srv.Handler())

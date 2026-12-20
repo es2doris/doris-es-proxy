@@ -544,7 +544,6 @@ func TestRound71Wave4_Cov2HelpersAndBigNumsAndTemporal(t *testing.T) {
 	_ = removeKeyOrIndexAtPath(map[string]any{"a": []any{"x"}}, []string{"a"}, "missing")
 	_ = removeKeyOrIndexAtPath(map[string]any{"a": "scalar"}, []string{"a"}, "k")
 	_, _ = removeIfCondFromSlice(nil, map[string]any{}, []string{"missing"}, "x", "true", nil)
-	_ = splitLinesPainless("")
 	_, _ = parseISO8601PeriodPainless("P")
 	_ = attachZoneToFormatterPainless("yyyy@@UTC", "America/New_York")
 	_, _ = splitFormatterAndZonePainless(nil)

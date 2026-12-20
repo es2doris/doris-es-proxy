@@ -1659,12 +1659,15 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 		if resp.StatusCode == http.StatusNotFound {
 			return ""
 		}
+		if resp.StatusCode >= http.StatusInternalServerError {
+			continue
+		}
 		var env struct {
 			State string          `json:"state"`
 			Data  json.RawMessage `json:"data"`
 		}
 		if json.Unmarshal(raw, &env) != nil {
-			return ""
+			continue
 		}
 		st := strings.ToUpper(strings.TrimSpace(env.State))
 		if st == "" && len(env.Data) > 0 {

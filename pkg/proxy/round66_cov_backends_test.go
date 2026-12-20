@@ -1303,16 +1303,6 @@ func TestRound66CovBackends_DirectSQLSynthAndRound64Batch5(t *testing.T) {
 		_ = json.Unmarshal([]byte(aj), &m)
 		_ = aggsHaveMinDocCountZeroR64(m)
 	}
-	keysMap := map[string]map[string]any{"k1": {"username": "alice"}}
-	if u := resolveAPIKeyUsernameFromHeaderR64("aGVsbG8=", keysMap); u != "" {
-		t.Fatalf("expected empty without colon, got %q", u)
-	}
-	if u := resolveAPIKeyUsernameFromHeaderR64("k1:sec", keysMap); u != "" {
-		t.Fatalf("expected empty username for non-base64 API key, got %q", u)
-	}
-	if u := resolveAPIKeyUsernameFromHeaderR64("azE6c2Vj", keysMap); u != "alice" {
-		t.Fatalf("expected alice from valid base64 k1:sec, got %q", u)
-	}
 
 	rawOnlySch := &schema.IndexSchema{
 		RawMapping: &esast.MappingSpec{

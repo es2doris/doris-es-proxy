@@ -46,27 +46,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          TAG_VER="${TAG#v}"
-          MAIN_VER=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/doris-es-proxy/main.go | head -n1)
-          DOCKER_VERS=$(sed -n 's/^ARG VERSION=\(.*\)/\1/p' Dockerfile | sort -u)
-          DOCKER_VER_COUNT=$(printf '%s\n' "${DOCKER_VERS}" | grep -c . || true)
-          [ "${DOCKER_VER_COUNT}" -eq 1 ] || { echo "Expected single ARG VERSION in Dockerfile, got: ${DOCKER_VERS}"; exit 1; }
-          DOCKER_VER=$(printf '%s\n' "${DOCKER_VERS}" | head -n1)
-          CHART_VER=$(sed -n 's/^version:[[:space:]]*//p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1 | tr -d '"'\''')
-          CHART_APP_VER=$(sed -n 's/^appVersion:[[:space:]]*"\(.*\)"/\1/p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1)
-          VALUES_TAG=$(sed -n 's/^[[:space:]]*tag:[[:space:]]*"\(.*\)"/\1/p' deploy/helm/doris-es-proxy/values.yaml | head -n1)
-          K8S_TAG=$(sed -n 's/^[[:space:]]*image:[[:space:]]*.*:\([^[:space:]]*\)/\1/p' deploy/kubernetes/doris-es-proxy.yaml | head -n1)
-          echo "Tag=${TAG} main=${MAIN_VER} Dockerfile=${DOCKER_VER} Chart.version=${CHART_VER} Chart.appVersion=${CHART_APP_VER} values.tag=${VALUES_TAG} k8s=${K8S_TAG}"
-          [ "${MAIN_VER}" = "${TAG}" ] || { echo "main.go version mismatch: ${MAIN_VER} != ${TAG}"; exit 1; }
-          [ "${DOCKER_VER}" = "${TAG}" ] || { echo "Dockerfile ARG VERSION mismatch: ${DOCKER_VER} != ${TAG}"; exit 1; }
-          [ "${CHART_VER}" = "${TAG_VER}" ] || { echo "Chart.yaml version mismatch: ${CHART_VER} != ${TAG_VER}"; exit 1; }
-          [ "${CHART_APP_VER}" = "${TAG}" ] || { echo "Chart.yaml appVersion mismatch: ${CHART_APP_VER} != ${TAG}"; exit 1; }
-          [ "${K8S_TAG}" = "${TAG}" ] || { echo "doris-es-proxy.yaml image tag mismatch: ${K8S_TAG} != ${TAG}"; exit 1; }
-          if [ -n "${VALUES_TAG}" ] && [ "${VALUES_TAG}" != "${TAG}" ]; then
-            echo "values.yaml image.tag mismatch: ${VALUES_TAG} != ${TAG}"
-            exit 1
-          fi
+        run: bash scripts/check-version-parity.sh "${TAG}"
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -171,6 +151,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
           helm lint --strict deploy/helm/doris-es-proxy
@@ -178,3 +159,11 @@ jobs:
           helm package deploy/helm/doris-es-proxy -d dist/charts
           echo "${GHCR_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           helm push dist/charts/doris-es-proxy-*.tgz "oci://ghcr.io/${REPO_LOWER}/charts"
+          gh release upload "${GITHUB_REF_NAME}" dist/charts/doris-es-proxy-*.tgz --clobber
+
+      - name: Attest Helm Chart Provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/charts/doris-es-proxy-*.tgz

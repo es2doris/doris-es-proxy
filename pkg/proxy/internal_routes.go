@@ -800,25 +800,11 @@ func (s *Server) handleUpdateDesiredNodesR67(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-func splitCommaParamsR67(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var out []string
-	for _, part := range strings.Split(raw, ",") {
-		p := strings.TrimSpace(part)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func (s *Server) handlePrevalidateNodeRemovalR67(w http.ResponseWriter, r *http.Request) {
 	qv := requestQueryValuesR67(r)
-	names := splitCommaParamsR67(qv.Get("names"))
-	ids := splitCommaParamsR67(qv.Get("ids"))
-	externalIDs := splitCommaParamsR67(qv.Get("external_ids"))
+	names := splitMLCommaList(qv.Get("names"))
+	ids := splitMLCommaList(qv.Get("ids"))
+	externalIDs := splitMLCommaList(qv.Get("external_ids"))
 
 	hasNames := qv.Has("names") && len(names) > 0
 	hasIDs := qv.Has("ids") && len(ids) > 0
@@ -950,7 +936,7 @@ func (s *Server) handlePrevalidateNodeRemovalR67(w http.ResponseWriter, r *http.
 func extractPrevalidateStringListR67(raw any) ([]string, bool) {
 	switch v := raw.(type) {
 	case string:
-		out := splitCommaParamsR67(v)
+		out := splitMLCommaList(v)
 		return out, len(out) > 0
 	case []any:
 		out := make([]string, 0, len(v))

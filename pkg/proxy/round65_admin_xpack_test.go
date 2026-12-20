@@ -80,24 +80,6 @@ func TestRound65_SnapshotRepoURLSecurityAndFS(t *testing.T) {
 	}
 	filePrefix := "file:///" + strings.TrimPrefix(filepath.ToSlash(pathRepoDir), "/") + "/"
 
-	// extractConfiguredPathReposLockedR65 supports []string, []any, comma string, nested {path:{repo:...}}
-	for _, tc := range []struct {
-		name     string
-		settings map[string]any
-		wantLen  int
-	}{
-		{"flat_string_slice", map[string]any{"path.repo": []string{pathRepoDir, safeSubDir}}, 2},
-		{"flat_any_slice", map[string]any{"path.repo": []any{pathRepoDir}}, 1},
-		{"flat_comma_str", map[string]any{"path.repo": pathRepoDir + "," + safeSubDir}, 2},
-		{"nested_map", map[string]any{"path": map[string]any{"repo": []any{pathRepoDir}}}, 1},
-		{"empty", map[string]any{}, 0},
-	} {
-		got := extractConfiguredPathReposLockedR65(tc.settings)
-		if len(got) != tc.wantLen {
-			t.Fatalf("%s: expected %d path.repo roots, got %d (%v)", tc.name, tc.wantLen, len(got), got)
-		}
-	}
-
 	pathRepos := []string{resolvedRoot}
 	allowed := []string{
 		"http://snapshot.test*",

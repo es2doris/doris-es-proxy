@@ -120,38 +120,7 @@ func resolvePushdownRangeFieldR72(col string, lit any, colTypes map[string]strin
 	return "", false
 }
 
-func convertESQLLikeToLuceneWildcardR72(pat string) string {
-	var b strings.Builder
-	b.Grow(len(pat) + 4)
-	escaped := false
-	for i := 0; i < len(pat); i++ {
-		ch := pat[i]
-		if escaped {
-			if ch == '*' || ch == '?' || ch == '\\' {
-				b.WriteByte('\\')
-			}
-			b.WriteByte(ch)
-			escaped = false
-			continue
-		}
-		switch ch {
-		case '\\':
-			escaped = true
-		case '*', '%':
-			b.WriteByte('*')
-		case '?', '_':
-			b.WriteByte('?')
-		default:
-			b.WriteByte(ch)
-		}
-	}
-	if escaped {
-		b.WriteString(`\\`)
-	}
-	return b.String()
-}
-
-func convertSQLLikeToLuceneWildcardR72(pat string) string {
+func convertLikeToLuceneWildcardR72(pat string, treatGlobWildcards bool) string {
 	var b strings.Builder
 	b.Grow(len(pat) + 4)
 	escaped := false
@@ -172,9 +141,18 @@ func convertSQLLikeToLuceneWildcardR72(pat string) string {
 			b.WriteByte('*')
 		case '_':
 			b.WriteByte('?')
-		case '*', '?':
-			b.WriteByte('\\')
-			b.WriteByte(ch)
+		case '*':
+			if treatGlobWildcards {
+				b.WriteByte('*')
+			} else {
+				b.WriteString(`\*`)
+			}
+		case '?':
+			if treatGlobWildcards {
+				b.WriteByte('?')
+			} else {
+				b.WriteString(`\?`)
+			}
 		default:
 			b.WriteByte(ch)
 		}
@@ -513,7 +491,7 @@ func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
 				if !okS {
 					return nil, false
 				}
-				return buildLikeDSLPredicateWithConverterR72(col, patStr, true, p.summary.colTypes, convertESQLLikeToLuceneWildcardR72)
+				return buildLikeDSLPredicateWithConverterR72(col, patStr, true, p.summary.colTypes, func(pat string) string { return convertLikeToLuceneWildcardR72(pat, true) })
 			}
 			if p.matchIdentCI("RLIKE") {
 				patVal, okPat := p.parseScalarLiteral()
@@ -540,7 +518,7 @@ func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
 			if !okS {
 				return nil, false
 			}
-			return buildLikeDSLPredicateWithConverterR72(col, patStr, false, p.summary.colTypes, convertESQLLikeToLuceneWildcardR72)
+			return buildLikeDSLPredicateWithConverterR72(col, patStr, false, p.summary.colTypes, func(pat string) string { return convertLikeToLuceneWildcardR72(pat, true) })
 		}
 		if p.matchIdentCI("RLIKE") {
 			patVal, okPat := p.parseScalarLiteral()
@@ -1102,7 +1080,6 @@ func translateSQLExprToESDSLR72(expr sqlExpr, mappedFields map[string]string) (c
 func extractSingleFieldLeafForNot3VLR79(m map[string]any) (string, bool) {
 	for _, key := range []string{
 		"term", "terms", "range", "prefix", "wildcard", "regexp",
-		"match", "match_phrase", "match_phrase_prefix", "match_bool_prefix",
 	} {
 		if inner, ok := m[key].(map[string]any); ok && len(inner) == 1 && len(m) == 1 {
 			for field := range inner {
@@ -1376,7 +1353,7 @@ func translateSQLExprToESDSLDepthR74(expr sqlExpr, mappedFields map[string]strin
 						if q, ok := buildRegexDSLPredicateR77(c.name, patStr, e.negate, mappedFields); ok {
 							return []any{q}, true
 						}
-					} else if q, ok := buildLikeDSLPredicateWithConverterCaseR75(c.name, patStr, e.negate, e.caseInsensitive, mappedFields, convertSQLLikeToLuceneWildcardR72); ok {
+					} else if q, ok := buildLikeDSLPredicateWithConverterCaseR75(c.name, patStr, e.negate, e.caseInsensitive, mappedFields, func(pat string) string { return convertLikeToLuceneWildcardR72(pat, false) }); ok {
 						return []any{q}, true
 					}
 				}

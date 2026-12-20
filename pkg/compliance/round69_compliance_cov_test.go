@@ -53,7 +53,7 @@ func TestRound69Cov2Compliance_ExecAssertionsAndHelpers(t *testing.T) {
 
 	ctx := newRunnerContext(ts.Client(), ts.URL)
 	ctx.targetVersion = "8.15.5"
-	ctx.setBasicAuth("elastic", "secret")
+	ctx.setDefaultAuthHeader(basicAuthHeaderValue("elastic", "secret"))
 
 	// 1. execIsAfter: invalid pairs, _arbitrary_key_ missing/fail/pass, normal missing/pass/fail
 	if err := ctx.execIsAfter("not-a-map"); err == nil {

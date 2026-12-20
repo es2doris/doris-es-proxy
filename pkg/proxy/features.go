@@ -2621,6 +2621,10 @@ func stampIndexedAtOnShreddedRowR79(shredded []byte, ts string) []byte {
 }
 
 func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSchema) (time.Time, string) {
+	return s.nextBackfillCutoffForIDsR84(ctx, sc, nil)
+}
+
+func (s *Server) nextBackfillCutoffForIDsR84(ctx context.Context, sc *schema.IndexSchema, ids []string) (time.Time, string) {
 	ts := time.Now().UTC().Add(time.Millisecond).Truncate(time.Millisecond)
 	if s != nil && sc != nil {
 		if rb, ok := s.backend.(SQLRowsBackend); ok {
@@ -2631,8 +2635,18 @@ func (s *Server) nextBackfillCutoffR80(ctx context.Context, sc *schema.IndexSche
 			safeDB := escapeDorisDBIdent(dbName)
 			safeTable := sanitizeAndEscapeDorisIdent(sc.DorisTable)
 			if safeDB != "" && safeTable != "" {
-				// #nosec G201 -- identifiers sanitized via escapeDorisDBIdent/sanitizeAndEscapeDorisIdent
-				q := fmt.Sprintf("SELECT MILLISECONDS_ADD(GREATEST(CURRENT_TIMESTAMP(3), COALESCE(MAX(`_indexed_at`), CAST('1970-01-01 00:00:00.000' AS DATETIMEV2(3)))), 1) AS `cutoff` FROM `%s`.`%s`", safeDB, safeTable)
+				whereClause := ""
+				if len(ids) > 0 && len(ids) <= 1024 {
+					quoted := make([]string, 0, len(ids))
+					for _, id := range ids {
+						escaped := strings.ReplaceAll(id, `\`, `\\`)
+						escaped = strings.ReplaceAll(escaped, `'`, `''`)
+						quoted = append(quoted, "'"+escaped+"'")
+					}
+					whereClause = " WHERE `_id` IN (" + strings.Join(quoted, ",") + ")"
+				}
+				// #nosec G201 -- identifiers sanitized via escapeDorisDBIdent/sanitizeAndEscapeDorisIdent and IDs escaped via quoteDorisSQLString
+				q := fmt.Sprintf("SELECT MILLISECONDS_ADD(GREATEST(CURRENT_TIMESTAMP(3), COALESCE(MAX(`_indexed_at`), CAST('1970-01-01 00:00:00.000' AS DATETIMEV2(3)))), 1) AS `cutoff` FROM `%s`.`%s`%s", safeDB, safeTable, whereClause)
 				if rows, err := rb.QueryRows(ctx, q); err == nil && len(rows) > 0 {
 					raw := rows[0]["cutoff"]
 					switch v := raw.(type) {
@@ -2728,6 +2742,7 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 	queryCtx := backfillQueryCtxR79(ctx, newSchema)
 	needsPrune := backfillNeedsPostPruneR79(newSchema)
 	var searchAfter []any
+	var seenIDs map[string]struct{}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -2748,10 +2763,33 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		lastCursorID := hits[len(hits)-1].ID
 		rawHitCount := len(hits)
 		hits = dedupBackfillHitsByIDR80(hits)
+		if seenIDs == nil {
+			seenIDs = make(map[string]struct{}, len(hits))
+		}
+		uniqHits := hits[:0]
+		for _, h := range hits {
+			if _, dup := seenIDs[h.ID]; dup {
+				continue
+			}
+			seenIDs[h.ID] = struct{}{}
+			uniqHits = append(uniqHits, h)
+		}
+		hits = uniqHits
+		if len(hits) == 0 {
+			if rawHitCount < batchSize {
+				return
+			}
+			searchAfter = []any{lastCursorID}
+			continue
+		}
 		var batchTS time.Time
 		var batchTSStr string
 		if needsPrune {
-			batchTS, batchTSStr = s.nextBackfillCutoffR80(ctx, newSchema)
+			batchIDs := make([]string, len(hits))
+			for i, h := range hits {
+				batchIDs[i] = h.ID
+			}
+			batchTS, batchTSStr = s.nextBackfillCutoffForIDsR84(ctx, newSchema, batchIDs)
 		}
 		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
@@ -3951,6 +3989,10 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		found = false
 		hit = nil
 	}
+	if found && hit != nil && aliasFilter != nil && !s.docMatchesAliasFilterWithSchema(r.Context(), indexName, idxSchema, docID, hit.EffectiveSource(), aliasFilter) {
+		found = false
+		hit = nil
+	}
 	if found && hit != nil {
 		hitSlice := []HitRow{*hit}
 		if rtErr := s.EvalRuntimeMappingsOnHitRowsTopologicalRound61(r, idxSchema, resolvedReq.RuntimeMappings, hitSlice); rtErr != nil {
@@ -3959,7 +4001,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		*hit = hitSlice[0]
 	}
-	if !found || hit == nil || (aliasFilter != nil && !s.docMatchesAliasFilterWithSchema(r.Context(), indexName, idxSchema, docID, hit.EffectiveSource(), aliasFilter)) {
+	if !found || hit == nil {
 		nfResp := map[string]any{
 			"_index":  indexName,
 			"_id":     docID,
@@ -5165,7 +5207,7 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 				cleanCfg := make(map[string]any, len(s.enrichPolicies[k]))
 				for ck, cv := range s.enrichPolicies[k] {
 					if !strings.HasPrefix(ck, "__") {
-						cleanCfg[ck] = cv
+						cleanCfg[ck] = deepCloneAnyR68(cv)
 					}
 				}
 				policies = append(policies, map[string]any{

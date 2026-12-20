@@ -674,14 +674,14 @@ func TestRound61_CoverageJSONNumQuantilesPartitionsVectorsIntervalsAndMLT(t *tes
 		t.Fatalf("unexpected mltFull plan (err=%v): %s", err, mltPlan.HitsSQL)
 	}
 
-	// 8. LowerRetrieverToSearchRequest, FormatSemverSortKey, CompareSemverStrings, isMappedField
+	// 8. esast.LowerRetrieverToSearchRequest, formatSemverBoundKey, CompareSemverStrings, isMappedField
 	var retReq esast.SearchRequest
 	_ = json.Unmarshal([]byte(`{"retriever":{"standard":{"query":{"term":{"category":"news"}}}}}`), &retReq)
-	LowerRetrieverToSearchRequest(&retReq)
+	esast.LowerRetrieverToSearchRequest(&retReq)
 	if retReq.Query == nil {
-		t.Fatalf("expected LowerRetrieverToSearchRequest to populate Query")
+		t.Fatalf("expected esast.LowerRetrieverToSearchRequest to populate Query")
 	}
-	if FormatSemverSortKey("1.0.0-alpha.1+build123") >= FormatSemverSortKey("1.0.0") || CompareSemverStrings("1.0.0-alpha", "1.0.0") >= 0 {
+	if formatSemverBoundKey("1.0.0-alpha.1+build123") >= formatSemverBoundKey("1.0.0") || CompareSemverStrings("1.0.0-alpha", "1.0.0") >= 0 {
 		t.Fatalf("unexpected SemVer comparison")
 	}
 	if !tr.isMappedField("title") || !tr.isMappedField("title.keyword") || tr.isMappedField("totally_unmapped_xyz") {

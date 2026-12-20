@@ -372,8 +372,8 @@ func TestRound81CovCore_SQLBackendHelpersAndTelemetry(t *testing.T) {
 		t.Fatalf("expected CheckClusterHealth error when SHOW BACKENDS fails")
 	}
 
-	// queryWithMissingColumnFallback / WithMetaR80 / WithFullMetaR81
-	rows, err := be.queryWithMissingColumnFallback(context.Background(), []string{
+	// queryWithMissingColumnFallbackWithMetaR80 / WithFullMetaR81
+	rows, _, err := be.queryWithMissingColumnFallbackWithMetaR80(context.Background(), []string{
 		"",
 		"SELECT CAST(`_doc` AS STRING) FROM t",
 		"SELECT `_id` FROM t WHERE `__DORIS_DELETE_SIGN__` = 0",
@@ -574,7 +574,7 @@ func TestRound81CovCore_BM25CacheAndAggsNeedScore(t *testing.T) {
 	srv.SetBM25MaxRows(100)
 	srv.bm25Cache.forcePrecount.Store(true)
 	srv.bm25Cache.markUnderRowCap("stale_u", 5, time.Now())
-	srv.bm25Cache.invalidateAll()
+	srv.bm25Cache.invalidateTableWithOptions("", "stale_u", true)
 
 	// Precount error
 	precountErr.Store(true)
@@ -793,7 +793,7 @@ func TestRound81CovCore_CoalescerAndQueryResultCache(t *testing.T) {
 	}
 	dCtx, dCancel := deriveCoalescerFlushContextWithTimeout(context.Background(), 0)
 	dCancel()
-	dCtx2, dCancel2 := deriveCoalescerFlushContext(context.Background())
+	dCtx2, dCancel2 := deriveCoalescerFlushContextWithTimeout(context.Background(), 60*time.Second)
 	dCancel2()
 	_ = dCtx
 	_ = dCtx2

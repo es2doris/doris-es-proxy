@@ -190,9 +190,8 @@ func TestRound77ExecDoRunnerAndTransformEdgeCases(t *testing.T) {
 		t.Fatalf("expected http.NewRequest error for invalid method")
 	}
 
-	// nil receiver safety for setBasicAuth / setDefaultAuthHeader.
+	// nil receiver safety for setDefaultAuthHeader.
 	var nilCtx *runnerContext
-	nilCtx.setBasicAuth("u", "p")
 	nilCtx.setDefaultAuthHeader("Bearer tok")
 
 	// evalTransformExpr uncovered branches.

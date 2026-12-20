@@ -60,7 +60,7 @@ func TestRound67_DefaultAuthHeaderInjectionOverrideAndCleanup(t *testing.T) {
 	}
 
 	ctx := newRunnerContext(ts.Client(), ts.URL)
-	ctx.setBasicAuth(DefaultFixtureAuthUser, DefaultFixtureAuthPass)
+	ctx.setDefaultAuthHeader(basicAuthHeaderValue(DefaultFixtureAuthUser, DefaultFixtureAuthPass))
 
 	// 1. Default auth injected when no explicit Authorization header is supplied.
 	if status, _, err := ctx.rawHTTP(http.MethodGet, "/_cluster/health", nil, nil, nil); err != nil || status != http.StatusOK {

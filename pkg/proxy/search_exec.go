@@ -827,11 +827,19 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 				"nested_path":       fb.NestedPath,
 			}
 		}
+		ddlSchema := idxSchema.CloneIndexSchema()
+		if hasFLSRule && ddlSchema != nil {
+			for esPath := range ddlSchema.Fields {
+				if !flsRuleAllowsFieldR74(esPath, rule) {
+					delete(ddlSchema.Fields, esPath)
+				}
+			}
+		}
 		entry := map[string]any{
 			"index":                    indexName,
 			"doris_database":           idxSchema.DorisDB,
 			"doris_table":              idxSchema.DorisTable,
-			"create_table_ddl":         schema.GenerateCreateTableDDLWithOptions(idxSchema.CloneIndexSchema(), s.DorisDDLOptions()),
+			"create_table_ddl":         schema.GenerateCreateTableDDLWithOptions(ddlSchema, s.DorisDDLOptions()),
 			"hits_sql":                 plan.HitsSQL,
 			"hits_sql_normalized":      NormalizeDorisSQL(plan.HitsSQL),
 			"aggs_sql":                 plan.AggsSQL,
@@ -1801,6 +1809,7 @@ func (s *Server) executeSearchRequest(
 	}
 	shardReqCacheEnabled := s.isShardRequestCacheEnabledForSearchR63(httpReq, targets, req, rawSearchBody, aliasHasNow, bypassCache)
 	var shardReqCacheKey string
+	var shardReqCacheStartGen uint64
 	var queryCacheAuthScope string
 	var queryCacheDigest QueryCacheDigestKeyR80
 	var preAuthDigest string
@@ -1808,6 +1817,7 @@ func (s *Server) executeSearchRequest(
 		preAuthDigest = execMeta.precomputedAuthDigest
 	}
 	if shardReqCacheEnabled {
+		shardReqCacheStartGen = s.shardRequestCacheGenR84()
 		shardReqCacheKey = s.buildShardRequestCacheKeyWithAuthR71(httpReq, preAuthDigest, cacheTargets, targets, req, rawSearchBody)
 		if cachedRaw, cachedUnindexed, hit := s.lookupAndRecordShardRequestCacheRawR77(shardReqCacheKey, targets); hit {
 			if len(cachedUnindexed) > 0 && len(targets) > 0 {
@@ -2095,6 +2105,15 @@ func (s *Server) executeSearchRequest(
 				}
 			}
 		}
+		var indexRTNames map[string]struct{}
+		if rawIdxSchema != nil && rawIdxSchema.RawMapping != nil && len(rawIdxSchema.RawMapping.Runtime) > 0 {
+			indexRTNames = make(map[string]struct{}, len(rawIdxSchema.RawMapping.Runtime))
+			for rk := range rawIdxSchema.RawMapping.Runtime {
+				if rk != "" {
+					indexRTNames[rk] = struct{}{}
+				}
+			}
+		}
 		if needsRuntimeScriptEval {
 			zero := 0
 			fetchAll := 10000
@@ -2229,7 +2248,7 @@ func (s *Server) executeSearchRequest(
 		if hasRuntimeMappings || idxNeedsSpatial {
 			if af := aliasFilters[indexName]; af != nil &&
 				!queryHasRuntimeScript(af) &&
-				!queryUsesRuntimeFieldR77(af, rtNames) &&
+				!queryUsesRuntimeFieldR77(af, indexRTNames) &&
 				!queryHasSpatialLeafR64(af) &&
 				!queryNeedsRuntimeSpatialEvalR64(af, idxSchema) {
 				subReqPtr = applyIndexAliasFilter(&subReq, af)
@@ -2495,6 +2514,15 @@ func (s *Server) executeSearchRequest(
 			}
 		}
 		if hasRuntimeMappings {
+			if af := aliasFilters[indexName]; af != nil && !queryUsesRuntimeFieldR77(af, indexRTNames) && !queryHasRuntimeScript(af) && len(hits) > 0 {
+				kept := make([]HitRow, 0, len(hits))
+				for _, h := range hits {
+					if s.docMatchesAliasFilterWithSchema(ctx, indexName, idxSchema, h.ID, h.EffectiveSource(), af) {
+						kept = append(kept, h)
+					}
+				}
+				hits = kept
+			}
 			if failedScriptSrc, rtErr := s.EvalRuntimeMappingsOnHitRowsLazyR62Search(httpReq, idxSchema, req.RuntimeMappings, req, aliasFilters[indexName], hits); rtErr != nil {
 				if failedScriptSrc != "" {
 					st, payload := FormatScriptFieldsPhaseErrorRound61(indexName, "", failedScriptSrc, rtErr)
@@ -3836,9 +3864,9 @@ func (s *Server) executeSearchRequest(
 	s.applyDynamicFLSOnResponseWithSortAndAggsR69(dlsHTTPReq, targets, resp, extractSearchSortFieldNamesR68(req), req.EffectiveAggs())
 	if shardReqCacheEnabled && partialFailedShards == 0 {
 		if rawBytes, mErr := json.Marshal(resp); mErr == nil {
-			s.storeRawAndRecordShardRequestCacheMissR71(shardReqCacheKey, targets, rawBytes, allUnindexedFields)
-		} else {
-			s.storeAndRecordShardRequestCacheMissR63(shardReqCacheKey, targets, resp, allUnindexedFields)
+			s.storeRawAndRecordShardRequestCacheMissWithGenR84(shardReqCacheKey, targets, rawBytes, allUnindexedFields, shardReqCacheStartGen)
+		} else if encoded, eErr := json.Marshal(resp); eErr == nil {
+			s.storeRawAndRecordShardRequestCacheMissWithGenR84(shardReqCacheKey, targets, encoded, allUnindexedFields, shardReqCacheStartGen)
 		}
 	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
 		if queryCacheDigest.Valid {
@@ -4617,6 +4645,12 @@ func hitIsAfterSearchAfter(h HitRow, sorts []esast.SortSpec, searchAfter []any, 
 			}
 		}
 		if strVal, ok := vb.(string); ok {
+			if iv, err := strconv.ParseInt(strings.TrimSpace(strVal), 10, 64); err == nil {
+				switch va.(type) {
+				case int64, int, int32, uint64, float64:
+					vb = iv
+				}
+			}
 			if strings.EqualFold(s.Entry.Type, "boolean") {
 				switch strings.ToLower(strings.TrimSpace(strVal)) {
 				case "true", "1":

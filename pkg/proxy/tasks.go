@@ -1108,48 +1108,6 @@ func (s *Server) handleTaskRethrottleRound60(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-func parseSlicesCountRound60(r *http.Request, bodySlices any) (int, error) {
-	var raw any
-	if r != nil && r.URL != nil && r.URL.Query().Has("slices") {
-		raw = r.URL.Query().Get("slices")
-	} else if bodySlices != nil {
-		raw = bodySlices
-	}
-	if raw == nil {
-		return 1, nil
-	}
-	switch v := raw.(type) {
-	case string:
-		st := strings.TrimSpace(v)
-		if st == "auto" {
-			return 2, nil
-		}
-		n, err := strconv.Atoi(st)
-		if err != nil || n <= 0 {
-			return 0, fmt.Errorf("slices must be a positive integer or \"auto\", got [%s]", v)
-		}
-		return n, nil
-	case json.Number:
-		n, err := v.Int64()
-		if err != nil || n <= 0 {
-			return 0, fmt.Errorf("slices must be a positive integer or \"auto\", got [%s]", v.String())
-		}
-		return int(n), nil
-	case float64:
-		if v != math.Trunc(v) || v <= 0 {
-			return 0, fmt.Errorf("slices must be a positive integer or \"auto\", got [%v]", v)
-		}
-		return int(v), nil
-	case int:
-		if v <= 0 {
-			return 0, fmt.Errorf("slices must be a positive integer or \"auto\", got [%d]", v)
-		}
-		return v, nil
-	default:
-		return 0, fmt.Errorf("slices must be a positive integer or \"auto\", got [%v]", raw)
-	}
-}
-
 func buildByQuerySlicesBreakdown(numSlices, total, updated, created, deleted, versionConflicts, noops, batches int, rps float64) []any {
 	if numSlices <= 1 {
 		return nil

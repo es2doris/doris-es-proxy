@@ -138,6 +138,9 @@ func (s *Server) handleCatDataStreams(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(names)
 	rows := make([]map[string]any, 0, len(names))
 	for _, dsName := range names {
+		if !s.checkItemRBACR68(r, dsName, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+			continue
+		}
 		ds := s.dataStreams[dsName]
 		tsField := "@timestamp"
 		if tfMap, ok := ds["timestamp_field"].(map[string]any); ok {
@@ -439,27 +442,6 @@ func resolveSymlinkBestEffortDepthR65(rawPath string, depth int) (string, error)
 		cur = parent
 	}
 	return "", fmt.Errorf("unable to resolve path [%s]", rawPath)
-}
-
-func extractConfiguredPathReposLockedR65(settings map[string]any) []string {
-	rawRoots := extractSettingStringsLockedR65(settings, "path.repo")
-	if len(rawRoots) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(rawRoots))
-	out := make([]string, 0, len(rawRoots))
-	for _, r := range rawRoots {
-		resolved, err := resolveSymlinkBestEffortR65(r)
-		if err != nil || resolved == "" {
-			continue
-		}
-		if _, dup := seen[resolved]; dup {
-			continue
-		}
-		seen[resolved] = struct{}{}
-		out = append(out, resolved)
-	}
-	return out
 }
 
 func isPathContainedR65(targetPath, rootDir string) bool {
@@ -2079,9 +2061,25 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 	var savedSchemas map[string]*schema.IndexSchema
 	if repoExists && s.snapshots[repo] != nil {
 		if rawSnap := s.snapshots[repo][snap]; rawSnap != nil {
-			rawSnapRef = rawSnap
-			savedSchemas, _ = rawSnap["__schemas"].(map[string]*schema.IndexSchema)
-			snapObj = cloneSnapshotWithoutInternal(rawSnap)
+			clonedRaw := make(map[string]any, len(rawSnap))
+			for rk, rv := range rawSnap {
+				if rk == "__schemas" {
+					if sm, okS := rv.(map[string]*schema.IndexSchema); okS {
+						smCopy := make(map[string]*schema.IndexSchema, len(sm))
+						for sk, sc := range sm {
+							if sc != nil {
+								smCopy[sk] = sc.CloneIndexSchema()
+							}
+						}
+						savedSchemas = smCopy
+						clonedRaw[rk] = smCopy
+					}
+					continue
+				}
+				clonedRaw[rk] = deepCloneAnyR68(rv)
+			}
+			rawSnapRef = clonedRaw
+			snapObj = cloneSnapshotWithoutInternal(clonedRaw)
 		}
 	}
 	s.mu.RUnlock()
