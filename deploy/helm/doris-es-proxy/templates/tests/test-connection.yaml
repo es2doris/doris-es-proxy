@@ -28,6 +28,11 @@ metadata:
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   restartPolicy: Never
+  automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken | default false }}
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   securityContext:
     {{- toYaml .Values.podSecurityContext | nindent 4 }}
   containers:
@@ -37,6 +42,9 @@ spec:
       command:
         - /doris-es-proxy
         - probe
+        {{- if .Values.tls.enabled }}
+        - --insecure
+        {{- end }}
         - "{{ if .Values.tls.enabled }}https{{ else }}http{{ end }}://{{ include "doris-es-proxy.fullname" . }}:{{ .Values.service.port }}/healthz"
       securityContext:
         {{- toYaml .Values.securityContext | nindent 8 }}

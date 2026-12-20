@@ -18,16 +18,18 @@
 
 set -euo pipefail
 
+files=()
 if [ "$#" -gt 0 ]; then
   files=("$@")
 else
-  mapfile -t files < <(git ls-files '*.go' '*.yml' '*.yaml' '*.sh')
+  while IFS= read -r line; do
+    [ -n "$line" ] && files+=("$line")
+  done < <(git ls-files '*.go' '*.yml' '*.yaml' '*.sh')
 fi
 
 missing=0
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
-  case "$f" in deploy/helm/doris-es-proxy/templates/*) continue ;; esac
   if ! head -n 10 "$f" | grep -q "Apache License, Version 2.0"; then
     echo "Missing ASF-2.0 header: $f"
     missing=1

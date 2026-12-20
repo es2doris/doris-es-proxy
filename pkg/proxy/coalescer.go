@@ -306,10 +306,6 @@ func deriveCoalescerFlushContextWithTimeout(ctx context.Context, timeout time.Du
 	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }
 
-func deriveCoalescerFlushContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return deriveCoalescerFlushContextWithTimeout(ctx, 60*time.Second)
-}
-
 func (c *StreamLoadCoalescer) deriveFlushContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return deriveCoalescerFlushContextWithTimeout(ctx, c.effectiveFlushTimeout())
 }
@@ -1210,16 +1206,35 @@ func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesc
 	} else {
 		c.mu.Lock()
 	}
+	var directPayload []byte
 	var buf bytes.Buffer
-	if b.buf.Len()+b.totalBytes > 0 {
-		buf.Grow(b.buf.Len() + b.totalBytes)
+	if b.buf.Len() == 0 {
+		nonCanceled := 0
+		var onlySub *coalesceSubmission
+		for _, sub := range b.submissions {
+			if !sub.canceled && len(sub.data) > 0 {
+				nonCanceled++
+				onlySub = sub
+				if nonCanceled > 1 {
+					break
+				}
+			}
+		}
+		if nonCanceled == 1 && onlySub != nil {
+			directPayload = onlySub.data
+		}
 	}
-	if b.buf.Len() > 0 {
-		buf.Write(b.buf.Bytes())
-	}
-	for _, sub := range b.submissions {
-		if !sub.canceled {
-			buf.Write(sub.data)
+	if directPayload == nil {
+		if b.buf.Len()+b.totalBytes > 0 {
+			buf.Grow(b.buf.Len() + b.totalBytes)
+		}
+		if b.buf.Len() > 0 {
+			buf.Write(b.buf.Bytes())
+		}
+		for _, sub := range b.submissions {
+			if !sub.canceled {
+				buf.Write(sub.data)
+			}
 		}
 	}
 	b.submissions = nil
@@ -1228,6 +1243,11 @@ func (c *StreamLoadCoalescer) executeBatch(ctx context.Context, sh *tableCoalesc
 		sh.mu.Unlock()
 	} else {
 		c.mu.Unlock()
+	}
+	if directPayload != nil {
+		atomic.AddInt64(&c.coalescedFlushes, 1)
+		b.err = c.loadFn(ctx, table, directPayload, syncRefresh)
+		return
 	}
 	if buf.Len() == 0 {
 		return
@@ -1716,10 +1736,6 @@ func formatResponseShapingQueryParamsForCacheR67(q url.Values) string {
 		}
 	}
 	return sb.String()
-}
-
-func buildQueryCacheKeyWithAuth(targets []string, req *esast.SearchRequest, authScope string) (string, bool) {
-	return buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, 0, nil)
 }
 
 func buildQueryCacheKeyWithAuthAndParams(

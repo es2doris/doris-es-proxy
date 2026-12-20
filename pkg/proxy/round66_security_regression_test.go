@@ -372,7 +372,7 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 			{"add":{"index":"cat_shared","alias":"alias_globex","filter":{"term":{"tenant":"globex"}}}}
 		]}`},
 		{http.MethodPost, "/_security/role/acme_role", `{"indices":[{"names":["alias_acme"],"privileges":["read"]}]}`},
-		{http.MethodPost, "/_security/role/dls_all_role", `{"indices":[{"names":["cat_shared"],"privileges":["read"],"query":{"match_all":{}}}]}`},
+		{http.MethodPost, "/_security/role/dls_all_role", `{"cluster":["manage_own_api_key"],"indices":[{"names":["cat_shared"],"privileges":["read"],"query":{"match_all":{}}}]}`},
 		{http.MethodPost, "/_security/user/acme_user", `{"password":"acme-pw","roles":["acme_role"]}`},
 		{http.MethodPost, "/_security/user/cat_user", `{"password":"cat-pw","roles":["dls_all_role"]}`},
 		{http.MethodPost, "/_security/user/disabled_u", `{"password":"dis-pw","enabled":false,"roles":["superuser"]}`},

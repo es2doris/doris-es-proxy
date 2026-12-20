@@ -727,7 +727,11 @@ func (s *Server) applyDorisDDLOptionsToSchema(sch *schema.IndexSchema) {
 	if strings.TrimSpace(sch.TableKeyModel) == "" && strings.TrimSpace(opts.TableKeyModel) != "" {
 		sch.TableKeyModel = strings.TrimSpace(opts.TableKeyModel)
 	}
-	if opts.ANNEnabled() {
+	effOpts := opts
+	if strings.TrimSpace(sch.TableKeyModel) != "" {
+		effOpts.TableKeyModel = strings.TrimSpace(sch.TableKeyModel)
+	}
+	if effOpts.ANNEnabled() {
 		sch.VectorANNActive = true
 		sch.VectorNormalizeCosine = true
 	}
@@ -4005,7 +4009,12 @@ func (s *Server) handleILMExplain(w http.ResponseWriter, r *http.Request) {
 		}
 		targets = validTargets
 	} else {
-		targets = s.collectAllILMExplainTargetsR64()
+		allTargets := s.collectAllILMExplainTargetsR64()
+		for _, t := range allTargets {
+			if s.checkItemRBACR68(r, t, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+				targets = append(targets, t)
+			}
+		}
 	}
 	indices := make(map[string]any, len(targets))
 	s.mu.RLock()
@@ -5652,6 +5661,10 @@ func (s *Server) handleHeadIndex(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		if !s.checkItemRBACR68(r, raw, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -5694,6 +5707,27 @@ func (s *Server) handleHeadIndex(w http.ResponseWriter, r *http.Request) {
 		matched++
 	}
 	s.mu.RUnlock()
+	if matched > 0 {
+		authMatched := 0
+		for _, t := range targets {
+			if !concreteTargets[t] {
+				s.mu.RLock()
+				isClosed := s.closedIndices[t]
+				isHidden := s.isIndexExplicitlyHiddenLocked(t)
+				s.mu.RUnlock()
+				if (isClosed && !ewClosed) || (!isClosed && !ewOpen) {
+					continue
+				}
+				if isHidden && !ewHidden && !isBackingIndexAllowedWithoutHiddenR63(s, raw, t) {
+					continue
+				}
+			}
+			if s.checkItemRBACR68(r, t, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+				authMatched++
+			}
+		}
+		matched = authMatched
+	}
 	if matched == 0 {
 		w.WriteHeader(http.StatusNotFound)
 		return

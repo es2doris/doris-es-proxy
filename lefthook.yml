@@ -32,7 +32,7 @@ pre-commit:
 
     golangci-lint:
       glob: "*.go"
-      run: GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=5m ./...
+      run: GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=10m ./...
 
     actionlint:
       glob: ".github/workflows/*.{yml,yaml}"

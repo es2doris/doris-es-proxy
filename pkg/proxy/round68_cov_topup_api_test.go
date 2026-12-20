@@ -279,7 +279,7 @@ func TestRound68TopAPI_SecurityAPIUncoveredBranches(t *testing.T) {
 	}
 	// Create rich non-superuser roles to exercise Round 57 GET /_security/user/_privileges branches!
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPut, "/_security/role/r_lim", `{
-		"cluster": ["monitor"],
+		"cluster": ["monitor", "manage_own_api_key"],
 		"global": {"application": {"manage": ["*"]}},
 		"run_as": ["u_runas"],
 		"indices": [
@@ -392,10 +392,15 @@ func TestRound68TopAPI_SecurityAPIUncoveredBranches(t *testing.T) {
 	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_security/api_key", `{"name":"k"}`); c != http.StatusUnauthorized {
 		t.Fatalf("expected 401 unauth api_key, got %d", c)
 	}
-	// Exceed caller privileges in role_descriptors (u_lim tries to request cluster:all)
-	if c, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_security/api_key",
-		`{"name":"k-esc","role_descriptors":{"esc":{"cluster":["all"]}}}`, limHdr); c != http.StatusForbidden {
-		t.Fatalf("expected 403 role_descriptors exceed owner privs, got %d", c)
+	// Exceed caller privileges in role_descriptors: minted key under manage_own_api_key must still be denied cluster:all at runtime.
+	if c, _, escKeyRes, raw := doR68TopAPIHTTP(t, h, http.MethodPost, "/_security/api_key",
+		`{"name":"k-esc","role_descriptors":{"esc":{"cluster":["all"]}}}`, limHdr); c != http.StatusOK || escKeyRes["encoded"] == nil {
+		t.Fatalf("expected 200 creating api_key under manage_own_api_key, got %d %s", c, raw)
+	} else {
+		escHdr := [2]string{"Authorization", "ApiKey " + escKeyRes["encoded"].(string)}
+		if ec, _, _, eraw := doR68TopAPIHTTP(t, h, http.MethodPut, "/_cluster/settings", `{"transient":{}}`, escHdr); ec != http.StatusForbidden {
+			t.Fatalf("expected 403 when minted k-esc attempts cluster:all action, got %d %s", ec, eraw)
+		}
 	}
 	// Create a valid api_key for u_lim
 	c, _, limKeyRes, raw := doR68TopAPIHTTP(t, h, http.MethodPost, "/_security/api_key", `{"name":"lim-key"}`, limHdr)

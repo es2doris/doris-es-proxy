@@ -18,7 +18,7 @@
 package proxy
 
 import (
-	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -111,6 +111,29 @@ func FuzzRound83_IngestEnrichRerouteAndFLSRedaction(f *testing.F) {
 		rule := flsRuleR68{hasGrant: true, grants: []string{grantPat}, excepts: []string{exceptPat}}
 		_ = pruneMappingResponseByFLSR83(m, rule)
 		_ = flsRuleAllowsFieldR74(fieldName, rule)
-		_ = context.Background()
+
+		s := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+		pipe := map[string]any{
+			"processors": []any{
+				map[string]any{
+					"set": map[string]any{"field": "_index", "value": "rerouted_idx"},
+				},
+				map[string]any{
+					"set": map[string]any{"field": "target", "value": fieldName, "ignore_empty_value": true},
+				},
+				map[string]any{
+					"rename": map[string]any{"field": "target", "target_field": "renamed_target", "ignore_missing": true},
+				},
+				map[string]any{
+					"gsub": map[string]any{"field": "renamed_target", "pattern": "[^a-zA-Z0-9_]", "replacement": "_", "ignore_missing": true},
+				},
+			},
+		}
+		rawDoc, err := json.Marshal(map[string]any{"public_tag": grantPat, "secret_tag": exceptPat})
+		if err == nil {
+			_, _, _, _, _, _, _, _, _ = applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(
+				s, pipe, "fuzz-pipe", "src_idx", "doc1", "", rawDoc, false, nil,
+			)
+		}
 	})
 }

@@ -1861,7 +1861,36 @@ func flattenDocFieldValuesRound61(prefix string, m map[string]any, out map[strin
 }
 
 func (s *Server) computeIndexDiskUsageRound61(ctx context.Context, indexName string, human bool) map[string]any {
+	return s.computeIndexDiskUsageWithRequestR84(ctx, nil, indexName, human)
+}
+
+func (s *Server) computeIndexDiskUsageWithRequestR84(ctx context.Context, r *http.Request, indexName string, human bool) map[string]any {
 	docs := s.collectIndexedDocsWithIDsRound61(ctx, indexName, nil)
+	if r != nil && len(docs) > 0 {
+		var dlsFilter *esast.Query
+		if dlsMap := s.applyDynamicDLSFiltersR67(r, []string{indexName}, nil); dlsMap != nil {
+			dlsFilter = dlsMap[indexName]
+		}
+		flsRules := s.resolveFLSRulesForRequestR70(r, []string{indexName})
+		flsRule, hasFLS := flsRules[indexName]
+		if dlsFilter != nil || hasFLS {
+			filtered := docs[:0]
+			for _, d := range docs {
+				if dlsFilter != nil {
+					rawSrc, _ := json.Marshal(d.Source)
+					if !s.docMatchesAliasFilter(ctx, indexName, d.ID, rawSrc, dlsFilter) {
+						continue
+					}
+				}
+				if hasFLS {
+					d.Source = redactDocMapForFLSR70(d.Source, indexName, []string{indexName}, flsRules)
+					_ = flsRule
+				}
+				filtered = append(filtered, d)
+			}
+			docs = filtered
+		}
+	}
 
 	s.mu.RLock()
 	idxSchema := s.indices[indexName]

@@ -764,11 +764,6 @@ func (t *Transpiler) isBoundToNestedCtx(field string, b schema.FieldBinding, nct
 		strings.HasPrefix(effField, nctx.nestedPath+".")
 }
 
-// LowerRetrieverToSearchRequest lowers an ES 8.x top-level `retriever` tree into `query`, `knn`, `sub_searches`, and `rank`.
-func LowerRetrieverToSearchRequest(req *esast.SearchRequest) {
-	esast.LowerRetrieverToSearchRequest(req)
-}
-
 // BuildSearchPlan compiles an Elasticsearch `SearchRequest` into a Doris `ExecutionPlan`.
 func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, error) {
 	t.unindexedFields = make(map[string]bool)
@@ -991,15 +986,12 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	plan := &ExecutionPlan{}
 	if size > 0 {
 		scoreExpr := mainQ.ScoreSQL
-		useDorisScore := len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
+		useDorisScore := !t.activeHasKNN && len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
 			req.MinScore == nil && req.Collapse == nil && req.PIT == nil &&
-			len(req.SearchAfter) == 0 && isScorePrimarySortR81(effSorts)
+			len(req.SearchAfter) == 0 && isScorePrimarySortR81(effSorts) &&
+			!queryHasCustomScoringWrapperR83(req.Query)
 		if useDorisScore {
-			if queryHasCustomScoringWrapperR83(req.Query) {
-				scoreExpr = fmt.Sprintf("COALESCE(score(), 1.0) * (%s)", mainQ.ScoreSQL)
-			} else {
-				scoreExpr = "score()"
-			}
+			scoreExpr = "score()"
 		}
 		escapedDB := schema.EscapeDorisBacktickIdent(t.Schema.DorisDB)
 		escapedTable := schema.EscapeDorisBacktickIdent(t.Schema.DorisTable)
@@ -1119,15 +1111,19 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				// Doris 4.1 Nereids rejects `COUNT(*) OVER()` in the same SELECT block as native `score()`.
 				flatTotalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
 			}
+			scoreSelect := fmt.Sprintf("CAST(%s AS DOUBLE) AS `_score`", scoreExpr)
+			if scoreExpr == "score()" {
+				scoreSelect = "score() AS `_score`"
+			}
 			plan.HitsSQL = fmt.Sprintf(
-				"SELECT `_id`, `_version`, %s, CAST(%s AS DOUBLE) AS `_score`, "+
+				"SELECT `_id`, `_version`, %s, %s, "+
 					"%s "+
 					"FROM `%s`.`%s` "+
 					"WHERE %s "+
 					"ORDER BY %s "+
 					"LIMIT %d OFFSET %d",
 				t.hitsSourceSelectExprR80(),
-				scoreExpr,
+				scoreSelect,
 				flatTotalHitsExpr,
 				escapedDB,
 				escapedTable,
@@ -1349,7 +1345,10 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 		q.Hybrid != nil || q.DisMax != nil {
 		return true
 	}
-	if q.ConstantScore != nil && nonUnitBoostR83(q.ConstantScore.Boost) {
+	if q.ConstantScore != nil {
+		return true
+	}
+	if q.Nested != nil && q.Nested.ScoreMode != "" && !strings.EqualFold(q.Nested.ScoreMode, "avg") {
 		return true
 	}
 	if q.MultiMatch != nil && nonUnitBoostR83(q.MultiMatch.Boost) {

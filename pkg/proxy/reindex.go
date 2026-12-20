@@ -279,6 +279,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", destIndex))
 			return
 		}
+		if destDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{destIndex}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"}); destDLS != nil {
+			if dlsF := destDLS[destIndex]; dlsF != nil {
+				destAliasFilter = combineQueryWithAliasFilter(destAliasFilter, dlsF)
+			}
+		}
 		if s.isIndexClosed(destIndex) {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", destIndex))
 			return
@@ -301,6 +306,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusForbidden, "security_exception",
 				fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", destIndex))
 			return
+		}
+		if destDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{destIndex}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"}); destDLS != nil {
+			if dlsF := destDLS[destIndex]; dlsF != nil {
+				destAliasFilter = combineQueryWithAliasFilter(destAliasFilter, dlsF)
+			}
 		}
 		if st, et, er := s.checkDestAutoCreateIndexExactRound61(destIndex); st != 0 {
 			writeESError(w, st, et, er)
@@ -746,6 +756,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 								fmt.Sprintf("action [%s] is unauthorized for index [%s]", neededAction, resolvedIdx))
 							return
 						}
+						if destDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{resolvedIdx}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"}); destDLS != nil {
+							if dlsF := destDLS[resolvedIdx]; dlsF != nil {
+								resolvedFilter = combineQueryWithAliasFilter(resolvedFilter, dlsF)
+							}
+						}
 						docDestRawIdx = sIdx
 						docDestIdx = resolvedIdx
 						docDestAliasFilter = resolvedFilter
@@ -794,6 +809,11 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 						writeESError(w, http.StatusForbidden, "security_exception",
 							fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", resolvedIdx))
 						return
+					}
+					if destDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{resolvedIdx}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"}); destDLS != nil {
+						if dlsF := destDLS[resolvedIdx]; dlsF != nil {
+							resolvedFilter = combineQueryWithAliasFilter(resolvedFilter, dlsF)
+						}
 					}
 					docDestRawIdx = nextDestIdx
 					docDestIdx = resolvedIdx

@@ -808,7 +808,7 @@ func TestRound83TopupC_IngestPipeline_And_Grok(t *testing.T) {
 	s.aliases["r83tc_pi_al"] = []string{"r83tc_pi_idx"}
 	s.indexCustomSettings["r83tc_pi_idx"] = map[string]any{"default_pipeline": "_none"}
 	s.mu.Unlock()
-	_, _, _, _, _, _ = s.applyEffectiveAndFinalPipelinesWithRouting("r83tc_pi_al", "1", "", "", "", []byte(`{"a":1}`))
+	_, _, _, _, _, _, _, _ = s.applyEffectiveAndFinalPipelinesWithMetaAndTypeR67("r83tc_pi_al", "", "1", "", "", "", []byte(`{"a":1}`))
 
 	// runIngestProcessorListBudgetedR81 with nil steps (L2176-2179).
 	_, _, _ = runIngestProcessorListBudgetedR81(s, map[string]any{"a": 1}, []any{}, 0, nil, nil)

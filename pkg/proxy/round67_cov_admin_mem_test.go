@@ -304,25 +304,7 @@ func r67AMMustHTTP(t *testing.T, h http.Handler, method, path, body string, want
 
 func TestRound67Cov_AdminMem_CatalogSyncerAndBoundedMaps(t *testing.T) {
 	t.Parallel()
-	// 1. Bounded map helpers + catalogJSONEqualR67 + isEmptyCatalogAnyR67 + nil syncer guards
-	strOuter := make(map[string]map[string]string)
-	appendBoundedStringMapEntry(strOuter, "idx", "doc1", "r1", 0)
-	appendBoundedStringMapEntry(strOuter, "idx", "doc2", "r2", 2)
-	appendBoundedStringMapEntry(strOuter, "idx", "doc2", "r2b", 2) // update existing
-	appendBoundedStringMapEntry(strOuter, "idx", "doc3", "r3", 2)  // beyond cap
-	if len(strOuter["idx"]) != 2 {
-		t.Fatalf("unexpected strOuter map: %#v", strOuter["idx"])
-	}
-
-	intOuter := make(map[string]map[string]int64)
-	appendBoundedInt64MapEntry(intOuter, "idx", "d1", 10, 0)
-	appendBoundedInt64MapEntry(intOuter, "idx", "d2", 20, 2)
-	appendBoundedInt64MapEntry(intOuter, "idx", "d2", 25, 2) // update existing
-	appendBoundedInt64MapEntry(intOuter, "idx", "d3", 30, 2) // beyond cap
-	if len(intOuter["idx"]) != 2 {
-		t.Fatalf("unexpected intOuter map: %#v", intOuter["idx"])
-	}
-
+	// 1. catalogJSONEqualR67 + isEmptyCatalogAnyR67 + nil syncer guards
 	if !catalogJSONEqualR67(map[string]any{}, nil) {
 		t.Fatalf("expected empty map and nil equal via isEmptyCatalogAnyR67")
 	}
@@ -625,9 +607,6 @@ func TestRound67Cov_AdminMem_BM25CacheModesAndCorpusScan(t *testing.T) {
 		t.Fatalf("nil Server BM25MaxRows unexpected: %d", nilSrv.BM25MaxRows())
 	}
 	nilSrv.SetBM25MaxRows(123)
-	if nilSrv.formatBM25MetricLabelsSummary() != "50000" {
-		t.Fatalf("nil formatBM25MetricLabelsSummary unexpected: %q", nilSrv.formatBM25MetricLabelsSummary())
-	}
 	for _, tc := range []struct{ in, want string }{
 		{"", BM25ModeAuto},
 		{"AUTO", BM25ModeAuto},
@@ -644,7 +623,6 @@ func TestRound67Cov_AdminMem_BM25CacheModesAndCorpusScan(t *testing.T) {
 	// 2. Cache eviction, over-row cap, table invalidation, cloning
 	c := newBM25CorpusCacheR67()
 	now := time.Now()
-	c.invalidateAll()
 	c.invalidateTable("", "t1")
 	c.invalidateTable("db", "t1")
 	if _, ok := c.getOverRowCap("k", now); ok {
@@ -785,9 +763,6 @@ func TestRound67Cov_AdminMem_BM25CacheModesAndCorpusScan(t *testing.T) {
 	srv.mu.Unlock()
 	srv.invalidateBM25ForIndexR67("articles")
 	srv.invalidateBM25ForIndexR67("nonexistent")
-
-	// Summary labels helper
-	_ = srv.formatBM25MetricLabelsSummary()
 }
 
 func TestRound67Cov_AdminMem_StreamLoadClientEdgePaths(t *testing.T) {

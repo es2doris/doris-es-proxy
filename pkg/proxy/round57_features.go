@@ -1271,19 +1271,6 @@ func parseSynonymRuleStrings(ruleStrs []string) []parsedSynonymRule {
 	return out
 }
 
-func (s *Server) collectSynonymRulesFromFilterDefLocked(fDef map[string]any) []parsedSynonymRule {
-	var rawRules []string
-	if setID, okS := fDef["synonyms_set"].(string); okS && strings.TrimSpace(setID) != "" {
-		for _, rm := range s.synonymSets[strings.TrimSpace(setID)] {
-			if syn, ok := rm["synonyms"].(string); ok {
-				rawRules = append(rawRules, syn)
-			}
-		}
-	}
-	rawRules = append(rawRules, extractStringSliceAny(fDef["synonyms"])...)
-	return parseSynonymRuleStrings(rawRules)
-}
-
 func (s *Server) resolveTextEmbeddingFromEndpointWithDimsLocked(modelID, modelText string, targetDims int) ([]float64, int, string, string) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {

@@ -184,11 +184,11 @@ func TestRound83_Doris41_PointLookupDedup_TraceTimeout_And_WriteBeforePrune(t *t
 	if strings.Contains(queries[0], "ORDER BY `_version`") {
 		t.Fatalf("expected plain UNIQUE KEY lookup without ORDER BY _version, got: %s", queries[0])
 	}
-	if !strings.Contains(queries[1], "ORDER BY `_version` DESC LIMIT 1") {
-		t.Fatalf("expected dedup GetDocByID ORDER BY _version DESC, got: %s", queries[1])
+	if !strings.Contains(queries[1], "ORDER BY `_version` DESC, `_indexed_at` DESC LIMIT 1") {
+		t.Fatalf("expected dedup GetDocByID ORDER BY _version DESC, _indexed_at DESC, got: %s", queries[1])
 	}
-	if !strings.Contains(queries[2], "ORDER BY `_version` ASC") {
-		t.Fatalf("expected dedup GetDocsByIDs ORDER BY _version ASC, got: %s", queries[2])
+	if !strings.Contains(queries[2], "ORDER BY `_version` ASC, `_indexed_at` ASC") {
+		t.Fatalf("expected dedup GetDocsByIDs ORDER BY _version ASC, _indexed_at ASC, got: %s", queries[2])
 	}
 	for i, q := range queries {
 		if !strings.Contains(q, "SET_VAR(query_timeout=") || !strings.Contains(q, "traceparent=") {

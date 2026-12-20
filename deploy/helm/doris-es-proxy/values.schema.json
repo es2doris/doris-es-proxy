@@ -166,7 +166,9 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "ingress": { "type": "array" },
-        "egress": { "type": "array" }
+        "egress": { "type": "array" },
+        "extraIngress": { "type": "array" },
+        "extraEgress": { "type": "array" }
       }
     },
     "serviceAccount": {

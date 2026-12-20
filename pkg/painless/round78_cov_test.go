@@ -240,14 +240,7 @@ func TestRound78Cov_DayMonthGetValuePlusMinusAndSplitLines(t *testing.T) {
 		t.Fatalf("DayOfWeek.MONDAY.plus(2).toString() got %v err %v", got, err)
 	}
 
-	// splitLinesPainless & splitLinesBoundedPainlessR78
-	if got := splitLinesPainless(""); len(got) != 0 {
-		t.Fatalf("splitLinesPainless empty got %v", got)
-	}
-	gotLines := splitLinesPainless("a\r\nb\rc\n")
-	if len(gotLines) != 3 || gotLines[0] != "a" || gotLines[1] != "b" || gotLines[2] != "c" {
-		t.Fatalf("splitLinesPainless got %v", gotLines)
-	}
+	// splitLinesBoundedPainlessR78
 	if got, err := splitLinesBoundedPainlessR78("", map[string]any{}); err != nil || len(got) != 0 {
 		t.Fatalf("splitLinesBounded empty got %v err %v", got, err)
 	}

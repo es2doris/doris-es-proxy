@@ -891,7 +891,7 @@ func TestRound67_DorisVersionProbeAndVectorANNConfig(t *testing.T) {
 		t.Fatalf("auto on >=4.1.4 mismatch: (%q, %q, %v, %v, %v)", ddlM, trM, push, uqANN, err)
 	}
 	ddlM, trM, push, uqANN, err = resolveVectorANNConfig("ivf", false, "")
-	if err != nil || ddlM != "ivf" || trM != "ivf" || push || uqANN {
+	if err != nil || ddlM != "ivf" || trM != "ivf" || !push || uqANN {
 		t.Fatalf("ivf on <=4.1.3 mismatch: (%q, %q, %v, %v, %v)", ddlM, trM, push, uqANN, err)
 	}
 	ddlM, trM, push, uqANN, err = resolveVectorANNConfig("ivf", true, "")
@@ -1184,14 +1184,14 @@ func TestRound67_SleepSubcommand(t *testing.T) {
 }
 
 func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
-	if version != "v0.39.0" {
-		t.Fatalf("expected version v0.39.0, got %q", version)
+	if version != "v0.40.0" {
+		t.Fatalf("expected version v0.40.0, got %q", version)
 	}
 	var verBuf bytes.Buffer
 	if err := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &verBuf, &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("version subcommand failed: %v", err)
 	}
-	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.39.0" {
+	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.40.0" {
 		t.Fatalf("unexpected version output: %q", verBuf.String())
 	}
 
@@ -1704,5 +1704,51 @@ func TestRound69_CLIFlagsTranspileAndDoctorHealthFallback(t *testing.T) {
 	code, hErr := checkDoctorFEHTTP(context.Background(), feHealthFallback.URL, "", "")
 	if hErr != nil || code != http.StatusOK {
 		t.Fatalf("expected /api/health fallback 200, got code=%d err=%v", code, hErr)
+	}
+}
+
+func TestRound84_ProbeDynamicEnv(t *testing.T) {
+	// HTTP server on an ephemeral port via LISTEN_ADDR.
+	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer httpSrv.Close()
+	httpAddr := strings.TrimPrefix(httpSrv.URL, "http://")
+	_, httpPort, err := net.SplitHostPort(httpAddr)
+	if err != nil {
+		t.Fatalf("split http addr: %v", err)
+	}
+	t.Setenv("LISTEN_ADDR", ":"+httpPort)
+	t.Setenv("TLS_CERT_FILE", "")
+	var out bytes.Buffer
+	if err := runProbeSubcommandErr(context.Background(), nil, &out, &bytes.Buffer{}); err != nil {
+		t.Fatalf("expected HTTP dynamic probe to succeed, got: %v", err)
+	}
+	if !strings.Contains(out.String(), "OK (HTTP 200)") {
+		t.Fatalf("unexpected probe output: %q", out.String())
+	}
+
+	// HTTPS server with self-signed cert via TLS_CERT_FILE + LISTEN_ADDR.
+	httpsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer httpsSrv.Close()
+	httpsAddr := strings.TrimPrefix(httpsSrv.URL, "https://")
+	_, httpsPort, err := net.SplitHostPort(httpsAddr)
+	if err != nil {
+		t.Fatalf("split https addr: %v", err)
+	}
+	t.Setenv("LISTEN_ADDR", "0.0.0.0:"+httpsPort)
+	t.Setenv("TLS_CERT_FILE", "/etc/ssl/dummy.crt")
+	out.Reset()
+	if err := runProbeSubcommandErr(context.Background(), nil, &out, &bytes.Buffer{}); err != nil {
+		t.Fatalf("expected HTTPS dynamic probe to succeed with auto-insecure, got: %v", err)
+	}
+	if !strings.Contains(out.String(), "OK (HTTP 200)") {
+		t.Fatalf("unexpected HTTPS probe output: %q", out.String())
 	}
 }

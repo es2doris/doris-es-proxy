@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strings"
 )
@@ -1548,18 +1549,16 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 				}
 				if cmpArg == "" {
 					cmp := comparePainlessValues(it, best)
-					if (step.name == "min" && cmp < 0) || (step.name == "max" && cmp >= 0) {
+					if (step.name == "min" && cmp < 0) || (step.name == "max" && cmp > 0) {
 						best = it
 					}
 				} else {
-					pair := []any{best, it}
-					if err := sortPainlessSliceInPlace(pair, cmpArg, sourceMap, params, depth+1); err != nil {
+					cmp, err := evalPainlessComparatorPair(cmpArg, it, best, sourceMap, params, depth+1)
+					if err != nil {
 						return nil, true, err
 					}
-					if step.name == "min" {
-						best = pair[0]
-					} else {
-						best = pair[1]
+					if (step.name == "min" && cmp < 0) || (step.name == "max" && cmp > 0) {
+						best = it
 					}
 				}
 			}
@@ -1851,8 +1850,22 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			fnExpr := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(cExpr[len(sumPfx):len(cExpr)-1]), 1)
 			arrowIdx := findNextUnquotedSubstr(fnExpr, "->", 0)
 			isIntSum := sumPfx == "Collectors.summingInt(" || sumPfx == "Collectors.summingLong("
+			isIntAvg := sumPfx == "Collectors.averagingInt(" || sumPfx == "Collectors.averagingLong("
 			sum := 0.0
 			var sumInt int64
+			var sumBig *big.Int
+			addLong := func(iv int64) {
+				if sumBig != nil {
+					sumBig.Add(sumBig, big.NewInt(iv))
+					return
+				}
+				next := sumInt + iv
+				if (iv > 0 && next < sumInt) || (iv < 0 && next > sumInt) {
+					sumBig = new(big.Int).Add(big.NewInt(sumInt), big.NewInt(iv))
+					return
+				}
+				sumInt = next
+			}
 			if arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
 				if len(pNames) > 0 {
@@ -1870,11 +1883,19 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 							}
 							return nil, err
 						}
-						if isIntSum {
+						if isIntSum || isIntAvg {
 							if iv, ok := toInt64Painless(mv); ok {
-								sumInt += iv
+								if isIntAvg {
+									addLong(iv)
+								} else {
+									sumInt += iv
+								}
 							} else if f, ok := toFloat64(mv); ok {
-								sumInt += int64(f)
+								if isIntAvg {
+									addLong(int64(f))
+								} else {
+									sumInt += int64(f)
+								}
 							}
 						} else if sumPfx == "Collectors.summingDouble(" || sumPfx == "Collectors.averagingDouble(" {
 							if f, ok := toFloat64WithRawPainless(mv); ok {
@@ -1894,6 +1915,18 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			if strings.HasPrefix(sumPfx, "Collectors.averaging") {
 				if len(items) == 0 {
 					return float64(0), nil
+				}
+				if isIntAvg {
+					const maxExactFloatInt = int64(1) << 53
+					if sumBig != nil {
+						f, _ := new(big.Rat).SetFrac(sumBig, big.NewInt(int64(len(items)))).Float64()
+						return f, nil
+					}
+					if sumInt > maxExactFloatInt || sumInt < -maxExactFloatInt {
+						f, _ := new(big.Rat).SetFrac(big.NewInt(sumInt), big.NewInt(int64(len(items)))).Float64()
+						return f, nil
+					}
+					return float64(sumInt) / float64(len(items)), nil
 				}
 				return sum / float64(len(items)), nil
 			}

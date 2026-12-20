@@ -2115,7 +2115,9 @@ func (t *Transpiler) compileOrderByWithAfter(sorts []esast.SortSpec, after []any
 			}
 			col := ""
 			if s.Entry.Nested == nil && missingSQL == "" && s.Entry.Missing == "" && s.Entry.NumericType == "" && t.isAutoPartitionDateField(b) && b.ESType != "date_nanos" && effType != "date_nanos" {
-				col = "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
+				rawCol := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
+				// AUTO PARTITION columns use NOT NULL DEFAULT '1970-01-01 00:00:00.000' sentinel; treat missing/epoch sentinel as NULL so ORDER BY respects NULLS LAST/FIRST.
+				col = fmt.Sprintf("NULLIF(%s, CAST('1970-01-01 00:00:00.000' AS DATETIMEV2(3)))", rawCol)
 			} else {
 				col = t.sqlSortColumnRefWithType(s.Entry.Field, sampleVal, dir == "DESC", s.Entry.Mode, s.Entry.Nested, effType)
 			}

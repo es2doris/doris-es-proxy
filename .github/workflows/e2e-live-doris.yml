@@ -57,33 +57,7 @@ jobs:
         run: make build
 
       - name: Start Apache Doris 4.1.3 FE+BE Container
-        run: |
-          sudo sysctl -w vm.max_map_count=2000000
-          docker run -d --name doris-fe-be --network host apache/doris:all-in-one-4.1.3
-          echo "Waiting for Apache Doris FE & BE to become ready..."
-          READY=0
-          for _ in $(seq 1 90); do
-            if [ "$(docker inspect -f '{{.State.Running}}' doris-fe-be 2>/dev/null || echo false)" != "true" ]; then
-              echo "doris-fe-be container exited unexpectedly"
-              docker logs doris-fe-be --tail 100 || true
-              exit 1
-            fi
-            OUT=$(mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" 2>/dev/null || true)
-            if echo "$OUT" | grep -q "Alive: true" && ! echo "$OUT" | grep -q "TotalCapacity: 0.000"; then
-              echo "Apache Doris FE+BE is alive and BE storage capacity is reported!"
-              READY=1
-              break
-            fi
-            sleep 3
-          done
-          if [ "$READY" -ne 1 ]; then
-            echo "Apache Doris FE+BE failed to become ready within 270s"
-            docker logs doris-fe-be --tail 100 || true
-            mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" || true
-            exit 1
-          fi
-          mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"
-          ./bin/doris-es-proxy doctor
+        run: bash scripts/ci-start-doris.sh apache/doris:all-in-one-4.1.3 doris-fe-be
 
       - name: Run Live Apache Doris E2E Test Suite
         run: make test-e2e
@@ -119,15 +93,7 @@ jobs:
 
       - name: Dump Doris logs on failure
         if: failure()
-        run: |
-          docker logs doris-fe-be --tail 200 || true
-          docker exec doris-fe-be sh -c 'mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"' || mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" || true
-          docker exec doris-fe-be sh -c 'for f in /opt/apache-doris/be/log/be.out /opt/apache-doris/be/log/be.WARNING; do [ -f "$f" ] && echo "=== $f ===" && tail -n 120 "$f"; done' || true
-          dmesg -T | grep -iE 'oom|killed|segfault' | tail -n 20 || true
-          if [ -f /tmp/doris-es-proxy.log ]; then
-            echo "=== doris-es-proxy.log ==="
-            tail -n 200 /tmp/doris-es-proxy.log
-          fi
+        run: bash scripts/ci-dump-doris-logs.sh doris-fe-be /tmp/doris-es-proxy.log
 
   live-doris-e2e:
     name: Live Apache Doris 4.1.3 E2E (Shard ${{ matrix.shard }}/4)
@@ -158,33 +124,7 @@ jobs:
         run: make build
 
       - name: Start Apache Doris 4.1.3 FE+BE Container
-        run: |
-          sudo sysctl -w vm.max_map_count=2000000
-          docker run -d --name doris-fe-be --network host apache/doris:all-in-one-4.1.3
-          echo "Waiting for Apache Doris FE & BE to become ready..."
-          READY=0
-          for _ in $(seq 1 90); do
-            if [ "$(docker inspect -f '{{.State.Running}}' doris-fe-be 2>/dev/null || echo false)" != "true" ]; then
-              echo "doris-fe-be container exited unexpectedly"
-              docker logs doris-fe-be --tail 100 || true
-              exit 1
-            fi
-            OUT=$(mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" 2>/dev/null || true)
-            if echo "$OUT" | grep -q "Alive: true" && ! echo "$OUT" | grep -q "TotalCapacity: 0.000"; then
-              echo "Apache Doris FE+BE is alive and BE storage capacity is reported!"
-              READY=1
-              break
-            fi
-            sleep 3
-          done
-          if [ "$READY" -ne 1 ]; then
-            echo "Apache Doris FE+BE failed to become ready within 270s"
-            docker logs doris-fe-be --tail 100 || true
-            mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" || true
-            exit 1
-          fi
-          mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"
-          ./bin/doris-es-proxy doctor
+        run: bash scripts/ci-start-doris.sh apache/doris:all-in-one-4.1.3 doris-fe-be
 
       - name: Cache upstream Elastic specs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -210,12 +150,4 @@ jobs:
         if: failure()
         env:
           SCORECARD_JSON: "/tmp/live-doris-yaml-scorecard-shard-${{ matrix.shard }}.json"
-        run: |
-          docker logs doris-fe-be --tail 200 || true
-          docker exec doris-fe-be sh -c 'mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"' || mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" || true
-          docker exec doris-fe-be sh -c 'for f in /opt/apache-doris/be/log/be.out /opt/apache-doris/be/log/be.WARNING; do [ -f "$f" ] && echo "=== $f ===" && tail -n 120 "$f"; done' || true
-          dmesg -T | grep -iE 'oom|killed|segfault' | tail -n 20 || true
-          if [ -f "$SCORECARD_JSON" ]; then
-            echo "=== $SCORECARD_JSON ==="
-            head -n 200 "$SCORECARD_JSON"
-          fi
+        run: bash scripts/ci-dump-doris-logs.sh doris-fe-be "" "${SCORECARD_JSON}"

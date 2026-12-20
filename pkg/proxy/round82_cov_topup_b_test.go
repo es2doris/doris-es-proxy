@@ -763,8 +763,8 @@ func TestRound82TopupB_ESQLPushdownHelpers(t *testing.T) {
 		t.Fatalf("expected bare text col rejected for range")
 	}
 
-	_ = convertESQLLikeToLuceneWildcardR72(`\* \? \\ abc\`)
-	_ = convertSQLLikeToLuceneWildcardR72(`\* \? \\ abc\`)
+	_ = convertLikeToLuceneWildcardR72(`\* \? \\ abc\`, true)
+	_ = convertLikeToLuceneWildcardR72(`\* \? \\ abc\`, false)
 	_ = convertKQLToLuceneQueryR72(`"" "a\"b" foo>=1`)
 
 	// Depth limit guards

@@ -159,6 +159,7 @@ func TestRound68_SecP0_2_PreventAPIKeyPrivilegeEscalation(t *testing.T) {
 
 	s.mu.Lock()
 	s.securityRoles["logs_reader"] = map[string]any{
+		"cluster": []any{"manage_own_api_key"},
 		"indices": []any{map[string]any{"names": []any{"logs-*"}, "privileges": []any{"read"}}},
 	}
 	s.securityUsers["secadmin"] = map[string]any{
@@ -182,16 +183,36 @@ func TestRound68_SecP0_2_PreventAPIKeyPrivilegeEscalation(t *testing.T) {
 		t.Fatalf("create secrets-1 failed: %d %s", code, raw)
 	}
 
-	// 1. Low-priv alice cannot mint escalating API key via POST /_security/api_key.
+	// 1. Low-priv alice (holding manage_own_api_key) may supply broader role_descriptors per ES 8.15.5,
+	//    but runtime evaluation MUST intersect with owner privileges so escalation fails with 403.
 	escBody := `{"name":"esc","role_descriptors":{"superuser":{"cluster":["all"],"indices":[{"names":["*"],"privileges":["all"]}]}}}`
-	if code, _, _, raw := doR68HTTP(t, h, http.MethodPost, "/_security/api_key", escBody, r68BasicHdr("alice", "AlicePass1!")); code != http.StatusForbidden {
-		t.Fatalf("expected 403 rejecting privilege-escalating API key creation, got %d (%s)", code, raw)
+	escCode, _, escResp, escRaw := doR68HTTP(t, h, http.MethodPost, "/_security/api_key", escBody, r68BasicHdr("alice", "AlicePass1!"))
+	if escCode != http.StatusOK || escResp["encoded"] == nil {
+		t.Fatalf("expected 200 creating api_key with manage_own_api_key, got %d (%s)", escCode, escRaw)
+	}
+	escHdr := map[string]string{"Authorization": "ApiKey " + escResp["encoded"].(string)}
+	if code, _, _, raw := doR68HTTP(t, h, http.MethodPut, "/_security/user/pwned_esc", `{"password":"pwn","roles":["superuser"]}`, escHdr); code != http.StatusForbidden {
+		t.Fatalf("expected 403 when minted escalating API key attempts admin action, got %d (%s)", code, raw)
+	}
+	if code, _, _, raw := doR68HTTP(t, h, http.MethodPost, "/secrets-1/_search", `{}`, escHdr); code != http.StatusForbidden {
+		t.Fatalf("expected 403 when minted escalating API key accesses secrets-1, got %d (%s)", code, raw)
+	}
+	if code, _, _, raw := doR68HTTP(t, h, http.MethodPost, "/logs-1/_search", `{}`, escHdr); code != http.StatusOK {
+		t.Fatalf("expected 200 when minted escalating API key accesses intersected logs-1, got %d (%s)", code, raw)
 	}
 
-	// 2. Low-priv alice cannot mint escalating API key via POST /_security/api_key/grant.
+	// 2. Low-priv alice (holding manage_own_api_key) minting via POST /_security/api_key/grant also intersects runtime privileges.
 	grantEsc := `{"grant_type":"password","username":"alice","password":"AlicePass1!","api_key":{"name":"esc-grant","role_descriptors":{"admin_rd":{"cluster":["manage_security"]}}}}`
-	if code, _, _, raw := doR68HTTP(t, h, http.MethodPost, "/_security/api_key/grant", grantEsc, nil); code != http.StatusForbidden {
-		t.Fatalf("expected 403 rejecting privilege-escalating API key grant, got %d (%s)", code, raw)
+	grantCode, _, grantResp, grantRaw := doR68HTTP(t, h, http.MethodPost, "/_security/api_key/grant", grantEsc, nil)
+	if grantCode != http.StatusOK || grantResp["encoded"] == nil {
+		t.Fatalf("expected 200 creating api_key via grant with manage_own_api_key, got %d (%s)", grantCode, grantRaw)
+	}
+	grantHdr := map[string]string{"Authorization": "ApiKey " + grantResp["encoded"].(string)}
+	if code, _, _, raw := doR68HTTP(t, h, http.MethodPut, "/_security/user/pwned_grant", `{"password":"pwn","roles":["superuser"]}`, grantHdr); code != http.StatusForbidden {
+		t.Fatalf("expected 403 when minted grant API key attempts manage_security action, got %d (%s)", code, raw)
+	}
+	if code, _, _, raw := doR68HTTP(t, h, http.MethodPost, "/secrets-1/_search", `{}`, grantHdr); code != http.StatusForbidden {
+		t.Fatalf("expected 403 when minted grant API key accesses secrets-1, got %d (%s)", code, raw)
 	}
 
 	// 3. Sub-scoped API key within alice's privileges succeeds.
@@ -255,6 +276,7 @@ func TestRound68_SecP0_3_DefaultDenyRBAC(t *testing.T) {
 
 	s.mu.Lock()
 	s.securityRoles["logs_reader"] = map[string]any{
+		"cluster": []any{"manage_own_api_key"},
 		"indices": []any{map[string]any{"names": []any{"logs-*"}, "privileges": []any{"read"}}},
 	}
 	s.securityRoles["mon_only"] = map[string]any{

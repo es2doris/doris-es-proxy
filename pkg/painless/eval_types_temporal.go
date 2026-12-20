@@ -936,22 +936,55 @@ func parseDayOfWeekNumberPainless(v any) (int, bool) {
 	return 0, false
 }
 
+func epochDayPainless(t time.Time) int64 {
+	y := int64(t.Year())
+	m := int64(t.Month())
+	d := int64(t.Day())
+	if m <= 2 {
+		y--
+	}
+	era := y / 400
+	if y < 0 && y%400 != 0 {
+		era--
+	}
+	yoe := y - era*400
+	mp := m - 3
+	if m <= 2 {
+		mp = m + 9
+	}
+	doy := (153*mp+2)/5 + d - 1
+	doe := yoe*365 + yoe/4 - yoe/100 + doy
+	return era*146097 + doe - 719468
+}
+
+func todNanosPainless(t time.Time) int64 {
+	return int64(t.Hour())*3600_000_000_000 +
+		int64(t.Minute())*60_000_000_000 +
+		int64(t.Second())*1_000_000_000 +
+		int64(t.Nanosecond())
+}
+
 func evalLocalDateUntilPeriodPainless(recVal, endVal any) painlessPeriod {
 	t1, ok1 := parsePainlessDateTime(recVal)
 	t2, ok2 := parsePainlessDateTime(endVal)
 	if !ok1 || !ok2 {
 		return painlessPeriod{}
 	}
-	totalMonths := (t2.Year()-t1.Year())*12 + int(t2.Month()-t1.Month())
-	days := t2.Day() - t1.Day()
+	if t1.Location() != nil {
+		t2 = t2.In(t1.Location())
+	}
+	d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
+	d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
+	totalMonths := (d2.Year()-d1.Year())*12 + int(d2.Month()-d1.Month())
+	days := d2.Day() - d1.Day()
 	if totalMonths > 0 && days < 0 {
 		totalMonths--
-		shifted := addMonthsClampedPainless(t1, totalMonths)
-		days = int(t2.Sub(shifted).Hours() / 24)
+		shifted := addMonthsClampedPainless(d1, totalMonths)
+		days = int(epochDayPainless(d2) - epochDayPainless(shifted))
 	} else if totalMonths < 0 && days > 0 {
 		totalMonths++
-		shifted := addMonthsClampedPainless(t1, totalMonths)
-		days = -int(shifted.Sub(t2).Hours() / 24)
+		shifted := addMonthsClampedPainless(d1, totalMonths)
+		days = int(epochDayPainless(d2) - epochDayPainless(shifted))
 	}
 	return painlessPeriod{
 		years:  totalMonths / 12,
@@ -1051,34 +1084,8 @@ func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
 		}
 		// Exact calendar day difference via epoch-day formula (no 292-year time.Duration overflow),
 		// with truncation toward zero based on time-of-day matching java.time.ChronoUnit.DAYS.between.
-		toEpochDay := func(t time.Time) int64 {
-			y := int64(t.Year())
-			m := int64(t.Month())
-			d := int64(t.Day())
-			if m <= 2 {
-				y--
-			}
-			era := y / 400
-			if y < 0 && y%400 != 0 {
-				era--
-			}
-			yoe := y - era*400
-			mp := m - 3
-			if m <= 2 {
-				mp = m + 9
-			}
-			doy := (153*mp+2)/5 + d - 1
-			doe := yoe*365 + yoe/4 - yoe/100 + doy
-			return era*146097 + doe - 719468
-		}
-		todNanos := func(t time.Time) int64 {
-			return int64(t.Hour())*3600_000_000_000 +
-				int64(t.Minute())*60_000_000_000 +
-				int64(t.Second())*1_000_000_000 +
-				int64(t.Nanosecond())
-		}
-		days := toEpochDay(t2) - toEpochDay(t1)
-		n1, n2 := todNanos(t1), todNanos(t2)
+		days := epochDayPainless(t2) - epochDayPainless(t1)
+		n1, n2 := todNanosPainless(t1), todNanosPainless(t2)
 		if days > 0 && n2 < n1 {
 			days--
 		} else if days < 0 && n2 > n1 {
@@ -1089,8 +1096,19 @@ func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
 		}
 		return days, nil
 	case "MONTHS", "YEARS", "DECADES", "CENTURIES", "MILLENNIA":
-		p := evalLocalDateUntilPeriodPainless(t1, t2)
-		totalM := int64(p.years*12 + p.months)
+		if t1.Location() != nil {
+			t2 = t2.In(t1.Location())
+		}
+		d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
+		d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
+		n1, n2 := todNanosPainless(t1), todNanosPainless(t2)
+		if d2.After(d1) && n2 < n1 {
+			d2 = d2.AddDate(0, 0, -1)
+		} else if d2.Before(d1) && n2 > n1 {
+			d2 = d2.AddDate(0, 0, 1)
+		}
+		p := evalLocalDateUntilPeriodPainless(d1, d2)
+		totalM := int64(p.years)*12 + int64(p.months)
 		switch unit {
 		case "MONTHS":
 			return totalM, nil

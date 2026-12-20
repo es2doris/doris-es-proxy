@@ -976,9 +976,6 @@ func TestRound83TopupA_Tasks(t *testing.T) {
 	srv.handleTaskRethrottleRound60(httptest.NewRecorder(), r83taReq(http.MethodPost, "/r83ta_no_idx/_rethrottle?task_id="+tEntry.fullID, ``), "r83ta_no_idx", tEntry.fullID)
 	srv.handleTaskRethrottleRound60(httptest.NewRecorder(), r83taNoPrivReq(http.MethodPost, "/r83ta_rt_task/_rethrottle?task_id="+tEntry.fullID, ``), "r83ta_rt_task", tEntry.fullID)
 
-	// parseSlicesCountRound60 query param (L1113-1115)
-	_, _ = parseSlicesCountRound60(r83taReq(http.MethodPost, "/_update_by_query?slices=2", ``), nil)
-
 	// ValidateDynamicClusterSettingsSectionRound62 empty tier (L1260-1262) & validateReindexRemoteWhitelistRound60(nil) (L1291-1293)
 	_, _, _ = ValidateDynamicClusterSettingsSectionRound62("", map[string]any{"reindex.remote.whitelist": "127.0.0.1:9200"})
 	_, _, _ = srv.validateReindexRemoteWhitelistRound60(nil)

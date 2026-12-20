@@ -289,10 +289,16 @@ func ShredDocumentWithOptions(
 		}
 	}
 	var ignoredFields []string
-	ignoredSeen := make(map[string]bool)
+	var ignoredSeen map[string]bool
 	recordIgnored := func(fieldPath string) {
 		base := strings.TrimSuffix(fieldPath, ".keyword")
-		if base != "" && !ignoredSeen[base] {
+		if base == "" {
+			return
+		}
+		if ignoredSeen == nil {
+			ignoredSeen = make(map[string]bool)
+		}
+		if !ignoredSeen[base] {
 			ignoredSeen[base] = true
 			ignoredFields = append(ignoredFields, base)
 		}
@@ -4641,8 +4647,10 @@ func buildVariantDocPayloadWithError(trimmed []byte, parsedDoc map[string]any, p
 }
 
 func buildVariantDocPayloadInternal(trimmed []byte, parsedDoc map[string]any, prunedDynamic bool, s *IndexSchema, allowInPlace bool) (json.RawMessage, error) {
-	if err := validateDocumentNestingDepth(parsedDoc, 1, maxVariantNormalizeDepth); err != nil {
-		return nil, err
+	if !allowInPlace {
+		if err := validateDocumentNestingDepth(parsedDoc, 1, maxVariantNormalizeDepth); err != nil {
+			return nil, err
+		}
 	}
 	var enabledFalsePaths [][]string
 	if s != nil {

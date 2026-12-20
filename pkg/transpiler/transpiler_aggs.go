@@ -2235,7 +2235,11 @@ func (t *Transpiler) appendAggBranches(
 						}
 						sortExpr := expr
 						if isNumOrDate && !isNonPushable {
-							sortExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr)
+							if effDT == schema.DorisBigInt || effDT == schema.DorisInt || effDT == schema.DorisDateTimeV2 || b.ESType == "date" || b.ESType == "date_nanos" {
+								sortExpr = fmt.Sprintf("TRY_CAST(%s AS BIGINT)", expr)
+							} else {
+								sortExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr)
+							}
 						}
 						if srcSpec.Terms.Missing != nil {
 							expr = fmt.Sprintf("COALESCE(%s, %s)", expr, quoteStr(formatMissingScalar(srcSpec.Terms.Missing)))
@@ -2282,7 +2286,7 @@ func (t *Transpiler) appendAggBranches(
 							}
 						}
 						expr := t.buildDateHistogramBucketKeySQL(srcSpec.DateHistogram, col)
-						sortExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr)
+						sortExpr := fmt.Sprintf("TRY_CAST(%s AS BIGINT)", expr)
 						if srcSpec.DateHistogram.Missing != nil {
 							if _, ok := t.resolveDateHistogramMissingMs(dhB.ESType, srcSpec.DateHistogram.Missing); !ok {
 								expr = fmt.Sprintf("COALESCE(%s, %s)", expr, quoteStr(formatMissingScalar(srcSpec.DateHistogram.Missing)))

@@ -2176,7 +2176,30 @@ func applyMathContextPainless(bd *painlessBigDecimal, mc painlessMathContext) (*
 			message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", targetScale64, maxBigDecimalScale, maxBigDecimalScale),
 		}
 	}
-	return bd.setScale(int(targetScale64), mc.roundingMode)
+	rounded, err := bd.setScale(int(targetScale64), mc.roundingMode)
+	if err != nil {
+		return nil, err
+	}
+	if rounded.unscaled.Sign() != 0 {
+		ten := big.NewInt(10)
+		rem := new(big.Int)
+		for len(new(big.Int).Abs(rounded.unscaled).String()) > mc.precision {
+			nextScale64 := int64(rounded.scale) - 1
+			if nextScale64 < -int64(maxBigDecimalScale) {
+				return nil, &painlessExceptionError{
+					exType:  "ArithmeticException",
+					message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", nextScale64, maxBigDecimalScale, maxBigDecimalScale),
+				}
+			}
+			q, r := new(big.Int).QuoRem(rounded.unscaled, ten, rem)
+			if r.Sign() != 0 {
+				break
+			}
+			rounded.unscaled = q
+			rounded.scale = int(nextScale64)
+		}
+	}
+	return rounded, nil
 }
 
 func divideBigDecimalWithMathContextPainless(a, b *painlessBigDecimal, mc painlessMathContext) (*painlessBigDecimal, error) {
@@ -2226,27 +2249,66 @@ func divideBigDecimalWithMathContextPainless(a, b *painlessBigDecimal, mc painle
 		}
 		return newPainlessBigDecimal(big.NewInt(0), int(preferredScale64)), nil
 	}
-	precA := len(new(big.Int).Abs(a.unscaled).String())
-	precB := len(new(big.Int).Abs(b.unscaled).String())
-	extraScale := mc.precision + precB - precA + 2
-	if extraScale < 0 {
-		extraScale = 0
+	absA := new(big.Int).Abs(a.unscaled)
+	absB := new(big.Int).Abs(b.unscaled)
+	strA := absA.String()
+	strB := absB.String()
+	precA := len(strA)
+	precB := len(strB)
+	// Compare normalized decimal mantissas to determine exact floor(log10(|a|/|b|))
+	// so the quotient is rounded exactly once at mc.precision significant digits.
+	cmpMant := 0
+	minLen := precA
+	if precB < minLen {
+		minLen = precB
 	}
-	targetScale64 := (int64(a.scale) - int64(b.scale)) + int64(extraScale)
-	if extraScale > maxBigDecimalScale || targetScale64 < -int64(maxBigDecimalScale) || targetScale64 > int64(maxBigDecimalScale) {
+	for i := 0; i < minLen; i++ {
+		if strA[i] < strB[i] {
+			cmpMant = -1
+			break
+		}
+		if strA[i] > strB[i] {
+			cmpMant = 1
+			break
+		}
+	}
+	if cmpMant == 0 {
+		if precA > precB {
+			for i := precB; i < precA; i++ {
+				if strA[i] != '0' {
+					cmpMant = 1
+					break
+				}
+			}
+		} else if precB > precA {
+			for i := precA; i < precB; i++ {
+				if strB[i] != '0' {
+					cmpMant = -1
+					break
+				}
+			}
+		}
+	}
+	shift64 := int64(mc.precision) - 1 - int64(precA-precB)
+	if cmpMant < 0 {
+		shift64++
+	}
+	prefScale64 := int64(a.scale) - int64(b.scale)
+	targetScale64 := prefScale64 + shift64
+	if shift64 > int64(maxBigDecimalScale) || shift64 < -int64(maxBigDecimalScale) || targetScale64 < -int64(maxBigDecimalScale) || targetScale64 > int64(maxBigDecimalScale) {
 		return nil, &painlessExceptionError{
 			exType:  "ArithmeticException",
 			message: fmt.Sprintf("BigDecimal divide target scale %d exceeds bounds [-%d, %d]", targetScale64, maxBigDecimalScale, maxBigDecimalScale),
 		}
 	}
-	targetScale := int(targetScale64)
 	num := new(big.Int).Set(a.unscaled)
 	den := new(big.Int).Set(b.unscaled)
-	if extraScale > 0 {
-		if num.Sign() != 0 && int64(num.BitLen()-1)+int64(float64(extraScale)*3.3219) > int64(maxBigIntBits) {
+	if shift64 > 0 {
+		shift := int(shift64)
+		if num.Sign() != 0 && int64(num.BitLen()-1)+int64(float64(shift)*3.3219) > int64(maxBigIntBits) {
 			return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigDecimal divide precision exceeds maximum bit length"}
 		}
-		tenPow, err := bigTenPowPainlessChecked(extraScale)
+		tenPow, err := bigTenPowPainlessChecked(shift)
 		if err != nil {
 			return nil, err
 		}
@@ -2254,23 +2316,47 @@ func divideBigDecimalWithMathContextPainless(a, b *painlessBigDecimal, mc painle
 		if err := checkBigIntBitsPainless(num); err != nil {
 			return nil, err
 		}
+	} else if shift64 < 0 {
+		shift := int(-shift64)
+		if den.Sign() != 0 && int64(den.BitLen()-1)+int64(float64(shift)*3.3219) > int64(maxBigIntBits) {
+			return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigDecimal divide precision exceeds maximum bit length"}
+		}
+		tenPow, err := bigTenPowPainlessChecked(shift)
+		if err != nil {
+			return nil, err
+		}
+		den.Mul(den, tenPow)
+		if err := checkBigIntBitsPainless(den); err != nil {
+			return nil, err
+		}
 	}
 	q, err := roundBigIntQuotientPainless(num, den, mc.roundingMode)
 	if err != nil {
 		return nil, err
 	}
-	res := &painlessBigDecimal{unscaled: q, scale: targetScale}
-	rounded, err := applyMathContextPainless(res, mc)
-	if err != nil {
-		return nil, err
-	}
-	// Strip unnecessary trailing zeros down to preferred scale (a.scale - b.scale) per Java BigDecimal.divide(divisor, mc)
-	prefScale := a.scale - b.scale
-	u := new(big.Int).Set(rounded.unscaled)
-	sc := rounded.scale
 	ten := big.NewInt(10)
 	rem := new(big.Int)
-	for sc > prefScale && u.Sign() != 0 {
+	if q.Sign() != 0 {
+		for len(new(big.Int).Abs(q).String()) > mc.precision {
+			nextScale64 := targetScale64 - 1
+			if nextScale64 < -int64(maxBigDecimalScale) {
+				return nil, &painlessExceptionError{
+					exType:  "ArithmeticException",
+					message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", nextScale64, maxBigDecimalScale, maxBigDecimalScale),
+				}
+			}
+			qTen, rTen := new(big.Int).QuoRem(q, ten, rem)
+			if rTen.Sign() != 0 {
+				break
+			}
+			q = qTen
+			targetScale64 = nextScale64
+		}
+	}
+	// Strip unnecessary trailing zeros down to preferred scale (a.scale - b.scale) per Java BigDecimal.divide(divisor, mc)
+	u := q
+	sc := targetScale64
+	for sc > prefScale64 && u.Sign() != 0 {
 		qTen, rTen := new(big.Int).QuoRem(u, ten, rem)
 		if rTen.Sign() != 0 {
 			break
@@ -2278,7 +2364,13 @@ func divideBigDecimalWithMathContextPainless(a, b *painlessBigDecimal, mc painle
 		u = qTen
 		sc--
 	}
-	out := &painlessBigDecimal{unscaled: u, scale: sc}
+	if sc < -int64(maxBigDecimalScale) || sc > int64(maxBigDecimalScale) {
+		return nil, &painlessExceptionError{
+			exType:  "ArithmeticException",
+			message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", sc, maxBigDecimalScale, maxBigDecimalScale),
+		}
+	}
+	out := &painlessBigDecimal{unscaled: u, scale: int(sc)}
 	if err := checkBigDecimalBoundsPainless(out); err != nil {
 		return nil, err
 	}
@@ -10216,6 +10308,17 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return int64(bi1.val.Cmp(bi2.val)), nil
 					}
 				}
+				if ia, ok1 := asExactInt64Painless(recVal); ok1 {
+					if ib, ok2 := asExactInt64Painless(argVal); ok2 {
+						if ia < ib {
+							return int64(-1), nil
+						}
+						if ia > ib {
+							return int64(1), nil
+						}
+						return int64(0), nil
+					}
+				}
 				if fa, ok1 := toFloat64WithRawPainless(recVal); ok1 {
 					if fb, ok2 := toFloat64WithRawPainless(argVal); ok2 {
 						return int64(compareJavaDoubleTotalOrderPainless(fa, fb)), nil
@@ -13648,12 +13751,57 @@ func comparePainlessValues(a, b any) int {
 			return ia.val.Cmp(ib.val)
 		}
 	}
+	if ia, okA := asExactInt64Painless(a); okA {
+		if ib, okB := asExactInt64Painless(b); okB {
+			if ia < ib {
+				return -1
+			}
+			if ia > ib {
+				return 1
+			}
+			return 0
+		}
+	}
 	fa, okA := toFloat64WithRawPainless(a)
 	fb, okB := toFloat64WithRawPainless(b)
 	if okA && okB {
 		return compareJavaDoubleTotalOrderPainless(fa, fb)
 	}
 	return strings.Compare(formatValueForStringPainless(a), formatValueForStringPainless(b))
+}
+
+func asExactInt64Painless(v any) (int64, bool) {
+	switch tv := v.(type) {
+	case int:
+		return int64(tv), true
+	case int64:
+		return tv, true
+	case int32:
+		return int64(tv), true
+	case int16:
+		return int64(tv), true
+	case int8:
+		return int64(tv), true
+	case uint:
+		if uint64(tv) <= math.MaxInt64 {
+			return int64(tv), true
+		}
+	case uint64:
+		if tv <= math.MaxInt64 {
+			return int64(tv), true
+		}
+	case uint32:
+		return int64(tv), true
+	case uint16:
+		return int64(tv), true
+	case uint8:
+		return int64(tv), true
+	case json.Number:
+		if iv, err := tv.Int64(); err == nil {
+			return iv, true
+		}
+	}
+	return 0, false
 }
 
 func evalPainlessComparatorPair(cmpExpr string, a, b any, sourceMap, params map[string]any, depth int) (int, error) {
@@ -14288,21 +14436,6 @@ func splitLinesBoundedPainlessR78(s string, params map[string]any) ([]any, error
 		return out, nil
 	}
 	return []any{}, nil
-}
-
-func splitLinesPainless(s string) []any {
-	if s == "" {
-		return []any{}
-	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	parts := strings.Split(s, "\n")
-	out := make([]any, len(parts))
-	for i, p := range parts {
-		out[i] = p
-	}
-	return out
 }
 
 func resolveStringSearchNeedlePainless(subVal any) (string, bool) {
@@ -15047,7 +15180,7 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			}
 			fromIdx, _ := toInt64Painless(fVal)
 			toIdx, _ := toInt64Painless(tVal)
-			if fromIdx < 0 || toIdx < fromIdx || int(toIdx) > len(raw) {
+			if fromIdx < 0 || toIdx < fromIdx || toIdx > int64(len(raw)) {
 				return "", &painlessExceptionError{
 					exType:  "IndexOutOfBoundsException",
 					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(raw)),
@@ -15058,17 +15191,43 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 		if len(raw) == 0 {
 			return "", nil
 		}
-		parts := make([]string, len(raw))
-		for i, b := range raw {
-			var h string
-			if hf.upperCase {
-				h = fmt.Sprintf("%02X", b)
-			} else {
-				h = fmt.Sprintf("%02x", b)
+		n := int64(len(raw))
+		perByte := int64(len(hf.prefix)) + 2 + int64(len(hf.suffix))
+		delimLen := int64(len(hf.delimiter))
+		maxBytes := int64(MaxPainlessStringBytes)
+		if perByte > maxBytes || n > maxBytes/perByte {
+			return "", &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("HexFormat.formatHex output exceeds max length (%d bytes)", MaxPainlessStringBytes),
 			}
-			parts[i] = hf.prefix + h + hf.suffix
 		}
-		return strings.Join(parts, hf.delimiter), nil
+		bodyBytes := n * perByte
+		if n > 1 && delimLen > 0 && (n-1) > (maxBytes-bodyBytes)/delimLen {
+			return "", &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("HexFormat.formatHex output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+			}
+		}
+		hexDigits := "0123456789abcdef"
+		if hf.upperCase {
+			hexDigits = "0123456789ABCDEF"
+		}
+		var sb strings.Builder
+		sb.Grow(int(bodyBytes + (n-1)*delimLen))
+		for i, b := range raw {
+			if i > 0 && hf.delimiter != "" {
+				sb.WriteString(hf.delimiter)
+			}
+			if hf.prefix != "" {
+				sb.WriteString(hf.prefix)
+			}
+			sb.WriteByte(hexDigits[b>>4])
+			sb.WriteByte(hexDigits[b&0x0f])
+			if hf.suffix != "" {
+				sb.WriteString(hf.suffix)
+			}
+		}
+		return sb.String(), nil
 	case ".parseHex(":
 		if len(args) == 0 {
 			return []any{}, nil

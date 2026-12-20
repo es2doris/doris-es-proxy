@@ -1054,6 +1054,19 @@ func (s *Server) collectCatFielddataRowsR62Admin(r *http.Request) []map[string]a
 	}
 	s.mu.RUnlock()
 
+	authIndices := make([]string, 0, len(fdEnabledByIndex))
+	for idxName := range fdEnabledByIndex {
+		if r == nil || s.checkItemRBACR68(r, idxName, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+			authIndices = append(authIndices, idxName)
+		} else {
+			delete(fdEnabledByIndex, idxName)
+		}
+	}
+	var flsByIdx map[string]flsRuleR68
+	if r != nil && len(authIndices) > 0 {
+		flsByIdx = s.resolveFLSRulesForRequestR70(r, authIndices)
+	}
+
 	fieldBytes := make(map[string]int64)
 	round61AdminRegistryMu.Lock()
 	st := round61AdminRegistry[s]
@@ -1065,8 +1078,12 @@ func (s *Server) collectCatFielddataRowsR62Admin(r *http.Request) []map[string]a
 			if len(enabled) == 0 {
 				continue
 			}
+			flsRule, hasFLS := flsByIdx[idxName]
 			for fn, fa := range byField {
 				if fa == nil || strings.HasPrefix(fn, "_") || !enabled[fn] {
+					continue
+				}
+				if hasFLS && !flsRuleAllowsFieldR74(fn, flsRule) {
 					continue
 				}
 				cnt := fa.anyCount

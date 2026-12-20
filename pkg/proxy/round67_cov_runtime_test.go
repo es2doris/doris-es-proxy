@@ -1241,14 +1241,14 @@ func TestRound67Cov_Runtime_R63ModulesSecurityBinaryIngestAndESQL(t *testing.T) 
 	secret := "s3cr3t-pass"
 	sum := sha256.Sum256([]byte(secret))
 	hexHash := hex.EncodeToString(sum[:])
-	if !verifyStoredSecretHashOrPlainR66(map[string]any{"__password_sha256": hexHash}, "__password_sha256", []string{"password"}, secret) {
+	if !verifyStoredSecretR67(map[string]any{"__password_sha256": hexHash}, "__password_pbkdf2", "__password_sha256", []string{"password"}, secret) {
 		t.Fatal("expected sha256 secret match")
 	}
-	if !verifyStoredSecretHashOrPlainR66(map[string]any{"password": secret}, "__password_sha256", []string{"password"}, secret) {
+	if !verifyStoredSecretR67(map[string]any{"password": secret}, "__password_pbkdf2", "__password_sha256", []string{"password"}, secret) {
 		t.Fatal("expected plain secret match")
 	}
-	if verifyStoredSecretHashOrPlainR66(nil, "__password_sha256", []string{"password"}, secret) ||
-		verifyStoredSecretHashOrPlainR66(map[string]any{"password": secret}, "__password_sha256", []string{"password"}, "") {
+	if verifyStoredSecretR67(nil, "__password_pbkdf2", "__password_sha256", []string{"password"}, secret) ||
+		verifyStoredSecretR67(map[string]any{"password": secret}, "__password_pbkdf2", "__password_sha256", []string{"password"}, "") {
 		t.Fatal("expected false on nil record or empty candidate")
 	}
 

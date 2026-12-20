@@ -346,16 +346,6 @@ func resolveRunnerTargetVersion(explicitTargetVersion string) string {
 	return proxyTargetVersion
 }
 
-func runSpecDocument(t *testing.T, client *http.Client, baseURL, fileName string, specDoc *SpecDocument, report *SuiteReport) FileReport {
-	t.Helper()
-	return runSpecDocumentWithVersion(t, client, baseURL, fileName, specDoc, report, resolveRunnerTargetVersion(""))
-}
-
-func runSpecDocumentWithVersion(t *testing.T, client *http.Client, baseURL, fileName string, specDoc *SpecDocument, report *SuiteReport, targetVersion string) FileReport {
-	t.Helper()
-	return runSpecDocumentWithAuth(t, client, baseURL, fileName, specDoc, report, targetVersion, "")
-}
-
 func runSpecDocumentWithAuth(t *testing.T, client *http.Client, baseURL, fileName string, specDoc *SpecDocument, report *SuiteReport, targetVersion, defaultAuthHeader string) FileReport {
 	t.Helper()
 	fileRep := FileReport{File: fileName}
@@ -6773,13 +6763,6 @@ func escapeCommaIDSegs(raw string) string {
 		parts[i] = escapeIDSeg(part)
 	}
 	return strings.Join(parts, ",")
-}
-
-func (c *runnerContext) setBasicAuth(user, pass string) {
-	if c == nil {
-		return
-	}
-	c.defaultAuthHeader = basicAuthHeaderValue(user, pass)
 }
 
 func (c *runnerContext) setDefaultAuthHeader(hdr string) {

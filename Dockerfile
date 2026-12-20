@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-ARG VERSION=v0.39.0
+ARG VERSION=v0.40.0
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS
@@ -35,5 +35,5 @@ LABEL org.opencontainers.image.source="https://github.com/es2doris/doris-es-prox
       org.opencontainers.image.version="${VERSION}"
 COPY --from=builder /out/doris-es-proxy /doris-es-proxy
 EXPOSE 9200
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 CMD ["/doris-es-proxy", "probe", "http://127.0.0.1:9200/healthz"]
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 CMD ["/doris-es-proxy", "probe"]
 ENTRYPOINT ["/doris-es-proxy"]

@@ -21,7 +21,7 @@ repos:
     hooks:
       - id: golangci-lint-full
         entry: env GOFLAGS=-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l golangci-lint run
-        args: [--concurrency=2, --timeout=5m]
+        args: [--concurrency=2, --timeout=10m]
 
   - repo: local
     hooks:

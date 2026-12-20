@@ -561,10 +561,10 @@ func (m *MemoryBackend) GetDocsByIDs(_ context.Context, _, table string, ids []s
 }
 
 var (
-	reHitsSQL             = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
-	reSearchAfterHitsSQL  = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), `_score`, `_total_hits` FROM \\(SELECT .+?, CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored` WHERE (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
-	reCollapsedHitsSQL    = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), `_score`, `_total_hits` FROM \\(SELECT .+?, ROW_NUMBER\\(\\) OVER \\(PARTITION BY (.+?) ORDER BY .+?\\) AS `_collapse_rn` FROM \\(SELECT .+?, CAST\\((.+) AS DOUBLE\\) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored`\\) `_collapsed` WHERE (?:\\()?`_collapse_rn` = 1(?: OR .+? IS NULL)?(?:\\) AND \\((.+)\\))? ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
-	reCollapseMaxScoreSQL = regexp.MustCompile(`(?s)^SELECT CAST\(MAX\(` + "`_score`" + `\) AS DOUBLE\) AS ` + "`_overall_max_score`" + ` FROM \(SELECT CAST\((.+?) AS DOUBLE\) AS ` + "`_score`" + ` FROM ` + "`[^`]+`\\.`([^`]+)`" + ` WHERE ` + "`__DORIS_DELETE_SIGN__`" + ` = 0 AND (.+?)\) ` + "`_scored`" + `$`)
+	reHitsSQL             = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), (?:CAST\\((.+) AS DOUBLE\\)|score\\(\\)) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
+	reSearchAfterHitsSQL  = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), `_score`, `_total_hits` FROM \\(SELECT .+?, (?:CAST\\((.+) AS DOUBLE\\)|score\\(\\)) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored` WHERE (.+) ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
+	reCollapsedHitsSQL    = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), `_score`, `_total_hits` FROM \\(SELECT .+?, ROW_NUMBER\\(\\) OVER \\(PARTITION BY (.+?) ORDER BY .+?\\) AS `_collapse_rn` FROM \\(SELECT .+?, (?:CAST\\((.+) AS DOUBLE\\)|score\\(\\)) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored`\\) `_collapsed` WHERE (?:\\()?`_collapse_rn` = 1(?: OR .+? IS NULL)?(?:\\) AND \\((.+)\\))? ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
+	reCollapseMaxScoreSQL = regexp.MustCompile(`(?s)^SELECT CAST\(MAX\(` + "`_score`" + `\) AS DOUBLE\) AS ` + "`_overall_max_score`" + ` FROM \(SELECT (?:CAST\((.+?) AS DOUBLE\)|score\(\)) AS ` + "`_score`" + ` FROM ` + "`[^`]+`\\.`([^`]+)`" + ` WHERE ` + "`__DORIS_DELETE_SIGN__`" + ` = 0 AND (.+?)\) ` + "`_scored`" + `$`)
 	reCTEBase             = regexp.MustCompile(`(?s)^WITH ` + "`base_matched` AS \\(SELECT \\* FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0(?: AND \\((.+?)\\))?\\)\n(.+)$")
 )
 
@@ -661,6 +661,9 @@ func (m *MemoryBackend) QueryHits(ctx context.Context, sqlStr string) ([]HitRow,
 		offset, _ = strconv.Atoi(csub[9])
 	} else {
 		return nil, fmt.Errorf("unrecognized HitsSQL format: %s", sqlStr)
+	}
+	if scoreExpr == "" {
+		scoreExpr = "score()"
 	}
 
 	tbl := m.tables[tableName]
@@ -826,6 +829,9 @@ func (m *MemoryBackend) QueryRows(ctx context.Context, sqlStr string) ([]map[str
 
 	if sub := reCollapseMaxScoreSQL.FindStringSubmatch(strings.TrimSpace(sqlStr)); sub != nil {
 		scoreExpr := sub[1]
+		if scoreExpr == "" {
+			scoreExpr = "score()"
+		}
 		tableName := sub[2]
 		mainWhere, postWhere := splitHitsWhereBody(sub[3])
 		tbl := m.tables[tableName]
@@ -9003,6 +9009,12 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 			curTok := tokens[pos]
 			req := strings.HasPrefix(curTok, "+") || strings.EqualFold(defaultOp, "AND")
 			exc := strings.HasPrefix(curTok, "-")
+			if curTok == "NOT" && pos+1 < len(tokens) {
+				pos++
+				val := parseNot(depth+1, curDefaultCol)
+				clauses = append(clauses, item{required: true, excluded: true, val: !val})
+				continue
+			}
 			val := parseNot(depth+1, curDefaultCol)
 			clauses = append(clauses, item{required: req || exc, excluded: exc, val: val})
 		}
@@ -9062,6 +9074,11 @@ func tokenizeSearchDSLR81Mem(dsl string) []string {
 	}
 	for i := 0; i < len(dsl); i++ {
 		ch := dsl[i]
+		if ch == '\\' && inQuotes && i+1 < len(dsl) && (dsl[i+1] == '"' || dsl[i+1] == '\\') {
+			cur.WriteByte(dsl[i+1])
+			i++
+			continue
+		}
 		if ch == '"' {
 			inQuotes = !inQuotes
 			cur.WriteByte(ch)

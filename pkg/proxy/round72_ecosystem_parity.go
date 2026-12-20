@@ -286,6 +286,20 @@ func (s *Server) resolveHybridNormConfigR72(ctx context.Context, httpReq *http.R
 	return cfg, nil
 }
 
+func compareRuleSortAfterR84(sortVals, sa []any, sorts esast.SortSlice) int {
+	for i := 0; i < len(sa) && i < len(sortVals); i++ {
+		desc := i < len(sorts) && strings.EqualFold(sorts[i].Entry.Order, "desc")
+		cmp := compareESQLValues(sortVals[i], sa[i])
+		if cmp != 0 {
+			if desc {
+				return -cmp
+			}
+			return cmp
+		}
+	}
+	return 0
+}
+
 func extractSearchResponseHitsR72(resp map[string]any) []map[string]any {
 	hitsObj, _ := resp["hits"].(map[string]any)
 	if hitsObj == nil {
@@ -1822,6 +1836,11 @@ func (s *Server) executeRuleRetrieverSearchR74(
 	}
 	innerHits := extractSearchResponseHitsR72(innerResp)
 
+	hitKey := func(hm map[string]any) string {
+		idx, _ := hm["_index"].(string)
+		id, _ := hm["_id"].(string)
+		return idx + "\x00" + id
+	}
 	pinnedSet := make(map[string]bool, len(pinnedIDs))
 	for _, pid := range pinnedIDs {
 		pinnedSet[pid] = true
@@ -1834,13 +1853,14 @@ func (s *Server) executeRuleRetrieverSearchR74(
 			continue
 		}
 		id, _ := hm["_id"].(string)
+		hk := hitKey(hm)
 		if excludedSet[id] {
 			excludedFound++
 			continue
 		}
 		if pinnedSet[id] {
-			if _, seen := pinnedByID[id]; !seen {
-				pinnedByID[id] = hm
+			if _, seen := pinnedByID[hk]; !seen {
+				pinnedByID[hk] = hm
 			}
 			continue
 		}
@@ -1849,7 +1869,14 @@ func (s *Server) executeRuleRetrieverSearchR74(
 
 	var missingPinned []string
 	for _, pid := range pinnedIDs {
-		if _, found := pinnedByID[pid]; !found {
+		foundAny := false
+		for k := range pinnedByID {
+			if strings.HasSuffix(k, "\x00"+pid) {
+				foundAny = true
+				break
+			}
+		}
+		if !foundAny {
 			missingPinned = append(missingPinned, pid)
 		}
 	}
@@ -1866,7 +1893,7 @@ func (s *Server) executeRuleRetrieverSearchR74(
 			for _, hm := range extractSearchResponseHitsR72(pinResp) {
 				if hm != nil {
 					if id, _ := hm["_id"].(string); id != "" && !excludedSet[id] {
-						pinnedByID[id] = hm
+						pinnedByID[hitKey(hm)] = hm
 					}
 				}
 			}
@@ -1876,9 +1903,11 @@ func (s *Server) executeRuleRetrieverSearchR74(
 	combined := make([]map[string]any, 0, len(pinnedIDs)+len(organicHits))
 	addedPinned := 0
 	for _, pid := range pinnedIDs {
-		if hm, ok := pinnedByID[pid]; ok && hm != nil {
-			combined = append(combined, hm)
-			addedPinned++
+		for k, hm := range pinnedByID {
+			if strings.HasSuffix(k, "\x00"+pid) && hm != nil {
+				combined = append(combined, hm)
+				addedPinned++
+			}
 		}
 	}
 	combined = append(combined, organicHits...)
@@ -1900,6 +1929,19 @@ func (s *Server) executeRuleRetrieverSearchR74(
 	}
 
 	paged := make([]map[string]any, 0)
+	if len(req.SearchAfter) > 0 && len(req.Sort) > 0 {
+		// Filter out hits up to and including search_after cursor.
+		filtered := make([]map[string]any, 0, len(combined))
+		for _, hm := range combined {
+			if sortVals, okSV := hm["sort"].([]any); okSV && len(sortVals) >= len(req.SearchAfter) {
+				if compareRuleSortAfterR84(sortVals, req.SearchAfter, req.Sort) > 0 {
+					filtered = append(filtered, hm)
+				}
+			}
+		}
+		combined = filtered
+		from = 0
+	}
 	if from < len(combined) && size > 0 {
 		end := from + size
 		if end > len(combined) {

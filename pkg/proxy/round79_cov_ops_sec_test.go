@@ -987,20 +987,7 @@ func TestRound79Cov_OpsSec_FeaturesAdminAndSearchRuntime(t *testing.T) {
 	s, h := newR79CovSecServer(t)
 	adminH := basicHdrR79Cov("elastic", "admin-pass-r79")
 
-	// 1. round58_features.go: isPITActive (L749-761), negotiateCatFormat (L2773-2793), appendHitMap runtime fields (L3621-3670)
-	if s.isPITActive("") || s.isPITActive("missing") {
-		t.Fatal("expected inactive PIT")
-	}
-	s.mu.Lock()
-	s.pits = map[string]*pitContextEntry{
-		"expired": {ID: "expired", ExpiresAt: time.Now().Add(-time.Minute)},
-		"active":  {ID: "active", ExpiresAt: time.Now().Add(time.Minute)},
-	}
-	s.mu.Unlock()
-	if s.isPITActive("expired") || !s.isPITActive("active") {
-		t.Fatal("expected expired=false, active=true")
-	}
-
+	// 1. round58_features.go: negotiateCatFormat (L2773-2793), appendHitMap runtime fields (L3621-3670)
 	if f, _ := negotiateCatFormat(nil); f != "text" {
 		t.Fatalf("expected text for nil req, got %q", f)
 	}

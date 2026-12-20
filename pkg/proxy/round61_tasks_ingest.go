@@ -3735,6 +3735,29 @@ func (s *Server) executeRemoteReindexRound61(
 			effRouting = ingRes.Routing
 			curDoc = ingRes.Doc
 
+			if destDLS := s.applyDynamicDLSFiltersWithPrivsR72(r, []string{targetIdx}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"}); destDLS != nil {
+				if dlsF := destDLS[targetIdx]; dlsF != nil && !s.docMatchesAliasFilter(r.Context(), targetIdx, targetID, curDoc, dlsF) {
+					if proceedOnConflict {
+						totalConflicts++
+						failures = append(failures, map[string]any{
+							"index":  targetIdx,
+							"type":   "_doc",
+							"id":     targetID,
+							"status": http.StatusForbidden,
+							"cause": map[string]any{
+								"type":   "security_exception",
+								"reason": fmt.Sprintf("document [%s] violates destination DLS filter for [%s]", targetID, targetIdx),
+							},
+						})
+						continue
+					}
+					finishSyncTask(nil)
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("document [%s] violates destination DLS filter for [%s]", targetID, targetIdx))
+					return
+				}
+			}
+
 			tSchema := getDestSchema(targetIdx)
 			if parentID != "" {
 				curDoc = convertLegacyParentHitToJoinRound61(curDoc, parentID, hitType, tSchema)

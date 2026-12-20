@@ -1087,12 +1087,18 @@ func (s *Server) handleIndexOpenR63(w http.ResponseWriter, r *http.Request) {
 	s.handleIndexOpen(w, r)
 
 	if len(extraBackingToOpen) > 0 {
+		authorizedExtra := make([]string, 0, len(extraBackingToOpen))
+		for _, bi := range extraBackingToOpen {
+			if s.checkItemRBACR68(r, bi, []string{"manage"}) {
+				authorizedExtra = append(authorizedExtra, bi)
+			}
+		}
 		var schemasToPersist []struct {
 			name string
 			sc   *schema.IndexSchema
 		}
 		s.mu.Lock()
-		for _, bi := range extraBackingToOpen {
+		for _, bi := range authorizedExtra {
 			if s.closedIndices[bi] {
 				delete(s.closedIndices, bi)
 				if sc := s.indices[bi]; sc != nil {
@@ -1795,6 +1801,7 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 	queryCtx := backfillQueryCtxR79(ctx, newSchema)
 	needsPrune := backfillNeedsPostPruneR79(newSchema)
 	var searchAfter []any
+	seenIDs := make(map[string]struct{})
 	for page := 0; ; page++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1822,13 +1829,33 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 		lastCursorID := hits[len(hits)-1].ID
 		rawHitCount := len(hits)
 		hits = dedupBackfillHitsByIDR80(hits)
+		uniqHits := hits[:0]
+		for _, h := range hits {
+			if _, dup := seenIDs[h.ID]; dup {
+				continue
+			}
+			seenIDs[h.ID] = struct{}{}
+			uniqHits = append(uniqHits, h)
+		}
+		hits = uniqHits
+		if len(hits) == 0 {
+			if rawHitCount < pageSize {
+				break
+			}
+			searchAfter = []any{lastCursorID}
+			continue
+		}
 		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
 		now := time.Now().UTC()
 		var batchTS time.Time
 		var batchTSStr string
 		if needsPrune {
-			batchTS, batchTSStr = s.nextBackfillCutoffR80(ctx, newSchema)
+			batchIDs := make([]string, len(hits))
+			for i, h := range hits {
+				batchIDs[i] = h.ID
+			}
+			batchTS, batchTSStr = s.nextBackfillCutoffForIDsR84(ctx, newSchema, batchIDs)
 		}
 		for _, h := range hits {
 			src := h.EffectiveSource()

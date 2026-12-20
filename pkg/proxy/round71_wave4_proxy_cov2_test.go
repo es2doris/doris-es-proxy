@@ -834,13 +834,6 @@ func TestRound71Wave4_ProxyCov2_Round57SynonymsInferenceEQLSLMSAML(t *testing.T)
 	}
 	s.mlModelAliases["w4c2_dense_alias"] = "w4c2_dense_tm"
 	s.mlModelAliases["w4c2_sparse_alias"] = "w4c2_sparse_tm"
-	collected := s.collectSynonymRulesFromFilterDefLocked(map[string]any{
-		"synonyms_set": "w4c2_syns",
-		"synonyms":     []any{"car, auto"},
-	})
-	if len(collected) != 2 {
-		t.Fatalf("expected 2 collected synonym rules, got %d", len(collected))
-	}
 	if vec, st, _, _ := s.resolveTextEmbeddingFromEndpointWithDimsLocked("w4c2_dense_alias", "hello", 8); st != 0 || len(vec) != 8 {
 		t.Fatalf("expected 8-dim vector from trained model alias, got st=%d len=%d", st, len(vec))
 	}
@@ -2877,7 +2870,6 @@ func TestRound71Wave4_ProxyCov2_Wave6Round57SynInfRound48AndDocCrud(t *testing.T
 		s.mlModelAliases = make(map[string]string)
 	}
 	s.mlModelAliases["alias_emb"] = "tm_emb"
-	_ = s.collectSynonymRulesFromFilterDefLocked(map[string]any{"synonyms_set": "syn1", "synonyms": []any{"dog => canine"}})
 	_, _, _, _ = s.resolveTextEmbeddingFromEndpointWithDimsLocked("", "hi", 4)
 	_, _, _, _ = s.resolveTextEmbeddingFromEndpointWithDimsLocked("rk_ep", "hi", 4)
 	_, _, _, _ = s.resolveTextEmbeddingFromEndpointWithDimsLocked("te_ep", "hi", 4)

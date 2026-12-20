@@ -1421,7 +1421,7 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 				for _, gr := range grpRows {
 					v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
 					if v != nil {
-						seen[fmt.Sprintf("%T:%v", v, v)] = true
+						seen[canonicalGroupKeyR84(v)] = true
 					}
 				}
 				return int64(len(seen))
@@ -1775,6 +1775,11 @@ func resolveSQLAliasExprR74(e sqlExpr, aliasMap map[string]sqlExpr) sqlExpr {
 	return e
 }
 
+func canonicalGroupKeyR84(v any) string {
+	s := fmt.Sprintf("%v", v)
+	return fmt.Sprintf("%T:%d:%s;", v, len(s), s)
+}
+
 func sqlValuesEqual(a, b any) bool {
 	if af, okA := toESQLNumber(a); okA {
 		if bf, okB := toESQLNumber(b); okB {
@@ -1786,10 +1791,18 @@ func sqlValuesEqual(a, b any) bool {
 			return ab == bb
 		}
 	}
-	// Multi-valued doc field equality: match if any element matches
+	// Multi-valued doc field equality: match if any element matches (symmetrical).
 	if arr, ok := a.([]any); ok {
 		for _, el := range arr {
 			if sqlValuesEqual(el, b) {
+				return true
+			}
+		}
+		return false
+	}
+	if arr, ok := b.([]any); ok {
+		for _, el := range arr {
+			if sqlValuesEqual(a, el) {
 				return true
 			}
 		}
@@ -3108,7 +3121,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 					for _, ge := range stmt.groupBy {
 						evalGE := resolveSQLAliasExprR74(ge, aliasMap)
 						gv := evalSQLExprOnRow(evalGE, d, nil)
-						_, _ = fmt.Fprintf(&kb, "%T:%v|", gv, gv)
+						kb.WriteString(canonicalGroupKeyR84(gv))
 						rep[ge.sqlExprLabel()] = gv
 						rep[evalGE.sqlExprLabel()] = gv
 					}
@@ -3169,7 +3182,7 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			for _, rec := range records {
 				var kb strings.Builder
 				for _, c := range rec.cells {
-					_, _ = fmt.Fprintf(&kb, "%T:%v|", c, c)
+					kb.WriteString(canonicalGroupKeyR84(c))
 				}
 				k := kb.String()
 				if !seen[k] {
@@ -3463,7 +3476,9 @@ func inferSQLSelectExprTypeR75(ex sqlExpr, mappedFields map[string]string) strin
 					return inferSQLFieldSchemaTypeR75(mappedFields[c.name])
 				}
 			}
-		case "HISTOGRAM", "BUCKET", "DATE_TRUNC":
+		case "DATE_TRUNC":
+			return "datetime"
+		case "HISTOGRAM", "BUCKET":
 			if len(n.args) >= 1 {
 				if c, okC := n.args[0].(*sqlColExpr); okC {
 					return inferSQLFieldSchemaTypeR75(mappedFields[c.name])

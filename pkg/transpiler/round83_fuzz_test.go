@@ -44,9 +44,22 @@ func FuzzRound83_TopNSemiJoinAutoDateHistAndVectorANN(f *testing.F) {
 				"host":       {Type: "keyword"},
 				"@timestamp": {Type: "date"},
 				"val":        {Type: "double"},
+				"vec":        {Type: "dense_vector", Dims: 3, Similarity: "cosine"},
 			},
 		})
-		tr := NewTranspiler(sc, TranspilerOptions{UseDoris4SearchFunc: useD4})
+		annMode := "off"
+		switch ((termsSize % 3) + 3) % 3 {
+		case 0:
+			annMode = "hnsw"
+		case 1:
+			annMode = "ivf"
+		}
+		tr := NewTranspiler(sc, TranspilerOptions{
+			UseDoris4SearchFunc:    useD4,
+			VectorANNMode:          annMode,
+			AllowANNPushdown:       annMode != "off",
+			AllowCosineANNPushdown: annMode != "off",
+		})
 		_, _ = tr.BuildSearchPlan(&esast.SearchRequest{
 			Query: &esast.Query{
 				Match: map[string]esast.MatchEntry{
@@ -62,6 +75,20 @@ func FuzzRound83_TopNSemiJoinAutoDateHistAndVectorANN(f *testing.F) {
 					AutoDateHistogram: &esast.AutoDateHistogramAggSpec{Field: "@timestamp", Buckets: buckets},
 				},
 			},
+		})
+		k := termsSize
+		if k <= 0 {
+			k = 5
+		}
+		_, _ = tr.BuildSearchPlan(&esast.SearchRequest{
+			KNN: esast.KNNSlice{{
+				Field:            "vec",
+				QueryVector:      []float64{1.0, 0.0, 0.0},
+				K:                k,
+				HasK:             true,
+				NumCandidates:    k * 2,
+				HasNumCandidates: true,
+			}},
 		})
 	})
 }

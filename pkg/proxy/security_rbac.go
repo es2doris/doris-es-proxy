@@ -1968,7 +1968,7 @@ func isDynamicRBACSelfAllowedSegsR75(method string, segs []string) bool {
 	if ((n == 2 && segs[0] == "_security" && segs[1] == "api_key") ||
 		(n == 3 && segs[0] == "_xpack" && segs[1] == "security" && segs[2] == "api_key")) &&
 		(method == http.MethodPost || method == http.MethodPut) {
-		return true
+		return false
 	}
 	if ((n == 3 && segs[0] == "_security" && segs[1] == "oauth2" && segs[2] == "token") ||
 		(n == 4 && segs[0] == "_xpack" && segs[1] == "security" && segs[2] == "oauth2" && segs[3] == "token")) &&
@@ -2620,7 +2620,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 					}
 					return denyRBAC()
 				case (segs[1] == "_migrate" || segs[1] == "_promote") && len(segs) >= 3 && segs[2] != "":
-					dsTarget := resolveESIndexDateMathR62Search(segs[2])
+					dsTarget := resolveCommaDateMathTokensR62Search(segs[2])
 					for _, rm := range roleMaps {
 						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"manage"}); ok {
 							s.mu.RUnlock()
@@ -2629,7 +2629,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 					}
 					return denyRBAC()
 				case len(segs) >= 3 && segs[2] == "_rollover":
-					dsTarget := resolveESIndexDateMathR62Search(segs[1])
+					dsTarget := resolveCommaDateMathTokensR62Search(segs[1])
 					for _, rm := range roleMaps {
 						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"manage"}); ok {
 							s.mu.RUnlock()
@@ -2638,7 +2638,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 					}
 					return denyRBAC()
 				default:
-					dsTarget := resolveESIndexDateMathR62Search(segs[1])
+					dsTarget := resolveCommaDateMathTokensR62Search(segs[1])
 					for _, rm := range roleMaps {
 						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"create_index", "manage"}); ok {
 							s.mu.RUnlock()
@@ -2846,11 +2846,11 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				}
 				return denyRBAC()
 			}
-			neededCluster := []string{"monitor", "manage", "read"}
+			neededCluster := []string{"monitor", "manage"}
 			neededIdx := []string{"read", "view_index_metadata"}
-			if isReadMethod && ((segs[0] == "_cat" && len(segs) >= 2 && segs[1] == "indices") || segs[0] == "_resolve") {
+			if isReadMethod && ((segs[0] == "_cat" && len(segs) >= 2 && (segs[1] == "indices" || segs[1] == "aliases" || segs[1] == "shards" || segs[1] == "recovery" || segs[1] == "segments" || segs[1] == "count" || segs[1] == "data_streams" || segs[1] == "tasks" || segs[1] == "fielddata")) || segs[0] == "_resolve") {
 				neededCat := []string{"view_index_metadata", "read", "manage"}
-				allowedCluster := neededCluster
+				allowedCluster := []string{"monitor", "manage", "read"}
 				if segs[0] == "_resolve" {
 					allowedCluster = []string{"manage", "read"}
 				} else {
@@ -2864,8 +2864,17 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				}
 				return denyRBAC()
 			}
+			if segs[0] == "_cat" {
+				for _, rm := range roleMaps {
+					if roleHasClusterPrivilegeR67(rm, neededCluster) {
+						s.mu.RUnlock()
+						return true
+					}
+				}
+				return denyRBAC()
+			}
 			for _, rm := range roleMaps {
-				if roleHasClusterPrivilegeR67(rm, neededCluster) || s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededIdx) {
+				if roleHasClusterPrivilegeR67(rm, []string{"monitor", "manage", "read"}) || s.roleHasAnyIndexPrivilegeForServerLockedR69(rm, neededIdx) {
 					s.mu.RUnlock()
 					return true
 				}
@@ -3029,7 +3038,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		s.mu.RUnlock()
 		return true
 	}
-	rawTarget := resolveESIndexDateMathR62Search(segs[0])
+	rawTarget := resolveCommaDateMathTokensR62Search(segs[0])
 	if len(segs) >= 2 && segs[1] == "_downsample" {
 		for _, rm := range roleMaps {
 			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, rawTarget, []string{"manage"}); ok {

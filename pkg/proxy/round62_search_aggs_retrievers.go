@@ -962,10 +962,14 @@ func (s *Server) executeRRFSearchR62Search(
 		from = *req.From
 	}
 	windowSize := 100
-	if size > windowSize {
-		windowSize = size
+	if from+size > windowSize {
+		windowSize = from + size
 	}
-	if rrfCfg.WindowSize != nil && *rrfCfg.WindowSize > 0 {
+	if rrfCfg.WindowSize != nil {
+		if *rrfCfg.WindowSize <= 0 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[rank] requires [rank_window_size] to be greater than 0"
+		}
 		windowSize = *rrfCfg.WindowSize
 		if windowSize > 10000 {
 			return nil, http.StatusBadRequest, "illegal_argument_exception",
@@ -1237,6 +1241,7 @@ func (s *Server) executeRRFSearchR62Search(
 		subReq.Suggest = nil
 		subReq.Profile = false
 		subReq.Source = nil
+		subReq.MinScore = nil
 		subReq.From = &zero
 		subReq.Size = &subFetch
 		if sub.retriever != nil {
@@ -1542,6 +1547,11 @@ func (s *Server) executeRRFSearchR62Search(
 	}
 	if !trackTotalHits {
 		hitsTotalAny = nil
+	} else if capVal, okCap := toInt64(req.TrackTotalHits); okCap && capVal > 0 && totalMatched > capVal {
+		hitsTotalAny = map[string]any{
+			"value":    capVal,
+			"relation": "gte",
+		}
 	}
 	hitsEnv := map[string]any{
 		"max_score": nil,

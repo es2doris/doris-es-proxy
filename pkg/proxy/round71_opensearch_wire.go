@@ -1127,11 +1127,23 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
+	isColumnar, _ := body["columnar"].(bool)
+	var sqlBody map[string]any
+	if isColumnar {
+		sqlBody = make(map[string]any, len(body))
+		for k, v := range body {
+			if k != "columnar" {
+				sqlBody[k] = v
+			}
+		}
+	} else {
+		sqlBody = body
+	}
 	rec := newBufferedResponseWriter()
 	if cursorStr, _ := body["cursor"].(string); strings.TrimSpace(cursorStr) != "" {
 		s.handleSQLCursorFetchR75(rec, r, cursorStr, true)
 	} else {
-		s.handleSQLQueryRound57(rec, r, body)
+		s.handleSQLQueryRound57(rec, r, sqlBody)
 	}
 	copyRecorderHeadersSetR63(w, rec.Header())
 	if rec.Code >= 400 {
@@ -1155,11 +1167,25 @@ func (s *Server) handleOpenSearchSQLR71(w http.ResponseWriter, r *http.Request, 
 	if rows == nil {
 		rows = []any{}
 	}
+	origRowCount := len(rows)
+	if isColumnar {
+		colRows := make([]any, len(cols))
+		for ci := range cols {
+			colSlice := make([]any, origRowCount)
+			for ri, rAny := range rows {
+				if rArr, ok := rAny.([]any); ok && ci < len(rArr) {
+					colSlice[ri] = rArr[ci]
+				}
+			}
+			colRows[ci] = colSlice
+		}
+		rows = colRows
+	}
 	osResp := map[string]any{
 		"schema":   cols,
 		"datarows": rows,
-		"total":    len(rows),
-		"size":     len(rows),
+		"total":    origRowCount,
+		"size":     origRowCount,
 		"status":   200,
 	}
 	if nextCur, _ := esSQL["cursor"].(string); strings.TrimSpace(nextCur) != "" {

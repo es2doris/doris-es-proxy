@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1440,6 +1441,12 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 	if strings.HasPrefix(upper, "SELECT ") {
 		return "SELECT " + hint + sqlStr[len("SELECT "):]
 	}
+	if strings.HasPrefix(upper, "INSERT ") {
+		return "INSERT " + hint + sqlStr[len("INSERT "):]
+	}
+	if strings.HasPrefix(upper, "DELETE ") {
+		return "DELETE " + hint + sqlStr[len("DELETE "):]
+	}
 	if strings.HasPrefix(upper, "WITH ") {
 		// Place hint on the first outer SELECT after all CTE definitions close,
 		// including when the outer query begins with a parenthesized UNION branch.
@@ -2092,11 +2099,6 @@ func isMissingDeleteSignSQLErrorR68(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "__doris_delete_sign__")
 }
 
-func (b *DorisSQLBackend) queryWithMissingColumnFallback(ctx context.Context, candidates []string, args ...any) (*sql.Rows, error) {
-	rows, _, err := b.queryWithMissingColumnFallbackWithMetaR80(ctx, candidates, args...)
-	return rows, err
-}
-
 func (b *DorisSQLBackend) queryWithMissingColumnFallbackWithMetaR80(ctx context.Context, candidates []string, args ...any) (*sql.Rows, bool, error) {
 	rows, sawVariantErr, _, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, args...)
 	return rows, sawVariantErr, err
@@ -2217,19 +2219,19 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 		b.recordSQLOp("query_hits", start, retErr)
 	}()
 	candidates := make([]string, 0, 4)
-	candidates = append(candidates, execSQL)
+	candidates = append(candidates, projectedSQL)
 	if hasExtraCols {
 		if projRawDoc {
 			if withRawDocSQL, hasRawDoc := injectRawDocSelectIntoHitsSQL(normSQL); hasRawDoc {
-				candidates = append(candidates, prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, withRawDocSQL)))
+				candidates = append(candidates, withRawDocSQL)
 			}
 			if projRouting {
 				if withRoutingSQL, hasRoutingOnly := injectHitsSelectColumns(normSQL, false, true); hasRoutingOnly {
-					candidates = append(candidates, prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, withRoutingSQL)))
+					candidates = append(candidates, withRoutingSQL)
 				}
 			}
 		}
-		candidates = append(candidates, prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, normSQL)))
+		candidates = append(candidates, normSQL)
 	}
 	rows, sawVariantErr, err := b.queryWithMissingColumnFallbackWithMetaR80(ctx, candidates)
 	if err != nil {
@@ -2591,10 +2593,6 @@ func (b *DorisSQLBackend) filterPointCandidatesByCaps(dbName, table string, cand
 	return filtered
 }
 
-func (b *DorisSQLBackend) recordPointTableColCapsWithCtx(ctx context.Context, dbName, table string, cols []string) {
-	b.recordPointTableColCapsWithMetaR81(ctx, dbName, table, cols, false, false)
-}
-
 func (b *DorisSQLBackend) recordPointTableColCapsWithMetaR81(ctx context.Context, dbName, table string, cols []string, sawVariantErr, sawDeleteSignErr bool) {
 	if b == nil || len(cols) == 0 {
 		return
@@ -2654,7 +2652,7 @@ func (b *DorisSQLBackend) GetDocByID(ctx context.Context, dbName, table, id stri
 	safeTable := sanitizeAndEscapeDorisIdent(table)
 	whereClause := "WHERE `_id` = ? LIMIT 1"
 	if pointLookupMultiRowDedupFromContext(ctx) || strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
-		whereClause = "WHERE `_id` = ? ORDER BY `_version` DESC LIMIT 1"
+		whereClause = "WHERE `_id` = ? ORDER BY `_version` DESC, `_indexed_at` DESC LIMIT 1"
 	}
 	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, whereClause)
 	rows, sawVariantErr, sawDeleteSignErr, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, id)
@@ -2758,7 +2756,7 @@ func (b *DorisSQLBackend) queryDocsBatchChunk(
 	inClause := strings.Join(placeholders, ",")
 	whereClause := fmt.Sprintf("WHERE `_id` IN (%s)", inClause)
 	if pointLookupMultiRowDedupFromContext(ctx) || strings.EqualFold(strings.TrimSpace(b.DDLOptions().TableKeyModel), "duplicate") {
-		whereClause = fmt.Sprintf("WHERE `_id` IN (%s) ORDER BY `_version` ASC", inClause)
+		whereClause = fmt.Sprintf("WHERE `_id` IN (%s) ORDER BY `_version` ASC, `_indexed_at` ASC", inClause)
 	}
 	candidates := b.buildPointLookupCandidates(ctx, safeDB, safeTable, whereClause)
 	rows, sawVariantErr, sawDeleteSignErr, err := b.queryWithMissingColumnFallbackWithFullMetaR81(ctx, candidates, args...)
@@ -3436,12 +3434,22 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 					switchedDB := false
 					defer func() {
 						if switchedDB {
+							restored := false
 							if defDB := b.defaultDBName(); defDB != "" {
 								safeDefDB := escapeDorisDBIdent(defDB)
 								if safeDefDB != "" && !strings.EqualFold(safeDB, safeDefDB) {
-									restoreSQL := prependSQLTraceComment(sfCtx, fmt.Sprintf("USE `%s`", safeDefDB)) // #nosec G201 -- safeDefDB sanitized
-									_, _ = conn.ExecContext(sfCtx, restoreSQL)
+									restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 2*time.Second)
+									restoreSQL := prependSQLTraceComment(restoreCtx, fmt.Sprintf("USE `%s`", safeDefDB)) // #nosec G201 -- safeDefDB sanitized
+									if _, rErr := conn.ExecContext(restoreCtx, restoreSQL); rErr == nil {
+										restored = true
+									}
+									restoreCancel()
+								} else if safeDefDB != "" {
+									restored = true
 								}
+							}
+							if !restored {
+								_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 							}
 						}
 						_ = conn.Close()

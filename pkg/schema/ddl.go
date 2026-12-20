@@ -105,6 +105,10 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	if keyModel == "" {
 		keyModel = strings.ToLower(strings.TrimSpace(s.TableKeyModel))
 	}
+	effectiveOpts := opts
+	if keyModel != "" {
+		effectiveOpts.TableKeyModel = keyModel
+	}
 	var annCols map[string]bool
 
 	partInterval, partESField, partDorisCol, partFromIndexedAt := resolveAutoPartitionSpec(s, opts)
@@ -175,7 +179,7 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 			continue
 		}
 		seenCols[strings.ToLower(b.ColumnName)] = true
-		colDef, idxDef := buildColumnAndIndexDDLWithOptions(b, opts)
+		colDef, idxDef := buildColumnAndIndexDDLWithOptions(b, effectiveOpts)
 		cols = append(cols, "    "+colDef)
 		if idxDef != "" {
 			idxs = append(idxs, "    "+idxDef)

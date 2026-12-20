@@ -250,6 +250,11 @@ func TestRound82TopupC_DocCrudBulk_CoalescerFlushErrPostPrune(t *testing.T) {
 		t.Fatalf("seed dup2/1: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// handleUpdateDoc skips redundant FlushTable after streamLoadWithDocIDs (Round 84 P1-1).
+	if rec := r82tcReq(t, h, http.MethodPost, "/r82tc_dup1/_update/2", `{"doc":{"k":"b2"}}`); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on UpdateDoc without redundant FlushTable, got %d %s", rec.Code, rec.Body.String())
+	}
+
 	bk.mu.Lock()
 	bk.injectOn = true
 	bk.mu.Unlock()
@@ -257,10 +262,6 @@ func TestRound82TopupC_DocCrudBulk_CoalescerFlushErrPostPrune(t *testing.T) {
 	// handlePutDoc postPruneDup FlushTable error (L574-579)
 	if rec := r82tcReq(t, h, http.MethodPut, "/r82tc_dup1/_doc/1", `{"k":"a2"}`); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 on PutDoc postPrune FlushTable fail, got %d %s", rec.Code, rec.Body.String())
-	}
-	// handleUpdateDoc postPruneDup FlushTable error (L2218-2223)
-	if rec := r82tcReq(t, h, http.MethodPost, "/r82tc_dup1/_update/2", `{"doc":{"k":"b2"}}`); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500 on UpdateDoc postPrune FlushTable fail, got %d %s", rec.Code, rec.Body.String())
 	}
 	// handleBulk single-table postPruneDup FlushTable error (L5690-5697)
 	singleBulk := "{\"index\":{\"_index\":\"r82tc_dup1\",\"_id\":\"1\"}}\n{\"k\":\"a3\"}\n"

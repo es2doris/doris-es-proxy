@@ -1940,6 +1940,7 @@ func waitForLiveDorisBEReady(t *testing.T, db *sql.DB, dorisDB string) {
 // the curated Tier-1 list resolves 1:1 to unique upstream YAML files, balances
 // cleanly across 3 shards, and passes `ScoreMatchingFiles` with 0 failures.
 func TestLiveDorisTier1SpecList_ValidatesAgainstUpstreamCache(t *testing.T) {
+	t.Parallel()
 	tier1Filter := buildTier1SpecFilter()
 	if len(tier1Filter) != len(liveDorisTier1UpstreamYAMLSpecs) {
 		t.Fatalf("duplicate entries in liveDorisTier1UpstreamYAMLSpecs: unique=%d total=%d", len(tier1Filter), len(liveDorisTier1UpstreamYAMLSpecs))

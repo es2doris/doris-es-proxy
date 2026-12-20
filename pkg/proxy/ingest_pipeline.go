@@ -1632,20 +1632,6 @@ func (s *Server) applyIngestPipelineForWriteWithRoutingAndIngestMeta(pipelineID,
 	return out, outIdx, outID, outRouting, dropped, outIngestMeta, err
 }
 
-func (s *Server) applyEffectiveAndFinalPipelinesWithRouting(indexName, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage) (json.RawMessage, string, string, string, bool, error) {
-	cur, curIndex, curID, curRouting, dropped, _, err := s.applyEffectiveAndFinalPipelinesWithRoutingAndExecuted(indexName, docID, reqPipeline, defaultPipeline, initialRouting, raw)
-	return cur, curIndex, curID, curRouting, dropped, err
-}
-
-func (s *Server) applyEffectiveAndFinalPipelinesWithRoutingAndExecuted(indexName, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage) (json.RawMessage, string, string, string, bool, []string, error) {
-	cur, curIndex, curID, curRouting, dropped, execPipes, _, err := s.applyEffectiveAndFinalPipelinesWithMetaRound61(indexName, docID, reqPipeline, defaultPipeline, initialRouting, raw)
-	return cur, curIndex, curID, curRouting, dropped, execPipes, err
-}
-
-func (s *Server) applyEffectiveAndFinalPipelinesWithMetaRound61(indexName, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage) (json.RawMessage, string, string, string, bool, []string, map[string]any, error) {
-	return s.applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(indexName, "", docID, reqPipeline, defaultPipeline, initialRouting, raw)
-}
-
 func (s *Server) applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage) (json.RawMessage, string, string, string, bool, []string, map[string]any, error) {
 	return s.applyEffectiveAndFinalPipelinesWithPrincipalR70(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting, raw, nil)
 }

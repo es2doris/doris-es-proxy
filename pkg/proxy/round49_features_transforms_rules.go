@@ -2602,14 +2602,26 @@ func (s *Server) handleVotingConfigExclusions(w http.ResponseWriter, r *http.Req
 		if nodeIDs != "" {
 			for _, id := range strings.Split(nodeIDs, ",") {
 				if id = strings.TrimSpace(id); id != "" {
+					if len(s.votingExclusions) >= maxAdminStoreEntriesR67 {
+						break
+					}
 					resolvedName := "_absent_"
 					if id == "doris-fe-1" || id == "doris-node-1" {
 						resolvedName = "doris-fe-1"
 					}
-					s.votingExclusions = append(s.votingExclusions, map[string]any{
-						"node_id":   id,
-						"node_name": resolvedName,
-					})
+					dup := false
+					for _, ex := range s.votingExclusions {
+						if ex["node_id"] == id && ex["node_name"] == resolvedName {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						s.votingExclusions = append(s.votingExclusions, map[string]any{
+							"node_id":   id,
+							"node_name": resolvedName,
+						})
+					}
 				}
 			}
 		}
@@ -2620,14 +2632,26 @@ func (s *Server) handleVotingConfigExclusions(w http.ResponseWriter, r *http.Req
 		if namesCombined != "" {
 			for _, name := range strings.Split(namesCombined, ",") {
 				if name = strings.TrimSpace(name); name != "" {
+					if len(s.votingExclusions) >= maxAdminStoreEntriesR67 {
+						break
+					}
 					resolvedID := "_absent_"
 					if name == "doris-fe-1" || name == "doris-es-proxy-node-1" || name == "doris-node-1" {
 						resolvedID = "doris-fe-1"
 					}
-					s.votingExclusions = append(s.votingExclusions, map[string]any{
-						"node_id":   resolvedID,
-						"node_name": name,
-					})
+					dup := false
+					for _, ex := range s.votingExclusions {
+						if ex["node_id"] == resolvedID && ex["node_name"] == name {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						s.votingExclusions = append(s.votingExclusions, map[string]any{
+							"node_id":   resolvedID,
+							"node_name": name,
+						})
+					}
 				}
 			}
 		}
@@ -2714,6 +2738,11 @@ func (s *Server) handleNodesShutdown(w http.ResponseWriter, r *http.Request, nod
 		s.mu.Lock()
 		if s.nodeShutdowns == nil {
 			s.nodeShutdowns = make(map[string]map[string]any)
+		}
+		if _, exists := s.nodeShutdowns[nodeID]; !exists && len(s.nodeShutdowns) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "node shutdown store limit reached")
+			return
 		}
 		s.nodeShutdowns[nodeID] = entry
 		s.mu.Unlock()
@@ -3561,7 +3590,12 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 			}
 			targets = filterSnapshotTargets(targets)
 		} else {
-			targets = filterSnapshotTargets(s.resolveTargetIndices(""))
+			allSnap := filterSnapshotTargets(s.resolveTargetIndices(""))
+			for _, t := range allSnap {
+				if s.checkItemRBACR68(r, t, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+					targets = append(targets, t)
+				}
+			}
 		}
 		if len(targets) == 0 {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No searchable snapshots indices found")

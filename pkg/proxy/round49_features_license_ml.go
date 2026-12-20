@@ -19,7 +19,6 @@ package proxy
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1543,7 +1542,7 @@ func (s *Server) handleIndexDiskUsage(w http.ResponseWriter, r *http.Request, se
 		},
 	}
 	for _, idx := range indices {
-		resp[idx] = s.computeIndexDiskUsageRound61(r.Context(), idx, human)
+		resp[idx] = s.computeIndexDiskUsageWithRequestR84(r.Context(), r, idx, human)
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, resp)
 }
@@ -5241,25 +5240,6 @@ func (s *Server) handleNodesRepositoriesMetering(w http.ResponseWriter, r *http.
 		"cluster_name": "apache-doris-search-cluster",
 		"nodes":        map[string]any{},
 	})
-}
-
-func resolveAPIKeyUsernameFromHeaderR64(token string, apiKeys map[string]map[string]any) string {
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(token))
-	if err != nil {
-		return ""
-	}
-	cred := string(decoded)
-	colon := strings.IndexByte(cred, ':')
-	if colon <= 0 {
-		return ""
-	}
-	keyID := cred[:colon]
-	if kObj := apiKeys[keyID]; kObj != nil {
-		if u, ok := kObj["username"].(string); ok && strings.TrimSpace(u) != "" {
-			return strings.TrimSpace(u)
-		}
-	}
-	return ""
 }
 
 func rewriteDeprecatedQueryClauseR64(v any) bool {

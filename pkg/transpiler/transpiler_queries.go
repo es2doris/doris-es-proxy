@@ -2588,7 +2588,7 @@ func (t *Transpiler) compileMatchPhraseField(
 				}
 				return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: sc}
 			}
-			if nctx != nil || b.ESType == "search_as_you_type" || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant {
+			if nctx != nil || b.NotIndexed || b.ESType == "search_as_you_type" || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant {
 				return cp
 			}
 			col := t.sqlColumnRef(field, false, nil)
@@ -2622,7 +2622,7 @@ func (t *Transpiler) compileMatchPhraseField(
 			}
 		}
 	}
-	if nctx != nil || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant {
+	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant {
 		return CompiledQuery{WhereSQL: scorePred, SafeWhereSQL: scorePred, ScoreSQL: score, UsesFulltextMatch: false}
 	}
 	col := t.sqlColumnRef(field, false, nil)
@@ -6302,11 +6302,6 @@ func formatSemverBoundKey(v string) string {
 		return fmt.Sprintf("%s-%s", coreJoined, strings.Join(preSegs, " "))
 	}
 	return coreJoined + "~"
-}
-
-// FormatSemverSortKey returns a lexicographically ordered SemVer 2.0.0 sort key string.
-func FormatSemverSortKey(v string) string {
-	return formatSemverBoundKey(v)
 }
 
 // CompareSemverStrings compares two Semantic Versioning 2.0.0 strings according to SemVer §11

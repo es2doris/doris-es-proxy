@@ -230,9 +230,6 @@ func TestRound83TopupE_QueryCacheEdgeBranches(t *testing.T) {
 	if _, _, ok := s.lookupAndRecordShardRequestCacheRawR77("bad_json", []string{"", "j_idx"}); !ok {
 		t.Fatal("expected raw hit for bad_json")
 	}
-	if _, _, ok := s.lookupShardRequestCacheR63("bad_json"); ok {
-		t.Fatal("expected decode failure for bad_json")
-	}
 
 	// Store guard, overwrite negative-clamp, and eviction negative-clamp branches.
 	s.storeRawAndRecordShardRequestCacheMissR71("", nil, nil, nil)

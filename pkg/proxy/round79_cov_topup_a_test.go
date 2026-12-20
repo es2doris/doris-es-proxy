@@ -1482,7 +1482,6 @@ func TestRound79Cov_TopupA_Extra2(t *testing.T) {
 	if res, err := resolveSymlinkBestEffortDepthR65(filepath.Join(symLink, "nonexistent_tail"), 0); err != nil || res == "" {
 		t.Fatalf("resolveSymlinkBestEffortDepthR65 symlink tail: res=%q err=%v", res, err)
 	}
-	_ = extractConfiguredPathReposLockedR65(map[string]any{"path.repo": []any{realDir, realDir, "bad\x00"}})
 	_ = isPathContainedR65("", realDir)
 	_ = isPathContainedR65(filepath.Dir(tmpDir), realDir)
 	_ = isPathContainedR65("rel", "/abs")

@@ -18,6 +18,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
@@ -34,6 +35,9 @@ func FuzzRound83_SchemaEvolutionAndAlterDDLInjection(f *testing.F) {
 		if len(fieldName) > 64 {
 			fieldName = fieldName[:64]
 		}
+		if len(fieldType) > 32 {
+			fieldType = fieldType[:32]
+		}
 		if len(sampleVal) > 128 {
 			sampleVal = sampleVal[:128]
 		}
@@ -46,7 +50,35 @@ func FuzzRound83_SchemaEvolutionAndAlterDDLInjection(f *testing.F) {
 		_ = EscapeDorisDatabaseIdent(idxName)
 		_ = SanitizeDorisIdentifier(fieldName)
 		_, _ = ShredDocument(sc, "id1", 1, false, []byte(`{"base":"ok"}`))
-		_ = fieldType
-		_ = sampleVal
+
+		if fieldName != "" {
+			var docVal any = sampleVal
+			switch fieldType {
+			case "long", "integer":
+				docVal = int64(len(sampleVal))
+			case "double", "float":
+				docVal = float64(len(sampleVal)) + 0.5
+			case "boolean":
+				docVal = len(sampleVal)%2 == 0
+			case "date":
+				docVal = "2026-01-01T00:00:00Z"
+			}
+			rawDoc, err := json.Marshal(map[string]any{
+				"base":    "ok",
+				fieldName: docVal,
+			})
+			if err == nil {
+				inferred := InferMappingFromSampleDocsForSchema(sc, []json.RawMessage{rawDoc})
+				if inferred != nil && len(inferred.Properties) > 0 {
+					sc2 := CompileIndexSchema("es_fuzz", idxName, inferred)
+					opts := DorisDDLOptions{TableKeyModel: "unique"}
+					if fieldType == "dense_vector" {
+						opts.VectorANNMode = "hnsw"
+						opts.AllowUniqueKeyANN = true
+					}
+					_ = GenerateAlterTableDDLWithOptions(sc, sc2, opts)
+				}
+			}
+		}
 	})
 }

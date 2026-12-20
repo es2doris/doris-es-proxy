@@ -178,8 +178,8 @@ func TestRound80_NereidsNegation_WindowCols_NonANNKNN_And_AutoPart(t *testing.T)
 	if !strings.Contains(pSA.HitsSQL, "`f___40_timestamp` >= '2026-06-01 00:00:00.000'") {
 		t.Fatalf("expected sargable partition lower bound on search_after, got:\n%s", pSA.HitsSQL)
 	}
-	if !strings.Contains(pSA.HitsSQL, "ORDER BY `f___40_timestamp` ASC") || strings.Contains(pSA.HitsSQL, "ORDER BY COALESCE(") {
-		t.Fatalf("expected bare sortable column in ORDER BY when no custom missing option, got:\n%s", pSA.HitsSQL)
+	if !strings.Contains(pSA.HitsSQL, "ORDER BY NULLIF(`f___40_timestamp`, CAST('1970-01-01 00:00:00.000' AS DATETIMEV2(3))) ASC") || strings.Contains(pSA.HitsSQL, "ORDER BY COALESCE(") {
+		t.Fatalf("expected NULLIF sentinel-guarded column in ORDER BY when no custom missing option, got:\n%s", pSA.HitsSQL)
 	}
 
 	// 4. Cosine ANN exists skips _source fallback scan.
