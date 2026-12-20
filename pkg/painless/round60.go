@@ -106,21 +106,34 @@ func containerNodeKeyRound60(val any) (cycleNodeKeyRound60, bool) {
 // references. Returns an error wrapping ErrSelfReferencingIterable on cycles.
 func ValidateAcyclicValue(val any) error {
 	inProgress := make(map[cycleNodeKeyRound60]bool)
-	return validateAcyclicWalkRound60(val, inProgress, 0)
+	return validateAcyclicWalkBudgetRound60(val, inProgress, 0, newWalkBudgetR83())
 }
 
 func validateAcyclicWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int) error {
-	if val == nil || val == painlessEmptyOptional {
-		return nil
-	}
+	return validateAcyclicWalkBudgetRound60(val, inProgress, depth, newWalkBudgetR83())
+}
+
+func validateAcyclicWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) error {
 	if depth > 512 {
 		return fmt.Errorf("%w", ErrSelfReferencingIterable)
+	}
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if !budget.takeNode() {
+		return &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("value graph traversal exceeds maximum nodes (%d)", maxPainlessWalkNodesR83),
+		}
+	}
+	if val == nil || val == painlessEmptyOptional {
+		return nil
 	}
 	if opt, ok := val.(*painlessOptional); ok {
 		if opt == nil || !opt.present {
 			return nil
 		}
-		return validateAcyclicWalkRound60(opt.val, inProgress, depth+1)
+		return validateAcyclicWalkBudgetRound60(opt.val, inProgress, depth+1, budget)
 	}
 	key, track := containerNodeKeyRound60(val)
 	if track {
@@ -139,20 +152,20 @@ func validateAcyclicWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool
 			if k == "__parent_map" {
 				continue
 			}
-			if err := validateAcyclicWalkRound60(v, inProgress, depth+1); err != nil {
+			if err := validateAcyclicWalkBudgetRound60(v, inProgress, depth+1, budget); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, el := range tv {
-			if err := validateAcyclicWalkRound60(el, inProgress, depth+1); err != nil {
+			if err := validateAcyclicWalkBudgetRound60(el, inProgress, depth+1, budget); err != nil {
 				return err
 			}
 		}
 	case *painlessUserObject:
 		if tv != nil {
 			for _, fv := range tv.fields {
-				if err := validateAcyclicWalkRound60(fv, inProgress, depth+1); err != nil {
+				if err := validateAcyclicWalkBudgetRound60(fv, inProgress, depth+1, budget); err != nil {
 					return err
 				}
 			}
@@ -165,7 +178,7 @@ func validateAcyclicWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool
 		case reflect.Map:
 			iter := rv.MapRange()
 			for iter.Next() {
-				if err := validateAcyclicWalkRound60(iter.Value().Interface(), inProgress, depth+1); err != nil {
+				if err := validateAcyclicWalkBudgetRound60(iter.Value().Interface(), inProgress, depth+1, budget); err != nil {
 					return err
 				}
 			}
@@ -174,7 +187,7 @@ func validateAcyclicWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool
 				return nil
 			}
 			for i := 0; i < rv.Len(); i++ {
-				if err := validateAcyclicWalkRound60(rv.Index(i).Interface(), inProgress, depth+1); err != nil {
+				if err := validateAcyclicWalkBudgetRound60(rv.Index(i).Interface(), inProgress, depth+1, budget); err != nil {
 					return err
 				}
 			}
@@ -187,21 +200,34 @@ func validateAcyclicWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool
 // cyclic container graphs and returning ErrSelfReferencingIterable on cycles.
 func CloneValueCycleSafe(val any) (any, error) {
 	inProgress := make(map[cycleNodeKeyRound60]bool)
-	return cloneValueWalkRound60(val, inProgress, 0)
+	return cloneValueWalkBudgetRound60(val, inProgress, 0, newWalkBudgetR83())
 }
 
 func cloneValueWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int) (any, error) {
-	if val == nil || val == painlessEmptyOptional {
-		return nil, nil
-	}
+	return cloneValueWalkBudgetRound60(val, inProgress, depth, newWalkBudgetR83())
+}
+
+func cloneValueWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) (any, error) {
 	if depth > 512 {
 		return nil, fmt.Errorf("%w", ErrSelfReferencingIterable)
+	}
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if !budget.takeNode() {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("value graph traversal exceeds maximum nodes (%d)", maxPainlessWalkNodesR83),
+		}
+	}
+	if val == nil || val == painlessEmptyOptional {
+		return nil, nil
 	}
 	if opt, ok := val.(*painlessOptional); ok {
 		if opt == nil || !opt.present {
 			return nil, nil
 		}
-		return cloneValueWalkRound60(opt.val, inProgress, depth+1)
+		return cloneValueWalkBudgetRound60(opt.val, inProgress, depth+1, budget)
 	}
 	key, track := containerNodeKeyRound60(val)
 	if track {
@@ -218,7 +244,7 @@ func cloneValueWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool, dep
 			if isInternalPainlessMapKey(tv, k) {
 				continue
 			}
-			cv, err := cloneValueWalkRound60(v, inProgress, depth+1)
+			cv, err := cloneValueWalkBudgetRound60(v, inProgress, depth+1, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -228,7 +254,7 @@ func cloneValueWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool, dep
 	case []any:
 		out := make([]any, len(tv), max(1, len(tv)))
 		for i, el := range tv {
-			ce, err := cloneValueWalkRound60(el, inProgress, depth+1)
+			ce, err := cloneValueWalkBudgetRound60(el, inProgress, depth+1, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -3800,12 +3826,12 @@ func lambdaBodyReassignsIdentRound60(body, ident string) bool {
 			return false
 		}
 		pos := i + idx
-		if pos > 0 && isIdentCharRound60(body[pos-1]) {
+		if pos > 0 && isIdentByte(body[pos-1]) {
 			i = pos + len(ident) - 1
 			continue
 		}
 		after := pos + len(ident)
-		if after < len(body) && isIdentCharRound60(body[after]) {
+		if after < len(body) && isIdentByte(body[after]) {
 			i = after - 1
 			continue
 		}
@@ -3816,10 +3842,6 @@ func lambdaBodyReassignsIdentRound60(body, ident string) bool {
 		i = after - 1
 	}
 	return false
-}
-
-func isIdentCharRound60(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
 }
 
 func evalLambdaExprBodyRound60(sourceMap map[string]any, body string, scope map[string]any, depth int) (any, error) {
@@ -5453,7 +5475,10 @@ func replaceAllStringBoundedR84(re *regexp.Regexp, src, repl string, budget *eva
 		}
 		return src, nil
 	}
-	locs := re.FindAllStringSubmatchIndex(src, -1)
+	locs, err := findBoundedSubmatchIndicesR85(re, src, false, budget)
+	if err != nil {
+		return "", err
+	}
 	if len(locs) == 0 {
 		if err := chargeBoundedStringAllocationR84(budget, len(src), "Processors.gsub"); err != nil {
 			return "", err
@@ -5466,6 +5491,11 @@ func replaceAllStringBoundedR84(re *regexp.Regexp, src, repl string, budget *eva
 	lastEnd := 0
 	maxBytes := int64(MaxPainlessStringBytes)
 	for _, loc := range locs {
+		if budget != nil {
+			if err := budget.step(); err != nil {
+				return "", err
+			}
+		}
 		gap := loc[0] - lastEnd
 		tail := len(src) - loc[1]
 		estRepl := estimateExpandedStringLenR84(re, repl, loc)

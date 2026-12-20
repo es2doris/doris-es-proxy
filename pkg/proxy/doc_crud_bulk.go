@@ -1210,6 +1210,24 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 			docsOut = append(docsOut, errItem)
 			continue
 		}
+		if !s.checkItemRBACR68(r, idxName, []string{"read", "manage", "all"}) {
+			secReason := fmt.Sprintf("action [indices:data/read/mget] is unauthorized for index [%s]", idxName)
+			errItem := map[string]any{
+				"_index": idxName,
+				"_id":    spec.ID,
+				"error": map[string]any{
+					"root_cause": []map[string]any{
+						{"type": "security_exception", "reason": secReason, "index": idxName},
+					},
+					"type":   "security_exception",
+					"reason": secReason,
+					"index":  idxName,
+				},
+			}
+			s.applyDocTypeFieldRound60(errItem, r, spec.Type)
+			docsOut = append(docsOut, errItem)
+			continue
+		}
 		s.mu.RLock()
 		knownIdx, indexKnown := s.indices[idxName]
 		s.mu.RUnlock()
@@ -1262,24 +1280,6 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 					},
 					"type":   "cluster_block_exception",
 					"reason": blockReason,
-					"index":  idxName,
-				},
-			}
-			s.applyDocTypeFieldRound60(errItem, r, spec.Type)
-			docsOut = append(docsOut, errItem)
-			continue
-		}
-		if !s.checkItemRBACR68(r, idxName, []string{"read", "manage", "all"}) {
-			secReason := fmt.Sprintf("action [indices:data/read/mget] is unauthorized for index [%s]", idxName)
-			errItem := map[string]any{
-				"_index": idxName,
-				"_id":    spec.ID,
-				"error": map[string]any{
-					"root_cause": []map[string]any{
-						{"type": "security_exception", "reason": secReason, "index": idxName},
-					},
-					"type":   "security_exception",
-					"reason": secReason,
 					"index":  idxName,
 				},
 			}

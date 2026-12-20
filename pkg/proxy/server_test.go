@@ -375,6 +375,7 @@ func (r *stubSQLRows) Next(dest []driver.Value) error {
 var registerStubOnce sync.Once
 
 func TestDorisSQLBackend_AllMethods(t *testing.T) {
+	t.Parallel()
 	registerStubOnce.Do(func() {
 		sql.Register("doris_stub", &stubSQLDriver{})
 	})

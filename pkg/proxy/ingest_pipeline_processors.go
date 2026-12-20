@@ -2387,6 +2387,12 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 				return false, false, procType, procTag, specMap, fmt.Errorf("illegal_argument_exception: field [%s] is null or missing", field)
 			}
 			redactOneString := func(strVal string) (string, error) {
+				if len(strVal) > maxIngestGrokDissectBytesRound63 {
+					return "", fmt.Errorf("illegal_argument_exception: redact input exceeds maximum allowed size of %d bytes", maxIngestGrokDissectBytesRound63)
+				}
+				const maxRedactOutputBytes = 4 << 20
+				const maxRedactMatches = 100_000
+				const maxRedactSlots = 400_000
 				for _, patAny := range patterns {
 					patStr, ok := patAny.(string)
 					if !ok || patStr == "" {
@@ -2397,17 +2403,34 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 						return "", err
 					}
 					subexpNames := re.SubexpNames()
-					locs := re.FindAllStringSubmatchIndex(strVal, -1)
+					nGroups := re.NumSubexp() + 1
+					maxAllowed := maxRedactMatches
+					if nGroups > 0 && maxRedactSlots/nGroups < maxAllowed {
+						maxAllowed = max(1, maxRedactSlots/nGroups)
+					}
+					locs := re.FindAllStringSubmatchIndex(strVal, maxAllowed+1)
+					if len(locs) > maxAllowed {
+						return "", fmt.Errorf("illegal_argument_exception: redact match count exceeds maximum allowed limit (%d)", maxAllowed)
+					}
 					if len(locs) == 0 {
 						continue
 					}
 					var b strings.Builder
+					writeBounded := func(chunk string) error {
+						if b.Len()+len(chunk) > maxRedactOutputBytes {
+							return fmt.Errorf("illegal_argument_exception: redact output exceeds maximum allowed size of %d bytes", maxRedactOutputBytes)
+						}
+						b.WriteString(chunk)
+						return nil
+					}
 					lastPos := 0
 					for _, loc := range locs {
 						if loc[0] < lastPos {
 							continue
 						}
-						b.WriteString(strVal[lastPos:loc[0]])
+						if err := writeBounded(strVal[lastPos:loc[0]]); err != nil {
+							return "", err
+						}
 						type subSpan struct {
 							start int
 							end   int
@@ -2426,23 +2449,33 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 							spans = append(spans, subSpan{start: loc[2*si], end: loc[2*si+1], label: lbl})
 						}
 						if len(spans) == 0 {
-							b.WriteString(prefix + "REDACTED" + suffix)
+							if err := writeBounded(prefix + "REDACTED" + suffix); err != nil {
+								return "", err
+							}
 						} else {
 							cur := loc[0]
 							for _, sp := range spans {
 								if sp.start > cur {
-									b.WriteString(strVal[cur:sp.start])
+									if err := writeBounded(strVal[cur:sp.start]); err != nil {
+										return "", err
+									}
 								}
-								b.WriteString(prefix + sp.label + suffix)
+								if err := writeBounded(prefix + sp.label + suffix); err != nil {
+									return "", err
+								}
 								cur = sp.end
 							}
 							if cur < loc[1] {
-								b.WriteString(strVal[cur:loc[1]])
+								if err := writeBounded(strVal[cur:loc[1]]); err != nil {
+									return "", err
+								}
 							}
 						}
 						lastPos = loc[1]
 					}
-					b.WriteString(strVal[lastPos:])
+					if err := writeBounded(strVal[lastPos:]); err != nil {
+						return "", err
+					}
 					strVal = b.String()
 				}
 				return strVal, nil

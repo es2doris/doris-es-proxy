@@ -1543,6 +1543,9 @@ func (bd *painlessBigDecimal) float64Value() float64 {
 	}
 	f, err := strconv.ParseFloat(bd.toPlainString(), 64)
 	if err != nil {
+		if errors.Is(err, strconv.ErrRange) {
+			return f
+		}
 		return 0
 	}
 	return f
@@ -1746,11 +1749,11 @@ func (bd *painlessBigDecimal) toEngineeringString() string {
 			exp := adjusted - rem
 			switch rem {
 			case 0:
-				return fmt.Sprintf("0.00E%+d", exp)
-			case 1:
-				return fmt.Sprintf("0.0E%+d", exp)
-			default:
 				return fmt.Sprintf("0E%+d", exp)
+			case 1:
+				return fmt.Sprintf("0.00E%+d", exp+3)
+			default:
+				return fmt.Sprintf("0.0E%+d", exp+3)
 			}
 		}
 	}
@@ -10051,16 +10054,34 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".encodeToString(", ".encode(":
 				if s, ok := recVal.(string); ok && strings.HasPrefix(s, "__base64_encoder:") {
 					rawBytes := toBytesPainless(argVal)
+					var enc *base64.Encoding
 					switch s {
 					case "__base64_encoder:url":
-						return base64.URLEncoding.EncodeToString(rawBytes), nil
+						enc = base64.URLEncoding
 					case "__base64_encoder:url:nopad":
-						return base64.RawURLEncoding.EncodeToString(rawBytes), nil
+						enc = base64.RawURLEncoding
 					case "__base64_encoder:std:nopad":
-						return base64.RawStdEncoding.EncodeToString(rawBytes), nil
+						enc = base64.RawStdEncoding
 					default:
-						return base64.StdEncoding.EncodeToString(rawBytes), nil
+						enc = base64.StdEncoding
 					}
+					if int64(len(rawBytes)) > int64(MaxPainlessStringBytes) {
+						return "", &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("Base64.encode output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+						}
+					}
+					estLen := int64(enc.EncodedLen(len(rawBytes)))
+					if estLen > int64(MaxPainlessStringBytes) {
+						return "", &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("Base64.encode output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+						}
+					}
+					if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(estLen), "Base64.encode"); err != nil {
+						return "", err
+					}
+					return enc.EncodeToString(rawBytes), nil
 				}
 				return "", nil
 			case ".decode(":
@@ -10071,23 +10092,32 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					} else {
 						inStr = strings.TrimSpace(FormatValueSafe(argVal))
 					}
+					if len(inStr) > MaxPainlessStringBytes*2 {
+						return "", &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes),
+						}
+					}
 					if strings.HasPrefix(s, "__base64_decoder:mime") {
 						inStr = strings.NewReplacer("\r", "", "\n", "").Replace(inStr)
 					}
+					encs := []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding}
 					if s == "__base64_decoder:url" {
-						if dec, err := base64.URLEncoding.DecodeString(inStr); err == nil {
+						encs = []*base64.Encoding{base64.URLEncoding, base64.RawURLEncoding}
+					}
+					for _, enc := range encs {
+						if dec, err := enc.DecodeString(inStr); err == nil {
+							if len(dec) > MaxPainlessStringBytes {
+								return "", &painlessExceptionError{
+									exType:  "IllegalArgumentException",
+									message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes),
+								}
+							}
+							if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(dec), "Base64.decode"); err != nil {
+								return "", err
+							}
 							return string(dec), nil
 						}
-						if dec, err := base64.RawURLEncoding.DecodeString(inStr); err == nil {
-							return string(dec), nil
-						}
-						return "", &painlessExceptionError{exType: "IllegalArgumentException", message: "Illegal base64 character"}
-					}
-					if dec, err := base64.StdEncoding.DecodeString(inStr); err == nil {
-						return string(dec), nil
-					}
-					if dec, err := base64.RawStdEncoding.DecodeString(inStr); err == nil {
-						return string(dec), nil
 					}
 					return "", &painlessExceptionError{exType: "IllegalArgumentException", message: "Illegal base64 character"}
 				}
@@ -10597,10 +10627,19 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							limit = int(lf)
 						}
 					}
+					budget := getOrInitEvalBudget(params)
 					if pp.raw == "" {
-						return markTypedArraySliceRound59(getOrInitEvalBudget(params), javaSplitEmptyPatternRound57(inStr, limit), "String[]"), nil
+						parts, sErr := javaSplitEmptyPatternBoundedR86(inStr, limit, budget)
+						if sErr != nil {
+							return nil, sErr
+						}
+						return markTypedArraySliceRound59(budget, parts, "String[]"), nil
 					}
-					return markTypedArraySliceRound59(getOrInitEvalBudget(params), javaRegexSplitRound57(pp.re, inStr, limit), "String[]"), nil
+					parts, sErr := javaRegexSplitBoundedR86(pp.re, inStr, limit, budget)
+					if sErr != nil {
+						return nil, sErr
+					}
+					return markTypedArraySliceRound59(budget, parts, "String[]"), nil
 				}
 				if s, ok := recVal.(string); ok {
 					args := splitTopLevelCommaPainless(argExpr)
@@ -10624,6 +10663,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							limit = int(lf)
 						}
 					}
+					budget := getOrInitEvalBudget(params)
 					if !isQuotedStringExprPainless(recExpr) && isRawRegexLiteralPainless(s) && len(s) >= 2 && s[0] == '/' && s[len(s)-1] == '/' {
 						if isEmptyOptionalOrNilPainless(sepVal) {
 							return nil, &painlessExceptionError{exType: "NullPointerException", message: "Cannot invoke CharSequence.length() because input is null"}
@@ -10631,13 +10671,21 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						patStr := strings.ReplaceAll(s[1:len(s)-1], `\/`, `/`)
 						inputStr := FormatValueSafe(sepVal)
 						if patStr == "" {
-							return markTypedArraySliceRound59(getOrInitEvalBudget(params), javaSplitEmptyPatternRound57(inputStr, limit), "String[]"), nil
+							parts, sErr := javaSplitEmptyPatternBoundedR86(inputStr, limit, budget)
+							if sErr != nil {
+								return nil, sErr
+							}
+							return markTypedArraySliceRound59(budget, parts, "String[]"), nil
 						}
 						re, compErr := compileJavaSplitOrReplaceRegexRound57(patStr)
 						if compErr != nil {
 							return nil, compErr
 						}
-						return markTypedArraySliceRound59(getOrInitEvalBudget(params), javaRegexSplitRound57(re, inputStr, limit), "String[]"), nil
+						parts, sErr := javaRegexSplitBoundedR86(re, inputStr, limit, budget)
+						if sErr != nil {
+							return nil, sErr
+						}
+						return markTypedArraySliceRound59(budget, parts, "String[]"), nil
 					}
 					if isEmptyOptionalOrNilPainless(sepVal) {
 						return nil, &painlessExceptionError{exType: "NullPointerException", message: "Cannot invoke String.length() because regex is null"}
@@ -10648,13 +10696,21 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						sepStr = strings.ReplaceAll(sepStr[1:len(sepStr)-1], `\/`, `/`)
 					}
 					if sepStr == "" {
-						return markTypedArraySliceRound59(getOrInitEvalBudget(params), javaSplitEmptyPatternRound57(s, limit), "String[]"), nil
+						parts, sErr := javaSplitEmptyPatternBoundedR86(s, limit, budget)
+						if sErr != nil {
+							return nil, sErr
+						}
+						return markTypedArraySliceRound59(budget, parts, "String[]"), nil
 					}
 					re, compErr := compileJavaSplitOrReplaceRegexRound57(sepStr)
 					if compErr != nil {
 						return nil, compErr
 					}
-					return markTypedArraySliceRound59(getOrInitEvalBudget(params), javaRegexSplitRound57(re, s, limit), "String[]"), nil
+					parts, sErr := javaRegexSplitBoundedR86(re, s, limit, budget)
+					if sErr != nil {
+						return nil, sErr
+					}
+					return markTypedArraySliceRound59(budget, parts, "String[]"), nil
 				}
 				return []any{}, nil
 			case ".equals(":
@@ -13982,8 +14038,7 @@ func evalBitwiseOrShiftPainless(sourceMap map[string]any, rhs string, params map
 		if err != nil {
 			return nil, true, err
 		}
-		res, opErr := evalBitwiseOrShiftOpRound57(leftExpr, rightExpr, leftVal, rightVal, op, params)
-		return res, true, opErr
+		return evalBitwiseOrShiftOpRound57(leftExpr, rightExpr, leftVal, rightVal, op, params), true, nil
 	}
 	return nil, false, nil
 }
@@ -15655,6 +15710,16 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			return int64(bv), nil
 		}
 		if hf.delimiter != "" {
+			estCount := strings.Count(s, hf.delimiter) + 1
+			if estCount > MaxPainlessSliceItems {
+				return nil, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("HexFormat.parseHex result exceeds max items (%d)", MaxPainlessSliceItems),
+				}
+			}
+			if err := chargeBoundedSliceAllocationR78(getOrInitEvalBudget(params), estCount, "HexFormat.parseHex"); err != nil {
+				return nil, err
+			}
 			tokens := strings.Split(s, hf.delimiter)
 			out := make([]any, 0, len(tokens))
 			for _, tok := range tokens {
@@ -15674,7 +15739,17 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 		if len(s)%stepLen != 0 {
 			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "invalid hex string length"}
 		}
-		out := make([]any, 0, len(s)/stepLen)
+		estCount := len(s) / stepLen
+		if estCount > MaxPainlessSliceItems {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("HexFormat.parseHex result exceeds max items (%d)", MaxPainlessSliceItems),
+			}
+		}
+		if err := chargeBoundedSliceAllocationR78(getOrInitEvalBudget(params), estCount, "HexFormat.parseHex"); err != nil {
+			return nil, err
+		}
+		out := make([]any, 0, estCount)
 		for i := 0; i < len(s); i += stepLen {
 			tok := s[i : i+stepLen]
 			if !strings.HasPrefix(tok, hf.prefix) || !strings.HasSuffix(tok, hf.suffix) {

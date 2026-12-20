@@ -6261,22 +6261,16 @@ func formatSemverBoundKey(v string) string {
 		hasPre = true
 	}
 	parts := strings.Split(core, ".")
-	if len(parts) == 0 {
-		return "~" + strings.TrimSpace(v)
-	}
 	for _, p := range parts {
 		if !esast.IsAllASCIIDigits(p) {
 			return "~" + strings.TrimSpace(v)
 		}
 	}
 	padCore := func(i int) string {
-		if i >= len(parts) || parts[i] == "" {
+		if i >= len(parts) {
 			return strings.Repeat("0", 20)
 		}
-		if esast.IsAllASCIIDigits(parts[i]) {
-			return leftPadDigits20(parts[i])
-		}
-		return "z:" + parts[i]
+		return leftPadDigits20(parts[i])
 	}
 	nSegs := len(parts)
 	if nSegs < 3 {

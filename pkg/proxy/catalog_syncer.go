@@ -854,7 +854,23 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	globalCacheInvalidateNeeded := false
 	securityChanged := false
 	s.mu.Lock()
+	var skipDigestKeys map[string]bool
+	if cs.localWriteSeq.Load() != sweepStartWriteSeq {
+		cs.localWriteMu.Lock()
+		for dk, wSeq := range cs.localWriteByKey {
+			if wSeq > sweepStartWriteSeq {
+				if skipDigestKeys == nil {
+					skipDigestKeys = make(map[string]bool)
+				}
+				skipDigestKeys[dk] = true
+			}
+		}
+		cs.localWriteMu.Unlock()
+	}
 	for _, pd := range parsed {
+		if skipDigestKeys != nil && skipDigestKeys[pd.entityType+"\x00"+pd.entityKey] {
+			continue
+		}
 		switch pd.entityType {
 		case "template":
 			if pd.deleted {
@@ -1325,11 +1341,29 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 	}
 
 	cs.stateMu.Lock()
+	if cs.localWriteSeq.Load() != sweepStartWriteSeq {
+		cs.localWriteMu.Lock()
+		for dk, wSeq := range cs.localWriteByKey {
+			if wSeq > sweepStartWriteSeq {
+				if skipDigestKeys == nil {
+					skipDigestKeys = make(map[string]bool)
+				}
+				skipDigestKeys[dk] = true
+			}
+		}
+		cs.localWriteMu.Unlock()
+	}
 	for _, dk := range staleAbsentKeys {
+		if skipDigestKeys != nil && skipDigestKeys[dk] {
+			continue
+		}
 		delete(cs.seenDigests, dk)
 	}
 	for _, e := range changed {
 		dk := e.EntityType + "\x00" + e.EntityKey
+		if skipDigestKeys != nil && skipDigestKeys[dk] {
+			continue
+		}
 		if _, wasPurged := purgedDigestKeys[dk]; wasPurged {
 			delete(cs.seenDigests, dk)
 			continue

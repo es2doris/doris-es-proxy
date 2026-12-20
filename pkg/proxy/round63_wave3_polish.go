@@ -467,6 +467,63 @@ func (s *Server) schemaNeedsWave3TokenEnrichmentR63(indexName string, idxSchema 
 	return false
 }
 
+func bytesHasTopLevelNonEmptyRoutingR86(raw []byte) bool {
+	i := 0
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n') {
+		i++
+	}
+	if i >= len(raw) || raw[i] != '{' {
+		return false
+	}
+	i++
+	depth := 1
+	inStr := false
+	escaped := false
+	for i < len(raw) {
+		c := raw[i]
+		if inStr {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inStr = false
+			}
+			i++
+			continue
+		}
+		if c == '"' {
+			if depth == 1 && bytes.HasPrefix(raw[i:], []byte(`"_routing"`)) {
+				j := i + len(`"_routing"`)
+				for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\r' || raw[j] == '\n') {
+					j++
+				}
+				if j < len(raw) && raw[j] == ':' {
+					j++
+					for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\r' || raw[j] == '\n') {
+						j++
+					}
+					return j+1 < len(raw) && raw[j] == '"' && raw[j+1] != '"'
+				}
+			}
+			inStr = true
+			i++
+			continue
+		}
+		switch c {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return false
+			}
+		}
+		i++
+	}
+	return false
+}
+
 func (s *Server) postProcessShreddedRowWave3R63(
 	indexName string,
 	idxSchema *schema.IndexSchema,
@@ -479,6 +536,9 @@ func (s *Server) postProcessShreddedRowWave3R63(
 	}
 	needsTokens := len(rawSource) > 0 && s.schemaNeedsWave3TokenEnrichmentR63(indexName, idxSchema)
 	if effRouting == "" && !needsTokens {
+		return shredded
+	}
+	if !needsTokens && bytesHasTopLevelNonEmptyRoutingR86(shredded) {
 		return shredded
 	}
 	var rowMap map[string]any

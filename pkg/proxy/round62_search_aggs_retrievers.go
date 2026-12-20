@@ -963,7 +963,7 @@ func (s *Server) executeRRFSearchR62Search(
 	}
 	windowSize := 100
 	if from+size > windowSize {
-		windowSize = from + size
+		windowSize = min(from+size, 10000)
 	}
 	if rrfCfg.WindowSize != nil {
 		if *rrfCfg.WindowSize <= 0 {
@@ -1980,8 +1980,10 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		score float64
 		orig  int
 	}
-	scored := make([]scoredHit, 0, len(rawHits))
-	for i, hm := range rawHits {
+	rerankLimit := min(windowSize, len(rawHits))
+	scored := make([]scoredHit, 0, rerankLimit)
+	for i := 0; i < rerankLimit; i++ {
+		hm := rawHits[i]
 		txt := extractRerankTextFromHitR70(hm, tsr.Field)
 		sc := scoreRerankDocumentR70(epService, tsr.InferenceText, txt, i)
 		if tsr.MinScore != nil && sc < *tsr.MinScore {
@@ -1999,10 +2001,18 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		return scored[i].orig < scored[j].orig
 	})
 
-	orderedHits := make([]map[string]any, 0, len(scored))
+	orderedHits := make([]map[string]any, 0, len(scored)+len(rawHits)-rerankLimit)
 	for _, sh := range scored {
 		sh.hit["_score"] = sh.score
 		orderedHits = append(orderedHits, sh.hit)
+	}
+	for i := rerankLimit; i < len(rawHits); i++ {
+		if req.MinScore != nil {
+			if sc, okS := extractNumericScoreR72(rawHits[i]["_score"]); !okS || sc < *req.MinScore {
+				continue
+			}
+		}
+		orderedHits = append(orderedHits, rawHits[i])
 	}
 	outHits, totalAfterPost, maxScore := s.applyFusedPostProcessingR77(ctx, targets, req, orderedHits, from, size)
 	var subHighlightQueries []esast.Query

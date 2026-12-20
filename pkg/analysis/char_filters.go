@@ -771,10 +771,13 @@ func compileJavaRegex(pattern string, flagsStr string) (*regexp.Regexp, error) {
 			f := strings.ToUpper(strings.TrimSpace(part))
 			switch f {
 			case "":
-			case "CASE_INSENSITIVE", "UNICODE_CASE":
+			case "CASE_INSENSITIVE":
 				if !strings.ContainsRune(flagChars.String(), 'i') {
 					flagChars.WriteByte('i')
 				}
+			case "UNICODE_CASE":
+				// Go RE2 case folding is Unicode-aware when (?i) is set;
+				// UNICODE_CASE alone does not enable case-insensitive matching in Java Pattern.
 			case "MULTILINE":
 				if !strings.ContainsRune(flagChars.String(), 'm') {
 					flagChars.WriteByte('m')

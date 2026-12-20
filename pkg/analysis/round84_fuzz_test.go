@@ -47,7 +47,14 @@ func FuzzRound84_AnalysisTokenizersAndFilters(f *testing.F) {
 		if len(analyzer) > 32 {
 			analyzer = analyzers[len(text)%len(analyzers)]
 		}
-		_, _ = Analyze(AnalyzeRequest{Text: []string{text}, Analyzer: analyzer, Config: cfg})
+		res, err := Analyze(AnalyzeRequest{Text: []string{text}, Analyzer: analyzer, Config: cfg})
+		if err == nil {
+			for i := 1; i < len(res.Tokens); i++ {
+				if res.Tokens[i].Position < res.Tokens[i-1].Position {
+					t.Fatalf("non-monotonic token positions: %d < %d", res.Tokens[i].Position, res.Tokens[i-1].Position)
+				}
+			}
+		}
 		_, _ = AnalyzeTokens(text, analyzer, cfg, Options{})
 		_, _ = AnalyzeForQuery(text, analyzer, cfg, Options{})
 	})

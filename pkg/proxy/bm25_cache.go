@@ -843,6 +843,10 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		return
 	}
 	if req.MinScore == nil && len(req.Rescore) == 0 && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) {
+		if opts.UseDoris4SearchFunc && transpiler.QueryCanUseNativeDorisScoreR86(req) {
+			s.RecordBM25ScanMetric("skipped_doris_score")
+			return
+		}
 		if req.Size != nil && *req.Size == 0 {
 			return
 		}

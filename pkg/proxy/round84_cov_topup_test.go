@@ -855,8 +855,8 @@ func TestRound84Cov_FeaturesHelpers(t *testing.T) {
 	if props := buildNestedMappingProps([]string{"a", "b"}, esast.FieldProperty{Type: "keyword"}); props["a"].Properties["b"].Type != "keyword" {
 		t.Fatalf("unexpected nested mapping props: %#v", props)
 	}
-	if cmp, ok := compareEnrichRangeValues("a", "b"); !ok || cmp >= 0 {
-		t.Fatalf("expected a < b, got %d %v", cmp, ok)
+	if cmp := compareEnrichRangeValues("a", "b"); cmp >= 0 {
+		t.Fatalf("expected a < b, got %d", cmp)
 	}
 	var nilSrv *Server
 	if getEnrichExecSearchesCounterR64(nilSrv) == nil {
@@ -1079,11 +1079,11 @@ func TestRound84Cov_Batch2_FeaturesAndRound61(t *testing.T) {
 		t.Fatalf("expected nil on nil enrich policy")
 	}
 	_, _, _, _, _ = extractEnrichPolicyMeta(map[string]any{"config": map[string]any{"match": map[string]any{"indices": []any{"i"}, "match_field": "f", "enrich_fields": []any{"e"}}}})
-	if cmp, ok := compareEnrichRangeValues(10, 10); !ok || cmp != 0 {
-		t.Fatalf("expected 0,true")
+	if cmp := compareEnrichRangeValues(10, 10); cmp != 0 {
+		t.Fatalf("expected 0")
 	}
-	if cmp, ok := compareEnrichRangeValues("a", "b"); !ok || cmp >= 0 {
-		t.Fatalf("expected -1,true")
+	if cmp := compareEnrichRangeValues("a", "b"); cmp >= 0 {
+		t.Fatalf("expected -1")
 	}
 	_ = enrichSingleSpecMatchesSingleValue(map[string]any{"gt": 10}, 5)
 	_ = enrichSingleSpecMatchesSingleValue(map[string]any{"lt": 5}, 10)

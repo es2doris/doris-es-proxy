@@ -556,31 +556,60 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 			return 0, false
 		}
 		numStr := strings.ReplaceAll(s[start:i], ",", ".")
-		val, err := strconv.ParseFloat(numStr, 64)
-		if err != nil {
-			return 0, false
-		}
-		if partNeg {
-			val = -val
-		}
 		unit := s[i]
 		i++
 		var d time.Duration
 		if !inTime && unit == 'D' {
-			d = time.Duration(val * float64(24*time.Hour))
+			iv, err := strconv.ParseInt(numStr, 10, 64)
+			if err != nil {
+				return 0, false
+			}
+			d = time.Duration(iv) * 24 * time.Hour
 		} else if inTime {
 			switch unit {
 			case 'H':
-				d = time.Duration(val * float64(time.Hour))
+				iv, err := strconv.ParseInt(numStr, 10, 64)
+				if err != nil {
+					return 0, false
+				}
+				d = time.Duration(iv) * time.Hour
 			case 'M':
-				d = time.Duration(val * float64(time.Minute))
+				iv, err := strconv.ParseInt(numStr, 10, 64)
+				if err != nil {
+					return 0, false
+				}
+				d = time.Duration(iv) * time.Minute
 			case 'S':
-				d = time.Duration(val * float64(time.Second))
+				secPart := numStr
+				var fracNanos int64
+				if dotIdx := strings.IndexByte(numStr, '.'); dotIdx >= 0 {
+					secPart = numStr[:dotIdx]
+					fracStr := numStr[dotIdx+1:]
+					if len(secPart) == 0 || len(fracStr) == 0 || len(fracStr) > 9 || strings.ContainsRune(fracStr, '.') {
+						return 0, false
+					}
+					for len(fracStr) < 9 {
+						fracStr += "0"
+					}
+					fn, errF := strconv.ParseInt(fracStr, 10, 64)
+					if errF != nil {
+						return 0, false
+					}
+					fracNanos = fn
+				}
+				sv, errS := strconv.ParseInt(secPart, 10, 64)
+				if errS != nil {
+					return 0, false
+				}
+				d = time.Duration(sv)*time.Second + time.Duration(fracNanos)
 			default:
 				return 0, false
 			}
 		} else {
 			return 0, false
+		}
+		if partNeg {
+			d = -d
 		}
 		total += d
 		parsedAny = true

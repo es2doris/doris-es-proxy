@@ -1719,17 +1719,6 @@ func semverSyntheticSortKey(v string) string {
 		prerelease = s[idx+1:]
 		hasPre = true
 	}
-	isDigits := func(x string) bool {
-		if len(x) == 0 {
-			return false
-		}
-		for i := 0; i < len(x); i++ {
-			if x[i] < '0' || x[i] > '9' {
-				return false
-			}
-		}
-		return true
-	}
 	pad20 := func(x string) string {
 		t := strings.TrimLeft(x, "0")
 		if t == "" {
@@ -1741,11 +1730,8 @@ func semverSyntheticSortKey(v string) string {
 		return t
 	}
 	parts := strings.Split(core, ".")
-	if len(parts) == 0 {
-		return "~" + v
-	}
 	for _, p := range parts {
-		if !isDigits(p) {
+		if !esast.IsAllASCIIDigits(p) {
 			return "~" + v
 		}
 	}
@@ -1755,19 +1741,17 @@ func semverSyntheticSortKey(v string) string {
 	}
 	coreSegs := make([]string, 0, nSegs)
 	for i := 0; i < nSegs; i++ {
-		if i >= len(parts) || parts[i] == "" {
+		if i >= len(parts) {
 			coreSegs = append(coreSegs, strings.Repeat("0", 20))
-		} else if isDigits(parts[i]) {
-			coreSegs = append(coreSegs, pad20(parts[i]))
 		} else {
-			coreSegs = append(coreSegs, "z:"+parts[i])
+			coreSegs = append(coreSegs, pad20(parts[i]))
 		}
 	}
 	coreJoined := strings.Join(coreSegs, "~")
 	if hasPre {
 		preSegs := strings.Split(prerelease, ".")
 		for i, seg := range preSegs {
-			if isDigits(seg) {
+			if esast.IsAllASCIIDigits(seg) {
 				preSegs[i] = "0:" + pad20(seg)
 			} else {
 				preSegs[i] = "1:" + seg

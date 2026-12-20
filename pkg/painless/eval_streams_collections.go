@@ -1565,6 +1565,18 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 					continue
 				}
 				if cmpArg == "" {
+					if streamKind == "DoubleStream" {
+						if fIt, okIt := toFloat64WithRawPainless(it); okIt {
+							if fBest, okBest := toFloat64WithRawPainless(best); okBest {
+								if step.name == "min" {
+									best = javaFloatingMinPainless(fBest, fIt)
+								} else {
+									best = javaFloatingMaxPainless(fBest, fIt)
+								}
+								continue
+							}
+						}
+					}
 					cmp := comparePainlessValues(it, best)
 					if (step.name == "min" && cmp < 0) || (step.name == "max" && cmp > 0) {
 						best = it

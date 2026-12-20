@@ -181,14 +181,29 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.doris.existingSecret | default (include "doris-es-proxy.fullname" .) }}
                   key: {{ if .Values.doris.existingSecret }}{{ .Values.doris.existingSecretPasswordKey | default "doris-password" }}{{ else }}DORIS_PASSWORD{{ end }}
+            {{- if and .Values.auth.existingSecret (or .Values.auth.basicAuthUser .Values.auth.basicAuthPass .Values.auth.apiKey) }}
+            {{- fail "auth.existingSecret cannot be combined with inline auth.basicAuthUser, auth.basicAuthPass, or auth.apiKey" }}
+            {{- end }}
             {{- if and (or .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (not (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass)) }}
             {{- fail "auth.basicAuthUser and auth.basicAuthPass must both be set when configuring basic auth" }}
             {{- end }}
             {{- if or .Values.auth.basicAuthUser .Values.auth.basicAuthPass .Values.auth.apiKey .Values.auth.existingSecret }}
             {{- $existingAuthType := lower (.Values.auth.existingSecretAuthType | default "") }}
-            {{- $mountBasic := or (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (and .Values.auth.existingSecret (or (eq $existingAuthType "basic") (eq $existingAuthType ""))) }}
-            {{- $mountApiKey := or .Values.auth.apiKey (and .Values.auth.existingSecret (or (eq $existingAuthType "apikey") (eq $existingAuthType ""))) }}
-            {{- $authOptional := and .Values.auth.existingSecret (eq $existingAuthType "") }}
+            {{- $explicitApiKey := and .Values.auth.existingSecret (ne (.Values.auth.existingSecretApiKeyKey | default "") "") }}
+            {{- $explicitBasic := and .Values.auth.existingSecret (or (ne (.Values.auth.existingSecretBasicAuthUserKey | default "") "") (ne (.Values.auth.existingSecretBasicAuthPassKey | default "") "")) }}
+            {{- $inferredType := $existingAuthType }}
+            {{- if and (eq $inferredType "") (or $explicitApiKey $explicitBasic) }}
+            {{- if and $explicitApiKey (not $explicitBasic) }}
+            {{- $inferredType = "apikey" }}
+            {{- else if and $explicitBasic (not $explicitApiKey) }}
+            {{- $inferredType = "basic" }}
+            {{- else }}
+            {{- $inferredType = "both" }}
+            {{- end }}
+            {{- end }}
+            {{- $mountBasic := or (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (and .Values.auth.existingSecret (or (eq $inferredType "basic") (eq $inferredType "both") (eq $inferredType ""))) }}
+            {{- $mountApiKey := or .Values.auth.apiKey (and .Values.auth.existingSecret (or (eq $inferredType "apikey") (eq $inferredType "both") (eq $inferredType ""))) }}
+            {{- $authOptional := and .Values.auth.existingSecret (eq $inferredType "") }}
             {{- if $mountBasic }}
             - name: BASIC_AUTH_USER
               valueFrom:

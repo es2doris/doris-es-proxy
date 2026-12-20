@@ -18,6 +18,7 @@
 package transpiler
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"sort"
@@ -932,10 +933,12 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 
 	postFilterSQL := "TRUE"
 	postFilterSafeSQL := "TRUE"
+	pfUsesFulltextMatch := false
 	if req.PostFilter != nil {
 		pfCompiled := t.CompileQuery(req.PostFilter, false, nil)
 		postFilterSQL = pfCompiled.WhereSQL
 		postFilterSafeSQL = pfCompiled.EffectiveSafeWhere()
+		pfUsesFulltextMatch = pfCompiled.UsesFulltextMatch
 	}
 
 	maxWin := t.effectiveMaxResultWindow()
@@ -986,7 +989,9 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	plan := &ExecutionPlan{}
 	if size > 0 {
 		scoreExpr := mainQ.ScoreSQL
-		useDorisScore := !t.activeHasKNN && !t.activeHasRescoreOrMinScore && len(req.KNN) == 0 && len(req.Rescore) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
+		useDorisScore := !t.activeHasKNN && !t.activeHasRescoreOrMinScore && len(req.KNN) == 0 && len(req.Rescore) == 0 && mainQ.UsesFulltextMatch &&
+			!afCompiled.UsesFulltextMatch && !pfUsesFulltextMatch &&
+			t.Opts.UseDoris4SearchFunc &&
 			req.MinScore == nil && req.Collapse == nil && req.PIT == nil &&
 			len(req.SearchAfter) == 0 && isScorePrimarySortR81(effSorts) &&
 			!queryHasCustomScoringWrapperR83(req.Query)
@@ -1352,13 +1357,31 @@ func fieldEntryHasCaretBoostR85(fields []string) bool {
 	return false
 }
 
+func QueryCanUseNativeDorisScoreR86(req *esast.SearchRequest) bool {
+	if req == nil || req.Query == nil {
+		return false
+	}
+	if len(req.KNN) > 0 || len(req.Rescore) > 0 || req.MinScore != nil || req.Collapse != nil || req.PIT != nil || len(req.SearchAfter) > 0 {
+		return false
+	}
+	if req.PostFilter != nil && queryContainsFulltextMatchR86(req.PostFilter) {
+		return false
+	}
+	if !isScorePrimarySortR81(req.Sort) && len(req.Sort) > 0 {
+		return false
+	}
+	return queryContainsFulltextMatchR86(req.Query) && !queryHasCustomScoringWrapperR83(req.Query)
+}
+
 func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 	if q == nil {
 		return false
 	}
 	if q.FunctionScore != nil || q.ScriptScore != nil || q.Boosting != nil ||
 		q.RankFeature != nil || q.DistanceFeature != nil || q.Pinned != nil ||
-		q.Hybrid != nil || q.DisMax != nil || q.Nested != nil {
+		q.Hybrid != nil || q.DisMax != nil || q.Nested != nil ||
+		q.KNN != nil || q.HasChild != nil || q.HasParent != nil ||
+		q.SparseVector != nil || q.MoreLikeThis != nil || q.Percolate != nil || q.Rule != nil {
 		return true
 	}
 	if q.ConstantScore != nil {
@@ -1371,6 +1394,23 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 	}
 	if q.MultiMatch != nil && (nonUnitBoostR83(q.MultiMatch.Boost) || fieldEntryHasCaretBoostR85(q.MultiMatch.Fields)) {
 		return true
+	}
+	if q.CombinedFields != nil && (nonUnitBoostR83(q.CombinedFields.Boost) || fieldEntryHasCaretBoostR85(q.CombinedFields.Fields)) {
+		return true
+	}
+	if q.MatchBoolPrefix != nil {
+		for _, m := range q.MatchBoolPrefix {
+			if m.Boost != 0 && m.Boost != 1.0 {
+				return true
+			}
+		}
+	}
+	if q.Common != nil {
+		for _, m := range q.Common {
+			if m.Boost != 0 && m.Boost != 1.0 {
+				return true
+			}
+		}
 	}
 	if q.QueryString != nil && (nonUnitBoostR83(q.QueryString.Boost) || fieldEntryHasCaretBoostR85(q.QueryString.Fields) || strings.Contains(q.QueryString.Query, "^")) {
 		return true
@@ -1434,13 +1474,23 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 	}
 	if q.MatchAll != nil {
 		if bv, ok := q.MatchAll["boost"]; ok {
-			if bf, okF := bv.(float64); okF && bf != 1.0 {
-				return true
+			switch bt := bv.(type) {
+			case float64:
+				if bt != 1.0 {
+					return true
+				}
+			case json.Number:
+				if bf, err := bt.Float64(); err == nil && bf != 1.0 {
+					return true
+				}
 			}
 		}
 	}
 	if q.Bool != nil {
 		if nonUnitBoostR83(q.Bool.Boost) {
+			return true
+		}
+		if len(q.Bool.Should) > 0 && q.Bool.MinimumShouldMatch == nil {
 			return true
 		}
 		for i := range q.Bool.Must {
@@ -1453,6 +1503,70 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 				return true
 			}
 		}
+		for i := range q.Bool.Filter {
+			if queryContainsFulltextMatchR86(&q.Bool.Filter[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.MustNot {
+			if queryContainsFulltextMatchR86(&q.Bool.MustNot[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func queryContainsFulltextMatchR86(q *esast.Query) bool {
+	if q == nil {
+		return false
+	}
+	if len(q.Match) > 0 || len(q.MatchPhrase) > 0 || len(q.MatchPhrasePrefix) > 0 ||
+		len(q.MatchBoolPrefix) > 0 || q.MultiMatch != nil || q.QueryString != nil ||
+		q.SimpleQueryString != nil || q.CombinedFields != nil || len(q.Common) > 0 ||
+		q.MoreLikeThis != nil {
+		return true
+	}
+	if q.Bool != nil {
+		for i := range q.Bool.Must {
+			if queryContainsFulltextMatchR86(&q.Bool.Must[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.Should {
+			if queryContainsFulltextMatchR86(&q.Bool.Should[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.Filter {
+			if queryContainsFulltextMatchR86(&q.Bool.Filter[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.MustNot {
+			if queryContainsFulltextMatchR86(&q.Bool.MustNot[i]) {
+				return true
+			}
+		}
+	}
+	if q.ConstantScore != nil {
+		return queryContainsFulltextMatchR86(&q.ConstantScore.Filter)
+	}
+	if q.DisMax != nil {
+		for i := range q.DisMax.Queries {
+			if queryContainsFulltextMatchR86(&q.DisMax.Queries[i]) {
+				return true
+			}
+		}
+	}
+	if q.Boosting != nil {
+		return queryContainsFulltextMatchR86(&q.Boosting.Positive) || queryContainsFulltextMatchR86(&q.Boosting.Negative)
+	}
+	if q.Nested != nil {
+		return queryContainsFulltextMatchR86(&q.Nested.Query)
+	}
+	if q.Wrapper != nil && q.Wrapper.Decoded != nil {
+		return queryContainsFulltextMatchR86(q.Wrapper.Decoded)
 	}
 	return false
 }

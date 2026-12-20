@@ -658,8 +658,13 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		var tr time.Time
 		switch {
 		case baseUnit == "quarter" || baseUnit == "quarters" || baseUnit == "q":
-			qm := ((int(t.Month())-1)/3)*3 + 1
-			tr = time.Date(t.Year(), time.Month(qm), 1, 0, 0, 0, 0, time.UTC)
+			totalQ := int64(t.Year())*4 + int64((int(t.Month())-1)/3)
+			if nMult > 1 {
+				totalQ = floorDivInt64(totalQ, int64(nMult)) * int64(nMult)
+			}
+			y := int(floorDivInt64(totalQ, 4))
+			qInYear := int(totalQ - int64(y)*4)
+			tr = time.Date(y, time.Month(qInYear*3+1), 1, 0, 0, 0, 0, time.UTC)
 		case strings.Contains(baseUnit, "year") || baseUnit == "y":
 			y := t.Year()
 			if nMult > 1 {
@@ -1594,7 +1599,7 @@ func (s *Server) executeESQLExtraStageWithBody(
 			if val == nil {
 				continue
 			}
-			if arr, ok := val.([]any); ok {
+			if arr, ok := esqlToSliceAnyR85(val); ok {
 				if len(arr) == 0 {
 					continue
 				}
@@ -3386,8 +3391,9 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 					}
 					if ast.hasMaxspan {
 						validProgs := progs[:0]
+						hasTrailingAbsent := len(ast.absentAfter[len(ast.stages)]) > 0
 						for _, pr := range progs {
-							if cand.ts-pr.startTS <= ast.maxspanMS {
+							if cand.ts-pr.startTS <= ast.maxspanMS || (len(pr.events) == len(ast.stages) && hasTrailingAbsent) {
 								validProgs = append(validProgs, pr)
 							}
 						}

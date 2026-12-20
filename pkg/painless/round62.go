@@ -694,11 +694,15 @@ func addChronoUnitToTimeRound62(tm time.Time, amount int64, unitRaw any) (time.T
 	case "NANOS", "NANOSECONDS":
 		return tm.Add(time.Duration(amount) * time.Nanosecond), nil
 	case "MICROS", "MICROSECONDS":
-		return tm.Add(time.Duration(amount) * time.Microsecond), nil
+		sec := amount / 1_000_000
+		nsec := (amount % 1_000_000) * 1_000
+		return time.Unix(tm.Unix()+sec, int64(tm.Nanosecond())+nsec).In(tm.Location()), nil
 	case "MILLIS", "MILLISECONDS":
-		return tm.Add(time.Duration(amount) * time.Millisecond), nil
+		sec := amount / 1_000
+		nsec := (amount % 1_000) * 1_000_000
+		return time.Unix(tm.Unix()+sec, int64(tm.Nanosecond())+nsec).In(tm.Location()), nil
 	case "SECONDS", "SECOND":
-		return tm.Add(time.Duration(amount) * time.Second), nil
+		return time.Unix(tm.Unix()+amount, int64(tm.Nanosecond())).In(tm.Location()), nil
 	case "MINUTES", "MINUTE":
 		return tm.Add(time.Duration(amount) * time.Minute), nil
 	case "HOURS", "HOUR":

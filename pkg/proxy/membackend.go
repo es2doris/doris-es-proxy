@@ -4245,6 +4245,63 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 	return evalNumericExprMemoR85(row, expr, 0, newMemExprEvalMemoR85())
 }
 
+func splitTopLevelMulDivModR86(expr string) ([]byte, []string, bool) {
+	depth := 0
+	inSingle, inDouble, inBacktick := false, false, false
+	var ops []byte
+	var terms []string
+	start := 0
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if inSingle {
+			if c == '\'' && (i == 0 || expr[i-1] != '\\') {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '"' && (i == 0 || expr[i-1] != '\\') {
+				inDouble = false
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '*', '/', '%':
+			if depth == 0 {
+				prev := strings.TrimSpace(expr[start:i])
+				if prev != "" {
+					ops = append(ops, c)
+					terms = append(terms, prev)
+					start = i + 1
+				}
+			}
+		}
+	}
+	if len(ops) == 0 {
+		return nil, nil, false
+	}
+	terms = append(terms, strings.TrimSpace(expr[start:]))
+	return ops, terms, true
+}
+
 func evalNumericExprMemoR85(row map[string]any, expr string, depth int, memo *memExprEvalMemoR85) (ret float64) {
 	if depth > maxMemExprDepthR85 {
 		return 0
@@ -4290,34 +4347,24 @@ func evalNumericExprMemoR85(row map[string]any, expr string, depth int, memo *me
 		return res
 	}
 
-	if parts := splitTopLevelBinaryMath(expr, '*'); len(parts) > 1 {
-		prod := 1.0
-		for _, p := range parts {
-			prod *= evalNumericExprMemoR85(row, p, depth+1, memo)
-		}
-		return prod
-	}
-
-	if parts := splitTopLevelBinaryMath(expr, '/'); len(parts) >= 2 {
-		res := evalNumericExprMemoR85(row, parts[0], depth+1, memo)
-		for _, p := range parts[1:] {
-			denom := evalNumericExprMemoR85(row, p, depth+1, memo)
-			if denom == 0 {
-				return 0
+	if ops, terms, ok := splitTopLevelMulDivModR86(expr); ok {
+		res := evalNumericExprMemoR85(row, terms[0], depth+1, memo)
+		for i, op := range ops {
+			rhs := evalNumericExprMemoR85(row, terms[i+1], depth+1, memo)
+			switch op {
+			case '*':
+				res *= rhs
+			case '/':
+				if rhs == 0 {
+					return 0
+				}
+				res /= rhs
+			case '%':
+				if rhs == 0 {
+					return 0
+				}
+				res = math.Mod(res, rhs)
 			}
-			res /= denom
-		}
-		return res
-	}
-
-	if parts := splitTopLevelBinaryMath(expr, '%'); len(parts) >= 2 {
-		res := evalNumericExprMemoR85(row, parts[0], depth+1, memo)
-		for _, p := range parts[1:] {
-			denom := evalNumericExprMemoR85(row, p, depth+1, memo)
-			if denom == 0 {
-				return 0
-			}
-			res = math.Mod(res, denom)
 		}
 		return res
 	}

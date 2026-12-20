@@ -3857,7 +3857,13 @@ func (s *Server) handleILMPolicy(w http.ResponseWriter, r *http.Request) {
 			s.ilmPolicies = make(map[string]map[string]any)
 		}
 		ver := 1
-		if existing, exists := s.ilmPolicies[policy]; exists {
+		existing, exists := s.ilmPolicies[policy]
+		if !exists && len(s.ilmPolicies) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("ILM policy store limit (%d) reached", maxAdminStoreEntriesR67))
+			return
+		}
+		if exists {
 			if v, okV := toInt64(existing["version"]); okV && v > 0 {
 				ver = int(v) + 1
 			}
@@ -4923,6 +4929,11 @@ func (s *Server) handleIndexTemplate(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			s.mu.Lock()
+			if _, exists := s.componentTemplates[name]; !exists && len(s.componentTemplates) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("component template store limit (%d) reached", maxAdminStoreEntriesR67))
+				return
+			}
 			compCopy := deepCloneDocMap(comp)
 			s.componentTemplates[name] = comp
 			s.mu.Unlock()

@@ -3615,7 +3615,7 @@ func executeESQLLookupJoinStageWithBodyRound63(
 				missingKey = true
 				break
 			}
-			if arr, ok := kv.([]any); ok {
+			if arr, ok := esqlToSliceAnyR85(kv); ok {
 				if len(arr) > 1 {
 					writeESError(w, http.StatusInternalServerError, "esql_illegal_argument_exception",
 						fmt.Sprintf("LOOKUP JOIN in [%s] on [%s] failed: only single valued keys are supported", lookupIdx, jc))
@@ -3666,7 +3666,7 @@ func executeESQLLookupJoinStageWithBodyRound63(
 				missing = true
 				break
 			}
-			if arr, ok := kv.([]any); ok {
+			if arr, ok := esqlToSliceAnyR85(kv); ok {
 				if len(arr) > 1 {
 					writeESError(w, http.StatusInternalServerError, "esql_illegal_argument_exception",
 						fmt.Sprintf("LOOKUP JOIN on [%s] failed: only single valued keys are supported", jc))

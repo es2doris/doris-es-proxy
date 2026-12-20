@@ -1306,6 +1306,11 @@ func (s *Server) handleSnapshotRepo(w http.ResponseWriter, r *http.Request) {
 		if s.snapshots == nil {
 			s.snapshots = make(map[string]map[string]map[string]any)
 		}
+		if _, exists := s.snapshotRepos[repo]; !exists && len(s.snapshotRepos) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("snapshot repository store limit (%d) reached", maxAdminStoreEntriesR67))
+			return
+		}
 		s.snapshotRepos[repo] = repoObj
 		if s.snapshots[repo] == nil {
 			s.snapshots[repo] = make(map[string]map[string]any)
@@ -1854,6 +1859,11 @@ func (s *Server) handleSnapshotActionOrItem(w http.ResponseWriter, r *http.Reque
 		}
 		if s.snapshots[repo] == nil {
 			s.snapshots[repo] = make(map[string]map[string]any)
+		}
+		if _, exists := s.snapshots[repo][snap]; !exists && len(s.snapshots[repo]) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("snapshot store limit (%d) reached for repository [%s]", maxAdminStoreEntriesR67, repo))
+			return
 		}
 		s.snapshots[repo][snap] = snapObj
 		respSnap := cloneSnapshotWithoutInternal(snapObj)
@@ -3100,7 +3110,13 @@ func (s *Server) handleSLMPolicy(w http.ResponseWriter, r *http.Request) {
 			s.slmPolicies = make(map[string]map[string]any)
 		}
 		ver := 1
-		if existing, exists := s.slmPolicies[policyID]; exists {
+		existing, exists := s.slmPolicies[policyID]
+		if !exists && len(s.slmPolicies) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("SLM policy store limit (%d) reached", maxAdminStoreEntriesR67))
+			return
+		}
+		if exists {
 			if v, okV := toInt64(existing["version"]); okV && v > 0 {
 				ver = int(v) + 1
 			}

@@ -2840,6 +2840,13 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 					matchMultiWildcardWithExclusions(target, iPat) || matchMultiWildcardWithExclusions(target, jobID) || matchMultiWildcardWithExclusions(target, rIdx) || matchMultiWildcardWithExclusions(iPat, target)
 			}
 			if matches {
+				authTarget := rIdx
+				if authTarget == "" {
+					authTarget = iPat
+				}
+				if authTarget != "" && !s.checkItemRBACLockedR70(r, authTarget, []string{"read", "view_index_metadata", "manage"}) {
+					continue
+				}
 				key := target
 				if indexName != "" {
 					if rIdx != "" {
@@ -2856,6 +2863,18 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 						key = jobID
 					}
 				}
+				capFields := buildRollupCapabilitiesFields(cfg)
+				if authTarget != "" && len(capFields) > 0 {
+					if flsMap := s.effectiveFLSRulesLockedR82(r, []string{authTarget}, authTarget); len(flsMap) > 0 {
+						if flsRule, hasRule := flsMap[authTarget]; hasRule && flsRuleIsActiveR78(flsRule) {
+							for fname := range capFields {
+								if !flsRuleAllowsFieldR74(fname, flsRule) {
+									delete(capFields, fname)
+								}
+							}
+						}
+					}
+				}
 				entry, _ := out[key].(map[string]any)
 				if entry == nil {
 					entry = map[string]any{"rollup_jobs": []any{}}
@@ -2865,7 +2884,7 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 					"job_id":        jobID,
 					"rollup_index":  rIdx,
 					"index_pattern": iPat,
-					"fields":        buildRollupCapabilitiesFields(cfg),
+					"fields":        capFields,
 				})
 				entry["rollup_jobs"] = jobsList
 				out[key] = entry
@@ -2886,22 +2905,29 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 			}
 		}
 		if len(out) == 0 && target != "" && target != "_all" && target != "*" {
+			rbacRead := []string{"read", "view_index_metadata", "manage"}
 			if _, idxExists := s.indices[target]; idxExists {
-				out[target] = map[string]any{"rollup_jobs": []any{}}
+				if s.checkItemRBACLockedR70(r, target, rbacRead) {
+					out[target] = map[string]any{"rollup_jobs": []any{}}
+				}
 			} else if ds, isDS := s.dataStreams[target]; isDS && ds != nil {
 				for _, bi := range extractDataStreamBackingIndexNames(ds) {
-					out[bi] = map[string]any{"rollup_jobs": []any{}}
+					if s.checkItemRBACLockedR70(r, bi, rbacRead) {
+						out[bi] = map[string]any{"rollup_jobs": []any{}}
+					}
 				}
-				if len(out) == 0 {
+				if len(out) == 0 && s.checkItemRBACLockedR70(r, target, rbacRead) {
 					out[target] = map[string]any{"rollup_jobs": []any{}}
 				}
 			} else if aliasTargets := s.aliases[target]; len(aliasTargets) > 0 {
 				for _, at := range aliasTargets {
-					out[at] = map[string]any{"rollup_jobs": []any{}}
+					if s.checkItemRBACLockedR70(r, at, rbacRead) {
+						out[at] = map[string]any{"rollup_jobs": []any{}}
+					}
 				}
 			} else {
 				for idxN := range s.indices {
-					if matchMultiWildcardWithExclusions(target, idxN) {
+					if matchMultiWildcardWithExclusions(target, idxN) && s.checkItemRBACLockedR70(r, idxN, rbacRead) {
 						out[idxN] = map[string]any{"rollup_jobs": []any{}}
 					}
 				}
@@ -2909,10 +2935,14 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 					if ds != nil && matchMultiWildcardWithExclusions(target, dsName) {
 						bIndices := extractDataStreamBackingIndexNames(ds)
 						if len(bIndices) == 0 {
-							out[dsName] = map[string]any{"rollup_jobs": []any{}}
+							if s.checkItemRBACLockedR70(r, dsName, rbacRead) {
+								out[dsName] = map[string]any{"rollup_jobs": []any{}}
+							}
 						} else {
 							for _, bi := range bIndices {
-								out[bi] = map[string]any{"rollup_jobs": []any{}}
+								if s.checkItemRBACLockedR70(r, bi, rbacRead) {
+									out[bi] = map[string]any{"rollup_jobs": []any{}}
+								}
 							}
 						}
 					}
@@ -2920,7 +2950,9 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 				for alName, aliasTargets := range s.aliases {
 					if matchMultiWildcardWithExclusions(target, alName) {
 						for _, at := range aliasTargets {
-							out[at] = map[string]any{"rollup_jobs": []any{}}
+							if s.checkItemRBACLockedR70(r, at, rbacRead) {
+								out[at] = map[string]any{"rollup_jobs": []any{}}
+							}
 						}
 					}
 				}

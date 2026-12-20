@@ -288,8 +288,26 @@ func (s *Server) resolveHybridNormConfigR72(ctx context.Context, httpReq *http.R
 
 func compareRuleSortAfterR84(sortVals, sa []any, sorts esast.SortSlice) int {
 	for i := 0; i < len(sa) && i < len(sortVals); i++ {
-		desc := i < len(sorts) && strings.EqualFold(sorts[i].Entry.Order, "desc")
-		cmp := compareESQLValues(sortVals[i], sa[i])
+		desc := false
+		if i < len(sorts) {
+			ord := strings.ToLower(strings.TrimSpace(sorts[i].Entry.Order))
+			if ord == "desc" {
+				desc = true
+			} else if ord == "" && sorts[i].Entry.Field == "_score" {
+				desc = true
+			}
+		}
+		lv, rv := sortVals[i], sa[i]
+		if lv == nil && rv == nil {
+			continue
+		}
+		if lv == nil {
+			return 1
+		}
+		if rv == nil {
+			return -1
+		}
+		cmp := compareESQLValues(lv, rv)
 		if cmp != 0 {
 			if desc {
 				return -cmp
@@ -576,6 +594,10 @@ func (s *Server) executeLinearRetrieverSearchR72(
 	var subHighlightQueries []esast.Query
 	zero := 0
 
+	subFetchSize := windowSize
+	if len(req.EffectiveAggs()) > 0 || req.ShouldTrackTotalHits() {
+		subFetchSize = max(windowSize, 10000)
+	}
 	for subIdx, sub := range lin.Retrievers {
 		subRet := cloneRetrieverWithFilterR70(sub.Retriever, lin.Filter)
 		collectHighlightQueriesFromRetrieverR75(subRet, &subHighlightQueries)
@@ -593,7 +615,7 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		subReq.Profile = false
 		subReq.Source = nil
 		subReq.From = &zero
-		subReq.Size = &windowSize
+		subReq.Size = &subFetchSize
 
 		subCtx := withSubSearchMetaR73(ctx)
 		subResp, st, eType, eReason := s.executeSearchRequest(subCtx, rawIndexPattern, subReq)
@@ -601,6 +623,21 @@ func (s *Server) executeLinearRetrieverSearchR72(
 			return subResp, st, eType, eReason
 		}
 		parsedHits := extractSearchResponseHitsR72(subResp)
+		for _, hm := range parsedHits {
+			if hm == nil {
+				continue
+			}
+			idxName, _ := hm["_index"].(string)
+			docID, _ := hm["_id"].(string)
+			key := idxName + "\x00" + docID
+			if docID != "" && !seenIdxDoc[key] {
+				seenIdxDoc[key] = true
+				allMatchedByIndex[idxName] = append(allMatchedByIndex[idxName], docID)
+			}
+		}
+		if len(parsedHits) > windowSize {
+			parsedHits = parsedHits[:windowSize]
+		}
 		rawScores := make([]float64, len(parsedHits))
 		for i, hm := range parsedHits {
 			if sc, okS := extractNumericScoreR72(hm["_score"]); okS {
@@ -624,10 +661,6 @@ func (s *Server) executeLinearRetrieverSearchR72(
 			idxName, _ := hm["_index"].(string)
 			docID, _ := hm["_id"].(string)
 			key := idxName + "\x00" + docID
-			if docID != "" && !seenIdxDoc[key] {
-				seenIdxDoc[key] = true
-				allMatchedByIndex[idxName] = append(allMatchedByIndex[idxName], docID)
-			}
 			ent, ok := docMap[key]
 			if !ok {
 				ent = &docEntry{
@@ -706,6 +739,9 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		orderedHits = append(orderedHits, hm)
 	}
 	outHits, totalAfterPost, maxScore := s.applyFusedPostProcessingR77(ctx, targets, req, orderedHits, from, size)
+	if req.ShouldTrackTotalHits() && lin.MinScore == nil && req.MinScore == nil && req.PostFilter == nil && req.Collapse == nil && len(req.SearchAfter) == 0 && int64(len(seenIdxDoc)) > totalAfterPost {
+		totalAfterPost = int64(len(seenIdxDoc))
+	}
 	effFromRank := from
 	if len(req.SearchAfter) > 0 {
 		effFromRank = 0

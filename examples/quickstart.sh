@@ -43,16 +43,25 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if ! curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
-  echo "==> No running server found at ${ES_URL}; starting doris-es-proxy (--in-memory --log-sql)..."
+  LISTEN_ADDR="${ES_URL#http://}"
+  LISTEN_ADDR="${LISTEN_ADDR#https://}"
+  LISTEN_ADDR="${LISTEN_ADDR%%/*}"
+  echo "==> No running server found at ${ES_URL}; starting doris-es-proxy (--listen=${LISTEN_ADDR} --in-memory --log-sql)..."
   (cd "${REPO_ROOT}" && CGO_ENABLED=0 go build -o bin/doris-es-proxy ./cmd/doris-es-proxy)
-  "${REPO_ROOT}/bin/doris-es-proxy" --listen=127.0.0.1:19200 --in-memory --log-sql &
+  "${REPO_ROOT}/bin/doris-es-proxy" --listen="${LISTEN_ADDR}" --in-memory --log-sql &
   PROXY_PID=$!
+  READY=0
   for _ in {1..30}; do
     if curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
+      READY=1
       break
     fi
     sleep 0.1
   done
+  if [[ "${READY}" -ne 1 ]]; then
+    echo "ERROR: doris-es-proxy failed to become ready at ${ES_URL} within 3s" >&2
+    exit 1
+  fi
 fi
 
 echo ""

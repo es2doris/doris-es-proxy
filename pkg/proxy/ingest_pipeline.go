@@ -119,11 +119,6 @@ func (s *Server) handleIngestPipeline(w http.ResponseWriter, r *http.Request) {
 				body["version"] = existingVer + 1
 			}
 		}
-		if cycErr := validateNoIngestPipelineCycleLocked(id, body, s.pipelines); cycErr != nil {
-			s.mu.Unlock()
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", cycErr.Error())
-			return
-		}
 		bodyCopy := deepCloneDocMap(body)
 		s.pipelines[id] = body
 		evictFIFOEntriesLockedR67(s.pipelines, maxAdminStoreEntriesR67)
