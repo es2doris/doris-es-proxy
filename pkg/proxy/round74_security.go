@@ -242,12 +242,8 @@ func flsRuleAllowsIntervalsRuleR84(ir *esast.IntervalsRule, fls flsRuleR68) bool
 		if f == nil {
 			return true
 		}
-		if f.Script != nil && (fls.hasGrant || len(fls.excepts) > 0) {
-			if src, ok := extractPainlessSourceIfApplicableRound60(f.Script); ok && !flsAllowsScriptSourceR84(src, fls) {
-				return false
-			} else if !ok {
-				return false
-			}
+		if f.Script != nil && flsRuleIsActiveR78(fls) {
+			return false
 		}
 		for _, sub := range []*esast.IntervalsRule{
 			f.After, f.Before, f.ContainedBy, f.Containing,
@@ -315,13 +311,10 @@ func flsRuleAllowsIntervalsRuleR84(ir *esast.IntervalsRule, fls flsRuleR68) bool
 }
 
 func flsAllowsScriptSourceR84(src string, fls flsRuleR68) bool {
-	if (!fls.hasGrant && len(fls.excepts) == 0) || strings.TrimSpace(src) == "" {
+	if !flsRuleIsActiveR78(fls) || strings.TrimSpace(src) == "" {
 		return true
 	}
-	if strings.Contains(src, "doc[") || strings.Contains(src, "params._source") || strings.Contains(src, "_source") || strings.Contains(src, "field(") {
-		return false
-	}
-	return true
+	return false
 }
 
 func flsRuleAllowsFieldR74(field string, rule flsRuleR68) bool {
@@ -820,10 +813,44 @@ func aggSpecHasDirectDocScriptR77(spec esast.AggSpec) bool {
 			return true
 		}
 	}
+	if spec.MultiTerms != nil {
+		for _, mt := range spec.MultiTerms.Terms {
+			if mt.Script != nil {
+				return true
+			}
+		}
+	}
+	if spec.Composite != nil {
+		for _, srcMap := range spec.Composite.Sources {
+			for _, subSpec := range srcMap {
+				if aggSpecHasDirectDocScriptR77(subSpec) {
+					return true
+				}
+			}
+		}
+	}
 	if spec.Histogram != nil && spec.Histogram.Script != nil {
 		return true
 	}
 	if spec.DateHistogram != nil && spec.DateHistogram.Script != nil {
+		return true
+	}
+	if spec.AutoDateHistogram != nil && spec.AutoDateHistogram.Script != nil {
+		return true
+	}
+	if spec.VariableWidthHistogram != nil && spec.VariableWidthHistogram.Script != nil {
+		return true
+	}
+	if spec.Range != nil && spec.Range.Script != nil {
+		return true
+	}
+	if spec.DateRange != nil && spec.DateRange.Script != nil {
+		return true
+	}
+	if spec.DiversifiedSampler != nil && spec.DiversifiedSampler.Script != nil {
+		return true
+	}
+	if spec.Rate != nil && spec.Rate.Script != nil {
 		return true
 	}
 	return false

@@ -839,15 +839,12 @@ func TestRound67Cov_AdminMem_StreamLoadClientEdgePaths(t *testing.T) {
 		nonLoopClient.matchesConfiguredRedirectUserinfo(url.UserPassword("doris_u", "wrong")) {
 		t.Fatalf("matchesConfiguredRedirectUserinfo mismatch")
 	}
-	if !nonLoopClient.isTrustedTargetHost(uGood, "fe1.prod.local") {
-		t.Fatalf("expected trusted FE host")
-	}
 	feURLs, err := nonLoopClient.parseConfiguredFEURLs()
-	if err != nil || !nonLoopClient.isTrustedTargetHostAnyFE(feURLs, "10.1.2.5") || nonLoopClient.isTrustedTargetHostAnyFE(nil, "x") {
-		t.Fatalf("isTrustedTargetHostAnyFE check failed: %v", err)
+	if err != nil || !nonLoopClient.isTrustedTargetHostAnyFE([]*url.URL{uGood}, "fe1.prod.local") {
+		t.Fatalf("expected trusted FE host: %v", err)
 	}
-	if nonLoopClient.isTrustedTargetHost(nil, "x") {
-		t.Fatalf("isTrustedTargetHost(nil) should be false")
+	if !nonLoopClient.isTrustedTargetHostAnyFE(feURLs, "10.1.2.5") || nonLoopClient.isTrustedTargetHostAnyFE(nil, "x") {
+		t.Fatalf("isTrustedTargetHostAnyFE check failed")
 	}
 
 	// validateErrorDetailURL branches
@@ -1069,23 +1066,23 @@ func TestRound67Cov_AdminMem_StreamLoadClientEdgePaths(t *testing.T) {
 		MaxBackoff:     time.Millisecond,
 	})
 	modeAtomic.Store(1)
-	if err := statusClient.loadSingleNDJSONBatch(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true); err == nil {
+	if err := statusClient.loadSingleNDJSONBatchWithOptions(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true, StreamLoadOptions{}); err == nil {
 		t.Fatalf("expected error on Publish Timeout with syncRefresh=true")
 	}
-	if err := statusClient.loadSingleNDJSONBatch(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), false); err != nil {
+	if err := statusClient.loadSingleNDJSONBatchWithOptions(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), false, StreamLoadOptions{}); err != nil {
 		t.Fatalf("Publish Timeout with syncRefresh=false should succeed, got %v", err)
 	}
 	attemptCounter.Store(0)
 	modeAtomic.Store(2)
-	if err := statusClient.loadSingleNDJSONBatch(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true); err != nil {
+	if err := statusClient.loadSingleNDJSONBatchWithOptions(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true, StreamLoadOptions{}); err != nil {
 		t.Fatalf("Label Already Exists VISIBLE should succeed, got %v", err)
 	}
 	modeAtomic.Store(3)
-	if err := statusClient.loadSingleNDJSONBatch(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true); err == nil {
+	if err := statusClient.loadSingleNDJSONBatchWithOptions(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true, StreamLoadOptions{}); err == nil {
 		t.Fatalf("Label Already Exists ABORTED should error")
 	}
 	modeAtomic.Store(4)
-	if err := statusClient.loadSingleNDJSONBatch(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true); err == nil {
+	if err := statusClient.loadSingleNDJSONBatchWithOptions(context.Background(), "t1", []byte(`{"_id":"1"}`+"\n"), true, StreamLoadOptions{}); err == nil {
 		t.Fatalf("Fail status should error after retry")
 	}
 	if det := statusClient.fetchErrorURLDetail(context.Background(), modeBE.URL+"/api/_load_error_log?f=1"); !strings.Contains(det, "filtered detail msg") {

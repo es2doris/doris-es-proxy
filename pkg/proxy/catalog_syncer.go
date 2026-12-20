@@ -483,6 +483,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		usedFull           bool
 		sweepStartWriteSeq int64
 	)
+	sweepStartWriteSeq = cs.localWriteSeq.Load()
 	if inc, okInc := s.backend.(IncrementalCatalogBackend); okInc && !needFullReconcile {
 		lookback := defaultCatalogWatermarkLookbackMsR69
 		if since > 1e14 {
@@ -495,7 +496,6 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		entries, err = inc.LoadCatalogEntriesSince(ctx, s.dorisDB, querySince)
 	} else {
 		usedFull = true
-		sweepStartWriteSeq = cs.localWriteSeq.Load()
 		entries, err = cb.LoadCatalogEntries(ctx, s.dorisDB)
 	}
 	if err != nil {
@@ -516,6 +516,16 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				presentKeys[e.EntityType+"\x00"+e.EntityKey] = struct{}{}
 			}
 		}
+	}
+
+	var localIndicesPresent map[string]struct{}
+	if cs.server != nil && len(entries) > 0 {
+		cs.server.mu.RLock()
+		localIndicesPresent = make(map[string]struct{}, len(cs.server.indices))
+		for k := range cs.server.indices {
+			localIndicesPresent[k] = struct{}{}
+		}
+		cs.server.mu.RUnlock()
 	}
 
 	cs.stateMu.Lock()
@@ -594,13 +604,17 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			purgeCandidates = append(purgeCandidates, e)
 		}
 		digestKey := e.EntityType + "\x00" + e.EntityKey
+		cs.localWriteMu.Lock()
+		concurrentLocalWrite := cs.localWriteByKey != nil && cs.localWriteByKey[digestKey] > sweepStartWriteSeq
+		cs.localWriteMu.Unlock()
+		if concurrentLocalWrite {
+			continue
+		}
 		prev, seen := cs.seenDigests[digestKey]
 		payloadHash := hashCatalogPayloadR67(e.PayloadJSON)
 		missingLocalIndex := false
 		if e.EntityType == "index" && e.PayloadJSON != "__DELETED__" && cs.server != nil {
-			cs.server.mu.RLock()
-			_, exists := cs.server.indices[e.EntityKey]
-			cs.server.mu.RUnlock()
+			_, exists := localIndicesPresent[e.EntityKey]
 			missingLocalIndex = !exists
 		}
 		if seen && prev.payloadHash == payloadHash && e.UpdatedEpochMs <= prev.epochMs && !missingLocalIndex {
@@ -1320,8 +1334,12 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			delete(cs.seenDigests, dk)
 			continue
 		}
+		epochMs := e.UpdatedEpochMs
+		if prev, hadPrev := cs.seenDigests[dk]; hadPrev && prev.epochMs > epochMs {
+			epochMs = prev.epochMs
+		}
 		cs.seenDigests[dk] = catalogEntryDigestR67{
-			epochMs:     e.UpdatedEpochMs,
+			epochMs:     epochMs,
 			payloadHash: hashCatalogPayloadR67(e.PayloadJSON),
 		}
 	}

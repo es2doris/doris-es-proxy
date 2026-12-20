@@ -4365,10 +4365,16 @@ func (p *esqlParser) parseComparison() any {
 		} else {
 			_ = p.matchIdentCI("NULL")
 		}
-		if isNot {
-			return left != nil
+		isNullVal := left == nil
+		if !isNullVal {
+			if arr, ok := esqlToSliceAnyR85(left); ok && len(arr) == 0 {
+				isNullVal = true
+			}
 		}
-		return left == nil
+		if isNot {
+			return !isNullVal
+		}
+		return isNullVal
 	}
 	negIn := false
 	savedPos := p.pos
@@ -4380,14 +4386,28 @@ func (p *esqlParser) parseComparison() any {
 			if left == nil || pat == nil {
 				return nil
 			}
-			return !matchESQLLike(fmt.Sprintf("%v", left), fmt.Sprintf("%v", pat))
+			patStr := fmt.Sprintf("%v", pat)
+			if lArr, okL := esqlToSliceAnyR85(left); okL {
+				return evalESQLMultiPatternMatchR85(lArr, true, func(el any) bool {
+					return matchESQLLike(fmt.Sprintf("%v", el), patStr)
+				})
+			}
+			return !matchESQLLike(fmt.Sprintf("%v", left), patStr)
 		} else if p.matchIdentCI("RLIKE") {
 			pat := p.parseAddSub()
 			if left == nil || pat == nil {
 				return nil
 			}
 			re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pat))
-			return err == nil && !re.MatchString(fmt.Sprintf("%v", left))
+			if err != nil {
+				return false
+			}
+			if lArr, okL := esqlToSliceAnyR85(left); okL {
+				return evalESQLMultiPatternMatchR85(lArr, true, func(el any) bool {
+					return re.MatchString(fmt.Sprintf("%v", el))
+				})
+			}
+			return !re.MatchString(fmt.Sprintf("%v", left))
 		} else {
 			p.pos = savedPos
 		}
@@ -4457,7 +4477,13 @@ func (p *esqlParser) parseComparison() any {
 		if left == nil || pat == nil {
 			return nil
 		}
-		return matchESQLLike(fmt.Sprintf("%v", left), fmt.Sprintf("%v", pat))
+		patStr := fmt.Sprintf("%v", pat)
+		if lArr, okL := esqlToSliceAnyR85(left); okL {
+			return evalESQLMultiPatternMatchR85(lArr, false, func(el any) bool {
+				return matchESQLLike(fmt.Sprintf("%v", el), patStr)
+			})
+		}
+		return matchESQLLike(fmt.Sprintf("%v", left), patStr)
 	}
 	if p.matchIdentCI("RLIKE") {
 		pat := p.parseAddSub()
@@ -4465,7 +4491,15 @@ func (p *esqlParser) parseComparison() any {
 			return nil
 		}
 		re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pat))
-		return err == nil && re.MatchString(fmt.Sprintf("%v", left))
+		if err != nil {
+			return false
+		}
+		if lArr, okL := esqlToSliceAnyR85(left); okL {
+			return evalESQLMultiPatternMatchR85(lArr, false, func(el any) bool {
+				return re.MatchString(fmt.Sprintf("%v", el))
+			})
+		}
+		return re.MatchString(fmt.Sprintf("%v", left))
 	}
 	t := p.peek()
 	if t.kind == esqlTokOp && (t.str == "==" || t.str == "=" || t.str == "!=" || t.str == "<" || t.str == "<=" || t.str == ">" || t.str == ">=" || t.str == "=~" || t.str == "!~" || t.str == "===" || t.str == "!==") {
@@ -4498,7 +4532,7 @@ func (p *esqlParser) parseComparison() any {
 			}
 			return false
 		}
-		if lArr, okL := left.([]any); okL {
+		if lArr, okL := esqlToSliceAnyR85(left); okL {
 			if len(lArr) == 0 {
 				return nil
 			}
@@ -4509,7 +4543,7 @@ func (p *esqlParser) parseComparison() any {
 			}
 			return false
 		}
-		if rArr, okR := right.([]any); okR {
+		if rArr, okR := esqlToSliceAnyR85(right); okR {
 			if len(rArr) == 0 {
 				return nil
 			}
@@ -4523,6 +4557,41 @@ func (p *esqlParser) parseComparison() any {
 		return evalScalarCmp(left, right)
 	}
 	return left
+}
+
+func esqlToSliceAnyR85(val any) ([]any, bool) {
+	switch tv := val.(type) {
+	case []any:
+		return tv, true
+	case []string:
+		out := make([]any, len(tv))
+		for i, s := range tv {
+			out[i] = s
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func evalESQLMultiPatternMatchR85(vals []any, negate bool, matchFn func(el any) bool) any {
+	if len(vals) == 0 {
+		return nil
+	}
+	sawNonNil := false
+	for _, el := range vals {
+		if el == nil {
+			continue
+		}
+		sawNonNil = true
+		if matchFn(el) {
+			return !negate
+		}
+	}
+	if !sawNonNil {
+		return nil
+	}
+	return negate
 }
 
 func (p *esqlParser) parseAddSub() any {

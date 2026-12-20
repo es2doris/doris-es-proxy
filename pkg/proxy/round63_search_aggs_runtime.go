@@ -1801,7 +1801,8 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 	queryCtx := backfillQueryCtxR79(ctx, newSchema)
 	needsPrune := backfillNeedsPostPruneR79(newSchema)
 	var searchAfter []any
-	seenIDs := make(map[string]struct{})
+	var lastProcessedID string
+	var hasLastProcessedID bool
 	for page := 0; ; page++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1809,8 +1810,11 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 		plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
 			Size:           &pageSize,
 			TrackTotalHits: false,
-			Sort:           esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}},
-			SearchAfter:    searchAfter,
+			Sort: esast.SortSlice{
+				{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}},
+				{Entry: esast.SortFieldSpec{Field: "_version", Order: "desc"}},
+			},
+			SearchAfter: searchAfter,
 		})
 		if err != nil {
 			if page == 0 {
@@ -1826,15 +1830,29 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 		if len(hits) == 0 {
 			break
 		}
-		lastCursorID := hits[len(hits)-1].ID
 		rawHitCount := len(hits)
+		lastCursorID := hits[rawHitCount-1].ID
+		lastCursorVer := hits[rawHitCount-1].Version
 		hits = dedupBackfillHitsByIDR80(hits)
+		var heldBoundaryID string
+		if rawHitCount == pageSize && len(hits) > 0 {
+			trailingID := lastCursorID
+			if len(hits) == 1 && hits[0].ID == trailingID {
+				if latest, found, gErr := s.backend.GetDocByID(s.pointLookupCtxR79(queryCtx, newSchema), newSchema.DorisDB, newSchema.DorisTable, trailingID); gErr == nil && found && latest != nil {
+					if latest.Version > hits[0].Version {
+						hits[0] = *latest
+					}
+				}
+			} else if hits[len(hits)-1].ID == trailingID {
+				heldBoundaryID = trailingID
+				hits = hits[:len(hits)-1]
+			}
+		}
 		uniqHits := hits[:0]
 		for _, h := range hits {
-			if _, dup := seenIDs[h.ID]; dup {
+			if hasLastProcessedID && h.ID <= lastProcessedID {
 				continue
 			}
-			seenIDs[h.ID] = struct{}{}
 			uniqHits = append(uniqHits, h)
 		}
 		hits = uniqHits
@@ -1842,7 +1860,11 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 			if rawHitCount < pageSize {
 				break
 			}
-			searchAfter = []any{lastCursorID}
+			if heldBoundaryID != "" {
+				searchAfter = []any{heldBoundaryID, int64(0)}
+			} else {
+				searchAfter = []any{lastCursorID, lastCursorVer}
+			}
 			continue
 		}
 		ids := make([]string, 0, len(hits))
@@ -1903,11 +1925,27 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 						return pErr
 					}
 				}
+			} else {
+				if s.queryCache != nil && indexName != "" {
+					s.queryCache.InvalidateIndices(indexName)
+				}
+				if indexName != "" {
+					s.clearShardRequestCacheEntriesR63([]string{indexName})
+				}
+				if newSchema.DorisTable != "" {
+					s.invalidateBM25ForTableR67(newSchema.DorisDB, newSchema.DorisTable)
+				}
 			}
 		}
-		searchAfter = []any{lastCursorID}
+		lastProcessedID = hits[len(hits)-1].ID
+		hasLastProcessedID = true
 		if rawHitCount < batchSize {
 			break
+		}
+		if heldBoundaryID != "" {
+			searchAfter = []any{heldBoundaryID, int64(0)}
+		} else {
+			searchAfter = []any{lastCursorID, lastCursorVer}
 		}
 	}
 	return nil
@@ -3393,15 +3431,27 @@ func emitRawBodyDeprecationWarningsR63(w http.ResponseWriter, s *Server, r *http
 	}
 }
 
-func (s *Server) populateMissingTokenCountValuesFromBackendR63(idxSchema *schema.IndexSchema, docID string, docMap map[string]any) {
+func (s *Server) populateMissingTokenCountValuesFromBackendR63(idxSchema *schema.IndexSchema, docID string, docMap map[string]any, hitIdx string, flsTargets []string, flsRules map[string]flsRuleR68) {
 	if s == nil || idxSchema == nil || docID == "" || docMap == nil || idxSchema.DorisTable == "" {
 		return
 	}
 	if !idxSchema.SyntheticSource && !idxSchema.SourceDisabled() {
 		return
 	}
+	effTargets := flsTargets
+	if len(effTargets) == 0 && hitIdx != "" {
+		effTargets = []string{hitIdx}
+	}
 	var tcFields []string
 	for fPath, fb := range idxSchema.Fields {
+		if len(flsRules) > 0 {
+			if rule, ok := flsRules[hitIdx]; ok && !flsRuleAllowsFieldR74(fPath, rule) {
+				continue
+			}
+			if aggFieldDeniedByFLSRulesR69(fPath, effTargets, flsRules) {
+				continue
+			}
+		}
 		if strings.EqualFold(strings.TrimSpace(fb.ESType), "token_count") && fb.ColumnName != "" {
 			if _, exists := lookupRawPathValueRound61(docMap, strings.Split(fPath, ".")); !exists {
 				tcFields = append(tcFields, fPath)

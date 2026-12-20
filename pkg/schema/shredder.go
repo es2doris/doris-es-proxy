@@ -574,7 +574,7 @@ func ShredDocumentWithOptions(
 				if b.IgnoreAbove > 0 && len(strs) > 0 {
 					filtered := strs[:0]
 					for _, sv := range strs {
-						if len([]rune(sv)) <= b.IgnoreAbove {
+						if utf8.RuneCountInString(sv) <= b.IgnoreAbove {
 							filtered = append(filtered, sv)
 						} else if isPrimaryFieldBinding(b) {
 							recordIgnored(b.ESFieldPath)
@@ -587,7 +587,7 @@ func ShredDocumentWithOptions(
 				}
 				if val == nil && b.NullValue != nil && hasExplicitNullAtPath(parsedDoc, b.SourceJSONPath) {
 					nullStr := fmt.Sprintf("%v", b.NullValue)
-					if b.IgnoreAbove <= 0 || len([]rune(nullStr)) <= b.IgnoreAbove {
+					if b.IgnoreAbove <= 0 || utf8.RuneCountInString(nullStr) <= b.IgnoreAbove {
 						val = b.NullValue
 					}
 				}
@@ -689,7 +689,7 @@ func ShredDocumentWithOptions(
 						}
 						if ok {
 							str = normalizeValueForBinding(str, b, s)
-							if len([]rune(str)) > b.IgnoreAbove {
+							if utf8.RuneCountInString(str) > b.IgnoreAbove {
 								if isPrimaryFieldBinding(b) {
 									recordIgnored(b.ESFieldPath)
 								}
@@ -731,7 +731,7 @@ func ShredDocumentWithOptions(
 						}
 						if ok {
 							str = normalizeValueForBinding(str, b, s)
-							if len([]rune(str)) > b.IgnoreAbove {
+							if utf8.RuneCountInString(str) > b.IgnoreAbove {
 								nvAllowed = false
 							}
 						}
@@ -759,7 +759,7 @@ func ShredDocumentWithOptions(
 				}
 				if ok {
 					str = normalizeValueForBinding(str, b, s)
-					if len([]rune(str)) > b.IgnoreAbove {
+					if utf8.RuneCountInString(str) > b.IgnoreAbove {
 						if isPrimaryFieldBinding(b) {
 							recordIgnored(b.ESFieldPath)
 						}
@@ -944,7 +944,7 @@ func ShredDocumentWithOptions(
 			if b.IgnoreAbove > 0 && len(vals) > 0 {
 				filtered := vals[:0]
 				for _, v := range vals {
-					if len([]rune(v)) <= b.IgnoreAbove {
+					if utf8.RuneCountInString(v) <= b.IgnoreAbove {
 						filtered = append(filtered, v)
 					} else if isPrimaryFieldBinding(b) {
 						recordIgnored(b.ESFieldPath)
@@ -1087,7 +1087,7 @@ func ShredDocumentWithOptions(
 				if b.IgnoreAbove > 0 && len(vals) > 0 {
 					filtered := make([]any, 0, len(vals))
 					for _, v := range vals {
-						if len([]rune(fmt.Sprintf("%v", v))) <= b.IgnoreAbove {
+						if utf8.RuneCountInString(fmt.Sprintf("%v", v)) <= b.IgnoreAbove {
 							filtered = append(filtered, v)
 						}
 					}
@@ -1146,7 +1146,7 @@ func ShredDocumentWithOptions(
 					if ok && tb.IgnoreAbove > 0 {
 						chainSrcVals = make([]any, 0, len(srcVals))
 						for _, rv := range srcVals {
-							if len([]rune(fmt.Sprintf("%v", rv))) <= tb.IgnoreAbove {
+							if utf8.RuneCountInString(fmt.Sprintf("%v", rv)) <= tb.IgnoreAbove {
 								chainSrcVals = append(chainSrcVals, rv)
 							}
 						}
@@ -1168,7 +1168,7 @@ func ShredDocumentWithOptions(
 								if rv == nil {
 									continue
 								}
-								if tb.IgnoreAbove > 0 && len([]rune(fmt.Sprintf("%v", rv))) > tb.IgnoreAbove {
+								if tb.IgnoreAbove > 0 && utf8.RuneCountInString(fmt.Sprintf("%v", rv)) > tb.IgnoreAbove {
 									continue
 								}
 								if strVal, isStr := rv.(string); isStr && strings.TrimSpace(strVal) == "" && tb.ESType != "version" && (tb.Coerce == nil || *tb.Coerce) {
@@ -1191,7 +1191,7 @@ func ShredDocumentWithOptions(
 							if tb.IgnoreAbove > 0 {
 								filteredSrc = make([]string, 0, len(srcStrs))
 								for _, sv := range srcStrs {
-									if len([]rune(sv)) <= tb.IgnoreAbove {
+									if utf8.RuneCountInString(sv) <= tb.IgnoreAbove {
 										filteredSrc = append(filteredSrc, sv)
 									}
 								}
@@ -1226,7 +1226,7 @@ func ShredDocumentWithOptions(
 									} else if tb.KeywordNormalizer {
 										sv = strings.ToLower(sv)
 									}
-									if kwB.IgnoreAbove > 0 && len([]rune(sv)) > kwB.IgnoreAbove {
+									if kwB.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > kwB.IgnoreAbove {
 										continue
 									}
 									curKw = append(curKw, sv)
@@ -1242,7 +1242,7 @@ func ShredDocumentWithOptions(
 									} else if tb.KeywordNormalizer {
 										sv = strings.ToLower(sv)
 									}
-									if hasKw && kwB.IgnoreAbove > 0 && len([]rune(sv)) > kwB.IgnoreAbove {
+									if hasKw && kwB.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > kwB.IgnoreAbove {
 										continue
 									}
 									filteredKw = append(filteredKw, sv)
@@ -1267,7 +1267,7 @@ func ShredDocumentWithOptions(
 						}
 						for _, rv := range srcVals {
 							sv := fmt.Sprintf("%v", rv)
-							if tb.IgnoreAbove > 0 && len([]rune(sv)) > tb.IgnoreAbove {
+							if tb.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > tb.IgnoreAbove {
 								continue
 							}
 							if isTypedNonStringBinding(tb) {
@@ -1312,7 +1312,7 @@ func ShredDocumentWithOptions(
 								} else if tb.KeywordNormalizer {
 									sv = strings.ToLower(sv)
 								}
-								if kwB.IgnoreAbove > 0 && len([]rune(sv)) > kwB.IgnoreAbove {
+								if kwB.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > kwB.IgnoreAbove {
 									continue
 								}
 								curKw = append(curKw, sv)
@@ -4555,7 +4555,7 @@ func propagateCopyToCustomMultiFields(s *IndexSchema, row map[string]any, target
 					continue
 				}
 				sv := fmt.Sprintf("%v", rv)
-				if subB.IgnoreAbove > 0 && len([]rune(sv)) > subB.IgnoreAbove {
+				if subB.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > subB.IgnoreAbove {
 					continue
 				}
 				if isTypedNonStringBinding(subB) {
@@ -4593,7 +4593,7 @@ func propagateCopyToCustomMultiFields(s *IndexSchema, row map[string]any, target
 					if rv == nil {
 						continue
 					}
-					if subB.IgnoreAbove > 0 && len([]rune(fmt.Sprintf("%v", rv))) > subB.IgnoreAbove {
+					if subB.IgnoreAbove > 0 && utf8.RuneCountInString(fmt.Sprintf("%v", rv)) > subB.IgnoreAbove {
 						continue
 					}
 					if strVal, isStr := rv.(string); isStr && strings.TrimSpace(strVal) == "" && subB.ESType != "version" && (subB.Coerce == nil || *subB.Coerce) {
@@ -4623,7 +4623,7 @@ func propagateCopyToCustomMultiFields(s *IndexSchema, row map[string]any, target
 					if subB.NormalizerName != "" || subB.LowercaseNormalizer {
 						sv = normalizeValueForBinding(sv, subB, s)
 					}
-					if subB.IgnoreAbove > 0 && len([]rune(sv)) > subB.IgnoreAbove {
+					if subB.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > subB.IgnoreAbove {
 						continue
 					}
 					filtered = append(filtered, sv)
@@ -5251,7 +5251,7 @@ func collectAllTextWithSchema(node any, s *IndexSchema, curPath []string, sb *st
 			if s != nil && len(s.Fields) > 0 && len(curPath) > 0 {
 				dotPath := strings.Join(curPath, ".")
 				b := s.ResolveField(dotPath)
-				if b.IgnoreAbove > 0 && len([]rune(v)) > b.IgnoreAbove {
+				if b.IgnoreAbove > 0 && utf8.RuneCountInString(v) > b.IgnoreAbove {
 					return
 				}
 			}
@@ -5266,7 +5266,9 @@ func collectAllTextWithSchema(node any, s *IndexSchema, curPath []string, sb *st
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		basePathLen := len(curPath)
 		for _, k := range keys {
+			curPath = curPath[:basePathLen]
 			if k == "__ignored_source" {
 				continue
 			}
@@ -5276,7 +5278,7 @@ func collectAllTextWithSchema(node any, s *IndexSchema, curPath []string, sb *st
 			if k == "_h" && len(curPath) > 0 && s != nil && s.ResolveField(strings.Join(curPath, ".")).ESType == "histogram" {
 				continue
 			}
-			nextPath := append(append([]string(nil), curPath...), k)
+			nextPath := append(curPath, k)
 			var b FieldBinding
 			if s != nil && len(s.Fields) > 0 {
 				dotPath := strings.Join(nextPath, ".")
@@ -5845,7 +5847,7 @@ func normalizeNestedElementForStorage(s *IndexSchema, nestedPath string, rootPar
 		relPath := b.SourceJSONPath[len(rootParts):]
 		rawSrcVals := extractStringSliceValuesWithNull(cloned, relPath, false, b.NullValue)
 		for _, sv := range rawSrcVals {
-			if b.IgnoreAbove > 0 && len([]rune(sv)) > b.IgnoreAbove {
+			if b.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > b.IgnoreAbove {
 				continue
 			}
 			copiedNestedVals[b.ESFieldPath] = append(copiedNestedVals[b.ESFieldPath], sv)
@@ -5898,7 +5900,7 @@ func normalizeNestedElementForStorage(s *IndexSchema, nestedPath string, rootPar
 						if ok && (tb.NormalizerName != "" || tb.LowercaseNormalizer) {
 							sv = normalizeValueForBinding(sv, tb, s)
 						}
-						if ok && tb.IgnoreAbove > 0 && len([]rune(sv)) > tb.IgnoreAbove {
+						if ok && tb.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > tb.IgnoreAbove {
 							continue
 						}
 						filteredSrc = append(filteredSrc, sv)
@@ -6240,7 +6242,7 @@ func normalizeNestedLeafValueWithSchema(idx *IndexSchema, val any, b FieldBindin
 			str = fmt.Sprintf("%v", val)
 			ok = true
 		}
-		if ok && len([]rune(str)) > b.IgnoreAbove {
+		if ok && utf8.RuneCountInString(str) > b.IgnoreAbove {
 			return nil
 		}
 	}
@@ -6963,7 +6965,7 @@ func normalizeFlattenedInnerValue(v any, b FieldBinding, recordIgnored func(stri
 	if v == nil {
 		if b.NullValue != nil {
 			nv := normalizeValueForBinding(fmt.Sprintf("%v", b.NullValue), b, idx)
-			if b.IgnoreAbove > 0 && len([]rune(nv)) > b.IgnoreAbove {
+			if b.IgnoreAbove > 0 && utf8.RuneCountInString(nv) > b.IgnoreAbove {
 				if recordIgnored != nil {
 					recordIgnored(b.ESFieldPath)
 				}
@@ -7025,7 +7027,7 @@ func normalizeFlattenedInnerValue(v any, b FieldBinding, recordIgnored func(stri
 				mod = true
 			}
 		}
-		if b.IgnoreAbove > 0 && len([]rune(sv)) > b.IgnoreAbove {
+		if b.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > b.IgnoreAbove {
 			if recordIgnored != nil {
 				recordIgnored(b.ESFieldPath)
 			}
@@ -7041,7 +7043,7 @@ func normalizeFlattenedInnerValue(v any, b FieldBinding, recordIgnored func(stri
 				mod = true
 			}
 		}
-		if b.IgnoreAbove > 0 && len([]rune(sv)) > b.IgnoreAbove {
+		if b.IgnoreAbove > 0 && utf8.RuneCountInString(sv) > b.IgnoreAbove {
 			if recordIgnored != nil {
 				recordIgnored(b.ESFieldPath)
 			}

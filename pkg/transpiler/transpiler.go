@@ -986,7 +986,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	plan := &ExecutionPlan{}
 	if size > 0 {
 		scoreExpr := mainQ.ScoreSQL
-		useDorisScore := !t.activeHasKNN && len(req.KNN) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
+		useDorisScore := !t.activeHasKNN && !t.activeHasRescoreOrMinScore && len(req.KNN) == 0 && len(req.Rescore) == 0 && mainQ.UsesFulltextMatch && t.Opts.UseDoris4SearchFunc &&
 			req.MinScore == nil && req.Collapse == nil && req.PIT == nil &&
 			len(req.SearchAfter) == 0 && isScorePrimarySortR81(effSorts) &&
 			!queryHasCustomScoringWrapperR83(req.Query)
@@ -1009,7 +1009,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			bCollapse := t.Schema.ResolveEffectiveField(req.Collapse.Field, true)
 			collapseCol := t.sqlColumnRef(req.Collapse.Field, true, nil)
 			if t.isAutoPartitionDateField(bCollapse) {
-				collapseCol = t.autoPartitionEpochMillisSQLExpr(req.Collapse.Field, bCollapse)
+				collapseCol = t.autoPartitionEpochExprForBinding(req.Collapse.Field, bCollapse)
 			} else if bCollapse.Kind == schema.StoragePromotedArray || bCollapse.Kind == schema.StorageNestedSubfield {
 				if arrCol := bCollapse.EffectiveArrayColumn(true); arrCol != "" {
 					collapseCol = fmt.Sprintf("element_at(`%s`, 1)", arrCol)
@@ -1336,28 +1336,46 @@ func nonUnitBoostR83(b *float64) bool {
 	return b != nil && *b != 1.0
 }
 
+func (t *Transpiler) autoPartitionEpochExprForBinding(field string, b schema.FieldBinding) string {
+	if b.ESType == "date_nanos" {
+		return t.autoPartitionEpochScaledSQLExpr(field, b, 1_000_000)
+	}
+	return t.autoPartitionEpochMillisSQLExpr(field, b)
+}
+
+func fieldEntryHasCaretBoostR85(fields []string) bool {
+	for _, f := range fields {
+		if strings.Contains(f, "^") {
+			return true
+		}
+	}
+	return false
+}
+
 func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 	if q == nil {
 		return false
 	}
 	if q.FunctionScore != nil || q.ScriptScore != nil || q.Boosting != nil ||
 		q.RankFeature != nil || q.DistanceFeature != nil || q.Pinned != nil ||
-		q.Hybrid != nil || q.DisMax != nil {
+		q.Hybrid != nil || q.DisMax != nil || q.Nested != nil {
 		return true
 	}
 	if q.ConstantScore != nil {
 		return true
 	}
-	if q.Nested != nil && q.Nested.ScoreMode != "" && !strings.EqualFold(q.Nested.ScoreMode, "avg") {
+	if q.Wrapper != nil && q.Wrapper.Decoded != nil {
+		if queryHasCustomScoringWrapperR83(q.Wrapper.Decoded) {
+			return true
+		}
+	}
+	if q.MultiMatch != nil && (nonUnitBoostR83(q.MultiMatch.Boost) || fieldEntryHasCaretBoostR85(q.MultiMatch.Fields)) {
 		return true
 	}
-	if q.MultiMatch != nil && nonUnitBoostR83(q.MultiMatch.Boost) {
+	if q.QueryString != nil && (nonUnitBoostR83(q.QueryString.Boost) || fieldEntryHasCaretBoostR85(q.QueryString.Fields) || strings.Contains(q.QueryString.Query, "^")) {
 		return true
 	}
-	if q.QueryString != nil && nonUnitBoostR83(q.QueryString.Boost) {
-		return true
-	}
-	if q.SimpleQueryString != nil && nonUnitBoostR83(q.SimpleQueryString.Boost) {
+	if q.SimpleQueryString != nil && (nonUnitBoostR83(q.SimpleQueryString.Boost) || fieldEntryHasCaretBoostR85(q.SimpleQueryString.Fields) || strings.Contains(q.SimpleQueryString.Query, "^")) {
 		return true
 	}
 	for _, m := range q.Match {
@@ -1373,6 +1391,52 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 	for _, p := range q.MatchPhrasePrefix {
 		if p.Boost != 0 && p.Boost != 1.0 {
 			return true
+		}
+	}
+	for _, tm := range q.Term {
+		if (tm.HasBoost && tm.Boost != 1.0) || (tm.Boost != 0 && tm.Boost != 1.0) {
+			return true
+		}
+	}
+	if q.Terms != nil && ((q.Terms.HasBoost && q.Terms.Boost != 1.0) || (q.Terms.Boost != 0 && q.Terms.Boost != 1.0)) {
+		return true
+	}
+	for _, pr := range q.Prefix {
+		if (pr.HasBoost && pr.Boost != 1.0) || (pr.Boost != 0 && pr.Boost != 1.0) {
+			return true
+		}
+	}
+	for _, wc := range q.Wildcard {
+		if (wc.HasBoost && wc.Boost != 1.0) || (wc.Boost != 0 && wc.Boost != 1.0) {
+			return true
+		}
+	}
+	for _, rx := range q.Regexp {
+		if (rx.HasBoost && rx.Boost != 1.0) || (rx.Boost != 0 && rx.Boost != 1.0) {
+			return true
+		}
+	}
+	for _, fz := range q.Fuzzy {
+		if (fz.HasBoost && fz.Boost != 1.0) || (fz.Boost != 0 && fz.Boost != 1.0) {
+			return true
+		}
+	}
+	for _, rg := range q.Range {
+		if rg.Boost != nil && *rg.Boost != 1.0 {
+			return true
+		}
+	}
+	if q.Exists != nil && nonUnitBoostR83(q.Exists.Boost) {
+		return true
+	}
+	if q.Ids != nil && nonUnitBoostR83(q.Ids.Boost) {
+		return true
+	}
+	if q.MatchAll != nil {
+		if bv, ok := q.MatchAll["boost"]; ok {
+			if bf, okF := bv.(float64); okF && bf != 1.0 {
+				return true
+			}
 		}
 	}
 	if q.Bool != nil {

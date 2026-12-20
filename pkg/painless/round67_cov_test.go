@@ -26,6 +26,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 // ============================================================================
@@ -107,8 +109,8 @@ func TestRound67_P1_6_3_BoundedRegexSyntaxGuardAndRawCache(t *testing.T) {
 		strings.Repeat("(", 260) + "a" + strings.Repeat(")", 260),
 	}
 	for _, bomb := range bombs {
-		if err := validateBoundedRegexSyntaxR67(bomb); err == nil || !strings.Contains(err.Error(), "illegal_argument_exception") {
-			t.Fatalf("validateBoundedRegexSyntaxR67(%q) expected illegal_argument_exception, got %v", bomb, err)
+		if err := toPainlessRegexErrR69(saferegex.ValidateSyntax(bomb, MaxRegexPatternLen)); err == nil || !strings.Contains(err.Error(), "illegal_argument_exception") {
+			t.Fatalf("saferegex.ValidateSyntax(%q) expected illegal_argument_exception, got %v", bomb, err)
 		}
 		if _, err := CompileBoundedRegex(bomb); err == nil || !strings.Contains(err.Error(), "illegal_argument_exception") {
 			t.Fatalf("CompileBoundedRegex(%q) expected illegal_argument_exception, got %v", bomb, err)
@@ -119,7 +121,7 @@ func TestRound67_P1_6_3_BoundedRegexSyntaxGuardAndRawCache(t *testing.T) {
 	}
 
 	// Invalid repeat size syntax also returns IllegalArgumentException cleanly.
-	if err := validateBoundedRegexSyntaxR67(`(\p{L}){200}`); err == nil || !strings.Contains(err.Error(), "illegal_argument_exception") {
+	if err := toPainlessRegexErrR69(saferegex.ValidateSyntax(`(\p{L}){200}`, MaxRegexPatternLen)); err == nil || !strings.Contains(err.Error(), "illegal_argument_exception") {
 		t.Fatalf("expected Unicode NFA bound IllegalArgumentException, got %v", err)
 	}
 
@@ -2432,13 +2434,13 @@ func TestRound67Cov_HighYieldEvalCoreAndStatements(t *testing.T) {
 	}
 
 	// 6. Round61 regex AST caps, LRU cache eviction, wrapped regex length cap, pinned container caps, ParseIPAddressVal.
-	if err := validateBoundedRegexSyntaxR67(strings.Repeat("(", 270) + "a" + strings.Repeat(")", 270)); err == nil {
+	if err := saferegex.ValidateSyntax(strings.Repeat("(", 270)+"a"+strings.Repeat(")", 270), MaxRegexPatternLen); err == nil {
 		t.Fatal("expected maxRegexASTDepth rejection")
 	}
-	if err := validateBoundedRegexSyntaxR67(strings.Repeat("(ab|cd)", 11000)); err == nil {
+	if err := saferegex.ValidateSyntax(strings.Repeat("(ab|cd)", 11000), MaxRegexPatternLen); err == nil {
 		t.Fatal("expected maxRegexASTNodes rejection")
 	}
-	if err := validateBoundedRegexSyntaxR67(strings.Repeat("a{900}", 80)); err == nil {
+	if err := saferegex.ValidateSyntax(strings.Repeat("a{900}", 80), MaxRegexPatternLen); err == nil {
 		t.Fatal("expected maxRegexProgramWeight rejection")
 	}
 	if _, err := compileBoundedWrappedRegexRound61("", strings.Repeat("a", MaxRegexPatternLen+1), ""); err == nil {
@@ -3428,7 +3430,7 @@ func TestRound67Cov_Round6CrossOver950Target(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pat := range []string{"a{2,}", "a{0,3}", "(a{200}){200}"} {
-		_ = validateBoundedRegexSyntaxR67(pat)
+		_ = saferegex.ValidateSyntax(pat, MaxRegexPatternLen)
 	}
 	ip46, err := ParseIPAddressVal("::ffff:192.0.2.1")
 	if err != nil || ip46 == nil {

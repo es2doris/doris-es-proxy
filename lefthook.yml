@@ -52,6 +52,14 @@ pre-commit:
       glob: "*.{go,yml,yaml,sh}"
       run: bash scripts/check-asf-headers.sh {staged_files}
 
+    shellcheck:
+      glob: "*.sh"
+      run: shellcheck {staged_files}
+
+    version-parity:
+      glob: "{cmd/doris-es-proxy/main.go,Dockerfile,deploy/helm/doris-es-proxy/Chart.yaml,deploy/kubernetes/doris-es-proxy.yaml,docs/dsip-doris-es-proxy.md}"
+      run: bash scripts/check-version-parity.sh
+
 commit-msg:
   commands:
     conventional-commit:

@@ -3901,7 +3901,7 @@ func (s *Server) executeRemoteReindexRound61(
 					}
 				}
 				sort.Strings(pruneIDs)
-				pruneTS, pruneStr = s.nextBackfillCutoffR80(r.Context(), tSchema)
+				pruneTS, pruneStr = s.nextBackfillCutoffForIDsR84(r.Context(), tSchema, pruneIDs)
 			}
 			for _, rRow := range rowsByDest[tIdx] {
 				line := rRow.line

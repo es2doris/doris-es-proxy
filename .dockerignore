@@ -17,8 +17,6 @@ flake.nix
 lefthook.yml
 Makefile
 README.md
-LICENSE
-NOTICE
 SECURITY.md
 CONTRIBUTING.md
 AGENTS.md

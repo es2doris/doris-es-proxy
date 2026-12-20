@@ -61,6 +61,7 @@ func FuzzRound83_EQLSequenceCategoryFieldAndRLIKE(f *testing.F) {
 	f.Add(`process where name like~ "a*"`, "event.kind")
 	f.Add(`sequence [process where name regex~ "a.*"] [file where null == name]`, "event.category")
 	f.Add(`process where not (name == "x")`, "cat")
+	f.Add(`sequence by name with maxspan=5m [process where name == "a"] ![process where name == "b"] until [process where name == "c"]`, "event.category")
 	f.Fuzz(func(t *testing.T, query, catField string) {
 		if len(query) > 256 || len(catField) > 64 {
 			return

@@ -332,45 +332,6 @@ type validatedSnapshotURLR65 struct {
 	explicitAllowedIPs []netip.Addr
 }
 
-func extractSettingStringsLockedR65(settings map[string]any, dottedKey string) []string {
-	if len(settings) == 0 {
-		return nil
-	}
-	raw, exists := settings[dottedKey]
-	if !exists || raw == nil {
-		var found bool
-		raw, found = lookupNestedClusterSettingR62Admin(settings, dottedKey)
-		if !found || raw == nil {
-			return nil
-		}
-	}
-	var out []string
-	appendItem := func(s string) {
-		for _, part := range strings.Split(s, ",") {
-			p := strings.TrimSpace(part)
-			if p != "" {
-				out = append(out, p)
-			}
-		}
-	}
-	switch v := raw.(type) {
-	case string:
-		appendItem(v)
-	case []string:
-		for _, s := range v {
-			appendItem(s)
-		}
-	case []any:
-		for _, item := range v {
-			if item == nil {
-				continue
-			}
-			appendItem(fmt.Sprintf("%v", item))
-		}
-	}
-	return out
-}
-
 // resolveSymlinkBestEffortR65 resolves symlinks cleanly (even for macOS /var -> /private/var
 // or not-yet-created subdirectories) and follows dangling symlinks via os.Readlink so
 // containment checks cannot be bypassed with non-existent symlink targets.

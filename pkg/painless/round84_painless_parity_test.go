@@ -26,6 +26,7 @@ import (
 )
 
 func TestRound84BigDecimalMathContextCarryAndSingleRounding(t *testing.T) {
+	t.Parallel()
 	t.Run("applyMathContextCarryNormalization", func(t *testing.T) {
 		cases := []struct {
 			name     string
@@ -137,6 +138,7 @@ func TestRound84BigDecimalMathContextCarryAndSingleRounding(t *testing.T) {
 }
 
 func TestRound84ComparePainlessValuesExactInt64(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		a, b any
@@ -161,6 +163,7 @@ func TestRound84ComparePainlessValuesExactInt64(t *testing.T) {
 }
 
 func TestRound84ChronoUnitBetweenAndLocalDateUntilPeriod(t *testing.T) {
+	t.Parallel()
 	minus5 := time.FixedZone("UTC-5", -5*3600)
 	betweenCases := []struct {
 		name string
@@ -280,6 +283,7 @@ func TestRound84ChronoUnitBetweenAndLocalDateUntilPeriod(t *testing.T) {
 }
 
 func TestRound84StreamMaxTieBreakAndAveragingLong(t *testing.T) {
+	t.Parallel()
 	t.Run("streamMaxNaturalTieKeepsFirst", func(t *testing.T) {
 		params := map[string]any{
 			"vals": []any{int64(5), float64(5.0)},

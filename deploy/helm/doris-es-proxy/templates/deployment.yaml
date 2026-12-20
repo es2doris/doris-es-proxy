@@ -188,19 +188,24 @@ spec:
             {{- $existingAuthType := lower (.Values.auth.existingSecretAuthType | default "") }}
             {{- $mountBasic := or (and .Values.auth.basicAuthUser .Values.auth.basicAuthPass) (and .Values.auth.existingSecret (or (eq $existingAuthType "basic") (eq $existingAuthType ""))) }}
             {{- $mountApiKey := or .Values.auth.apiKey (and .Values.auth.existingSecret (or (eq $existingAuthType "apikey") (eq $existingAuthType ""))) }}
+            {{- $authOptional := and .Values.auth.existingSecret (eq $existingAuthType "") }}
             {{- if $mountBasic }}
             - name: BASIC_AUTH_USER
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
                   key: {{ .Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER" }}
+                  {{- if $authOptional }}
                   optional: true
+                  {{- end }}
             - name: BASIC_AUTH_PASS
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
                   key: {{ .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}
+                  {{- if $authOptional }}
                   optional: true
+                  {{- end }}
             {{- end }}
             {{- if $mountApiKey }}
             - name: API_KEY
@@ -208,7 +213,9 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
                   key: {{ .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}
+                  {{- if $authOptional }}
                   optional: true
+                  {{- end }}
             {{- end }}
             {{- end }}
             {{- with .Values.extraEnv }}

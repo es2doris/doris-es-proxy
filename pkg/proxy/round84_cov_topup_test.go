@@ -1891,7 +1891,7 @@ func TestRound84Cov_Batch5_ErrBackendAndRBAC(t *testing.T) {
 	eb.failLoad = true
 	s.backfillIndexSchema(ctx, sc)
 	_ = s.backfillIndexSchemaPreserveVersionR63(ctx, "b5_idx", sc)
-	s.populateMissingTokenCountValuesFromBackendR63(sc, "1", map[string]any{"msg": "hi"})
+	s.populateMissingTokenCountValuesFromBackendR63(sc, "1", map[string]any{"msg": "hi"}, "", nil, nil)
 	_, _, _, _ = s.materializeTransformConfig(ctx, map[string]any{"source": map[string]any{"index": []any{"b5_idx"}}, "pivot": map[string]any{"group_by": map[string]any{"v": map[string]any{"terms": map[string]any{"field": "v"}}}}})
 	s.populateCollapseInnerHits(ctx, []string{"b5_idx"}, nil, map[string]*schema.IndexSchema{"b5_idx": sc}, sc, &esast.SearchRequest{Collapse: &esast.CollapseSpec{Field: "v", InnerHits: esast.CollapseInnerHits{{Name: "ih"}}}}, []HitRow{{Index: "b5_idx", ID: "1", Source: json.RawMessage(`{"v":1}`)}}, map[string]any{"hits": map[string]any{"hits": []map[string]any{{"_id": "1"}}}})
 	_ = s.pruneBackfilledRowsBeforeR79(ctx, &schema.IndexSchema{DorisDB: "", DorisTable: sc.DorisTable}, []string{"1"}, time.Now().UTC())

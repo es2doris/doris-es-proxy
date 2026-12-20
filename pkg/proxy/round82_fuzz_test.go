@@ -89,6 +89,7 @@ func FuzzRound82_ESQLAndSQL3VL(f *testing.F) {
 	f.Add("NOT (n == 1)", "a", int64(1), true)
 	f.Add("1 NOT IN (2, n) OR msg == 'a'", "a", int64(0), false)
 	f.Add("msg LIKE 'a%' AND NOT (msg RLIKE 'z+')", "abc", int64(5), true)
+	f.Add("tags LIKE 'a*' AND tags IS NOT NULL", "alpha", int64(2), false)
 	f.Fuzz(func(t *testing.T, expr, msg string, n int64, isNull bool) {
 		if len(expr) > 256 {
 			expr = expr[:256]
@@ -96,9 +97,10 @@ func FuzzRound82_ESQLAndSQL3VL(f *testing.F) {
 		if len(msg) > 128 {
 			msg = msg[:128]
 		}
-		row := map[string]any{"msg": msg}
+		row := map[string]any{"msg": msg, "tags": []string{msg}}
 		if isNull {
 			row["n"] = nil
+			row["tags"] = []string{}
 		} else {
 			row["n"] = n
 		}
@@ -110,6 +112,7 @@ func FuzzRound82_Doris4SearchDSLMemNotPrecedence(f *testing.F) {
 	f.Add("NOT foo AND bar", "bar baz", "body", "OR")
 	f.Add("(a OR NOT b) AND c", "a c", "body", "AND")
 	f.Add("NOT NOT x", "x", "body", "OR")
+	f.Add("((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))", "a", "body", "AND")
 	f.Fuzz(func(t *testing.T, dsl, text, col, op string) {
 		if len(dsl) > 256 {
 			dsl = dsl[:256]

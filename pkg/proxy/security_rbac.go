@@ -1523,6 +1523,13 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 						"names":      effNames,
 						"privileges": effPrivs,
 					}
+					entAR, entHasAR := ent["allow_restricted_indices"].(bool)
+					oEntAR, oEntHasAR := oEnt["allow_restricted_indices"].(bool)
+					if (entHasAR && !entAR) || (oEntHasAR && !oEntAR) {
+						newEnt["allow_restricted_indices"] = false
+					} else if entHasAR || oEntHasAR {
+						newEnt["allow_restricted_indices"] = true
+					}
 					if mergedQ := mergeIntersectedDLSQueryR68(ent["query"], oEnt["query"]); mergedQ != nil {
 						newEnt["query"] = mergedQ
 					}
@@ -1586,6 +1593,52 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 		out = append(out, intersected)
 	}
 	return out
+}
+
+func (s *Server) intersectRoleDescriptorMapWithMapsLockedR85(descs map[string]any, ownerRoleMaps []map[string]any) map[string]any {
+	out := make(map[string]any, len(descs))
+	if len(descs) == 0 || len(ownerRoleMaps) == 0 {
+		return out
+	}
+	keys := make([]string, 0, len(descs))
+	for k := range descs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		narrowed := s.intersectRoleDescriptorsWithOwnerLockedR68(map[string]any{k: descs[k]}, ownerRoleMaps)
+		if len(narrowed) > 0 {
+			out[k] = narrowed[0]
+		}
+	}
+	return out
+}
+
+func (s *Server) roleMapsAllowAllCommaTargetsLockedR85(roleMaps []map[string]any, rawTarget string, neededPrivs []string) bool {
+	var positive []string
+	for _, part := range strings.Split(rawTarget, ",") {
+		tok := strings.TrimSpace(part)
+		if tok == "" || strings.HasPrefix(tok, "-") {
+			continue
+		}
+		positive = append(positive, tok)
+	}
+	if len(positive) == 0 {
+		return false
+	}
+	for _, tok := range positive {
+		allowed := false
+		for _, rm := range roleMaps {
+			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, tok, neededPrivs); ok {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) roleDescriptorsExceedOwnerLockedR68(descs map[string]any, ownerRoles []string) bool {
@@ -1668,6 +1721,7 @@ func (s *Server) roleDescriptorsExceedRoleMapsLockedR69(descs map[string]any, ow
 		for _, ent := range extractIndexEntriesSliceR68(rm) {
 			names := extractRolesListFromAnyR67(ent["names"])
 			privs := extractRolesListFromAnyR67(ent["privileges"])
+			reqAR, reqHasAR := ent["allow_restricted_indices"].(bool)
 			for _, pat := range names {
 				for _, priv := range privs {
 					if priv == "" || priv == "none" {
@@ -1676,6 +1730,10 @@ func (s *Server) roleDescriptorsExceedRoleMapsLockedR69(descs map[string]any, ow
 					allowed := false
 					for _, oRM := range ownerRoleMaps {
 						for _, oEnt := range extractIndexEntriesSliceR68(oRM) {
+							oAR, oHasAR := oEnt["allow_restricted_indices"].(bool)
+							if reqHasAR && reqAR && oHasAR && !oAR {
+								continue
+							}
 							oPrivs := extractRolesListFromAnyR67(oEnt["privileges"])
 							privOK := sliceContainsStrR67(oPrivs, "all") || sliceContainsStrR67(oPrivs, priv)
 							if !privOK {
@@ -1695,7 +1753,20 @@ func (s *Server) roleDescriptorsExceedRoleMapsLockedR69(descs map[string]any, ow
 							break
 						}
 						if !strings.ContainsAny(pat, "*?") && pat != "_all" {
-							if _, okIdx := roleIndexEntriesMatchingTargetLockedR67(oRM, pat, s.aliases, []string{priv}); okIdx {
+							if oMatched, okIdx := roleIndexEntriesMatchingTargetLockedR67(oRM, pat, s.aliases, []string{priv}); okIdx {
+								if reqHasAR && reqAR {
+									allDeny := true
+									for _, mEnt := range oMatched {
+										oAR, oHasAR := mEnt["allow_restricted_indices"].(bool)
+										if !oHasAR || oAR {
+											allDeny = false
+											break
+										}
+									}
+									if allDeny {
+										continue
+									}
+								}
 								allowed = true
 								break
 							}
@@ -1982,10 +2053,6 @@ func isDynamicRBACSelfAllowedSegsR75(method string, segs []string) bool {
 		return true
 	}
 	return false
-}
-
-func isDynamicRBACSelfAllowedPathR67(method, path string) bool {
-	return isDynamicRBACSelfAllowedSegsR75(method, splitEscapedPathSegsR75(path))
 }
 
 func roleHasAnyIndexPrivilegeLockedR68(rm map[string]any, indices map[string]*schema.IndexSchema, aliases map[string][]string, neededPrivs []string) bool {
@@ -2621,29 +2688,23 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 					return denyRBAC()
 				case (segs[1] == "_migrate" || segs[1] == "_promote") && len(segs) >= 3 && segs[2] != "":
 					dsTarget := resolveCommaDateMathTokensR62Search(segs[2])
-					for _, rm := range roleMaps {
-						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"manage"}); ok {
-							s.mu.RUnlock()
-							return true
-						}
+					if s.roleMapsAllowAllCommaTargetsLockedR85(roleMaps, dsTarget, []string{"manage"}) {
+						s.mu.RUnlock()
+						return true
 					}
 					return denyRBAC()
 				case len(segs) >= 3 && segs[2] == "_rollover":
 					dsTarget := resolveCommaDateMathTokensR62Search(segs[1])
-					for _, rm := range roleMaps {
-						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"manage"}); ok {
-							s.mu.RUnlock()
-							return true
-						}
+					if s.roleMapsAllowAllCommaTargetsLockedR85(roleMaps, dsTarget, []string{"manage"}) {
+						s.mu.RUnlock()
+						return true
 					}
 					return denyRBAC()
 				default:
 					dsTarget := resolveCommaDateMathTokensR62Search(segs[1])
-					for _, rm := range roleMaps {
-						if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, dsTarget, []string{"create_index", "manage"}); ok {
-							s.mu.RUnlock()
-							return true
-						}
+					if s.roleMapsAllowAllCommaTargetsLockedR85(roleMaps, dsTarget, []string{"create_index", "manage"}) {
+						s.mu.RUnlock()
+						return true
 					}
 				}
 			}
@@ -2864,7 +2925,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				}
 				return denyRBAC()
 			}
-			if segs[0] == "_cat" {
+			if segs[0] == "_cat" || segs[0] == "_health_report" {
 				for _, rm := range roleMaps {
 					if roleHasClusterPrivilegeR67(rm, neededCluster) {
 						s.mu.RUnlock()
@@ -3040,11 +3101,9 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	}
 	rawTarget := resolveCommaDateMathTokensR62Search(segs[0])
 	if len(segs) >= 2 && segs[1] == "_downsample" {
-		for _, rm := range roleMaps {
-			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, rawTarget, []string{"manage"}); ok {
-				s.mu.RUnlock()
-				return true
-			}
+		if s.roleMapsAllowAllCommaTargetsLockedR85(roleMaps, rawTarget, []string{"manage"}) {
+			s.mu.RUnlock()
+			return true
 		}
 		s.mu.RUnlock()
 		writeESError(w, http.StatusForbidden, "security_exception",
@@ -3063,10 +3122,10 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				s.mu.RUnlock()
 				return true
 			}
-			if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, rawTarget, neededCCRIdx); ok {
-				s.mu.RUnlock()
-				return true
-			}
+		}
+		if s.roleMapsAllowAllCommaTargetsLockedR85(roleMaps, rawTarget, neededCCRIdx) {
+			s.mu.RUnlock()
+			return true
 		}
 		return denyRBAC()
 	}
@@ -4622,10 +4681,20 @@ func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.Ag
 			continue
 		}
 		denied := false
-		for _, f := range aggSpecReferencedFieldsR69(spec) {
-			if aggFieldDeniedByFLSRulesR69(f, targets, rulesByIdx) {
-				denied = true
-				break
+		if aggSpecHasDirectDocScriptR77(spec) {
+			for _, t := range targets {
+				if rule, ok := rulesByIdx[t]; ok && flsRuleIsActiveR78(rule) {
+					denied = true
+					break
+				}
+			}
+		}
+		if !denied {
+			for _, f := range aggSpecReferencedFieldsR69(spec) {
+				if aggFieldDeniedByFLSRulesR69(f, targets, rulesByIdx) {
+					denied = true
+					break
+				}
 			}
 		}
 		if denied {

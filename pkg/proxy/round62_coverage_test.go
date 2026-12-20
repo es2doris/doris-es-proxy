@@ -660,7 +660,7 @@ func TestRound62_Coverage_Runtime_Lookup_Explain_TSDB_Join_And_DataStreams(t *te
 	doJSON(t, srv, http.MethodPost, "/r62_users/_update_by_query?wait_for_completion=false", `{"query":{"match_all":{}}}`)
 	// Allow background UBQ goroutine to finish so synthesizeTasksIndexHitsR62Search emits `.tasks` hits
 	waitUntilR69(t, 2*time.Second, ".tasks index hits after async UBQ", func() bool {
-		return len(srv.synthesizeTasksIndexHitsR62Search()) > 0
+		return len(srv.synthesizeTasksIndexHitsR62Search(nil)) > 0
 	})
 	_, _ = doStatusR62Cov(t, srv, http.MethodPost, "/.tasks/_search", `{"query":{"match_all":{}}}`)
 	_, _ = doStatusR62Cov(t, srv, http.MethodGet, "/_nodes/stats", "")

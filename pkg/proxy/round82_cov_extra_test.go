@@ -1066,23 +1066,23 @@ func TestRound82Cov_Extra_ESQLMVTModulesHelpers(t *testing.T) {
 	}
 
 	// validateEQLQueryColumnsRound63
-	if err := validateEQLQueryColumnsRound63(nil, ctx, "t", "", nil, nil); err != nil {
+	if err := validateEQLQueryColumnsRound63(nil, ctx, nil, "t", "", nil, nil); err != nil {
 		t.Fatalf("expected nil for nil server/ast")
 	}
 	ast := &eqlQueryAST{single: eqlStageSpec{category: "any", where: &eqlFieldExpr{name: "usr"}}}
-	if err := validateEQLQueryColumnsRound63(srv, ctx, "missing*", "", ast, nil); err != nil {
+	if err := validateEQLQueryColumnsRound63(srv, ctx, nil, "missing*", "", ast, nil); err != nil {
 		t.Fatalf("expected nil when no targets")
 	}
 	srv.mu.Lock()
 	srv.indices["r82_eql_empty"] = &schema.IndexSchema{IndexName: "r82_eql_empty", Fields: map[string]schema.FieldBinding{}}
 	srv.mu.Unlock()
-	if err := validateEQLQueryColumnsRound63(srv, ctx, "r82_eql_empty", "any where usr", ast, nil); err != nil {
+	if err := validateEQLQueryColumnsRound63(srv, ctx, nil, "r82_eql_empty", "any where usr", ast, nil); err != nil {
 		t.Fatalf("expected nil for empty schema")
 	}
 	srv.mu.Lock()
 	srv.indices["r82_eql_full"] = &schema.IndexSchema{IndexName: "r82_eql_full", Fields: map[string]schema.FieldBinding{"users": {ESType: "keyword"}}}
 	srv.mu.Unlock()
-	_ = validateEQLQueryColumnsRound63(srv, ctx, "r82_eql_full", "any where usr", ast, nil)
+	_ = validateEQLQueryColumnsRound63(srv, ctx, nil, "r82_eql_full", "any where usr", ast, nil)
 
 	// applyTypedKeysToAsyncSearchResponseRound63
 	applyTypedKeysToAsyncSearchResponseRound63(nil, nil)

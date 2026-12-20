@@ -745,13 +745,6 @@ func (c *StreamLoadClient) parseConfiguredFEURL() (*url.URL, error) {
 	return feURLs[0], nil
 }
 
-func (c *StreamLoadClient) isTrustedTargetHost(feURL *url.URL, targetHost string) bool {
-	if feURL == nil {
-		return false
-	}
-	return c.isTrustedTargetHostAnyFE([]*url.URL{feURL}, targetHost)
-}
-
 func (c *StreamLoadClient) isTrustedTargetHostAnyFE(feURLs []*url.URL, targetHost string) bool {
 	if len(feURLs) == 0 {
 		return false
@@ -1323,15 +1316,6 @@ func buildStreamLoadBatchLabelR68(table string) string {
 	return lbl
 }
 
-func (c *StreamLoadClient) loadSingleNDJSONBatch(
-	ctx context.Context,
-	table string,
-	ndjsonPayload []byte,
-	syncRefresh bool,
-) error {
-	return c.loadSingleNDJSONBatchWithOptions(ctx, table, ndjsonPayload, syncRefresh, StreamLoadOptions{})
-}
-
 func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 	ctx context.Context,
 	table string,
@@ -1589,6 +1573,9 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		}
 		if !strings.EqualFold(slResp.Status, "Success") && !isPublishTimeout {
 			if isTransientStreamLoadError(slResp.Status, slResp.Message) && attempt < maxAttempts {
+				if usedBE {
+					c.evictBEBase(targetBase)
+				}
 				batchLabel = buildStreamLoadBatchLabelR68(table)
 				lastErr = fmt.Errorf("doris stream load transient failure (status=%s): %s", slResp.Status, slResp.Message)
 				continue
@@ -1628,6 +1615,7 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 	escapedLabel := url.QueryEscape(batchLabel)
 	_, hasDeadline := ctx.Deadline()
 	const fallbackMaxPolls = 20
+	consecutive404 := 0
 	for poll := 0; hasDeadline || poll < fallbackMaxPolls; poll++ {
 		if ctx.Err() != nil {
 			return ""
@@ -1657,8 +1645,13 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
-			return ""
+			consecutive404++
+			if consecutive404 >= len(feBases) {
+				return ""
+			}
+			continue
 		}
+		consecutive404 = 0
 		if resp.StatusCode >= http.StatusInternalServerError {
 			continue
 		}
@@ -1684,10 +1677,10 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 			}
 		}
 		if st == "" {
-			return ""
+			continue
 		}
 		switch st {
-		case "VISIBLE":
+		case "VISIBLE", "FINISHED":
 			return "VISIBLE"
 		case "ABORTED", "CANCELLED", "CANCEL":
 			return "ABORTED"

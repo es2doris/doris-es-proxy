@@ -1829,6 +1829,7 @@ func (s *Server) executeRuleRetrieverSearchR74(
 	subReq := req.CloneWithRetriever(ruleRet.Retriever)
 	subReq.From = &zero
 	subReq.Size = &innerSize
+	subReq.SearchAfter = nil
 
 	innerResp, st, eType, eReason := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, subReq)
 	if st != http.StatusOK || innerResp == nil {
@@ -1881,12 +1882,23 @@ func (s *Server) executeRuleRetrieverSearchR74(
 		}
 	}
 	if len(missingPinned) > 0 {
+		pinSize := len(missingPinned)
+		if len(targets) > 1 {
+			pinSize = len(missingPinned) * len(targets)
+		}
+		if from+size > pinSize {
+			pinSize = from + size
+		}
+		if pinSize > 10000 {
+			pinSize = 10000
+		}
 		pinReq := esast.SearchRequest{
 			From: &zero,
-			Size: func() *int { n := len(missingPinned); return &n }(),
+			Size: &pinSize,
 			Query: &esast.Query{
 				Ids: &esast.IdsQuery{Values: missingPinned},
 			},
+			Sort:   req.Sort,
 			Source: req.Source,
 		}
 		if pinResp, pinSt, _, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, &pinReq); pinSt == http.StatusOK && pinResp != nil {
@@ -1900,13 +1912,26 @@ func (s *Server) executeRuleRetrieverSearchR74(
 		}
 	}
 
+	sortedPinKeys := make([]string, 0, len(pinnedByID))
+	for k := range pinnedByID {
+		sortedPinKeys = append(sortedPinKeys, k)
+	}
+	sort.Strings(sortedPinKeys)
+	addedPinKeys := make(map[string]bool, len(sortedPinKeys))
 	combined := make([]map[string]any, 0, len(pinnedIDs)+len(organicHits))
 	addedPinned := 0
 	for _, pid := range pinnedIDs {
-		for k, hm := range pinnedByID {
-			if strings.HasSuffix(k, "\x00"+pid) && hm != nil {
-				combined = append(combined, hm)
-				addedPinned++
+		suffix := "\x00" + pid
+		for _, k := range sortedPinKeys {
+			if addedPinKeys[k] {
+				continue
+			}
+			if strings.HasSuffix(k, suffix) {
+				if hm := pinnedByID[k]; hm != nil {
+					addedPinKeys[k] = true
+					combined = append(combined, hm)
+					addedPinned++
+				}
 			}
 		}
 	}
@@ -1926,6 +1951,21 @@ func (s *Server) executeRuleRetrieverSearchR74(
 	}
 	if addedPinned > 0 && len(missingPinned) > 0 && totalCount == int64(len(combined)-len(pinnedByID)) {
 		totalCount = int64(len(combined))
+	}
+
+	var maxScore any
+	var maxScoreVal float64
+	hasMaxScore := false
+	for _, hm := range combined {
+		if sv, okN := extractNumericScoreR72(hm["_score"]); okN {
+			if !hasMaxScore || sv > maxScoreVal {
+				maxScoreVal = sv
+				hasMaxScore = true
+			}
+		}
+	}
+	if hasMaxScore {
+		maxScore = maxScoreVal
 	}
 
 	paged := make([]map[string]any, 0)
@@ -1949,20 +1989,6 @@ func (s *Server) executeRuleRetrieverSearchR74(
 		}
 		paged = append(paged, combined[from:end]...)
 	}
-	var maxScore any
-	var maxScoreVal float64
-	hasMaxScore := false
-	for _, hm := range combined {
-		if sv, okN := extractNumericScoreR72(hm["_score"]); okN {
-			if !hasMaxScore || sv > maxScoreVal {
-				maxScoreVal = sv
-				hasMaxScore = true
-			}
-		}
-	}
-	if hasMaxScore {
-		maxScore = maxScoreVal
-	}
 	aggsOut, _ := innerResp["aggregations"].(map[string]any)
 	_ = httpReq
 	env := s.buildCombinedSearchEnvelopeR72(targets, req, paged, totalCount, maxScore, aggsOut, start)
@@ -1974,6 +2000,11 @@ func (s *Server) executeRuleRetrieverSearchR74(
 	return env, http.StatusOK, "", ""
 }
 
+var (
+	reESQLDCSyntaxR85 = regexp.MustCompile(`(?i)\bdc\s*\(`)
+	reESQLASAliasR85  = regexp.MustCompile(`(?i)\s+AS\s+([A-Za-z_][A-Za-z0-9_]*|"[^"]+"|` + "`[^`]+`" + `)\s*$`)
+)
+
 func translatePPLStatsStageR74(rest string) string {
 	aggPart, byPart := splitESQLStatsByClause(strings.TrimSpace(rest))
 	if aggPart == "" {
@@ -1981,8 +2012,8 @@ func translatePPLStatsStageR74(rest string) string {
 	}
 	items := splitESQLTopLevel(aggPart, ',')
 	outItems := make([]string, 0, len(items))
-	reDC := regexp.MustCompile(`(?i)\bdc\s*\(`)
-	reAS := regexp.MustCompile(`(?i)\s+AS\s+([A-Za-z_][A-Za-z0-9_]*|"[^"]+"|` + "`[^`]+`" + `)\s*$`)
+	reDC := reESQLDCSyntaxR85
+	reAS := reESQLASAliasR85
 	for _, it := range items {
 		t := strings.TrimSpace(it)
 		if t == "" {

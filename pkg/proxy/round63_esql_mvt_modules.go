@@ -1108,7 +1108,7 @@ func isEQLIdentCharRound63(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.'
 }
 
-func validateEQLQueryColumnsRound63(s *Server, ctx context.Context, targetPattern string, queryStr string, ast *eqlQueryAST, rmDefs map[string]map[string]any) error {
+func validateEQLQueryColumnsRound63(s *Server, ctx context.Context, r *http.Request, targetPattern string, queryStr string, ast *eqlQueryAST, rmDefs map[string]map[string]any) error {
 	if s == nil || ast == nil {
 		return nil
 	}
@@ -1121,6 +1121,15 @@ func validateEQLQueryColumnsRound63(s *Server, ctx context.Context, targetPatter
 	if len(targets) == 0 {
 		return nil
 	}
+	var flsRules map[string]flsRuleR68
+	if r != nil && s.hasAuthConfiguredR68() {
+		authTargets, rbacSt, _, _ := s.filterAuthorizedTargetsStatusR68(r, targetPattern, targets, []string{"read", "manage", "all"})
+		if rbacSt != 0 || len(authTargets) == 0 {
+			return nil
+		}
+		targets = authTargets
+		flsRules = s.effectiveFLSRulesForTargetsR73(r, targets, targetPattern)
+	}
 	knownSet := make(map[string]bool)
 	suggestSet := make(map[string]bool)
 	hasAnyMappedSchema := false
@@ -1132,15 +1141,24 @@ func validateEQLQueryColumnsRound63(s *Server, ctx context.Context, targetPatter
 		}
 		hasAnyMappedSchema = true
 		for fname, fb := range sch.Fields {
+			if len(flsRules) > 0 && aggFieldDeniedByFLSRulesR69(fname, targets, flsRules) {
+				continue
+			}
 			knownSet[fname] = true
 			if strings.HasSuffix(fname, ".keyword") {
-				knownSet[strings.TrimSuffix(fname, ".keyword")] = true
+				base := strings.TrimSuffix(fname, ".keyword")
+				if len(flsRules) == 0 || !aggFieldDeniedByFLSRulesR69(base, targets, flsRules) {
+					knownSet[base] = true
+				}
 			} else if !strings.EqualFold(fb.ESType, "text") {
 				suggestSet[fname] = true
 			}
 		}
 		if sch.RawMapping != nil {
 			for rName := range sch.RawMapping.Runtime {
+				if len(flsRules) > 0 && aggFieldDeniedByFLSRulesR69(rName, targets, flsRules) {
+					continue
+				}
 				knownSet[rName] = true
 				suggestSet[rName] = true
 			}

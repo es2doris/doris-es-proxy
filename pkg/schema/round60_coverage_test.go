@@ -49,11 +49,11 @@ func TestRound60Coverage_SourceConfigDottedAndSerialization(t *testing.T) {
 	if cloneStringMap(nil) != nil {
 		t.Fatal("expected nil from cloneStringMap(nil)")
 	}
-	if cloneCompletionContexts(nil) != nil {
-		t.Fatal("expected nil from cloneCompletionContexts(nil)")
+	if deepCloneCompletionContexts(nil) != nil {
+		t.Fatal("expected nil from deepCloneCompletionContexts(nil)")
 	}
 	c1 := []esast.CompletionContextDef{{Name: "cat", Type: "category", Path: "c", Precision: 3, Default: "x"}}
-	c2 := cloneCompletionContexts(c1)
+	c2 := deepCloneCompletionContexts(c1)
 	if !completionContextsEqual(c1, c2) {
 		t.Fatal("expected cloned contexts to be equal")
 	}

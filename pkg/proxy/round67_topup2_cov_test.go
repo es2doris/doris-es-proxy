@@ -250,14 +250,14 @@ func TestRound67TopUp2Proxy_ResolveClusterAndDynamicRBAC(t *testing.T) {
 	}
 
 	// 3. Dynamic RBAC & principal helpers (round49_features.go L8488-8526, features.go L1486-1600)
-	if !isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/_security/_authenticate") ||
-		!isDynamicRBACSelfAllowedPathR67(http.MethodPost, "/_security/user/_has_privileges") ||
-		!isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/_security/user/_privileges") ||
-		isDynamicRBACSelfAllowedPathR67(http.MethodPost, "/_security/api_key") ||
-		!isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/idx/_terms_enum") ||
-		!isDynamicRBACSelfAllowedPathR67(http.MethodPost, "/_monitoring/bulk") ||
-		isDynamicRBACSelfAllowedPathR67(http.MethodGet, "/_cluster/settings") {
-		t.Fatal("unexpected result from isDynamicRBACSelfAllowedPathR67")
+	if !isDynamicRBACSelfAllowedSegsR75(http.MethodGet, splitEscapedPathSegsR75("/_security/_authenticate")) ||
+		!isDynamicRBACSelfAllowedSegsR75(http.MethodPost, splitEscapedPathSegsR75("/_security/user/_has_privileges")) ||
+		!isDynamicRBACSelfAllowedSegsR75(http.MethodGet, splitEscapedPathSegsR75("/_security/user/_privileges")) ||
+		isDynamicRBACSelfAllowedSegsR75(http.MethodPost, splitEscapedPathSegsR75("/_security/api_key")) ||
+		!isDynamicRBACSelfAllowedSegsR75(http.MethodGet, splitEscapedPathSegsR75("/idx/_terms_enum")) ||
+		!isDynamicRBACSelfAllowedSegsR75(http.MethodPost, splitEscapedPathSegsR75("/_monitoring/bulk")) ||
+		isDynamicRBACSelfAllowedSegsR75(http.MethodGet, splitEscapedPathSegsR75("/_cluster/settings")) {
+		t.Fatal("unexpected result from isDynamicRBACSelfAllowedSegsR75")
 	}
 
 	mustR67T2PHTTP(t, srv, http.MethodPut, "/logs-1", `{}`, http.StatusOK)

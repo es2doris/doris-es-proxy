@@ -66,12 +66,6 @@ func toPainlessRegexErrR69(err error) error {
 	}
 }
 
-// validateBoundedRegexSyntaxR67 delegates regex AST, repetition, and NFA instruction bounds
-// validation to pkg/saferegex and converts bound/invalid-repeat errors into Painless exceptions.
-func validateBoundedRegexSyntaxR67(norm string) error {
-	return toPainlessRegexErrR69(saferegex.ValidateSyntax(norm, MaxRegexPatternLen))
-}
-
 func compileSyntaxGuardedRegexR67(expr string) (*regexp.Regexp, error) {
 	maxLen := len(expr)
 	if maxLen < MaxRegexPatternLen {

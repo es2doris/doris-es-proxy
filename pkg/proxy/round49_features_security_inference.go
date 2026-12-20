@@ -1713,6 +1713,8 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 									fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]: requested role_descriptors exceed caller privileges", ownerUsername))
 								return
 							}
+							body["role_descriptors"] = s.intersectRoleDescriptorMapWithMapsLockedR85(rdMap, callerEffMaps)
+							hasRoleDescsFlag = true
 						} else if !hasExplicitRDMap {
 							body["role_descriptors"] = deepCloneAnyR68(callerP.roleDescriptors)
 							hasRoleDescsFlag = len(callerP.roleDescriptors) > 0 || callerP.hasRoleDescriptors
@@ -2702,6 +2704,11 @@ func (s *Server) handleLogstashPipeline(w http.ResponseWriter, r *http.Request, 
 		s.mu.Lock()
 		if s.logstashPipelines == nil {
 			s.logstashPipelines = make(map[string]map[string]any)
+		}
+		if _, exists := s.logstashPipelines[id]; !exists && len(s.logstashPipelines) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "logstash pipeline store limit reached")
+			return
 		}
 		cp := deepCloneDocMap(body)
 		cp["last_modified"] = "2026-01-01T00:00:00.000Z"

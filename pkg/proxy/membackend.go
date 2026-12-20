@@ -1986,9 +1986,30 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		counts := make(map[int64]int64)
 		seenDocBucket := make(map[string]bool)
 		isDistinctDoc := strings.Contains(branch, "COUNT(DISTINCT `_id`)")
+		explodes := parseLateralViewExplodes(fromClause)
+		shareOffMemo := len(explodes) == 1 && explodes[0].aliasName == "_off"
+		var baseMemos map[any]*memExprEvalMemoR85
+		if shareOffMemo {
+			baseMemos = make(map[any]*memExprEvalMemoR85, len(baseRows))
+		}
 		for _, row := range expanded {
+			var rowMemo *memExprEvalMemoR85
+			if shareOffMemo {
+				if id := row["_id"]; id != nil && id != "" {
+					bm := baseMemos[id]
+					if bm == nil {
+						bm = newMemExprEvalMemoR85()
+						baseMemos[id] = bm
+					}
+					rowMemo = bm.newChildMemoR85([]string{"_off"})
+				} else {
+					rowMemo = newMemExprEvalMemoR85()
+				}
+			} else {
+				rowMemo = newMemExprEvalMemoR85()
+			}
 			seenRowBucket := make(map[int64]bool)
-			for _, bStr := range evalBucketKeyExprs(row, bucketKeyExpr) {
+			for _, bStr := range evalBucketKeyExprsMemoR85(row, bucketKeyExpr, rowMemo) {
 				if bStr == "" {
 					continue
 				}
@@ -3031,51 +3052,128 @@ func expandFromClauseRows(baseRows []map[string]any, fromClause, whereClause str
 		fromClause = tailFrom
 	}
 	explodes := parseLateralViewExplodes(fromClause)
-	for _, exp := range explodes {
-		isCaseNull := false
-		explodeCol := ""
-		if cm := reCaseWhenExplodeCol.FindStringSubmatch(exp.innerExpr); cm != nil {
-			isCaseNull = true
-			explodeCol = cm[1]
-		} else if strings.HasPrefix(exp.innerExpr, "`") && strings.HasSuffix(exp.innerExpr, "`") && strings.Count(exp.innerExpr, "`") == 2 {
-			explodeCol = strings.Trim(exp.innerExpr, "`")
-		}
-		aliasName := exp.aliasName
-		var nextRows []map[string]any
+	if len(explodes) == 0 {
+		var out []map[string]any
 		for _, row := range currRows {
-			var elems []string
-			if explodeCol != "" {
-				elems = toStringSlice(row[explodeCol])
-			} else {
-				elems = toStringSlice(resolveColumnValue(row, exp.innerExpr))
-			}
-			if len(elems) == 0 && isCaseNull {
-				cp := make(map[string]any, len(row)+1)
-				for k, v := range row {
-					cp[k] = v
-				}
-				cp[aliasName] = nil
-				nextRows = append(nextRows, cp)
-				continue
-			}
-			for _, elem := range elems {
-				cp := make(map[string]any, len(row)+1)
-				for k, v := range row {
-					cp[k] = v
-				}
-				cp[aliasName] = elem
-				nextRows = append(nextRows, cp)
+			if evalWhereExprMemoR85(row, whereClause, 0, newMemExprEvalMemoR85()) {
+				out = append(out, row)
 			}
 		}
-		currRows = nextRows
+		return out
+	}
+	aliasNames := make([]string, 0, len(explodes))
+	for _, exp := range explodes {
+		if exp.aliasName != "" {
+			aliasNames = append(aliasNames, exp.aliasName)
+		}
+	}
+	var preExplode, postExplode []string
+	for _, c := range splitTopLevelAndConjunctsR85(whereClause) {
+		if exprRefsAnyAliasTokenR85(c, aliasNames) {
+			postExplode = append(postExplode, c)
+		} else {
+			preExplode = append(preExplode, c)
+		}
 	}
 	var out []map[string]any
-	for _, row := range currRows {
-		if evalWhereExpr(row, whereClause) {
-			out = append(out, row)
+	for _, baseRow := range currRows {
+		baseMemo := newMemExprEvalMemoR85()
+		keep := true
+		for _, c := range preExplode {
+			if !evalWhereExprMemoR85(baseRow, c, 0, baseMemo) {
+				keep = false
+				break
+			}
+		}
+		if !keep {
+			continue
+		}
+		docRows := []map[string]any{baseRow}
+		for _, exp := range explodes {
+			isCaseNull := false
+			explodeCol := ""
+			if cm := reCaseWhenExplodeCol.FindStringSubmatch(exp.innerExpr); cm != nil {
+				isCaseNull = true
+				explodeCol = cm[1]
+			} else if strings.HasPrefix(exp.innerExpr, "`") && strings.HasSuffix(exp.innerExpr, "`") && strings.Count(exp.innerExpr, "`") == 2 {
+				explodeCol = strings.Trim(exp.innerExpr, "`")
+			}
+			aliasName := exp.aliasName
+			var nextRows []map[string]any
+			for _, row := range docRows {
+				var elems []string
+				if explodeCol != "" {
+					elems = toStringSlice(row[explodeCol])
+				} else {
+					elems = toStringSlice(resolveColumnValueMemoR85(row, exp.innerExpr, 0, baseMemo))
+				}
+				if len(elems) == 0 && isCaseNull {
+					cp := make(map[string]any, len(row)+1)
+					for k, v := range row {
+						cp[k] = v
+					}
+					cp[aliasName] = nil
+					nextRows = append(nextRows, cp)
+					continue
+				}
+				for _, elem := range elems {
+					cp := make(map[string]any, len(row)+1)
+					for k, v := range row {
+						cp[k] = v
+					}
+					cp[aliasName] = elem
+					nextRows = append(nextRows, cp)
+				}
+			}
+			docRows = nextRows
+		}
+		if len(postExplode) == 0 {
+			out = append(out, docRows...)
+			continue
+		}
+		for _, row := range docRows {
+			childMemo := baseMemo.newChildMemoR85(aliasNames)
+			match := true
+			for _, c := range postExplode {
+				if !evalWhereExprMemoR85(row, c, 0, childMemo) {
+					match = false
+					break
+				}
+			}
+			if match {
+				out = append(out, row)
+			}
 		}
 	}
 	return out
+}
+
+func splitTopLevelAndConjunctsR85(expr string) []string {
+	expr = trimOuterParens(strings.TrimSpace(expr))
+	if expr == "" {
+		return nil
+	}
+	parts := splitTopLevelLogicalOp(expr, " AND ")
+	if len(parts) <= 1 {
+		return []string{expr}
+	}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		out = append(out, splitTopLevelAndConjunctsR85(p)...)
+	}
+	return out
+}
+
+func exprRefsAnyAliasTokenR85(expr string, aliases []string) bool {
+	for _, a := range aliases {
+		if a == "" {
+			continue
+		}
+		if strings.Contains(expr, "`"+a+"`") || strings.Contains(expr, a) {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -3164,6 +3262,13 @@ func unescapeCONCATWSSeparator(rawLit string) string {
 }
 
 func evalBucketKeyExprs(row map[string]any, expr string) []string {
+	return evalBucketKeyExprsMemoR85(row, expr, newMemExprEvalMemoR85())
+}
+
+func evalBucketKeyExprsMemoR85(row map[string]any, expr string, rowMemo *memExprEvalMemoR85) []string {
+	if rowMemo == nil {
+		rowMemo = newMemExprEvalMemoR85()
+	}
 	expr = strings.TrimSpace(expr)
 	if strings.HasPrefix(expr, "CONCAT_WS(") && strings.HasSuffix(expr, ")") {
 		inner := expr[len("CONCAT_WS(") : len(expr)-1]
@@ -3173,7 +3278,7 @@ func evalBucketKeyExprs(row map[string]any, expr string) []string {
 			args := allArgs[1:]
 			partials := [][]string{{}}
 			for _, a := range args {
-				vals := evalBucketKeyExprs(row, a)
+				vals := evalBucketKeyExprsMemoR85(row, a, rowMemo)
 				if len(vals) == 0 {
 					return nil
 				}
@@ -3329,7 +3434,7 @@ func evalBucketKeyExprs(row map[string]any, expr string) []string {
 			}
 		}
 	}
-	if rawVal := resolveColumnValue(row, unwrapped); rawVal != nil {
+	if rawVal := resolveColumnValueMemoR85(row, unwrapped, 0, rowMemo); rawVal != nil {
 		switch tv := rawVal.(type) {
 		case []any:
 			var out []string
@@ -3355,13 +3460,17 @@ func evalBucketKeyExprs(row map[string]any, expr string) []string {
 			}
 		}
 	}
-	if single := evalBucketKeyExpr(row, expr); single != "" {
+	if single := evalBucketKeyExprMemoR85(row, expr, rowMemo); single != "" {
 		return []string{single}
 	}
 	return nil
 }
 
 func evalBucketKeyExpr(row map[string]any, expr string) string {
+	return evalBucketKeyExprMemoR85(row, expr, newMemExprEvalMemoR85())
+}
+
+func evalBucketKeyExprMemoR85(row map[string]any, expr string, rowMemo *memExprEvalMemoR85) string {
 	expr = strings.TrimSpace(expr)
 	if strings.HasPrefix(expr, "'") && strings.HasSuffix(expr, "'") {
 		return unquoteSQLLiteral(expr)
@@ -3376,7 +3485,7 @@ func evalBucketKeyExpr(row map[string]any, expr string) string {
 		inner := expr[len("CONCAT(") : len(expr)-1]
 		args := splitTopLevelArgs(inner)
 		if len(args) == 3 && (strings.TrimSpace(args[1]) == `'\x1f'` || strings.TrimSpace(args[1]) == "'\x1f'") {
-			p := evalBucketKeyExpr(row, args[0])
+			p := evalBucketKeyExprMemoR85(row, args[0], rowMemo)
 			c := evalBucketKeyExpr(row, args[2])
 			if p == "" || c == "" {
 				return ""
@@ -3436,7 +3545,7 @@ func evalBucketKeyExpr(row map[string]any, expr string) string {
 		inner := expr[len("COALESCE(") : len(expr)-1]
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 {
-			v := evalBucketKeyExpr(row, args[0])
+			v := evalBucketKeyExprMemoR85(row, args[0], rowMemo)
 			if v != "" {
 				return v
 			}
@@ -3448,13 +3557,13 @@ func evalBucketKeyExpr(row map[string]any, expr string) string {
 		if strings.HasPrefix(expr, "CAST(") {
 			inner = expr[len("CAST(") : len(expr)-len(" AS STRING)")]
 		}
-		val := resolveColumnValue(row, inner)
+		val := resolveColumnValueMemoR85(row, inner, 0, rowMemo)
 		if val == nil {
 			return ""
 		}
 		return fmt.Sprintf("%v", val)
 	}
-	val := resolveColumnValue(row, expr)
+	val := resolveColumnValueMemoR85(row, expr, 0, rowMemo)
 	if val == nil {
 		return ""
 	}
@@ -3484,6 +3593,13 @@ func topBuckets(aggName string, counts map[string]int64, limit int) []AggRow {
 }
 
 func evalWhereExpr(row map[string]any, expr string) bool {
+	return evalWhereExprMemoR85(row, expr, 0, newMemExprEvalMemoR85())
+}
+
+func evalWhereExprMemoR85(row map[string]any, expr string, depth int, memo *memExprEvalMemoR85) (ret bool) {
+	if depth > maxMemExprDepthR85 {
+		return false
+	}
 	expr = trimOuterParens(strings.TrimSpace(expr))
 	if expr == "" || expr == "1=1" || strings.EqualFold(expr, "TRUE") {
 		return true
@@ -3491,10 +3607,19 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 	if expr == "1=0" || expr == "0=1" || strings.EqualFold(expr, "FALSE") {
 		return false
 	}
+	if memo != nil && canMemoizeMemExprR85(expr) {
+		target := memo.memoForExprR85(expr)
+		if v, ok := target.whereBools[expr]; ok {
+			return v
+		}
+		defer func() {
+			target.whereBools[expr] = ret
+		}()
+	}
 
 	if parts := splitTopLevelLogicalOp(expr, " OR "); len(parts) > 1 {
 		for _, p := range parts {
-			if evalWhereExpr(row, p) {
+			if evalWhereExprMemoR85(row, p, depth+1, memo) {
 				return true
 			}
 		}
@@ -3503,7 +3628,7 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 
 	if parts := splitTopLevelLogicalOp(expr, " AND "); len(parts) > 1 {
 		for _, p := range parts {
-			if !evalWhereExpr(row, p) {
+			if !evalWhereExprMemoR85(row, p, depth+1, memo) {
 				return false
 			}
 		}
@@ -3512,10 +3637,10 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 
 	if strings.HasPrefix(expr, "NOT COALESCE(") && strings.HasSuffix(expr, ", FALSE)") {
 		inner := expr[len("NOT COALESCE(") : len(expr)-len(", FALSE)")]
-		return !evalWhereExpr(row, inner)
+		return !evalWhereExprMemoR85(row, inner, depth+1, memo)
 	}
 	if strings.HasPrefix(expr, "NOT ") {
-		return !evalWhereExpr(row, expr[4:])
+		return !evalWhereExprMemoR85(row, expr[4:], depth+1, memo)
 	}
 
 	if strings.HasPrefix(expr, "array_exists(") && strings.HasSuffix(expr, ")") {
@@ -3618,7 +3743,7 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 
 	if strings.HasSuffix(expr, " IS NOT NULL") {
 		colExpr := strings.TrimSpace(expr[:len(expr)-len(" IS NOT NULL")])
-		val := resolveColumnValue(row, colExpr)
+		val := resolveColumnValueMemoR85(row, colExpr, depth+1, memo)
 		if arr, ok := val.([]any); ok {
 			return len(arr) > 0
 		}
@@ -3632,7 +3757,7 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 	}
 	if strings.HasSuffix(expr, " IS NULL") {
 		colExpr := strings.TrimSpace(expr[:len(expr)-len(" IS NULL")])
-		val := resolveColumnValue(row, colExpr)
+		val := resolveColumnValueMemoR85(row, colExpr, depth+1, memo)
 		if arr, ok := val.([]any); ok {
 			return len(arr) == 0
 		}
@@ -3765,16 +3890,16 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 				rhs = trimOuterParens(rhs[6 : len(rhs)-1])
 			}
 			if isArithmeticSQLExpr(lhs) || strings.HasPrefix(lhs, "CAST(COALESCE(") || strings.HasPrefix(lhs, "TRY_CAST(COALESCE(") {
-				if hasUnwrappedNullColumnRef(row, lhs) || hasNullArithmeticOperandR63Mem(row, lhs) {
+				if hasUnwrappedNullColumnRefMemoR85(row, lhs, depth+1, memo) || hasNullArithmeticOperandWithRowMemoR85(row, lhs, depth+1, memo) {
 					return false
 				}
-				lhsNum := evalNumericExpr(row, lhs)
+				lhsNum := evalNumericExprMemoR85(row, lhs, depth+1, memo)
 				rhsNum, err := strconv.ParseFloat(rhs, 64)
 				if err != nil {
-					if hasUnwrappedNullColumnRef(row, rhs) || hasNullArithmeticOperandR63Mem(row, rhs) {
+					if hasUnwrappedNullColumnRefMemoR85(row, rhs, depth+1, memo) || hasNullArithmeticOperandWithRowMemoR85(row, rhs, depth+1, memo) {
 						return false
 					}
-					rhsNum = evalNumericExpr(row, rhs)
+					rhsNum = evalNumericExprMemoR85(row, rhs, depth+1, memo)
 				}
 				switch op {
 				case ">=":
@@ -3791,7 +3916,7 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 					return lhsNum < rhsNum
 				}
 			}
-			val := resolveColumnValue(row, lhs)
+			val := resolveColumnValueMemoR85(row, lhs, depth+1, memo)
 			if val == nil {
 				return false
 			}
@@ -3811,7 +3936,7 @@ func evalWhereExpr(row map[string]any, expr string) bool {
 				}
 			}
 			if rhsIsExpr {
-				rhsVal = resolveColumnValue(row, rhs)
+				rhsVal = resolveColumnValueMemoR85(row, rhs, depth+1, memo)
 				if rhsVal == nil {
 					return false
 				}
@@ -4068,10 +4193,74 @@ func matchPhraseWithSlop(docTokens, phraseTokens []string, slop int) bool {
 	return false
 }
 
+const maxMemExprDepthR85 = 64
+
+type memExprEvalMemoR85 struct {
+	vals           map[string]any
+	nums           map[string]float64
+	nulls          map[string]bool
+	unwrappedNulls map[string]bool
+	whereBools     map[string]bool
+	parent         *memExprEvalMemoR85
+	volatileTokens []string
+}
+
+func newMemExprEvalMemoR85() *memExprEvalMemoR85 {
+	return &memExprEvalMemoR85{
+		vals:           make(map[string]any),
+		nums:           make(map[string]float64),
+		nulls:          make(map[string]bool),
+		unwrappedNulls: make(map[string]bool),
+		whereBools:     make(map[string]bool),
+	}
+}
+
+func (m *memExprEvalMemoR85) newChildMemoR85(volatileTokens []string) *memExprEvalMemoR85 {
+	return &memExprEvalMemoR85{
+		vals:           make(map[string]any),
+		nums:           make(map[string]float64),
+		nulls:          make(map[string]bool),
+		unwrappedNulls: make(map[string]bool),
+		whereBools:     make(map[string]bool),
+		parent:         m,
+		volatileTokens: volatileTokens,
+	}
+}
+
+func (m *memExprEvalMemoR85) memoForExprR85(expr string) *memExprEvalMemoR85 {
+	if m == nil {
+		return nil
+	}
+	if m.parent != nil && !exprRefsAnyAliasTokenR85(expr, m.volatileTokens) {
+		return m.parent
+	}
+	return m
+}
+
+func canMemoizeMemExprR85(expr string) bool {
+	return len(expr) > 24 && !strings.Contains(expr, "RAND(")
+}
+
 func evalNumericExpr(row map[string]any, expr string) float64 {
+	return evalNumericExprMemoR85(row, expr, 0, newMemExprEvalMemoR85())
+}
+
+func evalNumericExprMemoR85(row map[string]any, expr string, depth int, memo *memExprEvalMemoR85) (ret float64) {
+	if depth > maxMemExprDepthR85 {
+		return 0
+	}
 	expr = trimOuterParens(strings.TrimSpace(expr))
 	if expr == "" {
 		return 0
+	}
+	if memo != nil && canMemoizeMemExprR85(expr) {
+		target := memo.memoForExprR85(expr)
+		if v, ok := target.nums[expr]; ok {
+			return v
+		}
+		defer func() {
+			target.nums[expr] = ret
+		}()
 	}
 	if f, err := strconv.ParseFloat(expr, 64); err == nil {
 		return f
@@ -4088,15 +4277,15 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 	if parts := splitTopLevelBinaryMath(expr, '+'); len(parts) > 1 {
 		sum := 0.0
 		for _, p := range parts {
-			sum += evalNumericExpr(row, p)
+			sum += evalNumericExprMemoR85(row, p, depth+1, memo)
 		}
 		return sum
 	}
 
 	if parts := splitTopLevelBinaryMath(expr, '-'); len(parts) > 1 {
-		res := evalNumericExpr(row, parts[0])
+		res := evalNumericExprMemoR85(row, parts[0], depth+1, memo)
 		for _, p := range parts[1:] {
-			res -= evalNumericExpr(row, p)
+			res -= evalNumericExprMemoR85(row, p, depth+1, memo)
 		}
 		return res
 	}
@@ -4104,15 +4293,15 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 	if parts := splitTopLevelBinaryMath(expr, '*'); len(parts) > 1 {
 		prod := 1.0
 		for _, p := range parts {
-			prod *= evalNumericExpr(row, p)
+			prod *= evalNumericExprMemoR85(row, p, depth+1, memo)
 		}
 		return prod
 	}
 
 	if parts := splitTopLevelBinaryMath(expr, '/'); len(parts) >= 2 {
-		res := evalNumericExpr(row, parts[0])
+		res := evalNumericExprMemoR85(row, parts[0], depth+1, memo)
 		for _, p := range parts[1:] {
-			denom := evalNumericExpr(row, p)
+			denom := evalNumericExprMemoR85(row, p, depth+1, memo)
 			if denom == 0 {
 				return 0
 			}
@@ -4122,9 +4311,9 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 	}
 
 	if parts := splitTopLevelBinaryMath(expr, '%'); len(parts) >= 2 {
-		res := evalNumericExpr(row, parts[0])
+		res := evalNumericExprMemoR85(row, parts[0], depth+1, memo)
 		for _, p := range parts[1:] {
-			denom := evalNumericExpr(row, p)
+			denom := evalNumericExprMemoR85(row, p, depth+1, memo)
 			if denom == 0 {
 				return 0
 			}
@@ -4134,10 +4323,10 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 	}
 
 	if strings.HasPrefix(expr, "-") {
-		return -evalNumericExpr(row, strings.TrimSpace(expr[1:]))
+		return -evalNumericExprMemoR85(row, strings.TrimSpace(expr[1:]), depth+1, memo)
 	}
 	if strings.HasPrefix(expr, "+") {
-		return evalNumericExpr(row, strings.TrimSpace(expr[1:]))
+		return evalNumericExprMemoR85(row, strings.TrimSpace(expr[1:]), depth+1, memo)
 	}
 
 	if strings.HasPrefix(expr, "CASE WHEN ") && strings.HasSuffix(expr, " END") {
@@ -4163,8 +4352,8 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 			} else {
 				thenExpr = rest
 			}
-			if evalWhereExpr(row, cond) {
-				return evalNumericExpr(row, thenExpr)
+			if evalWhereExprMemoR85(row, cond, depth+1, memo) {
+				return evalNumericExprMemoR85(row, thenExpr, depth+1, memo)
 			}
 			if nextWhenIdx <= 0 {
 				break
@@ -4172,7 +4361,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 			whenChain = rest[nextWhenIdx+6:]
 		}
 		if elseIdx > 0 {
-			return evalNumericExpr(row, elseExpr)
+			return evalNumericExprMemoR85(row, elseExpr, depth+1, memo)
 		}
 		return 0
 	}
@@ -4185,7 +4374,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 		inner := expr[len("CONV(SUBSTRING(MD5(CONCAT(") : len(expr)-len(")), 1, 8), 16, 10)")]
 		var sb strings.Builder
 		for _, arg := range splitTopLevelArgs(inner) {
-			val := resolveColumnValue(row, strings.TrimSpace(arg))
+			val := resolveColumnValueMemoR85(row, strings.TrimSpace(arg), depth+1, memo)
 			if val != nil {
 				_, _ = fmt.Fprintf(&sb, "%v", val)
 			}
@@ -4203,7 +4392,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 
 	if strings.HasPrefix(expr, "CAST(COALESCE(") && strings.HasSuffix(expr, ", FALSE) AS INT)") {
 		inner := expr[len("CAST(COALESCE(") : len(expr)-len(", FALSE) AS INT)")]
-		if evalWhereExpr(row, inner) {
+		if evalWhereExprMemoR85(row, inner, depth+1, memo) {
 			return 1
 		}
 		return 0
@@ -4212,7 +4401,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 	if strings.HasPrefix(expr, "TRY_CAST(") && !strings.HasPrefix(expr, "TRY_CAST(`_doc`") && hasMatchingOuterParens(expr, 8) {
 		for _, suffix := range []string{" AS DOUBLE)", " AS BIGINT)", " AS LARGEINT)", " AS INT)"} {
 			if strings.HasSuffix(expr, suffix) {
-				v := resolveColumnValue(row, expr)
+				v := resolveColumnValueMemoR85(row, expr, depth+1, memo)
 				if f, ok := toFloat(v); ok {
 					return f
 				}
@@ -4224,7 +4413,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 		for _, suffix := range []string{" AS DOUBLE)", " AS BIGINT)", " AS LARGEINT)", " AS INT)"} {
 			if strings.HasSuffix(expr, suffix) {
 				inner := strings.TrimSpace(expr[len("CAST(") : len(expr)-len(suffix)])
-				return evalNumericExpr(row, inner)
+				return evalNumericExprMemoR85(row, inner, depth+1, memo)
 			}
 		}
 	}
@@ -4236,13 +4425,13 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 		args := splitTopLevelArgs(expr[3 : len(expr)-1])
 		if len(args) == 3 {
 			chosen := strings.TrimSpace(args[2])
-			if evalWhereExpr(row, strings.TrimSpace(args[0])) {
+			if evalWhereExprMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo) {
 				chosen = strings.TrimSpace(args[1])
 			}
 			if strings.EqualFold(chosen, "NULL") {
 				return 0
 			}
-			return evalNumericExpr(row, chosen)
+			return evalNumericExprMemoR85(row, chosen, depth+1, memo)
 		}
 	}
 
@@ -4253,7 +4442,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 			switch fn {
 			case "MICROSECOND":
 				if len(args) == 1 {
-					if v := memEvalMicrosecond(row, args[0]); v != nil {
+					if v := memEvalMicrosecondMemoR85(row, args[0], depth+1, memo); v != nil {
 						if fv, ok := toFloat(v); ok {
 							return fv
 						}
@@ -4262,7 +4451,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 				return 0
 			case "TIMESTAMPDIFF":
 				if len(args) == 3 {
-					if v := memEvalTimestampDiff(row, args[0], args[1], args[2]); v != nil {
+					if v := memEvalTimestampDiffMemoR85(row, args[0], args[1], args[2], depth+1, memo); v != nil {
 						if fv, ok := toFloat(v); ok {
 							return fv
 						}
@@ -4271,7 +4460,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 				return 0
 			case "UNIX_TIMESTAMP":
 				if len(args) == 1 {
-					if v := memEvalUnixTimestamp(row, args[0]); v != nil {
+					if v := memEvalUnixTimestampMemoR85(row, args[0], depth+1, memo); v != nil {
 						if fv, ok := toFloat(v); ok {
 							return fv
 						}
@@ -4280,20 +4469,23 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 				return 0
 			case "POW":
 				if len(args) == 2 {
-					return math.Pow(evalNumericExpr(row, args[0]), evalNumericExpr(row, args[1]))
+					return math.Pow(evalNumericExprMemoR85(row, args[0], depth+1, memo), evalNumericExprMemoR85(row, args[1], depth+1, memo))
 				}
+				return 0
 			case "ATAN2":
 				if len(args) == 2 {
-					return math.Atan2(evalNumericExpr(row, args[0]), evalNumericExpr(row, args[1]))
+					return math.Atan2(evalNumericExprMemoR85(row, args[0], depth+1, memo), evalNumericExprMemoR85(row, args[1], depth+1, memo))
 				}
+				return 0
 			case "TRUNCATE":
 				if len(args) >= 1 {
-					return math.Trunc(evalNumericExpr(row, args[0]))
+					return math.Trunc(evalNumericExprMemoR85(row, args[0], depth+1, memo))
 				}
+				return 0
 			case "GREATEST":
 				maxVal := 0.0
 				for i, a := range args {
-					v := evalNumericExpr(row, a)
+					v := evalNumericExprMemoR85(row, a, depth+1, memo)
 					if i == 0 || v > maxVal {
 						maxVal = v
 					}
@@ -4302,7 +4494,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 			case "LEAST":
 				minVal := 0.0
 				for i, a := range args {
-					v := evalNumericExpr(row, a)
+					v := evalNumericExprMemoR85(row, a, depth+1, memo)
 					if i == 0 || v < minVal {
 						minVal = v
 					}
@@ -4314,7 +4506,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 					if strings.EqualFold(arg, "NULL") {
 						continue
 					}
-					if colVal := resolveColumnValue(row, arg); colVal != nil {
+					if colVal := resolveColumnValueMemoR85(row, arg, depth+1, memo); colVal != nil {
 						if f, ok := toFloat(colVal); ok {
 							return f
 						}
@@ -4337,48 +4529,48 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 							}
 						}
 					}
-					if isArithmeticSQLExpr(arg) && !hasUnwrappedNullColumnRef(row, arg) && !hasNullArithmeticOperandR63Mem(row, arg) {
-						if fv := evalNumericExpr(row, arg); !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+					if isArithmeticSQLExpr(arg) && !hasUnwrappedNullColumnRefMemoR85(row, arg, depth+1, memo) && !hasNullArithmeticOperandWithRowMemoR85(row, arg, depth+1, memo) {
+						if fv := evalNumericExprMemoR85(row, arg, depth+1, memo); !math.IsNaN(fv) && !math.IsInf(fv, 0) {
 							return fv
 						}
 					}
 					if i == len(args)-1 {
-						return evalNumericExpr(row, arg)
+						return evalNumericExprMemoR85(row, arg, depth+1, memo)
 					}
 				}
 			case "LOG10":
-				return math.Log10(evalNumericExpr(row, inner))
+				return math.Log10(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "LN":
-				return math.Log(evalNumericExpr(row, inner))
+				return math.Log(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "EXP":
-				return math.Exp(evalNumericExpr(row, inner))
+				return math.Exp(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "SQRT":
-				return math.Sqrt(evalNumericExpr(row, inner))
+				return math.Sqrt(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "SIN":
-				return math.Sin(evalNumericExpr(row, inner))
+				return math.Sin(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "COS":
-				return math.Cos(evalNumericExpr(row, inner))
+				return math.Cos(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "TAN":
-				return math.Tan(evalNumericExpr(row, inner))
+				return math.Tan(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "ASIN":
-				return math.Asin(evalNumericExpr(row, inner))
+				return math.Asin(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "ACOS":
-				return math.Acos(evalNumericExpr(row, inner))
+				return math.Acos(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "ATAN":
-				return math.Atan(evalNumericExpr(row, inner))
+				return math.Atan(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "FLOOR":
-				return math.Floor(evalNumericExpr(row, inner))
+				return math.Floor(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "CEIL":
-				return math.Ceil(evalNumericExpr(row, inner))
+				return math.Ceil(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "ROUND":
-				return math.Round(evalNumericExpr(row, inner))
+				return math.Round(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			case "ABS":
-				return math.Abs(evalNumericExpr(row, inner))
+				return math.Abs(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			}
 		}
 	}
 
-	val := resolveColumnValue(row, expr)
+	val := resolveColumnValueMemoR85(row, expr, depth+1, memo)
 	if f, ok := toFloat(val); ok {
 		return f
 	}
@@ -4386,14 +4578,30 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 }
 
 func resolveColumnValue(row map[string]any, colExpr string) any {
+	return resolveColumnValueMemoR85(row, colExpr, 0, newMemExprEvalMemoR85())
+}
+
+func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, memo *memExprEvalMemoR85) (ret any) {
+	if depth > maxMemExprDepthR85 {
+		return nil
+	}
 	colExpr = trimOuterParens(strings.TrimSpace(colExpr))
+	if memo != nil && canMemoizeMemExprR85(colExpr) {
+		target := memo.memoForExprR85(colExpr)
+		if v, ok := target.vals[colExpr]; ok {
+			return v
+		}
+		defer func() {
+			target.vals[colExpr] = ret
+		}()
+	}
 	if (strings.HasPrefix(colExpr, "GREATEST(") || strings.HasPrefix(colExpr, "LEAST(")) && strings.HasSuffix(colExpr, ")") {
 		fnLen := len("LEAST")
 		if strings.HasPrefix(colExpr, "GREATEST(") {
 			fnLen = len("GREATEST")
 		}
 		if hasMatchingOuterParens(colExpr, fnLen) {
-			fv := evalNumericExpr(row, colExpr)
+			fv := evalNumericExprMemoR85(row, colExpr, depth+1, memo)
 			if !math.IsNaN(fv) && !math.IsInf(fv, 0) {
 				return fv
 			}
@@ -4436,7 +4644,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if strings.HasPrefix(colExpr, "element_at(") && strings.HasSuffix(colExpr, ", 1)") {
 		inner := strings.TrimSpace(colExpr[len("element_at(") : len(colExpr)-len(", 1)")])
-		elems := toStringSlice(resolveColumnValue(row, inner))
+		elems := toStringSlice(resolveColumnValueMemoR85(row, inner, depth+1, memo))
 		if len(elems) > 0 {
 			return elems[0]
 		}
@@ -4452,7 +4660,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	} {
 		if strings.HasPrefix(colExpr, pfx) && strings.HasSuffix(colExpr, ")") {
 			inner := strings.TrimSpace(colExpr[len(pfx) : len(colExpr)-1])
-			return resolveColumnValue(row, inner)
+			return resolveColumnValueMemoR85(row, inner, depth+1, memo)
 		}
 	}
 	if strings.HasPrefix(colExpr, "array_map(_el -> json_extract_string(_el, ") && strings.HasSuffix(colExpr, ")") {
@@ -4463,7 +4671,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				pathLit := strings.TrimSpace(lambda[len("_el -> json_extract_string(_el,") : len(lambda)-1])
 				rawPath := unquoteSQLLiteral(pathLit)
 				var out []any
-				for _, elemJSON := range toStringSlice(resolveColumnValue(row, strings.TrimSpace(args[1]))) {
+				for _, elemJSON := range toStringSlice(resolveColumnValueMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo)) {
 					if v := extractJSONPathRawR62Mem(elemJSON, rawPath); v != nil {
 						for _, sub := range asSliceOrSingle(v) {
 							if sub != nil {
@@ -4482,8 +4690,8 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	if (strings.HasPrefix(colExpr, "ARRAY_RANGE(") || strings.HasPrefix(colExpr, "array_range(")) && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("ARRAY_RANGE")) {
 		args := splitTopLevelArgs(colExpr[len("ARRAY_RANGE(") : len(colExpr)-1])
 		if len(args) == 2 {
-			fLo := evalNumericExpr(row, strings.TrimSpace(args[0]))
-			fHi := evalNumericExpr(row, strings.TrimSpace(args[1]))
+			fLo := evalNumericExprMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo)
+			fHi := evalNumericExprMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo)
 			if math.IsNaN(fLo) || math.IsNaN(fHi) || math.IsInf(fLo, 0) || math.IsInf(fHi, 0) || math.Abs(fLo) > 4e18 {
 				return nil
 			}
@@ -4511,7 +4719,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				varName := strings.TrimSpace(lambda[:arrowIdx])
 				condSQL := strings.TrimSpace(lambda[arrowIdx+2:])
 				var out []string
-				for _, elemJSON := range toStringSlice(resolveColumnValue(row, strings.TrimSpace(args[1]))) {
+				for _, elemJSON := range toStringSlice(resolveColumnValueMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo)) {
 					cp := make(map[string]any, len(row)+1)
 					for k, v := range row {
 						cp[k] = v
@@ -4528,7 +4736,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	if strings.HasPrefix(colExpr, "array_map(_x -> IPV4_STRING_TO_NUM_OR_NULL(_x), ") && strings.HasSuffix(colExpr, ")") {
 		inner := strings.TrimSpace(colExpr[len("array_map(_x -> IPV4_STRING_TO_NUM_OR_NULL(_x), ") : len(colExpr)-1])
 		var out []any
-		for _, elem := range toStringSlice(resolveColumnValue(row, inner)) {
+		for _, elem := range toStringSlice(resolveColumnValueMemoR85(row, inner, depth+1, memo)) {
 			if ipNum, ok := parseIPv4SortUint32(elem); ok {
 				out = append(out, int64(ipNum))
 			}
@@ -4557,7 +4765,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 					arrElems := make([][]any, len(paramNames))
 					minLen := -1
 					for k := range paramNames {
-						av := resolveColumnValue(row, strings.TrimSpace(args[1+k]))
+						av := resolveColumnValueMemoR85(row, strings.TrimSpace(args[1+k]), depth+1, memo)
 						if av == nil {
 							return nil
 						}
@@ -4603,7 +4811,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if strings.HasPrefix(colExpr, "array_median(") && strings.HasSuffix(colExpr, ")") {
 		inner := strings.TrimSpace(colExpr[len("array_median(") : len(colExpr)-1])
-		elems := toStringSlice(resolveColumnValue(row, inner))
+		elems := toStringSlice(resolveColumnValueMemoR85(row, inner, depth+1, memo))
 		hasHex32 := false
 		for _, e := range elems {
 			if isHex32String(e) {
@@ -4664,7 +4872,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	if lowerExpr := strings.ToLower(colExpr); (strings.HasPrefix(lowerExpr, "array_min(") || strings.HasPrefix(lowerExpr, "array_max(") || strings.HasPrefix(lowerExpr, "array_avg(") || strings.HasPrefix(lowerExpr, "array_sum(")) && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("array_min")) {
 		fn := lowerExpr[:len("array_min")]
 		inner := strings.TrimSpace(colExpr[len("array_min(") : len(colExpr)-1])
-		rawResolved := resolveColumnValue(row, inner)
+		rawResolved := resolveColumnValueMemoR85(row, inner, depth+1, memo)
 		elems := toStringSlice(rawResolved)
 		if len(elems) == 0 {
 			return nil
@@ -4777,7 +4985,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			if strings.EqualFold(arg, "NULL") {
 				continue
 			}
-			if v := resolveColumnValue(row, arg); v != nil && fmt.Sprintf("%v", v) != "" {
+			if v := resolveColumnValueMemoR85(row, arg, depth+1, memo); v != nil && fmt.Sprintf("%v", v) != "" {
 				return v
 			}
 			if strings.HasPrefix(arg, "'") && strings.HasSuffix(arg, "'") {
@@ -4794,7 +5002,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			} else if i == len(args)-1 && (strings.EqualFold(arg, "TRUE") || strings.EqualFold(arg, "FALSE")) {
 				return strings.EqualFold(arg, "TRUE")
 			} else if isArithmeticSQLExpr(arg) && !hasUnwrappedNullColumnRef(row, arg) && !hasNullArithmeticOperandR63Mem(row, arg) {
-				if fv := evalNumericExpr(row, arg); !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+				if fv := evalNumericExprMemoR85(row, arg, depth+1, memo); !math.IsNaN(fv) && !math.IsInf(fv, 0) {
 					return fv
 				}
 			}
@@ -4803,7 +5011,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if strings.HasPrefix(colExpr, "HEX(IPV6_STRING_TO_NUM_OR_NULL(") && strings.HasSuffix(colExpr, "))") && hasMatchingOuterParens(colExpr, 3) {
 		inner := colExpr[len("HEX(IPV6_STRING_TO_NUM_OR_NULL(") : len(colExpr)-2]
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			switch sliceVal := v.(type) {
 			case []any, []string:
 				var out []any
@@ -4843,7 +5051,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			twoPow64 := new(big.Int).Lsh(big.NewInt(1), 64)
 			return strings.ToUpper(new(big.Int).Add(big.NewInt(iv), twoPow64).Text(16))
 		}
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			if rawBytes, okB := v.([]byte); okB {
 				return strings.ToUpper(hex.EncodeToString(rawBytes))
 			}
@@ -4871,7 +5079,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if strings.HasPrefix(colExpr, "IPV4_STRING_TO_NUM_OR_NULL(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("IPV4_STRING_TO_NUM_OR_NULL")) {
 		inner := colExpr[len("IPV4_STRING_TO_NUM_OR_NULL(") : len(colExpr)-1]
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			switch sliceVal := v.(type) {
 			case []any, []string:
 				var out []any
@@ -4904,7 +5112,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if strings.HasPrefix(colExpr, "CHAR_LENGTH(") && strings.HasSuffix(colExpr, ")") {
 		inner := colExpr[len("CHAR_LENGTH(") : len(colExpr)-1]
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			switch sliceVal := v.(type) {
 			case []any, []string:
 				var out []any
@@ -5023,7 +5231,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if strings.HasPrefix(strings.ToLower(colExpr), "array_size(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("array_size")) {
 		inner := colExpr[len("array_size(") : len(colExpr)-1]
-		val := resolveColumnValue(row, inner)
+		val := resolveColumnValueMemoR85(row, inner, depth+1, memo)
 		if val == nil {
 			return int64(0)
 		}
@@ -5036,7 +5244,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := colExpr[len("SPLIT_PART(") : len(colExpr)-1]
 		args := splitTopLevelArgs(inner)
 		if len(args) == 3 {
-			strVal := resolveColumnValue(row, strings.TrimSpace(args[0]))
+			strVal := resolveColumnValueMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo)
 			delim := unquoteSQLLiteral(strings.TrimSpace(args[1]))
 			idx, err := strconv.Atoi(strings.TrimSpace(args[2]))
 			if strVal != nil && err == nil && idx >= 1 {
@@ -5060,7 +5268,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := colExpr[len("LPAD(") : len(colExpr)-1]
 		args := splitTopLevelArgs(inner)
 		if len(args) == 3 {
-			strVal := resolveColumnValue(row, strings.TrimSpace(args[0]))
+			strVal := resolveColumnValueMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo)
 			targetLen, err := strconv.Atoi(strings.TrimSpace(args[1]))
 			padStr := unquoteSQLLiteral(strings.TrimSpace(args[2]))
 			if strVal != nil && err == nil && targetLen >= 0 {
@@ -5093,13 +5301,13 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		args := splitTopLevelArgs(inner)
 		if len(args) == 3 {
 			chosen := strings.TrimSpace(args[2])
-			if evalWhereExpr(row, strings.TrimSpace(args[0])) {
+			if evalWhereExprMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo) {
 				chosen = strings.TrimSpace(args[1])
 			}
 			if strings.EqualFold(chosen, "NULL") {
 				return nil
 			}
-			return resolveColumnValue(row, chosen)
+			return resolveColumnValueMemoR85(row, chosen, depth+1, memo)
 		}
 		return nil
 	}
@@ -5108,7 +5316,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 {
 			sub := unquoteSQLLiteral(strings.TrimSpace(args[0]))
-			strVal := resolveColumnValue(row, strings.TrimSpace(args[1]))
+			strVal := resolveColumnValueMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo)
 			if strVal != nil {
 				idx := strings.Index(fmt.Sprintf("%v", strVal), sub)
 				if idx < 0 {
@@ -5123,10 +5331,10 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := colExpr[len("SUBSTRING(") : len(colExpr)-1]
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 || len(args) == 3 {
-			strVal := resolveColumnValue(row, strings.TrimSpace(args[0]))
+			strVal := resolveColumnValueMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo)
 			if strVal != nil {
 				s := fmt.Sprintf("%v", strVal)
-				pos := int(evalNumericExpr(row, strings.TrimSpace(args[1])))
+				pos := int(evalNumericExprMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo))
 				if pos < 1 {
 					pos = 1
 				}
@@ -5135,7 +5343,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				}
 				sub := s[pos-1:]
 				if len(args) == 3 {
-					length := int(evalNumericExpr(row, strings.TrimSpace(args[2])))
+					length := int(evalNumericExprMemoR85(row, strings.TrimSpace(args[2]), depth+1, memo))
 					if length <= 0 {
 						return ""
 					}
@@ -5204,8 +5412,8 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 						}
 					}
 				}
-				lonVal := resolveColumnValue(row, lonExpr)
-				latVal := resolveColumnValue(row, strings.TrimSpace(args[1]))
+				lonVal := resolveColumnValueMemoR85(row, lonExpr, depth+1, memo)
+				latVal := resolveColumnValueMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo)
 				if lonF, ok1 := toFloat(lonVal); ok1 {
 					if latF, ok2 := toFloat(latVal); ok2 {
 						if latF == tLat && lonF == tLon {
@@ -5250,7 +5458,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if (strings.HasPrefix(colExpr, "lower(") || strings.HasPrefix(colExpr, "LOWER(")) && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("lower")) {
 		inner := colExpr[len("lower(") : len(colExpr)-1]
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			switch sliceVal := v.(type) {
 			case []any, []string:
 				var out []any
@@ -5266,7 +5474,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if (strings.HasPrefix(colExpr, "upper(") || strings.HasPrefix(colExpr, "UPPER(")) && strings.HasSuffix(colExpr, ")") {
 		inner := colExpr[len("upper(") : len(colExpr)-1]
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			switch sliceVal := v.(type) {
 			case []any, []string:
 				var out []any
@@ -5282,7 +5490,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 	}
 	if (strings.HasPrefix(colExpr, "trim(") || strings.HasPrefix(colExpr, "TRIM(")) && strings.HasSuffix(colExpr, ")") {
 		inner := colExpr[len("trim(") : len(colExpr)-1]
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			switch sliceVal := v.(type) {
 			case []any, []string:
 				var out []any
@@ -5308,7 +5516,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := strings.TrimSpace(colExpr[len("CONVERT_TZ(") : len(colExpr)-1])
 		args := splitTopLevelArgs(inner)
 		if len(args) == 3 {
-			return memEvalConvertTZ(row, args[0], args[1], args[2])
+			return memEvalConvertTZMemoR85(row, args[0], args[1], args[2], depth+1, memo)
 		}
 		return nil
 	}
@@ -5316,7 +5524,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := strings.TrimSpace(colExpr[len("DATE_TRUNC(") : len(colExpr)-1])
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 {
-			return memEvalDateTrunc(row, args[0], args[1])
+			return memEvalDateTruncMemoR85(row, args[0], args[1], depth+1, memo)
 		}
 		return nil
 	}
@@ -5324,7 +5532,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := strings.TrimSpace(colExpr[len("DAYS_ADD(") : len(colExpr)-1])
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 {
-			return memEvalDaysAddR79(row, args[0], args[1])
+			return memEvalDaysAddR79MemoR85(row, args[0], args[1], depth+1, memo)
 		}
 		return nil
 	}
@@ -5332,7 +5540,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := strings.TrimSpace(colExpr[len("SECONDS_ADD(") : len(colExpr)-1])
 		args := splitTopLevelArgs(inner)
 		if len(args) == 2 {
-			return memEvalSecondsAdd(row, args[0], args[1])
+			return memEvalSecondsAddMemoR85(row, args[0], args[1], depth+1, memo)
 		}
 		return nil
 	}
@@ -5340,7 +5548,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := strings.TrimSpace(colExpr[len("TIMESTAMPDIFF(") : len(colExpr)-1])
 		args := splitTopLevelArgs(inner)
 		if len(args) == 3 {
-			return memEvalTimestampDiff(row, args[0], args[1], args[2])
+			return memEvalTimestampDiffMemoR85(row, args[0], args[1], args[2], depth+1, memo)
 		}
 		return nil
 	}
@@ -5348,7 +5556,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := strings.TrimSpace(colExpr[len("UNIX_TIMESTAMP(") : len(colExpr)-1])
 		args := splitTopLevelArgs(inner)
 		if len(args) == 1 {
-			return memEvalUnixTimestamp(row, args[0])
+			return memEvalUnixTimestampMemoR85(row, args[0], depth+1, memo)
 		}
 		return nil
 	}
@@ -5356,7 +5564,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		inner := strings.TrimSpace(colExpr[len("MICROSECOND(") : len(colExpr)-1])
 		args := splitTopLevelArgs(inner)
 		if len(args) == 1 {
-			return memEvalMicrosecond(row, args[0])
+			return memEvalMicrosecondMemoR85(row, args[0], depth+1, memo)
 		}
 		return nil
 	}
@@ -5369,9 +5577,9 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			if (strings.HasPrefix(tsArg, "FROM_UNIXTIME(") || strings.HasPrefix(tsArg, "from_unixtime(")) && strings.HasSuffix(tsArg, ")") {
 				tsArg = strings.TrimSpace(tsArg[len("FROM_UNIXTIME(") : len(tsArg)-1])
 			}
-			rawVal := resolveColumnValue(row, tsArg)
+			rawVal := resolveColumnValueMemoR85(row, tsArg, depth+1, memo)
 			if rawVal == nil && isArithmeticSQLExpr(tsArg) {
-				rawVal = evalNumericExpr(row, tsArg)
+				rawVal = evalNumericExprMemoR85(row, tsArg, depth+1, memo)
 			}
 			if rawVal != nil {
 				var t time.Time
@@ -5436,7 +5644,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		args := splitTopLevelArgs(inner)
 		var sb strings.Builder
 		for _, a := range args {
-			v := resolveColumnValue(row, strings.TrimSpace(a))
+			v := resolveColumnValueMemoR85(row, strings.TrimSpace(a), depth+1, memo)
 			if v == nil {
 				return nil
 			}
@@ -5457,7 +5665,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			}
 			return int64(len(s))
 		}
-		if v := resolveColumnValue(row, inner); v != nil {
+		if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 			switch sliceVal := v.(type) {
 			case []any, []string:
 				var out []any
@@ -5483,7 +5691,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		if asJSONIdx := strings.Index(colExpr, " AS JSON)["); asJSONIdx > jsonCastPfxLen && strings.HasSuffix(colExpr, "]") && findTopLevelOp(colExpr, " AS ") < 0 {
 			innerVar := strings.TrimSpace(colExpr[jsonCastPfxLen:asJSONIdx])
 			pathPart := colExpr[asJSONIdx+len(" AS JSON)"):]
-			rawVal := resolveColumnValue(row, innerVar)
+			rawVal := resolveColumnValueMemoR85(row, innerVar, depth+1, memo)
 			if rawVal == nil {
 				return nil
 			}
@@ -5516,7 +5724,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			castPfxLen = len("TRY_CAST(")
 		}
 		if innerDT, isDT := trimDateTimeCastInnerR64Mem(colExpr, castPfxLen); isDT {
-			v := resolveColumnValue(row, innerDT)
+			v := resolveColumnValueMemoR85(row, innerDT, depth+1, memo)
 			if v == nil {
 				return nil
 			}
@@ -5531,7 +5739,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			if bi, ok := memParseExactBigInt(inner); ok {
 				return memNormalizeExactIntValue(bi)
 			}
-			if v := resolveColumnValue(row, inner); v != nil {
+			if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 				return memCoerceSQLLargeInt(v)
 			}
 			return nil
@@ -5541,7 +5749,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			if f, err := strconv.ParseFloat(inner, 64); err == nil {
 				return f
 			}
-			if v := resolveColumnValue(row, inner); v != nil {
+			if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 				switch v.(type) {
 				case []any, []string:
 					var out []any
@@ -5561,16 +5769,16 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				}
 			}
 			if isArithmeticSQLExpr(inner) || strings.Contains(inner, "CASE WHEN") {
-				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandR63Mem(row, inner) {
+				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandWithRowMemoR85(row, inner, depth+1, memo) {
 					return nil
 				}
-				return evalNumericExpr(row, inner)
+				return evalNumericExprMemoR85(row, inner, depth+1, memo)
 			}
 			return nil
 		}
 		if strings.HasSuffix(colExpr, " AS BIGINT)") {
 			inner := strings.TrimSpace(colExpr[castPfxLen : len(colExpr)-len(" AS BIGINT)")])
-			if v := resolveColumnValue(row, inner); v != nil {
+			if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 				switch v.(type) {
 				case []any, []string:
 					var out []any
@@ -5611,10 +5819,10 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				}
 			}
 			if isArithmeticSQLExpr(inner) {
-				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandR63Mem(row, inner) {
+				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandWithRowMemoR85(row, inner, depth+1, memo) {
 					return nil
 				}
-				num := evalNumericExpr(row, inner)
+				num := evalNumericExprMemoR85(row, inner, depth+1, memo)
 				if strings.Contains(inner, "UNIX_TIMESTAMP(") || strings.Contains(inner, "TIMESTAMPDIFF(") {
 					return int64(math.Round(num))
 				}
@@ -5631,7 +5839,7 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				return int64(0)
 			}
 			inner := strings.TrimSpace(colExpr[castPfxLen : len(colExpr)-len(" AS INT)")])
-			if v := resolveColumnValue(row, inner); v != nil {
+			if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 				switch v.(type) {
 				case []any, []string:
 					var out []any
@@ -5651,16 +5859,16 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				}
 			}
 			if isArithmeticSQLExpr(inner) || strings.Contains(inner, "CASE WHEN") {
-				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandR63Mem(row, inner) {
+				if hasUnwrappedNullColumnRef(row, inner) || hasNullArithmeticOperandWithRowMemoR85(row, inner, depth+1, memo) {
 					return nil
 				}
-				return int64(evalNumericExpr(row, inner))
+				return int64(evalNumericExprMemoR85(row, inner, depth+1, memo))
 			}
 			return nil
 		}
 		if strings.HasSuffix(colExpr, " AS STRING)") {
 			inner := colExpr[castPfxLen : len(colExpr)-len(" AS STRING)")]
-			if v := resolveColumnValue(row, inner); v != nil {
+			if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 				switch tv := v.(type) {
 				case []any, []string:
 					var out []any
@@ -5689,11 +5897,11 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 			if inner == "[]" {
 				return []string{}
 			}
-			return coerceCastArrayOfStringR62Mem(resolveColumnValue(row, inner))
+			return coerceCastArrayOfStringR62Mem(resolveColumnValueMemoR85(row, inner, depth+1, memo))
 		}
 		if strings.HasSuffix(colExpr, " AS ARRAY<LARGEINT>)") {
 			inner := strings.TrimSpace(colExpr[castPfxLen : len(colExpr)-len(" AS ARRAY<LARGEINT>)")])
-			return toStringSlice(memCoerceSQLLargeInt(resolveColumnValue(row, inner)))
+			return toStringSlice(memCoerceSQLLargeInt(resolveColumnValueMemoR85(row, inner, depth+1, memo)))
 		}
 		if strings.HasSuffix(colExpr, " AS ARRAY<FLOAT>)") || strings.HasSuffix(colExpr, " AS ARRAY<DOUBLE>)") {
 			suffix := " AS ARRAY<FLOAT>)"
@@ -5707,11 +5915,11 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 				}
 				return nil
 			}
-			return memCoerceArrayOfFloat(resolveColumnValue(row, inner))
+			return memCoerceArrayOfFloat(resolveColumnValueMemoR85(row, inner, depth+1, memo))
 		}
 		if strings.HasSuffix(colExpr, " AS BOOLEAN)") {
 			inner := colExpr[castPfxLen : len(colExpr)-len(" AS BOOLEAN)")]
-			if v := resolveColumnValue(row, inner); v != nil {
+			if v := resolveColumnValueMemoR85(row, inner, depth+1, memo); v != nil {
 				switch v.(type) {
 				case []any, []string:
 					var out []any
@@ -5735,24 +5943,27 @@ func resolveColumnValue(row map[string]any, colExpr string) any {
 		}
 	}
 	if trimmedCase := trimOuterParens(colExpr); strings.HasPrefix(trimmedCase, "CASE WHEN ") && strings.HasSuffix(trimmedCase, " END") {
-		return evalCaseWhenValue(row, trimmedCase)
+		return evalCaseWhenValueMemoR85(row, trimmedCase, depth+1, memo)
 	}
-	if v, handled := evalColumnFuncR63Mem(row, colExpr); handled {
+	if v, handled := evalColumnFuncR63MemMemoR85(row, colExpr, depth+1, memo); handled {
 		return v
 	}
 	if v, handled := evalColumnFuncR62Mem(row, colExpr); handled {
 		return v
 	}
 	if isArithmeticSQLExpr(colExpr) {
-		if hasUnwrappedNullColumnRef(row, colExpr) || hasNullArithmeticOperandR63Mem(row, colExpr) {
+		if hasUnwrappedNullColumnRefMemoR85(row, colExpr, depth+1, memo) || hasNullArithmeticOperandWithRowMemoR85(row, colExpr, depth+1, memo) {
 			return nil
 		}
-		return evalNumericExpr(row, colExpr)
+		return evalNumericExprMemoR85(row, colExpr, depth+1, memo)
 	}
 	return nil
 }
 
-func evalCaseWhenBranchVal(row map[string]any, branchExpr string) any {
+func evalCaseWhenBranchValMemoR85(row map[string]any, branchExpr string, depth int, memo *memExprEvalMemoR85) any {
+	if depth > maxMemExprDepthR85 {
+		return nil
+	}
 	branchExpr = strings.TrimSpace(branchExpr)
 	if strings.EqualFold(branchExpr, "NULL") {
 		return nil
@@ -5768,10 +5979,13 @@ func evalCaseWhenBranchVal(row map[string]any, branchExpr string) any {
 	if f, err := strconv.ParseFloat(branchExpr, 64); err == nil {
 		return f
 	}
-	return resolveColumnValue(row, branchExpr)
+	return resolveColumnValueMemoR85(row, branchExpr, depth+1, memo)
 }
 
-func evalCaseWhenValue(row map[string]any, expr string) any {
+func evalCaseWhenValueMemoR85(row map[string]any, expr string, depth int, memo *memExprEvalMemoR85) any {
+	if depth > maxMemExprDepthR85 {
+		return nil
+	}
 	inner := expr[len("CASE WHEN ") : len(expr)-len(" END")]
 	elseIdx := findTopLevelOp(inner, " ELSE ")
 	var elseExpr string
@@ -5794,8 +6008,8 @@ func evalCaseWhenValue(row map[string]any, expr string) any {
 		} else {
 			thenExpr = rest
 		}
-		if evalWhereExpr(row, cond) {
-			return evalCaseWhenBranchVal(row, thenExpr)
+		if evalWhereExprMemoR85(row, cond, depth+1, memo) {
+			return evalCaseWhenBranchValMemoR85(row, thenExpr, depth+1, memo)
 		}
 		if nextWhenIdx <= 0 {
 			break
@@ -5803,7 +6017,7 @@ func evalCaseWhenValue(row map[string]any, expr string) any {
 		whenChain = rest[nextWhenIdx+6:]
 	}
 	if elseIdx > 0 {
-		return evalCaseWhenBranchVal(row, elseExpr)
+		return evalCaseWhenBranchValMemoR85(row, elseExpr, depth+1, memo)
 	}
 	return nil
 }
@@ -5841,11 +6055,27 @@ func stripCoalesceSubexprs(expr string) string {
 }
 
 func hasUnwrappedNullColumnRef(row map[string]any, expr string) bool {
+	return hasUnwrappedNullColumnRefMemoR85(row, expr, 0, newMemExprEvalMemoR85())
+}
+
+func hasUnwrappedNullColumnRefMemoR85(row map[string]any, expr string, depth int, memo *memExprEvalMemoR85) (ret bool) {
+	if depth > maxMemExprDepthR85 {
+		return false
+	}
 	if strings.Contains(expr, "CASE ") {
 		return false
 	}
+	if memo != nil && canMemoizeMemExprR85(expr) {
+		target := memo.memoForExprR85(expr)
+		if v, ok := target.unwrappedNulls[expr]; ok {
+			return v
+		}
+		defer func() {
+			target.unwrappedNulls[expr] = ret
+		}()
+	}
 	if !isArithmeticSQLExpr(expr) && (strings.Contains(expr, "_el ->") || strings.Contains(expr, "_x ->") || strings.Contains(expr, "_nel ->")) {
-		return resolveColumnValue(row, expr) == nil
+		return resolveColumnValueMemoR85(row, expr, depth+1, memo) == nil
 	}
 	stripped := stripCoalesceSubexprs(expr)
 	for step := 0; step < 16; step++ {
@@ -5868,7 +6098,7 @@ func hasUnwrappedNullColumnRef(row map[string]any, expr string) bool {
 			break
 		}
 		chosen := strings.TrimSpace(args[2])
-		if evalWhereExpr(row, strings.TrimSpace(args[0])) {
+		if evalWhereExprMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo) {
 			chosen = strings.TrimSpace(args[1])
 		}
 		stripped = stripped[:ifIdx] + "(" + chosen + ")" + stripped[end+1:]
@@ -5884,20 +6114,20 @@ func hasUnwrappedNullColumnRef(row map[string]any, expr string) bool {
 				break
 			}
 			call := stripped[idx : end+1]
-			if v := resolveColumnValue(row, call); v == nil {
+			if v := resolveColumnValueMemoR85(row, call, depth+1, memo); v == nil {
 				return true
 			}
 			stripped = stripped[:idx] + "1" + stripped[end+1:]
 		}
 	}
 	for _, m := range reUnwrappedDocExtract.FindAllString(stripped, -1) {
-		if v := resolveColumnValue(row, m); v == nil || fmt.Sprintf("%v", v) == "" {
+		if v := resolveColumnValueMemoR85(row, m, depth+1, memo); v == nil || fmt.Sprintf("%v", v) == "" {
 			return true
 		}
 	}
 	stripped = reUnwrappedDocExtract.ReplaceAllString(stripped, "1")
 	for _, m := range reUnwrappedJSONExtract.FindAllString(stripped, -1) {
-		if v := resolveColumnValue(row, m); v == nil || fmt.Sprintf("%v", v) == "" {
+		if v := resolveColumnValueMemoR85(row, m, depth+1, memo); v == nil || fmt.Sprintf("%v", v) == "" {
 			return true
 		}
 	}
@@ -5934,8 +6164,11 @@ func isArithmeticSQLExpr(expr string) bool {
 	if strings.EqualFold(trimmed, "PI()") {
 		return true
 	}
-	for _, fn := range []string{"CASE ", "ST_Distance_Sphere(", "GREATEST(", "LEAST(", "POW(", "LOG10(", "LN(", "EXP(", "SQRT(", "SIN(", "COS(", "TAN(", "ASIN(", "ACOS(", "ATAN2(", "ATAN(", "FLOOR(", "CEIL(", "ROUND(", "TRUNCATE(", "ABS(", "UNIX_TIMESTAMP(", "TIMESTAMPDIFF(", "MICROSECOND(", "MURMUR_HASH3_32("} {
-		if strings.HasPrefix(trimmed, fn) {
+	if strings.HasPrefix(trimmed, "CASE WHEN ") && strings.HasSuffix(trimmed, " END") {
+		return true
+	}
+	for _, fn := range []string{"ST_Distance_Sphere(", "GREATEST(", "LEAST(", "POW(", "LOG10(", "LN(", "EXP(", "SQRT(", "SIN(", "COS(", "TAN(", "ASIN(", "ACOS(", "ATAN2(", "ATAN(", "FLOOR(", "CEIL(", "ROUND(", "TRUNCATE(", "ABS(", "UNIX_TIMESTAMP(", "TIMESTAMPDIFF(", "MICROSECOND(", "MURMUR_HASH3_32("} {
+		if strings.HasPrefix(trimmed, fn) && strings.HasSuffix(trimmed, ")") && hasMatchingOuterParens(trimmed, len(fn)-1) {
 			return true
 		}
 	}
@@ -5982,9 +6215,10 @@ func extractJSONPathFromStr(rawJSON string, path []string) any {
 	return curr
 }
 
+var reDDLTableNameR85 = regexp.MustCompile("`[^`]+`\\.`([^`]+)`")
+
 func extractTableNameFromDDL(ddl string) string {
-	re := regexp.MustCompile("`[^`]+`\\.`([^`]+)`")
-	if m := re.FindStringSubmatch(ddl); m != nil {
+	if m := reDDLTableNameR85.FindStringSubmatch(ddl); m != nil {
 		return m[1]
 	}
 	return ""
@@ -6997,7 +7231,11 @@ func memEvalFromUnixtime(row map[string]any, arg string) any {
 }
 
 func memEvalConvertTZ(row map[string]any, dtExpr, fromTZExpr, toTZExpr string) any {
-	dtVal := resolveColumnValue(row, strings.TrimSpace(dtExpr))
+	return memEvalConvertTZMemoR85(row, dtExpr, fromTZExpr, toTZExpr, 0, newMemExprEvalMemoR85())
+}
+
+func memEvalConvertTZMemoR85(row map[string]any, dtExpr, fromTZExpr, toTZExpr string, depth int, memo *memExprEvalMemoR85) any {
+	dtVal := resolveColumnValueMemoR85(row, strings.TrimSpace(dtExpr), depth+1, memo)
 	if dtVal == nil {
 		return nil
 	}
@@ -7030,6 +7268,10 @@ func memEvalConvertTZ(row map[string]any, dtExpr, fromTZExpr, toTZExpr string) a
 }
 
 func memEvalDateTrunc(row map[string]any, arg0, arg1 string) any {
+	return memEvalDateTruncMemoR85(row, arg0, arg1, 0, newMemExprEvalMemoR85())
+}
+
+func memEvalDateTruncMemoR85(row map[string]any, arg0, arg1 string, depth int, memo *memExprEvalMemoR85) any {
 	a0 := strings.TrimSpace(arg0)
 	a1 := strings.TrimSpace(arg1)
 	dtExpr, unitLit := a0, a1
@@ -7038,7 +7280,7 @@ func memEvalDateTrunc(row map[string]any, arg0, arg1 string) any {
 	if a0Quoted && !a1Quoted {
 		unitLit, dtExpr = a0, a1
 	}
-	dtVal := resolveColumnValue(row, dtExpr)
+	dtVal := resolveColumnValueMemoR85(row, dtExpr, depth+1, memo)
 	if dtVal == nil {
 		return nil
 	}
@@ -7074,11 +7316,15 @@ func memEvalDateTrunc(row map[string]any, arg0, arg1 string) any {
 }
 
 func memEvalMicrosecond(row map[string]any, dtExpr string) any {
+	return memEvalMicrosecondMemoR85(row, dtExpr, 0, newMemExprEvalMemoR85())
+}
+
+func memEvalMicrosecondMemoR85(row map[string]any, dtExpr string, depth int, memo *memExprEvalMemoR85) any {
 	dtExpr = strings.TrimSpace(dtExpr)
 	if hasUnwrappedNullColumnRef(row, dtExpr) {
 		return nil
 	}
-	dtVal := resolveColumnValue(row, dtExpr)
+	dtVal := resolveColumnValueMemoR85(row, dtExpr, depth+1, memo)
 	if dtVal == nil {
 		return nil
 	}
@@ -7116,11 +7362,15 @@ func trimDateTimeCastInnerR64Mem(colExpr string, prefixLen int) (string, bool) {
 }
 
 func memEvalUnixTimestamp(row map[string]any, dtExpr string) any {
+	return memEvalUnixTimestampMemoR85(row, dtExpr, 0, newMemExprEvalMemoR85())
+}
+
+func memEvalUnixTimestampMemoR85(row map[string]any, dtExpr string, depth int, memo *memExprEvalMemoR85) any {
 	dtExpr = strings.TrimSpace(dtExpr)
 	if hasUnwrappedNullColumnRef(row, dtExpr) {
 		return nil
 	}
-	dtVal := resolveColumnValue(row, dtExpr)
+	dtVal := resolveColumnValueMemoR85(row, dtExpr, depth+1, memo)
 	if dtVal == nil {
 		return nil
 	}
@@ -7133,12 +7383,16 @@ func memEvalUnixTimestamp(row map[string]any, dtExpr string) any {
 }
 
 func memEvalDaysAddR79(row map[string]any, dtExpr, dayExpr string) any {
+	return memEvalDaysAddR79MemoR85(row, dtExpr, dayExpr, 0, newMemExprEvalMemoR85())
+}
+
+func memEvalDaysAddR79MemoR85(row map[string]any, dtExpr, dayExpr string, depth int, memo *memExprEvalMemoR85) any {
 	dtExpr = strings.TrimSpace(dtExpr)
 	dayExpr = strings.TrimSpace(dayExpr)
 	if hasUnwrappedNullColumnRef(row, dtExpr) || hasUnwrappedNullColumnRef(row, dayExpr) {
 		return nil
 	}
-	dtVal := resolveColumnValue(row, dtExpr)
+	dtVal := resolveColumnValueMemoR85(row, dtExpr, depth+1, memo)
 	if dtVal == nil {
 		return nil
 	}
@@ -7147,7 +7401,7 @@ func memEvalDaysAddR79(row map[string]any, dtExpr, dayExpr string) any {
 		return nil
 	}
 	var days int64
-	if rv := resolveColumnValue(row, dayExpr); rv != nil {
+	if rv := resolveColumnValueMemoR85(row, dayExpr, depth+1, memo); rv != nil {
 		if iv, okI := toInt64(rv); okI {
 			days = iv
 		} else if fv, okF := toFloat(rv); okF && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
@@ -7156,7 +7410,7 @@ func memEvalDaysAddR79(row map[string]any, dtExpr, dayExpr string) any {
 			return nil
 		}
 	} else if isArithmeticSQLExpr(dayExpr) {
-		fv := evalNumericExpr(row, dayExpr)
+		fv := evalNumericExprMemoR85(row, dayExpr, depth+1, memo)
 		if math.IsNaN(fv) || math.IsInf(fv, 0) {
 			return nil
 		}
@@ -7198,13 +7452,17 @@ func parseEpochSecondsAddFastPairR79(dtExpr, secExpr string) (baseDtExpr, rawSec
 }
 
 func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
+	return memEvalSecondsAddMemoR85(row, dtExpr, secExpr, 0, newMemExprEvalMemoR85())
+}
+
+func memEvalSecondsAddMemoR85(row map[string]any, dtExpr, secExpr string, depth int, memo *memExprEvalMemoR85) any {
 	dtExpr = strings.TrimSpace(dtExpr)
 	secExpr = strings.TrimSpace(secExpr)
 	if baseDtExpr, rawSecExpr, fastOK := parseEpochSecondsAddFastPairR79(dtExpr, secExpr); fastOK {
 		if hasUnwrappedNullColumnRef(row, baseDtExpr) || hasUnwrappedNullColumnRef(row, rawSecExpr) {
 			return nil
 		}
-		dtVal := resolveColumnValue(row, baseDtExpr)
+		dtVal := resolveColumnValueMemoR85(row, baseDtExpr, depth+1, memo)
 		if dtVal == nil {
 			return nil
 		}
@@ -7213,7 +7471,7 @@ func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 			return nil
 		}
 		var sec int64
-		if rv := resolveColumnValue(row, rawSecExpr); rv != nil {
+		if rv := resolveColumnValueMemoR85(row, rawSecExpr, depth+1, memo); rv != nil {
 			if iv, okI := toInt64(rv); okI {
 				sec = iv
 			} else if fv, okF := toFloat(rv); okF && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
@@ -7222,10 +7480,10 @@ func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 				return nil
 			}
 		} else if isArithmeticSQLExpr(rawSecExpr) {
-			if hasNullArithmeticOperandR63Mem(row, rawSecExpr) {
+			if hasNullArithmeticOperandWithRowMemoR85(row, rawSecExpr, depth+1, memo) {
 				return nil
 			}
-			fv := evalNumericExpr(row, rawSecExpr)
+			fv := evalNumericExprMemoR85(row, rawSecExpr, depth+1, memo)
 			if math.IsNaN(fv) || math.IsInf(fv, 0) {
 				return nil
 			}
@@ -7241,7 +7499,7 @@ func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 	if hasUnwrappedNullColumnRef(row, dtExpr) || hasUnwrappedNullColumnRef(row, secExpr) {
 		return nil
 	}
-	dtVal := resolveColumnValue(row, dtExpr)
+	dtVal := resolveColumnValueMemoR85(row, dtExpr, depth+1, memo)
 	if dtVal == nil {
 		return nil
 	}
@@ -7250,7 +7508,7 @@ func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 		return nil
 	}
 	var sec int64
-	if rv := resolveColumnValue(row, secExpr); rv != nil {
+	if rv := resolveColumnValueMemoR85(row, secExpr, depth+1, memo); rv != nil {
 		if iv, okI := toInt64(rv); okI {
 			sec = iv
 		} else if fv, okF := toFloat(rv); okF && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
@@ -7259,7 +7517,7 @@ func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 			return nil
 		}
 	} else if isArithmeticSQLExpr(secExpr) {
-		fv := evalNumericExpr(row, secExpr)
+		fv := evalNumericExprMemoR85(row, secExpr, depth+1, memo)
 		if math.IsNaN(fv) || math.IsInf(fv, 0) {
 			return nil
 		}
@@ -7272,6 +7530,10 @@ func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
 }
 
 func memEvalTimestampDiff(row map[string]any, unitExpr, startExpr, endExpr string) any {
+	return memEvalTimestampDiffMemoR85(row, unitExpr, startExpr, endExpr, 0, newMemExprEvalMemoR85())
+}
+
+func memEvalTimestampDiffMemoR85(row map[string]any, unitExpr, startExpr, endExpr string, depth int, memo *memExprEvalMemoR85) any {
 	startExpr = strings.TrimSpace(startExpr)
 	endExpr = strings.TrimSpace(endExpr)
 	var t1, t2 time.Time
@@ -7287,7 +7549,7 @@ func memEvalTimestampDiff(row map[string]any, unitExpr, startExpr, endExpr strin
 				if hasUnwrappedNullColumnRef(row, startExpr) {
 					return nil
 				}
-				v1 := resolveColumnValue(row, startExpr)
+				v1 := resolveColumnValueMemoR85(row, startExpr, depth+1, memo)
 				if v1 == nil {
 					return nil
 				}
@@ -7305,8 +7567,8 @@ func memEvalTimestampDiff(row map[string]any, unitExpr, startExpr, endExpr strin
 		if hasUnwrappedNullColumnRef(row, startExpr) || hasUnwrappedNullColumnRef(row, endExpr) {
 			return nil
 		}
-		v1 := resolveColumnValue(row, startExpr)
-		v2 := resolveColumnValue(row, endExpr)
+		v1 := resolveColumnValueMemoR85(row, startExpr, depth+1, memo)
+		v2 := resolveColumnValueMemoR85(row, endExpr, depth+1, memo)
 		if v1 == nil || v2 == nil {
 			return nil
 		}
@@ -8918,6 +9180,7 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 	var parseNot func(depth int, curDefaultCol string) bool
 	parseNot = func(depth int, curDefaultCol string) bool {
 		if depth > 64 || pos >= len(tokens) {
+			pos = len(tokens)
 			return false
 		}
 		if tokens[pos] == "NOT" {
@@ -8986,6 +9249,7 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 	}
 	parseAnd := func(depth int, curDefaultCol string) bool {
 		if depth > 64 || pos >= len(tokens) {
+			pos = len(tokens)
 			return false
 		}
 		type item struct {
@@ -8995,6 +9259,7 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 		}
 		var clauses []item
 		for pos < len(tokens) && tokens[pos] != ")" && tokens[pos] != "OR" {
+			startPos := pos
 			if tokens[pos] == "AND" {
 				if len(clauses) == 0 {
 					pos++
@@ -9017,6 +9282,10 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 			}
 			val := parseNot(depth+1, curDefaultCol)
 			clauses = append(clauses, item{required: req || exc, excluded: exc, val: val})
+			if pos == startPos {
+				pos = len(tokens)
+				break
+			}
 		}
 		if len(clauses) == 0 {
 			return false
@@ -9049,6 +9318,7 @@ func evalDoris4SearchDSLR80Mem(row map[string]any, dsl, defaultCol, defaultOp st
 	}
 	parseOr = func(depth int, curDefaultCol string) bool {
 		if depth > 64 || pos >= len(tokens) {
+			pos = len(tokens)
 			return false
 		}
 		res := parseAnd(depth+1, curDefaultCol)

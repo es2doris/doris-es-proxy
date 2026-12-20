@@ -483,7 +483,7 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 			}
 			roSchema := s.getOrCompileReadOnlySchema(r.Context(), resolvedLookupIdx)
 			_ = s.coalescer.FlushTable(r.Context(), roSchema.DorisTable)
-			existing, found, gErr := s.backend.GetDocByID(r.Context(), roSchema.DorisDB, roSchema.DorisTable, docID)
+			existing, found, gErr := s.backend.GetDocByID(s.pointLookupCtxR79(r.Context(), roSchema), roSchema.DorisDB, roSchema.DorisTable, docID)
 			if gErr != nil {
 				responses = append(responses, buildInlineESErrorItemRound59(
 					http.StatusInternalServerError, "doris_query_exception", gErr.Error()))

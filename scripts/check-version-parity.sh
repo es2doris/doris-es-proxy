@@ -58,3 +58,9 @@ if [ -f cmd/doris-es-proxy/main_test.go ]; then
     exit 1
   fi
 fi
+if [ -f CHANGELOG.md ]; then
+  if ! grep -qF "## [${TAG_VER}]" CHANGELOG.md; then
+    echo "CHANGELOG.md missing section ## [${TAG_VER}]"
+    exit 1
+  fi
+fi

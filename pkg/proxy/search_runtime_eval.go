@@ -3854,18 +3854,34 @@ func emitRuntimeMultiTermsAggRowsWithOptionsR65(
 		if !complete {
 			continue
 		}
+		const maxMultiTermsFieldsR85 = 16
+		const maxMultiTermsTuplesPerDocR85 = 10_000
+		if len(termValueLists) > maxMultiTermsFieldsR85 {
+			termValueLists = termValueLists[:maxMultiTermsFieldsR85]
+		}
 		tuples := [][]any{{}}
 		for _, vList := range termValueLists {
 			var next [][]any
+			capped := false
 			for _, prefix := range tuples {
 				for _, v := range vList {
+					if len(next) >= maxMultiTermsTuplesPerDocR85 {
+						capped = true
+						break
+					}
 					cp := make([]any, len(prefix)+1)
 					copy(cp, prefix)
 					cp[len(prefix)] = v
 					next = append(next, cp)
 				}
+				if capped {
+					break
+				}
 			}
 			tuples = next
+			if capped {
+				break
+			}
 		}
 		seenDocTuple := make(map[string]bool, len(tuples))
 		for _, tup := range tuples {

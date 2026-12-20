@@ -574,7 +574,7 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 			return nil, false
 		}
 		_ = s.coalescer.FlushTable(ctx, roSchema.DorisTable)
-		existing, found, err := s.backend.GetDocByID(ctx, roSchema.DorisDB, roSchema.DorisTable, docID)
+		existing, found, err := s.backend.GetDocByID(s.pointLookupCtxR79(ctx, roSchema), roSchema.DorisDB, roSchema.DorisTable, docID)
 		if err != nil || !found || existing == nil {
 			return nil, false
 		}

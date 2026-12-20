@@ -1100,8 +1100,6 @@ func TestRound66CovBackends_SchemaShredderValidationSpatialAndQueryWalks(t *test
 	}`), &walkQ); err != nil {
 		t.Fatalf("unmarshal walkQ failed: %v", err)
 	}
-	var idsOut []*esast.IdsQuery
-	collectIdsQueriesWithInnerHits(&walkQ, &idsOut)
 	var termsOut []string
 	collectTermsFromQueryForFields(&walkQ, map[string]bool{"title": true}, &termsOut)
 	_ = hasTermsLookupInQuery(&walkQ)

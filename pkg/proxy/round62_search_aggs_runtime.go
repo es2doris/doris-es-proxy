@@ -2208,7 +2208,7 @@ func (s *Server) applyIndexDefaultSortR62Search(indexName string, idxSchema *sch
 	return &cp
 }
 
-func (s *Server) synthesizeTasksIndexHitsR62Search() []HitRow {
+func (s *Server) synthesizeTasksIndexHitsR62Search(r *http.Request) []HitRow {
 	if s == nil {
 		return nil
 	}
@@ -2223,7 +2223,7 @@ func (s *Server) synthesizeTasksIndexHitsR62Search() []HitRow {
 	var out []HitRow
 	for _, id := range ids {
 		e := reg.tasks[id]
-		if e == nil {
+		if e == nil || !s.callerCanAccessTaskR78(r, e) {
 			continue
 		}
 		e.mu.Lock()

@@ -83,9 +83,9 @@ func FuzzPainlessBuiltinsAndRegexBombs(f *testing.F) {
 		}
 
 		// 2. Processors.split (direct + Painless Eval).
-		if parts, err := splitProcessorRegexRound60(input, pattern); err == nil && parts != nil {
+		if parts, err := splitProcessorRegexBoundedR84(input, pattern, nil); err == nil && parts != nil {
 			if len(parts) > len(input)+1 {
-				t.Fatalf("splitProcessorRegexRound60 produced unexpected part count %d for input len %d", len(parts), len(input))
+				t.Fatalf("splitProcessorRegexBoundedR84 produced unexpected part count %d for input len %d", len(parts), len(input))
 			}
 		}
 		_, _ = Eval(map[string]any{"s": input}, "Processors.split(ctx.s, params.p)", map[string]any{"p": pattern})

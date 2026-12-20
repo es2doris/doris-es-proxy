@@ -323,7 +323,7 @@ func (t *Transpiler) compileSearchAfterPredicate(sorts []esast.SortSpec, after [
 						if strings.EqualFold(effectiveSorts[i].Entry.Order, "desc") {
 							partOp = "<="
 						}
-						conjuncts = append(conjuncts, fmt.Sprintf("%s %s '%s'", partCol, partOp, dtLit))
+						conjuncts = append(conjuncts, fmt.Sprintf("(%s %s '%s' OR %s = '1970-01-01 00:00:00.000')", partCol, partOp, dtLit, partCol))
 					}
 				}
 			}
@@ -644,6 +644,10 @@ func (t *Transpiler) autoPartitionDatePresenceSQL(field string, b schema.FieldBi
 }
 
 func (t *Transpiler) autoPartitionEpochMillisSQLExpr(field string, b schema.FieldBinding) string {
+	return t.autoPartitionEpochScaledSQLExpr(field, b, 1)
+}
+
+func (t *Transpiler) autoPartitionEpochScaledSQLExpr(field string, b schema.FieldBinding, scale int64) string {
 	colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
 	epochSecExpr := fmt.Sprintf(
 		"CASE WHEN %s >= '1970-01-01 00:00:00' THEN CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) ELSE CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) END",
@@ -653,6 +657,9 @@ func (t *Transpiler) autoPartitionEpochMillisSQLExpr(field string, b schema.Fiel
 		"(%s * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT))",
 		epochSecExpr, colIdent,
 	)
+	if scale > 1 {
+		msExpr = fmt.Sprintf("(%s * %d)", msExpr, scale)
+	}
 	if t.Schema != nil && !t.Schema.SourceDisabled() {
 		return fmt.Sprintf("IF(%s, %s, CAST(NULL AS BIGINT))", t.autoPartitionDatePresenceSQL(field, b), msExpr)
 	}
@@ -954,7 +961,7 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 	switch b.Kind {
 	case schema.StoragePromotedScalar:
 		if t.isAutoPartitionDateField(b) {
-			msExpr := t.autoPartitionEpochMillisSQLExpr(field, b)
+			msExpr := t.autoPartitionEpochExprForBinding(field, b)
 			if castType != "" && castType != "BIGINT" {
 				return fmt.Sprintf("TRY_CAST(%s AS %s)", msExpr, castType)
 			}
@@ -2168,14 +2175,6 @@ func ensureDoubleHistogramExprR64(expr string, b schema.FieldBinding) string {
 		return fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr)
 	}
 	return expr
-}
-
-// formatHistogramBucketKeySQLR65 emits the SQL bucket-key string expression for `histogram`
-// aggregations. For `unsigned_long` / `LARGEINT` columns with integral offset & interval,
-// multiplying the integer bucket index in `LARGEINT` avoids Doris `CAST(DOUBLE AS STRING)`
-// 15-digit precision drift (`mapper-unsigned-long/10_basic.yml` with `interval: 2^63-1`).
-func formatHistogramBucketKeySQLR65(colDiv string, offset, interval float64, b schema.FieldBinding) string {
-	return formatHistogramBucketKeySQLWithRawParamsR65(colDiv, offset, interval, RawHistParamStrings{}, b)
 }
 
 var (
@@ -4327,7 +4326,7 @@ func (t *Transpiler) compileMultiTermsTermExprsR65(mtTerms []esast.MultiTermTerm
 		alreadyTypedUL := false
 		isUL := strings.EqualFold(mt.ValueType, "unsigned_long") || (mt.ValueType == "" && b.ESType == "unsigned_long")
 		if mt.Script == nil && (nctx == nil || nctx.elemVar == "") && mtField != "" && t.isAutoPartitionDateField(b) {
-			rawCol = t.autoPartitionEpochMillisSQLExpr(mtField, b)
+			rawCol = t.autoPartitionEpochExprForBinding(mtField, b)
 		} else if mt.Script == nil && isUL && mtField != "" {
 			rawCol = t.sqlTypedColumnRef(mtField, uint64(math.MaxUint64), true, nctx)
 			alreadyTypedUL = true

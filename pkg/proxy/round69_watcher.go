@@ -393,7 +393,7 @@ func (s *Server) validateWatcherScriptsAtPutR69(w http.ResponseWriter, body map[
 			// Check for undefined root symbol like `FOO == 1` in watch condition scripts.
 			if idx := strings.Index(trimmed, "=="); idx > 0 {
 				lhs := strings.TrimSpace(trimmed[:idx])
-				if regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`).MatchString(lhs) {
+				if reUpperIdentWatcherR85.MatchString(lhs) {
 					writeWatcherScriptCompileErrorR69(w, src, fmt.Sprintf("Variable [%s] is not defined.", lhs))
 					return false
 				}
@@ -435,8 +435,9 @@ func formatWatcherCtxISO(t time.Time) string {
 }
 
 var (
-	reMustacheTagR69     = regexp.MustCompile(`\{\{\{([\s\S]*?)\}\}\}|\{\{#url\}\}([\s\S]*?)\{\{/url\}\}|\{\{#toJson\}\}([\s\S]*?)\{\{/toJson\}\}|\{\{([^#/!^>{}][^{}]*?)\}\}`)
-	reMustacheSecOpenR69 = regexp.MustCompile(`\{\{([#^])([A-Za-z0-9_.]+)\}\}`)
+	reMustacheTagR69       = regexp.MustCompile(`\{\{\{([\s\S]*?)\}\}\}|\{\{#url\}\}([\s\S]*?)\{\{/url\}\}|\{\{#toJson\}\}([\s\S]*?)\{\{/toJson\}\}|\{\{([^#/!^>{}][^{}]*?)\}\}`)
+	reMustacheSecOpenR69   = regexp.MustCompile(`\{\{([#^])([A-Za-z0-9_.]+)\}\}`)
+	reUpperIdentWatcherR85 = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 )
 
 func replaceMustacheSectionsR69(tmpl string, fn func(kind, key, inner string) string) string {

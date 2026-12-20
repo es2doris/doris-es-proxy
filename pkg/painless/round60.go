@@ -5494,10 +5494,6 @@ func replaceAllStringBoundedR84(re *regexp.Regexp, src, repl string, budget *eva
 	return res, nil
 }
 
-func splitProcessorRegexRound60(val, sepPattern string) ([]any, error) {
-	return splitProcessorRegexBoundedR84(val, sepPattern, nil)
-}
-
 func splitProcessorRegexBoundedR84(val, sepPattern string, params map[string]any) ([]any, error) {
 	re, err := CompileBoundedRegex(sepPattern)
 	if err != nil {

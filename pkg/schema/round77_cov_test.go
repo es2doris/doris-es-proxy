@@ -19,6 +19,7 @@ package schema
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"strings"
 	"testing"
@@ -2150,9 +2151,9 @@ func TestRound77Cov_Wave12LowPctSchemaHelpersAndErrors(t *testing.T) {
 		t.Fatal("unexpected EscapeDorisDatabaseIdent")
 	}
 
-	// 3. cloneDeclaredMap, mergeVariantValue, normalizeVariantDocSlice
-	if got := cloneDeclaredMap(map[string]string{"a": "keyword", "b": "long"}); len(got) != 2 {
-		t.Fatalf("unexpected cloneDeclaredMap: %+v", got)
+	// 3. maps.Clone, mergeVariantValue, normalizeVariantDocSlice
+	if got := maps.Clone(map[string]string{"a": "keyword", "b": "long"}); len(got) != 2 {
+		t.Fatalf("unexpected maps.Clone: %+v", got)
 	}
 	if got := mergeVariantValue(map[string]any{"x": 1}, map[string]any{"y": 2}); got == nil {
 		t.Fatal("expected merged map")

@@ -287,7 +287,7 @@ func (t *Transpiler) appendAggBranches(
 			} else {
 				col := t.sqlColumnRef(effField, true, nil)
 				if effField != "" && t.isAutoPartitionDateField(b) {
-					col = t.autoPartitionEpochMillisSQLExpr(effField, b)
+					col = t.autoPartitionEpochExprForBinding(effField, b)
 				} else if b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effField != "" {
 					col = t.sqlTypedColumnRef(effField, uint64(math.MaxUint64), true, nil)
 				}
@@ -2190,7 +2190,7 @@ func (t *Transpiler) appendAggBranches(
 					return t.sqlNumericColumnRef(field, nil)
 				}
 				if t.isAutoPartitionDateField(b) {
-					return t.autoPartitionEpochMillisSQLExpr(field, b)
+					return t.autoPartitionEpochExprForBinding(field, b)
 				}
 				return t.sqlColumnRef(field, true, nil)
 			}
@@ -2423,7 +2423,7 @@ func (t *Transpiler) appendAggBranches(
 				if hasHistogramSrc || !allCompComparable {
 					size = t.maxAggBuckets()
 				} else if len(spec.Composite.After) > 0 && !hasPartialNullAfter {
-					if !needsTypedOrDescOrder {
+					if !needsTypedOrDescOrder && len(srcNames) <= 1 {
 						var afterParts []string
 						for _, sn := range srcNames {
 							afterParts = append(afterParts, formatCompositeAfterKeywordValR79(spec.Composite.After[sn]))
@@ -2585,7 +2585,7 @@ func (t *Transpiler) appendAggBranches(
 			} else {
 				rawCol := t.sqlColumnRef(rtField, true, nil)
 				if rtField != "" && t.isAutoPartitionDateField(b) {
-					rawCol = t.autoPartitionEpochMillisSQLExpr(rtField, b)
+					rawCol = t.autoPartitionEpochExprForBinding(rtField, b)
 				}
 				col := rawCol
 				if rtField != "" {
@@ -3956,7 +3956,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			} else {
 				col := t.sqlColumnRef(effSubField, true, nctx)
 				if (nctx == nil || nctx.elemVar == "") && effSubField != "" && t.isAutoPartitionDateField(b) {
-					col = t.autoPartitionEpochMillisSQLExpr(effSubField, b)
+					col = t.autoPartitionEpochExprForBinding(effSubField, b)
 				} else if (nctx == nil || nctx.elemVar == "") && b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effSubField != "" {
 					col = t.sqlTypedColumnRef(effSubField, uint64(math.MaxUint64), true, nctx)
 				}

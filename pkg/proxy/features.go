@@ -2722,8 +2722,16 @@ func (s *Server) pruneBackfilledRowsBeforeR79(ctx context.Context, sc *schema.In
 		DeleteDocsByIDsBeforeR79(ctx context.Context, dbName, table string, ids []string, cutoff time.Time) error
 	}); ok {
 		err := pruner.DeleteDocsByIDsBeforeR79(ctx, dbName, sc.DorisTable, ids, cutoff)
-		if err == nil && s.queryCache != nil && sc.IndexName != "" {
-			s.queryCache.InvalidateIndices(sc.IndexName)
+		if err == nil {
+			if s.queryCache != nil && sc.IndexName != "" {
+				s.queryCache.InvalidateIndices(sc.IndexName)
+			}
+			if sc.IndexName != "" {
+				s.clearShardRequestCacheEntriesR63([]string{sc.IndexName})
+			}
+			if sc.DorisTable != "" {
+				s.invalidateBM25ForTableR67(dbName, sc.DorisTable)
+			}
 		}
 		return err
 	}
@@ -2742,7 +2750,8 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 	queryCtx := backfillQueryCtxR79(ctx, newSchema)
 	needsPrune := backfillNeedsPostPruneR79(newSchema)
 	var searchAfter []any
-	var seenIDs map[string]struct{}
+	var lastProcessedID string
+	var hasLastProcessedID bool
 	for {
 		if ctx.Err() != nil {
 			return
@@ -2750,8 +2759,11 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
 			Size:           &batchSize,
 			TrackTotalHits: false,
-			Sort:           esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}},
-			SearchAfter:    searchAfter,
+			Sort: esast.SortSlice{
+				{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}},
+				{Entry: esast.SortFieldSpec{Field: "_version", Order: "desc"}},
+			},
+			SearchAfter: searchAfter,
 		})
 		if err != nil {
 			return
@@ -2760,18 +2772,31 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		if err != nil || len(hits) == 0 {
 			return
 		}
-		lastCursorID := hits[len(hits)-1].ID
 		rawHitCount := len(hits)
+		lastCursorID := hits[rawHitCount-1].ID
+		lastCursorVer := hits[rawHitCount-1].Version
 		hits = dedupBackfillHitsByIDR80(hits)
-		if seenIDs == nil {
-			seenIDs = make(map[string]struct{}, len(hits))
+		// When a page is full, hold back the trailing boundary _id so a newer _version on
+		// the next page cannot be overwritten by an older _version from this page.
+		var heldBoundaryID string
+		if rawHitCount == batchSize && len(hits) > 0 {
+			trailingID := lastCursorID
+			if len(hits) == 1 && hits[0].ID == trailingID {
+				if latest, found, gErr := s.backend.GetDocByID(s.pointLookupCtxR79(queryCtx, newSchema), newSchema.DorisDB, newSchema.DorisTable, trailingID); gErr == nil && found && latest != nil {
+					if latest.Version > hits[0].Version {
+						hits[0] = *latest
+					}
+				}
+			} else if hits[len(hits)-1].ID == trailingID {
+				heldBoundaryID = trailingID
+				hits = hits[:len(hits)-1]
+			}
 		}
 		uniqHits := hits[:0]
 		for _, h := range hits {
-			if _, dup := seenIDs[h.ID]; dup {
+			if hasLastProcessedID && h.ID <= lastProcessedID {
 				continue
 			}
-			seenIDs[h.ID] = struct{}{}
 			uniqHits = append(uniqHits, h)
 		}
 		hits = uniqHits
@@ -2779,7 +2804,11 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 			if rawHitCount < batchSize {
 				return
 			}
-			searchAfter = []any{lastCursorID}
+			if heldBoundaryID != "" {
+				searchAfter = []any{heldBoundaryID, int64(0)}
+			} else {
+				searchAfter = []any{lastCursorID, lastCursorVer}
+			}
 			continue
 		}
 		var batchTS time.Time
@@ -2826,11 +2855,27 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 				if pErr := s.pruneBackfilledRowsBeforeR79(ctx, newSchema, ids, batchTS); pErr != nil {
 					s.logCatalogErrorR73("backfill_prune", "index", newSchema.IndexName, pErr)
 				}
+			} else {
+				if s.queryCache != nil && newSchema.IndexName != "" {
+					s.queryCache.InvalidateIndices(newSchema.IndexName)
+				}
+				if newSchema.IndexName != "" {
+					s.clearShardRequestCacheEntriesR63([]string{newSchema.IndexName})
+				}
+				if newSchema.DorisTable != "" {
+					s.invalidateBM25ForTableR67(newSchema.DorisDB, newSchema.DorisTable)
+				}
 			}
 		}
-		searchAfter = []any{lastCursorID}
+		lastProcessedID = hits[len(hits)-1].ID
+		hasLastProcessedID = true
 		if rawHitCount < batchSize {
 			break
+		}
+		if heldBoundaryID != "" {
+			searchAfter = []any{heldBoundaryID, int64(0)}
+		} else {
+			searchAfter = []any{lastCursorID, lastCursorVer}
 		}
 	}
 }

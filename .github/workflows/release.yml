@@ -43,10 +43,13 @@ jobs:
           persist-credentials: false
 
       - name: Verify tag and repository version parity
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          TAG: ${{ github.ref_name }}
-        run: bash scripts/check-version-parity.sh "${TAG}"
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: bash scripts/check-version-parity.sh ${TAG:+"${TAG}"}
+
+      - name: Setup Helm
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -70,7 +73,16 @@ jobs:
               rm -rf "${out_dir}"
             done
           done
-          (cd dist && sha256sum -- *.tar.gz > checksums.txt)
+          if command -v helm >/dev/null 2>&1; then
+            helm lint --strict deploy/helm/doris-es-proxy
+            mkdir -p dist/charts
+            helm package deploy/helm/doris-es-proxy -d dist/charts
+            cp dist/charts/doris-es-proxy-*.tgz dist/
+            (cd dist && sha256sum -- *.tar.gz *.tgz > checksums.txt)
+            rm -f dist/*.tgz
+          else
+            (cd dist && sha256sum -- *.tar.gz > checksums.txt)
+          fi
 
       - name: Attest Release Archive Provenance
         if: startsWith(github.ref, 'refs/tags/v')
@@ -143,20 +155,18 @@ jobs:
           subject-digest: ${{ steps.build_image.outputs.digest }}
           push-to-registry: true
 
-      - name: Setup Helm
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-
-      - name: Package & Push Helm Chart to GHCR OCI (on tag push)
+      - name: Push Helm Chart to GHCR OCI & Upload Release Asset (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
-          helm lint --strict deploy/helm/doris-es-proxy
-          mkdir -p dist/charts
-          helm package deploy/helm/doris-es-proxy -d dist/charts
+          if ! compgen -G "dist/charts/doris-es-proxy-*.tgz" >/dev/null; then
+            helm lint --strict deploy/helm/doris-es-proxy
+            mkdir -p dist/charts
+            helm package deploy/helm/doris-es-proxy -d dist/charts
+          fi
           echo "${GHCR_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           helm push dist/charts/doris-es-proxy-*.tgz "oci://ghcr.io/${REPO_LOWER}/charts"
           gh release upload "${GITHUB_REF_NAME}" dist/charts/doris-es-proxy-*.tgz --clobber

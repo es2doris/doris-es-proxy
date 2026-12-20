@@ -34,6 +34,8 @@ func FuzzRound84_PainlessProcessorsBigDecimalTemporal(f *testing.F) {
 		`return new BigDecimal(params.a).divide(new BigDecimal(params.b), new MathContext(6)).toString().length() > 0;`,
 		`return ChronoUnit.MONTHS.between(ZonedDateTime.parse('2026-01-31T23:00:00Z'), ZonedDateTime.parse('2026-03-01T00:00:00Z')) >= 0;`,
 		`return [params.a, params.b].stream().max(Comparator.naturalOrder()).isPresent();`,
+		`return new BigDecimal(params.a).compareTo(new BigDecimal(params.b)) >= -1;`,
+		`return IntStream.of(1, 2, 3).average().isPresent();`,
 	}
 	f.Fuzz(func(t *testing.T, s, a, b string) {
 		if len(s) > 128 {

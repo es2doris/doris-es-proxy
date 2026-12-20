@@ -28,6 +28,7 @@ func FuzzRound83_SchemaEvolutionAndAlterDDLInjection(f *testing.F) {
 	f.Add("idx-1", "field_a", "keyword", "val1")
 	f.Add("idx`; DROP TABLE x;--", "a`b;c", "long", "123")
 	f.Add("logs", "@timestamp", "date", "2026-01-01T00:00:00Z")
+	f.Add("unicode_idx", "title", "text", "héllo 世界 🌍 café")
 	f.Fuzz(func(t *testing.T, idxName, fieldName, fieldType, sampleVal string) {
 		if len(idxName) > 64 {
 			idxName = idxName[:64]
@@ -43,13 +44,17 @@ func FuzzRound83_SchemaEvolutionAndAlterDDLInjection(f *testing.F) {
 		}
 		sc := CompileIndexSchema("es_fuzz", idxName, &esast.MappingSpec{
 			Properties: map[string]esast.FieldProperty{
-				"base": {Type: "keyword"},
+				"base": {Type: "keyword", IgnoreAbove: 16},
+				"txt":  {Type: "text"},
 			},
 		})
 		_ = GenerateCreateTableDDL(sc)
 		_ = EscapeDorisDatabaseIdent(idxName)
 		_ = SanitizeDorisIdentifier(fieldName)
-		_, _ = ShredDocument(sc, "id1", 1, false, []byte(`{"base":"ok"}`))
+		_, _ = ShredDocument(sc, "id1", 1, false, []byte(`{"base":"ok","txt":"hello"}`))
+		if b, err := json.Marshal(map[string]any{"base": sampleVal, "txt": sampleVal}); err == nil {
+			_, _ = ShredDocument(sc, "id2", 2, false, b)
+		}
 
 		if fieldName != "" {
 			var docVal any = sampleVal

@@ -4407,7 +4407,7 @@ func (s *Server) overlayUnrefreshedDocsOnHitsRound60(
 		}
 		liveMatched := hitPos >= 0
 		if !liveMatched && size == 0 && rawIdxSchema != nil {
-			if liveHit, found, err := s.backend.GetDocByID(ctx, rawIdxSchema.DorisDB, rawIdxSchema.DorisTable, docID); err == nil && found && liveHit != nil {
+			if liveHit, found, err := s.backend.GetDocByID(s.pointLookupCtxR79(ctx, rawIdxSchema), rawIdxSchema.DorisDB, rawIdxSchema.DorisTable, docID); err == nil && found && liveHit != nil {
 				liveMatched = query == nil || s.docMatchesAliasFilter(ctx, indexName, docID, liveHit.Source, query)
 			}
 		}

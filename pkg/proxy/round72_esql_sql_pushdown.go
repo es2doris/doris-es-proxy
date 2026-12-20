@@ -2802,6 +2802,25 @@ func buildSQLGroupedPushdownR73(stmt *sqlSelectStmt, body map[string]any, mapped
 			groupResolvedKeys = append(groupResolvedKeys, colE.name)
 			groupIsDate = append(groupIsDate, ft == "date" || ft == "date_nanos")
 		}
+		aliasToExpr := make(map[string]bool, len(stmt.items))
+		for _, item := range stmt.items {
+			if item.alias != "" {
+				aliasToExpr[item.alias] = true
+			}
+		}
+		var distinctMetrics []pushdownAggMetricSpecR73
+		seenDistinctMetric := make(map[string]bool)
+		for _, ord := range stmt.orderBy {
+			if c, okC := ord.expr.(*sqlColExpr); okC && aliasToExpr[c.name] {
+				continue
+			}
+			if !sqlExprReferencesOnlyPushedR73(ord.expr, groupSet, mappedFields, colTypes, &distinctMetrics, seenDistinctMetric) {
+				return nil
+			}
+		}
+		if len(distinctMetrics) > 0 {
+			return nil
+		}
 		baseQ := combineESQueryANDR72(andClauses, true)
 		return &sqlGroupedPushdownPlanR73{
 			searchDSL:         buildGroupedCompositeOrMetricDSLR74(baseQ, groupSpecs, nil),

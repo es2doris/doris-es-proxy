@@ -1115,11 +1115,23 @@ func applyIngestGsubReplacement(re *regexp.Regexp, src, repl string) (string, er
 	}
 	flushLit()
 
-	matches := re.FindAllStringSubmatchIndex(src, -1)
+	const maxIngestGsubOutputBytes = 4 << 20
+	const maxIngestGsubMatches = 100_000
+	const maxIngestGsubMatchSlots = 400_000
+	slotsPerMatch := 2 * (re.NumSubexp() + 1)
+	maxMatches := maxIngestGsubMatches
+	if slotsPerMatch > 0 && maxIngestGsubMatchSlots/slotsPerMatch < maxMatches {
+		maxMatches = max(1, maxIngestGsubMatchSlots/slotsPerMatch)
+	}
+	// Pass an explicit match bound (derived from both match count and total index slots)
+	// so memory stays strictly bounded while preserving full-string RE2 anchor semantics (^, \A, \b).
+	matches := re.FindAllStringSubmatchIndex(src, maxMatches+1)
 	if len(matches) == 0 {
 		return src, nil
 	}
-	const maxIngestGsubOutputBytes = 4 << 20
+	if len(matches) > maxMatches {
+		return "", fmt.Errorf("illegal_argument_exception: gsub match count exceeds maximum allowed (%d)", maxMatches)
+	}
 	var out strings.Builder
 	out.Grow(min(len(src)+16, maxIngestGsubOutputBytes))
 	lastEnd := 0

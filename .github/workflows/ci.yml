@@ -76,7 +76,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.2%)
+      - name: Merged coverage gate (>= 97.3%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -95,7 +95,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.2) { printf "Coverage %.1f%% is below 97.2%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.3) { printf "Coverage %.1f%% is below 97.3%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -134,7 +134,7 @@ jobs:
         run: bash scripts/check-asf-headers.sh
 
       - name: Shellcheck scripts
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh examples/quickstart.sh
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -151,6 +151,7 @@ jobs:
         run: |
           go mod tidy -diff
           go -C e2e/sdkconformance mod tidy -diff
+          go -C e2e/sdkconformance vet ./...
 
   security:
     name: Security (govulncheck, gosec, gitleaks)
@@ -263,6 +264,18 @@ jobs:
           docker build -t es2doris/doris-es-proxy:ci .
           EXPECTED_VER=$(awk -F= '/^ARG VERSION=/{print $2}' Dockerfile | sort -u | head -n1)
           docker run --rm es2doris/doris-es-proxy:ci version | grep -qF "$EXPECTED_VER"
+          CID=$(docker run -d --rm es2doris/doris-es-proxy:ci --in-memory --listen :9200)
+          trap 'docker stop "$CID" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 20); do
+            if docker exec "$CID" /doris-es-proxy probe >/dev/null 2>&1; then
+              echo "Container probe OK"
+              break
+            fi
+            sleep 0.5
+          done
+          docker exec "$CID" /doris-es-proxy probe
+          docker stop "$CID" >/dev/null 2>&1 || true
+          trap - EXIT
 
   elastic-conformance:
     name: Upstream Elastic Conformance & Go SDK v8

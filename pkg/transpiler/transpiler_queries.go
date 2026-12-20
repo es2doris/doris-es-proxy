@@ -3839,7 +3839,7 @@ func (t *Transpiler) compileNestedWithParent(nq *esast.NestedQuery, scoring bool
 			WhereSQL:          "FALSE",
 			SafeWhereSQL:      "FALSE",
 			ScoreSQL:          "0.0",
-			UsesFulltextMatch: inner.UsesFulltextMatch,
+			UsesFulltextMatch: false,
 		}
 	}
 	if parentNctx != nil && parentNctx.nestedPath != "" && strings.HasPrefix(nq.Path, parentNctx.nestedPath+".") {
@@ -3883,7 +3883,7 @@ func (t *Transpiler) compileNestedWithParent(nq *esast.NestedQuery, scoring bool
 		WhereSQL:          whereSQL,
 		SafeWhereSQL:      whereSQL,
 		ScoreSQL:          scoreSQL,
-		UsesFulltextMatch: inner.UsesFulltextMatch,
+		UsesFulltextMatch: false,
 	}
 }
 

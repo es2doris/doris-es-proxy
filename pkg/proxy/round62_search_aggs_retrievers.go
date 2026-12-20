@@ -1910,7 +1910,11 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 		from = *req.From
 	}
 	windowSize := 100
-	if tsr.RankWindowSize != nil && *tsr.RankWindowSize > 0 {
+	if tsr.RankWindowSize != nil {
+		if *tsr.RankWindowSize <= 0 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[text_similarity_reranker] [rank_window_size] must be > 0"
+		}
 		windowSize = *tsr.RankWindowSize
 		if windowSize > 10000 {
 			return nil, http.StatusBadRequest, "illegal_argument_exception",
@@ -2018,6 +2022,17 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	if tsr.MinScore != nil || req.MinScore != nil || req.PostFilter != nil || req.Collapse != nil || len(req.SearchAfter) > 0 {
 		if totMap, okT := hitsEnv["total"].(map[string]any); okT {
 			totMap["value"] = totalAfterPost
+			totMap["relation"] = "eq"
+		}
+	}
+	if thr, hasThr := trackTotalHitsThreshold(req); hasThr {
+		if thr <= 0 {
+			delete(hitsEnv, "total")
+		} else if totMap, okT := hitsEnv["total"].(map[string]any); okT {
+			if tv, okN := toInt64(totMap["value"]); okN && tv > int64(thr) {
+				totMap["value"] = int64(thr)
+				totMap["relation"] = "gte"
+			}
 		}
 	}
 	_ = httpReq

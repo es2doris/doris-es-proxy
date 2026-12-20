@@ -89,7 +89,7 @@ lint:
 	actionlint
 	bash scripts/check-asf-headers.sh
 	bash scripts/check-version-parity.sh
-	shellcheck scripts/*.sh
+	shellcheck scripts/*.sh examples/quickstart.sh
 	GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=10m ./...
 	go -C e2e/sdkconformance vet ./...
 
