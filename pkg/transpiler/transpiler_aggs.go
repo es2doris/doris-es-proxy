@@ -4590,6 +4590,12 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 		case subSpec.Composite != nil && len(subSpec.Composite.Sources) > 0:
 			size := t.maxAggBuckets()
 			var colExprs []string
+			var srcNames []string
+			var sortExprs []string
+			var sortNumerics []bool
+			var sortDescs []bool
+			hasHistogramSrc := false
+			needsTypedOrDescOrder := false
 			var notNullConds []string
 			compFrom := fromClause
 			compExplodeIdx := explodeDepth
@@ -4654,6 +4660,23 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
 						colExprs = append(colExprs, expr)
+						srcNames = append(srcNames, sk)
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.Terms.Order)
+						isNum := (effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble) && srcSpec.Terms.Script == nil
+						if isDesc || isNum {
+							needsTypedOrDescOrder = true
+						}
+						if isNum {
+							if strings.HasPrefix(col, "`_scomp_el_") {
+								sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", col))
+							} else {
+								sortExprs = append(sortExprs, t.sqlNumericColumnRef(effField, nctx))
+							}
+						} else {
+							sortExprs = append(sortExprs, expr)
+						}
+						sortNumerics = append(sortNumerics, isNum)
+						sortDescs = append(sortDescs, isDesc)
 					case srcSpec.DateHistogram != nil:
 						hasMiss := srcSpec.DateHistogram.Missing != nil || srcSpec.DateHistogram.MissingBucket
 						effDHField := srcSpec.DateHistogram.Field
@@ -4692,6 +4715,12 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
 						colExprs = append(colExprs, expr)
+						srcNames = append(srcNames, sk)
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.DateHistogram.Order)
+						sortExprs = append(sortExprs, col)
+						sortNumerics = append(sortNumerics, true)
+						sortDescs = append(sortDescs, isDesc)
+						needsTypedOrDescOrder = true
 					case srcSpec.Histogram != nil:
 						interval := srcSpec.Histogram.Interval
 						if interval <= 0 {
@@ -4736,6 +4765,15 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
 						colExprs = append(colExprs, expr)
+						srcNames = append(srcNames, sk)
+						hasHistogramSrc = true
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.Histogram.Order)
+						if isDesc {
+							needsTypedOrDescOrder = true
+						}
+						sortExprs = append(sortExprs, colDiv)
+						sortNumerics = append(sortNumerics, true)
+						sortDescs = append(sortDescs, isDesc)
 					case srcSpec.GeotileGrid != nil:
 						prec := 7
 						if srcSpec.GeotileGrid.Precision != nil {
@@ -4749,6 +4787,14 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 							notNullConds = append(notNullConds, geoNotNull)
 						}
 						colExprs = append(colExprs, expr)
+						srcNames = append(srcNames, sk)
+						isDesc := compositeSourceOrderIsDescR79(srcSpec.GeotileGrid.Order)
+						if isDesc {
+							needsTypedOrDescOrder = true
+						}
+						sortExprs = append(sortExprs, expr)
+						sortNumerics = append(sortNumerics, false)
+						sortDescs = append(sortDescs, isDesc)
 					}
 				}
 			}
@@ -4762,6 +4808,23 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				if len(notNullConds) > 0 {
 					subWhere = fmt.Sprintf("(%s) AND (%s)", whereClause, strings.Join(notNullConds, " AND "))
 				}
+				orderClause := "`_bucket_key` ASC"
+				if needsTypedOrDescOrder && len(sortExprs) > 0 {
+					orderParts := make([]string, 0, len(sortExprs))
+					for i, se := range sortExprs {
+						dir := "ASC"
+						if sortDescs[i] {
+							dir = "DESC"
+						}
+						orderParts = append(orderParts, fmt.Sprintf("MIN(%s) %s", se, dir))
+					}
+					orderClause = strings.Join(orderParts, ", ")
+				}
+				if !hasHistogramSrc && len(subSpec.Composite.After) > 0 {
+					if tuplePred, okTuple := buildCompositeTypedTupleAfterSQLR79(srcNames, sortExprs, sortNumerics, sortDescs, subSpec.Composite.After); okTuple {
+						subWhere = fmt.Sprintf("(%s) AND (%s)", subWhere, tuplePred)
+					}
+				}
 				compCountExpr := "COUNT(*)"
 				if compExplodeIdx > explodeDepth && nctx == nil {
 					compCountExpr = "COUNT(DISTINCT `_id`)"
@@ -4771,9 +4834,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s "+
-						"GROUP BY `_bucket_key` ORDER BY `_bucket_key` ASC LIMIT %d"+
+						"GROUP BY `_bucket_key` ORDER BY %s LIMIT %d"+
 						") `_agg_sub_%d`",
-					quoteStr(subFull), compKeyExpr, compCountExpr, compFrom, subWhere, size, *subIdx,
+					quoteStr(subFull), compKeyExpr, compCountExpr, compFrom, subWhere, orderClause, size, *subIdx,
 				))
 				if nestedSubs := subSpec.SubAggs(); len(nestedSubs) > 0 {
 					nextKeyExpr := compKeyExpr

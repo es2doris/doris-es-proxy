@@ -1872,7 +1872,7 @@ func (s *Server) computeIndexDiskUsageWithRequestR84(ctx context.Context, r *htt
 			dlsFilter = dlsMap[indexName]
 		}
 		flsRules := s.resolveFLSRulesForRequestR70(r, []string{indexName})
-		flsRule, hasFLS := flsRules[indexName]
+		_, hasFLS := flsRules[indexName]
 		if dlsFilter != nil || hasFLS {
 			filtered := docs[:0]
 			for _, d := range docs {
@@ -1884,7 +1884,6 @@ func (s *Server) computeIndexDiskUsageWithRequestR84(ctx context.Context, r *htt
 				}
 				if hasFLS {
 					d.Source = redactDocMapForFLSR70(d.Source, indexName, []string{indexName}, flsRules)
-					_ = flsRule
 				}
 				filtered = append(filtered, d)
 			}

@@ -431,6 +431,10 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if bd != nil {
 				return bd, true, nil
 			}
+			return nil, true, &painlessExceptionError{
+				exType:  "NumberFormatException",
+				message: fmt.Sprintf("Cannot convert %v to BigDecimal", v0),
+			}
 		}
 		return newPainlessBigDecimal(big.NewInt(0), 0), true, nil
 	case "RoundingMode.valueOf":
@@ -862,6 +866,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if fErr != nil {
 				return "", true, fErr
 			}
+			if cErr := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(formatted), "String.format"); cErr != nil {
+				return "", true, cErr
+			}
 			return formatted, true, nil
 		}
 		return "", true, nil
@@ -1104,13 +1111,23 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return nil, true, err
 			}
 			rawStr := FormatValueSafe(v)
+			if len(rawStr) > MaxPainlessStringBytes {
+				return nil, true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("Json.load input exceeds max length (%d bytes)", MaxPainlessStringBytes),
+				}
+			}
 			dec := json.NewDecoder(strings.NewReader(rawStr))
 			dec.UseNumber()
 			var parsed any
 			if err := dec.Decode(&parsed); err != nil {
 				return nil, true, &painlessExceptionError{exType: "JsonParseException", message: err.Error()}
 			}
-			return normalizeJSONNumbersPainlessR69(parsed), true, nil
+			norm, nErr := normalizeJSONNumbersBoundedR87(parsed, newWalkBudgetR83(), getOrInitEvalBudget(params), "Json.load")
+			if nErr != nil {
+				return nil, true, nErr
+			}
+			return norm, true, nil
 		}
 		return nil, true, nil
 	case "Debug.explain":
@@ -1987,15 +2004,18 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 			if arr, ok := listVal.([]any); ok && len(arr) > 0 {
 				if len(args) >= 2 && strings.TrimSpace(args[1]) != "" {
-					cp := make([]any, len(arr))
-					copy(cp, arr)
-					if err := sortPainlessSliceInPlace(cp, strings.TrimSpace(args[1]), sourceMap, params, depth+1); err != nil {
-						return nil, true, err
+					cmpExpr := strings.TrimSpace(args[1])
+					best := arr[0]
+					for _, it := range arr[1:] {
+						cmp, err := evalPainlessComparatorPair(cmpExpr, it, best, sourceMap, params, depth+1)
+						if err != nil {
+							return nil, true, err
+						}
+						if (fnName == "Collections.min" && cmp < 0) || (fnName == "Collections.max" && cmp > 0) {
+							best = it
+						}
 					}
-					if fnName == "Collections.min" {
-						return cp[0], true, nil
-					}
-					return cp[len(cp)-1], true, nil
+					return best, true, nil
 				}
 				best := arr[0]
 				for _, it := range arr[1:] {

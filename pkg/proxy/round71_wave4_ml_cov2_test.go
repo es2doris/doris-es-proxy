@@ -1770,10 +1770,10 @@ func TestRound71Wave4_MLCov2_MLSearchAggsAndOpenSearchWire(t *testing.T) {
 			map[string]any{"_score": int(4)},
 		},
 	}
-	applySearchPipelineResponseProcessorsR71([]any{
+	applySearchPipelineResponseProcessorsWithBodyR75([]any{
 		map[string]any{"rename_field": map[string]any{"field": "old_f", "target_field": "new_f"}},
 		map[string]any{"normalization-processor": map[string]any{}},
-	}, hitsWrap)
+	}, nil, hitsWrap)
 	normalizeSearchHitScoresR71(hitsWrap, nil)
 	normalizeSearchHitScoresR71(hitsWrap, []any{map[string]any{"_id": "1"}})
 	renameQueryMapFieldR71([]any{map[string]any{"field": "old_f"}}, "old_f", "new_f")

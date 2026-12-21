@@ -93,7 +93,7 @@ func TestRound81_ESQL_SQL_EQL_PushdownSoundness(t *testing.T) {
 
 	// buildEQLPushdownQueryR79 pushes event.category when category != "any" even without where clause.
 	astCat := &eqlQueryAST{single: eqlStageSpec{category: "process"}}
-	if catQ := buildEQLPushdownQueryR79(srv, context.Background(), "r81_eql", astCat); catQ == nil {
+	if catQ := buildEQLPushdownQueryWithCatFieldR82(srv, context.Background(), "r81_eql", astCat, "event.category", nil); catQ == nil {
 		t.Fatalf("expected event.category pushdown filter on bare category EQL stage")
 	}
 

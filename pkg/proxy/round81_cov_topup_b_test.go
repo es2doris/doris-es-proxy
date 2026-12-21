@@ -1613,7 +1613,7 @@ func TestRound81TopB_R63MemBackendEvalAndSQL(t *testing.T) {
 	if jl := evalDorisJSONLengthR66Mem(row, "`json_doc`", "'$.nums'"); jl != int64(3) {
 		t.Fatalf("expected 3 from JSON_LENGTH, got %v", jl)
 	}
-	if !hasNullArithmeticOperandMemoR63Mem(row, "`missing_num` + 5", map[string]bool{}) {
+	if !hasNullArithmeticOperandMemoR63MemRowR85(row, "`missing_num` + 5", map[string]bool{}, 0, newMemExprEvalMemoR85()) {
 		t.Fatal("expected null arithmetic operand detected")
 	}
 	if !hasNullScalarCallOperandMemoR64Mem(row, "CAST(`missing_str` AS BIGINT)", map[string]bool{}) {

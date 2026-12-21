@@ -177,11 +177,11 @@ func BuildIPv6PrefixMaskWhereSQL(colExpr, cidr string) (string, bool) {
 		expChunk := uint32(ip16[i*4])<<24 | uint32(ip16[i*4+1])<<16 | uint32(ip16[i*4+2])<<8 | uint32(ip16[i*4+3])
 		subExpr := fmt.Sprintf("SUBSTRING(%s, %d, 8)", hex32, i*8+1)
 		if rem >= 32 {
-			conds = append(conds, fmt.Sprintf("(CAST(CONV(%s, 16, 10) AS BIGINT) & %d) = %d", subExpr, int64(0xffffffff), int64(expChunk)))
+			conds = append(conds, fmt.Sprintf("(TRY_CAST(CONV(%s, 16, 10) AS BIGINT) & %d) = %d", subExpr, int64(0xffffffff), int64(expChunk)))
 		} else {
 			mask32 := uint32(0xffffffff) << (32 - rem)
 			expected32 := expChunk & mask32
-			conds = append(conds, fmt.Sprintf("(CAST(CONV(%s, 16, 10) AS BIGINT) & %d) = %d", subExpr, int64(mask32), int64(expected32)))
+			conds = append(conds, fmt.Sprintf("(TRY_CAST(CONV(%s, 16, 10) AS BIGINT) & %d) = %d", subExpr, int64(mask32), int64(expected32)))
 		}
 	}
 	return "(" + strings.Join(conds, " AND ") + ")", true

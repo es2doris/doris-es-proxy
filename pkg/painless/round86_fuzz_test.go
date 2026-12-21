@@ -26,6 +26,8 @@ func FuzzRound86_DAGBudgetStringAmplificationAndSplitCaps(f *testing.F) {
 	f.Add("abc,def,ghi", ",", "1.5", int64(3), int32(2))
 	f.Add(`a\b$c`, "", "-1.0", int64(10), int32(3000))
 	f.Add("00112233", ":", "1e309", int64(0), int32(-5000))
+	f.Add("%1$999999s", "", "NaN", int64(5), int32(0))
+	f.Add("UT+05:30:15", ":", "+020030", int64(2), int32(1))
 
 	f.Fuzz(func(t *testing.T, input, delim, numStr string, depth int64, scale int32) {
 		if len(input) > 256 || len(delim) > 16 || len(numStr) > 64 {
@@ -52,5 +54,7 @@ func FuzzRound86_DAGBudgetStringAmplificationAndSplitCaps(f *testing.F) {
 		_, _ = Eval(nil, `return Matcher.quoteReplacement(params.s);`, map[string]any{"s": input})
 		_ = math.IsNaN(math.Ldexp(1.0, int(scale)))
 		_, _ = parseISO8601DurationPainless("PT1." + numStr + "S")
+		_, _ = safePainlessSprintfR77(input, []any{numStr, depth})
+		_ = parseZoneLocationPainless(input)
 	})
 }

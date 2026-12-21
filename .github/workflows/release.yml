@@ -60,9 +60,12 @@ jobs:
           go-version: stable
 
       - name: Build cross-platform release archives
-        env:
-          VERSION: ${{ github.ref_name }}
         run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/doris-es-proxy/main.go | head -n1)"
+          fi
           mkdir -p dist
           for os in linux darwin; do
             for arch in amd64 arm64; do
@@ -158,11 +161,10 @@ jobs:
           subject-digest: ${{ steps.build_image.outputs.digest }}
           push-to-registry: true
 
-      - name: Push Helm Chart to GHCR OCI & Upload Release Asset (on tag push)
+      - name: Push Helm Chart to GHCR OCI (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
           if ! compgen -G "dist/charts/doris-es-proxy-*.tgz" >/dev/null; then
@@ -172,7 +174,6 @@ jobs:
           fi
           echo "${GHCR_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           helm push dist/charts/doris-es-proxy-*.tgz "oci://ghcr.io/${REPO_LOWER}/charts"
-          gh release upload "${GITHUB_REF_NAME}" dist/charts/doris-es-proxy-*.tgz --clobber
 
       - name: Attest Helm Chart Provenance
         if: startsWith(github.ref, 'refs/tags/v')

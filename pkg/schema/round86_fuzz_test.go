@@ -26,6 +26,7 @@ func FuzzRound86_ShredderAllTextAndUnsignedLong(f *testing.F) {
 	f.Add("hello", "world", 5)
 	f.Add("", "longervalue", 3)
 	f.Add("unicode-café", "x", 0)
+	f.Add("abcdefg", "1234567890", 4)
 
 	f.Fuzz(func(t *testing.T, v1, v2 string, ignoreAbove int) {
 		if len(v1) > 256 || len(v2) > 256 {
@@ -39,14 +40,16 @@ func FuzzRound86_ShredderAllTextAndUnsignedLong(f *testing.F) {
 		}
 		sch := &IndexSchema{
 			Fields: map[string]FieldBinding{
-				"a":   {ESType: "keyword", IgnoreAbove: ignoreAbove},
-				"b.c": {ESType: "text"},
+				"a":    {ESType: "keyword", IgnoreAbove: ignoreAbove},
+				"b.c":  {ESType: "text"},
+				"flat": {ESType: "flattened", IgnoreAbove: ignoreAbove},
 			},
 		}
 		var sb strings.Builder
 		collectAllTextWithSchema(map[string]any{
-			"a": v1,
-			"b": map[string]any{"c": []any{v2, nil, 123}},
+			"a":    v1,
+			"b":    map[string]any{"c": []any{v2, nil, 123}},
+			"flat": map[string]any{"sub": v1, "nested": map[string]any{"leaf": v2}},
 		}, sch, nil, &sb)
 	})
 }

@@ -502,6 +502,17 @@ func (s *Server) serveMVTRound63(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	rawMVTTargets := s.resolveTargetIndices(rawIndex)
+	if len(rawMVTTargets) > 0 {
+		var okAuth bool
+		if _, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, rawMVTTargets, []string{"manage"}); !okAuth {
+			return
+		}
+	} else if !s.checkItemRBACR68(r, rawIndex, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/search] is unauthorized for [%s]", rawIndex))
+		return
+	}
 	targets, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex)
 	if !ok {
 		return
@@ -1493,6 +1504,17 @@ func (s *Server) serveILMRemovePolicyRound63(w http.ResponseWriter, r *http.Requ
 	rawIndex := strings.TrimSpace(r.PathValue("index"))
 	if rawIndex == "" {
 		writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: index is missing;")
+		return
+	}
+	rawILMTargets := s.resolveTargetIndices(rawIndex)
+	if len(rawILMTargets) > 0 {
+		var okAuth bool
+		if _, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, rawILMTargets, []string{"manage"}); !okAuth {
+			return
+		}
+	} else if !s.checkItemRBACR68(r, rawIndex, []string{"manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/ilm/remove] is unauthorized for [%s]", rawIndex))
 		return
 	}
 	targets, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex)
@@ -3371,18 +3393,6 @@ func validateESQLBodyFieldsRound63(body map[string]any) (string, bool) {
 		}
 	}
 	return "", true
-}
-
-func executeESQLLookupJoinStageRound63(
-	s *Server,
-	w http.ResponseWriter,
-	r *http.Request,
-	st string,
-	rows []map[string]any,
-	colOrder []string,
-	colTypes map[string]string,
-) ([]map[string]any, []string, map[string]string, bool) {
-	return executeESQLLookupJoinStageWithBodyRound63(s, w, r, nil, st, rows, colOrder, colTypes)
 }
 
 func extractInlineLookupTableDocsRound63(body map[string]any, tableName string) ([]map[string]any, map[string]string, []string, bool) {

@@ -1843,6 +1843,10 @@ func (s *Server) prepareAutoCreateTargetRound58(ctx context.Context, rawTarget s
 			dsMeta["lifecycle"] = tplLC
 		}
 		if _, exists := s.dataStreams[target]; !exists {
+			if len(s.dataStreams) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				return http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of data streams exceeded"
+			}
 			s.dataStreams[target] = dsMeta
 		} else {
 			dsMeta = s.dataStreams[target]

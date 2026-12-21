@@ -29,6 +29,8 @@ func FuzzRound86_APIKeyDescriptorIntersectionAndTasksRBAC(f *testing.F) {
 	f.Add("*", ".security-7", "read", true)
 	f.Add("logs-*", "logs-2026", "write", false)
 	f.Add(".security-7", ".security-7", "read", false)
+	f.Add("*", ".search-applications*", "read", false)
+	f.Add("app-*", ".kibana*", "manage", true)
 
 	f.Fuzz(func(t *testing.T, ownerPat, reqPat, priv string, reqAR bool) {
 		if len(ownerPat) > 64 || len(reqPat) > 64 || len(priv) > 32 {
@@ -85,6 +87,7 @@ func FuzzRound86_BackfillCursorStreamLoadStateAndCacheGenFence(f *testing.F) {
 	f.Add(`{"_id":"1","_routing":"r1"}`, "2 weeks", "a / b * c")
 	f.Add(`{"_id":"1","_routing":""}`, "2 quarters", "a % b * c")
 	f.Add(`not-json`, "1d", "10 / 2 * 3")
+	f.Add(`{"_id":"2","_routing":"r2"}`, "500milliseconds", "CASE WHEN 'a''b' = 'x' THEN a * b ELSE c END / b")
 
 	f.Fuzz(func(t *testing.T, rawJSON, interval, expr string) {
 		if len(rawJSON) > 256 || len(interval) > 32 || len(expr) > 128 {
@@ -92,6 +95,7 @@ func FuzzRound86_BackfillCursorStreamLoadStateAndCacheGenFence(f *testing.F) {
 		}
 		_ = bytesHasTopLevelNonEmptyRoutingR86([]byte(rawJSON))
 		_, _, _ = parseBucketDateIntervalR74(interval)
+		_, _, _ = splitTopLevelMulDivModR86(expr)
 		_ = evalNumericExprMemoR85(map[string]any{"a": 10.0, "b": 3.0, "c": 2.0}, expr, 0, newMemExprEvalMemoR85())
 	})
 }

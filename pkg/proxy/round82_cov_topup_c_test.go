@@ -255,20 +255,32 @@ func TestRound82TopupC_DocCrudBulk_CoalescerFlushErrPostPrune(t *testing.T) {
 		t.Fatalf("expected 200 on UpdateDoc without redundant FlushTable, got %d %s", rec.Code, rec.Body.String())
 	}
 
-	bk.mu.Lock()
-	bk.injectOn = true
-	bk.mu.Unlock()
+	injectBoom := func(idxName string) {
+		s.mu.RLock()
+		tbl := s.indices[idxName].DorisTable
+		s.mu.RUnlock()
+		sh := s.coalescer.getOrCreateShard(tbl)
+		sh.mu.Lock()
+		sh.batch = &coalesceBatch{
+			submissions: []*coalesceSubmission{{data: []byte(`{"_id":"__r82tc_boom__"}` + "\n")}},
+			totalBytes:  25,
+		}
+		sh.mu.Unlock()
+	}
 
-	// handlePutDoc postPruneDup FlushTable error (L574-579)
+	// handlePutDoc postPruneDup sync StreamLoad flush error
+	injectBoom("r82tc_dup1")
 	if rec := r82tcReq(t, h, http.MethodPut, "/r82tc_dup1/_doc/1", `{"k":"a2"}`); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 on PutDoc postPrune FlushTable fail, got %d %s", rec.Code, rec.Body.String())
 	}
-	// handleBulk single-table postPruneDup FlushTable error (L5690-5697)
+	// handleBulk single-table postPruneDup sync StreamLoad flush error
+	injectBoom("r82tc_dup1")
 	singleBulk := "{\"index\":{\"_index\":\"r82tc_dup1\",\"_id\":\"1\"}}\n{\"k\":\"a3\"}\n"
 	if rec := r82tcReq(t, h, http.MethodPost, "/_bulk", singleBulk); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 on single-table bulk postPrune FlushTable fail, got %d %s", rec.Code, rec.Body.String())
 	}
-	// handleBulk multi-table postPruneDup FlushTable error (L5698-5700)
+	// handleBulk multi-table postPruneDup sync StreamLoad flush error
+	injectBoom("r82tc_dup1")
 	multiBulk := "{\"index\":{\"_index\":\"r82tc_dup1\",\"_id\":\"1\"}}\n{\"k\":\"a4\"}\n{\"index\":{\"_index\":\"r82tc_dup2\",\"_id\":\"1\"}}\n{\"k\":\"c2\"}\n"
 	if rec := r82tcReq(t, h, http.MethodPost, "/_bulk", multiBulk); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"errors":true`) {
 		t.Fatalf("expected 200 with item errors on multi-table bulk postPrune FlushTable fail, got %d %s", rec.Code, rec.Body.String())

@@ -120,7 +120,7 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 	})
 
 	t.Run("CloneValueWalkAllTypes", func(t *testing.T) {
-		if _, err := cloneValueWalkRound60("x", make(map[cycleNodeKeyRound60]bool), 513); !errors.Is(err, ErrSelfReferencingIterable) {
+		if _, err := cloneValueWalkBudgetRound60("x", make(map[cycleNodeKeyRound60]bool), 513, newWalkBudgetR83()); !errors.Is(err, ErrSelfReferencingIterable) {
 			t.Fatalf("expected depth overflow error, got %v", err)
 		}
 		var nilOpt *painlessOptional

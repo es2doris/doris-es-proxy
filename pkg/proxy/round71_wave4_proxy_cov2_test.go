@@ -1601,8 +1601,8 @@ func TestRound71Wave4_ProxyCov2_UnitPureHelpersAllFiles(t *testing.T) {
 	_ = encodeGeotile(37.77, -122.41, 35)
 	_ = encodeGeotile(37.77, -122.41, 5)
 
-	_ = docMatchesNonScriptClauseNoSpatialR64(nil, map[string]any{"sp": map[string]any{"a": 1.0}}, nil)
-	_ = docMatchesNonScriptClauseNoSpatialR64(nil, map[string]any{"sp": map[string]any{"a": 1.0}}, &esast.Query{SparseVector: &esast.SparseVectorQuerySpec{Field: "sp", QueryVector: map[string]float64{"a": 1.0}}})
+	_ = docMatchesNonScriptClauseNoSpatialWithServerR77(nil, nil, map[string]any{"sp": map[string]any{"a": 1.0}}, nil)
+	_ = docMatchesNonScriptClauseNoSpatialWithServerR77(nil, nil, map[string]any{"sp": map[string]any{"a": 1.0}}, &esast.Query{SparseVector: &esast.SparseVectorQuerySpec{Field: "sp", QueryVector: map[string]float64{"a": 1.0}}})
 
 	_ = sampleDocsForSampler(nil, esast.AggSpec{Sampler: &esast.SamplerAggSpec{}}, nil)
 	_ = sampleDocsForSampler([]runtimeMatchedDoc{{hit: HitRow{ID: "1", Score: 1}}, {hit: HitRow{ID: "2", Score: 2}}, {hit: HitRow{ID: "3", Score: 3}}}, esast.AggSpec{Sampler: &esast.SamplerAggSpec{ShardSize: 2}}, nil)

@@ -3943,6 +3943,7 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 		if len(args) == 1 {
 			return false, true, nil
 		}
+		budget := getOrInitEvalBudget(params)
 		changed := false
 		for i := 1; i < len(args); i++ {
 			ev, errE := evalArg(i)
@@ -3952,11 +3953,31 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			if i == 1 && len(args) == 2 {
 				if arr, isArr := ev.([]any); isArr {
 					if len(arr) > 0 {
+						totalLen := int64(len(slice)) + int64(len(arr))
+						if totalLen > int64(MaxPainlessSliceItems) {
+							return nil, true, &painlessExceptionError{
+								exType:  "IllegalArgumentException",
+								message: fmt.Sprintf("Collections.addAll length %d exceeds maximum (%d)", totalLen, MaxPainlessSliceItems),
+							}
+						}
+						if errB := chargeBoundedSliceAllocationR78(budget, int(totalLen), "Collections.addAll"); errB != nil {
+							return nil, true, errB
+						}
 						slice = append(slice, arr...)
 						changed = true
 					}
 					break
 				}
+			}
+			totalLen := int64(len(slice)) + 1
+			if totalLen > int64(MaxPainlessSliceItems) {
+				return nil, true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("Collections.addAll length %d exceeds maximum (%d)", totalLen, MaxPainlessSliceItems),
+				}
+			}
+			if errB := chargeBoundedSliceAllocationR78(budget, 1, "Collections.addAll"); errB != nil {
+				return nil, true, errB
 			}
 			slice = append(slice, ev)
 			changed = true

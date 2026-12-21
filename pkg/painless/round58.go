@@ -777,12 +777,21 @@ func applyUnaryMathDoubleRound58(fnName string, f float64) float64 {
 func applyBinaryMathDoubleRound58(fnName string, f1, f2 float64) float64 {
 	switch fnName {
 	case "Math.pow":
+		if math.IsNaN(f2) || (math.Abs(f1) == 1.0 && math.IsInf(f2, 0)) {
+			return math.NaN()
+		}
 		return math.Pow(f1, f2)
 	case "Math.hypot":
 		return math.Hypot(f1, f2)
 	case "Math.atan2":
 		return math.Atan2(f1, f2)
 	case "Math.nextAfter":
+		if math.IsNaN(f1) || math.IsNaN(f2) {
+			return math.NaN()
+		}
+		if f1 == f2 {
+			return f2
+		}
 		return math.Nextafter(f1, f2)
 	case "Math.IEEEremainder":
 		return math.Remainder(f1, f2)

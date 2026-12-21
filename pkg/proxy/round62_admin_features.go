@@ -597,18 +597,6 @@ func (s *Server) resolveAnalyzeFieldTargetCheckedR63Admin(
 	return "standard", "", nil
 }
 
-func (s *Server) resolveAnalyzeFieldTargetR62Admin(
-	ctx context.Context,
-	idxName, fieldPath string,
-	cfg *analysis.IndexAnalysisConfig,
-) (analyzer string, normalizer string) {
-	an, norm, err := s.resolveAnalyzeFieldTargetCheckedR63Admin(ctx, idxName, fieldPath, cfg, nil, 0)
-	if err != nil {
-		return "standard", ""
-	}
-	return an, norm
-}
-
 func parseAnalyzeTextsR62Admin(rawText any) ([]string, error) {
 	switch tv := rawText.(type) {
 	case nil:

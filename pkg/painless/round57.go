@@ -1577,14 +1577,6 @@ func painlessJavaObjectEqualsWithBudget(a, b any, sourceMap, params map[string]a
 // F24: Java 8+ String/Pattern.split & Matcher.appendReplacement Semantics
 // ---------------------------------------------------------------------------
 
-func javaSplitEmptyPatternRound57(s string, limit int) []any {
-	out, err := javaSplitEmptyPatternBoundedR86(s, limit, nil)
-	if err != nil {
-		return nil
-	}
-	return out
-}
-
 func javaSplitEmptyPatternBoundedR86(s string, limit int, budget *evalBudget) ([]any, error) {
 	if s == "" {
 		if err := chargeBoundedSliceAllocationR78(budget, 1, "String[]"); err != nil {
@@ -1640,14 +1632,6 @@ func javaSplitEmptyPatternBoundedR86(s string, limit int, budget *evalBudget) ([
 		out = append(out, "")
 	}
 	return out, nil
-}
-
-func javaRegexSplitRound57(re *regexp.Regexp, s string, limit int) []any {
-	out, err := javaRegexSplitBoundedR86(re, s, limit, nil)
-	if err != nil {
-		return nil
-	}
-	return out
 }
 
 func javaRegexSplitBoundedR86(re *regexp.Regexp, s string, limit int, budget *evalBudget) ([]any, error) {
@@ -1947,10 +1931,6 @@ func findBoundedSubmatchIndicesR85(re *regexp.Regexp, s string, firstOnly bool, 
 		}
 	}
 	return locs, nil
-}
-
-func applyJavaMatcherReplacement(re *regexp.Regexp, s, repl string, firstOnly bool) (string, error) {
-	return applyJavaMatcherReplacementBudgeted(re, s, repl, firstOnly, nil)
 }
 
 func applyJavaMatcherReplacementBudgeted(re *regexp.Regexp, s, repl string, firstOnly bool, budget *evalBudget) (string, error) {

@@ -74,7 +74,7 @@ func TestRound77_Doris41_CollectListBoundBoxplotHAVINGAndANNOrder(t *testing.T) 
 	if !strings.Contains(plan.AggsSQL, "HAVING COUNT(`f__latency`) > 0") {
 		t.Fatalf("expected HAVING COUNT(`f__latency`) > 0 on boxplot & grouped MAD, got: %s", plan.AggsSQL)
 	}
-	if !strings.Contains(plan.AggsSQL, "IPV4_NUM_TO_STRING(CAST((CAST(CONV(RIGHT(") || !strings.Contains(plan.AggsSQL, "IS NOT NULL") {
+	if !strings.Contains(plan.AggsSQL, "IPV4_NUM_TO_STRING(TRY_CAST((TRY_CAST(CONV(RIGHT(") || !strings.Contains(plan.AggsSQL, "IS NOT NULL") {
 		t.Fatalf("expected ip_prefix is_ipv6:false to compute IPv4 prefix from low 32 bits, got: %s", plan.AggsSQL)
 	}
 	if strings.Contains(plan.AggsSQL, "= '00000000000000000000FFFF'") {

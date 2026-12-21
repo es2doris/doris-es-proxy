@@ -53,7 +53,9 @@ jobs:
         run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o doris-es-proxy ./cmd/doris-es-proxy
 
       - name: Test fast packages with race detector
-        run: CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 -timeout 20m ./cmd/... ./pkg/analysis ./pkg/compliance ./pkg/esast ./pkg/painless ./pkg/saferegex ./pkg/schema ./pkg/spatial ./pkg/transpiler ./e2e
+        run: |
+          mapfile -t NON_PROXY_PKGS < <(go list ./... | grep -v '/pkg/proxy$')
+          CONFORMANCE_CACHE_DIR=/nonexistent go test -race -count=1 -timeout 20m "${NON_PROXY_PKGS[@]}"
 
       - name: Test proxy package with race detector
         run: CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
@@ -76,11 +78,12 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.4%)
+      - name: Merged coverage gate (>= 97.5%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
-          CONFORMANCE_CACHE_DIR=/nonexistent go test -cover -coverpkg=./... -count=1 -timeout 20m ./cmd/... ./pkg/analysis ./pkg/compliance ./pkg/esast ./pkg/painless ./pkg/saferegex ./pkg/schema ./pkg/spatial ./pkg/transpiler ./e2e -args -test.gocoverdir=/tmp/covdata
+          mapfile -t NON_PROXY_PKGS < <(go list ./... | grep -v '/pkg/proxy$')
+          CONFORMANCE_CACHE_DIR=/nonexistent go test -cover -coverpkg=./... -count=1 -timeout 20m "${NON_PROXY_PKGS[@]}" -args -test.gocoverdir=/tmp/covdata
           CONFORMANCE_CACHE_DIR=/nonexistent go test -p 1 -cover -coverpkg=./... -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy -args -test.gocoverdir=/tmp/covdata
           go tool covdata textfmt -i=/tmp/covdata -o=coverage.out
           TOTAL_LINE=$(go tool cover -func=coverage.out | tail -1)
@@ -95,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.4) { printf "Coverage %.1f%% is below 97.4%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.5) { printf "Coverage %.1f%% is below 97.5%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -210,6 +213,7 @@ jobs:
 
       - name: Verify CLI subcommands (version, transpile, ddl)
         run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/doris-es-proxy ./cmd/doris-es-proxy
           ./bin/doris-es-proxy version
           echo '{"query":{"dis_max":{"queries":[{"match":{"name":"orders"}}]}},"aggs":{"top":{"top_hits":{"size":1}}}}' \
             | ./bin/doris-es-proxy transpile --index table_search_index
@@ -242,10 +246,21 @@ jobs:
             echo "Unexpected API_KEY env when auth.existingSecretAuthType=basic"
             exit 1
           fi
-          APIKEY_SECRET_OUT="$(helm template test-apikey-secret deploy/helm/doris-es-proxy --set auth.existingSecret=apikey-auth --set auth.existingSecretAuthType=apikey)"
+          APIKEY_SECRET_OUT="$(helm template test-apikey-secret deploy/helm/doris-es-proxy --set auth.existingSecret=apikey-auth --set auth.existingSecretAuthType=apikey --set serviceMonitor.enabled=true --set auth.existingSecretBasicAuthUserKey=u)"
           printf '%s\n' "$APIKEY_SECRET_OUT" | grep -q -- 'name: API_KEY'
           if printf '%s\n' "$APIKEY_SECRET_OUT" | grep -q -- 'name: BASIC_AUTH_USER'; then
             echo "Unexpected BASIC_AUTH_USER env when auth.existingSecretAuthType=apikey"
+            exit 1
+          fi
+          if printf '%s\n' "$APIKEY_SECRET_OUT" | grep -q -- 'basicAuth:'; then
+            echo "Unexpected ServiceMonitor basicAuth when auth.existingSecretAuthType=apikey"
+            exit 1
+          fi
+          BOTH_SECRET_OUT="$(helm template test-both-secret deploy/helm/doris-es-proxy --set auth.existingSecret=both-auth --set auth.existingSecretAuthType=both --set serviceMonitor.enabled=true)"
+          printf '%s\n' "$BOTH_SECRET_OUT" | grep -q -- 'name: BASIC_AUTH_USER'
+          printf '%s\n' "$BOTH_SECRET_OUT" | grep -q -- 'name: API_KEY'
+          if helm template test-doris-conflict deploy/helm/doris-es-proxy --set doris.existingSecret=custom-doris --set doris.password=conflict >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject doris.existingSecret combined with inline doris.password"
             exit 1
           fi
           OS_OUT="$(helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.enabled=true --set tls.existingSecret=proxy-tls --set serviceMonitor.enabled=true --set auth.existingSecret=custom-auth --set doris.existingSecret=custom-doris --set doris.storeRowColumn=false)"
@@ -321,9 +336,6 @@ jobs:
           CONFORMANCE_SUMMARY_MD="$GITHUB_STEP_SUMMARY" \
           CONFORMANCE_OUT_JSON="/tmp/conformance-scorecard.json" \
             go test -p 1 -race -count=1 -timeout 20m -v -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/compliance -run 'TestUpstream|TestSpecSchemaValidatorLiveUpstreamSchema'
-
-      - name: Vet official Go SDK v8 conformance module
-        run: go -C e2e/sdkconformance vet ./...
 
       - name: Run official elastic/go-elasticsearch/v8 conformance suite
         run: go -C e2e/sdkconformance test -race -count=1 -v ./...

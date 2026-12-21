@@ -2130,7 +2130,7 @@ func (s *Server) handlePutMappingR61CRUD(w http.ResponseWriter, r *http.Request)
 				writeESError(w, http.StatusBadRequest, et, er)
 				return
 			}
-			if !s.explicitTargetESVersion {
+			if !s.hasExplicitTargetESVersion() {
 				mergedRT := effectiveRuntimeMappings(oldSchema, spec.Runtime)
 				if _, err := TopoSortRuntimeMappingsRound61(mergedRT); err != nil {
 					s.mu.RUnlock()

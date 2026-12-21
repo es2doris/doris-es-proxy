@@ -1728,7 +1728,7 @@ func TestRound59_TranspilerHooksUnitCoverage(t *testing.T) {
 	}
 	var negQ esast.Query
 	_ = json.Unmarshal([]byte(`{"script_score":{"query":{"match_all":{}},"script":{"source":"-2.0"}}}`), &negQ)
-	if err := validateCustomSearchScoresOnRuntimeHitsRound59(nil, &negQ, []HitRow{{ID: "1", Score: 1.0, Source: json.RawMessage(`{"x":1}`)}}); err == nil {
+	if err := validateCustomSearchScoresOnRuntimeHitsWithServerR77(nil, nil, &negQ, []HitRow{{ID: "1", Score: 1.0, Source: json.RawMessage(`{"x":1}`)}}); err == nil {
 		t.Fatalf("expected runtime hits validator to reject negative script_score")
 	}
 	if err := validateCustomSearchScoresOnSQLHitsRound59(&negQ, []HitRow{{ID: "1", Score: -0.5}}); err == nil {

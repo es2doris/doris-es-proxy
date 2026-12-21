@@ -86,6 +86,7 @@ func TestRound71EcosystemWorkflows(t *testing.T) {
 	client := &http.Client{Timeout: 15 * time.Second}
 
 	t.Run("Grafana_TimeSeries_Discovery_Aggs_And_MSearch", func(t *testing.T) {
+		t.Parallel()
 		_, ts := newR71EcosystemServer(t, false)
 		code, _, _, raw := doR71EcoHTTP(t, client, ts.URL, http.MethodPut, "/metrics-grafana", `{
 			"mappings": {
@@ -183,6 +184,7 @@ func TestRound71EcosystemWorkflows(t *testing.T) {
 	})
 
 	t.Run("Vector_Gzip_Bulk_DataStream_And_ES8_ES9_Negotiation", func(t *testing.T) {
+		t.Parallel()
 		_, ts := newR71EcosystemServer(t, false)
 
 		if c, _, _, r := doR71EcoHTTP(t, client, ts.URL, http.MethodPut, "/_index_template/vector_logs_tpl", `{
@@ -276,6 +278,7 @@ func TestRound71EcosystemWorkflows(t *testing.T) {
 	})
 
 	t.Run("Kibana_SavedObjects_OptimisticConcurrency_AsyncSearch_PIT_And_Privileges", func(t *testing.T) {
+		t.Parallel()
 		_, ts := newR71EcosystemServer(t, false)
 		if c, _, _, r := doR71EcoHTTP(t, client, ts.URL, http.MethodPut, "/.kibana", `{
 			"mappings": {"properties": {"type": {"type": "keyword"}, "title": {"type": "text"}, "order": {"type": "integer"}}}
@@ -355,6 +358,7 @@ func TestRound71EcosystemWorkflows(t *testing.T) {
 	})
 
 	t.Run("Logstash_Filebeat_Components_ILM_Rollover_And_Ingest", func(t *testing.T) {
+		t.Parallel()
 		_, ts := newR71EcosystemServer(t, false)
 		if c, _, _, r := doR71EcoHTTP(t, client, ts.URL, http.MethodPut, "/_component_template/beat_common_comp", `{
 			"template": {"mappings": {"properties": {"@timestamp": {"type": "date"}, "host": {"type": "keyword"}, "msg": {"type": "text"}}}}
@@ -410,6 +414,7 @@ func TestRound71EcosystemWorkflows(t *testing.T) {
 	})
 
 	t.Run("OpenMetadata_DataHub_OpenSearchMode_ISM_SQL_And_AliasSwap", func(t *testing.T) {
+		t.Parallel()
 		_, ts := newR71EcosystemServer(t, true)
 
 		code, hsDoc, hdr, raw := doR71EcoHTTP(t, client, ts.URL, http.MethodGet, "/", "", nil)

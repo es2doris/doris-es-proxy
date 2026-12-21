@@ -118,14 +118,6 @@ func normalizeSubScoresR72(raw []float64, technique string) []float64 {
 	}
 }
 
-func combineHybridDocScoresR72(scores []float64, weights []float64, technique string) float64 {
-	present := make([]bool, len(scores))
-	for i := range scores {
-		present[i] = true
-	}
-	return combineHybridDocScoresWithPresenceR73(scores, present, weights, technique, 60, nil)
-}
-
 func combineHybridDocScoresWithPresenceR73(scores []float64, present []bool, weights []float64, technique string, rankConstant int, ranks []int) float64 {
 	if len(scores) == 0 {
 		return 0
@@ -377,7 +369,7 @@ func (s *Server) executeHybridQuerySearchR72(
 	if from+size > windowSize {
 		windowSize = from + size
 	}
-	if hyb.PaginationDepth != nil && *hyb.PaginationDepth > windowSize {
+	if hyb.PaginationDepth != nil {
 		windowSize = *hyb.PaginationDepth
 	}
 	if windowSize > 10000 {
@@ -1917,6 +1909,7 @@ func (s *Server) executeRuleRetrieverSearchR74(
 			missingPinned = append(missingPinned, pid)
 		}
 	}
+	addedMissingPinnedR87 := 0
 	if len(missingPinned) > 0 {
 		pinSize := len(missingPinned)
 		if len(targets) > 1 {
@@ -1941,7 +1934,11 @@ func (s *Server) executeRuleRetrieverSearchR74(
 			for _, hm := range extractSearchResponseHitsR72(pinResp) {
 				if hm != nil {
 					if id, _ := hm["_id"].(string); id != "" && !excludedSet[id] {
-						pinnedByID[hitKey(hm)] = hm
+						hk := hitKey(hm)
+						if _, existed := pinnedByID[hk]; !existed {
+							addedMissingPinnedR87++
+						}
+						pinnedByID[hk] = hm
 					}
 				}
 			}
@@ -1955,7 +1952,6 @@ func (s *Server) executeRuleRetrieverSearchR74(
 	sort.Strings(sortedPinKeys)
 	addedPinKeys := make(map[string]bool, len(sortedPinKeys))
 	combined := make([]map[string]any, 0, len(pinnedIDs)+len(organicHits))
-	addedPinned := 0
 	for _, pid := range pinnedIDs {
 		suffix := "\x00" + pid
 		for _, k := range sortedPinKeys {
@@ -1966,7 +1962,6 @@ func (s *Server) executeRuleRetrieverSearchR74(
 				if hm := pinnedByID[k]; hm != nil {
 					addedPinKeys[k] = true
 					combined = append(combined, hm)
-					addedPinned++
 				}
 			}
 		}
@@ -1981,11 +1976,8 @@ func (s *Server) executeRuleRetrieverSearchR74(
 			}
 		}
 	}
-	totalCount = totalCount - int64(excludedFound)
+	totalCount = totalCount - int64(excludedFound) + int64(addedMissingPinnedR87)
 	if totalCount < int64(len(combined)) {
-		totalCount = int64(len(combined))
-	}
-	if addedPinned > 0 && len(missingPinned) > 0 && totalCount == int64(len(combined)-len(pinnedByID)) {
 		totalCount = int64(len(combined))
 	}
 

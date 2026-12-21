@@ -842,7 +842,7 @@ func TestRound70Cov_AdminOps_ModulesIngest(t *testing.T) {
 		t.Fatalf("expected 400 for non-TSDB index in ES8 mode, got %d", code)
 	}
 	s.explicitTargetESVerAtomic.Store(false)
-	s.explicitTargetESVersion = false
+	s.explicitTargetESVerAtomic.Store(false)
 
 	// 4. resolveAuthorizedTermsEnumTargetsAndFiltersR66
 	if tgts, _ := s.resolveAuthorizedTermsEnumTargetsAndFiltersR66(nil, "", nil, nil, "f"); tgts != nil {
@@ -2359,7 +2359,7 @@ func TestRound70Cov_AdminOps_MVTILMLookupAndWeekDates(t *testing.T) {
 	}
 	// Non-explicit mode ILM retry & move
 	s.explicitTargetESVerAtomic.Store(false)
-	s.explicitTargetESVersion = false
+	s.explicitTargetESVerAtomic.Store(false)
 	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodPost, "/no_such_ilm/_ilm/retry", ``, nil)
 	if st != http.StatusNotFound {
 		t.Fatalf("expected 404 on missing index ILM retry in default mode, got %d", st)

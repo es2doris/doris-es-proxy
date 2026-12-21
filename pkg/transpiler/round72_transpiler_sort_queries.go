@@ -649,10 +649,7 @@ func (t *Transpiler) autoPartitionEpochMillisSQLExpr(field string, b schema.Fiel
 
 func (t *Transpiler) autoPartitionEpochScaledSQLExpr(field string, b schema.FieldBinding, scale int64) string {
 	colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
-	epochSecExpr := fmt.Sprintf(
-		"CASE WHEN %s >= '1970-01-01 00:00:00' THEN CAST(UNIX_TIMESTAMP(DATE_TRUNC(%s, 'second')) AS BIGINT) ELSE CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) END",
-		colIdent, colIdent, colIdent,
-	)
+	epochSecExpr := fmt.Sprintf("CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT)", colIdent)
 	msExpr := fmt.Sprintf(
 		"(%s * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT))",
 		epochSecExpr, colIdent,

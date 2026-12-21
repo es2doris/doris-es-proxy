@@ -1009,15 +1009,15 @@ func TestRound63_WP5_HelperBranchCoverage(t *testing.T) {
 	}`)
 	_ = doRound63ModulesReq(t, h, http.MethodPut, "/lkp_idx/_doc/1?refresh=true", `{"k":"a","info":"alpha"}`)
 	recW1 := httptest.NewRecorder()
-	_, _, _, okL1 := executeESQLLookupJoinStageRound63(srv, recW1, httptest.NewRequest(http.MethodPost, "/_query", nil),
+	_, _, _, okL1 := executeESQLLookupJoinStageWithBodyRound63(srv, recW1, httptest.NewRequest(http.MethodPost, "/_query", nil), nil,
 		"LOOKUP JOIN lkp_idx ON k", []map[string]any{{"k": "a"}}, []string{"k"}, map[string]string{"k": "keyword"})
 	if !okL1 {
 		t.Fatalf("expected index-backed LOOKUP JOIN to succeed: %s", recW1.Body.String())
 	}
 	recW2 := httptest.NewRecorder()
-	_, _, _, _ = executeESQLLookupJoinStageRound63(srv, recW2, nil, "LOOKUP JOIN lkp_idx ON UPPER(k)", nil, nil, nil)
+	_, _, _, _ = executeESQLLookupJoinStageWithBodyRound63(srv, recW2, nil, nil, "LOOKUP JOIN lkp_idx ON UPPER(k)", nil, nil, nil)
 	recW3 := httptest.NewRecorder()
-	_, _, _, _ = executeESQLLookupJoinStageRound63(srv, recW3, nil, "LOOKUP JOIN lkp_idx k", nil, nil, nil)
+	_, _, _, _ = executeESQLLookupJoinStageWithBodyRound63(srv, recW3, nil, nil, "LOOKUP JOIN lkp_idx k", nil, nil, nil)
 
 	// 3. Downsample timestamp parsing, float slices, histogram labels & ambiguous ES|QL schemas
 	for _, tsIn := range []any{

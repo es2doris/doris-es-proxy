@@ -403,16 +403,15 @@ func TestRound78TopupB_Round61AdminCatStats_FieldCapsNodesStatsDiskUsage(t *test
 
 	// Dynamic fields with include_empty_fields=false + explicit target ES version
 	srv.mu.Lock()
-	prevExplicitES := srv.explicitTargetESVersion
-	srv.explicitTargetESVersion = true
+	prevExplicitES := srv.explicitTargetESVerAtomic.Load()
+	srv.explicitTargetESVerAtomic.Store(true)
+	t.Cleanup(func() { srv.explicitTargetESVerAtomic.Store(prevExplicitES) })
 	srv.mu.Unlock()
 	fcNonEmpty := mustJSONStatusR78B(t, srv, http.MethodGet, "/r78b_fc_idx/_field_caps?fields=*&include_empty_fields=false", "", http.StatusOK, nil)
 	if fields, _ := fcNonEmpty["fields"].(map[string]any); fields["dyn_flt"] == nil || fields["dyn_str"] == nil {
 		t.Fatalf("expected dynamic fields in _field_caps, got %+v", fcNonEmpty)
 	}
-	srv.mu.Lock()
-	srv.explicitTargetESVersion = prevExplicitES
-	srv.mu.Unlock()
+	srv.explicitTargetESVerAtomic.Store(prevExplicitES)
 
 	// Data stream backing index missing from s.indices + dynamic docs (3761-3775)
 	mustJSONStatusR78B(t, srv, http.MethodPut, "/_index_template/r78b_fc_ds_tpl", `{

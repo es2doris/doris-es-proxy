@@ -862,7 +862,7 @@ func TestRound81Cov_BatchSweepPainless(t *testing.T) {
 	_, _ = evalRegexMatchPainlessErr("a", "[unclosed", false, false)
 	_, _ = containerNodeKeyRound60(map[string]any(nil))
 	_, _ = containerNodeKeyRound60([]any(nil))
-	_, _ = cloneValueWalkRound60(nil, nil, 0)
+	_, _ = cloneValueWalkBudgetRound60(nil, nil, 0, newWalkBudgetR83())
 	_ = hasPathInMapRound60(map[string]any{}, []string{"a"})
 	_, _ = round60WrapperEquals(nil, 1)
 	_ = FormatJavaFloat32(float32(math.NaN()))
@@ -1032,27 +1032,31 @@ func TestRound81Cov_MegaPainlessUnmodErrorsStrict(t *testing.T) {
 		_, _ = Eval(map[string]any{"ok_f": "not_geo"}, strictExpr, strictParams)
 	}
 
-	// 5. MaxPainlessStringBytes clamping across StringBuilder, Matcher.appendReplacement/appendTail, String concat, params['_source'].
+	// 5. MaxPainlessStringBytes overflow errors across StringBuilder, Matcher.appendReplacement/appendTail; String concat clamping and params['_source'].
 	hugeStr := strings.Repeat("x", MaxPainlessStringBytes)
 	strParams := map[string]any{
-		"huge": hugeStr,
-		"box":  map[string]any{"_source": "ok"},
+		"huge":       hugeStr,
+		"maxPlusTen": int64(MaxPainlessStringBytes + 10),
+		"box":        map[string]any{"_source": "ok"},
+	}
+	for _, ovScript := range []string{
+		`StringBuilder sb1 = new StringBuilder(params.huge); sb1.append('overflow');`,
+		`StringBuilder sb1 = new StringBuilder(params.huge); sb1.insert(0, 'pre');`,
+		`StringBuilder sb1 = new StringBuilder(params.huge); sb1.replace(0, 2, 'zzz');`,
+		`StringBuilder sb1 = new StringBuilder(params.huge); sb1.setLength(params.maxPlusTen);`,
+		`StringBuffer sb2 = new StringBuffer(params.huge); Matcher mr = /a/.matcher('a'); if (mr.find()) { mr.appendReplacement(sb2, 'Y'); }`,
+		`StringBuffer sb2 = new StringBuffer(params.huge); Matcher mr = /a/.matcher('a'); mr.appendTail(sb2);`,
+	} {
+		if _, err := Eval(map[string]any{"k": 1}, ovScript, strParams); err == nil {
+			t.Fatalf("expected overflow error for %s", ovScript)
+		}
 	}
 	strScript := `
-		StringBuilder sb1 = new StringBuilder(params.huge);
-		sb1.append('overflow');
-		sb1.insert(0, 'pre');
-		sb1.replace(0, 2, 'zz');
-		sb1.setLength(MaxPainlessStringBytes + 10);
 		String cat = params.huge + 'tail';
-		StringBuffer sb2 = new StringBuffer(params.huge);
-		Matcher mr = /a/.matcher('a');
-		if (mr.find()) { mr.appendReplacement(sb2, 'Y'); }
-		mr.appendTail(sb2);
 		def s1 = params['_source'];
 		def s2 = params.box.get('_source');
 		def s3 = params.box['_source'];
-		return [sb1.length(), cat.length(), sb2.length(), s1, s2, s3];
+		return [cat.length(), s1, s2, s3];
 	`
 	if _, err := Eval(map[string]any{"k": 1}, strScript, strParams); err != nil {
 		t.Fatalf("strScript failed: %v", err)

@@ -21,7 +21,9 @@ set -euo pipefail
 IMAGE="${1:-apache/doris:all-in-one-4.1.3}"
 CONTAINER_NAME="${2:-doris-fe-be}"
 
-sudo sysctl -w vm.max_map_count=2000000
+if [ "$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)" -lt 2000000 ]; then
+  sudo sysctl -w vm.max_map_count=2000000
+fi
 docker run -d --name "${CONTAINER_NAME}" --network host "${IMAGE}"
 echo "Waiting for Apache Doris FE & BE to become ready..."
 READY=0

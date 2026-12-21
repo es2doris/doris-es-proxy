@@ -565,19 +565,12 @@ func (s *Server) handlePutDoc(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
 	}
 
-	if err := s.streamLoadWithDocIDs(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), []string{docID}, syncRefresh); err != nil {
+	if err := s.streamLoadWithDocIDs(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), []string{docID}, syncRefresh || postPruneDup); err != nil {
 		s.queryCache.InvalidateIndices(indexName)
 		writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 		return
 	}
 	if postPruneDup {
-		if !syncRefresh && s.coalescer != nil && s.coalescer.Enabled() {
-			if fErr := s.coalescer.FlushTable(r.Context(), idxSchema.DorisTable); fErr != nil {
-				s.queryCache.InvalidateIndices(indexName)
-				writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
-				return
-			}
-		}
 		if pErr := s.pruneBackfilledRowsBeforeR79(r.Context(), idxSchema, []string{docID}, postPruneTS); pErr != nil {
 			s.queryCache.InvalidateIndices(indexName)
 			writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
@@ -2191,7 +2184,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			pendPhysDel := needsPhysicalDeleteBeforeOverwriteR70(idxSchema) && ((rerouted && destWasExisting) || (!rerouted && found))
-			shredded, updatedSchema, err := s.shredDocumentCopyOnWriteAutoDimsR62Search(r.Context(), indexName, idxSchema, docID, nextVersion, false, mutatedSource)
+			shredded, updatedSchema, err := s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(r.Context(), indexName, idxSchema, docID, nextVersion, false, mutatedSource, effRouting)
 			idxSchema = updatedSchema
 			if err != nil {
 				writeESError(w, http.StatusBadRequest, vectorOrShredErrorTypeR62Search(err), trimSchemaErrorPrefixR62Search(err))
@@ -2213,7 +2206,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			if err := s.streamLoadWithDocIDs(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), []string{docID}, syncRefresh); err != nil {
+			if err := s.streamLoadWithDocIDs(r.Context(), idxSchema.DorisTable, append(shredded, '\n'), []string{docID}, syncRefresh || postPruneDup); err != nil {
 				s.queryCache.InvalidateIndices(origIndex, indexName)
 				writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 				return
@@ -5694,7 +5687,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if buf.Len() > 0 {
-			if err := s.streamLoadWithDocIDs(r.Context(), dorisTable, buf.Bytes(), preparedDocIDs, syncRefresh); err != nil {
+			if err := s.streamLoadWithDocIDs(r.Context(), dorisTable, buf.Bytes(), preparedDocIDs, syncRefresh || len(postPruneIDs) > 0); err != nil {
 				s.queryCache.InvalidateIndices(bulkTouchedIndices...)
 				s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)
 				if !multiTableBulk {
@@ -5706,19 +5699,6 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if len(postPruneIDs) > 0 {
-				if !syncRefresh && s.coalescer != nil && s.coalescer.Enabled() {
-					if fErr := s.coalescer.FlushTable(r.Context(), dorisTable); fErr != nil {
-						s.queryCache.InvalidateIndices(bulkTouchedIndices...)
-						s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)
-						if !multiTableBulk {
-							writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
-							return
-						}
-						failedBulkTables[dorisTable] = true
-						markBulkItemsFailed(itemIndicesByTable[dorisTable], http.StatusInternalServerError, "doris_stream_load_exception", fErr.Error())
-						continue
-					}
-				}
 				if pErr := s.pruneBackfilledRowsBeforeR79(r.Context(), tblSchema, postPruneIDs, postPruneTS); pErr != nil {
 					s.queryCache.InvalidateIndices(bulkTouchedIndices...)
 					s.clearShardRequestCacheEntriesR63(bulkTouchedIndices)

@@ -89,6 +89,7 @@ lint:
 	actionlint
 	bash scripts/check-asf-headers.sh
 	bash scripts/check-version-parity.sh
+	helm lint --strict deploy/helm/doris-es-proxy
 	shellcheck scripts/*.sh examples/quickstart.sh
 	GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=10m ./...
 	go -C e2e/sdkconformance vet ./...
@@ -120,4 +121,4 @@ compose-down:
 	docker compose down -v
 
 clean:
-	rm -rf bin dist coverage.out doris-es-proxy
+	rm -rf bin dist coverage.out doris-es-proxy *.test

@@ -103,7 +103,7 @@
         "basicAuthPass": { "type": "string" },
         "apiKey": { "type": "string" },
         "existingSecret": { "type": "string" },
-        "existingSecretAuthType": { "type": "string", "enum": ["", "basic", "apikey"] },
+        "existingSecretAuthType": { "type": "string", "enum": ["", "basic", "apikey", "both"] },
         "existingSecretBasicAuthUserKey": { "type": "string" },
         "existingSecretBasicAuthPassKey": { "type": "string" },
         "existingSecretApiKeyKey": { "type": "string" }
@@ -156,8 +156,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
-        "minAvailable": { "type": ["integer", "string", "null"] },
-        "maxUnavailable": { "type": ["integer", "string", "null"] }
+        "minAvailable": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(100|[1-9]?[0-9])%$" }, { "type": "null" }] },
+        "maxUnavailable": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(100|[1-9]?[0-9])%$" }, { "type": "null" }] }
       }
     },
     "networkPolicy": {

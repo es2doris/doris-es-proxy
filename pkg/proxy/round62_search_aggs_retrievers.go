@@ -981,7 +981,11 @@ func (s *Server) executeRRFSearchR62Search(
 			fmt.Sprintf("[rank] requires [rank_window_size: %d] be greater than or equal to [size: %d]", windowSize, size)
 	}
 	rankConstant := 60
-	if rrfCfg.RankConstant != nil && *rrfCfg.RankConstant >= 1 {
+	if rrfCfg.RankConstant != nil {
+		if *rrfCfg.RankConstant < 1 {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				"[rank] requires [rank_constant] to be >= 1"
+		}
 		rankConstant = *rrfCfg.RankConstant
 	}
 

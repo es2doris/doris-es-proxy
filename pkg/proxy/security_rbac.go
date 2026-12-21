@@ -1141,15 +1141,19 @@ func (s *Server) resolveLiveAPIKeyOwnerRolesLockedR80(owner, basicUser string) (
 	return []string{"superuser"}, true
 }
 
-func (s *Server) computeAPIKeyOwnerLimitedByLockedR68(owner string) ([]any, string) {
+func (s *Server) snapshotBasicAuthUserR87() string {
+	s.authMu.RLock()
+	u := s.basicAuthUser
+	s.authMu.RUnlock()
+	return u
+}
+
+func (s *Server) computeAPIKeyOwnerLimitedByLockedR68(owner, basicUser string) ([]any, string) {
 	if owner == "" {
 		owner = "elastic"
 	}
-	basicUser := ""
-	if s.securityUsers[owner] == nil {
-		s.authMu.RLock()
-		basicUser = s.basicAuthUser
-		s.authMu.RUnlock()
+	if s.securityUsers[owner] != nil {
+		basicUser = ""
 	}
 	roleNames, okOwner := s.resolveLiveAPIKeyOwnerRolesLockedR80(owner, basicUser)
 	if !okOwner {
@@ -2796,10 +2800,19 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 							resolvedAppTargets = resolveRBACTargetsLockedR67(s.indices, s.aliases, strings.Join(rawAppIndices, ","))
 						}
 						if len(resolvedAppTargets) > 0 {
-							for _, rm := range roleMaps {
-								if _, hasAppRead := roleIndexEntriesMatchingTargetLockedR67(rm, appN, s.aliases, []string{"read", "manage"}); hasAppRead {
-									s.mu.RUnlock()
-									return true
+							hasRestrictedTarget := false
+							for _, tgt := range resolvedAppTargets {
+								if isRestrictedSecurityIndexR69(tgt) {
+									hasRestrictedTarget = true
+									break
+								}
+							}
+							if !hasRestrictedTarget {
+								for _, rm := range roleMaps {
+									if _, hasAppRead := roleIndexEntriesMatchingTargetLockedR67(rm, appN, s.aliases, []string{"read", "manage"}); hasAppRead {
+										s.mu.RUnlock()
+										return true
+									}
 								}
 							}
 							allTargetsOK := true

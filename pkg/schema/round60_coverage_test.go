@@ -780,13 +780,13 @@ func TestRound60Coverage_ShredderVectorsRangesNestedAndCoercion(t *testing.T) {
 			"k": "VAL2",
 		},
 	}
-	normFlat, _, err := validateAndNormalizeFlattenedValue(flatInput, flatBind, recIg)
+	normFlat, _, err := validateAndNormalizeFlattenedValueWithSchema(flatInput, flatBind, recIg, nil)
 	if err != nil || normFlat == nil || len(ignored) != 2 {
 		t.Fatalf("unexpected flattened result: %+v, ignored=%v, err=%v", normFlat, ignored, err)
 	}
 	// Exceed depth limit
 	deepFlat := map[string]any{"l1": map[string]any{"l2": map[string]any{"l3": map[string]any{"l4": "x"}}}}
-	if _, _, err := validateAndNormalizeFlattenedValue(deepFlat, flatBind, nil); err == nil {
+	if _, _, err := validateAndNormalizeFlattenedValueWithSchema(deepFlat, flatBind, nil, nil); err == nil {
 		t.Fatal("expected flattened depth limit error")
 	}
 

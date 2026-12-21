@@ -33,13 +33,6 @@ import (
 
 const defaultSearchMaxBucketsRound60 = 65536
 
-func cloneFieldMetaMapRound60(in map[string]string) map[string]string {
-	if len(in) == 0 {
-		return nil
-	}
-	return maps.Clone(in)
-}
-
 // applyFieldMappingEntryRound60 enriches a `GET _mapping/field` entry with `meta`, explicit
 // field attributes, and (when `includeDefaults` is true) Elasticsearch per-type defaults (`F11`).
 func applyFieldMappingEntryRound60(fieldDef map[string]any, fb schema.FieldBinding, includeDefaults bool) {
@@ -48,7 +41,7 @@ func applyFieldMappingEntryRound60(fieldDef map[string]any, fb schema.FieldBindi
 	}
 	esType := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", fieldDef["type"])))
 	if len(fb.Meta) > 0 {
-		fieldDef["meta"] = cloneFieldMetaMapRound60(fb.Meta)
+		fieldDef["meta"] = maps.Clone(fb.Meta)
 	}
 	if fb.Format != "" {
 		fieldDef["format"] = fb.Format

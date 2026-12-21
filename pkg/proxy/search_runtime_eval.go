@@ -1423,10 +1423,6 @@ func docMatchesNonScriptClauseWithServerR77(srv *Server, idxSchema *schema.Index
 	return evalDocWithSpatialFallbackWithServerR77(srv, idxSchema, doc, q)
 }
 
-func docMatchesNonScriptClauseNoSpatialR64(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
-	return docMatchesNonScriptClauseNoSpatialWithServerR77(nil, idxSchema, doc, q)
-}
-
 func docMatchesNonScriptClauseNoSpatialWithServerR77(srv *Server, idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
 	if q == nil {
 		return true

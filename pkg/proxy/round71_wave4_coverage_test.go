@@ -334,7 +334,7 @@ func TestRound71Wave4_OpenSearchMLSearchAggsReindexBulk(t *testing.T) {
 			"hits": []any{map[string]any{"_id": "1", "_source": map[string]any{"src_f": "val"}}},
 		},
 	}
-	applySearchPipelineResponseProcessorsR71([]any{map[string]any{"rename_field": map[string]any{"field": "src_f", "target_field": "dst_f"}}}, respMap)
+	applySearchPipelineResponseProcessorsWithBodyR75([]any{map[string]any{"rename_field": map[string]any{"field": "src_f", "target_field": "dst_f"}}}, nil, respMap)
 
 	// ISM Policy version conflicts & explain/delete
 	if code, _, _ := doMLParityReq(t, s, http.MethodPut, "/_plugins/_ism/policies/w4_ism?if_seq_no=1", `{"policy":{"description":"d"}}`); code != http.StatusConflict {

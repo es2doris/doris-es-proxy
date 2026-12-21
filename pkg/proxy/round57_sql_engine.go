@@ -1801,6 +1801,38 @@ func resolveSQLAliasExprR74(e sqlExpr, aliasMap map[string]sqlExpr) sqlExpr {
 }
 
 func canonicalGroupKeyR84(v any) string {
+	switch n := v.(type) {
+	case int:
+		return fmt.Sprintf("num_i:%d;", n)
+	case int32:
+		return fmt.Sprintf("num_i:%d;", n)
+	case int64:
+		return fmt.Sprintf("num_i:%d;", n)
+	case uint64:
+		if n <= math.MaxInt64 {
+			return fmt.Sprintf("num_i:%d;", n)
+		}
+		return fmt.Sprintf("num_u:%d;", n)
+	case float32:
+		f := float64(n)
+		if !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f && f >= -9223372036854775808.0 && f < 9223372036854775808.0 {
+			return fmt.Sprintf("num_i:%d;", int64(f))
+		}
+	case float64:
+		if !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n && n >= -9223372036854775808.0 && n < 9223372036854775808.0 {
+			return fmt.Sprintf("num_i:%d;", int64(n))
+		}
+	case json.Number:
+		if iv, err := n.Int64(); err == nil {
+			return fmt.Sprintf("num_i:%d;", iv)
+		}
+		if uv, err := strconv.ParseUint(n.String(), 10, 64); err == nil {
+			return fmt.Sprintf("num_u:%d;", uv)
+		}
+		if fv, err := n.Float64(); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) && math.Trunc(fv) == fv && fv >= -9223372036854775808.0 && fv < 9223372036854775808.0 {
+			return fmt.Sprintf("num_i:%d;", int64(fv))
+		}
+	}
 	s := fmt.Sprintf("%v", v)
 	return fmt.Sprintf("%T:%d:%s;", v, len(s), s)
 }
@@ -1815,10 +1847,30 @@ func sqlValuesEqual(a, b any) bool {
 		if bi, okB := esqlAsInt64Exact(b); okB {
 			return ai == bi
 		}
+		if bu, okB := b.(uint64); okB {
+			return ai >= 0 && uint64(ai) == bu
+		}
+		if bf, okB := b.(float64); okB {
+			return compareInt64Float64ExactR87(ai, bf) == 0
+		}
 	}
 	if au, okA := a.(uint64); okA {
 		if bu, okB := b.(uint64); okB {
 			return au == bu
+		}
+		if bi, okB := esqlAsInt64Exact(b); okB {
+			return bi >= 0 && au == uint64(bi)
+		}
+		if bf, okB := b.(float64); okB {
+			return compareUint64Float64ExactR87(au, bf) == 0
+		}
+	}
+	if af, okA := a.(float64); okA {
+		if bi, okB := esqlAsInt64Exact(b); okB {
+			return compareInt64Float64ExactR87(bi, af) == 0
+		}
+		if bu, okB := b.(uint64); okB {
+			return compareUint64Float64ExactR87(bu, af) == 0
 		}
 	}
 	if af, okA := toESQLNumber(a); okA {

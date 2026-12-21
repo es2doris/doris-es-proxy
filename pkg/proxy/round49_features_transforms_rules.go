@@ -1645,6 +1645,11 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 				rules[foundIdx] = newRule
 				resStr = "updated"
 			} else {
+				if len(rules) >= maxAdminStoreEntriesR67 {
+					s.mu.Unlock()
+					writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of synonym rules in set exceeded")
+					return
+				}
 				rules = append(rules, newRule)
 			}
 			s.synonymSets[setID] = rules
@@ -3404,13 +3409,19 @@ func (s *Server) handleRollupSearch(w http.ResponseWriter, r *http.Request) {
 		body = make(map[string]any)
 	}
 	targets := s.resolveTargetIndices(rawIndex)
-	if len(targets) == 0 {
-		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "Must specify at least one concrete index")
+	if len(targets) > 0 {
+		var okAuthRollup bool
+		targets, okAuthRollup = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read"})
+		if !okAuthRollup {
+			return
+		}
+	} else if !s.checkItemRBACR68(r, rawIndex, []string{"read"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/search] is unauthorized for [%s]", rawIndex))
 		return
 	}
-	var okAuthRollup bool
-	targets, okAuthRollup = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read"})
-	if !okAuthRollup {
+	if len(targets) == 0 {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "Must specify at least one concrete index")
 		return
 	}
 	if len(targets) > 1 {

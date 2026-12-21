@@ -1309,6 +1309,11 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					declType = findUserFieldDeclaredTypeRound57(uo.class, decodeBracketSeg(path[1]))
 				}
 			}
+			if len(rawPath) > 0 && decodeBracketSeg(rawPath[0]) == "params" && len(path) == 1 {
+				if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
+					return err
+				}
+			}
 			curVal := resolveParamPath(params, path)
 			nextVal, prevVal := applyIncDecRound57Painless(curVal, op == "++", declType)
 			setValueAtPath(params, path, nextVal)
@@ -2015,6 +2020,15 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				if err != nil {
 					return err
 				}
+				targetMap, targetIsMap := targetVal.(map[string]any)
+				guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+				if guardsRootParams {
+					for k := range subMap {
+						if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
+							return err
+						}
+					}
+				}
 				putAllAtPath(params, targetPath, subMap)
 				if isRootParams {
 					for k := range subMap {
@@ -2066,6 +2080,13 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 						return err
 					}
 					keyStr := FormatValueSafe(kVal)
+					targetMap, targetIsMap := targetVal.(map[string]any)
+					guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+					if guardsRootParams {
+						if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
+							return err
+						}
+					}
 					if !isRootParams {
 						keyStr = encodePainlessMapKeyRound57(kVal)
 					}
@@ -2125,6 +2146,13 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					if err != nil {
 						return err
 					}
+					targetMap, targetIsMap := targetVal.(map[string]any)
+					guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+					if guardsRootParams && kVal != nil {
+						if err := rejectInternalParamsKeyR87(FormatValueSafe(kVal), "remove"); err != nil {
+							return err
+						}
+					}
 					removed := removeKeyValueAtPath(params, parentPath, kVal, vVal)
 					if isRootParams && removed && kVal != nil {
 						unmarkExplicitParamsKey(params, FormatValueSafe(kVal))
@@ -2138,6 +2166,13 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				argVal, err := evalRHSExpr(sourceMap, strings.TrimSpace(m[2]), params)
 				if err != nil {
 					return err
+				}
+				targetMap, targetIsMap := targetVal.(map[string]any)
+				guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+				if guardsRootParams && argVal != nil {
+					if err := rejectInternalParamsKeyR87(FormatValueSafe(argVal), "remove"); err != nil {
+						return err
+					}
 				}
 				removed, err := removeKeyOrIndexAtPathRound59(params, parentPath, argVal, m[2], params, budget)
 				if err != nil {
@@ -2178,7 +2213,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				if err := checkMutableContainerPainless(budget, targetVal); err != nil {
 					return err
 				}
-				if isRootParams {
+				if tm, ok := targetVal.(map[string]any); isRootParams || (ok && isSameMapR87(tm, params)) {
 					for k := range params {
 						if !isInternalPainlessMapKey(params, k) {
 							delete(params, k)
@@ -2374,6 +2409,11 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				declType = findUserFieldDeclaredTypeRound57(uo.class, decodeBracketSeg(path[1]))
 			}
 		}
+		if len(rawPath) > 0 && decodeBracketSeg(rawPath[0]) == "params" && len(path) == 1 {
+			if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
+				return err
+			}
+		}
 		curVal := resolveParamPath(params, path)
 		rhsExpr := strings.TrimSpace(m[3])
 		rhsVal, err := evalRHSExpr(sourceMap, rhsExpr, params)
@@ -2491,6 +2531,11 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					if ft := findUserFieldDeclaredTypeRound57(uo.class, decodeBracketSeg(fullPath[1])); ft != "" {
 						val = coerceTypedVarRound57Painless(ft, val)
 					}
+				}
+			}
+			if decodeBracketSeg(varName) == "params" && len(fullPath) == 1 {
+				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[0]), "modify"); err != nil {
+					return err
 				}
 			}
 			setValueAtPath(params, fullPath, val)

@@ -1367,6 +1367,9 @@ func QueryCanUseNativeDorisScoreR86(req *esast.SearchRequest) bool {
 	if req.PostFilter != nil && queryContainsFulltextMatchR86(req.PostFilter) {
 		return false
 	}
+	if req.AliasFilter != nil && queryContainsFulltextMatchR86(req.AliasFilter) {
+		return false
+	}
 	if !isScorePrimarySortR81(req.Sort) && len(req.Sort) > 0 {
 		return false
 	}
@@ -1381,7 +1384,10 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 		q.RankFeature != nil || q.DistanceFeature != nil || q.Pinned != nil ||
 		q.Hybrid != nil || q.DisMax != nil || q.Nested != nil ||
 		q.KNN != nil || q.HasChild != nil || q.HasParent != nil ||
-		q.SparseVector != nil || q.MoreLikeThis != nil || q.Percolate != nil || q.Rule != nil {
+		q.SparseVector != nil || q.MoreLikeThis != nil || q.Percolate != nil || q.Rule != nil ||
+		q.Intervals != nil || q.SpanTerm != nil || q.SpanNear != nil || q.SpanOr != nil ||
+		q.SpanNot != nil || q.SpanFirst != nil || q.SpanMulti != nil ||
+		q.SpanContaining != nil || q.SpanWithin != nil || q.FieldMaskingSpan != nil {
 		return true
 	}
 	if q.ConstantScore != nil {
@@ -1400,14 +1406,14 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 	}
 	if q.MatchBoolPrefix != nil {
 		for _, m := range q.MatchBoolPrefix {
-			if m.Boost != 0 && m.Boost != 1.0 {
+			if (m.HasBoost && m.Boost != 1.0) || (m.Boost != 0 && m.Boost != 1.0) {
 				return true
 			}
 		}
 	}
 	if q.Common != nil {
 		for _, m := range q.Common {
-			if m.Boost != 0 && m.Boost != 1.0 {
+			if (m.HasBoost && m.Boost != 1.0) || (m.Boost != 0 && m.Boost != 1.0) {
 				return true
 			}
 		}
@@ -1419,19 +1425,30 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 		return true
 	}
 	for _, m := range q.Match {
-		if m.Boost != 0 && m.Boost != 1.0 {
+		if (m.HasBoost && m.Boost != 1.0) || (m.Boost != 0 && m.Boost != 1.0) {
 			return true
 		}
 	}
 	for _, p := range q.MatchPhrase {
-		if p.Boost != 0 && p.Boost != 1.0 {
+		if (p.HasBoost && p.Boost != 1.0) || (p.Boost != 0 && p.Boost != 1.0) {
 			return true
 		}
 	}
 	for _, p := range q.MatchPhrasePrefix {
-		if p.Boost != 0 && p.Boost != 1.0 {
+		if (p.HasBoost && p.Boost != 1.0) || (p.Boost != 0 && p.Boost != 1.0) {
 			return true
 		}
+	}
+	for _, ts := range q.TermsSet {
+		if ts.Boost != nil && *ts.Boost != 1.0 {
+			return true
+		}
+	}
+	if q.Type != nil && nonUnitBoostR83(q.Type.Boost) {
+		return true
+	}
+	if q.ParentID != nil && nonUnitBoostR83(q.ParentID.Boost) {
+		return true
 	}
 	for _, tm := range q.Term {
 		if (tm.HasBoost && tm.Boost != 1.0) || (tm.Boost != 0 && tm.Boost != 1.0) {
@@ -1490,7 +1507,7 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 		if nonUnitBoostR83(q.Bool.Boost) {
 			return true
 		}
-		if len(q.Bool.Should) > 0 && q.Bool.MinimumShouldMatch == nil {
+		if len(q.Bool.Should) > 0 && parseMinShouldMatch(q.Bool.MinimumShouldMatch, len(q.Bool.Should), len(q.Bool.Must) == 0 && len(q.Bool.Filter) == 0) == 0 {
 			return true
 		}
 		for i := range q.Bool.Must {
@@ -1524,7 +1541,10 @@ func queryContainsFulltextMatchR86(q *esast.Query) bool {
 	if len(q.Match) > 0 || len(q.MatchPhrase) > 0 || len(q.MatchPhrasePrefix) > 0 ||
 		len(q.MatchBoolPrefix) > 0 || q.MultiMatch != nil || q.QueryString != nil ||
 		q.SimpleQueryString != nil || q.CombinedFields != nil || len(q.Common) > 0 ||
-		q.MoreLikeThis != nil {
+		q.MoreLikeThis != nil || q.Intervals != nil || q.SpanTerm != nil ||
+		q.SpanNear != nil || q.SpanOr != nil || q.SpanNot != nil ||
+		q.SpanFirst != nil || q.SpanMulti != nil || q.SpanContaining != nil ||
+		q.SpanWithin != nil || q.FieldMaskingSpan != nil {
 		return true
 	}
 	if q.Bool != nil {

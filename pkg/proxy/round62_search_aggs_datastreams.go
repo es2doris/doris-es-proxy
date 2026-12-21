@@ -487,6 +487,10 @@ func (s *Server) createOrAutoCreateDataStreamR62Search(
 	if s.dataStreams == nil {
 		s.dataStreams = make(map[string]map[string]any)
 	}
+	if _, exists := s.dataStreams[streamName]; !exists && len(s.dataStreams) >= maxAdminStoreEntriesR67 {
+		s.mu.Unlock()
+		return nil, http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of data streams exceeded"
+	}
 	var maxSeq int64
 	for _, existing := range s.dataStreams {
 		if seq, okS := toInt64(existing["__created_seq"]); okS && seq > maxSeq {
@@ -1885,7 +1889,7 @@ func (s *Server) handleMigrateToDataStreamR62Search(w http.ResponseWriter, r *ht
 		return
 	}
 	tplName, winTpl, hasDSTpl := s.findWinningDataStreamTemplateLockedR62Search(name)
-	if !hasDSTpl && s.explicitTargetESVersion {
+	if !hasDSTpl && s.hasExplicitTargetESVersion() {
 		s.mu.Unlock()
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
 			fmt.Sprintf("no matching index template found for data stream [%s]", name))
@@ -1963,6 +1967,11 @@ func (s *Server) handleMigrateToDataStreamR62Search(w http.ResponseWriter, r *ht
 	}
 	if s.dataStreams == nil {
 		s.dataStreams = make(map[string]map[string]any)
+	}
+	if _, exists := s.dataStreams[name]; !exists && len(s.dataStreams) >= maxAdminStoreEntriesR67 {
+		s.mu.Unlock()
+		writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of data streams exceeded")
+		return
 	}
 	migratedSchemas := make(map[string]*schema.IndexSchema, len(ordered))
 	for _, t := range ordered {
@@ -2238,7 +2247,7 @@ func (s *Server) handleResolveIndexR62Search(w http.ResponseWriter, r *http.Requ
 			"attributes": attrs,
 			"open":       !isClosed,
 		}
-		if !s.explicitTargetESVersion {
+		if !s.hasExplicitTargetESVersion() {
 			if isClosed {
 				entry["state"] = "close"
 			} else {
@@ -2402,18 +2411,6 @@ func (s *Server) handleResolveIndexR62Search(w http.ResponseWriter, r *http.Requ
 		"aliases":      aliasesOut,
 		"data_streams": dataStreamsOut,
 	})
-}
-
-func (s *Server) shredDocumentCopyOnWriteAutoDimsR62Search(
-	ctx context.Context,
-	indexName string,
-	idxSchema *schema.IndexSchema,
-	docID string,
-	nextVer int64,
-	isDelete bool,
-	docPayload json.RawMessage,
-) ([]byte, *schema.IndexSchema, error) {
-	return s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(ctx, indexName, idxSchema, docID, nextVer, isDelete, docPayload, "")
 }
 
 func (s *Server) shredDocumentCopyOnWriteAutoDimsWithRoutingR71(

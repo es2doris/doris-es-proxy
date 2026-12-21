@@ -717,7 +717,13 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			} else {
 				tr = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
 			}
-		case strings.Contains(baseUnit, "second") || baseUnit == "s":
+		case baseUnit == "millisecond" || baseUnit == "milliseconds" || baseUnit == "ms":
+			durMS := int64(nMult)
+			if durMS <= 0 {
+				durMS = 1
+			}
+			tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
+		case baseUnit == "second" || baseUnit == "seconds" || baseUnit == "sec" || baseUnit == "secs" || baseUnit == "s":
 			if nMult > 1 {
 				durMS := int64(nMult) * 1_000
 				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
@@ -783,24 +789,45 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if !ok1 || !ok2 {
 			return nil, true
 		}
-		diff := tEnd.Sub(tStart)
+		sUTC := tStart.UTC()
+		eUTC := tEnd.UTC()
+		ds := eUTC.Unix() - sUTC.Unix()
+		dn := int64(eUTC.Nanosecond()) - int64(sUTC.Nanosecond())
+		if ds > 0 && dn < 0 {
+			ds--
+			dn += 1_000_000_000
+		} else if ds < 0 && dn > 0 {
+			ds++
+			dn -= 1_000_000_000
+		}
+		elapsedMonths := func() int64 {
+			m := int64((eUTC.Year()-sUTC.Year())*12 + int(eUTC.Month()-sUTC.Month()))
+			sTOD := int64(sUTC.Hour())*3600e9 + int64(sUTC.Minute())*60e9 + int64(sUTC.Second())*1e9 + int64(sUTC.Nanosecond())
+			eTOD := int64(eUTC.Hour())*3600e9 + int64(eUTC.Minute())*60e9 + int64(eUTC.Second())*1e9 + int64(eUTC.Nanosecond())
+			if m > 0 && (eUTC.Day() < sUTC.Day() || (eUTC.Day() == sUTC.Day() && eTOD < sTOD)) {
+				m--
+			} else if m < 0 && (eUTC.Day() > sUTC.Day() || (eUTC.Day() == sUTC.Day() && eTOD > sTOD)) {
+				m++
+			}
+			return m
+		}
 		switch {
 		case rawUnit == "M" || unit == "month" || unit == "months":
-			return int64((tEnd.UTC().Year()-tStart.UTC().Year())*12 + int(tEnd.UTC().Month()-tStart.UTC().Month())), true
+			return elapsedMonths(), true
 		case unit == "year" || unit == "years" || unit == "y":
-			return int64(tEnd.UTC().Year() - tStart.UTC().Year()), true
+			return elapsedMonths() / 12, true
 		case unit == "week" || unit == "weeks" || unit == "w":
-			return int64(diff / (7 * 24 * time.Hour)), true
+			return ds / (7 * 86400), true
 		case unit == "day" || unit == "days" || unit == "d":
-			return int64(diff / (24 * time.Hour)), true
+			return ds / 86400, true
 		case unit == "hour" || unit == "hours" || unit == "h":
-			return int64(diff / time.Hour), true
+			return ds / 3600, true
 		case unit == "minute" || unit == "minutes" || unit == "m":
-			return int64(diff / time.Minute), true
+			return ds / 60, true
 		case unit == "second" || unit == "seconds" || unit == "s":
-			return int64(diff / time.Second), true
+			return ds, true
 		case unit == "millisecond" || unit == "milliseconds" || unit == "ms":
-			return diff.Milliseconds(), true
+			return ds*1000 + dn/1_000_000, true
 		}
 		return nil, true
 
@@ -2910,10 +2937,6 @@ func buildEQLStagePushdownR81(st eqlStageSpec, colTypes map[string]string, catFi
 		return parts[0], true
 	}
 	return map[string]any{"bool": map[string]any{"must": parts}}, true
-}
-
-func buildEQLPushdownQueryR79(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST) any {
-	return buildEQLPushdownQueryWithCatFieldR82(s, ctx, targetIndex, ast, "event.category", nil)
 }
 
 func buildEQLPushdownQueryWithCatFieldR82(s *Server, ctx context.Context, targetIndex string, ast *eqlQueryAST, catField string, rmDefs map[string]map[string]any) any {

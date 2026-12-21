@@ -41,6 +41,7 @@ func TestRound82Cov_SearchCore_AggsResponse(t *testing.T) {
 	t.Parallel()
 
 	t.Run("buildAggsMap_global_subIdxNil", func(t *testing.T) {
+		t.Parallel()
 		aggs := map[string]esast.AggSpec{
 			"all": {
 				Global: map[string]any{},
@@ -63,6 +64,7 @@ func TestRound82Cov_SearchCore_AggsResponse(t *testing.T) {
 	})
 
 	t.Run("attachSubAggs_subIdxNil_fallbacks", func(t *testing.T) {
+		t.Parallel()
 		subAggs := map[string]esast.AggSpec{
 			"st":   {Stats: &esast.MetricAggSpec{Field: "price"}},
 			"pct":  {Percentiles: &esast.PercentilesAggSpec{Field: "price", Percents: []float64{50.0}}},
@@ -119,6 +121,7 @@ func TestRound82Cov_SearchCore_AggsResponse(t *testing.T) {
 	})
 
 	t.Run("composite_and_compare", func(t *testing.T) {
+		t.Parallel()
 		sc := schema.CompileIndexSchema("es_compat", "idx", &esast.MappingSpec{
 			Properties: map[string]esast.FieldProperty{"val": {Type: "double"}},
 		})
@@ -150,6 +153,7 @@ func TestRound82Cov_SearchCore_AggsResponse(t *testing.T) {
 	})
 
 	t.Run("rateScaleFactor_and_compareBucketKeyExact64", func(t *testing.T) {
+		t.Parallel()
 		if got := rateScaleFactor(nil, nil); got != 1.0 {
 			t.Fatalf("expected 1.0, got %v", got)
 		}
@@ -174,6 +178,7 @@ func TestRound82Cov_SearchCore_AggsResponse(t *testing.T) {
 	})
 
 	t.Run("validatePipelineAggs_and_bucketSort", func(t *testing.T) {
+		t.Parallel()
 		if msg := validatePipelineAggs(map[string]esast.AggSpec{
 			"cp": {ChangePoint: &esast.ChangePointAggSpec{BucketsPath: "missing_agg"}},
 		}); msg == "" {
@@ -220,6 +225,7 @@ func TestRound82Cov_SearchCore_AggsResponse(t *testing.T) {
 	})
 
 	t.Run("metric_extraction_and_scripts", func(t *testing.T) {
+		t.Parallel()
 		b := map[string]any{
 			"doc_count": int64(4),
 			"sub": map[string]any{
@@ -308,6 +314,7 @@ func TestRound82Cov_SearchCore_AggsResponse(t *testing.T) {
 	})
 
 	t.Run("downsampled_unmerged_collect_topHits", func(t *testing.T) {
+		t.Parallel()
 		dh := &esast.DateHistogramAggSpec{FixedInterval: "1h", TimeZone: "Not/A_TZ"}
 		if _, ok := resolveDownsampledDateHistogramSpecR66(dh, nil); ok {
 			t.Fatal("expected false for invalid timezone")
@@ -341,6 +348,7 @@ func TestRound82Cov_SearchCore_Round64Spatial(t *testing.T) {
 	t.Parallel()
 
 	t.Run("utf16_and_ilm_policy", func(t *testing.T) {
+		t.Parallel()
 		offs := utf16OffsetsToByteOffsetsR64("a\xffb")
 		if len(offs) == 0 {
 			t.Fatal("expected non-empty utf16 offsets")
@@ -355,6 +363,7 @@ func TestRound82Cov_SearchCore_Round64Spatial(t *testing.T) {
 	})
 
 	t.Run("parseRawShapes_dateline_holes", func(t *testing.T) {
+		t.Parallel()
 		if _, ok := parseRawShapesR64("LINESTRING(0 0, 1 1)", false); !ok {
 			t.Fatal("expected linestring parsed")
 		}
@@ -379,6 +388,7 @@ func TestRound82Cov_SearchCore_Round64Spatial(t *testing.T) {
 	})
 
 	t.Run("grid_cell_enumeration_edges", func(t *testing.T) {
+		t.Parallel()
 		x0, y0 := geotileCoordsForLatLonR64(0, -200, -1)
 		if x0 != 0 || y0 != 0 {
 			t.Fatalf("expected (0,0), got (%d,%d)", x0, y0)
@@ -408,6 +418,7 @@ func TestRound82Cov_SearchCore_Round64Spatial(t *testing.T) {
 	})
 
 	t.Run("runtime_geo_aggs_and_queries", func(t *testing.T) {
+		t.Parallel()
 		var rows []AggRow
 		emitRuntimeGeoBoundsAggRowsR64("gb", "_metric", nil, nil, &rows)
 		dlDocs := []runtimeMatchedDoc{
@@ -491,6 +502,7 @@ func TestRound82Cov_SearchCore_SearchRuntimeEval(t *testing.T) {
 	t.Parallel()
 
 	t.Run("queryHasMinScore_and_script_checks", func(t *testing.T) {
+		t.Parallel()
 		fs := &esast.Query{FunctionScore: &esast.FunctionScoreQuery{MinScore: r82scFloatPtr(0.5)}}
 		if !queryHasMinScore(&esast.Query{FunctionScore: &esast.FunctionScoreQuery{Functions: []esast.ScoreFunctionSpec{{Filter: fs}}}}) {
 			t.Fatal("expected true for function_score filter with min_score")
@@ -522,6 +534,7 @@ func TestRound82Cov_SearchCore_SearchRuntimeEval(t *testing.T) {
 	})
 
 	t.Run("sampler_schema_alias_scoring", func(t *testing.T) {
+		t.Parallel()
 		docs := []runtimeMatchedDoc{
 			{hit: HitRow{ID: "1", Score: 2}, doc: map[string]any{"tags": []any{"a", "b"}}},
 			{hit: HitRow{ID: "2", Score: 1}, doc: map[string]any{"tags": []any{"a"}}},
@@ -554,6 +567,7 @@ func TestRound82Cov_SearchCore_SearchRuntimeEval(t *testing.T) {
 	})
 
 	t.Run("runtime_aggs_emitters", func(t *testing.T) {
+		t.Parallel()
 		sc := schema.CompileIndexSchema("es_compat", "r82sc_aggs", &esast.MappingSpec{
 			Properties: map[string]esast.FieldProperty{
 				"ts":  {Type: "date", Format: "yyyy-MM-dd"},
@@ -681,6 +695,7 @@ func TestRound82Cov_SearchCore_Round62Eval(t *testing.T) {
 	t.Parallel()
 
 	t.Run("validateMappedPropertyScripts_and_runtimeMappings", func(t *testing.T) {
+		t.Parallel()
 		badErr := validateMappedPropertyScriptsR62Search(&esast.MappingSpec{
 			Properties: map[string]esast.FieldProperty{"f": {Type: "keyword", OnScriptError: "bogus"}},
 		})

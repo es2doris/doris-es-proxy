@@ -1101,9 +1101,43 @@ func (c *StreamLoadClient) selectTargetBase(feBases []string, attempt int, start
 		var candidate string
 		fastPicked := false
 		c.beMu.RLock()
-		if len(c.evictedBEs) == 0 && len(c.explicitBEs) > 0 {
-			candidate = c.explicitBEs[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(c.explicitBEs))]
+		if len(c.evictedBEs) == 0 {
+			if len(c.explicitBEs) > 0 {
+				candidate = c.explicitBEs[streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, len(c.explicitBEs))]
+			}
 			fastPicked = true
+		} else {
+			hasExpired := false
+			for _, until := range c.evictedBEs {
+				if !now.Before(until) {
+					hasExpired = true
+					break
+				}
+			}
+			if !hasExpired {
+				if len(c.explicitBEs) > 0 {
+					var activeCount int
+					for _, eb := range c.explicitBEs {
+						if _, ev := c.evictedBEs[eb]; !ev {
+							activeCount++
+						}
+					}
+					if activeCount > 0 {
+						pick := streamLoadRoundRobinIdx(c.beCursor.Add(1)-1, 0, activeCount)
+						seen := 0
+						for _, eb := range c.explicitBEs {
+							if _, ev := c.evictedBEs[eb]; !ev {
+								if seen == pick {
+									candidate = eb
+									break
+								}
+								seen++
+							}
+						}
+					}
+				}
+				fastPicked = true
+			}
 		}
 		c.beMu.RUnlock()
 		if !fastPicked {
@@ -1232,6 +1266,7 @@ func (c *StreamLoadClient) recordDiscoveredRedirectBE(resolvedBase string, feBas
 		return
 	}
 	c.beMu.Lock()
+	delete(c.evictedBEs, resolvedBase)
 	found := false
 	for _, b := range c.redirectBEs {
 		if b == resolvedBase {
@@ -1510,7 +1545,7 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					lastErr = fmt.Errorf("doris stream load aborted after running label exists %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
 					continue
 				}
-			case "PREPARE":
+			case "PREPARE", "PRECOMMITTED", "LOADING":
 				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
 				if pollState == "VISIBLE" && attempt > 1 {
 					if resp.Request != nil && resp.Request.URL != nil &&

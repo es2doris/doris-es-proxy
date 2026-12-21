@@ -704,11 +704,11 @@ func addChronoUnitToTimeRound62(tm time.Time, amount int64, unitRaw any) (time.T
 	case "SECONDS", "SECOND":
 		return time.Unix(tm.Unix()+amount, int64(tm.Nanosecond())).In(tm.Location()), nil
 	case "MINUTES", "MINUTE":
-		return tm.Add(time.Duration(amount) * time.Minute), nil
+		return time.Unix(tm.Unix()+amount*60, int64(tm.Nanosecond())).In(tm.Location()), nil
 	case "HOURS", "HOUR":
-		return tm.Add(time.Duration(amount) * time.Hour), nil
+		return time.Unix(tm.Unix()+amount*3600, int64(tm.Nanosecond())).In(tm.Location()), nil
 	case "HALF_DAYS":
-		return tm.Add(time.Duration(amount) * 12 * time.Hour), nil
+		return time.Unix(tm.Unix()+amount*43200, int64(tm.Nanosecond())).In(tm.Location()), nil
 	case "DAYS", "DAY":
 		return tm.AddDate(0, 0, int(amount)), nil
 	case "WEEKS", "WEEK":

@@ -1009,27 +1009,38 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 			if skip, err := checkIngestFieldMissingOrNullRound60(doc, field, val, exists, specMap); skip {
 				return false, false, procType, procTag, specMap, err
 			}
-			splitOne := func(strVal string) []any {
+			const maxIngestSplitPartsR87 = 10_000
+			splitOne := func(strVal string, remaining int) ([]any, error) {
+				if remaining <= 0 {
+					return nil, fmt.Errorf("illegal_argument_exception: split processor exceeded maximum [%d] elements", maxIngestSplitPartsR87)
+				}
 				var parts []string
 				if splitRe != nil {
-					parts = splitRe.Split(strVal, -1)
+					parts = splitRe.Split(strVal, remaining+1)
 				} else {
-					parts = strings.Split(strVal, sep)
+					parts = strings.SplitN(strVal, sep, remaining+1)
 				}
 				if !preserveTrailing && strVal != "" {
 					for len(parts) > 0 && parts[len(parts)-1] == "" {
 						parts = parts[:len(parts)-1]
 					}
 				}
+				if len(parts) > remaining {
+					return nil, fmt.Errorf("illegal_argument_exception: split processor exceeded maximum [%d] elements", maxIngestSplitPartsR87)
+				}
 				out := make([]any, len(parts))
 				for i, pt := range parts {
 					out[i] = pt
 				}
-				return out
+				return out, nil
 			}
 			switch v := val.(type) {
 			case string:
-				setIngestPath(doc, target, splitOne(v))
+				parts, err := splitOne(v, maxIngestSplitPartsR87)
+				if err != nil {
+					return false, false, procType, procTag, specMap, err
+				}
+				setIngestPath(doc, target, parts)
 				mutated = true
 			case []any:
 				var out []any
@@ -1038,7 +1049,11 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 					if !isStr {
 						return false, false, procType, procTag, specMap, fmt.Errorf("field [%s] is not a string", field)
 					}
-					out = append(out, splitOne(strElem)...)
+					parts, err := splitOne(strElem, maxIngestSplitPartsR87-len(out))
+					if err != nil {
+						return false, false, procType, procTag, specMap, err
+					}
+					out = append(out, parts...)
 				}
 				if out == nil {
 					out = []any{}
@@ -1063,9 +1078,19 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 				return false, false, procType, procTag, specMap, err
 			}
 			if arr, ok := val.([]any); ok {
+				const maxIngestJoinBytesR87 = 4 << 20
 				strs := make([]string, len(arr))
+				var totalBytes int64
 				for i, el := range arr {
-					strs[i] = fmt.Sprintf("%v", el)
+					s := fmt.Sprintf("%v", el)
+					if i > 0 {
+						totalBytes += int64(len(sep))
+					}
+					totalBytes += int64(len(s))
+					if totalBytes > maxIngestJoinBytesR87 {
+						return false, false, procType, procTag, specMap, fmt.Errorf("illegal_argument_exception: join processor output exceeded maximum [%d] bytes", maxIngestJoinBytesR87)
+					}
+					strs[i] = s
 				}
 				setIngestPath(doc, target, strings.Join(strs, sep))
 				mutated = true
@@ -1094,15 +1119,20 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 			} else if v, hasV := specMap["value"]; hasV {
 				toAdd = []any{v}
 			}
-			appendSingleItem := func(val any) {
+			const maxIngestAppendItemsR87 = 10_000
+			appendSingleItem := func(val any) error {
 				if !allowDups {
 					for _, ex := range curSlice {
 						if ingestValuesEqual(ex, val) {
-							return
+							return nil
 						}
 					}
 				}
+				if len(curSlice) >= maxIngestAppendItemsR87 {
+					return fmt.Errorf("illegal_argument_exception: append processor exceeded maximum [%d] elements", maxIngestAppendItemsR87)
+				}
 				curSlice = append(curSlice, val)
+				return nil
 			}
 			for _, item := range toAdd {
 				if s, ok := item.(string); ok {
@@ -1117,7 +1147,9 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 						if rawV, exists := getIngestPath(doc, tplKey); exists {
 							if expSlice, okSlice := rawV.([]any); okSlice {
 								for _, el := range expSlice {
-									appendSingleItem(deepCloneIngestValue(el))
+									if err := appendSingleItem(deepCloneIngestValue(el)); err != nil {
+										return false, false, procType, procTag, specMap, err
+									}
 								}
 								continue
 							}
@@ -1129,7 +1161,9 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 					return false, false, procType, procTag, specMap, err
 				}
 				expanded := deepCloneIngestValue(expItem)
-				appendSingleItem(expanded)
+				if err := appendSingleItem(expanded); err != nil {
+					return false, false, procType, procTag, specMap, err
+				}
 			}
 			setIngestPath(doc, field, curSlice)
 			mutated = true

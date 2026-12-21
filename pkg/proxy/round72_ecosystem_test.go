@@ -264,8 +264,8 @@ func TestRound72_OpenSearchHybridQueryAndNormalization(t *testing.T) {
 	}
 
 	// Exercise harmonic_mean and geometric_mean combiners directly & via min_max default
-	hm := combineHybridDocScoresR72([]float64{0.8, 0.2}, []float64{0.5, 0.5}, "harmonic_mean")
-	gm := combineHybridDocScoresR72([]float64{0.8, 0.2}, []float64{0.5, 0.5}, "geometric_mean")
+	hm := combineHybridDocScoresWithPresenceR73([]float64{0.8, 0.2}, []bool{true, true}, []float64{0.5, 0.5}, "harmonic_mean", 60, nil)
+	gm := combineHybridDocScoresWithPresenceR73([]float64{0.8, 0.2}, []bool{true, true}, []float64{0.5, 0.5}, "geometric_mean", 60, nil)
 	if hm <= 0 || gm <= hm {
 		t.Fatalf("unexpected harmonic (%v) / geometric (%v) mean ordering", hm, gm)
 	}

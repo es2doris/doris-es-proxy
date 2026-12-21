@@ -410,7 +410,6 @@ type Server struct {
 	scrollSeq                     int64
 	taskReg                       *taskRegistry
 	targetESVersion               string
-	explicitTargetESVersion       bool
 	explicitTargetESVerAtomic     atomic.Bool
 	indexNextSeqNo                map[string]int64
 	docSeqNos                     map[string]map[string]int64
