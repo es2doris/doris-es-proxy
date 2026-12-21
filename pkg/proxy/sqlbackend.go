@@ -461,7 +461,8 @@ func (b *DorisSQLBackend) execWithRetryResultR83(ctx context.Context, q string, 
 			}
 			return nil, err
 		}
-		res, err := b.db.ExecContext(ctx, q, args...) // #nosec G701 -- callers sanitize identifiers and bind parameterized placeholders
+		attemptQ := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, q))
+		res, err := b.db.ExecContext(ctx, attemptQ, args...) // #nosec G701 -- callers sanitize identifiers and bind parameterized placeholders
 		if err == nil {
 			return res, nil
 		}
@@ -2863,10 +2864,10 @@ func (b *DorisSQLBackend) UpsertCatalogEntry(ctx context.Context, dbName string,
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
+	q := fmt.Sprintf(
 		"INSERT INTO `%s`.`_es_catalog` (`entity_type`, `entity_key`, `payload_json`, `updated_epoch_ms`) VALUES (?, ?, ?, ?)",
 		safeDB,
-	)))
+	)
 	return b.execDeleteWithRetryR79(ctx, q, entry.EntityType, entry.EntityKey, entry.PayloadJSON, entry.UpdatedEpochMs)
 }
 
@@ -2880,10 +2881,10 @@ func (b *DorisSQLBackend) DeleteCatalogEntry(ctx context.Context, dbName, entity
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
+	q := fmt.Sprintf(
 		"DELETE FROM `%s`.`_es_catalog` WHERE `entity_type` = ? AND `entity_key` = ?",
 		safeDB,
-	)))
+	)
 	return b.execDeleteWithRetryR79(ctx, q, entityType, entityKey)
 }
 
@@ -2899,10 +2900,10 @@ func (b *DorisSQLBackend) PurgeCatalogTombstones(ctx context.Context, dbName str
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via escapeDorisDBIdent
-	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
+	q := fmt.Sprintf(
 		"DELETE FROM `%s`.`_es_catalog` WHERE `payload_json` = '__DELETED__' AND `updated_epoch_ms` < ?",
 		safeDB,
-	)))
+	)
 	res, err := b.execWithRetryResultR83(ctx, q, olderThanEpoch)
 	if err != nil {
 		return 0, err
@@ -2940,10 +2941,10 @@ func (b *DorisSQLBackend) LoadCatalogEntries(ctx context.Context, dbName string)
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
+	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
 		"SELECT `entity_type`, `entity_key`, `payload_json`, `updated_epoch_ms` FROM `%s`.`_es_catalog` ORDER BY `updated_epoch_ms` ASC",
 		safeDB,
-	))
+	)))
 	rows, err := b.db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
@@ -2966,10 +2967,10 @@ func (b *DorisSQLBackend) LoadCatalogEntriesSince(ctx context.Context, dbName st
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
+	q := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
 		"SELECT `entity_type`, `entity_key`, `payload_json`, `updated_epoch_ms` FROM `%s`.`_es_catalog` WHERE `updated_epoch_ms` >= ? ORDER BY `updated_epoch_ms` ASC",
 		safeDB,
-	))
+	)))
 	rows, err := b.db.QueryContext(ctx, q, sinceEpochMs)
 	if err != nil {
 		return nil, err
@@ -3536,7 +3537,7 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 		return out, err
 	}
 	resMap, _ := val.(map[string]DorisTableDataTelemetry)
-	return resMap, nil
+	return maps.Clone(resMap), nil
 }
 
 // CollectClusterTelemetry gathers both `SHOW BACKENDS` and `SHOW DATA` telemetry from Apache Doris 4.1.3,

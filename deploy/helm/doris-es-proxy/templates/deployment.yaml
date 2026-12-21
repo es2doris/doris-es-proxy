@@ -170,12 +170,18 @@ spec:
             - "--shadow-es-url={{ .Values.shadow.esURL }}"
             {{- end }}
             {{- if .Values.tls.enabled }}
+            {{- if or (not .Values.tls.certFile) (not .Values.tls.keyFile) }}
+            {{- fail "tls.certFile and tls.keyFile must both be non-empty when tls.enabled=true" }}
+            {{- end }}
             - "--tls-cert={{ .Values.tls.certFile }}"
             - "--tls-key={{ .Values.tls.keyFile }}"
             {{- end }}
           env:
             - name: DORIS_DSN
               value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}"tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout={{ .Values.doris.readTimeout | default "120s" }}&writeTimeout={{ .Values.doris.writeTimeout | default "60s" }}{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"{{ end }}
+            {{- if and .Values.doris.existingSecret .Values.doris.password }}
+            {{- fail "doris.existingSecret cannot be combined with inline doris.password" }}
+            {{- end }}
             - name: DORIS_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -302,6 +308,7 @@ spec:
         - name: tls-certs
           secret:
             secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" .)) }}
+            defaultMode: 0440
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

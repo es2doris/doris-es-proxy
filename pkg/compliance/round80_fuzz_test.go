@@ -25,6 +25,7 @@ func FuzzRound80SpecSchemaValidatorAndYAML(f *testing.F) {
 	f.Add(`{"endpoints":[{"name":"search","methods":["POST"],"url":{"paths":["/_search"]}}],"types":[{"kind":"interface","name":{"namespace":"search","name":"Request"},"properties":[]}]}`, "---\nsetup:\n  - do:\n      indices.create:\n        index: test\n")
 	f.Add(`{bad`, "a: &ref [1, 2]\nb: *ref\n")
 	f.Add(`{"endpoints":null,"types":[]}`, "foo:\n  <<: *missing\n")
+	f.Add(`{"endpoints":[{"name":"indices.flush_synced","methods":["POST"],"url":{"paths":["/{index}/_flush/synced"]},"params":{"allow_no_indices":{"type":"boolean"}}}],"types":[]}`, "base: &b\n  k: v\nchild:\n  <<: *b\n  extra: [1, {nested: *b}]\n")
 
 	f.Fuzz(func(t *testing.T, schemaJSON, yamlDoc string) {
 		if len(schemaJSON) > 4096 || len(yamlDoc) > 4096 {

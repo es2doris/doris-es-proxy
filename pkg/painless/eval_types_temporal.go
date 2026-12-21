@@ -477,6 +477,8 @@ func parseZoneLocationPainless(zVal any) *time.Location {
 	}
 	if strings.HasPrefix(s, "UTC+") || strings.HasPrefix(s, "UTC-") || strings.HasPrefix(s, "GMT+") || strings.HasPrefix(s, "GMT-") {
 		s = s[3:]
+	} else if strings.HasPrefix(s, "UT+") || strings.HasPrefix(s, "UT-") {
+		s = s[2:]
 	}
 	if len(s) >= 2 && (s[0] == '+' || s[0] == '-') {
 		sign := 1
@@ -484,18 +486,27 @@ func parseZoneLocationPainless(zVal any) *time.Location {
 			sign = -1
 		}
 		rest := s[1:]
-		var hrs, mins int
+		var hrs, mins, secs int
 		if strings.Contains(rest, ":") {
-			parts := strings.SplitN(rest, ":", 2)
+			parts := strings.Split(rest, ":")
 			hrs, _ = strconv.Atoi(parts[0])
-			mins, _ = strconv.Atoi(parts[1])
+			if len(parts) >= 2 {
+				mins, _ = strconv.Atoi(parts[1])
+			}
+			if len(parts) >= 3 {
+				secs, _ = strconv.Atoi(parts[2])
+			}
+		} else if len(rest) == 6 {
+			hrs, _ = strconv.Atoi(rest[:2])
+			mins, _ = strconv.Atoi(rest[2:4])
+			secs, _ = strconv.Atoi(rest[4:6])
 		} else if len(rest) == 4 {
 			hrs, _ = strconv.Atoi(rest[:2])
 			mins, _ = strconv.Atoi(rest[2:])
 		} else {
 			hrs, _ = strconv.Atoi(rest)
 		}
-		offsetSec := sign * (hrs*3600 + mins*60)
+		offsetSec := sign * (hrs*3600 + mins*60 + secs)
 		return time.FixedZone(s, offsetSec)
 	}
 	if loc, err := time.LoadLocation(s); err == nil {

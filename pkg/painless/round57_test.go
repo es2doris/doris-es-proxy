@@ -1279,12 +1279,12 @@ func TestRound57_HelperBranchCoverage(t *testing.T) {
 		}
 
 		for _, lim := range []int{1, 2, 10, -1, 0} {
-			if res := javaSplitEmptyPatternRound57("abc", lim); len(res) == 0 {
-				t.Fatalf("javaSplitEmptyPatternRound57('abc', %d) returned empty", lim)
+			if res, err := javaSplitEmptyPatternBoundedR86("abc", lim, nil); err != nil || len(res) == 0 {
+				t.Fatalf("javaSplitEmptyPatternBoundedR86('abc', %d) returned empty: %v", lim, err)
 			}
 		}
-		if res := javaSplitEmptyPatternRound57("", 0); !reflect.DeepEqual(res, []any{""}) {
-			t.Fatalf("javaSplitEmptyPatternRound57('', 0) = %#v", res)
+		if res, err := javaSplitEmptyPatternBoundedR86("", 0, nil); err != nil || !reflect.DeepEqual(res, []any{""}) {
+			t.Fatalf("javaSplitEmptyPatternBoundedR86('', 0) = %#v err=%v", res, err)
 		}
 
 		excBudget := &evalBudget{

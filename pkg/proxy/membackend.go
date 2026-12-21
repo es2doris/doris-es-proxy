@@ -2275,8 +2275,9 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		return topFilteredBuckets(aggName, counts, 0)
 	}
 
-	if m := reAggComposite.FindStringSubmatch(branch); m != nil && !strings.HasPrefix(strings.TrimSpace(m[2]), "CONCAT(") {
+	if m := reAggComposite.FindStringSubmatch(branch); m != nil && (!strings.HasPrefix(strings.TrimSpace(m[2]), "CONCAT(") || !strings.Contains(strings.ToUpper(m[5]), "`_DOC_COUNT`")) {
 		aggName, bucketKeyExpr, fromClause, whereClause, orderClause, limitStr := m[1], m[2], m[3], m[4], m[5], m[6]
+		isSubComposite := strings.HasPrefix(strings.TrimSpace(bucketKeyExpr), "CONCAT(")
 		limit, _ := strconv.Atoi(limitStr)
 		expanded := expandFromClauseRows(baseRows, fromClause, whereClause)
 		counts := make(map[string]int64)
@@ -2307,7 +2308,7 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 				Value:     float64(cnt),
 			})
 		}
-		sortMemCompositeBucketsR80(out, orderClause)
+		sortMemCompositeBucketsWithPrefixR87(out, orderClause, isSubComposite)
 		out = filterHaving(out)
 		if limit > 0 && len(out) > limit {
 			out = out[:limit]
@@ -4247,6 +4248,7 @@ func evalNumericExpr(row map[string]any, expr string) float64 {
 
 func splitTopLevelMulDivModR86(expr string) ([]byte, []string, bool) {
 	depth := 0
+	caseDepth := 0
 	inSingle, inDouble, inBacktick := false, false, false
 	var ops []byte
 	var terms []string
@@ -4254,8 +4256,14 @@ func splitTopLevelMulDivModR86(expr string) ([]byte, []string, bool) {
 	for i := 0; i < len(expr); i++ {
 		c := expr[i]
 		if inSingle {
-			if c == '\'' && (i == 0 || expr[i-1] != '\\') {
-				inSingle = false
+			if c == '\'' {
+				if i+1 < len(expr) && expr[i+1] == '\'' {
+					i++
+					continue
+				}
+				if i == 0 || expr[i-1] != '\\' {
+					inSingle = false
+				}
 			}
 			continue
 		}
@@ -4285,12 +4293,28 @@ func splitTopLevelMulDivModR86(expr string) ([]byte, []string, bool) {
 				depth--
 			}
 		case '*', '/', '%':
-			if depth == 0 {
+			if depth == 0 && caseDepth == 0 {
 				prev := strings.TrimSpace(expr[start:i])
 				if prev != "" {
 					ops = append(ops, c)
 					terms = append(terms, prev)
 					start = i + 1
+				}
+			}
+		default:
+			if depth == 0 && (c == 'C' || c == 'c') && i+4 <= len(expr) && strings.EqualFold(expr[i:i+4], "CASE") {
+				prevOK := i == 0 || !isIdentByteR63Mem(expr[i-1])
+				nextOK := i+4 == len(expr) || !isIdentByteR63Mem(expr[i+4])
+				if prevOK && nextOK {
+					caseDepth++
+					i += 3
+				}
+			} else if depth == 0 && caseDepth > 0 && (c == 'E' || c == 'e') && i+3 <= len(expr) && strings.EqualFold(expr[i:i+3], "END") {
+				prevOK := i == 0 || !isIdentByteR63Mem(expr[i-1])
+				nextOK := i+3 == len(expr) || !isIdentByteR63Mem(expr[i+3])
+				if prevOK && nextOK {
+					caseDepth--
+					i += 2
 				}
 			}
 		}
@@ -4376,7 +4400,7 @@ func evalNumericExprMemoR85(row map[string]any, expr string, depth int, memo *me
 		return evalNumericExprMemoR85(row, strings.TrimSpace(expr[1:]), depth+1, memo)
 	}
 
-	if strings.HasPrefix(expr, "CASE WHEN ") && strings.HasSuffix(expr, " END") {
+	if len(expr) > len("CASE WHEN ")+len(" END") && strings.HasPrefix(expr, "CASE WHEN ") && strings.HasSuffix(expr, " END") {
 		inner := expr[len("CASE WHEN ") : len(expr)-len(" END")]
 		elseIdx := findTopLevelOp(inner, " ELSE ")
 		var elseExpr string
@@ -5989,7 +6013,7 @@ func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, me
 			return nil
 		}
 	}
-	if trimmedCase := trimOuterParens(colExpr); strings.HasPrefix(trimmedCase, "CASE WHEN ") && strings.HasSuffix(trimmedCase, " END") {
+	if trimmedCase := trimOuterParens(colExpr); len(trimmedCase) > len("CASE WHEN ")+len(" END") && strings.HasPrefix(trimmedCase, "CASE WHEN ") && strings.HasSuffix(trimmedCase, " END") {
 		return evalCaseWhenValueMemoR85(row, trimmedCase, depth+1, memo)
 	}
 	if v, handled := evalColumnFuncR63MemMemoR85(row, colExpr, depth+1, memo); handled {
@@ -6211,7 +6235,7 @@ func isArithmeticSQLExpr(expr string) bool {
 	if strings.EqualFold(trimmed, "PI()") {
 		return true
 	}
-	if strings.HasPrefix(trimmed, "CASE WHEN ") && strings.HasSuffix(trimmed, " END") {
+	if len(trimmed) > len("CASE WHEN ")+len(" END") && strings.HasPrefix(trimmed, "CASE WHEN ") && strings.HasSuffix(trimmed, " END") {
 		return true
 	}
 	for _, fn := range []string{"ST_Distance_Sphere(", "GREATEST(", "LEAST(", "POW(", "LOG10(", "LN(", "EXP(", "SQRT(", "SIN(", "COS(", "TAN(", "ASIN(", "ACOS(", "ATAN2(", "ATAN(", "FLOOR(", "CEIL(", "ROUND(", "TRUNCATE(", "ABS(", "UNIX_TIMESTAMP(", "TIMESTAMPDIFF(", "MICROSECOND(", "MURMUR_HASH3_32("} {
@@ -7573,7 +7597,9 @@ func memEvalSecondsAddMemoR85(row map[string]any, dtExpr, secExpr string, depth 
 		return nil
 	}
 	base := time.Date(y, m, d, hh, mm, ss, ns, time.UTC)
-	return base.Add(time.Duration(sec) * time.Second).UTC().Format("2006-01-02 15:04:05.000000")
+	days := sec / 86400
+	rem := sec % 86400
+	return base.AddDate(0, 0, int(days)).Add(time.Duration(rem) * time.Second).UTC().Format("2006-01-02 15:04:05.000000")
 }
 
 func memEvalTimestampDiff(row map[string]any, unitExpr, startExpr, endExpr string) any {
@@ -9104,6 +9130,10 @@ func finalizeMemTermsBucketsR79(
 }
 
 func sortMemCompositeBucketsR80(rows []AggRow, orderClause string) {
+	sortMemCompositeBucketsWithPrefixR87(rows, orderClause, false)
+}
+
+func sortMemCompositeBucketsWithPrefixR87(rows []AggRow, orderClause string, isSubComposite bool) {
 	rawTerms := splitTopLevelArgs(orderClause)
 	type compOrdSpec struct {
 		isDocCount bool
@@ -9113,6 +9143,7 @@ func sortMemCompositeBucketsR80(rows []AggRow, orderClause string) {
 	}
 	specs := make([]compOrdSpec, 0, len(rawTerms))
 	keySpecIdx := make([]int, 0, len(rawTerms))
+	numKeySpecs := 0
 	for _, rt := range rawTerms {
 		up := strings.ToUpper(strings.TrimSpace(rt))
 		spec := compOrdSpec{
@@ -9124,19 +9155,35 @@ func sortMemCompositeBucketsR80(rows []AggRow, orderClause string) {
 		if spec.isDocCount {
 			keySpecIdx = append(keySpecIdx, -1)
 		} else {
-			cnt := 0
-			for _, p := range keySpecIdx {
-				if p >= 0 {
-					cnt++
-				}
-			}
-			keySpecIdx = append(keySpecIdx, cnt)
+			keySpecIdx = append(keySpecIdx, numKeySpecs)
+			numKeySpecs++
 		}
 		specs = append(specs, spec)
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		pi := splitCompositeBucketKey(rows[i].BucketKey)
 		pj := splitCompositeBucketKey(rows[j].BucketKey)
+		offI, offJ := 0, 0
+		if isSubComposite && numKeySpecs > 0 {
+			if len(pi) > numKeySpecs {
+				offI = len(pi) - numKeySpecs
+			}
+			if len(pj) > numKeySpecs {
+				offJ = len(pj) - numKeySpecs
+			}
+			minPref := offI
+			if offJ < minPref {
+				minPref = offJ
+			}
+			for p := 0; p < minPref; p++ {
+				if cmp := strings.Compare(pi[p], pj[p]); cmp != 0 {
+					return cmp < 0
+				}
+			}
+			if offI != offJ {
+				return offI < offJ
+			}
+		}
 		for tIdx, spec := range specs {
 			var cmp int
 			if spec.isDocCount {
@@ -9148,11 +9195,11 @@ func sortMemCompositeBucketsR80(rows []AggRow, orderClause string) {
 			} else {
 				compIdx := keySpecIdx[tIdx]
 				var si, sj string
-				if compIdx < len(pi) {
-					si = pi[compIdx]
+				if offI+compIdx < len(pi) {
+					si = pi[offI+compIdx]
 				}
-				if compIdx < len(pj) {
-					sj = pj[compIdx]
+				if offJ+compIdx < len(pj) {
+					sj = pj[offJ+compIdx]
 				}
 				if spec.isBigInt {
 					bi, okI := parseMemBigIntR65(si)

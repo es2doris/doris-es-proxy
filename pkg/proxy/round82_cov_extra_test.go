@@ -490,7 +490,7 @@ func TestRound82Cov_Extra_MemBackendHelpers(t *testing.T) {
 	}
 
 	// hasNullArithmeticOperandMemoR63Mem
-	if !hasNullArithmeticOperandMemoR63Mem(map[string]any{}, "UNIX_TIMESTAMP(missing_ts) + 1", map[string]bool{}) {
+	if !hasNullArithmeticOperandMemoR63MemRowR85(map[string]any{}, "UNIX_TIMESTAMP(missing_ts) + 1", map[string]bool{}, 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected true for missing UNIX_TIMESTAMP operand")
 	}
 

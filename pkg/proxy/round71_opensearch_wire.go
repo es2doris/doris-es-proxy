@@ -439,10 +439,6 @@ func renameQueryMapFieldDepthR74(node any, oldF, newF string, depth int) {
 	}
 }
 
-func applySearchPipelineResponseProcessorsR71(procs []any, respMap map[string]any) {
-	applySearchPipelineResponseProcessorsWithBodyR75(procs, nil, respMap)
-}
-
 func applySearchPipelineResponseProcessorsWithBodyR75(procs []any, reqBody []byte, respMap map[string]any) {
 	hitsWrapper, _ := respMap["hits"].(map[string]any)
 	if hitsWrapper == nil {

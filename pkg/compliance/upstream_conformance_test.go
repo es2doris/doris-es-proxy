@@ -147,6 +147,7 @@ func newConformanceProxySectionHandler(targetESVersion string) (http.Handler, fu
 }
 
 func TestUpstreamYAMLParse100Percent(t *testing.T) {
+	t.Parallel()
 	requireUpstream := os.Getenv("CONFORMANCE_REQUIRE_UPSTREAM") == "1"
 	cacheBase := conformanceCacheBaseDir()
 

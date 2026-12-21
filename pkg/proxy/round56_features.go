@@ -496,7 +496,7 @@ func (s *Server) handleExplainDataLifecycle(w http.ResponseWriter, r *http.Reque
 			"time_since_index_creation": "0ms",
 		}
 	}
-	if !s.explicitTargetESVersion && target != "" {
+	if !s.hasExplicitTargetESVersion() && target != "" {
 		if _, isDS := s.dataStreams[target]; isDS && indicesOut[target] == nil {
 			lcObj := map[string]any{}
 			managed := false
@@ -4260,6 +4260,9 @@ func normalizeESQLNumber(v any) any {
 		if iv, err := jn.Int64(); err == nil {
 			return iv
 		}
+		if uv, err := strconv.ParseUint(jn.String(), 10, 64); err == nil {
+			return uv
+		}
 		if fv, err := jn.Float64(); err == nil {
 			return fv
 		}
@@ -4984,6 +4987,60 @@ func evalESQLFunc(name string, args []any) any {
 	return nil
 }
 
+func compareInt64Float64ExactR87(i int64, f float64) int {
+	if math.IsNaN(f) {
+		return -1
+	}
+	if math.IsInf(f, 1) || f >= 9223372036854775808.0 {
+		return -1
+	}
+	if math.IsInf(f, -1) || f < -9223372036854775808.0 {
+		return 1
+	}
+	trunc := math.Trunc(f)
+	fi := int64(trunc)
+	if i < fi {
+		return -1
+	}
+	if i > fi {
+		return 1
+	}
+	if f > trunc {
+		return -1
+	}
+	if f < trunc {
+		return 1
+	}
+	return 0
+}
+
+func compareUint64Float64ExactR87(u uint64, f float64) int {
+	if math.IsNaN(f) {
+		return -1
+	}
+	if math.IsInf(f, 1) || f >= 18446744073709551616.0 {
+		return -1
+	}
+	if math.IsInf(f, -1) || f < 0 {
+		return 1
+	}
+	trunc := math.Trunc(f)
+	fu := uint64(trunc)
+	if u < fu {
+		return -1
+	}
+	if u > fu {
+		return 1
+	}
+	if f > trunc {
+		return -1
+	}
+	if f < trunc {
+		return 1
+	}
+	return 0
+}
+
 func compareESQLValues(a, b any) int {
 	if as, okA := a.(string); okA {
 		if bs, okB := b.(string); okB {
@@ -5000,6 +5057,21 @@ func compareESQLValues(a, b any) int {
 			}
 			return 0
 		}
+		if bu, okB := b.(uint64); okB {
+			if ai < 0 {
+				return -1
+			}
+			if uint64(ai) < bu {
+				return -1
+			}
+			if uint64(ai) > bu {
+				return 1
+			}
+			return 0
+		}
+		if bf, okB := b.(float64); okB {
+			return compareInt64Float64ExactR87(ai, bf)
+		}
 	}
 	if au, okA := a.(uint64); okA {
 		if bu, okB := b.(uint64); okB {
@@ -5011,10 +5083,43 @@ func compareESQLValues(a, b any) int {
 			}
 			return 0
 		}
+		if bi, okB := esqlAsInt64Exact(b); okB {
+			if bi < 0 {
+				return 1
+			}
+			if au < uint64(bi) {
+				return -1
+			}
+			if au > uint64(bi) {
+				return 1
+			}
+			return 0
+		}
+		if bf, okB := b.(float64); okB {
+			return compareUint64Float64ExactR87(au, bf)
+		}
+	}
+	if af, okA := a.(float64); okA {
+		if bi, okB := esqlAsInt64Exact(b); okB {
+			return -compareInt64Float64ExactR87(bi, af)
+		}
+		if bu, okB := b.(uint64); okB {
+			return -compareUint64Float64ExactR87(bu, af)
+		}
 	}
 	af, okA := toESQLNumber(a)
 	bf, okB := toESQLNumber(b)
 	if okA && okB {
+		aNaN, bNaN := math.IsNaN(af), math.IsNaN(bf)
+		if aNaN || bNaN {
+			if aNaN && bNaN {
+				return 0
+			}
+			if aNaN {
+				return 1
+			}
+			return -1
+		}
 		if af < bf {
 			return -1
 		}
@@ -5035,6 +5140,8 @@ func toESQLNumber(v any) (float64, bool) {
 	case int64:
 		return float64(n), true
 	case int32:
+		return float64(n), true
+	case uint64:
 		return float64(n), true
 	case float64:
 		return n, true
@@ -5297,7 +5404,7 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		for _, r := range grpRows {
 			v := evalESQLExpr(arg, r)
-			if arr, okA := v.([]any); okA {
+			if arr, okA := esqlToSliceAnyR85(v); okA {
 				for _, el := range arr {
 					addSumVal(el)
 				}
@@ -5327,7 +5434,7 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		for _, r := range grpRows {
 			v := evalESQLExpr(arg, r)
-			if arr, okA := v.([]any); okA {
+			if arr, okA := esqlToSliceAnyR85(v); okA {
 				for _, el := range arr {
 					addAvgVal(el)
 				}
@@ -5357,7 +5464,7 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		for _, r := range grpRows {
 			v := evalESQLExpr(arg, r)
-			if arr, okA := v.([]any); okA {
+			if arr, okA := esqlToSliceAnyR85(v); okA {
 				for _, el := range arr {
 					addBestVal(el)
 				}

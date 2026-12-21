@@ -42,8 +42,8 @@ func TestRound86CovSplitBoundsAndRegex(t *testing.T) {
 	if got, err := javaSplitEmptyPatternBoundedR86("abc", 0, fullBudget); err == nil || got != nil {
 		t.Fatalf("empty pattern budget err = (%v, %v), want error", got, err)
 	}
-	if got := javaSplitEmptyPatternRound57(strings.Repeat("a", MaxPainlessSliceItems+2), 0); got != nil {
-		t.Fatalf("oversized empty split len = %d, want nil", len(got))
+	if got, err := javaSplitEmptyPatternBoundedR86(strings.Repeat("a", MaxPainlessSliceItems+2), 0, nil); err == nil || got != nil {
+		t.Fatalf("oversized empty split = (%v, %v), want error", got, err)
 	}
 
 	reComma := regexp.MustCompile(",")
@@ -66,11 +66,11 @@ func TestRound86CovSplitBoundsAndRegex(t *testing.T) {
 
 	// Exceed MaxPainlessSliceItems in both limited and unlimited regex split paths.
 	hugeCSV := strings.Repeat("a,", MaxPainlessSliceItems+5)
-	if got := javaRegexSplitRound57(reComma, hugeCSV, MaxPainlessSliceItems+2); got != nil {
-		t.Fatalf("huge limited regex split len = %d, want nil", len(got))
+	if got, err := javaRegexSplitBoundedR86(reComma, hugeCSV, MaxPainlessSliceItems+2, nil); err == nil || got != nil {
+		t.Fatalf("huge limited regex split = (%v, %v), want error", got, err)
 	}
-	if got := javaRegexSplitRound57(reComma, hugeCSV, 0); got != nil {
-		t.Fatalf("huge unlimited regex split len = %d, want nil", len(got))
+	if got, err := javaRegexSplitBoundedR86(reComma, hugeCSV, 0, nil); err == nil || got != nil {
+		t.Fatalf("huge unlimited regex split = (%v, %v), want error", got, err)
 	}
 
 	// Raw regex literal split and Pattern.compile("").split with exhausted budget.
@@ -769,11 +769,6 @@ func TestRound86CovTopupExtra(t *testing.T) {
 	}
 	if v, ok := coerceStreamIntegralPainlessR85(float64(42.9)); !ok || v != 42 {
 		t.Fatalf("42.9 = (%d, %v), want (42, true)", v, ok)
-	}
-
-	// round56.go:126 isNonFiniteFloatingPainless (2 uncovered stmts).
-	if !isNonFiniteFloatingPainless(math.NaN()) || !isNonFiniteFloatingPainless(math.Inf(-1)) || isNonFiniteFloatingPainless(float64(1.5)) || isNonFiniteFloatingPainless(int64(1)) {
-		t.Fatal("unexpected isNonFiniteFloatingPainless result")
 	}
 
 	// round54.go:2408, round57.go:1945 & 1984, round60.go:5495 with steps = MaxPainlessSteps - 1.

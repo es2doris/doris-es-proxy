@@ -36,8 +36,8 @@ func TestRound72_AutoPartitionEpochMillisSQLExpr_Pre1970AndUnixTimestamp(t *test
 	tr := NewTranspiler(s, TranspilerOptions{})
 	b := s.ResolveField("@timestamp")
 	expr := tr.autoPartitionEpochMillisSQLExpr("@timestamp", b)
-	if !strings.Contains(expr, "UNIX_TIMESTAMP(DATE_TRUNC(") {
-		t.Fatalf("expected UNIX_TIMESTAMP(DATE_TRUNC(...)) in expression, got: %s", expr)
+	if !strings.Contains(expr, "TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(") {
+		t.Fatalf("expected UTC-invariant TIMESTAMPDIFF(..., DATE_TRUNC(...)) in expression, got: %s", expr)
 	}
 	if !strings.Contains(expr, "TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(") {
 		t.Fatalf("expected pre-1970 TIMESTAMPDIFF fallback in expression, got: %s", expr)

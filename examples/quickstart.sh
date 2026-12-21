@@ -43,8 +43,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if ! curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
+  if [[ "${ES_URL}" == https://* ]]; then
+    echo "ERROR: No running HTTPS server found at ${ES_URL}; auto-start only binds HTTP" >&2
+    exit 1
+  fi
   LISTEN_ADDR="${ES_URL#http://}"
-  LISTEN_ADDR="${LISTEN_ADDR#https://}"
   LISTEN_ADDR="${LISTEN_ADDR%%/*}"
   echo "==> No running server found at ${ES_URL}; starting doris-es-proxy (--listen=${LISTEN_ADDR} --in-memory --log-sql)..."
   (cd "${REPO_ROOT}" && CGO_ENABLED=0 go build -o bin/doris-es-proxy ./cmd/doris-es-proxy)

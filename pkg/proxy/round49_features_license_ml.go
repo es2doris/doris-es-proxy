@@ -29,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/es2doris/doris-es-proxy/pkg/schema"
 )
 
 type analyticsUsageTrackerR65 struct {
@@ -1617,9 +1619,22 @@ func (s *Server) handleSnapshotClone(w http.ResponseWriter, r *http.Request, seg
 		writeESError(w, http.StatusBadRequest, "invalid_snapshot_name_exception", fmt.Sprintf("[%s:%s] Invalid snapshot name [%s], snapshot with the same name already exists", repo, targetSnap, targetSnap))
 		return
 	}
+	if len(s.snapshots[repo]) >= maxAdminStoreEntriesR67 {
+		s.mu.Unlock()
+		writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of snapshots in repository exceeded")
+		return
+	}
 	cloned := deepCloneDocMap(srcEntry)
-	if sch, okSch := srcEntry["__schemas"]; okSch {
-		cloned["__schemas"] = sch
+	if sch, okSch := srcEntry["__schemas"].(map[string]*schema.IndexSchema); okSch && sch != nil {
+		schCopy := make(map[string]*schema.IndexSchema, len(sch))
+		for k, sc := range sch {
+			if sc != nil {
+				schCopy[k] = sc.CloneIndexSchema()
+			}
+		}
+		cloned["__schemas"] = schCopy
+	} else if schAny, okAny := srcEntry["__schemas"].(map[string]any); okAny && schAny != nil {
+		cloned["__schemas"] = deepCloneDocMap(schAny)
 	}
 	if idxSlice, okI := srcEntry["indices"].([]string); okI {
 		cloned["indices"] = append([]string(nil), idxSlice...)
@@ -4401,8 +4416,18 @@ func (s *Server) handleGraphExplore(w http.ResponseWriter, r *http.Request, segs
 	var targets []string
 	rawGraphTarget := "_all"
 	if len(segs) == 3 {
-		var ok bool
 		rawGraphTarget = segs[0]
+		rawGT := s.resolveTargetIndices(rawGraphTarget)
+		if len(rawGT) > 0 {
+			if _, okAuthPre := s.filterAuthorizedTargetsForRequestR68(w, r, rawGraphTarget, rawGT, []string{"read"}); !okAuthPre {
+				return
+			}
+		} else if !s.checkItemRBACR68(r, rawGraphTarget, []string{"read"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/read/xpack/graph/explore] is unauthorized for [%s]", rawGraphTarget))
+			return
+		}
+		var ok bool
 		targets, ok = s.resolveMaintenanceTargetIndices(w, segs[0])
 		if !ok {
 			return

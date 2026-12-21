@@ -2444,11 +2444,28 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 		return nil, err
 	}
 
-	ddlType := esType
-	if isMultiValued {
-		ddlType = "array"
+	switch strings.ToLower(strings.TrimSpace(esType)) {
+	case "dense_vector", "knn_vector", "nested", "object", "flattened", "join", "percolator":
+		return nil, fmt.Errorf("cannot promote field [%s] with type [%s]", cleanField, esType)
 	}
-	ddls := schema.GeneratePromoteVariantFieldDDL(idxSchema, cleanField, ddlType)
+
+	compiled := schema.CompileIndexSchema(s.dorisDB, idxName, mergedSpec)
+	s.applyDorisDDLOptionsToSchema(compiled)
+	s.mu.RLock()
+	if cur := s.indices[idxName]; cur != nil {
+		compiled.CopyIndexMappingSettingsFrom(cur)
+	}
+	s.mu.RUnlock()
+	compiled.RefreshMappingHash()
+
+	ddls := schema.GenerateAlterTableDDLWithOptions(idxSchema, compiled, s.DorisDDLOptions())
+	if len(ddls) == 0 {
+		ddlType := esType
+		if isMultiValued && !schema.IsTextLikeESType(esType) && esType != "rank_feature" && esType != "aggregate_metric_double" {
+			ddlType = "array"
+		}
+		ddls = schema.GeneratePromoteVariantFieldDDL(idxSchema, cleanField, ddlType)
+	}
 	if ddls == nil {
 		return nil, fmt.Errorf("cannot promote field [%s] with type [%s]", cleanField, esType)
 	}
@@ -2458,17 +2475,17 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 		}
 	}
 
-	compiled := schema.CompileIndexSchema(s.dorisDB, idxName, mergedSpec)
-	s.applyDorisDDLOptionsToSchema(compiled)
 	s.mu.Lock()
 	if cur := s.indices[idxName]; cur != nil {
 		compiled.CopyIndexMappingSettingsFrom(cur)
 	}
+	compiled.RefreshMappingHash()
 	s.indices[idxName] = compiled
 	s.mu.Unlock()
 	s.persistIndex(ctx, idxName, compiled)
 	s.invalidateBM25ForIndexR67(idxName)
 	s.queryCache.InvalidateIndices(idxName)
+	s.clearShardRequestCacheEntriesR63([]string{idxName})
 	clearTrackerFreq()
 	releaseDDL()
 
@@ -2494,6 +2511,7 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 					bfErr := s.backfillIndexSchemaPreserveVersionR63(bgCtx, idxName, compiled)
 					s.invalidateBM25ForIndexR67(idxName)
 					s.queryCache.InvalidateIndices(idxName)
+					s.clearShardRequestCacheEntriesR63([]string{idxName})
 					var errPayload map[string]any
 					if bfErr != nil {
 						s.logCatalogErrorR73("backfill", "index", idxName, bfErr)
@@ -2508,6 +2526,7 @@ func (s *Server) promoteFieldWithOptionsR67(ctx context.Context, idxName, field,
 			}
 			s.invalidateBM25ForIndexR67(idxName)
 			s.queryCache.InvalidateIndices(idxName)
+			s.clearShardRequestCacheEntriesR63([]string{idxName})
 		}
 	}
 	return ddls, nil
@@ -2835,13 +2854,13 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 				ver = 1
 			}
 			src := h.EffectiveSource()
-			shredded, err := schema.ShredDocument(newSchema, h.ID, ver, false, src)
-			if err != nil {
-				continue
-			}
 			rt := h.Routing
 			if rt == "" {
 				rt = s.getDocRouting(newSchema.IndexName, h.ID)
+			}
+			shredded, err := schema.ShredDocumentWithOptions(newSchema, h.ID, ver, false, src, time.Time{}, rt)
+			if err != nil {
+				continue
 			}
 			shredded = s.postProcessShreddedRowWave3R63(newSchema.IndexName, newSchema, src, rt, shredded)
 			if needsPrune {
@@ -3950,6 +3969,11 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", readErr.Error())
 		return
 	}
+	if !s.checkItemRBACR68(r, indexName, []string{"read"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/explain] is unauthorized for index [%s]", indexName))
+		return
+	}
 	s.mu.RLock()
 	_, idxExists := s.indices[indexName]
 	isClosed := s.closedIndices[indexName]
@@ -3993,12 +4017,6 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := applyAndValidateURISearchParamsRound58(r, &req); err != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
-		return
-	}
-
-	if !s.checkItemRBACR68(r, indexName, []string{"read"}) {
-		writeESError(w, http.StatusForbidden, "security_exception",
-			fmt.Sprintf("action [indices:data/read/explain] is unauthorized for index [%s]", indexName))
 		return
 	}
 	dlsFilters := s.applyDynamicDLSFiltersR67(r, []string{indexName}, map[string]*esast.Query{indexName: aliasFilter})

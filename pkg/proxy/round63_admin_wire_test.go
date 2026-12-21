@@ -100,9 +100,9 @@ func TestRound63AnalyzeCyclicAliasStackOverflowGuard(t *testing.T) {
 	}
 
 	// Direct helper fallback must also never stack-overflow.
-	an, norm := srv.resolveAnalyzeFieldTargetR62Admin(context.Background(), "cyc_idx", "a", nil)
-	if an != "standard" || norm != "" {
-		t.Fatalf("expected fallback (standard, \"\"), got (%q, %q)", an, norm)
+	an, norm, errCyc := srv.resolveAnalyzeFieldTargetCheckedR63Admin(context.Background(), "cyc_idx", "a", nil, nil, 0)
+	if errCyc == nil || !strings.Contains(errCyc.Error(), "Cycle detected") || an != "" || norm != "" {
+		t.Fatalf("expected cycle error and empty (analyzer, normalizer), got (%q, %q, %v)", an, norm, errCyc)
 	}
 
 	recOK := doRound63Req(t, h, http.MethodPost, "/cyc_idx/_analyze", []byte(`{"field":"good_alias","text":"Hello World"}`), nil)

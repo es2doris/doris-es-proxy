@@ -20,6 +20,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -843,7 +844,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		return
 	}
 	if req.MinScore == nil && len(req.Rescore) == 0 && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) {
-		if opts.UseDoris4SearchFunc && transpiler.QueryCanUseNativeDorisScoreR86(req) {
+		if opts.UseDoris4SearchFunc && (len(req.Sort) != 0 || !opts.ImplicitTimestampSort) && transpiler.QueryCanUseNativeDorisScoreR86(req) {
 			s.RecordBM25ScanMetric("skipped_doris_score")
 			return
 		}
@@ -1071,12 +1072,27 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 				AvgDL:       avgVal,
 				TermDocFreq: termDF,
 			}
-			if r.ColExpr != "" {
-				scanned[r.ColExpr] = st
+			mergeScanned := func(key string) {
+				if key == "" {
+					return
+				}
+				if existing := scanned[key]; existing != nil {
+					if existing.TermDocFreq == nil {
+						existing.TermDocFreq = make(map[string]int64, len(st.TermDocFreq))
+					}
+					for tk, df := range st.TermDocFreq {
+						existing.TermDocFreq[tk] = df
+					}
+					return
+				}
+				scanned[key] = &transpiler.BM25FieldTermStats{
+					TotalDocs:   st.TotalDocs,
+					AvgDL:       st.AvgDL,
+					TermDocFreq: maps.Clone(st.TermDocFreq),
+				}
 			}
-			if r.Field != "" {
-				scanned[r.Field] = st
-			}
+			mergeScanned(r.ColExpr)
+			mergeScanned(r.Field)
 		}
 		for _, origReq := range rawReqs {
 			if st, exists := scanned[origReq.ColExpr]; exists && origReq.Field != "" {

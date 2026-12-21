@@ -1361,14 +1361,6 @@ func mappingOrShredErrorTypeRound59(err error) string {
 	return shredErrorType(err)
 }
 
-func validateCustomSearchScoresOnRuntimeHitsRound59(
-	idxSchema *schema.IndexSchema,
-	q *esast.Query,
-	hits []HitRow,
-) error {
-	return validateCustomSearchScoresOnRuntimeHitsWithServerR77(nil, idxSchema, q, hits)
-}
-
 func validateCustomSearchScoresOnRuntimeHitsWithServerR77(
 	srv *Server,
 	idxSchema *schema.IndexSchema,

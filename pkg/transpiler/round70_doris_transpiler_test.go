@@ -124,10 +124,10 @@ func TestRound70_AutoPartitionDateTimeSQL_And_ANNSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sort/agg BuildSearchPlan failed: %v", err)
 	}
-	if !strings.Contains(pSA.HitsSQL, "JSON_TYPE") || !strings.Contains(pSA.HitsSQL, "UNIX_TIMESTAMP(DATE_TRUNC(") || !strings.Contains(pSA.HitsSQL, "MICROSECOND(") {
+	if !strings.Contains(pSA.HitsSQL, "JSON_TYPE") || !strings.Contains(pSA.HitsSQL, "TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(") || !strings.Contains(pSA.HitsSQL, "MICROSECOND(") {
 		t.Fatalf("expected JSON_TYPE exists + UNIX_TIMESTAMP/MICROSECOND sort & search_after SQL, got:\n%s", pSA.HitsSQL)
 	}
-	if !strings.Contains(pSA.AggsSQL, "UNIX_TIMESTAMP(DATE_TRUNC(") || !strings.Contains(pSA.AggsSQL, "MICROSECOND(") {
+	if !strings.Contains(pSA.AggsSQL, "TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(") || !strings.Contains(pSA.AggsSQL, "MICROSECOND(") {
 		t.Fatalf("expected epoch-ms expression in AggsSQL, got:\n%s", pSA.AggsSQL)
 	}
 

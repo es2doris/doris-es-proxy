@@ -220,7 +220,7 @@ func TestRound73_Cov_EcosystemParityAndDorisExplainErrors(t *testing.T) {
 	if got := normalizeSubScoresR72([]float64{0, 0}, "l2"); got[0] != 0 {
 		t.Fatalf("expected l2 zero norm on zero vector, got %v", got)
 	}
-	if s0 := combineHybridDocScoresR72(nil, nil, "arithmetic_mean"); s0 != 0 {
+	if s0 := combineHybridDocScoresWithPresenceR73(nil, nil, nil, "arithmetic_mean", 60, nil); s0 != 0 {
 		t.Fatalf("expected 0 on empty scores")
 	}
 

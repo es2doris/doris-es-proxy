@@ -5281,7 +5281,12 @@ func collectAllTextWithSchemaIgnoreAbove(node any, s *IndexSchema, curPath []str
 			nextPath := append(curPath, k)
 			var b FieldBinding
 			if s != nil && len(s.Fields) > 0 {
-				dotPath := strings.Join(nextPath, ".")
+				var dotPath string
+				if len(nextPath) == 1 {
+					dotPath = k
+				} else {
+					dotPath = strings.Join(nextPath, ".")
+				}
 				b = s.ResolveField(dotPath)
 				if b.EnabledFalse {
 					continue
@@ -5307,11 +5312,15 @@ func collectAllTextWithSchemaIgnoreAbove(node any, s *IndexSchema, curPath []str
 					}
 				}
 			}
+			childIgnoreAbove := b.IgnoreAbove
+			if childIgnoreAbove <= 0 {
+				childIgnoreAbove = ignoreAbove
+			}
 			if v[k] == nil && b.NullValue != nil && !b.NotIndexed && !b.EnabledFalse {
-				collectAllTextWithSchemaIgnoreAbove(fmt.Sprintf("%v", b.NullValue), s, nextPath, b.IgnoreAbove, sb)
+				collectAllTextWithSchemaIgnoreAbove(fmt.Sprintf("%v", b.NullValue), s, nextPath, childIgnoreAbove, sb)
 				continue
 			}
-			collectAllTextWithSchemaIgnoreAbove(v[k], s, nextPath, b.IgnoreAbove, sb)
+			collectAllTextWithSchemaIgnoreAbove(v[k], s, nextPath, childIgnoreAbove, sb)
 		}
 	case []any:
 		for _, child := range v {
@@ -6886,10 +6895,6 @@ func parseStrictHistogramCount(v any) (int64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func validateAndNormalizeFlattenedValue(raw any, b FieldBinding, recordIgnored func(string)) (any, bool, error) {
-	return validateAndNormalizeFlattenedValueWithSchema(raw, b, recordIgnored, nil)
 }
 
 func validateAndNormalizeFlattenedValueWithSchema(raw any, b FieldBinding, recordIgnored func(string), idx *IndexSchema) (any, bool, error) {

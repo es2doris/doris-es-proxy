@@ -149,9 +149,6 @@ func validateAcyclicWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound6
 			if strings.HasPrefix(k, "__") && k != "__raw_source" {
 				continue
 			}
-			if k == "__parent_map" {
-				continue
-			}
 			if err := validateAcyclicWalkBudgetRound60(v, inProgress, depth+1, budget); err != nil {
 				return err
 			}
@@ -201,10 +198,6 @@ func validateAcyclicWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound6
 func CloneValueCycleSafe(val any) (any, error) {
 	inProgress := make(map[cycleNodeKeyRound60]bool)
 	return cloneValueWalkBudgetRound60(val, inProgress, 0, newWalkBudgetR83())
-}
-
-func cloneValueWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int) (any, error) {
-	return cloneValueWalkBudgetRound60(val, inProgress, depth, newWalkBudgetR83())
 }
 
 func cloneValueWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) (any, error) {
@@ -5246,21 +5239,26 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.rename requires (ctx, field, targetField)"}
 
 	case "append":
+		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				cur := resolveParamPath(target, fPath)
-				res := appendProcessorValuesRound60(cur, evalArgs[2])
+				res, err := appendProcessorValuesBoundedR87(cur, evalArgs[2], budget)
+				if err != nil {
+					return nil, err
+				}
 				setValueAtPath(target, fPath, res)
 				return res, nil
 			}
 		}
 		if len(evalArgs) >= 2 {
-			return appendProcessorValuesRound60(evalArgs[0], evalArgs[1]), nil
+			return appendProcessorValuesBoundedR87(evalArgs[0], evalArgs[1], budget)
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.append requires (ctx, field, value) or (list, value)"}
 
 	case "convert":
+		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
@@ -5268,7 +5266,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				conv, err := convertProcessorScalarRound60(raw, FormatValueSafe(evalArgs[2]))
+				conv, err := convertProcessorScalarCycleSafeR87(raw, FormatValueSafe(evalArgs[2]), make(map[uintptr]bool), 0, newWalkBudgetR83(), budget)
 				if err != nil {
 					return nil, err
 				}
@@ -5282,11 +5280,12 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			}
 		}
 		if len(evalArgs) >= 2 {
-			return convertProcessorScalarRound60(evalArgs[0], FormatValueSafe(evalArgs[1]))
+			return convertProcessorScalarCycleSafeR87(evalArgs[0], FormatValueSafe(evalArgs[1]), make(map[uintptr]bool), 0, newWalkBudgetR83(), budget)
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.convert requires (value, type) or (ctx, field, type)"}
 
 	case "json":
+		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
@@ -5294,7 +5293,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				parsed, err := parseJSONProcessorValueRound60(FormatValueSafe(raw))
+				parsed, err := parseJSONProcessorValueRound60(FormatValueSafe(raw), budget)
 				if err != nil {
 					return nil, err
 				}
@@ -5312,7 +5311,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return parseJSONProcessorValueRound60(FormatValueSafe(evalArgs[0]))
+			return parseJSONProcessorValueRound60(FormatValueSafe(evalArgs[0]), budget)
 		}
 		return nil, nil
 
@@ -5594,33 +5593,88 @@ func joinProcessorSliceRound60(val any, sep string) (string, error) {
 	return res, nil
 }
 
-func appendProcessorValuesRound60(cur, add any) []any {
-	var base []any
+func appendProcessorValuesBoundedR87(cur, add any, budget *evalBudget) ([]any, error) {
+	baseSlice, curIsSlice := cur.([]any)
+	baseLen := 0
 	if cur != nil {
-		if s, ok := cur.([]any); ok {
-			base = append(make([]any, 0, len(s)+2), s...)
+		if curIsSlice {
+			baseLen = len(baseSlice)
 		} else {
-			base = []any{cur}
+			baseLen = 1
 		}
-	} else {
-		base = make([]any, 0, 2)
 	}
-	if addSlice, ok := add.([]any); ok {
+	addSlice, addIsSlice := add.([]any)
+	addLen := 1
+	if addIsSlice {
+		addLen = len(addSlice)
+	}
+	totalLen := int64(baseLen) + int64(addLen)
+	if totalLen > int64(MaxPainlessSliceItems) {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("Processors.append length %d exceeds maximum (%d)", totalLen, MaxPainlessSliceItems),
+		}
+	}
+	if err := chargeBoundedSliceAllocationR78(budget, int(totalLen), "Processors.append"); err != nil {
+		return nil, err
+	}
+	base := make([]any, 0, int(totalLen))
+	if cur != nil {
+		if curIsSlice {
+			base = append(base, baseSlice...)
+		} else {
+			base = append(base, cur)
+		}
+	}
+	if addIsSlice {
 		base = append(base, addSlice...)
 	} else {
 		base = append(base, add)
 	}
-	return base
+	return base, nil
 }
 
 func convertProcessorScalarRound60(val any, targetType string) (any, error) {
+	return convertProcessorScalarCycleSafeR87(val, targetType, make(map[uintptr]bool), 0, newWalkBudgetR83(), nil)
+}
+
+func convertProcessorScalarCycleSafeR87(val any, targetType string, seen map[uintptr]bool, depth int, walkBudget *walkBudgetR83, evalBudget *evalBudget) (any, error) {
+	if depth > 64 {
+		return nil, fmt.Errorf("%w", ErrSelfReferencingIterable)
+	}
+	if walkBudget == nil {
+		walkBudget = newWalkBudgetR83()
+	}
+	if !walkBudget.takeNode() {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("Processors.convert traversal exceeds maximum nodes (%d)", maxPainlessWalkNodesR83),
+		}
+	}
 	if val == nil {
 		return nil, nil
 	}
 	if s, isSlice := val.([]any); isSlice {
+		if len(s) > MaxPainlessSliceItems {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("Processors.convert length %d exceeds maximum (%d)", len(s), MaxPainlessSliceItems),
+			}
+		}
+		if len(s) > 0 {
+			ptr := reflect.ValueOf(s).Pointer()
+			if seen[ptr] {
+				return nil, fmt.Errorf("%w", ErrSelfReferencingIterable)
+			}
+			seen[ptr] = true
+			defer delete(seen, ptr)
+		}
+		if err := chargeBoundedSliceAllocationR78(evalBudget, len(s), "Processors.convert"); err != nil {
+			return nil, err
+		}
 		out := make([]any, len(s))
 		for i, el := range s {
-			c, err := convertProcessorScalarRound60(el, targetType)
+			c, err := convertProcessorScalarCycleSafeR87(el, targetType, seen, depth+1, walkBudget, evalBudget)
 			if err != nil {
 				return nil, err
 			}
@@ -5690,39 +5744,101 @@ func convertProcessorScalarRound60(val any, targetType string) (any, error) {
 	}
 }
 
-func parseJSONProcessorValueRound60(raw string) (any, error) {
+func parseJSONProcessorValueRound60(raw string, budget *evalBudget) (any, error) {
+	if len(raw) > MaxPainlessStringBytes {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("Processors.json input exceeds max length (%d bytes)", MaxPainlessStringBytes),
+		}
+	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
 	var parsed any
 	if err := dec.Decode(&parsed); err != nil {
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("invalid JSON: %v", err)}
 	}
-	return normalizeJSONNumbersRound60(parsed), nil
+	return normalizeJSONNumbersBoundedR87(parsed, newWalkBudgetR83(), budget, "Processors.json")
+}
+
+func normalizeJSONNumbersBoundedR87(v any, wb *walkBudgetR83, eb *evalBudget, kind string) (any, error) {
+	if wb == nil {
+		wb = newWalkBudgetR83()
+	}
+	totalNodes := 0
+	var walk func(cur any, depth int) (any, error)
+	walk = func(cur any, depth int) (any, error) {
+		if depth > 64 {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("%s nesting depth exceeds maximum (64)", kind),
+			}
+		}
+		if !wb.takeNode() {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("%s traversal exceeds maximum nodes (%d)", kind, maxPainlessWalkNodesR83),
+			}
+		}
+		totalNodes++
+		switch tv := cur.(type) {
+		case json.Number:
+			if iv, err := tv.Int64(); err == nil {
+				return iv, nil
+			}
+			if fv, err := tv.Float64(); err == nil {
+				return fv, nil
+			}
+			return string(tv), nil
+		case map[string]any:
+			if len(tv) > MaxPainlessSliceItems {
+				return nil, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("%s map size %d exceeds maximum (%d)", kind, len(tv), MaxPainlessSliceItems),
+				}
+			}
+			for k, mv := range tv {
+				nv, err := walk(mv, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				tv[k] = nv
+			}
+			return tv, nil
+		case []any:
+			if len(tv) > MaxPainlessSliceItems {
+				return nil, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("%s array length %d exceeds maximum (%d)", kind, len(tv), MaxPainlessSliceItems),
+				}
+			}
+			for i, el := range tv {
+				nv, err := walk(el, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				tv[i] = nv
+			}
+			return tv, nil
+		default:
+			return cur, nil
+		}
+	}
+	res, err := walk(v, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := chargeBoundedSliceAllocationR78(eb, totalNodes, kind); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func normalizeJSONNumbersRound60(v any) any {
-	switch tv := v.(type) {
-	case json.Number:
-		if iv, err := tv.Int64(); err == nil {
-			return iv
-		}
-		if fv, err := tv.Float64(); err == nil {
-			return fv
-		}
-		return string(tv)
-	case map[string]any:
-		for k, mv := range tv {
-			tv[k] = normalizeJSONNumbersRound60(mv)
-		}
-		return tv
-	case []any:
-		for i, el := range tv {
-			tv[i] = normalizeJSONNumbersRound60(el)
-		}
-		return tv
-	default:
+	res, err := normalizeJSONNumbersBoundedR87(v, newWalkBudgetR83(), nil, "Processors.json")
+	if err != nil {
 		return v
 	}
+	return res
 }
 
 func evalCommunityIDProcessorRound60(args []any) (string, error) {
@@ -7304,7 +7420,11 @@ func evalFieldValMethodRound60(fv *FieldVal, mBare, argStr string, evalCallArgs 
 		}
 		if fv.Root != nil && len(args) > 0 {
 			cur := resolveParamPath(fv.Root, strings.Split(fv.Name, "."))
-			setValueAtPath(fv.Root, strings.Split(fv.Name, "."), appendProcessorValuesRound60(cur, args[0]))
+			next, appErr := appendProcessorValuesBoundedR87(cur, args[0], getOrInitEvalBudget(params))
+			if appErr != nil {
+				return nil, true, appErr
+			}
+			setValueAtPath(fv.Root, strings.Split(fv.Name, "."), next)
 			fv.refreshValuesRound60()
 		}
 		return fv, true, nil

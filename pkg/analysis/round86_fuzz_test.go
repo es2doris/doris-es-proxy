@@ -18,6 +18,7 @@
 package analysis
 
 import (
+	"regexp"
 	"testing"
 )
 
@@ -25,6 +26,7 @@ func FuzzRound86_PatternReplaceCharFilterFlags(f *testing.F) {
 	f.Add("foo", "UNICODE_CASE", "FOO")
 	f.Add("[a-z]+", "CASE_INSENSITIVE|UNICODE_CASE", "ABC")
 	f.Add("(", "MULTILINE|DOTALL", "abc")
+	f.Add("([a-z]+)-([0-9]+)", "CASE_INSENSITIVE", "unmatched-token")
 
 	f.Fuzz(func(t *testing.T, pattern, flags, input string) {
 		if len(pattern) > 128 || len(flags) > 64 || len(input) > 256 {
@@ -32,6 +34,7 @@ func FuzzRound86_PatternReplaceCharFilterFlags(f *testing.F) {
 		}
 		if re, err := compileJavaRegex(pattern, flags); err == nil && re != nil {
 			_ = re.ReplaceAllString(input, "X")
+			_, _ = applyPatternCapture([]Token{{Term: input}}, []*regexp.Regexp{re}, false, newTokenStreamBudget(1024))
 		}
 	})
 }

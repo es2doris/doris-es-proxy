@@ -2056,10 +2056,6 @@ func hasNullArithmeticOperandWithRowMemoR85(row map[string]any, expr string, dep
 	return hasNullArithmeticOperandMemoR63MemRowR85(row, expr, rowMemo.nulls, depth, rowMemo)
 }
 
-func hasNullArithmeticOperandMemoR63Mem(row map[string]any, expr string, memo map[string]bool) bool {
-	return hasNullArithmeticOperandMemoR63MemRowR85(row, expr, memo, 0, newMemExprEvalMemoR85())
-}
-
 func hasNullArithmeticOperandMemoR63MemRowR85(row map[string]any, expr string, memo map[string]bool, depth int, rowMemo *memExprEvalMemoR85) bool {
 	if depth > maxMemExprDepthR85 {
 		return false

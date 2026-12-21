@@ -99,7 +99,6 @@ func (s *Server) SetTargetESVersion(ver string) {
 	}
 	s.mu.Lock()
 	s.targetESVersion = ver
-	s.explicitTargetESVersion = true
 	s.mu.Unlock()
 	s.explicitTargetESVerAtomic.Store(true)
 }

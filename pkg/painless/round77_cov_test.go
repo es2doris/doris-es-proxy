@@ -1536,16 +1536,16 @@ func TestRound77Cov_Wave8BigDecVectorSliceSubstrAndValidateUBQ(t *testing.T) {
 	_, _ = evalStringSubstringRound58("abc", []string{"2", "1"}, nil, map[string]any{}, 0)
 	_, _ = evalStringSubstringRound58("abc", []string{"9"}, nil, map[string]any{}, 0)
 	reRep := regexp.MustCompile(`([a-z]+)`)
-	if got, err := applyJavaMatcherReplacement(nil, "hi", "x", true); err != nil || got != "hi" {
+	if got, err := applyJavaMatcherReplacementBudgeted(nil, "hi", "x", true, nil); err != nil || got != "hi" {
 		t.Fatalf("nil regexp failed: %v %v", got, err)
 	}
-	if got, err := applyJavaMatcherReplacement(reRep, "123", "x", true); err != nil || got != "123" {
+	if got, err := applyJavaMatcherReplacementBudgeted(reRep, "123", "x", true, nil); err != nil || got != "123" {
 		t.Fatalf("no-match firstOnly failed: %v %v", got, err)
 	}
-	if got, err := applyJavaMatcherReplacement(reRep, "123", "x", false); err != nil || got != "123" {
+	if got, err := applyJavaMatcherReplacementBudgeted(reRep, "123", "x", false, nil); err != nil || got != "123" {
 		t.Fatalf("no-match replaceAll failed: %v %v", got, err)
 	}
-	if _, err := applyJavaMatcherReplacement(reRep, "abc", "$99", true); err == nil {
+	if _, err := applyJavaMatcherReplacementBudgeted(reRep, "abc", "$99", true, nil); err == nil {
 		t.Fatal("expected invalid group ref error")
 	}
 

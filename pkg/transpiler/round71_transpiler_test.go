@@ -61,14 +61,14 @@ func TestRound71_AutoPartitionEpochMillisInTermsCollapseCardinalityAndDecay(t *t
 		t.Fatalf("BuildSearchPlan failed: %v", err)
 	}
 	// Auto-partition DATETIME column uses UNIX_TIMESTAMP(...) * 1000 for epoch-millis conversion.
-	if !strings.Contains(plan.HitsSQL, "UNIX_TIMESTAMP(") || !strings.Contains(plan.HitsSQL, "* 1000") {
+	if !strings.Contains(plan.HitsSQL, "TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(") || !strings.Contains(plan.HitsSQL, "* 1000") {
 		t.Fatalf("expected auto-partition DATETIME epoch-millis expression in HitsSQL:\n%s", plan.HitsSQL)
 	}
 	// date_nanos decay normalizes nanoseconds to milliseconds via / 1000000.0.
 	if !strings.Contains(plan.HitsSQL, "/ 1000000.0") {
 		t.Fatalf("expected date_nanos / 1000000.0 normalization in decay score SQL:\n%s", plan.HitsSQL)
 	}
-	if !strings.Contains(plan.AggsSQL, "UNIX_TIMESTAMP(") || !strings.Contains(plan.AggsSQL, "by_ts") || !strings.Contains(plan.AggsSQL, "card_ts") {
+	if !strings.Contains(plan.AggsSQL, "TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(") || !strings.Contains(plan.AggsSQL, "by_ts") || !strings.Contains(plan.AggsSQL, "card_ts") {
 		t.Fatalf("expected UNIX_TIMESTAMP epoch-millis expression in consolidated AggsSQL:\n%s", plan.AggsSQL)
 	}
 }

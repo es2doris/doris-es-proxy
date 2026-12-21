@@ -2927,7 +2927,7 @@ func TestRound67Cov_Round3ExactTargetsAndBranches(t *testing.T) {
 		t.Fatalf("tail expr without return expected true, got (%#v, %v)", tailRes, err)
 	}
 	if _, _, err := ApplyUpdateWithResult(json.RawMessage(`{"cnt":1}`), &UpdateRequest{
-		Script: &ScriptSpec{Source: `params._source = ctx._source; ++ctx._source.cnt; --ctx._source.cnt; ctx._source = ["replaced": 1];`},
+		Script: &ScriptSpec{Source: `++ctx._source.cnt; --ctx._source.cnt; ctx._source = ["replaced": 1];`},
 	}, true); err != nil {
 		t.Fatalf("ApplyUpdateWithResult source replace/inc/dec failed: %v", err)
 	}
@@ -3237,18 +3237,20 @@ func TestRound67Cov_Round5FinalHarvestTarget950Plus(t *testing.T) {
 
 	// ApplyUpdateWithResult _ctx_version fallback paths (!IsES8 || !IsUBQ).
 	if _, _, err := ApplyUpdateWithResult(json.RawMessage(`{"a":1}`), &UpdateRequest{
-		Script:      &ScriptSpec{Source: `params._ctx_version = null;`},
-		MetaVersion: 1,
-		IsES8:       false,
-		IsUBQ:       false,
+		AllowMetaMutation: true,
+		Script:            &ScriptSpec{Source: `ctx._version = null;`},
+		MetaVersion:       1,
+		IsES8:             false,
+		IsUBQ:             false,
 	}, true); err != nil {
 		t.Fatalf("ApplyUpdateWithResult _ctx_version null failed: %v", err)
 	}
 	if _, _, err := ApplyUpdateWithResult(json.RawMessage(`{"a":1}`), &UpdateRequest{
-		Script:      &ScriptSpec{Source: `params._ctx_version = 7;`},
-		MetaVersion: 1,
-		IsES8:       false,
-		IsUBQ:       false,
+		AllowMetaMutation: true,
+		Script:            &ScriptSpec{Source: `ctx._version = 7;`},
+		MetaVersion:       1,
+		IsES8:             false,
+		IsUBQ:             false,
 	}, true); err != nil {
 		t.Fatalf("ApplyUpdateWithResult _ctx_version 7 failed: %v", err)
 	}

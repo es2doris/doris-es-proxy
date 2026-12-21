@@ -279,7 +279,7 @@ func TestRound86CovA_FeaturesUpgradeExplainValidateTermsRollover(t *testing.T) {
 	}
 	srvES7.mu.Lock()
 	srvES7.targetESVersion = "8.12.0"
-	srvES7.explicitTargetESVersion = true
+	srvES7.explicitTargetESVerAtomic.Store(true)
 	srvES7.mu.Unlock()
 	reqES7 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/r86a-upidx/_upgrade", nil)
 	reqES7.Header.Set("Accept", "application/vnd.elasticsearch+json; compatible-with=7")

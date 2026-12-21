@@ -653,7 +653,7 @@ func TestRound83TopupA_SecurityRBAC(t *testing.T) {
 	srv.mu.RLock()
 	_, _ = srv.resolveLiveAPIKeyOwnerRolesLockedR80("", "admin")
 	_, _ = srv.resolveLiveAPIKeyOwnerRolesLockedR80("r83ta_nilroles", "admin")
-	_, _ = srv.computeAPIKeyOwnerLimitedByLockedR68("")
+	_, _ = srv.computeAPIKeyOwnerLimitedByLockedR68("", "")
 	// roleDescriptorsExceedRoleMapsLockedR69 (L1698-1700)
 	ownerRM := []map[string]any{{"indices": []any{map[string]any{"names": []any{"r83ta_bad_al"}, "privileges": []any{"read"}}}}}
 	desc := map[string]any{"d": map[string]any{"indices": []any{map[string]any{"names": []any{"r83ta_bad_al"}, "privileges": []any{"read"}}}}}

@@ -1305,14 +1305,14 @@ func TestRound84CovB_Round72HybridScoresAndRescore(t *testing.T) {
 	_ = normalizeSubScoresR72([]float64{0, 0}, "min_max")
 	_ = normalizeSubScoresR72([]float64{2, 2}, "min_max")
 
-	_ = combineHybridDocScoresR72(nil, nil, "rrf")
+	_ = combineHybridDocScoresWithPresenceR73(nil, nil, nil, "rrf", 60, nil)
 	_ = combineHybridDocScoresWithPresenceR73([]float64{1, 2}, []bool{true, true}, []float64{0, 0}, "rrf", 0, nil)
 	_ = combineHybridDocScoresWithPresenceR73([]float64{1, 2}, []bool{true, false}, []float64{1, 1}, "rrf", 0, []int{2, 1})
 	_ = combineHybridDocScoresWithPresenceR73([]float64{0, 2}, []bool{true, true}, []float64{1, 1}, "harmonic_mean", 60, nil)
 	_ = combineHybridDocScoresWithPresenceR73([]float64{0, 2}, []bool{false, false}, []float64{1, 1}, "harmonic_mean", 60, nil)
 	_ = combineHybridDocScoresWithPresenceR73([]float64{0, 2}, []bool{true, true}, []float64{1, 1}, "geometric_mean", 60, nil)
 	_ = combineHybridDocScoresWithPresenceR73([]float64{0, 2}, []bool{false, false}, []float64{1, 1}, "geometric_mean", 60, nil)
-	_ = combineHybridDocScoresR72([]float64{1, 3}, []float64{1, 1}, "arithmetic_mean")
+	_ = combineHybridDocScoresWithPresenceR73([]float64{1, 3}, []bool{true, true}, []float64{1, 1}, "arithmetic_mean", 60, nil)
 
 	if c := compareRuleSortAfterR84([]any{2}, []any{1}, esast.SortSlice{{Entry: esast.SortFieldSpec{Order: "desc"}}}); c >= 0 {
 		t.Fatalf("expected <0 for desc 2 vs 1, got %d", c)

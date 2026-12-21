@@ -259,8 +259,8 @@ func buildIPPrefixBucketKeySQL(colExpr string, ipSpec *esast.IPPrefixAggSpec) (k
 		} else if prefixLen > 0 {
 			mask32 = uint32(0xffffffff) << (32 - prefixLen)
 		}
-		maskedNum := fmt.Sprintf("(CAST(CONV(RIGHT(%s, 8), 16, 10) AS BIGINT) & %d)", hex32, int64(mask32))
-		baseKeySQL = fmt.Sprintf("CASE WHEN %s IS NULL THEN NULL ELSE IPV4_NUM_TO_STRING(CAST(%s AS BIGINT)) END", hex32, maskedNum)
+		maskedNum := fmt.Sprintf("(TRY_CAST(CONV(RIGHT(%s, 8), 16, 10) AS BIGINT) & %d)", hex32, int64(mask32))
+		baseKeySQL = fmt.Sprintf("CASE WHEN %s IS NULL THEN NULL ELSE IPV4_NUM_TO_STRING(TRY_CAST(%s AS BIGINT)) END", hex32, maskedNum)
 		sortHexSQL = fmt.Sprintf("LPAD(HEX(%s), 8, '0')", maskedNum)
 	} else {
 		var chunks [4]string
@@ -275,7 +275,7 @@ func buildIPPrefixBucketKeySQL(colExpr string, ipSpec *esast.IPPrefixAggSpec) (k
 				chunks[i] = subExpr
 			default:
 				m := uint32(0xffffffff) << (32 - rem)
-				chunks[i] = fmt.Sprintf("LPAD(HEX(CAST(CONV(%s, 16, 10) AS BIGINT) & %d), 8, '0')", subExpr, int64(m))
+				chunks[i] = fmt.Sprintf("LPAD(HEX(TRY_CAST(CONV(%s, 16, 10) AS BIGINT) & %d), 8, '0')", subExpr, int64(m))
 			}
 		}
 		maskedHex32 := fmt.Sprintf("CONCAT(%s, %s, %s, %s)", chunks[0], chunks[1], chunks[2], chunks[3])

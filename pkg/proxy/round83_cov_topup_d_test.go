@@ -996,7 +996,7 @@ func TestRound83TopupD_R59TranspilerHooks(t *testing.T) {
 			},
 		},
 	}
-	if err := validateCustomSearchScoresOnRuntimeHitsRound59(ckSC, fsQ, []HitRow{{ID: "1", Score: 0}}); err != nil {
+	if err := validateCustomSearchScoresOnRuntimeHitsWithServerR77(nil, ckSC, fsQ, []HitRow{{ID: "1", Score: 0}}); err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
 	}
 }

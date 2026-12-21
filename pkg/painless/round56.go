@@ -123,11 +123,6 @@ func isFloatingNaNPainless(v any) bool {
 	return ok && math.IsNaN(f)
 }
 
-func isNonFiniteFloatingPainless(v any) bool {
-	f, ok := isRawFloatingValPainless(v)
-	return ok && (math.IsNaN(f) || math.IsInf(f, 0))
-}
-
 // formatJavaFloatingPainless formats a float64 using Java NaN/Infinity tokens
 // while preserving finite formatting compatibility with existing Painless tests.
 func formatJavaFloatingPainless(f float64, bits int) string {

@@ -679,6 +679,11 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			finalVal = coerceTypedVarRound57Painless(declType, finalVal)
 		}
 		if len(fullPath) > 0 {
+			if decodeBracketSeg(varName) == "params" && len(fullPath) == 1 {
+				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[0]), "modify"); err != nil {
+					return nil, err
+				}
+			}
 			setValueAtPath(params, fullPath, finalVal)
 			if decodeBracketSeg(varName) == "params" && len(fullPath) == 1 {
 				markExplicitParamsKey(params, decodeBracketSeg(fullPath[0]))

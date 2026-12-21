@@ -1610,6 +1610,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			secret := randomCryptoTokenB64R67(32)
 			secretPBKDF2 := hashSecuritySecretPBKDF2R67(secret)
 
+			basicUserCreate := s.snapshotBasicAuthUserR87()
 			s.mu.Lock()
 			if s.securityAPIKeys == nil {
 				s.securityAPIKeys = make(map[string]map[string]any)
@@ -1741,7 +1742,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 			encoded := base64.StdEncoding.EncodeToString([]byte(keyID + ":" + secret))
 			normRDs := normalizeAPIKeyRoleDescriptorsR68(body["role_descriptors"])
-			_, ownerRolesSnap := s.computeAPIKeyOwnerLimitedByLockedR68(ownerUsername)
+			_, ownerRolesSnap := s.computeAPIKeyOwnerLimitedByLockedR68(ownerUsername, basicUserCreate)
 			s.securityAPIKeys[keyID] = map[string]any{
 				"id":                     keyID,
 				"name":                   name,
@@ -1785,6 +1786,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				return
 			}
 			nowMS := time.Now().UTC().UnixMilli()
+			basicUserGet := s.snapshotBasicAuthUserR87()
 			s.mu.RLock()
 			canManageAll := s.callerCanReadAllAPIKeysLockedR79(callerP)
 			if qWithLimitedBy && callerP != nil && strings.EqualFold(callerP.authType, "api_key") && !canManageAll {
@@ -1827,7 +1829,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				delete(san, "__owner_roles_snapshot")
 				if qWithLimitedBy && kObj["type"] != "cross_cluster" {
 					kOwner, _ := kObj["username"].(string)
-					limBy, _ := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+					limBy, _ := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner, basicUserGet)
 					san["limited_by"] = limBy
 				}
 				keys = append(keys, san)
@@ -4952,12 +4954,16 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				writeESError(w, http.StatusBadRequest, "resource_already_exists_exception", fmt.Sprintf("Analytics collection [%s] already exists", collName))
 				return
 			}
+			if len(s.analyticsCollections) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of analytics collections exceeded")
+				return
+			}
 			s.analyticsCollections[collName] = map[string]any{
 				"event_data_stream": map[string]any{
 					"name": "behavioral_analytics-events-" + collName,
 				},
 			}
-			evictFIFOEntriesLockedR67(s.analyticsCollections, maxAdminStoreEntriesR67)
 			s.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{"acknowledged": true, "name": collName})
 

@@ -1427,6 +1427,7 @@ func applyPatternCapture(tokens []Token, compiledPats []*regexp.Regexp, preserve
 			}
 			out = append(out, tok)
 		}
+		emittedAny := false
 		for _, re := range compiledPats {
 			allSub := re.FindAllStringSubmatch(tok.Term, -1)
 			for _, sub := range allSub {
@@ -1445,8 +1446,15 @@ func applyPatternCapture(tokens []Token, compiledPats []*regexp.Regexp, preserve
 						return nil, err
 					}
 					out = append(out, cp)
+					emittedAny = true
 				}
 			}
+		}
+		if !preserveOrig && !emittedAny {
+			if err := budget.addToken(tok); err != nil {
+				return nil, err
+			}
+			out = append(out, tok)
 		}
 	}
 	return out, nil

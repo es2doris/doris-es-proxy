@@ -528,7 +528,7 @@ func TestRound82_CoreEvalScriptAndHelpers(t *testing.T) {
 		t.Fatalf("EvalPainlessWithOp nil params failed: %v", err)
 	}
 	paramsVer := map[string]any{"_ctx_version": int64(1)}
-	if _, err := EvalPainlessWithOp(map[string]any{"a": 1}, `params._ctx_version = 2`, paramsVer); err != nil {
+	if _, err := EvalPainlessWithOp(map[string]any{"a": 1}, `ctx._version = 2`, paramsVer); err != nil {
 		t.Fatalf("EvalPainlessWithOp version mutation failed: %v", err)
 	}
 	if mut, _ := paramsVer["_ctx_version_mutated"].(bool); !mut {
@@ -1041,17 +1041,17 @@ func TestRound82_Pass2HighYieldCoverage(t *testing.T) {
 	}
 	hugeSB := &painlessStringBuilder{buf: strings.Repeat("a", MaxPainlessStringBytes)}
 	pmTail := &painlessMatcher{re: regexp.MustCompile("b"), input: "bbb", appendPos: 0, hasRegion: true, regionStart: 1, regionEnd: 3}
-	if _, err := evalRHSExprDepth(nil, `params.m.appendTail(params.sb)`, map[string]any{"m": pmTail, "sb": hugeSB}, 0); err != nil {
-		t.Fatalf("appendTail cap failed: %v", err)
+	if _, err := evalRHSExprDepth(nil, `params.m.appendTail(params.sb)`, map[string]any{"m": pmTail, "sb": hugeSB}, 0); err == nil {
+		t.Fatal("expected appendTail overflow error")
 	}
 	if len(hugeSB.buf) != MaxPainlessStringBytes {
-		t.Fatalf("expected capped buf len %d, got %d", MaxPainlessStringBytes, len(hugeSB.buf))
+		t.Fatalf("expected unchanged buf len %d, got %d", MaxPainlessStringBytes, len(hugeSB.buf))
 	}
 
-	// eval.go L9482 (StringBuilder.setLength cap)
+	// StringBuilder.setLength rejects growth exceeding MaxPainlessStringBytes
 	hugeSB2 := &painlessStringBuilder{buf: "abc"}
-	if _, err := evalRHSExprDepth(nil, `params.sb.setLength(params.n)`, map[string]any{"sb": hugeSB2, "n": int64(MaxPainlessStringBytes + 100)}, 0); err != nil {
-		t.Fatalf("setLength cap failed: %v", err)
+	if _, err := evalRHSExprDepth(nil, `params.sb.setLength(params.n)`, map[string]any{"sb": hugeSB2, "n": int64(MaxPainlessStringBytes + 100)}, 0); err == nil {
+		t.Fatal("expected setLength overflow error")
 	}
 
 	// eval.go L9510 (split with raw regex literal in var), L10161 (split empty regex literal in var)

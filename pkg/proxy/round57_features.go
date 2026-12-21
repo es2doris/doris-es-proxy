@@ -2405,11 +2405,30 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 			noopIDs := make([]string, 0)
 			errDetails := make([]any, 0)
 
+			basicUserBulk := s.snapshotBasicAuthUserR87()
 			s.mu.Lock()
 			for _, rawID := range rawIDs {
 				idStr := strings.TrimSpace(fmt.Sprintf("%v", rawID))
 				if idStr == "" {
 					continue
+				}
+				if !s.callerCanManageAllAPIKeysLockedR68(callerP) {
+					kObj, exists := s.securityAPIKeys[idStr]
+					if !exists || kObj == nil {
+						errDetails = append(errDetails, map[string]any{
+							"type":   "security_exception",
+							"reason": fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]", callerP.username),
+						})
+						continue
+					}
+					kOwner, _ := kObj["username"].(string)
+					if okAuth, authErrMsg := s.authorizeAPIKeyUpdateLockedR78(callerP, kOwner, hasRD, newRD); !okAuth {
+						errDetails = append(errDetails, map[string]any{
+							"type":   "security_exception",
+							"reason": authErrMsg,
+						})
+						continue
+					}
 				}
 				kObj, exists := s.securityAPIKeys[idStr]
 				if !exists || kObj == nil {
@@ -2441,7 +2460,7 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 					})
 					continue
 				}
-				_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+				_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner, basicUserBulk)
 				prevSnap, _ := kObj["__owner_roles_snapshot"].(string)
 				rolesChanged := prevSnap != "" && nextSnap != prevSnap
 				if !hasRD && !hasMeta && !rolesChanged {
@@ -2522,7 +2541,22 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				body = map[string]any{}
 			}
 			rawRD, hasRD := body["role_descriptors"]
+			basicUserPut := s.snapshotBasicAuthUserR87()
 			s.mu.Lock()
+			if !s.callerCanManageAllAPIKeysLockedR68(callerP) {
+				kObjPre, existsPre := s.securityAPIKeys[keyID]
+				if !existsPre || kObjPre == nil {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:admin/xpack/security/api_key/update] is unauthorized for user [%s]", callerP.username))
+					return true
+				}
+				kOwnerPre, _ := kObjPre["username"].(string)
+				if okAuth, authErrMsg := s.authorizeAPIKeyUpdateLockedR78(callerP, kOwnerPre, hasRD, rawRD); !okAuth {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", authErrMsg)
+					return true
+				}
+			}
 			kObj, exists := s.securityAPIKeys[keyID]
 			if !exists || kObj == nil {
 				s.mu.Unlock()
@@ -2566,7 +2600,7 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 				kObj["metadata"] = deepCloneIngestValue(md)
 				changed = true
 			}
-			_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+			_, nextSnap := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner, basicUserPut)
 			prevSnap, _ := kObj["__owner_roles_snapshot"].(string)
 			if prevSnap != "" && nextSnap != prevSnap {
 				changed = true
@@ -2663,6 +2697,7 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 	var candidates []map[string]any
 	var defaultSortKey, outKey string
 
+	basicUserQ := s.snapshotBasicAuthUserR87()
 	s.mu.RLock()
 	switch entity {
 	case "api_key":
@@ -2689,7 +2724,7 @@ func (s *Server) handleSecurityQueryDSL(w http.ResponseWriter, r *http.Request, 
 			delete(san, "__owner_roles_snapshot")
 			if withLimitedBy && kObj["type"] != "cross_cluster" {
 				kOwner, _ := kObj["username"].(string)
-				limBy, _ := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner)
+				limBy, _ := s.computeAPIKeyOwnerLimitedByLockedR68(kOwner, basicUserQ)
 				san["limited_by"] = limBy
 			}
 			candidates = append(candidates, san)
@@ -4173,8 +4208,43 @@ func (s *Server) handleFlushSyncedRound57(w http.ResponseWriter, r *http.Request
 		writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 		return
 	}
-	if !s.ensureNoExplicitClosedTargetRound59(w, r, rawIndex) {
-		return
+	var targets []string
+	var okAuth bool
+	if rawIndex != "" && rawIndex != "*" && rawIndex != "_all" {
+		rawTargets := s.resolveTargetIndices(rawIndex)
+		if len(rawTargets) > 0 {
+			_, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, rawTargets, []string{"manage", "write", "index"})
+			if !okAuth {
+				return
+			}
+		} else if !s.checkItemRBACR68(r, rawIndex, []string{"manage", "write", "index"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/flush/synced] is unauthorized for [%s]", rawIndex))
+			return
+		}
+		if !s.ensureNoExplicitClosedTargetRound59(w, r, rawIndex) {
+			return
+		}
+		var ok bool
+		targets, ok = s.resolveMaintenanceTargetIndices(w, rawIndex)
+		if !ok {
+			return
+		}
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage", "write", "index"})
+		if !okAuth {
+			return
+		}
+	} else {
+		s.mu.RLock()
+		for idx := range s.indices {
+			targets = append(targets, idx)
+		}
+		s.mu.RUnlock()
+		sort.Strings(targets)
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, "_all", targets, []string{"manage", "write", "index"})
+		if !okAuth {
+			return
+		}
 	}
 	if !s.isES8Mode(r) {
 		if existing := w.Header()["Warning"]; len(existing) > 0 {
@@ -4194,21 +4264,6 @@ func (s *Server) handleFlushSyncedRound57(w http.ResponseWriter, r *http.Request
 			emitESDeprecationWarningRound61(w, s, r,
 				"Synced flush is deprecated and will be removed in 8.0. Use flush at _/flush or /{index}/_flush instead.")
 		}
-	}
-	var targets []string
-	if rawIndex != "" && rawIndex != "*" && rawIndex != "_all" {
-		var ok bool
-		targets, ok = s.resolveMaintenanceTargetIndices(w, rawIndex)
-		if !ok {
-			return
-		}
-	} else {
-		s.mu.RLock()
-		for idx := range s.indices {
-			targets = append(targets, idx)
-		}
-		s.mu.RUnlock()
-		sort.Strings(targets)
 	}
 	if s.coalescer != nil {
 		s.mu.RLock()

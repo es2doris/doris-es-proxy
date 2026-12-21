@@ -1093,12 +1093,12 @@ func TestRound78TopupD_ZeroHitTargetsPainless(t *testing.T) {
 	// eval.go:4530-4532 (expandDynamicBrackets with internal quote literal)
 	_ = expandDynamicBrackets("m['a' + 'b']", nil, nil, 0)
 
-	// eval.go:3366-3371 (ApplyUpdateWithResult AllowMetaMutation with non-mutated _ctx_version nil & int)
-	reqNull := &UpdateRequest{AllowMetaMutation: true, Script: &ScriptSpec{Source: "ctx._source.a = 2;", Params: map[string]any{"_ctx_version": nil}}}
+	// ApplyUpdateWithResult AllowMetaMutation with MetaVersion unset vs set
+	reqNull := &UpdateRequest{AllowMetaMutation: true, Script: &ScriptSpec{Source: "ctx._source.a = 2;"}}
 	if _, _, err := ApplyUpdateWithResult(json.RawMessage(`{"a":1}`), reqNull, true); err != nil {
 		t.Fatalf("ApplyUpdateWithResult _version=null err=%v", err)
 	}
-	reqNum := &UpdateRequest{AllowMetaMutation: true, Script: &ScriptSpec{Source: "ctx._source.a = 3;", Params: map[string]any{"_ctx_version": int64(7)}}}
+	reqNum := &UpdateRequest{AllowMetaMutation: true, MetaVersion: 7, Script: &ScriptSpec{Source: "ctx._source.a = 3;"}}
 	if _, _, err := ApplyUpdateWithResult(json.RawMessage(`{"a":1}`), reqNum, true); err != nil || reqNum.MetaVersion != 7 {
 		t.Fatalf("ApplyUpdateWithResult _version=7 err=%v ver=%d", err, reqNum.MetaVersion)
 	}
@@ -1329,11 +1329,11 @@ func TestRound78TopupD_Final35PushPainless(t *testing.T) {
 			t.Fatalf("%s empty args got %v %v %v", fn, v, h, e)
 		}
 	}
-	if out := javaRegexSplitRound57(regexp.MustCompile(""), "abc", 0); len(out) == 0 {
-		t.Fatal("expected split output for empty regexp")
+	if out, err := javaRegexSplitBoundedR86(regexp.MustCompile(""), "abc", 0, nil); err != nil || len(out) == 0 {
+		t.Fatalf("expected split output for empty regexp, got %v err=%v", out, err)
 	}
-	if out := javaRegexSplitRound57(regexp.MustCompile("^"), "abc", 0); len(out) != 1 {
-		t.Fatalf("expected [abc] for non-leading-empty ^ split, got %v", out)
+	if out, err := javaRegexSplitBoundedR86(regexp.MustCompile("^"), "abc", 0, nil); err != nil || len(out) != 1 {
+		t.Fatalf("expected [abc] for non-leading-empty ^ split, got %v err=%v", out, err)
 	}
 	var sb strings.Builder
 	_ = appendBoundedReplacementRuneR78(&sb, utf8.RuneError)
