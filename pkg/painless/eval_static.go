@@ -433,7 +433,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 			return nil, true, &painlessExceptionError{
 				exType:  "NumberFormatException",
-				message: fmt.Sprintf("Cannot convert %v to BigDecimal", v0),
+				message: fmt.Sprintf("Cannot convert %s to BigDecimal", FormatValueSafe(v0)),
 			}
 		}
 		return newPainlessBigDecimal(big.NewInt(0), 0), true, nil
@@ -889,6 +889,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 						return "", fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
 					}
 				}
+				if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(totalLen), "String.join"); err != nil {
+					return "", err
+				}
 				return strings.Join(parts, sepStr), nil
 			}
 			if len(args) == 2 {
@@ -914,6 +917,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					sOut := formatValueForStringPainless(colVal)
 					if len(sOut) > MaxPainlessStringBytes {
 						return "", true, fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+					}
+					if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(sOut), "String.join"); err != nil {
+						return "", true, err
 					}
 					return sOut, true, nil
 				}

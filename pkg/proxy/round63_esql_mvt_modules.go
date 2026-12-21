@@ -2013,9 +2013,12 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 			fmt.Sprintf("Rollup forbidden for index [%s] with document level or field level security settings.", srcIndex))
 		return
 	}
-	if isRestrictedSecurityIndexR69(targetIndex) && !s.checkItemRBACR68(r, targetIndex, []string{"create_index", "manage"}) {
+	// Match upstream ES 80_downsample.yml: creating a new non-restricted target only requires
+	// manage/all on source; restricted targets and existing unauthorized target collisions require target RBAC.
+	if (isRestrictedSecurityIndexR69(targetIndex) || targetExists || hasTargetCollision) &&
+		!s.checkItemRBACR68(r, targetIndex, []string{"create_index", "manage"}) {
 		writeESError(w, http.StatusForbidden, "security_exception",
-			fmt.Sprintf("action [indices:admin/xpack/downsample] is unauthorized for restricted target index [%s]", targetIndex))
+			fmt.Sprintf("action [indices:admin/xpack/downsample] is unauthorized for target index [%s]", targetIndex))
 		return
 	}
 	if targetExists || hasTargetCollision || srcIndex == targetIndex {

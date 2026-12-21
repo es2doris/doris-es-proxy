@@ -81,15 +81,8 @@ func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
 		return
 	}
 	const defaultPartitionDT = "1970-01-01 00:00:00.000"
-	rawVal, exists := row[partDorisCol]
-	if !exists || rawVal == nil {
-		row[partDorisCol] = defaultPartitionDT
-		return
-	}
-	isNanos := false
-	if b, ok := s.Fields[partESField]; ok && strings.EqualFold(b.ESType, "date_nanos") {
-		isNanos = true
-	}
+	partBinding, hasPartBinding := s.Fields[partESField]
+	isNanos := hasPartBinding && strings.EqualFold(partBinding.ESType, "date_nanos")
 	formatClampedPartitionDT := func(t time.Time) string {
 		utc := t.UTC()
 		if utc.Year() < 0 {
@@ -107,6 +100,80 @@ func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
 		}
 		return formatClampedPartitionDT(time.UnixMilli(n))
 	}
+	formatCandidate := func(cand any) (string, bool) {
+		switch v := cand.(type) {
+		case int64:
+			return formatUnixTime(v), true
+		case float64:
+			return formatUnixTime(int64(v)), true
+		case json.Number:
+			if iv, err := v.Int64(); err == nil {
+				return formatUnixTime(iv), true
+			}
+		case string:
+			tsStr := strings.TrimSpace(v)
+			if tsStr == "" {
+				return "", false
+			}
+			if tParsed, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
+				return formatClampedPartitionDT(tParsed), true
+			}
+			if iv, err := strconv.ParseInt(tsStr, 10, 64); err == nil {
+				return formatUnixTime(iv), true
+			}
+			if hasPartBinding {
+				if ms, ok := ParseESDateWithFormatToEpochMillis(tsStr, partBinding.Format, time.Now().UTC()); ok {
+					return formatClampedPartitionDT(time.UnixMilli(ms)), true
+				}
+			}
+		}
+		return "", false
+	}
+	rawVal, exists := row[partDorisCol]
+	if !exists || rawVal == nil {
+		// If the partition ES field was upgraded to StoragePromotedArray (f__arr__*),
+		// derive the physical partition DATETIMEV2 column from the first parsed element.
+		if hasPartBinding && partBinding.Kind == StoragePromotedArray && partBinding.ColumnName != "" && partBinding.ColumnName != partDorisCol {
+			if arrRaw, okArr := row[partBinding.ColumnName]; okArr && arrRaw != nil {
+				switch arr := arrRaw.(type) {
+				case []string:
+					for _, elem := range arr {
+						if dt, ok := formatCandidate(elem); ok {
+							row[partDorisCol] = dt
+							return
+						}
+					}
+				case []any:
+					for _, elem := range arr {
+						if dt, ok := formatCandidate(elem); ok {
+							row[partDorisCol] = dt
+							return
+						}
+					}
+				case []json.Number:
+					for _, elem := range arr {
+						if dt, ok := formatCandidate(elem); ok {
+							row[partDorisCol] = dt
+							return
+						}
+					}
+				case []int64:
+					for _, elem := range arr {
+						if dt, ok := formatCandidate(elem); ok {
+							row[partDorisCol] = dt
+							return
+						}
+					}
+				}
+			}
+		}
+		row[partDorisCol] = defaultPartitionDT
+		return
+	}
+	if sVal, isStr := rawVal.(string); isStr && strings.TrimSpace(sVal) == "" {
+		row[partDorisCol] = defaultPartitionDT
+		return
+	}
 	switch v := rawVal.(type) {
 	case int64:
 		row[partDorisCol] = formatUnixTime(v)
@@ -118,10 +185,6 @@ func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
 		}
 	case string:
 		tsStr := strings.TrimSpace(v)
-		if tsStr == "" {
-			row[partDorisCol] = defaultPartitionDT
-			return
-		}
 		if tParsed, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
 			row[partDorisCol] = formatClampedPartitionDT(tParsed)
 		}
@@ -875,7 +938,9 @@ func ShredDocumentWithOptions(
 				} else {
 					rawLeafs = extractRawLeafValuesWithNull(parsedDoc, b.SourceJSONPath, b.NullValue)
 				}
+				isLargeIntArr := b.Kind == StoragePromotedArray && (b.DorisType == DorisLargeInt || b.DorisType == DorisLargeIntArray)
 				var vals []string
+				var numVals []json.Number
 				var validLeafs []any
 				hadMalformed := hasObjAtPath
 				for _, rv := range rawLeafs {
@@ -902,6 +967,16 @@ func ShredDocumentWithOptions(
 						return nil, fmt.Errorf("mapper_parsing_exception: failed to parse field [%s] of type [%s]", b.ESFieldPath, b.ESType)
 					}
 					validLeafs = append(validLeafs, rv)
+					if isLargeIntArr {
+						if b.ESType == "unsigned_long" {
+							if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
+								numVals = append(numVals, json.Number(strconv.FormatUint(u, 10)))
+								continue
+							}
+						}
+						numVals = append(numVals, json.Number(formatCoercedArrayElement(coerced)))
+						continue
+					}
 					if b.ESType == "unsigned_long" {
 						if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
 							vals = append(vals, strconv.FormatUint(u, 10))
@@ -910,7 +985,16 @@ func ShredDocumentWithOptions(
 					}
 					vals = append(vals, formatCoercedArrayElement(coerced))
 				}
-				if len(vals) > 0 {
+				if isLargeIntArr && len(numVals) > 0 {
+					row[b.ColumnName] = numVals
+					if hadMalformed && isPrimaryFieldBinding(b) {
+						if b.Kind == StorageNestedSubfield {
+							deferCleanNestedPath(b.SourceJSONPath, b)
+						} else {
+							deferReplacePath(b.SourceJSONPath, validLeafs)
+						}
+					}
+				} else if len(vals) > 0 {
 					row[b.ColumnName] = vals
 					if hadMalformed && isPrimaryFieldBinding(b) {
 						if b.Kind == StorageNestedSubfield {
@@ -1261,9 +1345,17 @@ func ShredDocumentWithOptions(
 							return nil, err
 						}
 					case StoragePromotedArray, StorageNestedSubfield:
+						isLargeIntArr := tb.Kind == StoragePromotedArray && (tb.DorisType == DorisLargeInt || tb.DorisType == DorisLargeIntArray)
 						var cur []string
-						if existing, ok := row[tb.ColumnName].([]string); ok {
-							cur = append(cur, existing...)
+						var curNums []json.Number
+						if isLargeIntArr {
+							if existing, ok := row[tb.ColumnName].([]json.Number); ok {
+								curNums = append(curNums, existing...)
+							}
+						} else {
+							if existing, ok := row[tb.ColumnName].([]string); ok {
+								cur = append(cur, existing...)
+							}
 						}
 						for _, rv := range srcVals {
 							sv := fmt.Sprintf("%v", rv)
@@ -1282,6 +1374,16 @@ func ShredDocumentWithOptions(
 									}
 									return nil, fmt.Errorf("mapper_parsing_exception: failed to parse field [%s] of type [%s]", targetField, tb.ESType)
 								}
+								if isLargeIntArr {
+									if tb.ESType == "unsigned_long" {
+										if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
+											curNums = append(curNums, json.Number(strconv.FormatUint(u, 10)))
+											continue
+										}
+									}
+									curNums = append(curNums, json.Number(formatCoercedArrayElement(coerced)))
+									continue
+								}
 								if tb.ESType == "unsigned_long" {
 									if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
 										cur = append(cur, strconv.FormatUint(u, 10))
@@ -1292,9 +1394,15 @@ func ShredDocumentWithOptions(
 							} else if tb.NormalizerName != "" || tb.LowercaseNormalizer {
 								sv = normalizeValueForBinding(sv, tb, s)
 							}
-							cur = append(cur, sv)
+							if isLargeIntArr {
+								curNums = append(curNums, json.Number(sv))
+							} else {
+								cur = append(cur, sv)
+							}
 						}
-						if len(cur) > 0 {
+						if isLargeIntArr && len(curNums) > 0 {
+							row[tb.ColumnName] = curNums
+						} else if len(cur) > 0 {
 							row[tb.ColumnName] = cur
 						}
 						if tb.KeywordCompanion != "" {
@@ -4642,10 +4750,6 @@ func propagateCopyToCustomMultiFields(s *IndexSchema, row map[string]any, target
 	return nil
 }
 
-func buildVariantDocPayloadWithError(trimmed []byte, parsedDoc map[string]any, prunedDynamic bool, s *IndexSchema) (json.RawMessage, error) {
-	return buildVariantDocPayloadInternal(trimmed, parsedDoc, prunedDynamic, s, false)
-}
-
 func buildVariantDocPayloadInternal(trimmed []byte, parsedDoc map[string]any, prunedDynamic bool, s *IndexSchema, allowInPlace bool) (json.RawMessage, error) {
 	if !allowInPlace {
 		if err := validateDocumentNestingDepth(parsedDoc, 1, maxVariantNormalizeDepth); err != nil {
@@ -4755,14 +4859,6 @@ func hasAnyDottedKeyInMapDepth(v any, depth, maxDepth int) bool {
 	return false
 }
 
-func mergeVariantValue(dst, src any) any {
-	merged, err := mergeVariantValueWithDepth(dst, src, 1, maxVariantNormalizeDepth)
-	if err != nil {
-		return dst
-	}
-	return merged
-}
-
 func mergeVariantValueWithDepth(dst, src any, depth, maxDepth int) (any, error) {
 	if depth > maxDepth {
 		return nil, fmt.Errorf("illegal_argument_exception: Document nesting depth exceeds limit [%d]", maxDepth)
@@ -4809,14 +4905,6 @@ func mergeVariantValueWithDepth(dst, src any, depth, maxDepth int) (any, error) 
 		out = append(out, src)
 	}
 	return out, nil
-}
-
-func normalizeVariantDocSlice(arr []any, s *IndexSchema, prefix string) ([]any, bool) {
-	out, modified, err := normalizeVariantDocSliceWithDepth(arr, s, prefix, 1, maxVariantNormalizeDepth)
-	if err != nil {
-		return arr, false
-	}
-	return out, modified
 }
 
 func normalizeVariantDocSliceWithDepth(arr []any, s *IndexSchema, prefix string, depth, maxDepth int) ([]any, bool, error) {
@@ -6149,10 +6237,6 @@ func applyNestedBindingNormalizationAtPath(idx *IndexSchema, curr map[string]any
 	} else {
 		curr[key] = norm
 	}
-}
-
-func normalizeNestedLeafValue(val any, b FieldBinding, getNow func() time.Time) any {
-	return normalizeNestedLeafValueWithSchema(nil, val, b, getNow)
 }
 
 func normalizeNestedLeafValueWithSchema(idx *IndexSchema, val any, b FieldBinding, getNow func() time.Time) any {

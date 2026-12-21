@@ -815,7 +815,7 @@ func TestRound83TopupA_AdminCatStats(t *testing.T) {
 		}}
 	}`)
 	doJSON(t, srv, http.MethodPut, "/r83ta_du/_doc/1?refresh=true", `{"txt":"hello","flag":true,"nobj":[{"k":"v"}],"dyn_f":1.5,"dyn_i":2}`)
-	_ = srv.computeIndexDiskUsageRound61(ctx, "r83ta_du", true)
+	_ = srv.computeIndexDiskUsageWithRequestR84(ctx, nil, "r83ta_du", true)
 
 	// handleFieldCapsRound61:
 	// - dynamic float64 int vs fractional (L3567-3573)

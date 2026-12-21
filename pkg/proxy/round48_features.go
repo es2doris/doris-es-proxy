@@ -485,6 +485,11 @@ func (s *Server) handlePainlessExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	var idxSchema *schema.IndexSchema
 	if indexName != "" {
+		if !s.checkItemRBACR68(r, indexName, []string{"read", "view_index_metadata", "manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/get] is unauthorized for index [%s]", indexName))
+			return
+		}
 		idxSchema = s.getOrCompileReadOnlySchema(r.Context(), indexName)
 	}
 	fieldTypes := extractSchemaFieldTypesMapRound60(idxSchema)
@@ -493,6 +498,10 @@ func (s *Server) handlePainlessExecute(w http.ResponseWriter, r *http.Request) {
 		params = make(map[string]any)
 	} else if normP, okNP := normalizeJSONNumbersPreservingFloatDotRound60(params).(map[string]any); okNP {
 		params = normP
+	}
+	params = painless.StripInternalUserParams(params)
+	if params == nil {
+		params = make(map[string]any)
 	}
 	if _, hasSrc := params["_source"]; !hasSrc {
 		params["_source"] = docMap
@@ -4668,8 +4677,14 @@ func (s *Server) handleCacheClear(w http.ResponseWriter, r *http.Request) {
 	}
 	rawIndex := strings.TrimSpace(r.PathValue("index"))
 	if rawIndex != "" {
-		if _, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex); !ok {
+		targets, _, ok := s.resolveValidatedReadTargets(w, r, rawIndex)
+		if !ok {
 			return
+		}
+		if !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+			if _, ok = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"write", "index", "create_index", "delete", "delete_index", "manage"}); !ok {
+				return
+			}
 		}
 		if closedIdx := s.findClosedTargetIndex(r, rawIndex); closedIdx != "" {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx))
@@ -5523,7 +5538,7 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 					}
 					if roSchema := s.getOrCompileReadOnlySchema(ctx, resolvedIdx); roSchema != nil {
 						_ = s.coalescer.FlushTable(ctx, roSchema.DorisTable)
-						if existing, found, err := s.backend.GetDocByID(ctx, roSchema.DorisDB, roSchema.DorisTable, perc.ID); err == nil && found && existing != nil {
+						if existing, found, err := s.backend.GetDocByID(s.pointLookupCtxR79(ctx, roSchema), roSchema.DorisDB, roSchema.DorisTable, perc.ID); err == nil && found && existing != nil {
 							if af == nil || s.docMatchesAliasFilter(ctx, resolvedIdx, perc.ID, existing.Source, af) {
 								var docMap map[string]any
 								dec := json.NewDecoder(bytes.NewReader(existing.Source))

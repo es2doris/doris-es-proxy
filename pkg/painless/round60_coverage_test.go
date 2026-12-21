@@ -30,6 +30,7 @@ import (
 func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 	t.Parallel()
 	t.Run("ContainerNodeKeysAndAcyclicWalk", func(t *testing.T) {
+		t.Parallel()
 		var nilMap map[string]any
 		var nilTypedMap map[string]string
 		var nilSlice []any
@@ -66,7 +67,7 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 			t.Fatal("expected false for scalar int")
 		}
 
-		if err := validateAcyclicWalkRound60(map[string]any{"a": 1}, make(map[cycleNodeKeyRound60]bool), 513); !errors.Is(err, ErrSelfReferencingIterable) {
+		if err := validateAcyclicWalkBudgetRound60(map[string]any{"a": 1}, make(map[cycleNodeKeyRound60]bool), 513, newWalkBudgetR83()); !errors.Is(err, ErrSelfReferencingIterable) {
 			t.Fatalf("expected depth overflow cycle error, got %v", err)
 		}
 
@@ -120,6 +121,7 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 	})
 
 	t.Run("CloneValueWalkAllTypes", func(t *testing.T) {
+		t.Parallel()
 		if _, err := cloneValueWalkBudgetRound60("x", make(map[cycleNodeKeyRound60]bool), 513, newWalkBudgetR83()); !errors.Is(err, ErrSelfReferencingIterable) {
 			t.Fatalf("expected depth overflow error, got %v", err)
 		}
@@ -164,6 +166,7 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 	})
 
 	t.Run("FormatValueAndArraysCycleSafe", func(t *testing.T) {
+		t.Parallel()
 		var (
 			nilOpt    *painlessOptional
 			nilZDT    *ZonedDateTimeVal
@@ -256,6 +259,7 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 	})
 
 	t.Run("EqualityAndHashCodes", func(t *testing.T) {
+		t.Parallel()
 		eqFn := func(a, b any, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83) bool {
 			return a == b
 		}
@@ -477,6 +481,7 @@ func TestRound60CoverageCompileValidateAndUpdateCtx(t *testing.T) {
 func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {
 	t.Parallel()
 	t.Run("DayOfWeekInstantAndZonedDateTimeMethods", func(t *testing.T) {
+		t.Parallel()
 		sunday := newDayOfWeekEnumFromWeekdayRound60(time.Sunday)
 		if sunday.GetValue() != 7 || sunday.Name() != "SUNDAY" || sunday.String() != "SUNDAY" {
 			t.Fatalf("unexpected Sunday enum: %#v", sunday)
@@ -570,6 +575,7 @@ func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {
 	})
 
 	t.Run("GeoPointBytesRefAndByteBuffer", func(t *testing.T) {
+		t.Parallel()
 		var nilGP *GeoPointVal
 		if nilGP.GetLat() != 0 || nilGP.GetLon() != 0 || nilGP.ArcDistance(0, 0) != 0 ||
 			nilGP.PlaneDistance(0, 0) != 0 || nilGP.String() != "null" {
@@ -672,6 +678,7 @@ func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {
 	})
 
 	t.Run("NormalizeDocValuesAndFieldsAPIEval", func(t *testing.T) {
+		t.Parallel()
 		if NormalizeDocValuesForScript(nil, nil) != nil {
 			t.Fatal("expected nil for nil doc")
 		}
@@ -808,6 +815,7 @@ func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {
 	})
 
 	t.Run("FunctionalInterfacesAndMethodReferences", func(t *testing.T) {
+		t.Parallel()
 		var nilPL *PainlessLambda
 		if _, err := nilPL.Invoke(nil, nil, nil, 0); err == nil {
 			t.Fatal("expected error invoking nil PainlessLambda")

@@ -50,9 +50,14 @@ spec:
       {{- end }}
       {{- end }}
       {{- $authSecretName := default (include "doris-es-proxy.fullname" .) .Values.auth.existingSecret }}
-      {{- $basicUserKey := .Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER" }}
-      {{- $basicPassKey := .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}
-      {{- $apiKeyKey := .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}
+      {{- $basicUserKey := "BASIC_AUTH_USER" }}
+      {{- $basicPassKey := "BASIC_AUTH_PASS" }}
+      {{- $apiKeyKey := "API_KEY" }}
+      {{- if .Values.auth.existingSecret }}
+      {{- $basicUserKey = .Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER" }}
+      {{- $basicPassKey = .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}
+      {{- $apiKeyKey = .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}
+      {{- end }}
       {{- $existingAuthType := lower (.Values.auth.existingSecretAuthType | default "") }}
       {{- $explicitApiKey := and .Values.auth.existingSecret (ne (.Values.auth.existingSecretApiKeyKey | default "") "") }}
       {{- $explicitBasic := and .Values.auth.existingSecret (or (ne (.Values.auth.existingSecretBasicAuthUserKey | default "") "") (ne (.Values.auth.existingSecretBasicAuthPassKey | default "") "")) }}

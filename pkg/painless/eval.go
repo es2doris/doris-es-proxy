@@ -2917,10 +2917,6 @@ func (bs *painlessBitSet) getBit(bitIdx int) (bool, error) {
 	return (bs.words[wordIdx] & (uint64(1) << uint(bitIdx%64))) != 0, nil // #nosec G115 -- bitIdx >= 0
 }
 
-func (bs *painlessBitSet) getRange(fromIdx, toIdx int) (*painlessBitSet, error) {
-	return bs.getRangeBudgeted(fromIdx, toIdx, nil)
-}
-
 func (bs *painlessBitSet) getRangeBudgeted(fromIdx, toIdx int, budget *evalBudget) (*painlessBitSet, error) {
 	if fromIdx < 0 || toIdx < 0 || fromIdx > toIdx {
 		return nil, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex: %d, toIndex: %d", fromIdx, toIdx)}
@@ -3437,14 +3433,6 @@ func (bs *painlessBitSet) toLongArrayBudgeted(budget *evalBudget) ([]any, error)
 	return out, nil
 }
 
-func (bs *painlessBitSet) streamSlice() []any {
-	out, err := bs.streamSliceBudgeted(nil)
-	if err != nil {
-		return []any{}
-	}
-	return out
-}
-
 func (bs *painlessBitSet) streamSliceBudgeted(budget *evalBudget) ([]any, error) {
 	if budget != nil {
 		if err := budget.step(); err != nil {
@@ -3561,6 +3549,9 @@ func (bs *painlessBitSet) formatStringBounded(budget *evalBudget, errOnOverflow 
 		}
 	}
 	sb.WriteByte('}')
+	if err := chargeBoundedStringAllocationR84(budget, sb.Len(), "BitSet.toString"); err != nil {
+		return "", err
+	}
 	return sb.String(), nil
 }
 
@@ -3706,23 +3697,24 @@ func (uo *painlessUserObject) String() string {
 
 // UpdateRequest models an Elasticsearch `/_update/<id>` or `/_update_by_query` mutation spec.
 type UpdateRequest struct {
-	Doc                map[string]any `json:"doc,omitempty"`
-	DocAsUpsert        bool           `json:"doc_as_upsert,omitempty"`
-	DetectNoop         *bool          `json:"detect_noop,omitempty"`
-	Upsert             map[string]any `json:"upsert,omitempty"`
-	ScriptedUpsert     bool           `json:"scripted_upsert,omitempty"`
-	Script             *ScriptSpec    `json:"script,omitempty"`
-	MetaID             string         `json:"-"`
-	MetaIndex          string         `json:"-"`
-	MetaRouting        string         `json:"-"`
-	MetaVersion        int64          `json:"-"`
-	MetaVersionNil     bool           `json:"-"`
-	MetaVersionMutated bool           `json:"-"`
-	MetaOp             string         `json:"-"`
-	AllowMetaMutation  bool           `json:"-"`
-	IsUBQ              bool           `json:"-"`
-	IsES8              bool           `json:"-"`
-	UpsertInsertMode   bool           `json:"-"`
+	Doc                    map[string]any `json:"doc,omitempty"`
+	DocAsUpsert            bool           `json:"doc_as_upsert,omitempty"`
+	DetectNoop             *bool          `json:"detect_noop,omitempty"`
+	Upsert                 map[string]any `json:"upsert,omitempty"`
+	ScriptedUpsert         bool           `json:"scripted_upsert,omitempty"`
+	Script                 *ScriptSpec    `json:"script,omitempty"`
+	MetaID                 string         `json:"-"`
+	MetaIndex              string         `json:"-"`
+	MetaRouting            string         `json:"-"`
+	MetaVersion            int64          `json:"-"`
+	MetaVersionNil         bool           `json:"-"`
+	MetaVersionMutated     bool           `json:"-"`
+	MetaOp                 string         `json:"-"`
+	AllowMetaMutation      bool           `json:"-"`
+	IsUBQ                  bool           `json:"-"`
+	IsES8                  bool           `json:"-"`
+	UpsertInsertMode       bool           `json:"-"`
+	DisallowUpdateCreateOp bool           `json:"-"`
 }
 
 type ScriptSpec struct {
@@ -3769,6 +3761,22 @@ var (
 	reSimpleFieldPath      = regexp.MustCompile(`^[a-zA-Z0-9_$_.@/:?\x00-\x08\x10-\x1f\x7f-]+$`)
 	reNumericLiteralSuffix = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[lLdDfF]$`)
 )
+
+// StripInternalUserParams returns a copy of user-supplied script params with
+// all internal Painless keys (as defined by isInternalPainlessMapKey) removed.
+func StripInternalUserParams(params map[string]any) map[string]any {
+	if params == nil {
+		return nil
+	}
+	out := make(map[string]any, len(params))
+	for k, v := range params {
+		if isInternalPainlessMapKey(nil, k) {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
 
 // ApplyUpdate applies either a partial `doc` deep merge or an embedded Painless `script`
 // against a raw `_source` JSON payload and returns the mutated `_source` JSON bytes.
@@ -3825,19 +3833,15 @@ func ApplyUpdateWithResult(rawSource json.RawMessage, req *UpdateRequest, docExi
 	}
 
 	if req.Script != nil && strings.TrimSpace(req.Script.Source) != "" {
-		scriptParams := make(map[string]any, len(req.Script.Params)+5)
+		scriptParams := make(map[string]any, len(req.Script.Params)+6)
 		for k, v := range req.Script.Params {
-			if k == "__disallow_update_create_op" {
-				// Restrictive flag set by pkg/proxy/doc_crud_bulk.go; allow only true.
-				if b, ok := v.(bool); ok && b {
-					scriptParams[k] = true
-				}
-				continue
-			}
 			if isInternalPainlessMapKey(nil, k) {
 				continue
 			}
 			scriptParams[k] = v
+		}
+		if req.DisallowUpdateCreateOp {
+			scriptParams["__disallow_update_create_op"] = true
 		}
 		if req.MetaID != "" {
 			scriptParams["_ctx_id"] = req.MetaID
@@ -6279,15 +6283,18 @@ func isIntegerValuePainless(v any) (int64, bool) {
 // painlessValuesEqual performs type-safe Java/Painless Object.equals semantics:
 // numbers compare equal across numeric types if numerically equal, strings only equal strings, etc.
 func painlessValuesEqual(a, b any) bool {
-	return painlessValuesEqualDepthR78(a, b, 0)
+	return painlessValuesEqualDepthWithBudgetR88(a, b, nil, nil, nil, 0, nil)
 }
 
 func painlessValuesEqualDepthR78(a, b any, depth int) bool {
-	if optA, okA := a.(*painlessOptional); okA {
-		return optA.equals(b)
-	}
-	if optB, okB := b.(*painlessOptional); okB {
-		return optB.equals(a)
+	return painlessValuesEqualDepthWithBudgetR88(a, b, nil, nil, nil, depth, nil)
+}
+
+func painlessValuesEqualDepthWithBudgetR88(a, b any, sourceMap, params map[string]any, seen map[cyclePairKeyRound60]bool, depth int, walkBudget *walkBudgetR83) bool {
+	if eq, handled := optionalsEqualCycleSafeR88(a, b, seen, depth, walkBudget, func(x, y any, s map[cyclePairKeyRound60]bool, d int, bgt *walkBudgetR83) bool {
+		return painlessValuesEqualDepthWithBudgetR88(x, y, sourceMap, params, s, d, bgt)
+	}); handled {
+		return eq
 	}
 	if otA, okA := a.(*painlessOffsetTime); okA {
 		return otA.equals(b)
@@ -6305,11 +6312,16 @@ func painlessValuesEqualDepthR78(a, b any, depth int) bool {
 		if depth > 64 {
 			return painlessRefEqual(a, b)
 		}
-		res, err := evalUserClassMethodWithArgsPainless(uoA, uoA.class, "equals", []any{b}, false, nil, nil, depth+1)
-		if err == nil {
-			if bv, isB := res.(bool); isB {
-				return bv
+		res, err := evalUserClassMethodWithArgsPainless(uoA, uoA.class, "equals", []any{b}, false, sourceMap, params, depth+1)
+		if err != nil {
+			if params != nil {
+				bgt := getOrInitEvalBudget(params)
+				if bgt.stickyErr == nil {
+					bgt.stickyErr = err
+				}
 			}
+		} else if bv, isB := res.(bool); isB {
+			return bv
 		}
 	}
 	a = unwrapEmptyOptionalPainless(a)
@@ -6332,38 +6344,44 @@ func painlessValuesEqualDepthR78(a, b any, depth int) bool {
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
+		var walk func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, s, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, s, d, budget)
 			}
-			return painlessValuesEqualDepthR78(x, y, depth+d+1)
+			return painlessValuesEqualDepthWithBudgetR88(x, y, sourceMap, params, s, depth+d+1, budget)
 		}
-		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0, newWalkBudgetR83())
+		if walkBudget == nil {
+			walkBudget = newWalkBudgetR83()
+		}
+		return slicesEqualCycleSafeRound60(sa, sb, walk, seen, 0, walkBudget)
 	}
 	if ma, okA := a.(map[string]any); okA {
 		mb, okB := b.(map[string]any)
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
+		var walk func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, s, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, s, d, budget)
 			}
-			return painlessValuesEqualDepthR78(x, y, depth+d+1)
+			return painlessValuesEqualDepthWithBudgetR88(x, y, sourceMap, params, s, depth+d+1, budget)
 		}
-		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0, newWalkBudgetR83())
+		if walkBudget == nil {
+			walkBudget = newWalkBudgetR83()
+		}
+		return mapsEqualCycleSafeRound60(ma, mb, walk, seen, 0, walkBudget)
 	}
 	if isNumericValuePainless(a) || isNumericValuePainless(b) {
 		if !isNumericValuePainless(a) || !isNumericValuePainless(b) {
@@ -7178,6 +7196,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if bs, isBS := recVal.(*painlessBitSet); isBS && bs != nil {
 					return bs.toStringBudgeted(getOrInitEvalBudget(params))
 				}
+				if sj, isSJ := recVal.(*painlessStringJoiner); isSJ && sj != nil {
+					totalLen := sj.totalByteLen()
+					if totalLen > int64(MaxPainlessStringBytes) {
+						return nil, fmt.Errorf("StringJoiner output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+					}
+					if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(totalLen), "StringJoiner.toString"); err != nil {
+						return nil, err
+					}
+					return sj.String(), nil
+				}
 				if m, ok := recVal.(map[string]any); ok {
 					if _, isStats := isSummaryStatisticsMapPainless(m); isStats {
 						return formatSummaryStatisticsToStringPainless(m), nil
@@ -7459,8 +7487,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 			case ".encodeBase64()":
 				raw := FormatValueSafe(recVal)
-				if (len(raw)+2)/3*4 > MaxPainlessStringBytes {
+				encLen := (len(raw) + 2) / 3 * 4
+				if encLen > MaxPainlessStringBytes {
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes)}
+				}
+				if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), encLen, "String.encodeBase64"); err != nil {
+					return nil, err
 				}
 				return base64.StdEncoding.EncodeToString([]byte(raw)), nil
 			case ".decodeBase64()":
@@ -7472,6 +7504,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if dec, dErr := enc.DecodeString(s); dErr == nil {
 						if len(dec) > MaxPainlessStringBytes {
 							return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes)}
+						}
+						if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(dec), "String.decodeBase64"); err != nil {
+							return nil, err
 						}
 						return string(dec), nil
 					}
@@ -8025,6 +8060,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, oErr
 						}
 						if otherSJ, isOSJ := otherVal.(*painlessStringJoiner); isOSJ && otherSJ != nil {
+							delimAdd := 0
+							if len(sj.parts) > 0 {
+								delimAdd = len(sj.delim)
+							}
+							inc := int(otherSJ.contentBytesLen()) + delimAdd
+							if otherSJ.contentBytesLen() > 0 {
+								if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), inc, "StringJoiner.merge"); err != nil {
+									return nil, err
+								}
+							}
 							if err := sj.mergeJoiner(otherSJ); err != nil {
 								return nil, err
 							}
@@ -8667,6 +8712,13 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					part := "null"
 					if elVal != nil {
 						part = FormatValueSafe(elVal)
+					}
+					delimAdd := 0
+					if len(sj.parts) > 0 {
+						delimAdd = len(sj.delim)
+					}
+					if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(part)+delimAdd, "StringJoiner.add"); err != nil {
+						return nil, err
 					}
 					if err := sj.addPart(part); err != nil {
 						return nil, err
@@ -9416,6 +9468,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								lastPos = shifted[1]
 							}
 							out.WriteString(pm.input[lastPos:])
+							if cErr := chargeBoundedStringAllocationR84(budget, out.Len(), "Matcher.replaceAll"); cErr != nil {
+								return nil, cErr
+							}
 							return out.String(), nil
 						}
 						return pm.input, nil
@@ -9432,8 +9487,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if repErr != nil {
 							return nil, repErr
 						}
-						if int64(regStart)+int64(len(subReplaced))+int64(len(pm.input)-regEnd) > int64(MaxPainlessStringBytes) {
+						outLen := int64(regStart) + int64(len(subReplaced)) + int64(len(pm.input)-regEnd)
+						if outLen > int64(MaxPainlessStringBytes) {
 							return nil, fmt.Errorf("replaceAll output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+						}
+						if cErr := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(outLen), "Matcher.replaceAll"); cErr != nil {
+							return nil, cErr
 						}
 						return pm.input[:regStart] + subReplaced + pm.input[regEnd:], nil
 					}
@@ -10517,7 +10576,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return int64(-1), nil
 			case ".repeat(":
 				if s, ok := recVal.(string); ok {
-					return evalStringRepeatRound58(s, argVal)
+					return evalStringRepeatBudgetedR88(s, argVal, getOrInitEvalBudget(params))
 				}
 				return "", nil
 			case ".containsAll(":
@@ -10558,6 +10617,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if totalLen > int64(MaxPainlessStringBytes) {
 							return nil, fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
 						}
+					}
+					if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(totalLen), "List.join"); err != nil {
+						return nil, err
 					}
 					return strings.Join(parts, sep), nil
 				}
@@ -10972,13 +11034,10 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				return int64(strings.Compare(strings.ToLower(FormatValueSafe(recVal)), strings.ToLower(FormatValueSafe(argVal)))), nil
 			case ".concat(":
-				if arr, ok := recVal.([]any); ok {
-					return applyArithmetic(arr, argVal, true), nil
+				if _, isSlice := recVal.([]any); !isSlice && argVal == nil {
+					return applyArithmeticWithBudgetR83(FormatValueSafe(recVal), "", true, sourceMap, params, depth+1)
 				}
-				if argVal == nil {
-					return applyArithmetic(FormatValueSafe(recVal), "", true), nil
-				}
-				return applyArithmetic(FormatValueSafe(recVal), FormatValueSafe(argVal), true), nil
+				return applyArithmeticWithBudgetR83(recVal, argVal, true, sourceMap, params, depth+1)
 			case ".plusYears(", ".minusYears(", ".plusMonths(", ".minusMonths(", ".plusWeeks(", ".minusWeeks(", ".plusDays(", ".minusDays(",
 				".plusHours(", ".minusHours(", ".plusMinutes(", ".minusMinutes(", ".plusSeconds(", ".minusSeconds(", ".plusMillis(", ".minusMillis(", ".plusNanos(", ".minusNanos(",
 				".plus(", ".minus(", ".multipliedBy(",
@@ -13292,12 +13351,47 @@ func evalUserObjectToStringWithBudgetR83(v any, sourceMap, params map[string]any
 
 func applyArithmeticWithBudgetR83(a, b any, isAdd bool, sourceMap, params map[string]any, depth int) (any, error) {
 	if isAdd {
-		if _, ok := a.([]any); ok {
-			return applyArithmetic(a, b, true), nil
+		budget := getOrInitEvalBudget(params)
+		if aSlice, ok := a.([]any); ok {
+			res := applyArithmetic(aSlice, b, true)
+			if outSlice, okO := res.([]any); okO {
+				if err := chargeBoundedSliceAllocationR78(budget, len(outSlice), "List concat"); err != nil {
+					return nil, err
+				}
+			}
+			return res, nil
 		}
-		if _, ok := a.(map[string]any); ok {
-			if _, ok2 := b.(map[string]any); ok2 {
-				return applyArithmetic(a, b, true), nil
+		if aMap, ok := a.(map[string]any); ok {
+			if bMap, ok2 := b.(map[string]any); ok2 {
+				out := make(map[string]any, min(len(aMap)+len(bMap), MaxPainlessSliceItems))
+				for k, v := range aMap {
+					if isInternalPainlessMapKey(aMap, k) {
+						continue
+					}
+					if len(out) >= MaxPainlessSliceItems {
+						return nil, &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("Map concat exceeds maximum (%d items)", MaxPainlessSliceItems),
+						}
+					}
+					out[k] = v
+				}
+				for k, v := range bMap {
+					if isInternalPainlessMapKey(bMap, k) {
+						continue
+					}
+					if _, exists := out[k]; !exists && len(out) >= MaxPainlessSliceItems {
+						return nil, &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("Map concat exceeds maximum (%d items)", MaxPainlessSliceItems),
+						}
+					}
+					out[k] = v
+				}
+				if err := chargeBoundedSliceAllocationR78(budget, len(out), "Map concat"); err != nil {
+					return nil, err
+				}
+				return out, nil
 			}
 		}
 		_, aIsStr := a.(string)
@@ -13308,6 +13402,9 @@ func applyArithmeticWithBudgetR83(a, b any, isAdd bool, sourceMap, params map[st
 				return nil, err
 			}
 			if len(as) >= MaxPainlessStringBytes {
+				if err := chargeBoundedStringAllocationR84(budget, MaxPainlessStringBytes, "String concat"); err != nil {
+					return nil, err
+				}
 				return as[:MaxPainlessStringBytes], nil
 			}
 			bs, err := evalUserObjectToStringWithBudgetR83(b, sourceMap, params, depth, true)
@@ -13317,6 +13414,9 @@ func applyArithmeticWithBudgetR83(a, b any, isAdd bool, sourceMap, params map[st
 			if len(as)+len(bs) > MaxPainlessStringBytes {
 				bs = bs[:MaxPainlessStringBytes-len(as)]
 			}
+			if err := chargeBoundedStringAllocationR84(budget, len(as)+len(bs), "String concat"); err != nil {
+				return nil, err
+			}
 			return as + bs, nil
 		}
 	}
@@ -13324,11 +13424,15 @@ func applyArithmeticWithBudgetR83(a, b any, isAdd bool, sourceMap, params map[st
 		return res, nil
 	}
 	if isAdd {
+		budget := getOrInitEvalBudget(params)
 		as, err := evalUserObjectToStringWithBudgetR83(a, sourceMap, params, depth, true)
 		if err != nil {
 			return nil, err
 		}
 		if len(as) >= MaxPainlessStringBytes {
+			if err := chargeBoundedStringAllocationR84(budget, MaxPainlessStringBytes, "String concat"); err != nil {
+				return nil, err
+			}
 			return as[:MaxPainlessStringBytes], nil
 		}
 		bs, err := evalUserObjectToStringWithBudgetR83(b, sourceMap, params, depth, true)
@@ -13337,6 +13441,9 @@ func applyArithmeticWithBudgetR83(a, b any, isAdd bool, sourceMap, params map[st
 		}
 		if len(as)+len(bs) > MaxPainlessStringBytes {
 			bs = bs[:MaxPainlessStringBytes-len(as)]
+		}
+		if err := chargeBoundedStringAllocationR84(budget, len(as)+len(bs), "String concat"); err != nil {
+			return nil, err
 		}
 		return as + bs, nil
 	}
@@ -13366,11 +13473,23 @@ func applyArithmetic(a, b any, isAdd bool) any {
 		}
 		if aMap, ok := a.(map[string]any); ok {
 			if bMap, ok2 := b.(map[string]any); ok2 {
-				out := make(map[string]any, len(aMap)+len(bMap))
+				out := make(map[string]any, min(len(aMap)+len(bMap), MaxPainlessSliceItems))
 				for k, v := range aMap {
+					if isInternalPainlessMapKey(aMap, k) {
+						continue
+					}
+					if len(out) >= MaxPainlessSliceItems {
+						break
+					}
 					out[k] = v
 				}
 				for k, v := range bMap {
+					if isInternalPainlessMapKey(bMap, k) {
+						continue
+					}
+					if _, exists := out[k]; !exists && len(out) >= MaxPainlessSliceItems {
+						break
+					}
 					out[k] = v
 				}
 				return out
@@ -15850,12 +15969,16 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 				message: fmt.Sprintf("HexFormat.formatHex output exceeds max length (%d bytes)", MaxPainlessStringBytes),
 			}
 		}
+		totalBytes := int(bodyBytes + (n-1)*delimLen)
+		if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), totalBytes, "HexFormat.formatHex"); err != nil {
+			return "", err
+		}
 		hexDigits := "0123456789abcdef"
 		if hf.upperCase {
 			hexDigits = "0123456789ABCDEF"
 		}
 		var sb strings.Builder
-		sb.Grow(int(bodyBytes + (n-1)*delimLen))
+		sb.Grow(totalBytes)
 		for i, b := range raw {
 			if i > 0 && hf.delimiter != "" {
 				sb.WriteString(hf.delimiter)
@@ -17170,8 +17293,12 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			sj.emptyVal = &ev
 			return sj, nil
 		case ".toString(":
-			if sj.totalByteLen() > int64(MaxPainlessStringBytes) {
+			totalLen := sj.totalByteLen()
+			if totalLen > int64(MaxPainlessStringBytes) {
 				return nil, fmt.Errorf("StringJoiner output exceeds max length (%d bytes)", MaxPainlessStringBytes)
+			}
+			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(totalLen), "StringJoiner.toString"); err != nil {
+				return nil, err
 			}
 			return sj.String(), nil
 		}
@@ -17524,34 +17651,6 @@ func evalUserObjectMethodPainless(uo *painlessUserObject, methodName, argStr str
 		return nil, nil
 	}
 	return evalUserClassMethodOnClassPainless(uo, uo.class, methodName, argStr, false, sourceMap, params, depth)
-}
-
-func normalizeJSONNumbersPainlessR69(v any) any {
-	switch tv := v.(type) {
-	case json.Number:
-		s := tv.String()
-		if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return iv
-		}
-		if fv, err := strconv.ParseFloat(s, 64); err == nil {
-			return fv
-		}
-		return s
-	case map[string]any:
-		out := make(map[string]any, len(tv))
-		for k, val := range tv {
-			out[k] = normalizeJSONNumbersPainlessR69(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(tv))
-		for i, val := range tv {
-			out[i] = normalizeJSONNumbersPainlessR69(val)
-		}
-		return out
-	default:
-		return v
-	}
 }
 
 type painlessIterator struct {

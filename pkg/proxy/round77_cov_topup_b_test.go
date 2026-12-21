@@ -3300,7 +3300,7 @@ func TestRound77Cov_TopupB_FinalPush7(t *testing.T) {
 	r77MustReq(t, h, http.MethodDelete, "/_ml/trained_models/fp7_tm", ``, http.StatusOK)
 
 	// 6. round49: handleSQLCursorFetchR75 multi-page & invalid cursor
-	r77MustReq(t, h, http.MethodPost, "/_sql", `{"cursor":"no_such_sql_cursor_xyz"}`, http.StatusOK)
+	r77MustReq(t, h, http.MethodPost, "/_sql", `{"cursor":"no_such_sql_cursor_xyz"}`, http.StatusNotFound)
 	codeSQ, sqlPage, _ := r77DoReq(t, h, http.MethodPost, "/_sql", `{"query":"SELECT grp, v FROM fp7_idx ORDER BY grp","fetch_size":1}`, nil)
 	if codeSQ == http.StatusOK {
 		for i := 0; i < 4; i++ {

@@ -2139,7 +2139,7 @@ func TestRound81Cov_Wave10DirectPrecision(t *testing.T) {
 	_, _, _ = ApplyUpdateWithResult(json.RawMessage(`{"x":1}`), &UpdateRequest{
 		Script: &ScriptSpec{Source: "ctx._version = 3.0; ctx.x += 1;"},
 	}, false)
-	_ = validateAcyclicWalkRound60(map[string]any{"__parent_map": map[string]any{"a": 1}}, map[cycleNodeKeyRound60]bool{}, 0)
+	_ = validateAcyclicWalkBudgetRound60(map[string]any{"__parent_map": map[string]any{"a": 1}}, map[cycleNodeKeyRound60]bool{}, 0, newWalkBudgetR83())
 	_, _ = ParseGeoShapeDocValuesWithOpts(map[string]any{
 		"type": "geometrycollection",
 		"geometries": []any{

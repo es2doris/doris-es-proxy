@@ -122,6 +122,11 @@ func (s *Server) handleCatDataStreams(w http.ResponseWriter, r *http.Request) {
 			if pat == "" || strings.HasPrefix(pat, "-") || strings.ContainsAny(pat, "*?") || pat == "_all" {
 				continue
 			}
+			if !s.checkItemRBACLockedR70(r, pat, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/data_stream/get] is unauthorized for data_stream [%s]", pat))
+				return
+			}
 			if _, exists := s.dataStreams[pat]; !exists {
 				s.mu.RUnlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("data_stream [%s] is missing", pat))
@@ -138,7 +143,7 @@ func (s *Server) handleCatDataStreams(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(names)
 	rows := make([]map[string]any, 0, len(names))
 	for _, dsName := range names {
-		if !s.checkItemRBACR68(r, dsName, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+		if !s.checkItemRBACLockedR70(r, dsName, []string{"read", "view_index_metadata", "monitor", "manage"}) {
 			continue
 		}
 		ds := s.dataStreams[dsName]

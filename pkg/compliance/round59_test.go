@@ -632,7 +632,7 @@ func TestRound59_F1_DedicatedIsUnsetAndBodyRootPath(t *testing.T) {
 	// 1. Direct is_unset semantics: pass iff !exists || val == nil
 	ctx := newRunnerContext(http.DefaultClient, "http://localhost:9200")
 	ctx.lastBodyRaw = `{"null_v":null,"false_v":false,"zero_v":0,"empty_s":"","empty_a":[],"empty_o":{},"nodes":{"n1":{"null_sub":null,"false_sub":false}}}`
-	ctx.lastResponse = parseResponsePayload(ctx.lastBodyRaw)
+	ctx.lastResponse, _ = parseResponsePayloadWithContentType(ctx.lastBodyRaw, "")
 	ctx.lastBodyKind = bodyKindParsed
 
 	passPaths := []string{

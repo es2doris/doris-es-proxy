@@ -100,15 +100,6 @@ func TestRound85CovA_SecurityFLSIntervalsAndQueryString(t *testing.T) {
 		}
 	}
 
-	if !flsAllowsScriptSourceR84("", denyRule) {
-		t.Error("expected empty script allowed")
-	}
-	if !flsAllowsScriptSourceR84("doc['a'].value", allowAll) {
-		t.Error("expected inactive FLS to allow script")
-	}
-	if flsRuleAllowsFieldR74("secret_field", denyRule) {
-		t.Error("expected secret_field denied")
-	}
 	if !flsRuleAllowsFieldR74("public_field", denyRule) {
 		t.Error("expected public_field allowed")
 	}

@@ -511,7 +511,6 @@ func (s *Server) computeAuthPrincipalDigestHexR80(httpReq *http.Request) string 
 	if s == nil {
 		return ""
 	}
-	ep := s.SecurityEpoch()
 	var memoKey string
 	canMemo := true
 	if httpReq == nil {
@@ -536,8 +535,9 @@ func (s *Server) computeAuthPrincipalDigestHexR80(httpReq *http.Request) string 
 		}
 	}
 	if canMemo {
+		epSnap := s.SecurityEpoch()
 		s.queryAuthDigestMu.RLock()
-		if s.queryAuthDigestEpoch == ep && s.queryAuthDigestMap != nil {
+		if s.queryAuthDigestEpoch == epSnap && s.queryAuthDigestMap != nil {
 			if cached, ok := s.queryAuthDigestMap[memoKey]; ok {
 				s.queryAuthDigestMu.RUnlock()
 				return cached
@@ -547,16 +547,19 @@ func (s *Server) computeAuthPrincipalDigestHexR80(httpReq *http.Request) string 
 	}
 	h := sha256.New()
 	s.mu.RLock()
+	ep := s.SecurityEpoch()
 	s.appendAuthPrincipalToCacheKeyLockedR65(h, httpReq)
 	s.mu.RUnlock()
 	digest := hex.EncodeToString(h.Sum(nil))
 	if canMemo {
 		s.queryAuthDigestMu.Lock()
-		if s.queryAuthDigestEpoch != ep || s.queryAuthDigestMap == nil || len(s.queryAuthDigestMap) >= 1024 {
-			s.queryAuthDigestEpoch = ep
-			s.queryAuthDigestMap = make(map[string]string, 32)
+		if ep >= s.queryAuthDigestEpoch {
+			if ep > s.queryAuthDigestEpoch || s.queryAuthDigestMap == nil || len(s.queryAuthDigestMap) >= 1024 {
+				s.queryAuthDigestEpoch = ep
+				s.queryAuthDigestMap = make(map[string]string, 32)
+			}
+			s.queryAuthDigestMap[memoKey] = digest
 		}
-		s.queryAuthDigestMap[memoKey] = digest
 		s.queryAuthDigestMu.Unlock()
 	}
 	return digest
@@ -872,7 +875,9 @@ func (s *Server) clearShardRequestCacheEntriesR63(targets []string) {
 		}
 	}
 	for t := range targetSet {
-		st.bytesByIdx[t] = 0
+		if _, ok := st.bytesByIdx[t]; ok {
+			st.bytesByIdx[t] = 0
+		}
 	}
 }
 

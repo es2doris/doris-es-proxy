@@ -240,11 +240,11 @@ func TestRound81Cov_VariantNormalizeAndNestedLeafClean(t *testing.T) {
 		},
 	}
 
-	// buildVariantDocPayloadWithError with enabledFalsePaths and dotted keys + nested slices.
+	// buildVariantDocPayloadInternal with enabledFalsePaths and dotted keys + nested slices.
 	raw := []byte(`{"dis": {"x": 1}, "a.b": [1, {"c.d": 2}], "a": {"existing": true}}`)
-	out, err := buildVariantDocPayloadWithError(raw, nil, false, idx)
+	out, err := buildVariantDocPayloadInternal(raw, nil, false, idx, false)
 	if err != nil || !strings.Contains(string(out), `"existing":true`) {
-		t.Fatalf("buildVariantDocPayloadWithError failed: out=%s err=%v", string(out), err)
+		t.Fatalf("buildVariantDocPayloadInternal failed: out=%s err=%v", string(out), err)
 	}
 
 	// Deep nesting beyond maxVariantNormalizeDepth triggers error in validateDocumentNestingDepth / mergeVariantValueWithDepth.
@@ -252,14 +252,14 @@ func TestRound81Cov_VariantNormalizeAndNestedLeafClean(t *testing.T) {
 	for i := 0; i < maxVariantNormalizeDepth+2; i++ {
 		deep = map[string]any{"n": deep}
 	}
-	if _, err := buildVariantDocPayloadWithError([]byte(`{}`), deep, false, idx); err == nil {
+	if _, err := buildVariantDocPayloadInternal([]byte(`{}`), deep, false, idx, false); err == nil {
 		t.Fatalf("expected nesting depth error")
 	}
-	if got := mergeVariantValue(deep, deep); got == nil {
-		t.Fatalf("expected fallback dst on merge depth error")
+	if _, err := mergeVariantValueWithDepth(deep, deep, 1, maxVariantNormalizeDepth); err == nil {
+		t.Fatalf("expected depth error from mergeVariantValueWithDepth")
 	}
-	if res, mod := normalizeVariantDocSlice([]any{deep}, idx, ""); mod || len(res) != 1 {
-		t.Fatalf("expected unmodified slice on depth error")
+	if _, _, err := normalizeVariantDocSliceWithDepth([]any{deep}, idx, "", 1, maxVariantNormalizeDepth); err == nil {
+		t.Fatalf("expected depth error from normalizeVariantDocSliceWithDepth")
 	}
 
 	// replacePathSliceInMap and cleanMalformedNestedLeafInMap & replaceNullsAtPathInMap.

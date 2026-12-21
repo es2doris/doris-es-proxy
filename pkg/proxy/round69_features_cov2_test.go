@@ -218,9 +218,9 @@ func TestRound69Cov2Feat_FeaturesReindexExplainCatAndHelpers(t *testing.T) {
 	fwTxt.Finalize()
 
 	// nil-server resolveDef in applyEffectiveAndFinalPipelinesWithMetaAndTypeR67
-	_, _, _, _, _, _, _, _ = (*Server)(nil).applyEffectiveAndFinalPipelinesWithMetaAndTypeR67("idx", "", "1", "_none", "", "", json.RawMessage(`{"a":1}`))
+	_, _, _, _, _, _, _, _ = (*Server)(nil).applyEffectiveAndFinalPipelinesWithPrincipalR70("idx", "", "1", "_none", "", "", json.RawMessage(`{"a":1}`), nil)
 	// APM built-in template pipeline resolution branch
-	_, _, _, _, _, _, _, _ = s.applyEffectiveAndFinalPipelinesWithMetaAndTypeR67("traces-apm-default", "", "1", "", "", "", json.RawMessage(`{"a":1}`))
+	_, _, _, _, _, _, _, _ = s.applyEffectiveAndFinalPipelinesWithPrincipalR70("traces-apm-default", "", "1", "", "", "", json.RawMessage(`{"a":1}`), nil)
 }
 
 func TestRound69Cov2Feat_Round49SecurityWatcherSLMSynonymsMLSnapshot(t *testing.T) {

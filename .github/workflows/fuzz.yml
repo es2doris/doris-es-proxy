@@ -77,59 +77,67 @@ jobs:
           - pkg: ./pkg/transpiler
             filter: "^Fuzz"
             shard: 1
-            total_shards: 2
+            total_shards: 3
           - pkg: ./pkg/transpiler
             filter: "^Fuzz"
             shard: 2
-            total_shards: 2
+            total_shards: 3
+          - pkg: ./pkg/transpiler
+            filter: "^Fuzz"
+            shard: 3
+            total_shards: 3
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 1
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 2
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 3
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 4
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 5
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 6
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 7
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 8
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 9
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 10
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 11
-            total_shards: 12
+            total_shards: 13
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 12
-            total_shards: 12
+            total_shards: 13
+          - pkg: ./pkg/proxy
+            filter: "^Fuzz"
+            shard: 13
+            total_shards: 13
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

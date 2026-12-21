@@ -6833,11 +6833,6 @@ func (c *runnerContext) rawHTTPWithContentType(method, reqPath string, query url
 	return resp.StatusCode, string(respBytes), nil
 }
 
-func parseResponsePayload(bodyStr string) any {
-	parsed, _ := parseResponsePayloadWithContentType(bodyStr, "")
-	return parsed
-}
-
 func parseResponsePayloadWithContentType(bodyStr, contentType string) (any, responseBodyKind) {
 	trimmed := strings.TrimSpace(bodyStr)
 	if trimmed == "" {

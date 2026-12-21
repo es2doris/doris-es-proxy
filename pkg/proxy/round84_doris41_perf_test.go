@@ -33,8 +33,8 @@ func TestRound84_Doris41_CacheBM25SyncerAndHints(t *testing.T) {
 	// P0-4: BM25 cache underCap with 0 rows must short-circuit as 0.
 	c := newBM25CorpusCacheR67()
 	now := time.Now()
-	c.markUnderRowCap("db_a\x00tbl_1\x00all", 0, now)
-	c.markUnderRowCap("db_b\x00tbl_1\x00all", 10, now)
+	c.markUnderRowCapWithGen("db_a\x00tbl_1\x00all", 0, now, 0, false)
+	c.markUnderRowCapWithGen("db_b\x00tbl_1\x00all", 10, now, 0, false)
 	if rows, ok := c.getUnderRowCap("db_a\x00tbl_1\x00all", now); !ok || rows != 0 {
 		t.Fatalf("expected 0 cached under-cap rows, got ok=%v rows=%d", ok, rows)
 	}

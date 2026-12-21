@@ -1627,10 +1627,6 @@ func (s *Server) applyIngestPipelineForWriteWithRoutingAndIngestMeta(pipelineID,
 	return out, outIdx, outID, outRouting, dropped, outIngestMeta, err
 }
 
-func (s *Server) applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage) (json.RawMessage, string, string, string, bool, []string, map[string]any, error) {
-	return s.applyEffectiveAndFinalPipelinesWithPrincipalR70(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting, raw, nil)
-}
-
 func (s *Server) applyEffectiveAndFinalPipelinesWithPrincipalR70(indexName, docType, docID, reqPipeline, defaultPipeline, initialRouting string, raw json.RawMessage, principal *securityPrincipalR67) (json.RawMessage, string, string, string, bool, []string, map[string]any, error) {
 	resolveSettingDef := func(target string) (val string, explicitNone bool) {
 		if s == nil || target == "" {
@@ -2144,11 +2140,6 @@ const (
 	maxIngestProcessorDepthR81 = 16
 	maxIngestProcessorStepsR81 = 10000
 )
-
-func runIngestProcessorList(s *Server, doc map[string]any, procs []any, depth int, trace *[]map[string]any) (bool, bool, error) {
-	steps := 0
-	return runIngestProcessorListBudgetedR81(s, doc, procs, depth, trace, &steps)
-}
 
 func runIngestProcessorListBudgetedR81(s *Server, doc map[string]any, procs []any, depth int, trace *[]map[string]any, steps *int) (bool, bool, error) {
 	if depth > maxIngestProcessorDepthR81 {

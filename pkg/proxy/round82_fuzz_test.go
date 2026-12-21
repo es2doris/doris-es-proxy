@@ -29,6 +29,8 @@ func FuzzRound82_MustacheStepBudget(f *testing.F) {
 	f.Add("{{#a}}{{#a}}{{x}}{{/a}}{{/a}}", "hello")
 	f.Add("{{#url}}{{x}}{{/url}}", "a b&c=1")
 	f.Add("{{!comment}}{{^empty}}ok{{/empty}}", "")
+	f.Add("{{=<% %>=}}<%x%>", "delim")
+	f.Add("{{^a}}fallback{{/a}}{{#missing}}no{{/missing}}", "inv")
 	f.Fuzz(func(t *testing.T, tpl, val string) {
 		if len(tpl) > 512 {
 			tpl = tpl[:512]
@@ -37,10 +39,16 @@ func FuzzRound82_MustacheStepBudget(f *testing.F) {
 			val = val[:256]
 		}
 		b := 4096
-		_, _ = evalMustacheBlockBounded(tpl, map[string]any{
+		out, err := evalMustacheBlockBounded(tpl, map[string]any{
 			"a": []any{1, 2, 3},
 			"x": val,
 		}, nil, 0, &b)
+		if b < 0 {
+			t.Fatalf("mustache step budget went negative: %d for tpl=%q", b, tpl)
+		}
+		if err == nil && len(out) > maxMustacheOutputBytes {
+			t.Fatalf("mustache output %d exceeded maxMustacheOutputBytes %d", len(out), maxMustacheOutputBytes)
+		}
 	})
 }
 

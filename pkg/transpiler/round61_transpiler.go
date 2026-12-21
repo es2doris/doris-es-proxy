@@ -125,7 +125,7 @@ func sqlCollectRawValuesBranch(fullAggName, valExpr, fromClause, whereClause str
 // `normalizeDorisSQL` rewrites `'\x1f'` -> `CHAR(31)` cleanly.
 func sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, valExpr, fromClause, whereClause string) string {
 	return fmt.Sprintf(
-		"SELECT %s AS `_agg_name`, CONCAT(CAST(%s AS STRING), '\\x1f', '_vals:', IF(COUNT(%s) <= 50000, COALESCE(ARRAY_JOIN(COLLECT_LIST(TRY_CAST(%s AS DOUBLE), 50001), ','), ''), ':OVERFLOW:')) AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
+		"SELECT %s AS `_agg_name`, CONCAT(CAST(%s AS STRING), '\\x1f', '_vals:', IF(COUNT(%s) <= 4096, COALESCE(ARRAY_JOIN(COLLECT_LIST(TRY_CAST(%s AS DOUBLE), 4097), ','), ''), ':OVERFLOW:')) AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
 			"FROM %s WHERE %s GROUP BY %s",
 		quoteStr(RawValuesAggPrefix+subFull), parentBucketExpr, valExpr, valExpr, valExpr, fromClause, whereClause, parentBucketExpr,
 	)

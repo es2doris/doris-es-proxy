@@ -150,17 +150,20 @@ func valuesEqualRound58(a, b any) bool {
 }
 
 func valuesEqualWithBudgetR78(a, b any, sourceMap, params map[string]any, depth int) bool {
+	return valuesEqualCycleSafeR88(a, b, sourceMap, params, nil, depth, nil)
+}
+
+func valuesEqualCycleSafeR88(a, b any, sourceMap, params map[string]any, seen map[cyclePairKeyRound60]bool, depth int, walkBudget *walkBudgetR83) bool {
 	if a == nil && b == nil {
 		return true
 	}
 	if a == nil || b == nil {
 		return false
 	}
-	if optA, okA := a.(*painlessOptional); okA {
-		return optA.equals(b)
-	}
-	if optB, okB := b.(*painlessOptional); okB {
-		return optB.equals(a)
+	if eq, handled := optionalsEqualCycleSafeR88(a, b, seen, depth, walkBudget, func(x, y any, s map[cyclePairKeyRound60]bool, d int, bgt *walkBudgetR83) bool {
+		return valuesEqualCycleSafeR88(x, y, sourceMap, params, s, d, bgt)
+	}); handled {
+		return eq
 	}
 	if a == painlessEmptyOptional || b == painlessEmptyOptional {
 		return a == painlessEmptyOptional && b == painlessEmptyOptional
@@ -170,19 +173,22 @@ func valuesEqualWithBudgetR78(a, b any, sourceMap, params map[string]any, depth 
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool {
+		var walk func(x, y any, s map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool
+		walk = func(x, y any, s map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep, budget)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, s, depthStep, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep, budget)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, s, depthStep, budget)
 			}
-			return valuesEqualWithBudgetR78(x, y, sourceMap, params, depth+depthStep+1)
+			return valuesEqualCycleSafeR88(x, y, sourceMap, params, s, depth+depthStep+1, budget)
 		}
-		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0, newWalkBudgetR83())
+		if walkBudget == nil {
+			walkBudget = newWalkBudgetR83()
+		}
+		return slicesEqualCycleSafeRound60(sa, sb, walk, seen, 0, walkBudget)
 	}
 	if _, okB := b.([]any); okB {
 		return false
@@ -192,19 +198,22 @@ func valuesEqualWithBudgetR78(a, b any, sourceMap, params map[string]any, depth 
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool {
+		var walk func(x, y any, s map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool
+		walk = func(x, y any, s map[cyclePairKeyRound60]bool, depthStep int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, depthStep, budget)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, s, depthStep, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, depthStep, budget)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, s, depthStep, budget)
 			}
-			return valuesEqualWithBudgetR78(x, y, sourceMap, params, depth+depthStep+1)
+			return valuesEqualCycleSafeR88(x, y, sourceMap, params, s, depth+depthStep+1, budget)
 		}
-		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0, newWalkBudgetR83())
+		if walkBudget == nil {
+			walkBudget = newWalkBudgetR83()
+		}
+		return mapsEqualCycleSafeRound60(ma, mb, walk, seen, 0, walkBudget)
 	}
 	if _, okB := b.(map[string]any); okB {
 		return false
@@ -474,6 +483,42 @@ func applyNumericAddSubRound58(a, b any, isAdd bool) (any, bool) {
 	return nil, false
 }
 
+func asFloat32MathArgR88(rawExpr string, v any) (float32, bool) {
+	if f32, ok := v.(float32); ok {
+		return f32, true
+	}
+	fv, ok := v.(float64)
+	if !ok {
+		return 0, false
+	}
+	e := strings.TrimSpace(rawExpr)
+	for strings.HasPrefix(e, "(") && strings.HasSuffix(e, ")") {
+		depth, wrapped := 0, true
+		for i := 0; i < len(e)-1; i++ {
+			if e[i] == '(' {
+				depth++
+			} else if e[i] == ')' {
+				depth--
+				if depth == 0 {
+					wrapped = false
+					break
+				}
+			}
+		}
+		if !wrapped || depth != 1 {
+			break
+		}
+		e = strings.TrimSpace(e[1 : len(e)-1])
+	}
+	if len(e) > 1 && (e[len(e)-1] == 'f' || e[len(e)-1] == 'F') && reNumericLiteralSuffix.MatchString(stripNumericUnderscoresPainless(e)) {
+		return float32(fv), true
+	}
+	if strings.HasPrefix(e, "(float)") || strings.HasPrefix(e, "(Float)") {
+		return float32(fv), true
+	}
+	return 0, false
+}
+
 func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params map[string]any, depth int) (any, bool, error) {
 	switch fnName {
 	case "Math.floorDiv", "Math.floorMod", "Math.addExact", "Math.subtractExact", "Math.multiplyExact",
@@ -518,6 +563,13 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 				if dt, _ := params["__eval_number_double_target"].(bool); dt {
 					return math.Abs(float64(iv)), true, nil
 				}
+			}
+			if !isLongExprPainless(strings.TrimSpace(args[0]), v0, params) {
+				xi := int32(iv) // #nosec G115 -- intentional Java Math.abs(int) 32-bit wrap
+				if xi < 0 {
+					xi = -xi
+				}
+				return int64(xi), true, nil
 			}
 			if iv < 0 {
 				return -iv, true, nil
@@ -602,7 +654,14 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 				message: fmt.Sprintf("%v > %v", lof, hif),
 			}
 		}
-		return javaFloatingMinPainless(hif, javaFloatingMaxPainless(vf, lof)), true, nil
+		res := javaFloatingMinPainless(hif, javaFloatingMaxPainless(vf, lof))
+		_, isF1 := asFloat32MathArgR88(args[0], vVal)
+		_, isF2 := asFloat32MathArgR88(args[1], loVal)
+		_, isF3 := asFloat32MathArgR88(args[2], hiVal)
+		if isF1 && isF2 && isF3 {
+			return float32(res), true, nil
+		}
+		return res, true, nil
 	case "Math.round":
 		v0, f, ok, err := evalRawArg(0)
 		if err != nil {
@@ -649,20 +708,81 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 		"Math.sinh", "Math.cosh", "Math.tanh", "Math.cbrt",
 		"Math.toRadians", "Math.toDegrees",
 		"Math.ulp", "Math.nextUp", "Math.nextDown":
-		_, f, ok, err := evalRawArg(0)
+		v0, f, ok, err := evalRawArg(0)
 		if err != nil || !ok {
 			return float64(0), true, err
+		}
+		if f32, isF32 := asFloat32MathArgR88(args[0], v0); isF32 {
+			switch fnName {
+			case "Math.ulp":
+				if math.IsNaN(float64(f32)) {
+					return float32(math.NaN()), true, nil
+				}
+				if math.IsInf(float64(f32), 0) {
+					return float32(math.Inf(1)), true, nil
+				}
+				a := float32(math.Abs(float64(f32)))
+				if a == math.MaxFloat32 {
+					return float32(math.Pow(2, 104)), true, nil
+				}
+				if a == 0 {
+					return float32(math.SmallestNonzeroFloat32), true, nil
+				}
+				return math.Nextafter32(a, float32(math.Inf(1))) - a, true, nil
+			case "Math.nextUp":
+				return math.Nextafter32(f32, float32(math.Inf(1))), true, nil
+			case "Math.nextDown":
+				return math.Nextafter32(f32, float32(math.Inf(-1))), true, nil
+			case "Math.signum":
+				if math.IsNaN(float64(f32)) || f32 == 0 {
+					return f32, true, nil
+				}
+				if f32 > 0 {
+					return float32(1), true, nil
+				}
+				return float32(-1), true, nil
+			}
 		}
 		return applyUnaryMathDoubleRound58(fnName, f), true, nil
 	case "Math.pow", "Math.hypot", "Math.atan2", "Math.nextAfter",
 		"Math.IEEEremainder", "Math.copySign", "Math.scalb":
-		_, f1, ok1, err1 := evalRawArg(0)
+		v1, f1, ok1, err1 := evalRawArg(0)
 		if err1 != nil {
 			return float64(0), true, err1
 		}
-		_, f2, ok2, err2 := evalRawArg(1)
+		v2, f2, ok2, err2 := evalRawArg(1)
 		if err2 != nil || !ok1 || !ok2 {
 			return float64(0), true, err2
+		}
+		if f32, isF32 := asFloat32MathArgR88(args[0], v1); isF32 {
+			switch fnName {
+			case "Math.nextAfter":
+				if math.IsNaN(float64(f32)) || math.IsNaN(f2) {
+					return float32(math.NaN()), true, nil
+				}
+				if float64(f32) == f2 {
+					return float32(f2), true, nil
+				}
+				if f2 > float64(f32) {
+					return math.Nextafter32(f32, float32(math.Inf(1))), true, nil
+				}
+				return math.Nextafter32(f32, float32(math.Inf(-1))), true, nil
+			case "Math.copySign":
+				if f32b, isF32b := asFloat32MathArgR88(args[1], v2); isF32b {
+					return float32(math.Copysign(float64(f32), float64(f32b))), true, nil
+				}
+			case "Math.scalb":
+				if math.IsNaN(f2) {
+					return float32(math.Ldexp(float64(f32), 0)), true, nil
+				}
+				exp := f2
+				if exp > 278 {
+					exp = 278
+				} else if exp < -278 {
+					exp = -278
+				}
+				return float32(math.Ldexp(float64(f32), int(exp))), true, nil
+			}
 		}
 		return applyBinaryMathDoubleRound58(fnName, f1, f2), true, nil
 	case "Math.fma":
@@ -2212,6 +2332,10 @@ func evalStringCharAtOrCodePointRound58(s string, argVal any, asCodePoint bool) 
 }
 
 func evalStringRepeatRound58(s string, argVal any) (any, error) {
+	return evalStringRepeatBudgetedR88(s, argVal, nil)
+}
+
+func evalStringRepeatBudgetedR88(s string, argVal any, budget *evalBudget) (any, error) {
 	if argVal == nil {
 		return nil, &painlessExceptionError{exType: "NullPointerException", message: "null count"}
 	}
@@ -2240,6 +2364,9 @@ func evalStringRepeatRound58(s string, argVal any) (any, error) {
 	maxBytes := min(MaxPainlessSliceItems*64, MaxPainlessStringBytes)
 	if len(s) > 0 && n > maxBytes/len(s) {
 		n = maxBytes / len(s)
+	}
+	if err := chargeBoundedStringAllocationR84(budget, len(s)*n, "String.repeat"); err != nil {
+		return nil, err
 	}
 	return strings.Repeat(s, n), nil
 }

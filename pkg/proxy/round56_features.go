@@ -5041,6 +5041,34 @@ func compareUint64Float64ExactR87(u uint64, f float64) int {
 	return 0
 }
 
+func esqlAsUint64ExactR88(v any) (uint64, bool) {
+	switch n := v.(type) {
+	case uint64:
+		return n, true
+	case json.Number:
+		s := strings.TrimSpace(n.String())
+		if s == "" || strings.HasPrefix(s, "-") || strings.ContainsAny(s, ".eE") {
+			return 0, false
+		}
+		u, err := strconv.ParseUint(s, 10, 64)
+		return u, err == nil
+	}
+	return 0, false
+}
+
+func esqlAsFloat64ExactR88(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
+
 func compareESQLValues(a, b any) int {
 	if as, okA := a.(string); okA {
 		if bs, okB := b.(string); okB {
@@ -5057,7 +5085,7 @@ func compareESQLValues(a, b any) int {
 			}
 			return 0
 		}
-		if bu, okB := b.(uint64); okB {
+		if bu, okB := esqlAsUint64ExactR88(b); okB {
 			if ai < 0 {
 				return -1
 			}
@@ -5069,12 +5097,12 @@ func compareESQLValues(a, b any) int {
 			}
 			return 0
 		}
-		if bf, okB := b.(float64); okB {
+		if bf, okB := esqlAsFloat64ExactR88(b); okB {
 			return compareInt64Float64ExactR87(ai, bf)
 		}
 	}
-	if au, okA := a.(uint64); okA {
-		if bu, okB := b.(uint64); okB {
+	if au, okA := esqlAsUint64ExactR88(a); okA {
+		if bu, okB := esqlAsUint64ExactR88(b); okB {
 			if au < bu {
 				return -1
 			}
@@ -5095,15 +5123,15 @@ func compareESQLValues(a, b any) int {
 			}
 			return 0
 		}
-		if bf, okB := b.(float64); okB {
+		if bf, okB := esqlAsFloat64ExactR88(b); okB {
 			return compareUint64Float64ExactR87(au, bf)
 		}
 	}
-	if af, okA := a.(float64); okA {
+	if af, okA := esqlAsFloat64ExactR88(a); okA {
 		if bi, okB := esqlAsInt64Exact(b); okB {
 			return -compareInt64Float64ExactR87(bi, af)
 		}
-		if bu, okB := b.(uint64); okB {
+		if bu, okB := esqlAsUint64ExactR88(b); okB {
 			return -compareUint64Float64ExactR87(bu, af)
 		}
 	}
@@ -5160,6 +5188,34 @@ func toESQLNumber(v any) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+func matchEQLWildcard(val, pattern string, caseInsensitive bool) bool {
+	if caseInsensitive {
+		val = strings.ToLower(val)
+		pattern = strings.ToLower(pattern)
+	}
+	var rb strings.Builder
+	rb.WriteString("^")
+	for i := 0; i < len(pattern); i++ {
+		ch := pattern[i]
+		if ch == '\\' && i+1 < len(pattern) {
+			i++
+			rb.WriteString(regexp.QuoteMeta(string(pattern[i])))
+			continue
+		}
+		switch ch {
+		case '*':
+			rb.WriteString(".*")
+		case '?':
+			rb.WriteString(".")
+		default:
+			rb.WriteString(regexp.QuoteMeta(string(ch)))
+		}
+	}
+	rb.WriteString("$")
+	re, err := painless.CompileBoundedRawRegex("(?s)" + rb.String())
+	return err == nil && re.MatchString(val)
 }
 
 func matchESQLLike(val, pattern string) bool {

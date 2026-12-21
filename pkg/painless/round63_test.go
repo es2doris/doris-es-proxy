@@ -1315,8 +1315,8 @@ func TestRound63_ExtendedEngineCoverageSuite(t *testing.T) {
 	bs := &painlessBitSet{}
 	_ = bs.setBit(2, true)
 	_ = bs.setBit(5, true)
-	if subBS, err := bs.getRange(1, 6); err != nil || subBS.cardinality() != 2 {
-		t.Fatalf("unexpected BitSet.getRange: (%#v, %v)", subBS, err)
+	if subBS, err := bs.getRangeBudgeted(1, 6, nil); err != nil || subBS.cardinality() != 2 {
+		t.Fatalf("unexpected BitSet.getRangeBudgeted: (%#v, %v)", subBS, err)
 	}
 	if !painlessDeepEquals([]any{int64(1), map[string]any{"k": "v"}}, []any{int64(1), map[string]any{"k": "v"}}) {
 		t.Fatalf("expected painlessDeepEquals true")

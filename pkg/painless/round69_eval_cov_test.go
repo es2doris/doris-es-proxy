@@ -29,7 +29,7 @@ import (
 
 func TestRound69CovPainless_JsonAndNormalizeNumbers(t *testing.T) {
 	t.Parallel()
-	// Direct normalizeJSONNumbersPainlessR69 coverage across all types.
+	// Direct normalizeJSONNumbersBoundedR87 coverage across all types.
 	normIn := map[string]any{
 		"int":   json.Number("42"),
 		"float": json.Number("3.14"),
@@ -39,7 +39,11 @@ func TestRound69CovPainless_JsonAndNormalizeNumbers(t *testing.T) {
 			"k": json.Number("-99"),
 		},
 	}
-	normOut := normalizeJSONNumbersPainlessR69(normIn).(map[string]any)
+	normRes, normErr := normalizeJSONNumbersBoundedR87(normIn, newWalkBudgetR83(), nil, "test")
+	if normErr != nil {
+		t.Fatalf("normalizeJSONNumbersBoundedR87 failed: %v", normErr)
+	}
+	normOut := normRes.(map[string]any)
 	if normOut["int"] != int64(42) || normOut["float"] != float64(3.14) {
 		t.Fatalf("unexpected normalized numbers: %#v", normOut)
 	}

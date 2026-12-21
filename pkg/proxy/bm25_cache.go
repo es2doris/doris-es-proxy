@@ -263,10 +263,6 @@ func (c *bm25CorpusCacheR67) getOverRowCap(tableFilterKey string, now time.Time)
 	return ent.totalRows, true
 }
 
-func (c *bm25CorpusCacheR67) markOverRowCap(tableFilterKey string, totalRows int64, now time.Time) {
-	c.markOverRowCapWithGen(tableFilterKey, totalRows, now, 0, false)
-}
-
 func (c *bm25CorpusCacheR67) markOverRowCapWithGen(tableFilterKey string, totalRows int64, now time.Time, startGen uint64, checkGen bool) {
 	if c == nil {
 		return
@@ -304,10 +300,6 @@ func (c *bm25CorpusCacheR67) getUnderRowCap(tableFilterKey string, now time.Time
 		return 0, false
 	}
 	return ent.totalRows, true
-}
-
-func (c *bm25CorpusCacheR67) markUnderRowCap(tableFilterKey string, totalRows int64, now time.Time) {
-	c.markUnderRowCapWithGen(tableFilterKey, totalRows, now, 0, false)
 }
 
 func (c *bm25CorpusCacheR67) markUnderRowCapWithGen(tableFilterKey string, totalRows int64, now time.Time, startGen uint64, checkGen bool) {
@@ -844,7 +836,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		return
 	}
 	if req.MinScore == nil && len(req.Rescore) == 0 && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) {
-		if opts.UseDoris4SearchFunc && (len(req.Sort) != 0 || !opts.ImplicitTimestampSort) && transpiler.QueryCanUseNativeDorisScoreR86(req) {
+		if opts.UseDoris4SearchFunc && (len(req.Sort) != 0 || !opts.ImplicitTimestampSort) && transpiler.QueryCanUseNativeDorisScoreForSchemaR88(req, idxSchema) {
 			s.RecordBM25ScanMetric("skipped_doris_score")
 			return
 		}
@@ -1144,6 +1136,11 @@ func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 		if spec.TopHits != nil {
 			trackScores := spec.TopHits.TrackScores != nil && *spec.TopHits.TrackScores
 			if trackScores || len(spec.TopHits.Sort) == 0 || sortSpecsUseScore(spec.TopHits.Sort) {
+				return true
+			}
+		}
+		if spec.TopMetrics != nil {
+			if len(spec.TopMetrics.Sort) == 0 || sortSpecsUseScore(spec.TopMetrics.Sort) {
 				return true
 			}
 		}

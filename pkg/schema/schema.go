@@ -290,6 +290,7 @@ type IndexSchema struct {
 	VectorANNColumns            map[string]bool // Doris column names that have USING ANN (created at CREATE TABLE time)
 	AutoPartitionInterval       string          // "", "hour", "day", "month", "year"
 	AutoPartitionColumn         string          // partition column name (ES field path or "_indexed_at")
+	AutoPartitionDorisColumn    string          // physical Doris partition column name (e.g. "f___40_timestamp" or "_indexed_at")
 	IgnoreDynamicBeyondLimit    bool
 	IsRuntimeEvalSchema         bool
 	NestedEvalRoot              string
@@ -428,6 +429,7 @@ func (s *IndexSchema) copyFromSchema(src *IndexSchema, copyIndexSettings bool) {
 			s.AllowUniqueKeyANN = src.AllowUniqueKeyANN
 			s.AutoPartitionInterval = src.AutoPartitionInterval
 			s.AutoPartitionColumn = src.AutoPartitionColumn
+			s.AutoPartitionDorisColumn = src.AutoPartitionDorisColumn
 			if len(src.VectorANNColumns) > 0 {
 				s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
 				for k, v := range src.VectorANNColumns {
@@ -460,6 +462,9 @@ func (s *IndexSchema) copyFromSchema(src *IndexSchema, copyIndexSettings bool) {
 			}
 			if src.AutoPartitionColumn != "" && s.AutoPartitionColumn == "" {
 				s.AutoPartitionColumn = src.AutoPartitionColumn
+			}
+			if src.AutoPartitionDorisColumn != "" && s.AutoPartitionDorisColumn == "" {
+				s.AutoPartitionDorisColumn = src.AutoPartitionDorisColumn
 			}
 			if len(src.VectorANNColumns) > 0 && len(s.VectorANNColumns) == 0 {
 				s.VectorANNColumns = make(map[string]bool, len(src.VectorANNColumns))
@@ -911,7 +916,11 @@ func (s *IndexSchema) finalizeCompiledSlices() {
 		if tb, ok := s.Fields[target]; ok {
 			if tb.Kind == StoragePromotedScalar && !IsTextLikeESType(tb.ESType) {
 				tb.Kind = StoragePromotedArray
-				tb.DorisType = DorisString
+				if tb.ESType == "unsigned_long" || tb.DorisType == DorisLargeInt || tb.DorisType == DorisLargeIntArray {
+					tb.DorisType = DorisLargeIntArray
+				} else {
+					tb.DorisType = DorisString
+				}
 				tb.IsMultiValued = true
 				s.Fields[target] = tb
 			} else if tb.Kind == StorageNestedSubfield && !IsTextLikeESType(tb.ESType) {

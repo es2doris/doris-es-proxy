@@ -1936,6 +1936,11 @@ func (s *Server) executeTextSimilarityRerankerSearchR70(
 	if from+size > fetchSize {
 		fetchSize = from + size
 	}
+	if len(req.SearchAfter) > 0 || req.PostFilter != nil || req.Collapse != nil {
+		if fetchSize < 10000 {
+			fetchSize = 10000
+		}
+	}
 	if fetchSize > 10000 {
 		fetchSize = 10000
 	}

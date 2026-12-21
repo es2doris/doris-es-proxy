@@ -18,6 +18,7 @@
 package painless
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -58,17 +59,29 @@ func FuzzRound80PainlessBigDecimalTemporalHexUUID(f *testing.F) {
 			}
 		case 1:
 			_, _ = Eval(doc, `return Year.of(2024).atMonthDay(MonthDay.of(2, 29));`, params)
-			_, _ = evalIsSupportedChronoUnitPainless(dateStr, "doc['date'].value", "Days"), true
+			_ = evalIsSupportedChronoUnitPainless(dateStr, "doc['date'].value", "Days")
 			_, _ = evalGetChronoFieldPainless(dateStr, painlessChronoField(numStr))
 		case 2:
 			_, _ = Eval(doc, `return HexFormat.of().toHexDigits(255);`, params)
 			_, _ = evalHexFormatMethodPainless("parseHex", nil, "params.val", doc, params, 0)
 		case 3:
-			_, _ = parseAndFormatUUIDPainless(hexOrUUID)
+			if fmtUUID, ok := parseAndFormatUUIDPainless(hexOrUUID); ok && len(fmtUUID) != 36 {
+				t.Fatalf("parseAndFormatUUIDPainless(%q) returned invalid length %d: %q", hexOrUUID, len(fmtUUID), fmtUUID)
+			}
 			_, _ = evalUUIDZeroArgMethodPainless("version", hexOrUUID)
 		default:
 			_, _ = evalArraysCompareOrMismatchPainless([]string{"[1,2,3]", "[1,2,4]"}, mode%2 == 0, doc, params, 0)
-			_ = normalizeJSONNumbersPainlessR69(map[string]any{"a": numStr, "b": []any{dateStr, hexOrUUID}})
+			if got, err := normalizeJSONNumbersBoundedR87(map[string]any{"a": json.Number(numStr), "b": []any{dateStr, hexOrUUID}}, newWalkBudgetR83(), nil, "fuzz"); err == nil {
+				if m, ok := got.(map[string]any); !ok {
+					t.Fatalf("normalizeJSONNumbersBoundedR87 returned %T, want map[string]any", got)
+				} else {
+					switch m["a"].(type) {
+					case int64, float64, string:
+					default:
+						t.Fatalf("normalizeJSONNumbersBoundedR87 normalized json.Number to unexpected type %T", m["a"])
+					}
+				}
+			}
 		}
 	})
 }

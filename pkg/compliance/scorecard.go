@@ -723,17 +723,6 @@ func safeCleanupRunnerContext(ctx *runnerContext) {
 	ctx.cleanupAll()
 }
 
-func executeScoredSection(
-	newHandler func() http.Handler,
-	targetVer string,
-	clusterFeats map[string]bool,
-	runnerFeats map[string]bool,
-	specDoc *SpecDocument,
-	sec SpecSection,
-) (skipped bool, err error) {
-	return executeScoredSectionWithCleanup(newHandler, nil, targetVer, clusterFeats, runnerFeats, specDoc, sec)
-}
-
 func executeScoredSectionWithCleanup(
 	newHandler func() http.Handler,
 	newSectionHandler func() (http.Handler, func()),
@@ -978,10 +967,6 @@ func findStaticRepoSettingsSetter(client *http.Client) StaticRepoSettingsSetter 
 	return nil
 }
 
-func setupCategoryFixtureIfNeeded(category string, client *http.Client) func() {
-	return setupCategoryFixtureIfNeededWithAuth(category, client, "")
-}
-
 func setupCategoryFixtureIfNeededWithAuth(category string, client *http.Client, authHeader string) func() {
 	if !strings.EqualFold(strings.TrimSpace(category), "repository_url") || client == nil {
 		return nil
@@ -1080,23 +1065,6 @@ func setupCategoryFixtureIfNeededWithAuth(category string, client *http.Client, 
 		httpSrv.Close()
 		_ = os.RemoveAll(tmpDir)
 	}
-}
-
-func executeReadOnlyFileWithSharedSetup(
-	newHandler func() http.Handler,
-	newSectionHandler func() (http.Handler, func()),
-	remoteHook func(handler http.Handler, transport http.RoundTripper),
-	targetVer string,
-	clusterFeats map[string]bool,
-	runnerFeats map[string]bool,
-	displayPath string,
-	category string,
-	specDoc *SpecDocument,
-	sc *SuiteScorecard,
-	cs *CategoryScore,
-	recordFailure func(file, cat, section, errMsg string),
-) {
-	executeReadOnlyFileWithSharedSetupAndAuth(newHandler, newSectionHandler, remoteHook, targetVer, "", clusterFeats, runnerFeats, displayPath, category, specDoc, sc, cs, recordFailure)
 }
 
 func executeReadOnlyFileWithSharedSetupAndAuth(

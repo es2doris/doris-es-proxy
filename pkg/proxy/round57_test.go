@@ -538,7 +538,7 @@ func TestRound57F4_EQLEventAndSequenceEngine(t *testing.T) {
 	}
 
 	// Also test 'any where ... like / regex'
-	anyEQL := `any where host.name like "h%" and not (event.action == "logout")`
+	anyEQL := `any where host.name like "h*" and not (event.action == "logout")`
 	cAny, _, resAny, _ := doRound57Req(t, srv, http.MethodPost, "/r57_eql_sec/_eql/search", fmt.Sprintf(`{"query": %q, "size": 2}`, anyEQL))
 	if cAny != http.StatusOK {
 		t.Fatalf("any EQL failed: %d %+v", cAny, resAny)

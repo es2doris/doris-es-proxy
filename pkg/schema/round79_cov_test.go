@@ -133,15 +133,15 @@ func TestShredderNestedCleanTokenCountVariantAndBoundsR79(t *testing.T) {
 		t.Fatalf("expected half_float overflow nil, got %v", v)
 	}
 
-	// buildVariantDocPayloadWithError: enabled=false path + dotted key + excessive depth
+	// buildVariantDocPayloadInternal: enabled=false path + dotted key + excessive depth
 	scVar := CompileIndexSchema("db", "idx_var", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
 			"raw_blob": {Type: "object", Enabled: boolPtrR79Schema(false)},
 		},
 	})
-	rawPayload, err := buildVariantDocPayloadWithError([]byte(`{"raw_blob":{"x":1},"a.b":2}`), map[string]any{"raw_blob": map[string]any{"x": 1}, "a.b": 2}, false, scVar)
+	rawPayload, err := buildVariantDocPayloadInternal([]byte(`{"raw_blob":{"x":1},"a.b":2}`), map[string]any{"raw_blob": map[string]any{"x": 1}, "a.b": 2}, false, scVar, false)
 	if err != nil || !strings.Contains(string(rawPayload), `"a"`) {
-		t.Fatalf("buildVariantDocPayloadWithError failed: payload=%s err=%v", string(rawPayload), err)
+		t.Fatalf("buildVariantDocPayloadInternal failed: payload=%s err=%v", string(rawPayload), err)
 	}
 	// Deeply nested doc exceeding maxVariantNormalizeDepth
 	deep := map[string]any{"k": "v"}

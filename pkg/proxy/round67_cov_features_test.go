@@ -284,8 +284,8 @@ func TestRound67Cov_Features_IngestProcessorsAndSimulate(t *testing.T) {
 		`{"settings":{"index":{"default_pipeline":"main_pipe","final_pipeline":"final_pipe"}}}`, http.StatusOK)
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/ingest_w_idx/_doc/1?pipeline=sub_ok",
 		`{"msg":"hi"}`, http.StatusCreated)
-	_, _, _, _, _, _, metaOut, errPipe := srv.applyEffectiveAndFinalPipelinesWithMetaAndTypeR67(
-		"ingest_w_idx", "_doc", "d2", "sub_ok", "main_pipe", "r0", json.RawMessage(`{"x":1}`))
+	_, _, _, _, _, _, metaOut, errPipe := srv.applyEffectiveAndFinalPipelinesWithPrincipalR70(
+		"ingest_w_idx", "_doc", "d2", "sub_ok", "main_pipe", "r0", json.RawMessage(`{"x":1}`), nil)
 	if errPipe != nil || len(metaOut) == 0 {
 		t.Fatalf("applyEffectiveAndFinalPipelinesWithMetaAndTypeR67 err=%v meta=%v", errPipe, metaOut)
 	}

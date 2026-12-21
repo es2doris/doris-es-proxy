@@ -61,7 +61,7 @@ func TestRound80_MemoryBackend_CompositeDocCountLargeIntAndSearchDSL(t *testing.
 		{AggName: "a", BucketKey: "9007199254740992", DocCount: 5, Value: 5},
 		{AggName: "a", BucketKey: "9007199254740994", DocCount: 2, Value: 2},
 	}
-	sortMemCompositeBucketsR80(rows, "`_doc_count` DESC, TRY_CAST(`_bucket_key` AS LARGEINT) DESC")
+	sortMemCompositeBucketsWithPrefixR87(rows, "`_doc_count` DESC, TRY_CAST(`_bucket_key` AS LARGEINT) DESC", false)
 	if rows[0].BucketKey != "9007199254740992" || rows[1].BucketKey != "9007199254740994" || rows[2].BucketKey != "9007199254740993" {
 		t.Fatalf("unexpected composite _doc_count+LARGEINT sort order: %+v", rows)
 	}
@@ -268,7 +268,7 @@ func TestRound80_LuceneDoubleNot_ESQLPartialAnd_SQLTopNGroupBy_EQL_OpenSearchML(
 	}
 
 	// 4. EQL stringContains / startsWith translation
-	dslEQL, okEQL := translateEQLExprToESDSLR79(&eqlFuncExpr{
+	dslEQL, okEQL, _ := translateEQLExprToESDSLWithExactR81(&eqlFuncExpr{
 		name: "startsWith",
 		args: []eqlExpr{&eqlFieldExpr{name: "cat"}, &eqlLitExpr{val: "alp"}},
 	}, map[string]string{"cat": "keyword"}, 0)

@@ -303,6 +303,7 @@ func openRound66ExecDDLMockDB(t *testing.T, fn func(query string) error) *sql.DB
 func TestRound66ExecDDLSchemaChangeRetry(t *testing.T) {
 	t.Parallel()
 	t.Run("transient_schema_change_retries_and_succeeds", func(t *testing.T) {
+		t.Parallel()
 		var calls atomic.Int32
 		errs := []error{
 			errors.New("errCode = 2, detailMessage = Table[nested_text] state is SCHEMA_CHANGE"),
@@ -325,6 +326,7 @@ func TestRound66ExecDDLSchemaChangeRetry(t *testing.T) {
 	})
 
 	t.Run("non_retryable_error_fails_immediately", func(t *testing.T) {
+		t.Parallel()
 		var calls atomic.Int32
 		db := openRound66ExecDDLMockDB(t, func(string) error {
 			calls.Add(1)
@@ -340,6 +342,7 @@ func TestRound66ExecDDLSchemaChangeRetry(t *testing.T) {
 	})
 
 	t.Run("cancelled_context_aborts_backoff", func(t *testing.T) {
+		t.Parallel()
 		var calls atomic.Int32
 		ctx, cancel := context.WithCancel(context.Background())
 		db := openRound66ExecDDLMockDB(t, func(string) error {

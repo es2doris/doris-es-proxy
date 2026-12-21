@@ -320,7 +320,7 @@ func TestRound82TopupB_AdminFieldCapsAndDiskUsage(t *testing.T) {
 	s.mu.Unlock()
 
 	// Disk usage and field usage (2 shards hits sh > 0 branch).
-	_ = s.computeIndexDiskUsageRound61(context.Background(), "idx_a", true)
+	_ = s.computeIndexDiskUsageWithRequestR84(context.Background(), nil, "idx_a", true)
 	recordFieldAccessesRound61(s, "idx_a", []string{"title"})
 	fu := s.computeIndexFieldUsageStatsRound61(context.Background(), "idx_a")
 	if fu == nil {

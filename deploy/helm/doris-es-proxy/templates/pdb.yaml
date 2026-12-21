@@ -26,9 +26,9 @@ metadata:
     {{- include "doris-es-proxy.labels" . | nindent 4 }}
 spec:
 {{- if and (not (kindIs "invalid" .Values.podDisruptionBudget.maxUnavailable)) (ne (toString .Values.podDisruptionBudget.maxUnavailable) "") }}
-  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  maxUnavailable: {{ if kindIs "string" .Values.podDisruptionBudget.maxUnavailable }}{{ .Values.podDisruptionBudget.maxUnavailable | quote }}{{ else }}{{ .Values.podDisruptionBudget.maxUnavailable }}{{ end }}
 {{- else if and (not (kindIs "invalid" .Values.podDisruptionBudget.minAvailable)) (ne (toString .Values.podDisruptionBudget.minAvailable) "") }}
-  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  minAvailable: {{ if kindIs "string" .Values.podDisruptionBudget.minAvailable }}{{ .Values.podDisruptionBudget.minAvailable | quote }}{{ else }}{{ .Values.podDisruptionBudget.minAvailable }}{{ end }}
 {{- else }}
 {{- fail "podDisruptionBudget.enabled requires either minAvailable or maxUnavailable" }}
 {{- end }}

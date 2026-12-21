@@ -213,7 +213,14 @@ func (o *painlessOptional) String() string {
 			return fmt.Sprintf("OptionalDouble[%s]", formatJavaFloatingToStringPainless(fv, false))
 		}
 	}
-	return fmt.Sprintf("%s[%s]", o.kind, formatValueForStringPainless(o.val))
+	if o.kind == "Optional" || o.kind == "" {
+		return FormatValueSafe(o)
+	}
+	seen := make(map[cycleNodeKeyRound60]bool)
+	if key, track := containerNodeKeyRound60(o); track {
+		seen[key] = true
+	}
+	return fmt.Sprintf("%s[%s]", o.kind, formatValueCycleWalkRound60(o.val, seen, true, 1, newWalkBudgetR83()))
 }
 
 func (o *painlessOptional) equals(other any) bool {
@@ -485,6 +492,10 @@ func summaryStatisticsCombinePainless(m map[string]any, other any) error {
 	om, okO := other.(map[string]any)
 	if !okO {
 		return &painlessExceptionError{exType: "ClassCastException", message: "Expected SummaryStatistics"}
+	}
+	oType, okT := isSummaryStatisticsMapPainless(om)
+	if !okT || oType != statType {
+		return &painlessExceptionError{exType: "ClassCastException", message: fmt.Sprintf("Expected %s", statType)}
 	}
 	oCount, _ := toInt64Painless(om["count"])
 	if oCount == 0 {

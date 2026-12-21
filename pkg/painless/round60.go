@@ -75,6 +75,12 @@ func containerNodeKeyRound60(val any) (cycleNodeKeyRound60, bool) {
 			return cycleNodeKeyRound60{}, false
 		}
 		return cycleNodeKeyRound60{kind: 's', ptr: p}, true
+	case *painlessOptional:
+		if tv == nil {
+			return cycleNodeKeyRound60{}, false
+		}
+		p := reflect.ValueOf(tv).Pointer()
+		return cycleNodeKeyRound60{kind: 'o', ptr: p}, p != 0
 	case *painlessUserObject:
 		if tv == nil {
 			return cycleNodeKeyRound60{}, false
@@ -107,10 +113,6 @@ func containerNodeKeyRound60(val any) (cycleNodeKeyRound60, bool) {
 func ValidateAcyclicValue(val any) error {
 	inProgress := make(map[cycleNodeKeyRound60]bool)
 	return validateAcyclicWalkBudgetRound60(val, inProgress, 0, newWalkBudgetR83())
-}
-
-func validateAcyclicWalkRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int) error {
-	return validateAcyclicWalkBudgetRound60(val, inProgress, depth, newWalkBudgetR83())
 }
 
 func validateAcyclicWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) error {
@@ -374,6 +376,13 @@ func formatValueCycleWalkRound60(v any, seen map[cycleNodeKeyRound60]bool, javaM
 	case *painlessOptional:
 		if tv == nil || !tv.present {
 			return budget.takeString("Optional.empty")
+		}
+		if key, track := containerNodeKeyRound60(tv); track {
+			if seen[key] {
+				return budget.takeString("Optional[...]")
+			}
+			seen[key] = true
+			defer delete(seen, key)
 		}
 		budget.takeBytes(len("Optional[]"))
 		return "Optional[" + formatValueCycleWalkRound60(tv.val, seen, javaMapBrace, depth+1, budget) + "]"
@@ -809,6 +818,22 @@ func computeJavaHashCodeCycleSafeRound60(v any, seen map[cycleNodeKeyRound60]boo
 			h += kh ^ vh
 		}
 		return int64(h)
+	case *painlessOptional:
+		if tv == nil || !tv.present {
+			return 0
+		}
+		key, track := containerNodeKeyRound60(tv)
+		if track {
+			if seen[key] {
+				return 0
+			}
+			if seen == nil {
+				seen = make(map[cycleNodeKeyRound60]bool)
+			}
+			seen[key] = true
+			defer delete(seen, key)
+		}
+		return computeJavaHashCodeCycleSafeRound60(tv.val, seen, depth+1, budget)
 	default:
 		return computeJavaHashCodeScalarWithBudgetR83(v, seen, depth, budget)
 	}
@@ -821,7 +846,7 @@ func computeJavaHashCodeScalarRound60(v any) int64 {
 func computeJavaHashCodeScalarWithBudgetR83(v any, seen map[cycleNodeKeyRound60]bool, depth int, budget *walkBudgetR83) int64 {
 	switch tv := v.(type) {
 	case *painlessOptional:
-		return tv.hashCode()
+		return computeJavaHashCodeCycleSafeRound60(tv, seen, depth+1, budget)
 	case *painlessOffsetTime:
 		return tv.hashCode()
 	case *painlessClock:
@@ -4378,6 +4403,29 @@ func normalizeEmitContextNameRound60(ctxType string) string {
 	return c
 }
 
+func appendEmittedValBoundedR88(budget *evalBudget, v any) error {
+	if budget == nil {
+		return nil
+	}
+	if len(budget.emittedVals) >= MaxPainlessSliceItems {
+		return &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("emit() count exceeds maximum (%d items)", MaxPainlessSliceItems),
+		}
+	}
+	if s, ok := v.(string); ok {
+		if err := chargeBoundedStringAllocationR84(budget, len(s), "emit"); err != nil {
+			return err
+		}
+	} else {
+		if err := recordAllocatedElementsRound61(budget, 1); err != nil {
+			return err
+		}
+	}
+	budget.emittedVals = append(budget.emittedVals, v)
+	return nil
+}
+
 func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) {
 	ctxKind := ""
 	if budget != nil {
@@ -4415,12 +4463,14 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 				"type":        "Point",
 				"coordinates": []any{lon, lat},
 			}
-			budget.emittedVals = append(budget.emittedVals, pt)
+			if err := appendEmittedValBoundedR88(budget, pt); err != nil {
+				return nil, err
+			}
 			return pt, nil
 		}
 		combined := fmt.Sprintf("%s,%s", FormatValueSafe(rawArgs[0]), FormatValueSafe(rawArgs[1]))
-		if budget != nil {
-			budget.emittedVals = append(budget.emittedVals, combined)
+		if err := appendEmittedValBoundedR88(budget, combined); err != nil {
+			return nil, err
 		}
 		return combined, nil
 	}
@@ -4434,7 +4484,9 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 		if !ok {
 			return nil, &painlessExceptionError{exType: "ClassCastException", message: fmt.Sprintf("Cannot emit %T in boolean_field context", v)}
 		}
-		budget.emittedVals = append(budget.emittedVals, bv)
+		if err := appendEmittedValBoundedR88(budget, bv); err != nil {
+			return nil, err
+		}
 		return bv, nil
 	case "long":
 		var lv int64
@@ -4445,18 +4497,24 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 		} else {
 			return nil, &painlessExceptionError{exType: "ClassCastException", message: fmt.Sprintf("Cannot emit %s in long_field context", FormatValueSafe(v))}
 		}
-		budget.emittedVals = append(budget.emittedVals, lv)
+		if err := appendEmittedValBoundedR88(budget, lv); err != nil {
+			return nil, err
+		}
 		return lv, nil
 	case "double":
 		fv, ok := toFloat64WithRawPainless(v)
 		if !ok {
 			return nil, &painlessExceptionError{exType: "ClassCastException", message: fmt.Sprintf("Cannot emit %T in double_field context", v)}
 		}
-		budget.emittedVals = append(budget.emittedVals, fv)
+		if err := appendEmittedValBoundedR88(budget, fv); err != nil {
+			return nil, err
+		}
 		return fv, nil
 	case "keyword":
 		sv := FormatValueSafe(v)
-		budget.emittedVals = append(budget.emittedVals, sv)
+		if err := appendEmittedValBoundedR88(budget, sv); err != nil {
+			return nil, err
+		}
 		return sv, nil
 	case "date":
 		var tm time.Time
@@ -4470,12 +4528,16 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Cannot emit %s in date_field context", FormatValueSafe(v))}
 		}
 		formatted := tm.Format("2006-01-02T15:04:05.000Z")
-		budget.emittedVals = append(budget.emittedVals, formatted)
+		if err := appendEmittedValBoundedR88(budget, formatted); err != nil {
+			return nil, err
+		}
 		return formatted, nil
 	case "ip":
 		if ipV, isIPV := v.(*IPAddressVal); isIPV && ipV != nil {
 			canon := ipV.String()
-			budget.emittedVals = append(budget.emittedVals, canon)
+			if err := appendEmittedValBoundedR88(budget, canon); err != nil {
+				return nil, err
+			}
 			return canon, nil
 		}
 		s, ok := v.(string)
@@ -4487,7 +4549,9 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("'%s' is not an IP string literal", s)}
 		}
 		canon := addr.String()
-		budget.emittedVals = append(budget.emittedVals, canon)
+		if err := appendEmittedValBoundedR88(budget, canon); err != nil {
+			return nil, err
+		}
 		return canon, nil
 	case "geo_point":
 		gp, ok := parseGeoPointValRound60(v)
@@ -4498,7 +4562,9 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 			"type":        "Point",
 			"coordinates": []any{gp.Lon, gp.Lat},
 		}
-		budget.emittedVals = append(budget.emittedVals, pt)
+		if err := appendEmittedValBoundedR88(budget, pt); err != nil {
+			return nil, err
+		}
 		return pt, nil
 	case "geo_shape", "shape":
 		if arr, isArr := v.([]any); isArr {
@@ -4513,7 +4579,9 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 						return nil, err
 					}
 					m := gs.ToGeoJSONMap()
-					budget.emittedVals = append(budget.emittedVals, m)
+					if err := appendEmittedValBoundedR88(budget, m); err != nil {
+						return nil, err
+					}
 					emitted = append(emitted, m)
 				}
 				return emitted, nil
@@ -4524,11 +4592,13 @@ func coerceAndRecordEmitRound60(budget *evalBudget, rawArgs []any) (any, error) 
 			return nil, err
 		}
 		m := gs.ToGeoJSONMap()
-		budget.emittedVals = append(budget.emittedVals, m)
+		if err := appendEmittedValBoundedR88(budget, m); err != nil {
+			return nil, err
+		}
 		return m, nil
 	default:
-		if budget != nil {
-			budget.emittedVals = append(budget.emittedVals, v)
+		if err := appendEmittedValBoundedR88(budget, v); err != nil {
+			return nil, err
 		}
 		return v, nil
 	}
@@ -5190,7 +5260,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				joined, err := joinProcessorSliceRound60(raw, FormatValueSafe(evalArgs[2]))
+				joined, err := joinProcessorSliceBudgetedR88(raw, FormatValueSafe(evalArgs[2]), getOrInitEvalBudget(params))
 				if err != nil {
 					return nil, err
 				}
@@ -5202,7 +5272,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return joinProcessorSliceRound60(evalArgs[0], FormatValueSafe(evalArgs[1]))
+			return joinProcessorSliceBudgetedR88(evalArgs[0], FormatValueSafe(evalArgs[1]), getOrInitEvalBudget(params))
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.join requires (list, separator) or (ctx, field, separator)"}
 
@@ -5549,6 +5619,10 @@ func splitProcessorRegexBoundedR84(val, sepPattern string, params map[string]any
 }
 
 func joinProcessorSliceRound60(val any, sep string) (string, error) {
+	return joinProcessorSliceBudgetedR88(val, sep, nil)
+}
+
+func joinProcessorSliceBudgetedR88(val any, sep string, budget *evalBudget) (string, error) {
 	if s, ok := val.([]any); ok {
 		if len(s) == 0 {
 			return "", nil
@@ -5581,6 +5655,9 @@ func joinProcessorSliceRound60(val any, sep string) (string, error) {
 			out.WriteString(part)
 			totalLen += addLen
 		}
+		if err := chargeBoundedStringAllocationR84(budget, int(totalLen), "Processors.join"); err != nil {
+			return "", err
+		}
 		return out.String(), nil
 	}
 	res := FormatValueSafe(val)
@@ -5589,6 +5666,9 @@ func joinProcessorSliceRound60(val any, sep string) (string, error) {
 			exType:  "IllegalArgumentException",
 			message: fmt.Sprintf("Processors.join output exceeds max length (%d bytes)", MaxPainlessStringBytes),
 		}
+	}
+	if err := chargeBoundedStringAllocationR84(budget, len(res), "Processors.join"); err != nil {
+		return "", err
 	}
 	return res, nil
 }
@@ -5632,10 +5712,6 @@ func appendProcessorValuesBoundedR87(cur, add any, budget *evalBudget) ([]any, e
 		base = append(base, add)
 	}
 	return base, nil
-}
-
-func convertProcessorScalarRound60(val any, targetType string) (any, error) {
-	return convertProcessorScalarCycleSafeR87(val, targetType, make(map[uintptr]bool), 0, newWalkBudgetR83(), nil)
 }
 
 func convertProcessorScalarCycleSafeR87(val any, targetType string, seen map[uintptr]bool, depth int, walkBudget *walkBudgetR83, evalBudget *evalBudget) (any, error) {
@@ -5831,14 +5907,6 @@ func normalizeJSONNumbersBoundedR87(v any, wb *walkBudgetR83, eb *evalBudget, ki
 		return nil, err
 	}
 	return res, nil
-}
-
-func normalizeJSONNumbersRound60(v any) any {
-	res, err := normalizeJSONNumbersBoundedR87(v, newWalkBudgetR83(), nil, "Processors.json")
-	if err != nil {
-		return v
-	}
-	return res
 }
 
 func evalCommunityIDProcessorRound60(args []any) (string, error) {

@@ -1475,18 +1475,75 @@ func divideExactBigDecimalPainless(a, b *painlessBigDecimal) (*painlessBigDecima
 // BigInteger.equals requires BigInteger runtime type, while delegating other types
 // to painlessValuesEqual so existing Painless equality semantics remain intact.
 func painlessJavaObjectEquals(a, b any) bool {
-	return painlessJavaObjectEqualsWithBudget(a, b, nil, nil, 0)
+	return painlessJavaObjectEqualsCycleSafeR88(a, b, nil, nil, nil, 0, nil)
 }
 
 func painlessJavaObjectEqualsWithBudget(a, b any, sourceMap, params map[string]any, depth int) bool {
+	return painlessJavaObjectEqualsCycleSafeR88(a, b, sourceMap, params, nil, depth, nil)
+}
+
+func optionalsEqualCycleSafeR88(a, b any, seen map[cyclePairKeyRound60]bool, depth int, budget *walkBudgetR83, cmp func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool) (bool, bool) {
+	optA, isA := a.(*painlessOptional)
+	optB, isB := b.(*painlessOptional)
+	if !isA && !isB {
+		return false, false
+	}
+	if !isA {
+		optA, optB = optB, optA
+		b = a
+		isB = false
+	}
+	if optA == nil {
+		return b == nil, true
+	}
+	if !isB || optB == nil {
+		if !optA.present && b == painlessEmptyOptional {
+			return optA.kind == "Optional", true
+		}
+		return false, true
+	}
+	if optA.kind != optB.kind || optA.present != optB.present {
+		return false, true
+	}
+	if !optA.present {
+		return true, true
+	}
+	if depth > 64 {
+		return optA == optB, true
+	}
+	if budget == nil {
+		budget = newWalkBudgetR83()
+	}
+	if !budget.takeNode() {
+		return false, true
+	}
+	ka, ta := containerNodeKeyRound60(optA)
+	kb, tb := containerNodeKeyRound60(optB)
+	if ta && tb {
+		if ka == kb {
+			return true, true
+		}
+		pk := cyclePairKeyRound60{a: ka, b: kb}
+		if seen == nil {
+			seen = make(map[cyclePairKeyRound60]bool)
+		}
+		if seen[pk] {
+			return true, true
+		}
+		seen[pk] = true
+		defer delete(seen, pk)
+	}
+	return cmp(optA.val, optB.val, seen, depth+1, budget), true
+}
+
+func painlessJavaObjectEqualsCycleSafeR88(a, b any, sourceMap, params map[string]any, seen map[cyclePairKeyRound60]bool, depth int, walkBudget *walkBudgetR83) bool {
 	if depth > 64 {
 		return painlessRefEqual(a, b)
 	}
-	if optA, okA := a.(*painlessOptional); okA {
-		return optA.equals(b)
-	}
-	if optB, okB := b.(*painlessOptional); okB {
-		return optB.equals(a)
+	if eq, handled := optionalsEqualCycleSafeR88(a, b, seen, depth, walkBudget, func(x, y any, s map[cyclePairKeyRound60]bool, d int, bgt *walkBudgetR83) bool {
+		return painlessJavaObjectEqualsCycleSafeR88(x, y, sourceMap, params, s, d, bgt)
+	}); handled {
+		return eq
 	}
 	if a == painlessEmptyOptional || b == painlessEmptyOptional {
 		return a == painlessEmptyOptional && b == painlessEmptyOptional
@@ -1537,40 +1594,46 @@ func painlessJavaObjectEqualsWithBudget(a, b any, sourceMap, params map[string]a
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
+		var walk func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, s, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, s, d, budget)
 			}
-			return painlessJavaObjectEqualsWithBudget(x, y, sourceMap, params, depth+d+1)
+			return painlessJavaObjectEqualsCycleSafeR88(x, y, sourceMap, params, s, depth+d+1, budget)
 		}
-		return slicesEqualCycleSafeRound60(sa, sb, walk, nil, 0, newWalkBudgetR83())
+		if walkBudget == nil {
+			walkBudget = newWalkBudgetR83()
+		}
+		return slicesEqualCycleSafeRound60(sa, sb, walk, seen, 0, walkBudget)
 	}
 	if ma, okA := a.(map[string]any); okA {
 		mb, okB := b.(map[string]any)
 		if !okB {
 			return false
 		}
-		var walk func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
-		walk = func(x, y any, seen map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
+		var walk func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool
+		walk = func(x, y any, s map[cyclePairKeyRound60]bool, d int, budget *walkBudgetR83) bool {
 			if sx, ox := x.([]any); ox {
 				sy, oy := y.([]any)
-				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, seen, d, budget)
+				return oy && slicesEqualCycleSafeRound60(sx, sy, walk, s, d, budget)
 			}
 			if mx, ox := x.(map[string]any); ox {
 				my, oy := y.(map[string]any)
-				return oy && mapsEqualCycleSafeRound60(mx, my, walk, seen, d, budget)
+				return oy && mapsEqualCycleSafeRound60(mx, my, walk, s, d, budget)
 			}
-			return painlessJavaObjectEqualsWithBudget(x, y, sourceMap, params, depth+d+1)
+			return painlessJavaObjectEqualsCycleSafeR88(x, y, sourceMap, params, s, depth+d+1, budget)
 		}
-		return mapsEqualCycleSafeRound60(ma, mb, walk, nil, 0, newWalkBudgetR83())
+		if walkBudget == nil {
+			walkBudget = newWalkBudgetR83()
+		}
+		return mapsEqualCycleSafeRound60(ma, mb, walk, seen, 0, walkBudget)
 	}
-	return painlessValuesEqual(a, b)
+	return painlessValuesEqualDepthWithBudgetR88(a, b, sourceMap, params, seen, depth, walkBudget)
 }
 
 // ---------------------------------------------------------------------------

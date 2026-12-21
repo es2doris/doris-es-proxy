@@ -1823,6 +1823,11 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 			}
 			return err
 		}
+		var readCutoff time.Time
+		var readCutoffStr string
+		if needsPrune {
+			readCutoff, readCutoffStr = s.nextBackfillCutoffR80(ctx, newSchema)
+		}
 		hits, err := s.backend.QueryHits(queryCtx, plan.HitsSQL)
 		if err != nil {
 			return err
@@ -1878,14 +1883,23 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 		now := time.Now().UTC()
 		var batchTS time.Time
 		var batchTSStr string
+		var latestByID map[string]HitRow
 		if needsPrune {
 			batchIDs := make([]string, len(hits))
 			for i, h := range hits {
 				batchIDs[i] = h.ID
 			}
-			batchTS, batchTSStr = s.nextBackfillCutoffForIDsR84(ctx, newSchema, batchIDs)
+			if curDocs, gErr := s.backend.GetDocsByIDs(s.pointLookupCtxR79(ctx, newSchema), newSchema.DorisDB, newSchema.DorisTable, batchIDs); gErr == nil {
+				latestByID = curDocs
+			}
+			batchTS, batchTSStr = readCutoff, readCutoffStr
 		}
 		for _, h := range hits {
+			if needsPrune && latestByID != nil {
+				if latest, ok := latestByID[h.ID]; ok && latest.Version > h.Version {
+					continue
+				}
+			}
 			src := h.EffectiveSource()
 			if len(src) == 0 {
 				continue
@@ -2253,10 +2267,6 @@ func isFailureStoreBackingIndexLockedR63(s *Server, dsName, backingIndex string)
 // ============================================================================
 // Round 63 Groups 3 & 4: Search Fetch/Sort/Limits/Highlight/KNN & Pipeline/Metric/Bucket Agg Helpers
 // ============================================================================
-
-func (s *Server) validateTermsLookupsExistR63(req *esast.SearchRequest) (int, string, string) {
-	return s.validateTermsLookupsExistForReqR81(nil, req)
-}
 
 func (s *Server) validateTermsLookupsExistForReqR81(httpReq *http.Request, req *esast.SearchRequest) (int, string, string) {
 	if s == nil || req == nil || !s.hasAuthoritativeIndexCatalog() {

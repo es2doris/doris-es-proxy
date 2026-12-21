@@ -340,18 +340,25 @@ func TestRound64_Infra_StreamLoadNonStreamLoadPathAndLabelAlreadyExists(t *testi
 		t.Fatalf("aborted: expected retry exhaustion failure mentioning ABORTED, calls=%d err=%v", calls, err)
 	}
 
-	// Attempt 2 stuck in RUNNING or empty ExistingJobStatus must fail immediately rather than silent data loss.
-	for _, st := range []string{"RUNNING", ""} {
-		calls, err := runLabelCase("stuck_"+st, []struct {
-			httpStatus int
-			body       string
-		}{
-			{http.StatusServiceUnavailable, "busy"},
-			{http.StatusOK, fmt.Sprintf(`{"Status":"Label Already Exists","ExistingJobStatus":%q,"Message":"pending"}`, st)},
-		})
-		if err == nil || calls != 2 {
-			t.Fatalf("stuck_%q: expected immediate failure at attempt 2, calls=%d err=%v", st, calls, err)
-		}
+	// Attempt 2 RUNNING retries up to maxAttempts (Round 88 P1-4), then fails.
+	if calls, err := runLabelCase("stuck_RUNNING", []struct {
+		httpStatus int
+		body       string
+	}{
+		{http.StatusServiceUnavailable, "busy"},
+		{http.StatusOK, `{"Status":"Label Already Exists","ExistingJobStatus":"RUNNING","Message":"pending"}`},
+	}); err == nil || calls != 5 {
+		t.Fatalf("stuck_RUNNING: expected retry exhaustion at attempt 5, calls=%d err=%v", calls, err)
+	}
+	// Attempt 2 empty ExistingJobStatus must fail immediately rather than silent data loss.
+	if calls, err := runLabelCase("stuck_empty", []struct {
+		httpStatus int
+		body       string
+	}{
+		{http.StatusServiceUnavailable, "busy"},
+		{http.StatusOK, `{"Status":"Label Already Exists","ExistingJobStatus":"","Message":"pending"}`},
+	}); err == nil || calls != 2 {
+		t.Fatalf("stuck_empty: expected immediate failure at attempt 2, calls=%d err=%v", calls, err)
 	}
 }
 

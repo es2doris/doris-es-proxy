@@ -202,7 +202,7 @@ func TestRound82_Doris41_BackfillCutoffCAS_SchemaRetry_CatalogAndBM25(t *testing
 	scBM := schema.CompileIndexSchema("es_db", "r82_bm", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{"title": {Type: "text"}},
 	})
-	bmSrv.bm25Cache.markOverRowCap(bm25TablePrefixR67("es_db", scBM.DorisTable), 250000, time.Now())
+	bmSrv.bm25Cache.markOverRowCapWithGen(bm25TablePrefixR67("es_db", scBM.DorisTable), 250000, time.Now(), 0, false)
 	opts := transpiler.TranspilerOptions{ES8Compat: true}
 	bmSrv.populateCorpusBM25StatsWithCacheR67(context.Background(), scBM, &esast.SearchRequest{
 		Query: &esast.Query{Match: map[string]esast.MatchEntry{"title": {Query: "hello"}}},

@@ -2698,7 +2698,11 @@ func (s *Server) handleMigrationDeprecations(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if indexName != "" {
-		if _, _, ok := s.resolveValidatedReadTargets(w, r, indexName); !ok {
+		targets, _, ok := s.resolveValidatedReadTargets(w, r, indexName)
+		if !ok {
+			return
+		}
+		if _, ok = s.filterAuthorizedTargetsForRequestR68(w, r, indexName, targets, []string{"read", "view_index_metadata", "monitor", "manage"}); !ok {
 			return
 		}
 	}
@@ -3640,6 +3644,10 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 		if indexName != "" && indexName != "_all" && indexName != "*" {
 			var ok bool
 			targets, _, ok = s.resolveValidatedReadTargets(w, r, indexName)
+			if !ok {
+				return
+			}
+			targets, ok = s.filterAuthorizedTargetsForRequestR68(w, r, indexName, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
 			if !ok {
 				return
 			}

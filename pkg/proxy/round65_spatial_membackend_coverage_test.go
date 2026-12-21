@@ -609,7 +609,7 @@ func TestRound65_F27_MemBackend_ColumnFuncsVectorAndAggsCoverage(t *testing.T) {
 	if v := resolveColumnValue(row, "TRY_CAST('9223372036854775808' AS LARGEINT)"); v == nil {
 		t.Fatalf("expected LARGEINT parse for 2^63")
 	}
-	if !hasNullScalarCallOperandR64Mem(row, "ROUND(`f__missing`, 2)") || !hasNullScalarCallOperandR64Mem(row, "COALESCE(`f__missing`, NULL)") {
+	if !hasNullScalarCallOperandMemoR64Mem(row, "ROUND(`f__missing`, 2)", make(map[string]bool)) || !hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(`f__missing`, NULL)", make(map[string]bool)) {
 		t.Fatalf("expected hasNullScalarCallOperandR64Mem true on missing ROUND/COALESCE arg")
 	}
 	if !hasNullArithmeticOperandR63Mem(row, "`f__missing` + 1") {
@@ -649,7 +649,7 @@ func TestRound65_F27_MemBackend_ColumnFuncsVectorAndAggsCoverage(t *testing.T) {
 	if s := memEvalFromUnixtime(vRow, "`f__ts`"); s == nil {
 		t.Fatalf("memEvalFromUnixtime returned nil")
 	}
-	if dt := memEvalDateTrunc(map[string]any{"d": "2026-03-15 12:34:56"}, "`d`", "'hour'"); dt == nil {
+	if dt := memEvalDateTruncMemoR85(map[string]any{"d": "2026-03-15 12:34:56"}, "`d`", "'hour'", 0, newMemExprEvalMemoR85()); dt == nil {
 		t.Fatalf("memEvalDateTrunc returned nil")
 	}
 	if sAdd := memEvalSecondsAdd(map[string]any{"d": "2026-03-15 12:34:56"}, "`d`", "60"); sAdd == nil {
@@ -658,7 +658,7 @@ func TestRound65_F27_MemBackend_ColumnFuncsVectorAndAggsCoverage(t *testing.T) {
 	if tDiff := memEvalTimestampDiff(map[string]any{}, "'SECOND'", "'2026-03-15 12:00:00'", "'2026-03-15 12:01:00'"); tDiff != int64(60) {
 		t.Fatalf("memEvalTimestampDiff = %#v, want 60", tDiff)
 	}
-	if tz := memEvalConvertTZ(map[string]any{"d": "2026-03-15 12:00:00"}, "`d`", "'UTC'", "'America/New_York'"); tz == nil {
+	if tz := memEvalConvertTZMemoR85(map[string]any{"d": "2026-03-15 12:00:00"}, "`d`", "'UTC'", "'America/New_York'", 0, newMemExprEvalMemoR85()); tz == nil {
 		t.Fatalf("memEvalConvertTZ returned nil")
 	}
 
@@ -1227,10 +1227,10 @@ func TestRound65_F27_Spatial_DeepCoveragePart2(t *testing.T) {
 	if !queryNeedsRuntimeSpatialEvalR64(&esast.Query{GeoShape: &esast.GeoShapeQuery{Field: "loc"}}, tsIdx) {
 		t.Fatalf("expected queryNeedsRuntimeSpatialEvalR64 true for geo_shape")
 	}
-	if !evalDocWithSpatialFallbackR64(tsIdx, tsDocs[0].doc, qNested) {
+	if !evalDocWithSpatialFallbackWithServerR77(nil, tsIdx, tsDocs[0].doc, qNested) {
 		t.Fatalf("expected evalDocWithSpatialFallbackR64 match for m1")
 	}
-	if evalDocWithSpatialFallbackR64(tsIdx, tsDocs[0].doc, &esast.Query{Bool: &esast.BoolQuery{MustNot: []esast.Query{*qNested}}}) {
+	if evalDocWithSpatialFallbackWithServerR77(nil, tsIdx, tsDocs[0].doc, &esast.Query{Bool: &esast.BoolQuery{MustNot: []esast.Query{*qNested}}}) {
 		t.Fatalf("expected must_not spatial fallback false")
 	}
 

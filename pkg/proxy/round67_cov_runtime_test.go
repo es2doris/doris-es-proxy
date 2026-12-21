@@ -1641,7 +1641,7 @@ func TestRound67Cov_Runtime_R63SearchAggsHelpers(t *testing.T) {
 
 	// 4. validateTermsLookupsExistR63 & validateCrossIndexSortTypesR63
 	tlReq := mustUnmarshalR67CovRT[esast.SearchRequest](t, `{"query":{"terms":{"flag":{"index":"missing_idx_r63","id":"1","path":"vals"}}}}`)
-	if stTL, _, _ := srv.validateTermsLookupsExistR63(&tlReq); stTL == 0 {
+	if stTL, _, _ := srv.validateTermsLookupsExistForReqR81(nil, &tlReq); stTL == 0 {
 		t.Log("validateTermsLookupsExistR63 handled missing lookup index")
 	}
 	scOther := compileR67CovRTSchema(t, "other_sort_idx", `{"properties":{"price":{"type":"keyword"}}}`, true)
@@ -1833,7 +1833,7 @@ func TestRound67Cov_Runtime_R64SpatialAndILM(t *testing.T) {
 	_ = evalDocGeoGridQueryR64(scSp, spDoc1, qGeoGrid.GeoGrid)
 	_ = queryHasSpatialLeafR64(&qGeoShape)
 	_ = queryNeedsRuntimeSpatialEvalR64(&qGeoShape, scSp)
-	_ = evalDocWithSpatialFallbackR64(scSp, spDoc1, &qGeoShape)
+	_ = evalDocWithSpatialFallbackWithServerR77(nil, scSp, spDoc1, &qGeoShape)
 	_, _, _ = validateGeoGridQueryFieldsR64(scSp, &qGeoGrid)
 
 	reqSp := esast.SearchRequest{Query: &qGeoShape, Aggs: spAggs}

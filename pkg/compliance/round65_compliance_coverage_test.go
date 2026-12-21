@@ -632,7 +632,7 @@ func TestRound65_YAMLAndScorecardEdgeCases(t *testing.T) {
 		t.Fatal("expected empty anchor name error")
 	}
 
-	// executeReadOnlyFileWithSharedSetup: setup skip, setup panic/fail, section skip & failure & panic
+	// executeReadOnlyFileWithSharedSetupAndAuth: setup skip, setup panic/fail, section skip & failure & panic
 	okHandler := func() (http.Handler, func()) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -643,8 +643,8 @@ func TestRound65_YAMLAndScorecardEdgeCases(t *testing.T) {
 
 	scSkip := &SuiteScorecard{}
 	csSkip := CategoryScore{}
-	executeReadOnlyFileWithSharedSetup(
-		nil, okHandler, nil, "8.15.5", nil, nil, "f.yml", "search",
+	executeReadOnlyFileWithSharedSetupAndAuth(
+		nil, okHandler, nil, "8.15.5", "", nil, nil, "f.yml", "search",
 		&SpecDocument{
 			Setup:    []SpecStep{{Op: "skip", Value: map[string]any{"features": "nonexistent_feature"}}},
 			Sections: []SpecSection{{Name: "s1"}, {Name: "s2"}},
@@ -658,8 +658,8 @@ func TestRound65_YAMLAndScorecardEdgeCases(t *testing.T) {
 	scFail := &SuiteScorecard{}
 	csFail := CategoryScore{}
 	var recordedFail string
-	executeReadOnlyFileWithSharedSetup(
-		nil, okHandler, nil, "8.15.5", nil, nil, "f2.yml", "search",
+	executeReadOnlyFileWithSharedSetupAndAuth(
+		nil, okHandler, nil, "8.15.5", "", nil, nil, "f2.yml", "search",
 		&SpecDocument{
 			Setup:    []SpecStep{{Op: "do", Value: map[string]any{"nonexistent.action": map[string]any{}}}},
 			Sections: []SpecSection{{Name: "s1"}},
@@ -672,8 +672,8 @@ func TestRound65_YAMLAndScorecardEdgeCases(t *testing.T) {
 
 	scMixed := &SuiteScorecard{}
 	csMixed := CategoryScore{}
-	executeReadOnlyFileWithSharedSetup(
-		nil, okHandler, nil, "8.15.5", nil, nil, "f3.yml", "search",
+	executeReadOnlyFileWithSharedSetupAndAuth(
+		nil, okHandler, nil, "8.15.5", "", nil, nil, "f3.yml", "search",
 		&SpecDocument{
 			Setup: []SpecStep{
 				{Op: "do", Value: &OrderedMap{Fields: []YAMLField{{Key: "info", Value: NewOrderedMap()}}}},
@@ -690,9 +690,10 @@ func TestRound65_YAMLAndScorecardEdgeCases(t *testing.T) {
 		t.Fatalf("expected 1 skipped + 1 failed section, got %+v", scMixed)
 	}
 
-	// executeScoredSection panic recovery when handler panics
-	skipped, execErr := executeScoredSection(
+	// executeScoredSectionWithCleanup panic recovery when handler panics
+	skipped, execErr := executeScoredSectionWithCleanup(
 		func() http.Handler { panic("boom") },
+		nil,
 		"8.15.5", nil, nil,
 		&SpecDocument{},
 		SpecSection{Name: "panic_sec"},

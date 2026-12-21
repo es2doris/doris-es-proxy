@@ -1269,14 +1269,8 @@ func (s *Server) handleSQLCursorFetchR75(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	s.mu.Unlock()
-	if forbidden {
+	if forbidden || curCopy == nil {
 		writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("sql cursor [%s] not found", cursorStr))
-		return
-	}
-	if curCopy == nil {
-		writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
-			"rows": []any{},
-		})
 		return
 	}
 	if includeOSColumns {

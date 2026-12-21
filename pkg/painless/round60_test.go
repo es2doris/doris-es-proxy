@@ -214,10 +214,10 @@ func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
 		}
 
 		_, _, err = ApplyUpdateWithResult(json.RawMessage(`{"x":1}`), &UpdateRequest{
-			MetaID: "1",
+			MetaID:                 "1",
+			DisallowUpdateCreateOp: true,
 			Script: &ScriptSpec{
 				Source: "ctx.op = 'create';",
-				Params: map[string]any{"__disallow_update_create_op": true},
 			},
 		}, true)
 		if err == nil || !strings.Contains(err.Error(), "Operation [create] is not supported") {

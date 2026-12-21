@@ -350,83 +350,94 @@ func applyShingleFilter(tokens []Token, minSize, maxSize int, outputUnigrams, ou
 		orig     *Token
 		isFiller bool
 	}
-	var slots []slot
-	for i, tok := range tokens {
-		if i > 0 {
-			gap := tok.Position - tokens[i-1].Position - 1
-			if gap > maxSize {
-				gap = maxSize
+	type posBucket struct {
+		pos     int
+		entries []slot
+	}
+	var buckets []posBucket
+	for _, tok := range tokens {
+		if len(buckets) == 0 {
+			if tok.Position > 0 {
+				gap := tok.Position
+				if gap > maxSize {
+					gap = maxSize
+				}
+				basePos := tok.Position - gap
+				for g := 0; g < gap; g++ {
+					buckets = append(buckets, posBucket{
+						pos: basePos + g,
+						entries: []slot{{
+							term:     filler,
+							startOff: tok.StartOffset,
+							endOff:   tok.StartOffset,
+							isFiller: true,
+						}},
+					})
+				}
 			}
-			for g := 0; g < gap; g++ {
-				slots = append(slots, slot{
-					term:     filler,
+			cp := tok.clone()
+			buckets = append(buckets, posBucket{
+				pos: tok.Position,
+				entries: []slot{{
+					term:     tok.Term,
 					startOff: tok.StartOffset,
-					endOff:   tok.StartOffset,
-					isFiller: true,
-				})
-			}
-		} else if tok.Position > 0 {
-			gap := tok.Position
-			if gap > maxSize {
-				gap = maxSize
-			}
+					endOff:   tok.EndOffset,
+					orig:     &cp,
+				}},
+			})
+			continue
+		}
+		lastIdx := len(buckets) - 1
+		if tok.Position == buckets[lastIdx].pos {
+			cp := tok.clone()
+			buckets[lastIdx].entries = append(buckets[lastIdx].entries, slot{
+				term:     tok.Term,
+				startOff: tok.StartOffset,
+				endOff:   tok.EndOffset,
+				orig:     &cp,
+			})
+			continue
+		}
+		gap := tok.Position - buckets[lastIdx].pos - 1
+		if gap > maxSize {
+			gap = maxSize
+		}
+		if gap > 0 {
+			basePos := tok.Position - gap
 			for g := 0; g < gap; g++ {
-				slots = append(slots, slot{
-					term:     filler,
-					startOff: tok.StartOffset,
-					endOff:   tok.StartOffset,
-					isFiller: true,
+				buckets = append(buckets, posBucket{
+					pos: basePos + g,
+					entries: []slot{{
+						term:     filler,
+						startOff: tok.StartOffset,
+						endOff:   tok.StartOffset,
+						isFiller: true,
+					}},
 				})
 			}
 		}
 		cp := tok.clone()
-		slots = append(slots, slot{
-			term:     tok.Term,
-			startOff: tok.StartOffset,
-			endOff:   tok.EndOffset,
-			orig:     &cp,
+		buckets = append(buckets, posBucket{
+			pos: tok.Position,
+			entries: []slot{{
+				term:     tok.Term,
+				startOff: tok.StartOffset,
+				endOff:   tok.EndOffset,
+				orig:     &cp,
+			}},
 		})
 	}
 
 	var out []Token
 	shingleCount := 0
-	for i := 0; i < len(slots); i++ {
-		if outputUnigrams && !slots[i].isFiller && slots[i].orig != nil {
-			u := slots[i].orig.clone()
-			u.Position = i
-			u.PositionLength = 1
-			if err := budget.addToken(u); err != nil {
-				return nil, err
-			}
-			out = append(out, u)
-		}
-		for sz := minSize; sz <= maxSize && i+sz <= len(slots); sz++ {
-			// Skip all-filler shingles
-			hasReal := false
-			parts := make([]string, sz)
-			startOff := -1
-			endOff := 0
-			termBytes := (sz - 1) * len(sep)
-			for k := 0; k < sz; k++ {
-				sl := slots[i+k]
-				parts[k] = sl.term
-				termBytes += len(sl.term)
-				if termBytes > MaxTokenTermBytes {
-					return nil, newIllegalArgError(fmt.Sprintf("token term length [%d] exceeds maximum allowed [%d] bytes", termBytes, MaxTokenTermBytes))
-				}
-				if !sl.isFiller {
-					if !hasReal {
-						startOff = sl.startOff
-					}
-					endOff = sl.endOff
-					hasReal = true
-				}
-			}
+	var emitShingles func(startBucket, curOffset, sz, termBytes, startOff, endOff int, hasReal bool, parts []string) error
+	emitShingles = func(startBucket, curOffset, sz, termBytes, startOff, endOff int, hasReal bool, parts []string) error {
+		if curOffset == sz {
 			if !hasReal {
-				continue
+				return nil
 			}
 			if err := budget.canAddOne(); err != nil {
-				return nil, err
+				return err
 			}
 			shingleCount++
 			shTok := Token{
@@ -434,14 +445,59 @@ func applyShingleFilter(tokens []Token, minSize, maxSize int, outputUnigrams, ou
 				StartOffset:    startOff,
 				EndOffset:      endOff,
 				Type:           "shingle",
-				Position:       i,
+				Position:       buckets[startBucket].pos,
 				PositionLength: sz,
 				TermFrequency:  1,
 			}
 			if err := budget.addToken(shTok); err != nil {
-				return nil, err
+				return err
 			}
 			out = append(out, shTok)
+			return nil
+		}
+		for _, sl := range buckets[startBucket+curOffset].entries {
+			nextBytes := termBytes + len(sl.term)
+			if nextBytes > MaxTokenTermBytes {
+				return newIllegalArgError(fmt.Sprintf("token term length [%d] exceeds maximum allowed [%d] bytes", nextBytes, MaxTokenTermBytes))
+			}
+			nextStartOff := startOff
+			nextEndOff := endOff
+			nextHasReal := hasReal
+			if !sl.isFiller {
+				if !nextHasReal {
+					nextStartOff = sl.startOff
+				}
+				nextEndOff = sl.endOff
+				nextHasReal = true
+			}
+			parts[curOffset] = sl.term
+			if err := emitShingles(startBucket, curOffset+1, sz, nextBytes, nextStartOff, nextEndOff, nextHasReal, parts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	for i := 0; i < len(buckets); i++ {
+		if outputUnigrams {
+			for _, sl := range buckets[i].entries {
+				if sl.isFiller || sl.orig == nil {
+					continue
+				}
+				u := sl.orig.clone()
+				u.Position = buckets[i].pos
+				u.PositionLength = 1
+				if err := budget.addToken(u); err != nil {
+					return nil, err
+				}
+				out = append(out, u)
+			}
+		}
+		for sz := minSize; sz <= maxSize && i+sz <= len(buckets); sz++ {
+			parts := make([]string, sz)
+			if err := emitShingles(i, 0, sz, (sz-1)*len(sep), -1, 0, false, parts); err != nil {
+				return nil, err
+			}
 		}
 	}
 

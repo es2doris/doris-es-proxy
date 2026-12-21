@@ -643,7 +643,7 @@ func TestRound64_ScopedRepositoryURLFixtureIsolation(t *testing.T) {
 			}),
 		},
 	}
-	cleanup := setupCategoryFixtureIfNeeded("repository_url", client)
+	cleanup := setupCategoryFixtureIfNeededWithAuth("repository_url", client, "")
 	if cleanup == nil {
 		t.Fatal("expected non-nil cleanup for repository_url category")
 	}
@@ -924,7 +924,7 @@ func TestRound66_SetupCategoryFixturePrefersStaticRepoSettingsSetter(t *testing.
 		Transport: inProcessHandlerTransport{handler: wrapped},
 	}
 
-	cleanup := setupCategoryFixtureIfNeeded("repository_url", client)
+	cleanup := setupCategoryFixtureIfNeededWithAuth("repository_url", client, "")
 	if cleanup == nil {
 		t.Fatal("expected non-nil cleanup for repository_url with StaticRepoSettingsSetter")
 	}

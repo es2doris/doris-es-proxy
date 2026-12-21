@@ -32,7 +32,9 @@ demo:
 	bash examples/quickstart.sh
 
 test:
-	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+	NON_PROXY_PKGS=$$(go list ./... | grep -v '/pkg/proxy$$'); \
+	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -race -count=1 -timeout 20m $$NON_PROXY_PKGS && \
+	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
 
 bench:
 	go test -bench=. -benchmem -run=^$$ ./pkg/...
@@ -52,7 +54,9 @@ fuzz:
 
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \
-	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -cover -coverpkg=./... -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./... -args -test.gocoverdir="$$COVDIR" && \
+	NON_PROXY_PKGS=$$(go list ./... | grep -v '/pkg/proxy$$'); \
+	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -cover -coverpkg=./... -count=1 -timeout 20m $$NON_PROXY_PKGS -args -test.gocoverdir="$$COVDIR" && \
+	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -cover -coverpkg=./... -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy -args -test.gocoverdir="$$COVDIR" && \
 	go tool covdata textfmt -i="$$COVDIR" -o=coverage.out && \
 	go tool cover -func=coverage.out | tail -1
 

@@ -1243,10 +1243,15 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			out := make(map[string]any)
 			for appName, privsAny := range body {
 				privsMap, ok := privsAny.(map[string]any)
-				if !ok {
+				if !ok || len(privsMap) == 0 {
 					continue
 				}
 				if s.securityPrivileges[appName] == nil {
+					if len(s.securityPrivileges) >= maxAdminStoreEntriesR67 {
+						s.mu.Unlock()
+						writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "privilege application store limit reached")
+						return
+					}
 					s.securityPrivileges[appName] = make(map[string]map[string]any)
 				}
 				appRes := make(map[string]any)

@@ -50,11 +50,13 @@ if ! curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
   LISTEN_ADDR="${ES_URL#http://}"
   LISTEN_ADDR="${LISTEN_ADDR%%/*}"
   echo "==> No running server found at ${ES_URL}; starting doris-es-proxy (--listen=${LISTEN_ADDR} --in-memory --log-sql)..."
-  (cd "${REPO_ROOT}" && CGO_ENABLED=0 go build -o bin/doris-es-proxy ./cmd/doris-es-proxy)
+  if [[ "${QUICKSTART_REUSE_BIN:-0}" != "1" ]] || [[ ! -x "${REPO_ROOT}/bin/doris-es-proxy" ]]; then
+    (cd "${REPO_ROOT}" && CGO_ENABLED=0 go build -o bin/doris-es-proxy ./cmd/doris-es-proxy)
+  fi
   "${REPO_ROOT}/bin/doris-es-proxy" --listen="${LISTEN_ADDR}" --in-memory --log-sql &
   PROXY_PID=$!
   READY=0
-  for _ in {1..30}; do
+  for _ in {1..60}; do
     if curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
       READY=1
       break
@@ -62,7 +64,7 @@ if ! curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
     sleep 0.1
   done
   if [[ "${READY}" -ne 1 ]]; then
-    echo "ERROR: doris-es-proxy failed to become ready at ${ES_URL} within 3s" >&2
+    echo "ERROR: doris-es-proxy failed to become ready at ${ES_URL} within 6s" >&2
     exit 1
   fi
 fi

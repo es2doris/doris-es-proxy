@@ -473,7 +473,7 @@ func TestRound81CovCore_BM25CacheAndAggsNeedScore(t *testing.T) {
 	if _, ok := nilCache.getUnderRowCap("k", time.Now()); ok {
 		t.Fatalf("expected false from nil getUnderRowCap")
 	}
-	nilCache.markUnderRowCap("k", 10, time.Now())
+	nilCache.markUnderRowCapWithGen("k", 10, time.Now(), 0, false)
 
 	// 2. aggsNeedBM25ScoreR81
 	boolTrue := true
@@ -573,7 +573,7 @@ func TestRound81CovCore_BM25CacheAndAggsNeedScore(t *testing.T) {
 	}
 	srv.SetBM25MaxRows(100)
 	srv.bm25Cache.forcePrecount.Store(true)
-	srv.bm25Cache.markUnderRowCap("stale_u", 5, time.Now())
+	srv.bm25Cache.markUnderRowCapWithGen("stale_u", 5, time.Now(), 0, false)
 	srv.bm25Cache.invalidateTableWithOptions("", "stale_u", true)
 
 	// Precount error
@@ -613,7 +613,7 @@ func TestRound81CovCore_BM25CacheAndAggsNeedScore(t *testing.T) {
 		AliasFilter: &esast.Query{Term: map[string]esast.TermEntry{"tag": {Value: "prod"}}},
 	}
 	afWhere := extractAliasWherePredicateR67(sc, afReq, opts)
-	srv.bm25Cache.markOverRowCap(bm25TablePrefixR67("es_db", sc.DorisTable)+afWhere, 999, time.Now())
+	srv.bm25Cache.markOverRowCapWithGen(bm25TablePrefixR67("es_db", sc.DorisTable)+afWhere, 999, time.Now(), 0, false)
 	srv.populateCorpusBM25StatsWithCacheR67(context.Background(), sc, afReq, &opts)
 
 	// Nil bm25Cache path (L938-940, L1080-1082)

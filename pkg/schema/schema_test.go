@@ -2636,14 +2636,19 @@ func TestRound55SchemaAndShredderF12ToF14(t *testing.T) {
 	}
 	sc := CompileIndexSchema("db", "r55_idx", &spec)
 
-	// F12(1): dst_num and dst_u64 and dst_parent.u64 upgraded to StoragePromotedArray must have DorisType == DorisString
+	// F12(1): dst_num and dst_parent.u64 upgraded to StoragePromotedArray have DorisType == DorisString;
+	// dst_u64 (unsigned_long copy_to target) preserves DorisLargeIntArray per Round 88 P2-9(4).
 	for _, fieldName := range []string{"dst_num", "dst_u64", "dst_parent.u64"} {
 		b, ok := sc.Fields[fieldName]
 		if !ok {
 			t.Fatalf("F12 missing field %s", fieldName)
 		}
-		if b.Kind != StoragePromotedArray || b.DorisType != DorisString {
-			t.Fatalf("F12 expected %s to have Kind=StoragePromotedArray and DorisType=DorisString, got Kind=%v DorisType=%v", fieldName, b.Kind, b.DorisType)
+		wantType := DorisString
+		if fieldName == "dst_u64" {
+			wantType = DorisLargeIntArray
+		}
+		if b.Kind != StoragePromotedArray || b.DorisType != wantType {
+			t.Fatalf("F12 expected %s to have Kind=StoragePromotedArray and DorisType=%v, got Kind=%v DorisType=%v", fieldName, wantType, b.Kind, b.DorisType)
 		}
 	}
 

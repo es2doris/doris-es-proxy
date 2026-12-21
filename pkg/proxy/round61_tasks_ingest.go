@@ -3903,16 +3903,18 @@ func (s *Server) executeRemoteReindexRound61(
 				sort.Strings(pruneIDs)
 				pruneTS, pruneStr = s.nextBackfillCutoffForIDsR84(r.Context(), tSchema, pruneIDs)
 			}
+			writtenIDs := make([]string, 0, len(rowsByDest[tIdx]))
 			for _, rRow := range rowsByDest[tIdx] {
 				line := rRow.line
 				if pruneSet[rRow.id] && pruneStr != "" {
 					line = stampIndexedAtOnShreddedRowR79(line, pruneStr)
 				}
+				writtenIDs = append(writtenIDs, rRow.id)
 				b.Write(line)
 				b.WriteByte('\n')
 			}
 			if b.Len() > 0 {
-				if err := s.streamLoad(r.Context(), tSchema.DorisTable, b.Bytes(), true); err != nil {
+				if err := s.streamLoadWithDocIDs(r.Context(), tSchema.DorisTable, b.Bytes(), writtenIDs, true); err != nil {
 					writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 					return
 				}

@@ -2763,7 +2763,7 @@ func TestRound79Cov_OpsSec_Clear500(t *testing.T) {
 	// 1. round63_search_aggs_runtime.go: validateTermsLookupsExistR63 full query/agg walker (L2198-2275)
 	lkMissing := esast.Query{Terms: &esast.TermsQuery{Lookups: map[string]esast.TermsLookupSpec{"f": {Index: "no_such_lk_idx"}}}}
 	lkOK := esast.Query{MatchAll: map[string]any{}}
-	st, _, _ := s.validateTermsLookupsExistR63(&esast.SearchRequest{
+	st, _, _ := s.validateTermsLookupsExistForReqR81(nil, &esast.SearchRequest{
 		Query: &esast.Query{
 			Bool: &esast.BoolQuery{
 				Should: []esast.Query{

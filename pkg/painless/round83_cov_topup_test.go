@@ -179,10 +179,10 @@ func TestRound83TopupPainless_EvalScriptAndAssign(t *testing.T) {
 func TestRound83TopupPainless_Round60WalkBudgetAndHelpers(t *testing.T) {
 	t.Parallel()
 
-	// round60.go L139-140: __parent_map skipped in validateAcyclicWalkRound60
+	// round60.go L139-140: __parent_map skipped in validateAcyclicWalkBudgetRound60
 	cyclicParent := map[string]any{"k": "v"}
 	cyclicParent["__parent_map"] = cyclicParent
-	if err := validateAcyclicWalkRound60(cyclicParent, make(map[cycleNodeKeyRound60]bool), 0); err != nil {
+	if err := validateAcyclicWalkBudgetRound60(cyclicParent, make(map[cycleNodeKeyRound60]bool), 0, newWalkBudgetR83()); err != nil {
 		t.Fatalf("expected __parent_map to be skipped, got %v", err)
 	}
 	// Empty slice and nil map keys

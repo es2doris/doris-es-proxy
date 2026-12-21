@@ -2834,7 +2834,7 @@ func TestRound70Cov_AdminOps_ExtraHighYieldBranches(t *testing.T) {
 	}`, nil)
 	_, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodPost, "/r70_du_idx/_doc?refresh=true", `{"t":"hello","n":42,"v":[0.5,0.5]}`, nil)
 	_ = boolStore
-	du := s.computeIndexDiskUsageRound61(context.Background(), "r70_du_idx", true)
+	du := s.computeIndexDiskUsageWithRequestR84(context.Background(), nil, "r70_du_idx", true)
 	if du == nil {
 		t.Fatalf("expected non-nil disk usage map")
 	}

@@ -21,6 +21,14 @@ set -euo pipefail
 IMAGE="${1:-apache/doris:all-in-one-4.1.3}"
 CONTAINER_NAME="${2:-doris-fe-be}"
 
+run_mysql() {
+  if command -v mysql >/dev/null 2>&1; then
+    mysql -h 127.0.0.1 -P 9030 -u root "$@"
+  else
+    docker exec "${CONTAINER_NAME}" mysql -h 127.0.0.1 -P 9030 -u root "$@"
+  fi
+}
+
 if [ "$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)" -lt 2000000 ]; then
   sudo sysctl -w vm.max_map_count=2000000
 fi
@@ -33,8 +41,8 @@ for _ in $(seq 1 90); do
     docker logs "${CONTAINER_NAME}" --tail 100 || true
     exit 1
   fi
-  OUT=$(mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" 2>/dev/null || true)
-  if echo "${OUT}" | grep -q "Alive: true" && ! echo "${OUT}" | grep -q "TotalCapacity: 0.000"; then
+  OUT=$(run_mysql -e "SHOW BACKENDS\G" 2>/dev/null || true)
+  if echo "${OUT}" | grep -Eq 'Alive:[[:space:]]*(true|1)' && ! echo "${OUT}" | grep -q "TotalCapacity: 0.000"; then
     echo "Apache Doris FE+BE is alive and BE storage capacity is reported!"
     READY=1
     break
@@ -44,8 +52,8 @@ done
 if [ "${READY}" -ne 1 ]; then
   echo "Apache Doris FE+BE failed to become ready within 270s"
   docker logs "${CONTAINER_NAME}" --tail 100 || true
-  mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G" || true
+  run_mysql -e "SHOW BACKENDS\G" || true
   exit 1
 fi
-mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"
+run_mysql -e "SHOW BACKENDS\G"
 ./bin/doris-es-proxy doctor

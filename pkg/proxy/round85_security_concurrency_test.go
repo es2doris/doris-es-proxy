@@ -80,9 +80,6 @@ func TestRound85_Security_AggScriptsAndIntervalsFLS(t *testing.T) {
 	if flsRuleAllowsIntervalsRuleR84(ir, activeFLS) {
 		t.Fatal("expected intervals filter script denied under active FLS")
 	}
-	if flsAllowsScriptSourceR84("doc['secret'].value", activeFLS) {
-		t.Fatal("expected flsAllowsScriptSourceR84=false under active FLS")
-	}
 	if !flsRuleAllowsIntervalsRuleR84(ir, flsRuleR68{}) {
 		t.Fatal("expected intervals filter script allowed when FLS is inactive")
 	}

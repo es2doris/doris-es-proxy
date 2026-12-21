@@ -129,7 +129,7 @@ func TestRound72_ESQLAndSQLPushdown(t *testing.T) {
 	plan := buildESQLSearchPushdownR72(
 		[]string{
 			"FROM r72_push METADATA _score",
-			`WHERE (env == "prod" OR score >= 80) AND env != "temp" AND active IS NOT NULL AND env LIKE "pr%" AND MATCH(title, "doris") AND KQL("env: prod and score >= 50")`,
+			`WHERE (env == "prod" OR score >= 80) AND active IS NOT NULL AND env LIKE "pr%" AND MATCH(title, "doris") AND KQL("env: prod and score >= 50")`,
 			"SORT _score DESC, score ASC NULLS FIRST",
 			"LIMIT 2",
 		},
@@ -140,6 +140,16 @@ func TestRound72_ESQLAndSQLPushdown(t *testing.T) {
 	)
 	if !plan.pushedWhereStages[1] || !plan.hasSize || plan.size != 2 || len(plan.sort) != 2 {
 		t.Fatalf("unexpected ES|QL pushdown plan: %#v", plan)
+	}
+	planNotEq := buildESQLSearchPushdownR72(
+		[]string{"FROM r72_push", `WHERE env != "temp"`},
+		map[string]any{},
+		0,
+		summary,
+		nil,
+	)
+	if planNotEq.pushedWhereStages[1] {
+		t.Fatalf("expected != predicate to bail out to runtime for multivalue parity: %#v", planNotEq)
 	}
 	if got := convertKQLToLuceneQueryR72(`status >= 200 and env: "a and b" or not active: false`); !strings.Contains(got, "status:[200 TO *] AND env: \"a and b\" OR NOT active: false") {
 		t.Fatalf("unexpected KQL conversion: %q", got)

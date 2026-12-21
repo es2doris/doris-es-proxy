@@ -1508,11 +1508,25 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 					if len(effPrivs) == 0 {
 						continue
 					}
+					entAR, entHasAR := ent["allow_restricted_indices"].(bool)
+					oEntAR, oEntHasAR := oEnt["allow_restricted_indices"].(bool)
+					oHasWildcard := false
+					for _, oPat := range oNames {
+						if strings.ContainsAny(oPat, "*?") || oPat == "_all" {
+							oHasWildcard = true
+							break
+						}
+					}
+					oAllowsRestricted := (oEntHasAR && oEntAR) || (!oEntHasAR && !oHasWildcard)
 					var effNames []string
 					seenName := make(map[string]struct{})
 					for _, rPat := range reqNames {
 						for _, oPat := range oNames {
+							oPatAllowsRestricted := (oEntHasAR && oEntAR) || (!oEntHasAR && !strings.ContainsAny(oPat, "*?") && oPat != "_all")
 							for _, m := range intersectPatternNamesLockedR68(rPat, oPat, s.indices, s.aliases) {
+								if !oPatAllowsRestricted && isRestrictedSecurityIndexR69(m) {
+									continue
+								}
 								if _, dup := seenName[m]; !dup {
 									seenName[m] = struct{}{}
 									effNames = append(effNames, m)
@@ -1527,16 +1541,6 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 						"names":      effNames,
 						"privileges": effPrivs,
 					}
-					entAR, entHasAR := ent["allow_restricted_indices"].(bool)
-					oEntAR, oEntHasAR := oEnt["allow_restricted_indices"].(bool)
-					oHasWildcard := false
-					for _, oPat := range oNames {
-						if strings.ContainsAny(oPat, "*?") || oPat == "_all" {
-							oHasWildcard = true
-							break
-						}
-					}
-					oAllowsRestricted := (oEntHasAR && oEntAR) || (!oEntHasAR && !oHasWildcard)
 					if !oAllowsRestricted || (entHasAR && !entAR) {
 						newEnt["allow_restricted_indices"] = false
 					} else if entHasAR && entAR {
@@ -1935,6 +1939,14 @@ func roleIndexEntriesMatchingTargetLockedR67(role map[string]any, targetIdx stri
 		return nil, false
 	}
 	isRestrictedTarget := isRestrictedSecurityIndexR69(targetIdx)
+	if !isRestrictedTarget {
+		for _, at := range aliases[targetIdx] {
+			if isRestrictedSecurityIndexR69(at) {
+				isRestrictedTarget = true
+				break
+			}
+		}
+	}
 	rawEntries := extractIndexEntriesSliceR68(role)
 	var matched []map[string]any
 	for _, ent := range rawEntries {
@@ -2195,7 +2207,7 @@ func (s *Server) requestedAliasesForTargetLockedR71(requestedRawTarget, targetId
 
 func (s *Server) roleIndexEntriesMatchingTargetIncludingAliasesLockedR70(role map[string]any, targetIdx, requestedRawTarget string, neededPrivs []string) ([]map[string]any, bool) {
 	matched, ok := s.roleIndexEntriesMatchingTargetLockedR69(role, targetIdx, neededPrivs)
-	if len(s.aliases) == 0 || strings.TrimSpace(requestedRawTarget) == "" {
+	if isRestrictedSecurityIndexR69(targetIdx) || len(s.aliases) == 0 || strings.TrimSpace(requestedRawTarget) == "" {
 		return matched, ok
 	}
 	dsOwner := s.findOwningDataStreamLockedR62Search(targetIdx)
@@ -2901,7 +2913,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			default:
 				needed = []string{"manage"}
 			}
-			if isReadMethod && !isFleetSecrets && !isTransformPreview && !isTextStructIndex && !isProfilingData && segs[0] != "_connector" && segs[0] != "_application" && segs[0] != "_query_rules" {
+			if isReadMethod && !isFleetSecrets && !isTransformPreview && !isTextStructIndex && !isProfilingData && segs[0] != "_connector" && segs[0] != "_application" && segs[0] != "_query_rules" && (len(segs) < 3 || segs[0] != "_scripts" || segs[1] != "painless" || segs[2] != "_execute") {
 				needed = append(needed, "monitor")
 			}
 			for _, rm := range roleMaps {
@@ -3162,20 +3174,19 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		}
 		return denyRBAC()
 	}
-	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias" || segs[1] == "_aliases")))) ||
+	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias" || segs[1] == "_aliases" || segs[1] == "_ilm" || segs[1] == "_searchable_snapshots" || segs[1] == "_migration" || isIndexGetFeaturesSegmentR62Search(segs[1]))))) ||
 		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze" || segs[1] == "_disk_usage" || segs[1] == "_field_usage_stats"))
 	isDorisManageEndpoint := len(segs) >= 3 && segs[1] == "_doris" && (segs[2] == "slowlog" || segs[2] == "ddl" || segs[2] == "promote")
-	isMetadataWriteOp := isDorisManageEndpoint || (len(segs) >= 2 && (segs[1] == "_alias" || segs[1] == "_aliases" ||
-		segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" ||
-		segs[1] == "_open" || segs[1] == "_close" || segs[1] == "_freeze" ||
-		segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
-		segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split" ||
-		segs[1] == "_reload_search_analyzers" ||
-		segs[1] == "_downgrade" ||
-		(segs[1] == "_ilm" && !isReadMethod) ||
-		(segs[1] == "_upgrade" && !isReadMethod) ||
-		(segs[1] == "_searchable_snapshots" && !isReadMethod)))
-	isDocReadOp := (!isDorisManageEndpoint && isReadMethod) ||
+	isMetadataWriteOp := isDorisManageEndpoint || (len(segs) >= 2 && (segs[1] == "_cache" || segs[1] == "_refresh" || segs[1] == "_flush" || segs[1] == "_forcemerge" ||
+		(!isReadMethod && (segs[1] == "_alias" || segs[1] == "_aliases" ||
+			segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" ||
+			segs[1] == "_open" || segs[1] == "_close" || segs[1] == "_freeze" ||
+			segs[1] == "_unfreeze" || segs[1] == "_block" || segs[1] == "_rollover" ||
+			segs[1] == "_clone" || segs[1] == "_shrink" || segs[1] == "_split" ||
+			segs[1] == "_reload_search_analyzers" ||
+			segs[1] == "_downgrade" ||
+			segs[1] == "_ilm" || segs[1] == "_upgrade" || segs[1] == "_searchable_snapshots"))))
+	isDocReadOp := (!isDorisManageEndpoint && !isMetadataWriteOp && isReadMethod) ||
 		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_percolate" || segs[1] == "_mpercolate" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
 		(len(segs) == 3 && (segs[1] == "_doc" || !isReservedActionEndpointSegment(segs[1])) && (segs[2] == "_search" || segs[2] == "_msearch" || segs[2] == "_percolate" || segs[2] == "_mpercolate" || segs[2] == "_mget" || segs[2] == "_count" || segs[2] == "_mtermvectors" || segs[2] == "_mtermvector"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
@@ -3236,10 +3247,18 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		}
 		return false
 	}
+	aliasHasRestrictedLocked := func(alTok string) bool {
+		for _, at := range s.aliases[alTok] {
+			if isRestrictedSecurityIndexR69(at) {
+				return true
+			}
+		}
+		return false
+	}
 	if hasWildcardOrAllTargetR82(rawTarget) {
 		explicitOK := true
 		for _, alTok := range directTokens {
-			if !isTargetAuthorizedLocked(alTok) {
+			if aliasHasRestrictedLocked(alTok) || !isTargetAuthorizedLocked(alTok) {
 				for _, at := range s.aliases[alTok] {
 					if !isTargetAuthorizedLocked(at) {
 						explicitOK = false
@@ -3271,7 +3290,7 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		}
 	}
 	for _, alTok := range directTokens {
-		if isTargetAuthorizedLocked(alTok) {
+		if !aliasHasRestrictedLocked(alTok) && isTargetAuthorizedLocked(alTok) {
 			continue
 		}
 		expandedNonAlias = append(expandedNonAlias, s.aliases[alTok]...)

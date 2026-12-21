@@ -1545,6 +1545,10 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					lastErr = fmt.Errorf("doris stream load aborted after running label exists %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
 					continue
 				}
+				if pollState != "VISIBLE" && attempt < maxAttempts {
+					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
+					continue
+				}
 			case "PREPARE", "PRECOMMITTED", "LOADING":
 				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
 				if pollState == "VISIBLE" && attempt > 1 {
@@ -1646,6 +1650,10 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 	if c == nil || len(feBases) == 0 || safeDB == "" || batchLabel == "" || c.httpClient == nil {
 		return ""
 	}
+	pollTimeout := min(max(c.cfg.Timeout/2, 5*time.Second), 15*time.Second)
+	pollCtx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	ctx = pollCtx
 	_, baseBackoff, maxBackoffCfg := c.retrySettings()
 	pollDelay := min(baseBackoff, 25*time.Millisecond)
 	if pollDelay <= 0 {

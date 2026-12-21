@@ -1331,7 +1331,7 @@ func TestRound63DeepBranchUnitCoverage(t *testing.T) {
 			},
 		},
 	}
-	_, _, _ = srvAuth.validateTermsLookupsExistR63(&esast.SearchRequest{
+	_, _, _ = srvAuth.validateTermsLookupsExistForReqR81(nil, &esast.SearchRequest{
 		Query: &qTermLookup,
 		Aggs: map[string]esast.AggSpec{
 			"fl": {Filters: &esast.FiltersAggSpec{

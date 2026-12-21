@@ -1503,9 +1503,9 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					*branches = append(*branches, fmt.Sprintf(
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM `base_matched` LATERAL VIEW EXPLODE(%s) `_nt` AS `_nel`%s HAVING COUNT(%s) > 0",
-						quoteStr(fullAggName), quoteStr(pctKey), valExpr, q, explodeExpr, wCond, valExpr,
+						quoteStr(fullAggName), quoteStr(pctKey), valExpr, strconv.FormatFloat(q, 'f', -1, 64), explodeExpr, wCond, valExpr,
 					))
 					if !emittedRawPct {
 						emittedRawPct = true
@@ -1537,9 +1537,9 @@ func (t *Transpiler) appendAggBranches(
 						wClause = " WHERE " + extraWhere
 					}
 					*branches = append(*branches, fmt.Sprintf(
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM `base_matched`%s HAVING COUNT(%s) > 0",
-						quoteStr(fullAggName), quoteStr(pctKey), col, q, wClause, col,
+						quoteStr(fullAggName), quoteStr(pctKey), col, strconv.FormatFloat(q, 'f', -1, 64), wClause, col,
 					))
 					if !emittedRawPct {
 						emittedRawPct = true
@@ -3333,9 +3333,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 					}
 					*branches = append(*branches, fmt.Sprintf(
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, q, subFrom, subWhere, valExpr,
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, strconv.FormatFloat(q, 'f', -1, 64), subFrom, subWhere, valExpr,
 					))
 					if !emittedSubPctRaw {
 						emittedSubPctRaw = true
@@ -3372,9 +3372,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 					}
 					*branches = append(*branches, fmt.Sprintf(
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, q, fromClause, subWhere, col,
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, strconv.FormatFloat(q, 'f', -1, 64), fromClause, subWhere, col,
 					))
 					if !emittedSubPctRaw {
 						emittedSubPctRaw = true
@@ -3426,9 +3426,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 					}
 					*branches = append(*branches, fmt.Sprintf(
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, q, subFrom, subWhere, valExpr,
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, valExpr, strconv.FormatFloat(q, 'f', -1, 64), subFrom, subWhere, valExpr,
 					))
 					if !emittedSubBpRaw {
 						emittedSubBpRaw = true
@@ -3465,9 +3465,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 					}
 					*branches = append(*branches, fmt.Sprintf(
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, q, fromClause, subWhere, col,
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, strconv.FormatFloat(q, 'f', -1, 64), fromClause, subWhere, col,
 					))
 					if !emittedSubBpRaw {
 						emittedSubBpRaw = true
@@ -4619,6 +4619,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				if isNumeric {
 					return t.sqlNumericColumnRef(field, nctx)
 				}
+				if t.isAutoPartitionDateField(b) {
+					return t.autoPartitionEpochExprForBinding(field, b)
+				}
 				return t.sqlColumnRef(field, true, nctx)
 			}
 			for _, srcMap := range subSpec.Composite.Sources {
@@ -4820,7 +4823,17 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 					orderClause = strings.Join(orderParts, ", ")
 				}
-				if !hasHistogramSrc && len(subSpec.Composite.After) > 0 {
+				hasPartialNullAfter := false
+				if len(subSpec.Composite.After) > 0 {
+					for _, sn := range srcNames {
+						if av, ok := subSpec.Composite.After[sn]; !ok || av == nil {
+							hasHistogramSrc = true
+							hasPartialNullAfter = true
+							break
+						}
+					}
+				}
+				if !hasHistogramSrc && !hasPartialNullAfter && len(subSpec.Composite.After) > 0 {
 					if tuplePred, okTuple := buildCompositeTypedTupleAfterSQLR79(srcNames, sortExprs, sortNumerics, sortDescs, subSpec.Composite.After); okTuple {
 						subWhere = fmt.Sprintf("(%s) AND (%s)", subWhere, tuplePred)
 					}
@@ -4927,6 +4940,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				}
 			} else {
 				rawCol := t.sqlColumnRef(rtField, true, nctx)
+				if rtField != "" && t.isAutoPartitionDateField(b) {
+					rawCol = t.autoPartitionEpochExprForBinding(rtField, b)
+				}
 				col := rawCol
 				if rtField != "" {
 					if effectiveDorisScalarType(b) == schema.DorisBoolean {
@@ -4956,7 +4972,6 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 
 		case subSpec.MultiTerms != nil && len(subSpec.MultiTerms.Terms) > 0:
-			size := t.capBucketSize(subSpec.MultiTerms.Size)
 			termExprs, notNulls, subFrom, explodedAny := t.compileMultiTermsTermExprsR65(subSpec.MultiTerms.Terms, fromClause, nctx, explodeDepth)
 			keyExpr := termExprs[0]
 			if len(termExprs) > 1 {
@@ -4972,14 +4987,11 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				mtCountExpr = "COUNT(DISTINCT `_id`)"
 			}
 			havingClause := ""
-			if subSpec.MultiTerms.MinDocCount != nil && *subSpec.MultiTerms.MinDocCount > 1 {
+			if !t.Opts.MultiIndex && subSpec.MultiTerms.MinDocCount != nil && *subSpec.MultiTerms.MinDocCount > 1 {
 				havingClause = fmt.Sprintf(" HAVING %s >= %d", mtCountExpr, *subSpec.MultiTerms.MinDocCount)
 			}
-			orderBySQL, needsPostSort := compileMultiTermsOrderByR65(subSpec.MultiTerms.Order)
-			effSize := size
-			if needsPostSort && t.maxAggBuckets() > effSize {
-				effSize = t.maxAggBuckets()
-			}
+			orderBySQL, _ := compileMultiTermsOrderByR65(subSpec.MultiTerms.Order)
+			effSize := t.maxAggBuckets()
 			*subIdx++
 			*branches = append(*branches, fmt.Sprintf(
 				"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
@@ -5447,10 +5459,18 @@ func formatCompositeAfterNumericLiteralR79(av any) (string, bool) {
 		return strconv.Itoa(tv), true
 	case int64:
 		return strconv.FormatInt(tv, 10), true
+	case uint64:
+		return strconv.FormatUint(tv, 10), true
 	case string:
 		trimmed := strings.TrimSpace(tv)
+		if i, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+			return strconv.FormatInt(i, 10), true
+		}
+		if u, err := strconv.ParseUint(trimmed, 10, 64); err == nil {
+			return strconv.FormatUint(u, 10), true
+		}
 		if f, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return trimmed, true
+			return strconv.FormatFloat(f, 'f', -1, 64), true
 		}
 		if ms, ok := schema.ParseESDateWithFormatToEpochMillis(trimmed, "", time.Now().UTC()); ok {
 			return strconv.FormatInt(ms, 10), true
@@ -5471,7 +5491,10 @@ func buildCompositeTypedTupleAfterSQLR79(
 	}
 	lits := make([]string, len(srcNames))
 	for i, sn := range srcNames {
-		av := after[sn]
+		av, ok := after[sn]
+		if !ok || av == nil {
+			return "", false
+		}
 		if sortNumerics[i] {
 			lit, ok := formatCompositeAfterNumericLiteralR79(av)
 			if !ok {

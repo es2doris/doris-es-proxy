@@ -1251,12 +1251,18 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 				setIngestPath(doc, target, replaced)
 				mutated = true
 			} else if arr, isArr := val.([]any); isArr {
+				const maxIngestGsubArrayOutputBytes = 4 << 20
+				totalOutBytes := 0
 				outArr := make([]any, len(arr))
 				for idx, elem := range arr {
 					if sElem, ok := elem.(string); ok {
 						replaced, err := applyIngestGsubReplacement(re, sElem, repl)
 						if err != nil {
 							return false, false, procType, procTag, specMap, err
+						}
+						totalOutBytes += len(replaced)
+						if totalOutBytes > maxIngestGsubArrayOutputBytes {
+							return false, false, procType, procTag, specMap, fmt.Errorf("illegal_argument_exception: gsub array output exceeds maximum allowed bytes (%d)", maxIngestGsubArrayOutputBytes)
 						}
 						outArr[idx] = replaced
 					} else {
@@ -2575,6 +2581,9 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 				return false, false, procType, procTag, specMap, err
 			}
 			rawB64 := strings.TrimSpace(fmt.Sprintf("%v", val))
+			if len(rawB64) > maxIngestAttachmentBase64Bytes {
+				return false, false, procType, procTag, specMap, fmt.Errorf("illegal_argument_exception: attachment field [%s] exceeds maximum base64 length (%d)", field, maxIngestAttachmentBase64Bytes)
+			}
 			var propsSlice []string
 			if propsAny, okP := specMap["properties"].([]any); okP {
 				for _, p := range propsAny {

@@ -239,7 +239,7 @@ func TestRound68CovFS_BM25CacheAndSQLBackendRawDoc(t *testing.T) {
 	if _, ok := nilCache.getOverRowCap("k", time.Now()); ok {
 		t.Fatalf("expected false from nil getOverRowCap")
 	}
-	nilCache.markOverRowCap("k", 10, time.Now())
+	nilCache.markOverRowCapWithGen("k", 10, time.Now(), 0, false)
 	if _, ok := nilCache.get("k", time.Now()); ok {
 		t.Fatalf("expected false from nil get")
 	}
@@ -273,7 +273,7 @@ func TestRound68CovFS_BM25CacheAndSQLBackendRawDoc(t *testing.T) {
 		c.entries[fmt.Sprintf("full_%d", i)] = bm25CacheEntryR67{stats: sampleStats, expiresAt: now.Add(time.Minute)}
 	}
 	c.put("new_k2", sampleStats, now)
-	c.markOverRowCap("new_oc", 999, now)
+	c.markOverRowCapWithGen("new_oc", 999, now, 0, false)
 	if len(c.overCap) != 1 || len(c.entries) != 1 {
 		t.Fatalf("expected cache eviction reset, got entries=%d overCap=%d", len(c.entries), len(c.overCap))
 	}

@@ -1745,11 +1745,11 @@ func TestRound79Cov_TopupA_Extra3(t *testing.T) {
 	_ = doR79aReq(t, s, http.MethodPut, "/r79a_eql_idx", `{"mappings":{"properties":{"k":{"type":"keyword"},"n":{"type":"long"}}}}`, nil)
 	ct := eqlTargetColTypesR79(s, context.Background(), "r79a_eql_idx")
 	_ = eqlTargetColTypesR79(nil, context.Background(), "r79a_eql_idx")
-	_, _ = translateEQLExprToESDSLR79(nil, ct, 0)
-	_, _ = translateEQLExprToESDSLR79(&eqlNotExpr{sub: &eqlInExpr{left: &eqlFieldExpr{name: "k"}, list: []eqlExpr{&eqlLitExpr{val: "a"}}}}, ct, 0)
-	_, _ = translateEQLExprToESDSLR79(&eqlNotExpr{sub: nil}, ct, 0)
-	_, _ = translateEQLExprToESDSLR79(&eqlInExpr{left: &eqlLitExpr{val: "not_field"}}, ct, 0)
-	_, _ = translateEQLExprToESDSLR79(&eqlInExpr{left: &eqlFieldExpr{name: "k"}, list: []eqlExpr{&eqlFieldExpr{name: "other"}}}, ct, 0)
+	_, _, _ = translateEQLExprToESDSLWithExactR81(nil, ct, 0)
+	_, _, _ = translateEQLExprToESDSLWithExactR81(&eqlNotExpr{sub: &eqlInExpr{left: &eqlFieldExpr{name: "k"}, list: []eqlExpr{&eqlLitExpr{val: "a"}}}}, ct, 0)
+	_, _, _ = translateEQLExprToESDSLWithExactR81(&eqlNotExpr{sub: nil}, ct, 0)
+	_, _, _ = translateEQLExprToESDSLWithExactR81(&eqlInExpr{left: &eqlLitExpr{val: "not_field"}}, ct, 0)
+	_, _, _ = translateEQLExprToESDSLWithExactR81(&eqlInExpr{left: &eqlFieldExpr{name: "k"}, list: []eqlExpr{&eqlFieldExpr{name: "other"}}}, ct, 0)
 
 	// 7. round63_search_aggs_runtime.go:2580-2615 (extractIgnoredFieldValuesForDocR63)
 	scIg := schema.CompileIndexSchema("db", "i_ig", &esast.MappingSpec{

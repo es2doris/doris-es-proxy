@@ -828,6 +828,7 @@ func TestRound82Cov_SearchCore_Round63Runtime(t *testing.T) {
 	t.Parallel()
 
 	t.Run("script_sources_and_allowlist", func(t *testing.T) {
+		t.Parallel()
 		if _, ok := extractUntrimmedScriptSourceR63(nil); ok {
 			t.Fatal("expected false for nil")
 		}
@@ -854,6 +855,7 @@ func TestRound82Cov_SearchCore_Round63Runtime(t *testing.T) {
 	})
 
 	t.Run("show_distribution_and_terms_formatting", func(t *testing.T) {
+		t.Parallel()
 		if aggHasShowDistributionFromRawR65([]byte("{bad"), "a") {
 			t.Fatal("expected false for invalid JSON")
 		}
@@ -879,6 +881,7 @@ func TestRound82Cov_SearchCore_Round63Runtime(t *testing.T) {
 	})
 
 	t.Run("http_handlers_edge_paths", func(t *testing.T) {
+		t.Parallel()
 		srv, _ := newTestServer()
 		doJSON(t, srv, http.MethodPut, "/r82sc_open_idx", `{"mappings":{"properties":{"a":{"type":"keyword"}}}}`)
 		srv.mu.Lock()
@@ -903,6 +906,7 @@ func TestRound82Cov_SearchCore_Round63Runtime(t *testing.T) {
 	})
 
 	t.Run("misc_round63_helpers", func(t *testing.T) {
+		t.Parallel()
 		if _, ok := extractTSDBRoutingHashValueR63(HitRow{}, "idx", nil); ok {
 			t.Fatal("expected false for nil schema")
 		}
@@ -985,6 +989,7 @@ func TestRound82Cov_SearchCore_SearchExec(t *testing.T) {
 	t.Parallel()
 
 	t.Run("terms_lookup_agg_walkers", func(t *testing.T) {
+		t.Parallel()
 		lkQ := &esast.Query{Terms: &esast.TermsQuery{Lookups: map[string]esast.TermsLookupSpec{"f": {Index: "other", ID: "1", Path: "v"}}}}
 		compAgg := esast.AggSpec{Composite: &esast.CompositeAggSpec{Sources: []map[string]esast.AggSpec{
 			{"s": {Filter: lkQ}},
@@ -1006,6 +1011,7 @@ func TestRound82Cov_SearchCore_SearchExec(t *testing.T) {
 	})
 
 	t.Run("search_after_sort_and_collapse", func(t *testing.T) {
+		t.Parallel()
 		sorts := []esast.SortSpec{
 			{Entry: esast.SortFieldSpec{Field: "ip", Order: "asc"}},
 		}
@@ -1037,6 +1043,7 @@ func TestRound82Cov_SearchCore_SearchExec(t *testing.T) {
 	})
 
 	t.Run("suggest_and_explain_handlers", func(t *testing.T) {
+		t.Parallel()
 		srv, _ := newTestServer()
 		doJSON(t, srv, http.MethodPut, "/r82sc_sug", `{"mappings":{"properties":{"sug":{"type":"completion"},"txt":{"type":"text"}}}}`)
 		hits := []HitRow{

@@ -1430,27 +1430,27 @@ func TestRound81CovFeat_MemBackendAggBranchAndDates(t *testing.T) {
 		"bad":   "not-a-number",
 		"nullc": nil,
 	}
-	if v := memEvalConvertTZ(row, "dt", "'America/New_York'", "'UTC'"); v == nil {
+	if v := memEvalConvertTZMemoR85(row, "dt", "'America/New_York'", "'UTC'", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected non-nil DST spring-forward memEvalConvertTZ")
 	}
-	if v := memEvalConvertTZ(row, "dt", "'Bad/Zone'", "'UTC'"); v != nil {
+	if v := memEvalConvertTZMemoR85(row, "dt", "'Bad/Zone'", "'UTC'", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on invalid timezone")
 	}
 	for _, unit := range []string{"'second'", "'minute'", "'hour'", "'day'", "'week'", "'month'", "'quarter'", "'year'"} {
-		if v := memEvalDateTrunc(row, "dt", unit); v == nil {
+		if v := memEvalDateTruncMemoR85(row, "dt", unit, 0, newMemExprEvalMemoR85()); v == nil {
 			t.Fatalf("expected non-nil memEvalDateTrunc for %s", unit)
 		}
 	}
-	if v := memEvalDateTrunc(row, "'day'", "dt"); v == nil {
+	if v := memEvalDateTruncMemoR85(row, "'day'", "dt", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected swapped-arg memEvalDateTrunc to work")
 	}
-	if v := memEvalDateTrunc(row, "dt", "'bogus'"); v != nil {
+	if v := memEvalDateTruncMemoR85(row, "dt", "'bogus'", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil for invalid DateTrunc unit")
 	}
-	if v := memEvalMicrosecond(row, "dt"); v != int64(123456) {
+	if v := memEvalMicrosecondMemoR85(row, "dt", 0, newMemExprEvalMemoR85()); v != int64(123456) {
 		t.Fatalf("expected 123456 microseconds, got %v", v)
 	}
-	if v := memEvalUnixTimestamp(row, "dt"); v == nil {
+	if v := memEvalUnixTimestampMemoR85(row, "dt", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected non-nil unix timestamp")
 	}
 	if v := memEvalDaysAddR79(row, "dt", "day"); v == nil {

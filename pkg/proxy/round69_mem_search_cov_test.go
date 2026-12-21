@@ -850,13 +850,13 @@ func TestRound69Cov2MemSearch_IntervalsMetaFieldsAndMemTimeFuncs(t *testing.T) {
 	_ = memEvalFromUnixtime(row, "`bad`")
 	_ = memEvalFromUnixtime(row, "`missing`")
 	_ = memEvalFromUnixtime(row, "1700000000 + 1")
-	_ = memEvalConvertTZ(row, "`dt`", "'UTC'", "'America/New_York'")
-	_ = memEvalConvertTZ(row, "`missing`", "'UTC'", "'UTC'")
+	_ = memEvalConvertTZMemoR85(row, "`dt`", "'UTC'", "'America/New_York'", 0, newMemExprEvalMemoR85())
+	_ = memEvalConvertTZMemoR85(row, "`missing`", "'UTC'", "'UTC'", 0, newMemExprEvalMemoR85())
 	for _, u := range []string{"'second'", "'minute'", "'hour'", "'day'", "'week'", "'month'", "'quarter'", "'year'", "'bad'"} {
-		_ = memEvalDateTrunc(row, "`dt`", u)
+		_ = memEvalDateTruncMemoR85(row, "`dt`", u, 0, newMemExprEvalMemoR85())
 	}
-	_ = memEvalMicrosecond(row, "`dt`")
-	_ = memEvalUnixTimestamp(row, "`dt`")
+	_ = memEvalMicrosecondMemoR85(row, "`dt`", 0, newMemExprEvalMemoR85())
+	_ = memEvalUnixTimestampMemoR85(row, "`dt`", 0, newMemExprEvalMemoR85())
 	_ = memEvalSecondsAdd(row, "`dt`", "`sec`")
 	_ = memEvalSecondsAdd(row, "`dt`", "10 + 5")
 	_ = memEvalSecondsAdd(row, "`dt`", "`bad`")

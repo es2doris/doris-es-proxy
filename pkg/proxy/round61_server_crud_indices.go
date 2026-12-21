@@ -4890,8 +4890,9 @@ func applyUpdateDocWithFieldsAPIR61CRUD(
 
 	origID := updReq.MetaID
 	origRouting := updReq.MetaRouting
-	params := make(map[string]any, len(updReq.Script.Params)+12)
-	for k, v := range updReq.Script.Params {
+	cleanUserParams := painless.StripInternalUserParams(updReq.Script.Params)
+	params := make(map[string]any, len(cleanUserParams)+12)
+	for k, v := range cleanUserParams {
 		params[k] = v
 	}
 	params["_ctx_id"] = origID
@@ -4922,6 +4923,9 @@ func applyUpdateDocWithFieldsAPIR61CRUD(
 		}
 	}
 
+	if updReq.DisallowUpdateCreateOp {
+		params["__disallow_update_create_op"] = true
+	}
 	origVer := params["_ctx_version"]
 	op, err := painless.EvalPainlessWithOp(docMap, srcCode, params)
 	if err != nil {
@@ -4936,7 +4940,7 @@ func applyUpdateDocWithFieldsAPIR61CRUD(
 
 	mutatedID := origID
 	if idVal, ok := params["_ctx_id"]; ok && idVal != nil {
-		mutatedID = fmt.Sprintf("%v", idVal)
+		mutatedID = painless.FormatValueSafe(idVal)
 	}
 	if !isUBQ && mutatedID != origID {
 		return nil, "", fmt.Errorf("script_exception: Cannot modify _id in update script")
@@ -4945,13 +4949,13 @@ func applyUpdateDocWithFieldsAPIR61CRUD(
 		updReq.MetaID = mutatedID
 	}
 	if idxVal, ok := params["_ctx_index"]; ok && idxVal != nil {
-		if idxStr := fmt.Sprintf("%v", idxVal); idxStr != "" {
+		if idxStr := painless.FormatValueSafe(idxVal); idxStr != "" {
 			updReq.MetaIndex = idxStr
 		}
 	}
 	mutatedRouting := ""
 	if rVal, ok := params["_ctx_routing"]; ok && rVal != nil {
-		mutatedRouting = fmt.Sprintf("%v", rVal)
+		mutatedRouting = painless.FormatValueSafe(rVal)
 	}
 	if !found {
 		if err := painless.CheckUpsertRoutingGuardRound61(routingRequired, origRouting, "", mutatedRouting, false); err != nil {
@@ -4962,7 +4966,7 @@ func applyUpdateDocWithFieldsAPIR61CRUD(
 	}
 	updReq.MetaRouting = mutatedRouting
 
-	versionMutated := fmt.Sprintf("%v", params["_ctx_version"]) != fmt.Sprintf("%v", origVer)
+	versionMutated := painless.FormatValueSafe(params["_ctx_version"]) != painless.FormatValueSafe(origVer)
 	if err := painless.ValidateUBQAndUpdateCtx(
 		map[string]any{
 			"_source":  docMap,
