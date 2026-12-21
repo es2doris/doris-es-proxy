@@ -1441,10 +1441,21 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 			allInt := true
 			var sumI int64
 			var sumF float64
+			var seen map[string]struct{}
+			if e.distinct {
+				seen = make(map[string]struct{})
+			}
 			for _, gr := range grpRows {
 				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
 				if v == nil {
 					continue
+				}
+				if seen != nil {
+					gk := canonicalGroupKeyR84(v)
+					if _, dup := seen[gk]; dup {
+						continue
+					}
+					seen[gk] = struct{}{}
 				}
 				if iv, ok := esqlAsInt64Exact(v); ok {
 					hasVal = true
@@ -1469,8 +1480,22 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 			}
 			var vals []float64
 			var sumF float64
+			var seen map[string]struct{}
+			if e.distinct {
+				seen = make(map[string]struct{})
+			}
 			for _, gr := range grpRows {
 				v := evalSQLExprOnRowDepthR74(e.args[0], gr, nil, depth+1)
+				if v == nil {
+					continue
+				}
+				if seen != nil {
+					gk := canonicalGroupKeyR84(v)
+					if _, dup := seen[gk]; dup {
+						continue
+					}
+					seen[gk] = struct{}{}
+				}
 				if fv, ok := toESQLNumber(v); ok {
 					vals = append(vals, fv)
 					sumF += fv
@@ -1781,6 +1806,21 @@ func canonicalGroupKeyR84(v any) string {
 }
 
 func sqlValuesEqual(a, b any) bool {
+	if as, okA := a.(string); okA {
+		if bs, okB := b.(string); okB {
+			return as == bs
+		}
+	}
+	if ai, okA := esqlAsInt64Exact(a); okA {
+		if bi, okB := esqlAsInt64Exact(b); okB {
+			return ai == bi
+		}
+	}
+	if au, okA := a.(uint64); okA {
+		if bu, okB := b.(uint64); okB {
+			return au == bu
+		}
+	}
 	if af, okA := toESQLNumber(a); okA {
 		if bf, okB := toESQLNumber(b); okB {
 			return af == bf
@@ -2679,6 +2719,12 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 		if len(candidateIndices) > 0 && len(authorizedIndices) == 0 && deniedConcrete != "" && !strings.ContainsAny(targetTbl, "*?") {
 			writeESError(w, http.StatusForbidden, "security_exception",
 				fmt.Sprintf("action [indices:monitor/settings/get] is unauthorized for index [%s]", deniedConcrete))
+			return
+		}
+		if len(candidateIndices) == 0 && targetTbl != "" && !strings.ContainsAny(targetTbl, "*?") &&
+			!s.checkItemRBACR68(r, targetTbl, []string{"read", "view_index_metadata"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:monitor/settings/get] is unauthorized for index [%s]", targetTbl))
 			return
 		}
 		s.mu.RLock()

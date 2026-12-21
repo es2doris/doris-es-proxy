@@ -60,7 +60,10 @@ func FuzzRound81LuceneRegexpAndSimpleQueryString(f *testing.F) {
 			DefaultOperator: op,
 			Flags:           flags,
 		}
-		_ = trSearch.compileQueryStringWithMode(qsq, true, nil, false)
+		c1 := trSearch.compileQueryStringWithMode(qsq, true, nil, false)
+		if c1.WhereSQL == "" {
+			t.Fatalf("expected non-empty WhereSQL for query=%q flags=%q op=%q", queryStr, flags, op)
+		}
 		_ = trSearch.compileQueryStringWithMode(qsq, true, nil, true)
 		_ = trSQL.compileQueryStringWithMode(qsq, true, nil, false)
 		_ = trSQL.compileQueryStringWithMode(qsq, false, nil, true)

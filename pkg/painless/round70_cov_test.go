@@ -1300,8 +1300,8 @@ func TestRound70Cov_Wave8_Round63_Round57_Round54(t *testing.T) {
 	_, _ = extractExactIntegralPainless("A", true)
 	_ = isLongExprPainless("foo", "str", nil)
 	_ = evalBitwiseNotRound57("bad", "bad", nil)
-	_, _ = evalBitwiseOrShiftOpRound57("a", "b", "bad", 1, "|", nil)
-	_, _ = evalBitwiseOrShiftOpRound57("a", "b", int64(8), int64(1), ">>>", nil)
+	_ = evalBitwiseOrShiftOpRound57("a", "b", "bad", 1, "|", nil)
+	_ = evalBitwiseOrShiftOpRound57("a", "b", int64(8), int64(1), ">>>", nil)
 	for _, src := range []string{
 		`new BigDecimal("1").divide(new BigDecimal("4")).toString()`,
 		`new BigDecimal("10.00").divide(new BigDecimal("2")).toString()`,

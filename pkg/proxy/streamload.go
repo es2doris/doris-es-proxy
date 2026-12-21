@@ -1461,6 +1461,11 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 
 		var slResp streamLoadResponse
 		if err := json.Unmarshal(bodyBytes, &slResp); err != nil || (slResp.Status == "" && resp.StatusCode >= 400) {
+			if usedBE && attempt < maxAttempts {
+				c.evictBEBase(targetBase)
+				lastErr = fmt.Errorf("unexpected stream load response from BE (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
+				continue
+			}
 			return fmt.Errorf("unexpected stream load response (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
 		}
 		if strings.EqualFold(slResp.Status, "Label Already Exists") {
@@ -1651,16 +1656,25 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 			}
 			continue
 		}
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+			resp.StatusCode != http.StatusRequestTimeout &&
+			resp.StatusCode != http.StatusTooManyRequests {
+			return ""
+		}
 		consecutive404 = 0
 		if resp.StatusCode >= http.StatusInternalServerError {
 			continue
 		}
 		var env struct {
+			Code  int             `json:"code"`
 			State string          `json:"state"`
 			Data  json.RawMessage `json:"data"`
 		}
 		if json.Unmarshal(raw, &env) != nil {
 			continue
+		}
+		if env.Code != 0 {
+			return ""
 		}
 		st := strings.ToUpper(strings.TrimSpace(env.State))
 		if st == "" && len(env.Data) > 0 {

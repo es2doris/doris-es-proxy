@@ -1861,7 +1861,13 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 				break
 			}
 			if heldBoundaryID != "" {
-				searchAfter = []any{heldBoundaryID, int64(0)}
+				if hasLastProcessedID && lastProcessedID < heldBoundaryID {
+					searchAfter = []any{lastProcessedID, int64(0)}
+				} else if !hasLastProcessedID {
+					searchAfter = []any{heldBoundaryID, int64(math.MaxInt64)}
+				} else {
+					searchAfter = []any{lastCursorID, lastCursorVer}
+				}
 			} else {
 				searchAfter = []any{lastCursorID, lastCursorVer}
 			}
@@ -1943,7 +1949,7 @@ func (s *Server) backfillIndexSchemaPreserveVersionR63(ctx context.Context, inde
 			break
 		}
 		if heldBoundaryID != "" {
-			searchAfter = []any{heldBoundaryID, int64(0)}
+			searchAfter = []any{lastProcessedID, int64(0)}
 		} else {
 			searchAfter = []any{lastCursorID, lastCursorVer}
 		}

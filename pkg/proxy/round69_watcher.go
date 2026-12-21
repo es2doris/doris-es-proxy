@@ -667,6 +667,7 @@ func renderMustacheStringWithBudgetR70(tmpl string, budget *mustacheBudgetR70, s
 			if arr, okA := val.([]any); okA {
 				var buf strings.Builder
 				for _, el := range arr {
+					budget.steps++
 					if budget.exhausted() {
 						break
 					}

@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"strconv"
@@ -421,8 +422,8 @@ func (b *DorisSQLBackend) execDeleteWithRetryR79(ctx context.Context, q string, 
 			}
 			return err
 		}
-		q = injectDorisQueryTimeoutHintR80(ctx, q)
-		_, err := b.db.ExecContext(ctx, q, args...) // #nosec G701 -- callers sanitize identifiers and bind parameterized placeholders
+		execQ := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, q))
+		_, err := b.db.ExecContext(ctx, execQ, args...) // #nosec G701 -- callers sanitize identifiers and bind parameterized placeholders
 		if err == nil {
 			return nil
 		}
@@ -2208,9 +2209,8 @@ func (b *DorisSQLBackend) QueryHits(ctx context.Context, querySQL string) (outHi
 		}
 	}
 	projectedSQL, hasExtraCols := injectHitsSelectColumns(normSQL, projRawDoc, projRouting)
-	execSQL := prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, projectedSQL))
 	if b.logSQL.Load() {
-		log.Printf("[Doris HitsSQL]\n%s", execSQL)
+		log.Printf("[Doris HitsSQL]\n%s", prependSQLTraceComment(ctx, injectDorisQueryTimeoutHintR80(ctx, projectedSQL)))
 	}
 	if b.db == nil {
 		return nil, nil
@@ -2940,10 +2940,10 @@ func (b *DorisSQLBackend) LoadCatalogEntries(ctx context.Context, dbName string)
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := fmt.Sprintf(
+	q := injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
 		"SELECT `entity_type`, `entity_key`, `payload_json`, `updated_epoch_ms` FROM `%s`.`_es_catalog` ORDER BY `updated_epoch_ms` ASC",
 		safeDB,
-	)
+	))
 	rows, err := b.db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
@@ -2966,10 +2966,10 @@ func (b *DorisSQLBackend) LoadCatalogEntriesSince(ctx context.Context, dbName st
 	}()
 	safeDB := escapeDorisDBIdent(dbName)
 	// #nosec G201 -- safeDB is strictly sanitized via sanitizeAndEscapeDorisIdent
-	q := fmt.Sprintf(
+	q := injectDorisQueryTimeoutHintR80(ctx, fmt.Sprintf(
 		"SELECT `entity_type`, `entity_key`, `payload_json`, `updated_epoch_ms` FROM `%s`.`_es_catalog` WHERE `updated_epoch_ms` >= ? ORDER BY `updated_epoch_ms` ASC",
 		safeDB,
-	)
+	))
 	rows, err := b.db.QueryContext(ctx, q, sinceEpochMs)
 	if err != nil {
 		return nil, err
@@ -2991,7 +2991,7 @@ func (b *DorisSQLBackend) DeleteDocsByIDs(ctx context.Context, dbName, table str
 	safeTable := sanitizeAndEscapeDorisIdent(table)
 	if len(ids) == 1 {
 		// #nosec G201 -- safeDB and safeTable are strictly sanitized via schema.SanitizeDorisIdentifier
-		q := prependSQLTraceComment(ctx, fmt.Sprintf("DELETE FROM `%s`.`%s` WHERE `_id` = ?", safeDB, safeTable))
+		q := fmt.Sprintf("DELETE FROM `%s`.`%s` WHERE `_id` = ?", safeDB, safeTable)
 		if b.logSQL.Load() {
 			// #nosec G706 -- sanitized identifier logged only when --log-sql is enabled
 			log.Printf("[Doris SQL Delete] %s (id=%q)", q, ids[0])
@@ -3008,7 +3008,7 @@ func (b *DorisSQLBackend) DeleteDocsByIDs(ctx context.Context, dbName, table str
 		placeholders := strings.Repeat("?,", len(chunk))
 		placeholders = placeholders[:len(placeholders)-1]
 		// #nosec G201 -- safeDB and safeTable are strictly sanitized via schema.SanitizeDorisIdentifier
-		q := prependSQLTraceComment(ctx, fmt.Sprintf("DELETE FROM `%s`.`%s` WHERE `_id` IN (%s)", safeDB, safeTable, placeholders))
+		q := fmt.Sprintf("DELETE FROM `%s`.`%s` WHERE `_id` IN (%s)", safeDB, safeTable, placeholders)
 		args := make([]any, len(chunk))
 		for i, id := range chunk {
 			args[i] = id
@@ -3044,7 +3044,7 @@ func (b *DorisSQLBackend) DeleteDocsByIDsBeforeR79(ctx context.Context, dbName, 
 		placeholders := strings.Repeat("?,", len(chunk))
 		placeholders = placeholders[:len(placeholders)-1]
 		// #nosec G201 -- safeDB and safeTable are strictly sanitized via schema.SanitizeDorisIdentifier
-		q := prependSQLTraceComment(ctx, fmt.Sprintf("DELETE FROM `%s`.`%s` WHERE `_id` IN (%s) AND `_indexed_at` < ?", safeDB, safeTable, placeholders))
+		q := fmt.Sprintf("DELETE FROM `%s`.`%s` WHERE `_id` IN (%s) AND `_indexed_at` < ?", safeDB, safeTable, placeholders)
 		args := make([]any, len(chunk)+1)
 		for i, id := range chunk {
 			args[i] = id
@@ -3374,14 +3374,6 @@ func parseDorisShowDataRowMapsR73(rowMaps []map[string]string) map[string]DorisT
 	return out
 }
 
-func cloneDorisShowDataMapR73(src map[string]DorisTableDataTelemetry) map[string]DorisTableDataTelemetry {
-	cp := make(map[string]DorisTableDataTelemetry, len(src))
-	for k, v := range src {
-		cp[k] = v
-	}
-	return cp
-}
-
 // ShowDataTelemetry returns per-table byte sizes, replica counts, and row counts for `dbName`,
 // caching results for 2s under singleflight and safely scoping sessions (`USE <db>` / `information_schema.tables`)
 // when Doris MySQL connections have no default database selected.
@@ -3397,7 +3389,7 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 	b.showDataMu.RLock()
 	if b.showDataCache != nil {
 		if ent, ok := b.showDataCache[cacheKey]; ok && now.Before(ent.expiresAt) {
-			cp := cloneDorisShowDataMapR73(ent.tables)
+			cp := maps.Clone(ent.tables)
 			b.showDataMu.RUnlock()
 			return cp, nil
 		}
@@ -3417,7 +3409,7 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 		b.showDataMu.RLock()
 		if b.showDataCache != nil {
 			if ent, ok := b.showDataCache[cacheKey]; ok && time.Now().Before(ent.expiresAt) {
-				cp := cloneDorisShowDataMapR73(ent.tables)
+				cp := maps.Clone(ent.tables)
 				b.showDataMu.RUnlock()
 				return cp, nil
 			}
@@ -3538,7 +3530,7 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 			}
 			b.showDataMu.Unlock()
 		}
-		return cloneDorisShowDataMapR73(parsed), nil
+		return maps.Clone(parsed), nil
 	})
 	if err != nil {
 		return out, err

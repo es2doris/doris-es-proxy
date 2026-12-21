@@ -701,8 +701,8 @@ func TestRound65_Modules_UncoveredHelpers(t *testing.T) {
 	if c, ok := communityIDICMPEquiv(58, 128); !ok || c != 129 {
 		t.Fatalf("communityIDICMPEquiv v6 failed: (%d,%v)", c, ok)
 	}
-	if cmp, ok := compareEnrichRangeValues("10.0.0.1", "10.0.0.2"); !ok || cmp >= 0 {
-		t.Fatalf("compareEnrichRangeValues IP failed: (%d,%v)", cmp, ok)
+	if cmp := compareEnrichRangeValues("10.0.0.1", "10.0.0.2"); cmp >= 0 {
+		t.Fatalf("compareEnrichRangeValues IP failed: %d", cmp)
 	}
 	if !enrichDocMatchesRangeValue(map[string]any{"cidr": "10.0.0.0/8", "rng": map[string]any{"gte": 5, "lt": 10}}, "cidr", []any{"10.1.2.3"}) {
 		t.Fatalf("enrichDocMatchesRangeValue CIDR failed")

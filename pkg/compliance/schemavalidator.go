@@ -1013,6 +1013,13 @@ func (v *SpecSchemaValidator) validateObjectShape(
 			}
 		}
 		if matchedKey == "" {
+			// Real ES EQL missing sequence events serialize as {"missing": true} without _index/_id/_source.
+			if def.Name.key().String() == "eql._types.HitsEvent" &&
+				(prop.Name == "_index" || prop.Name == "_id" || prop.Name == "_source") {
+				if isMiss, ok := obj["missing"].(bool); ok && isMiss {
+					continue
+				}
+			}
 			return fmt.Errorf("%s: missing required property %q on %s", path, prop.Name, def.Name.key().String())
 		}
 	}

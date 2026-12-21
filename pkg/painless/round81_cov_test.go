@@ -1902,7 +1902,7 @@ func TestRound81Cov_Wave8DeepTargets(t *testing.T) {
 	_, _ = evalStringCharAtOrCodePointRound58("abcd", float64(1.5), false)
 	_, _ = evalStringRepeatRound58("a", float64(2.5))
 	_, _ = evalCollectionsNCopiesRound58([]string{"2.5", "'x'"}, map[string]any{}, map[string]any{}, 0)
-	_, _ = evalBitwiseOrShiftOpRound57("5", "0", int64(5), int64(0), "<<", map[string]any{})
+	_ = evalBitwiseOrShiftOpRound57("5", "0", int64(5), int64(0), "<<", map[string]any{})
 	_, _ = findLastTopLevelBinaryArithRound57("1 + -2")
 
 	moreScripts := []string{

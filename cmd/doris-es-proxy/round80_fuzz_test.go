@@ -33,8 +33,14 @@ func FuzzRound80CLIRedactAndFlagParsing(f *testing.F) {
 		if len(dsn) > 1024 || len(rawURL) > 1024 || len(ver) > 256 || len(mappingJSON) > 4096 || len(keyModel) > 64 {
 			return
 		}
-		_ = redactDSN(dsn)
-		_ = redactURLCredentials(rawURL)
+		rd := redactDSN(dsn)
+		if strings.Contains(dsn, ":s3cr3t@") && strings.Contains(rd, "s3cr3t") {
+			t.Fatalf("redactDSN leaked password in %q -> %q", dsn, rd)
+		}
+		ru := redactURLCredentials(rawURL)
+		if strings.Contains(rawURL, "://admin:p@ss@") && strings.Contains(ru, "p@ss") {
+			t.Fatalf("redactURLCredentials leaked password in %q -> %q", rawURL, ru)
+		}
 		_, _, _, _ = parseDorisSemver(ver)
 		_ = dorisSupportsUniqueKeyANN(ver)
 		_, _ = normalizeBM25ModeCLI(keyModel)

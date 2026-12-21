@@ -691,14 +691,10 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 		if err != nil || !ok {
 			return int64(0), true, err
 		}
-		if f == 0 {
-			return int64(-1023), true, nil
+		if f32, isF32 := v0.(float32); isF32 {
+			return int64((math.Float32bits(f32)>>23)&0xff) - 127, true, nil
 		}
-		if isNonFiniteFloatingPainless(v0) || math.IsNaN(f) || math.IsInf(f, 0) {
-			return int64(1024), true, nil
-		}
-		_, exp := math.Frexp(math.Abs(f))
-		return int64(exp - 1), true, nil
+		return int64((math.Float64bits(f)>>52)&0x7ff) - 1023, true, nil
 	default:
 		return nil, false, nil
 	}
@@ -763,10 +759,14 @@ func applyUnaryMathDoubleRound58(fnName string, f float64) float64 {
 		if math.IsInf(f, 0) {
 			return math.Inf(1)
 		}
-		if f == math.MaxFloat64 || f == -math.MaxFloat64 {
+		a := math.Abs(f)
+		if a == math.MaxFloat64 {
 			return math.Pow(2, 971)
 		}
-		return math.Abs(math.Nextafter(f, math.Inf(1)) - f)
+		if a == 0 {
+			return math.SmallestNonzeroFloat64
+		}
+		return math.Nextafter(a, math.Inf(1)) - a
 	case "Math.nextUp":
 		return math.Nextafter(f, math.Inf(1))
 	default: // Math.nextDown
@@ -789,7 +789,16 @@ func applyBinaryMathDoubleRound58(fnName string, f1, f2 float64) float64 {
 	case "Math.copySign":
 		return math.Copysign(f1, f2)
 	default: // Math.scalb
-		return math.Ldexp(f1, int(f2))
+		if math.IsNaN(f2) {
+			return math.Ldexp(f1, 0)
+		}
+		exp := f2
+		if exp > 2099 {
+			exp = 2099
+		} else if exp < -2099 {
+			exp = -2099
+		}
+		return math.Ldexp(f1, int(exp))
 	}
 }
 

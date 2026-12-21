@@ -33,7 +33,9 @@ func FuzzRound84_SecurityRBACDLSFLSRuntimeShadowing(f *testing.F) {
 		}
 		fls := flsRuleR68{hasGrant: true, grants: []string{grantPat}, excepts: []string{exceptPat}}
 		_ = flsRuleAllowsFieldR74(field, fls)
-		_ = flsAllowsScriptSourceR84(scriptSrc, fls)
+		if flsAllowsScriptSourceR84("doc['secret'].value", fls) {
+			t.Fatalf("active FLS must never allow direct script source")
+		}
 		_ = flsRuleAllowsIntervalsRuleR84(&esast.IntervalsRule{
 			Match: &esast.IntervalsMatch{
 				Query:    "x",

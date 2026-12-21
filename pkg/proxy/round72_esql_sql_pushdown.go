@@ -1604,6 +1604,10 @@ func parseBucketDateIntervalR74(raw string) (string, any, bool) {
 		return "calendar_interval", "second", true
 	}
 	if durMS, ok := parsePositiveESDurationMillis(lower); ok && durMS > 0 {
+		// Multi-week intervals (e.g. 2w, 2 weeks) anchor on Monday in ES vs Thursday in Doris fixed epoch math.
+		if strings.HasSuffix(lower, "w") || strings.Contains(lower, "week") {
+			return "", nil, false
+		}
 		return "fixed_interval", lower, true
 	}
 	return "", nil, false
@@ -3089,10 +3093,10 @@ func splitESQLFromMetadataClauseR73(rest string) (string, []string) {
 		if upper[i:i+8] != "METADATA" {
 			continue
 		}
-		if i == 0 || !isASCIIWhitespaceR73(rest[i-1]) {
+		if i == 0 || !isSQLWhitespaceR67(rest[i-1]) {
 			continue
 		}
-		if i+8 < len(rest) && !isASCIIWhitespaceR73(rest[i+8]) {
+		if i+8 < len(rest) && !isSQLWhitespaceR67(rest[i+8]) {
 			continue
 		}
 		metaIdx = i
@@ -3117,10 +3121,6 @@ func splitESQLFromMetadataClauseR73(rest string) (string, []string) {
 		}
 	}
 	return idxTarget, metaCols
-}
-
-func isASCIIWhitespaceR73(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
 func executeESQLShowFunctionsR73() ([]map[string]any, []string, map[string]string) {

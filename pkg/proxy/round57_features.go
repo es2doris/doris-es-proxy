@@ -734,6 +734,11 @@ func (s *Server) handleSLMExecutePolicyRound57(w http.ResponseWriter, r *http.Re
 		s.slmPolicyStats = make(map[string]map[string]int64)
 	}
 	if s.slmPolicyStats[policyID] == nil {
+		if len(s.slmPolicyStats) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("SLM policy stats store limit (%d) reached", maxAdminStoreEntriesR67))
+			return
+		}
 		s.slmPolicyStats[policyID] = make(map[string]int64)
 	}
 
@@ -804,6 +809,11 @@ func (s *Server) handleSLMExecutePolicyRound57(w http.ResponseWriter, r *http.Re
 	}
 	if s.snapshots[repo] == nil {
 		s.snapshots[repo] = make(map[string]map[string]any)
+	}
+	if _, exists := s.snapshots[repo][snapName]; !exists && len(s.snapshots[repo]) >= maxAdminStoreEntriesR67 {
+		s.mu.Unlock()
+		writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("snapshot store limit (%d) reached for repository [%s]", maxAdminStoreEntriesR67, repo))
+		return
 	}
 	s.snapshots[repo][snapName] = map[string]any{
 		"snapshot":             snapName,
@@ -920,7 +930,7 @@ func (s *Server) handleSLMActionRound57(w http.ResponseWriter, r *http.Request, 
 			})
 
 			remaining := int64(len(candidates))
-			if s.slmPolicyStats[policyID] == nil {
+			if s.slmPolicyStats[policyID] == nil && len(s.slmPolicyStats) < maxAdminStoreEntriesR67 {
 				s.slmPolicyStats[policyID] = make(map[string]int64)
 			}
 			for _, cand := range candidates {
@@ -938,7 +948,9 @@ func (s *Server) handleSLMActionRound57(w http.ResponseWriter, r *http.Request, 
 					delete(repoSnaps, cand.name)
 					remaining--
 					s.slmStats["total_snapshots_deleted"]++
-					s.slmPolicyStats[policyID]["snapshots_deleted"]++
+					if ps := s.slmPolicyStats[policyID]; ps != nil {
+						ps["snapshots_deleted"]++
+					}
 				}
 			}
 		}
@@ -2407,6 +2419,13 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 					})
 					continue
 				}
+				if kt, _ := kObj["type"].(string); strings.EqualFold(kt, "cross_cluster") {
+					errDetails = append(errDetails, map[string]any{
+						"type":   "illegal_argument_exception",
+						"reason": fmt.Sprintf("Cannot update cross-cluster API key [%s]", idStr),
+					})
+					continue
+				}
 				kOwner, _ := kObj["username"].(string)
 				if okAuth, authErrMsg := s.authorizeAPIKeyUpdateLockedR78(callerP, kOwner, hasRD, newRD); !okAuth {
 					errDetails = append(errDetails, map[string]any{
@@ -2508,6 +2527,11 @@ func (s *Server) handleSecurityRound57(w http.ResponseWriter, r *http.Request, s
 			if !exists || kObj == nil {
 				s.mu.Unlock()
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("api_key [%s] not found", keyID))
+				return true
+			}
+			if kt, _ := kObj["type"].(string); strings.EqualFold(kt, "cross_cluster") {
+				s.mu.Unlock()
+				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("Cannot update cross-cluster API key [%s]", keyID))
 				return true
 			}
 			kOwner, _ := kObj["username"].(string)

@@ -1339,7 +1339,9 @@ func (s *Server) tryHandleAdminWireR63(w http.ResponseWriter, r *http.Request, n
 					if s.templateLifecycles == nil {
 						s.templateLifecycles = make(map[string]map[string]any)
 					}
-					s.templateLifecycles[tplName] = bodyLifecycle
+					if _, exists := s.templateLifecycles[tplName]; exists || len(s.templateLifecycles) < maxAdminStoreEntriesR67 {
+						s.templateLifecycles[tplName] = bodyLifecycle
+					}
 				}
 				s.mu.Unlock()
 			}

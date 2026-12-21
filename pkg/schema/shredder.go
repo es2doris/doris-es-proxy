@@ -5245,15 +5245,15 @@ func hasObjectValueAtPath(node any, path []string) bool {
 }
 
 func collectAllTextWithSchema(node any, s *IndexSchema, curPath []string, sb *strings.Builder) {
+	collectAllTextWithSchemaIgnoreAbove(node, s, curPath, 0, sb)
+}
+
+func collectAllTextWithSchemaIgnoreAbove(node any, s *IndexSchema, curPath []string, ignoreAbove int, sb *strings.Builder) {
 	switch v := node.(type) {
 	case string:
 		if v != "" {
-			if s != nil && len(s.Fields) > 0 && len(curPath) > 0 {
-				dotPath := strings.Join(curPath, ".")
-				b := s.ResolveField(dotPath)
-				if b.IgnoreAbove > 0 && utf8.RuneCountInString(v) > b.IgnoreAbove {
-					return
-				}
+			if ignoreAbove > 0 && utf8.RuneCountInString(v) > ignoreAbove {
+				return
 			}
 			if sb.Len() > 0 {
 				sb.WriteByte(' ')
@@ -5308,14 +5308,14 @@ func collectAllTextWithSchema(node any, s *IndexSchema, curPath []string, sb *st
 				}
 			}
 			if v[k] == nil && b.NullValue != nil && !b.NotIndexed && !b.EnabledFalse {
-				collectAllTextWithSchema(fmt.Sprintf("%v", b.NullValue), s, nextPath, sb)
+				collectAllTextWithSchemaIgnoreAbove(fmt.Sprintf("%v", b.NullValue), s, nextPath, b.IgnoreAbove, sb)
 				continue
 			}
-			collectAllTextWithSchema(v[k], s, nextPath, sb)
+			collectAllTextWithSchemaIgnoreAbove(v[k], s, nextPath, b.IgnoreAbove, sb)
 		}
 	case []any:
 		for _, child := range v {
-			collectAllTextWithSchema(child, s, curPath, sb)
+			collectAllTextWithSchemaIgnoreAbove(child, s, curPath, ignoreAbove, sb)
 		}
 	}
 }

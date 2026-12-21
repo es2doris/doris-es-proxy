@@ -1473,12 +1473,20 @@ func (s *Server) handleISMExplainR71(w http.ResponseWriter, r *http.Request, seg
 	var targets []string
 	for idxName := range s.indices {
 		if target == "*" || target == "_all" || matchMultiWildcardWithExclusions(target, idxName) {
-			targets = append(targets, idxName)
+			if s.checkItemRBACLockedR70(r, idxName, []string{"view_index_metadata", "read", "manage"}) {
+				targets = append(targets, idxName)
+			}
 		}
 	}
 	sort.Strings(targets)
 	if len(targets) == 0 && !strings.ContainsAny(target, "*?,") && target != "*" && target != "_all" {
+		_, exists := s.indices[target]
+		allowed := s.checkItemRBACLockedR70(r, target, []string{"view_index_metadata", "read", "manage"})
 		s.mu.RUnlock()
+		if exists || !allowed {
+			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:admin/opendistro/ism/explain] is unauthorized for index [%s]", target))
+			return
+		}
 		writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", target))
 		return
 	}

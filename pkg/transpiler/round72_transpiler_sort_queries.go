@@ -899,14 +899,17 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 		}
 	}
 	castType := "STRING"
+	sampleIsInt := false
 	switch v := sampleVal.(type) {
 	case uint64:
+		sampleIsInt = true
 		if v > math.MaxInt64 {
 			castType = "LARGEINT"
 		} else {
 			castType = "BIGINT"
 		}
 	case int, int64:
+		sampleIsInt = true
 		if iv, ok := v.(int64); ok && (iv < -(1<<53) || iv > (1<<53)) {
 			castType = "BIGINT"
 		} else {
@@ -920,12 +923,14 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 		}
 	case json.Number:
 		if iv, err := v.Int64(); err == nil {
+			sampleIsInt = true
 			if iv >= -(1<<53) && iv <= (1<<53) {
 				castType = "DOUBLE"
 			} else {
 				castType = "BIGINT"
 			}
 		} else if _, errU := strconv.ParseUint(v.String(), 10, 64); errU == nil {
+			sampleIsInt = true
 			castType = "LARGEINT"
 		} else {
 			castType = "DOUBLE"
@@ -962,7 +967,7 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 	case schema.StoragePromotedScalar:
 		if t.isAutoPartitionDateField(b) {
 			msExpr := t.autoPartitionEpochExprForBinding(field, b)
-			if castType != "" && castType != "BIGINT" {
+			if castType != "" && castType != "BIGINT" && (!sampleIsInt || castType != "DOUBLE") {
 				return fmt.Sprintf("TRY_CAST(%s AS %s)", msExpr, castType)
 			}
 			return msExpr
@@ -970,7 +975,7 @@ func (t *Transpiler) sqlTypedColumnRef(field string, sampleVal any, preferKeywor
 		if b.ESType == "unsigned_long" && b.DorisType != schema.DorisLargeInt && (castType == "LARGEINT" || castType == "DOUBLE") && effField != "" {
 			break
 		}
-		if b.DorisType == schema.DorisLargeInt && castType == "DOUBLE" {
+		if b.DorisType == schema.DorisLargeInt && castType == "DOUBLE" && !sampleIsInt {
 			return fmt.Sprintf("TRY_CAST(`%s` AS DOUBLE)", b.ColumnName)
 		}
 		if preferKeyword && b.KeywordCompanion != "" && (b.ESType == "text" || b.ESType == "match_only_text" || b.ESType == "") {
@@ -1289,7 +1294,7 @@ func buildEpochSecondsAddSQLR79(epoch0SQL, secExpr string) string {
 
 func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSpec, colMillisExpr string) string {
 	if dh == nil {
-		return fmt.Sprintf("CAST(CAST(%s AS BIGINT) AS STRING)", colMillisExpr)
+		return fmt.Sprintf("CAST(TRY_CAST(%s AS BIGINT) AS STRING)", colMillisExpr)
 	}
 	intervalMs := dh.EffectiveIntervalMs()
 	offsetMs := dh.EffectiveOffsetMs()
@@ -1310,7 +1315,7 @@ func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSp
 				shiftedMs = fmt.Sprintf("((%s) - %d)", colMillisExpr, offsetMs)
 			}
 			const epoch0 = "CAST('1970-01-01 00:00:00' AS DATETIME)"
-			secExpr := fmt.Sprintf("CAST(FLOOR((%s) / 1000) AS BIGINT)", shiftedMs)
+			secExpr := fmt.Sprintf("TRY_CAST(FLOOR((%s) / 1000) AS BIGINT)", shiftedMs)
 			utcDt := buildEpochSecondsAddSQLR79(epoch0, secExpr)
 			var epochMsExpr string
 			if isFixed && fixedOffMs == 0 {
@@ -1329,7 +1334,7 @@ func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSp
 			if offsetMs != 0 {
 				epochMsExpr = fmt.Sprintf("(%s + %d)", epochMsExpr, offsetMs)
 			}
-			return fmt.Sprintf("CAST(CAST(%s AS BIGINT) AS STRING)", epochMsExpr)
+			return fmt.Sprintf("CAST(TRY_CAST(%s AS BIGINT) AS STRING)", epochMsExpr)
 		}
 	}
 
@@ -1359,9 +1364,9 @@ func (t *Transpiler) buildDateHistogramBucketKeySQL(dh *esast.DateHistogramAggSp
 
 	tzShiftMs := fixedOffMs - offsetMs
 	if tzShiftMs != 0 {
-		return fmt.Sprintf("CAST(CAST(FLOOR((%s + %d) / %d) * %d - %d AS BIGINT) AS STRING)", colMillisExpr, tzShiftMs, intervalMs, intervalMs, tzShiftMs)
+		return fmt.Sprintf("CAST(TRY_CAST(FLOOR((%s + %d) / %d) * %d - %d AS BIGINT) AS STRING)", colMillisExpr, tzShiftMs, intervalMs, intervalMs, tzShiftMs)
 	}
-	return fmt.Sprintf("CAST(CAST(FLOOR(%s / %d) * %d AS BIGINT) AS STRING)", colMillisExpr, intervalMs, intervalMs)
+	return fmt.Sprintf("CAST(TRY_CAST(FLOOR(%s / %d) * %d AS BIGINT) AS STRING)", colMillisExpr, intervalMs, intervalMs)
 }
 
 func escapeLikeLiteral(s string) string {

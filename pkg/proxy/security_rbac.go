@@ -1525,9 +1525,17 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 					}
 					entAR, entHasAR := ent["allow_restricted_indices"].(bool)
 					oEntAR, oEntHasAR := oEnt["allow_restricted_indices"].(bool)
-					if (entHasAR && !entAR) || (oEntHasAR && !oEntAR) {
+					oHasWildcard := false
+					for _, oPat := range oNames {
+						if strings.ContainsAny(oPat, "*?") || oPat == "_all" {
+							oHasWildcard = true
+							break
+						}
+					}
+					oAllowsRestricted := (oEntHasAR && oEntAR) || (!oEntHasAR && !oHasWildcard)
+					if !oAllowsRestricted || (entHasAR && !entAR) {
 						newEnt["allow_restricted_indices"] = false
-					} else if entHasAR || oEntHasAR {
+					} else if entHasAR && entAR {
 						newEnt["allow_restricted_indices"] = true
 					}
 					if mergedQ := mergeIntersectedDLSQueryR68(ent["query"], oEnt["query"]); mergedQ != nil {
@@ -1729,6 +1737,7 @@ func (s *Server) roleDescriptorsExceedRoleMapsLockedR69(descs map[string]any, ow
 					}
 					allowed := false
 					for _, oRM := range ownerRoleMaps {
+						reqNeedsRestricted := (reqHasAR && reqAR) || isRestrictedSecurityIndexR69(pat)
 						for _, oEnt := range extractIndexEntriesSliceR68(oRM) {
 							oAR, oHasAR := oEnt["allow_restricted_indices"].(bool)
 							if reqHasAR && reqAR && oHasAR && !oAR {
@@ -1740,6 +1749,10 @@ func (s *Server) roleDescriptorsExceedRoleMapsLockedR69(descs map[string]any, ow
 								continue
 							}
 							for _, oPat := range extractRolesListFromAnyR67(oEnt["names"]) {
+								oPatAllowsRestricted := (oHasAR && oAR) || (!oHasAR && !strings.ContainsAny(oPat, "*?") && oPat != "_all")
+								if reqNeedsRestricted && !oPatAllowsRestricted {
+									continue
+								}
 								if oPat == "*" || oPat == "_all" || wildcardPatternSubsumesR69(oPat, pat) {
 									allowed = true
 									break
@@ -1754,11 +1767,18 @@ func (s *Server) roleDescriptorsExceedRoleMapsLockedR69(descs map[string]any, ow
 						}
 						if !strings.ContainsAny(pat, "*?") && pat != "_all" {
 							if oMatched, okIdx := roleIndexEntriesMatchingTargetLockedR67(oRM, pat, s.aliases, []string{priv}); okIdx {
-								if reqHasAR && reqAR {
+								if reqNeedsRestricted {
 									allDeny := true
 									for _, mEnt := range oMatched {
 										oAR, oHasAR := mEnt["allow_restricted_indices"].(bool)
-										if !oHasAR || oAR {
+										oHasWildcard := false
+										for _, mp := range extractRolesListFromAnyR67(mEnt["names"]) {
+											if strings.ContainsAny(mp, "*?") || mp == "_all" {
+												oHasWildcard = true
+												break
+											}
+										}
+										if (oHasAR && oAR) || (!oHasAR && !oHasWildcard) {
 											allDeny = false
 											break
 										}

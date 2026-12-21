@@ -530,23 +530,23 @@ func evalBitwiseNotRound57(operandExpr string, innerVal any, params map[string]a
 	return int64(^int32(iv)) // #nosec G115 -- intentional JLS §15.15.5 32-bit int bitwise complement
 }
 
-func evalBitwiseOrShiftOpRound57(leftExpr, rightExpr string, leftVal, rightVal any, op string, params map[string]any) (any, error) {
+func evalBitwiseOrShiftOpRound57(leftExpr, rightExpr string, leftVal, rightVal any, op string, params map[string]any) any {
 	if lb, ok1 := leftVal.(bool); ok1 {
 		if rb, ok2 := rightVal.(bool); ok2 {
 			switch op {
 			case "|":
-				return lb || rb, nil
+				return lb || rb
 			case "^":
-				return lb != rb, nil
+				return lb != rb
 			case "&":
-				return lb && rb, nil
+				return lb && rb
 			}
 		}
 	}
 	li, ok1 := extractExactIntegralPainless(leftVal, true)
 	ri, ok2 := extractExactIntegralPainless(rightVal, true)
 	if !ok1 || !ok2 {
-		return int64(0), nil
+		return int64(0)
 	}
 	leftLong := isLongExprPainless(leftExpr, leftVal, params)
 	switch op {
@@ -555,56 +555,52 @@ func evalBitwiseOrShiftOpRound57(leftExpr, rightExpr string, leftVal, rightVal a
 			s := uint(ri) & 0x3f // #nosec G115 -- masked to 0..63 per JLS §15.19
 			switch op {
 			case "<<":
-				return li << s, nil
+				return li << s
 			case ">>":
-				return li >> s, nil
+				return li >> s
 			default:
-				return int64(uint64(li) >> s), nil // #nosec G115 -- JLS §15.19 unsigned 64-bit right shift
+				return int64(uint64(li) >> s) // #nosec G115 -- JLS §15.19 unsigned 64-bit right shift
 			}
 		}
 		s := uint(ri) & 0x1f // #nosec G115 -- masked to 0..31 per JLS §15.19
 		li32 := int32(li)    // #nosec G115 -- JLS §5.6.1 32-bit unary numeric promotion
 		switch op {
 		case "<<":
-			return int64(li32 << s), nil
+			return int64(li32 << s)
 		case ">>":
-			return int64(li32 >> s), nil
+			return int64(li32 >> s)
 		default:
-			return int64(int32(uint32(li32) >> s)), nil // #nosec G115 -- JLS §15.19 32-bit unsigned right shift
+			return int64(int32(uint32(li32) >> s)) // #nosec G115 -- JLS §15.19 32-bit unsigned right shift
 		}
 	case "|", "^", "&":
 		rightLong := isLongExprPainless(rightExpr, rightVal, params)
 		if leftLong || rightLong {
 			switch op {
 			case "|":
-				return li | ri, nil
+				return li | ri
 			case "^":
-				return li ^ ri, nil
+				return li ^ ri
 			default:
-				return li & ri, nil
+				return li & ri
 			}
 		}
 		li32 := int32(li) // #nosec G115 -- JLS §5.6.2 32-bit binary numeric promotion
 		ri32 := int32(ri) // #nosec G115 -- JLS §5.6.2 32-bit binary numeric promotion
 		switch op {
 		case "|":
-			return int64(li32 | ri32), nil
+			return int64(li32 | ri32)
 		case "^":
-			return int64(li32 ^ ri32), nil
+			return int64(li32 ^ ri32)
 		default:
-			return int64(li32 & ri32), nil
+			return int64(li32 & ri32)
 		}
 	}
-	return li, nil
+	return li
 }
 
 func applyBitwiseAssignRound57(curVal, rhsVal any, op, lhsExpr, rhsExpr string, params map[string]any) any {
 	baseOp := strings.TrimSuffix(op, "=")
-	res, err := evalBitwiseOrShiftOpRound57(lhsExpr, rhsExpr, curVal, rhsVal, baseOp, params)
-	if err != nil {
-		return int64(0)
-	}
-	return res
+	return evalBitwiseOrShiftOpRound57(lhsExpr, rhsExpr, curVal, rhsVal, baseOp, params)
 }
 
 // ---------------------------------------------------------------------------
@@ -1582,59 +1578,101 @@ func painlessJavaObjectEqualsWithBudget(a, b any, sourceMap, params map[string]a
 // ---------------------------------------------------------------------------
 
 func javaSplitEmptyPatternRound57(s string, limit int) []any {
-	if s == "" {
-		return []any{""}
-	}
-	if limit == 1 {
-		return []any{s}
-	}
-	runes := []rune(s)
-	n := len(runes)
-	if limit > 1 {
-		if limit <= n {
-			out := make([]any, limit)
-			for i := 0; i < limit-1; i++ {
-				out[i] = string(runes[i])
-			}
-			out[limit-1] = string(runes[limit-1:])
-			return out
-		}
-		out := make([]any, n+1)
-		for i := 0; i < n; i++ {
-			out[i] = string(runes[i])
-		}
-		out[n] = ""
-		return out
-	}
-	if limit < 0 {
-		out := make([]any, n+1)
-		for i := 0; i < n; i++ {
-			out[i] = string(runes[i])
-		}
-		out[n] = ""
-		return out
-	}
-	// limit == 0: trailing empty string stripped
-	out := make([]any, n)
-	for i := 0; i < n; i++ {
-		out[i] = string(runes[i])
+	out, err := javaSplitEmptyPatternBoundedR86(s, limit, nil)
+	if err != nil {
+		return nil
 	}
 	return out
 }
 
+func javaSplitEmptyPatternBoundedR86(s string, limit int, budget *evalBudget) ([]any, error) {
+	if s == "" {
+		if err := chargeBoundedSliceAllocationR78(budget, 1, "String[]"); err != nil {
+			return nil, err
+		}
+		return []any{""}, nil
+	}
+	if limit == 1 {
+		if err := chargeBoundedSliceAllocationR78(budget, 1, "String[]"); err != nil {
+			return nil, err
+		}
+		return []any{s}, nil
+	}
+	n := utf8.RuneCountInString(s)
+	var outLen int
+	if limit > 1 {
+		if limit <= n {
+			outLen = limit
+		} else {
+			outLen = n + 1
+		}
+	} else if limit < 0 {
+		outLen = n + 1
+	} else {
+		// limit == 0: trailing empty string stripped
+		outLen = n
+	}
+	if outLen > MaxPainlessSliceItems {
+		return nil, &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("split result exceeds max items (%d)", MaxPainlessSliceItems),
+		}
+	}
+	if err := chargeBoundedSliceAllocationR78(budget, outLen, "String[]"); err != nil {
+		return nil, err
+	}
+	if limit > 1 && limit <= n {
+		out := make([]any, 0, limit)
+		pos := 0
+		for i := 0; i < limit-1; i++ {
+			r, size := utf8.DecodeRuneInString(s[pos:])
+			out = append(out, string(r))
+			pos += size
+		}
+		out = append(out, s[pos:])
+		return out, nil
+	}
+	out := make([]any, 0, outLen)
+	for _, r := range s {
+		out = append(out, string(r))
+	}
+	if limit != 0 {
+		out = append(out, "")
+	}
+	return out, nil
+}
+
 func javaRegexSplitRound57(re *regexp.Regexp, s string, limit int) []any {
+	out, err := javaRegexSplitBoundedR86(re, s, limit, nil)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func javaRegexSplitBoundedR86(re *regexp.Regexp, s string, limit int, budget *evalBudget) ([]any, error) {
 	if re == nil || limit == 1 {
-		return []any{s}
+		if err := chargeBoundedSliceAllocationR78(budget, 1, "String[]"); err != nil {
+			return nil, err
+		}
+		return []any{s}, nil
 	}
 	if re.String() == "" {
-		return javaSplitEmptyPatternRound57(s, limit)
+		return javaSplitEmptyPatternBoundedR86(s, limit, budget)
 	}
-	locs := re.FindAllStringIndex(s, -1)
+	matchLimited := limit > 0
+	maxLocs := MaxPainlessSliceItems + 2
+	if matchLimited && limit+1 < maxLocs && limit < MaxPainlessSliceItems+1 {
+		maxLocs = limit + 1
+	}
+	locs := re.FindAllStringIndex(s, maxLocs)
 	if len(locs) == 0 {
-		return []any{s}
+		if err := chargeBoundedSliceAllocationR78(budget, 1, "String[]"); err != nil {
+			return nil, err
+		}
+		return []any{s}, nil
 	}
 	index := 0
-	matchLimited := limit > 0
 	var matchList []string
 	matchedNonLeadingEmpty := false
 	for _, loc := range locs {
@@ -1645,18 +1683,39 @@ func javaRegexSplitRound57(re *regexp.Regexp, s string, limit int) []any {
 		}
 		matchedNonLeadingEmpty = true
 		if !matchLimited || len(matchList) < limit-1 {
+			if len(matchList) >= MaxPainlessSliceItems {
+				return nil, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("split result exceeds max items (%d)", MaxPainlessSliceItems),
+				}
+			}
 			matchList = append(matchList, s[index:start])
 			index = end
 		} else if len(matchList) == limit-1 {
+			if len(matchList) >= MaxPainlessSliceItems {
+				return nil, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("split result exceeds max items (%d)", MaxPainlessSliceItems),
+				}
+			}
 			matchList = append(matchList, s[index:])
 			index = len(s)
 			break
 		}
 	}
 	if !matchedNonLeadingEmpty {
-		return []any{s}
+		if err := chargeBoundedSliceAllocationR78(budget, 1, "String[]"); err != nil {
+			return nil, err
+		}
+		return []any{s}, nil
 	}
 	if !matchLimited || len(matchList) < limit {
+		if len(matchList) >= MaxPainlessSliceItems {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("split result exceeds max items (%d)", MaxPainlessSliceItems),
+			}
+		}
 		matchList = append(matchList, s[index:])
 	}
 	if limit == 0 {
@@ -1664,11 +1723,14 @@ func javaRegexSplitRound57(re *regexp.Regexp, s string, limit int) []any {
 			matchList = matchList[:len(matchList)-1]
 		}
 	}
+	if err := chargeBoundedSliceAllocationR78(budget, len(matchList), "String[]"); err != nil {
+		return nil, err
+	}
 	out := make([]any, len(matchList))
 	for i, part := range matchList {
 		out[i] = part
 	}
-	return out
+	return out, nil
 }
 
 func compileJavaSplitOrReplaceRegexRound57(patStr string) (*regexp.Regexp, error) {

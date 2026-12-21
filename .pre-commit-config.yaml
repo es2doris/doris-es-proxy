@@ -27,7 +27,7 @@ repos:
     hooks:
       - id: go-vet
         name: go vet
-        entry: go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+        entry: bash -c 'go vet -p 1 -gcflags="github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l" ./... && go -C e2e/sdkconformance vet ./...'
         language: system
         types: [go]
         pass_filenames: false
@@ -63,7 +63,7 @@ repos:
         name: version parity check
         entry: bash scripts/check-version-parity.sh
         language: system
-        files: '^(cmd/doris-es-proxy/main\.go|Dockerfile|deploy/helm/doris-es-proxy/Chart\.yaml|deploy/kubernetes/doris-es-proxy\.yaml|docs/dsip-doris-es-proxy\.md)$'
+        files: '^(cmd/doris-es-proxy/main(_test)?\.go|Dockerfile|CHANGELOG\.md|deploy/helm/doris-es-proxy/(Chart|values)\.yaml|deploy/kubernetes/doris-es-proxy\.yaml|docs/dsip-doris-es-proxy\.md)$'
         pass_filenames: false
 
       - id: helm-lint

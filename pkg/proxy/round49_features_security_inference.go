@@ -2417,6 +2417,11 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 				})
 			case http.MethodGet:
 				s.mu.RLock()
+				if configured && !s.principalHasClusterPrivLockedR67(callerP, "read_security", "manage_security", "manage") {
+					s.mu.RUnlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:monitor/xpack/security/service/credential/token/get] is unauthorized for user [%s]", callerP.username))
+					return
+				}
 				tokens := make(map[string]any)
 				prefix := acct + "/"
 				for k, v := range s.securityServiceTokens {
@@ -2463,7 +2468,17 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			}
 			ns, svc := segs[2], segs[3]
 			acct := ns + "/" + svc
+			callerP, configured, authSt, authReason := s.requestPrincipalAndConfiguredR67(r)
+			if configured && callerP == nil {
+				writeESError(w, authSt, "security_exception", authReason)
+				return
+			}
 			s.mu.RLock()
+			if configured && !s.principalHasClusterPrivLockedR67(callerP, "read_security", "manage_security", "manage") {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:monitor/xpack/security/service/credential/get] is unauthorized for user [%s]", callerP.username))
+				return
+			}
 			tokens := make(map[string]any)
 			prefix := acct + "/"
 			for k, v := range s.securityServiceTokens {

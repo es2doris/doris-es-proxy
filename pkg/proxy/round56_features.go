@@ -629,7 +629,13 @@ func (s *Server) handleIngestGeoIPDatabase(w http.ResponseWriter, r *http.Reques
 			s.geoipDatabases = make(map[string]map[string]any)
 		}
 		version := int64(1)
-		if prev, exists := s.geoipDatabases[id]; exists && prev != nil {
+		prev, exists := s.geoipDatabases[id]
+		if !exists && len(s.geoipDatabases) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("GeoIP database store limit (%d) reached", maxAdminStoreEntriesR67))
+			return
+		}
+		if exists && prev != nil {
 			if pv, okV := toInt64(prev["version"]); okV && pv > 0 {
 				version = pv + 1
 			}
@@ -3298,18 +3304,19 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 				}
 				normAccess, ccRoleDescs := normalizeCrossClusterAccessAndDescriptorsR68(access)
 				s.securityAPIKeys[id] = map[string]any{
-					"id":               id,
-					"name":             name,
-					"username":         ownerName,
-					"realm":            "default_native",
-					"type":             "cross_cluster",
-					"access":           normAccess,
-					"role_descriptors": ccRoleDescs,
-					"metadata":         deepCloneDocMap(meta),
-					"creation":         nowMS,
-					"expiration":       expVal,
-					"invalidated":      false,
-					"__secret_pbkdf2":  hashSecuritySecretPBKDF2R67(secret),
+					"id":                     id,
+					"name":                   name,
+					"username":               ownerName,
+					"realm":                  "default_native",
+					"type":                   "cross_cluster",
+					"access":                 normAccess,
+					"role_descriptors":       ccRoleDescs,
+					"__has_role_descriptors": true,
+					"metadata":               deepCloneDocMap(meta),
+					"creation":               nowMS,
+					"expiration":             expVal,
+					"invalidated":            false,
+					"__secret_pbkdf2":        hashSecuritySecretPBKDF2R67(secret),
 				}
 				persistedKey := deepCloneDocMap(s.securityAPIKeys[id])
 				s.mu.Unlock()
@@ -4536,10 +4543,42 @@ func (p *esqlParser) parseComparison() any {
 			if len(lArr) == 0 {
 				return nil
 			}
+			if rArr, okR := esqlToSliceAnyR85(right); okR {
+				if len(rArr) == 0 {
+					return nil
+				}
+				sawNonNil := false
+				for _, le := range lArr {
+					if le == nil {
+						continue
+					}
+					for _, re := range rArr {
+						if re == nil {
+							continue
+						}
+						sawNonNil = true
+						if evalScalarCmp(le, re) {
+							return true
+						}
+					}
+				}
+				if !sawNonNil {
+					return nil
+				}
+				return false
+			}
+			sawNonNil := false
 			for _, el := range lArr {
-				if el != nil && evalScalarCmp(el, right) {
+				if el == nil {
+					continue
+				}
+				sawNonNil = true
+				if evalScalarCmp(el, right) {
 					return true
 				}
+			}
+			if !sawNonNil {
+				return nil
 			}
 			return false
 		}
@@ -4547,10 +4586,18 @@ func (p *esqlParser) parseComparison() any {
 			if len(rArr) == 0 {
 				return nil
 			}
+			sawNonNil := false
 			for _, el := range rArr {
-				if el != nil && evalScalarCmp(left, el) {
+				if el == nil {
+					continue
+				}
+				sawNonNil = true
+				if evalScalarCmp(left, el) {
 					return true
 				}
+			}
+			if !sawNonNil {
+				return nil
 			}
 			return false
 		}
@@ -4938,6 +4985,33 @@ func evalESQLFunc(name string, args []any) any {
 }
 
 func compareESQLValues(a, b any) int {
+	if as, okA := a.(string); okA {
+		if bs, okB := b.(string); okB {
+			return strings.Compare(as, bs)
+		}
+	}
+	if ai, okA := esqlAsInt64Exact(a); okA {
+		if bi, okB := esqlAsInt64Exact(b); okB {
+			if ai < bi {
+				return -1
+			}
+			if ai > bi {
+				return 1
+			}
+			return 0
+		}
+	}
+	if au, okA := a.(uint64); okA {
+		if bu, okB := b.(uint64); okB {
+			if au < bu {
+				return -1
+			}
+			if au > bu {
+				return 1
+			}
+			return 0
+		}
+	}
 	af, okA := toESQLNumber(a)
 	bf, okB := toESQLNumber(b)
 	if okA && okB {
@@ -4951,13 +5025,7 @@ func compareESQLValues(a, b any) int {
 	}
 	as := fmt.Sprintf("%v", a)
 	bs := fmt.Sprintf("%v", b)
-	if as < bs {
-		return -1
-	}
-	if as > bs {
-		return 1
-	}
-	return 0
+	return strings.Compare(as, bs)
 }
 
 func toESQLNumber(v any) (float64, bool) {

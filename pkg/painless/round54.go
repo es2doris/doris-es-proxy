@@ -1782,16 +1782,12 @@ type painlessURI struct {
 	hasAuthority bool
 }
 
-func isHexBytePainless(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
-}
-
 func quoteURIComponentPainless(s string, extraDisallow string) string {
 	var sb strings.Builder
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if b == '%' {
-			if i+2 < len(s) && isHexBytePainless(s[i+1]) && isHexBytePainless(s[i+2]) {
+			if i+2 < len(s) && isHexDigitBytePainless(s[i+1]) && isHexDigitBytePainless(s[i+2]) {
 				sb.WriteByte(b)
 				continue
 			}
@@ -2399,9 +2395,19 @@ func evalRound54ZeroArgMethodPainless(mSuffix, recExpr string, recVal any, sourc
 			if pm.re == nil {
 				return []any{}, true, nil
 			}
-			locs := pm.re.FindAllStringSubmatchIndex(pm.input[regStart:regEnd], -1)
+			budget := getOrInitEvalBudget(params)
+			locs, err := findBoundedSubmatchIndicesR85(pm.re, pm.input[regStart:regEnd], false, budget)
+			if err != nil {
+				return nil, true, err
+			}
+			if err := chargeBoundedSliceAllocationR78(budget, len(locs), "Matcher.results"); err != nil {
+				return nil, true, err
+			}
 			out := make([]any, 0, len(locs))
 			for _, loc := range locs {
+				if err := budget.step(); err != nil {
+					return nil, true, err
+				}
 				shifted := make([]int, len(loc))
 				for i, v := range loc {
 					if v >= 0 {
@@ -3170,9 +3176,18 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 		if s == "" {
 			return []any{}, true, nil
 		}
-		parts := re.Split(s, -1)
+		parts := re.Split(s, MaxPainlessSliceItems+1)
+		if len(parts) > MaxPainlessSliceItems {
+			return nil, true, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("Pattern.splitAsStream result exceeds max items (%d)", MaxPainlessSliceItems),
+			}
+		}
 		for len(parts) > 0 && parts[len(parts)-1] == "" {
 			parts = parts[:len(parts)-1]
+		}
+		if err := chargeBoundedSliceAllocationR78(getOrInitEvalBudget(params), len(parts), "Pattern.splitAsStream"); err != nil {
+			return nil, true, err
 		}
 		out := make([]any, len(parts))
 		for i, p := range parts {

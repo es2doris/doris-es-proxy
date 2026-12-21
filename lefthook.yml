@@ -28,7 +28,9 @@ pre-commit:
 
     go-vet:
       glob: "*.go"
-      run: go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+      run: |
+        go vet -p 1 -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./...
+        go -C e2e/sdkconformance vet ./...
 
     golangci-lint:
       glob: "*.go"
@@ -57,7 +59,7 @@ pre-commit:
       run: shellcheck {staged_files}
 
     version-parity:
-      glob: "{cmd/doris-es-proxy/main.go,Dockerfile,deploy/helm/doris-es-proxy/Chart.yaml,deploy/kubernetes/doris-es-proxy.yaml,docs/dsip-doris-es-proxy.md}"
+      glob: "{cmd/doris-es-proxy/main.go,cmd/doris-es-proxy/main_test.go,Dockerfile,CHANGELOG.md,deploy/helm/doris-es-proxy/Chart.yaml,deploy/helm/doris-es-proxy/values.yaml,deploy/kubernetes/doris-es-proxy.yaml,docs/dsip-doris-es-proxy.md}"
       run: bash scripts/check-version-parity.sh
 
 commit-msg:

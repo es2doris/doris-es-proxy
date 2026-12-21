@@ -461,6 +461,12 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 					http.StatusBadRequest, "illegal_argument_exception", rErr.Error()))
 				continue
 			}
+			if !s.checkItemRBACR68(r, resolvedLookupIdx, []string{"read"}) {
+				responses = append(responses, buildInlineESErrorItemRound59(
+					http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:data/read/get] is unauthorized for index [%s]", resolvedLookupIdx)))
+				continue
+			}
 			if !s.indexExistsRound59(r.Context(), resolvedLookupIdx) {
 				responses = append(responses, buildInlineESErrorItemRound59(
 					http.StatusNotFound, "index_not_found_exception", "no such index ["+percIdx+"]"))
@@ -469,12 +475,6 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 			if s.isIndexClosed(resolvedLookupIdx) {
 				responses = append(responses, buildInlineESErrorItemRound59(
 					http.StatusBadRequest, "index_closed_exception", "closed ["+resolvedLookupIdx+"]"))
-				continue
-			}
-			if !s.checkItemRBACR68(r, resolvedLookupIdx, []string{"read"}) {
-				responses = append(responses, buildInlineESErrorItemRound59(
-					http.StatusForbidden, "security_exception",
-					fmt.Sprintf("action [indices:data/read/get] is unauthorized for index [%s]", resolvedLookupIdx)))
 				continue
 			}
 			dlsFilters := s.applyDynamicDLSFiltersR67(r, []string{resolvedLookupIdx}, map[string]*esast.Query{resolvedLookupIdx: aliasFilter})
@@ -2230,7 +2230,7 @@ func validateAndExtractIngestLocaleLangRound59(rawLocale string) (string, error)
 	}
 	normalized := strings.ReplaceAll(trimmed, "_", "-")
 	parts := strings.Split(normalized, "-")
-	if len(parts) == 0 || len(parts) > 4 {
+	if len(parts) > 4 {
 		return "", fmt.Errorf("illegal_argument_exception: invalid locale [%s]", rawLocale)
 	}
 	lang := strings.ToLower(parts[0])

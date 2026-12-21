@@ -1982,19 +1982,33 @@ func parseIngestByteSize(s string) (int64, error) {
 }
 
 func splitIngestKVPairs(s, fieldSplit string) ([]string, error) {
+	const maxIngestKVPairs = 10_000
 	var re *regexp.Regexp
+	var reAnchored *regexp.Regexp
 	if fieldSplit != "|" && fieldSplit != "." && fieldSplit != " " && fieldSplit != "," && fieldSplit != ";" && fieldSplit != "&" {
 		var err error
 		re, err = compileIngestJavaRegex(fieldSplit)
 		if err != nil {
 			return nil, fmt.Errorf("illegal_argument_exception: invalid field_split [%s]: %v", fieldSplit, err)
 		}
+		reAnchored, err = compileIngestJavaRegex(`\A(?:` + fieldSplit + `)`)
+		if err != nil {
+			return nil, fmt.Errorf("illegal_argument_exception: invalid field_split [%s]: %v", fieldSplit, err)
+		}
 	}
 	if !strings.ContainsAny(s, `"'`) {
 		if re != nil {
-			return re.Split(s, -1), nil
+			parts := re.Split(s, maxIngestKVPairs+1)
+			if len(parts) > maxIngestKVPairs {
+				return nil, fmt.Errorf("illegal_argument_exception: kv pair count exceeds maximum allowed limit (%d)", maxIngestKVPairs)
+			}
+			return parts, nil
 		}
-		return strings.Split(s, fieldSplit), nil
+		parts := strings.SplitN(s, fieldSplit, maxIngestKVPairs+1)
+		if len(parts) > maxIngestKVPairs {
+			return nil, fmt.Errorf("illegal_argument_exception: kv pair count exceeds maximum allowed limit (%d)", maxIngestKVPairs)
+		}
+		return parts, nil
 	}
 	var pairs []string
 	var cur strings.Builder
@@ -2018,14 +2032,20 @@ func splitIngestKVPairs(s, fieldSplit string) ([]string, error) {
 			i++
 			continue
 		}
-		if re != nil {
-			if loc := re.FindStringIndex(s[i:]); loc != nil && loc[0] == 0 && loc[1] > 0 {
+		if reAnchored != nil {
+			if loc := reAnchored.FindStringIndex(s[i:]); loc != nil && loc[0] == 0 && loc[1] > 0 {
+				if len(pairs) >= maxIngestKVPairs {
+					return nil, fmt.Errorf("illegal_argument_exception: kv pair count exceeds maximum allowed limit (%d)", maxIngestKVPairs)
+				}
 				pairs = append(pairs, cur.String())
 				cur.Reset()
 				i += loc[1]
 				continue
 			}
 		} else if fieldSplit != "" && strings.HasPrefix(s[i:], fieldSplit) {
+			if len(pairs) >= maxIngestKVPairs {
+				return nil, fmt.Errorf("illegal_argument_exception: kv pair count exceeds maximum allowed limit (%d)", maxIngestKVPairs)
+			}
 			pairs = append(pairs, cur.String())
 			cur.Reset()
 			i += len(fieldSplit)

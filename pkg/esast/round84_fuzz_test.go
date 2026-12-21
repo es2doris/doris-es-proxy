@@ -33,7 +33,12 @@ func FuzzRound84_ESASTQueryAggParsing(f *testing.F) {
 		}
 		data := []byte(raw)
 		var sr SearchRequest
-		_ = json.Unmarshal(data, &sr)
+		if json.Unmarshal(data, &sr) == nil {
+			if out, err := json.Marshal(&sr); err == nil {
+				var sr2 SearchRequest
+				_ = json.Unmarshal(out, &sr2)
+			}
+		}
 		var q Query
 		_ = json.Unmarshal(data, &q)
 		var ag AggSpec

@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -2805,7 +2806,13 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 				return
 			}
 			if heldBoundaryID != "" {
-				searchAfter = []any{heldBoundaryID, int64(0)}
+				if hasLastProcessedID && lastProcessedID < heldBoundaryID {
+					searchAfter = []any{lastProcessedID, int64(0)}
+				} else if !hasLastProcessedID {
+					searchAfter = []any{heldBoundaryID, int64(math.MaxInt64)}
+				} else {
+					searchAfter = []any{lastCursorID, lastCursorVer}
+				}
 			} else {
 				searchAfter = []any{lastCursorID, lastCursorVer}
 			}
@@ -2873,7 +2880,7 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 			break
 		}
 		if heldBoundaryID != "" {
-			searchAfter = []any{heldBoundaryID, int64(0)}
+			searchAfter = []any{lastProcessedID, int64(0)}
 		} else {
 			searchAfter = []any{lastCursorID, lastCursorVer}
 		}
@@ -5163,6 +5170,11 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 		if s.enrichPolicies == nil {
 			s.enrichPolicies = make(map[string]map[string]any)
 		}
+		if _, exists := s.enrichPolicies[name]; !exists && len(s.enrichPolicies) >= maxAdminStoreEntriesR67 {
+			s.mu.Unlock()
+			writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("enrich policy store limit (%d) reached", maxAdminStoreEntriesR67))
+			return
+		}
 		storedCopy := deepCloneDocMap(stored)
 		s.enrichPolicies[name] = stored
 		s.mu.Unlock()
@@ -5377,37 +5389,37 @@ func extractEnrichPolicyMeta(pol map[string]any) (indices []string, matchField s
 	return indices, matchField, enrichFields, policyType, policyQuery
 }
 
-func compareEnrichRangeValues(a, b any) (int, bool) {
+func compareEnrichRangeValues(a, b any) int {
 	if af, aOk := toFloat(a); aOk {
 		if bf, bOk := toFloat(b); bOk {
 			if af < bf {
-				return -1, true
+				return -1
 			}
 			if af > bf {
-				return 1, true
+				return 1
 			}
-			return 0, true
+			return 0
 		}
 	}
 	aStr := strings.TrimSpace(fmt.Sprintf("%v", a))
 	bStr := strings.TrimSpace(fmt.Sprintf("%v", b))
 	if aIP := net.ParseIP(aStr); aIP != nil {
 		if bIP := net.ParseIP(bStr); bIP != nil {
-			return bytes.Compare(aIP.To16(), bIP.To16()), true
+			return bytes.Compare(aIP.To16(), bIP.To16())
 		}
 	}
 	if aMs, aOk := schema.ParseESDateWithFormatToEpochMillis(aStr, "", time.Now().UTC()); aOk {
 		if bMs, bOk := schema.ParseESDateWithFormatToEpochMillis(bStr, "", time.Now().UTC()); bOk {
 			if aMs < bMs {
-				return -1, true
+				return -1
 			}
 			if aMs > bMs {
-				return 1, true
+				return 1
 			}
-			return 0, true
+			return 0
 		}
 	}
-	return strings.Compare(aStr, bStr), true
+	return strings.Compare(aStr, bStr)
 }
 
 func enrichSingleSpecMatchesSingleValue(rangeSpec any, lookupVal any) bool {
@@ -5435,25 +5447,25 @@ func enrichSingleSpecMatchesSingleValue(rangeSpec any, lookupVal any) bool {
 		hasBound := false
 		if bVal, ok := rs["gte"]; ok && bVal != nil {
 			hasBound = true
-			if cmp, okCmp := compareEnrichRangeValues(lookupVal, bVal); !okCmp || cmp < 0 {
+			if compareEnrichRangeValues(lookupVal, bVal) < 0 {
 				return false
 			}
 		}
 		if bVal, ok := rs["gt"]; ok && bVal != nil {
 			hasBound = true
-			if cmp, okCmp := compareEnrichRangeValues(lookupVal, bVal); !okCmp || cmp <= 0 {
+			if compareEnrichRangeValues(lookupVal, bVal) <= 0 {
 				return false
 			}
 		}
 		if bVal, ok := rs["lte"]; ok && bVal != nil {
 			hasBound = true
-			if cmp, okCmp := compareEnrichRangeValues(lookupVal, bVal); !okCmp || cmp > 0 {
+			if compareEnrichRangeValues(lookupVal, bVal) > 0 {
 				return false
 			}
 		}
 		if bVal, ok := rs["lt"]; ok && bVal != nil {
 			hasBound = true
-			if cmp, okCmp := compareEnrichRangeValues(lookupVal, bVal); !okCmp || cmp >= 0 {
+			if compareEnrichRangeValues(lookupVal, bVal) >= 0 {
 				return false
 			}
 		}

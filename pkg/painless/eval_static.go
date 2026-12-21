@@ -927,7 +927,18 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return "", true, err
 			}
-			return base64.StdEncoding.EncodeToString(toBytesPainless(v)), true, nil
+			raw := toBytesPainless(v)
+			estLen := (int64(len(raw)) + 2) / 3 * 4
+			if estLen > int64(MaxPainlessStringBytes) {
+				return "", true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("Encoding.encodeBase64 output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+				}
+			}
+			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(estLen), "Encoding.encodeBase64"); err != nil {
+				return "", true, err
+			}
+			return base64.StdEncoding.EncodeToString(raw), true, nil
 		}
 		return "", true, nil
 	case "Encoding.decodeBase64":
@@ -937,17 +948,25 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return "", true, err
 			}
 			s := strings.TrimSpace(FormatValueSafe(v))
-			if dec, dErr := base64.StdEncoding.DecodeString(s); dErr == nil {
-				return string(dec), true, nil
+			if len(s) > MaxPainlessStringBytes*2 {
+				return "", true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes),
+				}
 			}
-			if dec, dErr := base64.RawStdEncoding.DecodeString(s); dErr == nil {
-				return string(dec), true, nil
-			}
-			if dec, dErr := base64.URLEncoding.DecodeString(s); dErr == nil {
-				return string(dec), true, nil
-			}
-			if dec, dErr := base64.RawURLEncoding.DecodeString(s); dErr == nil {
-				return string(dec), true, nil
+			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+				if dec, dErr := enc.DecodeString(s); dErr == nil {
+					if len(dec) > MaxPainlessStringBytes {
+						return "", true, &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes),
+						}
+					}
+					if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(dec), "Encoding.decodeBase64"); err != nil {
+						return "", true, err
+					}
+					return string(dec), true, nil
+				}
 			}
 		}
 		return "", true, nil
@@ -957,7 +976,18 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return "", true, err
 			}
-			return hex.EncodeToString(toBytesPainless(v)), true, nil
+			raw := toBytesPainless(v)
+			estLen := int64(len(raw)) * 2
+			if estLen > int64(MaxPainlessStringBytes) {
+				return "", true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("%s output exceeds max length (%d bytes)", fnName, MaxPainlessStringBytes),
+				}
+			}
+			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(estLen), fnName); err != nil {
+				return "", true, err
+			}
+			return hex.EncodeToString(raw), true, nil
 		}
 		return "", true, nil
 	case "Encoding.decodeHex":
@@ -966,7 +996,23 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return "", true, err
 			}
-			if dec, dErr := hex.DecodeString(strings.TrimSpace(FormatValueSafe(v))); dErr == nil {
+			s := strings.TrimSpace(FormatValueSafe(v))
+			if len(s) > MaxPainlessStringBytes*2 {
+				return "", true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes),
+				}
+			}
+			if dec, dErr := hex.DecodeString(s); dErr == nil {
+				if len(dec) > MaxPainlessStringBytes {
+					return "", true, &painlessExceptionError{
+						exType:  "IllegalArgumentException",
+						message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes),
+					}
+				}
+				if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(dec), "Encoding.decodeHex"); err != nil {
+					return "", true, err
+				}
 				return string(dec), true, nil
 			}
 		}
@@ -1037,6 +1083,15 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 			b, err := json.Marshal(cloned)
 			if err != nil {
+				return "", true, err
+			}
+			if len(b) > MaxPainlessStringBytes {
+				return "", true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("Json.dump output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+				}
+			}
+			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(b), "Json.dump"); err != nil {
 				return "", true, err
 			}
 			return string(b), true, nil
@@ -2601,14 +2656,51 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		return false, true, nil
 	case "Pattern.quote":
 		if len(args) >= 1 {
-			v, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			return regexp.QuoteMeta(FormatValueSafe(v)), true, nil
+			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return "", true, err
+			}
+			s := FormatValueSafe(v)
+			estLen := int64(len(s))
+			for i := 0; i < len(s); i++ {
+				if strings.IndexByte(`\.+*?()|[]{}^$`, s[i]) >= 0 {
+					estLen++
+				}
+			}
+			if estLen > int64(MaxPainlessStringBytes) {
+				return "", true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("Pattern.quote output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+				}
+			}
+			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(estLen), "Pattern.quote"); err != nil {
+				return "", true, err
+			}
+			return regexp.QuoteMeta(s), true, nil
 		}
 		return "", true, nil
 	case "Matcher.quoteReplacement":
 		if len(args) >= 1 {
-			v, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return "", true, err
+			}
 			s := FormatValueSafe(v)
+			estLen := int64(len(s))
+			for i := 0; i < len(s); i++ {
+				if s[i] == '\\' || s[i] == '$' {
+					estLen++
+				}
+			}
+			if estLen > int64(MaxPainlessStringBytes) {
+				return "", true, &painlessExceptionError{
+					exType:  "IllegalArgumentException",
+					message: fmt.Sprintf("Matcher.quoteReplacement output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+				}
+			}
+			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(estLen), "Matcher.quoteReplacement"); err != nil {
+				return "", true, err
+			}
 			s = strings.ReplaceAll(s, `\`, `\\`)
 			s = strings.ReplaceAll(s, `$`, `\$`)
 			return s, true, nil

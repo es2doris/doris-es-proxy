@@ -197,14 +197,14 @@ func TestRound69Cov2Feat_FeaturesReindexExplainCatAndHelpers(t *testing.T) {
 			"query":         `status:ok`,
 		},
 	})
-	if cmp, ok := compareEnrichRangeValues("2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); !ok || cmp >= 0 {
-		t.Fatalf("expected date comparison < 0, got %d %v", cmp, ok)
+	if cmp := compareEnrichRangeValues("2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); cmp >= 0 {
+		t.Fatalf("expected date comparison < 0, got %d", cmp)
 	}
-	if cmp, ok := compareEnrichRangeValues("2026-01-01T00:00:00Z", "2025-01-01T00:00:00Z"); !ok || cmp <= 0 {
-		t.Fatalf("expected date comparison > 0, got %d %v", cmp, ok)
+	if cmp := compareEnrichRangeValues("2026-01-01T00:00:00Z", "2025-01-01T00:00:00Z"); cmp <= 0 {
+		t.Fatalf("expected date comparison > 0, got %d", cmp)
 	}
-	if cmp, ok := compareEnrichRangeValues("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); !ok || cmp != 0 {
-		t.Fatalf("expected date comparison == 0, got %d %v", cmp, ok)
+	if cmp := compareEnrichRangeValues("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); cmp != 0 {
+		t.Fatalf("expected date comparison == 0, got %d", cmp)
 	}
 
 	// esFormatResponseWriter.Finalize edge paths

@@ -1414,6 +1414,11 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 					return
 				}
 			}
+			if _, exists := s.legacyTemplates[name]; !exists && len(s.legacyTemplates) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("legacy index template store limit (%d) reached", maxAdminStoreEntriesR67))
+				return
+			}
 			s.legacyTemplates[name] = tpl
 			s.mu.Unlock()
 			s.persistLegacyTemplate(r.Context(), name, &tpl)
@@ -1453,12 +1458,19 @@ func (s *Server) handleComposableOrLegacyTemplateRound58(w http.ResponseWriter, 
 					}
 				}
 			}
+			if _, exists := s.templates[name]; !exists && len(s.templates) >= maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("index template store limit (%d) reached", maxAdminStoreEntriesR67))
+				return
+			}
 			s.templates[name] = tpl
 			if s.templateLifecycles == nil {
 				s.templateLifecycles = make(map[string]map[string]any)
 			}
 			if parsedTemplateLifecycle != nil {
-				s.templateLifecycles[name] = parsedTemplateLifecycle
+				if _, exists := s.templateLifecycles[name]; exists || len(s.templateLifecycles) < maxAdminStoreEntriesR67 {
+					s.templateLifecycles[name] = parsedTemplateLifecycle
+				}
 			} else {
 				delete(s.templateLifecycles, name)
 			}
@@ -3209,12 +3221,6 @@ func writeCatResponseWithHelpCols(w http.ResponseWriter, r *http.Request, header
 // ---------------------------------------------------------------------------
 // Round 58 F27, F28, F29: Ingest Pipeline Cycle Detection, Dissect & Reroute
 // ---------------------------------------------------------------------------
-
-func validateNoIngestPipelineCycleLocked(_ string, _ map[string]any, _ map[string]map[string]any) error {
-	// ES allows cyclic pipeline references at PUT /_ingest/pipeline time and detects cycles
-	// dynamically at execution time (`400 illegal_state_exception: Cycle detected for pipeline: <name>`).
-	return nil
-}
 
 func validateDissectPatternGrammar(pattern string) error {
 	if strings.TrimSpace(pattern) == "" {
@@ -4996,7 +5002,7 @@ func (s *Server) tryEvaluateRollupSearchAggs(ctx context.Context, rawIndex strin
 	if meta := searchExecMetaFromCtxR61Search(ctx); meta != nil && meta.httpReq != nil && len(rollupIndices) > 0 {
 		authRollup := make([]string, 0, len(rollupIndices))
 		for _, ri := range rollupIndices {
-			if s.checkItemRBACR68(meta.httpReq, ri, []string{"read", "view_index_metadata", "manage"}) {
+			if s.checkItemRBACR68(meta.httpReq, ri, []string{"read", "manage"}) {
 				authRollup = append(authRollup, ri)
 			}
 		}

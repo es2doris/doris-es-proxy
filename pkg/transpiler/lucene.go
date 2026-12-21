@@ -262,7 +262,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 								fb = t.Schema.ResolveEffectiveField(fname, false)
 							}
 							if t.isDoris4SearchableField(fname) && (t.Schema == nil || !isExactKeywordField(fname, fb) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (!fb.EffectiveLowercase(true) || strings.ToLower(raw) == raw) && (strings.Contains(raw, ":") || !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r")))) {
-								col := strings.Trim(t.sqlColumnRef(fname, false, nctx), "`")
+								col := strings.Trim(t.sqlColumnRef(fname, strings.HasSuffix(fname, ".keyword"), nctx), "`")
 								searchPreds = append(searchPreds, fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp)))
 							} else {
 								allSupported = false
@@ -286,7 +286,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 						for _, ef := range expandedFields {
 							fname := strings.Split(ef, "^")[0]
 							if t.isDoris4SearchableField(fname) {
-								col = strings.Trim(t.sqlColumnRef(fname, false, nctx), "`")
+								col = strings.Trim(t.sqlColumnRef(fname, strings.HasSuffix(fname, ".keyword"), nctx), "`")
 								break
 							}
 						}
@@ -301,7 +301,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 				} else if hasOnlyFieldedDoris4Clauses(rewrittenRaw) {
 					col := "_all_text"
 					if t.isDoris4SearchableField(defaultField) {
-						col = strings.Trim(t.sqlColumnRef(defaultField, false, nctx), "`")
+						col = strings.Trim(t.sqlColumnRef(defaultField, strings.HasSuffix(defaultField, ".keyword"), nctx), "`")
 					}
 					pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
 					return CompiledQuery{
@@ -313,7 +313,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 				} else if t.isDoris4SearchableField(defaultField) &&
 					(t.Schema == nil || t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove <= 0 || len([]rune(strings.TrimSpace(raw))) <= t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove) &&
 					(t.Schema == nil || !isExactKeywordField(defaultField, t.Schema.ResolveEffectiveField(defaultField, false)) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (strings.Contains(raw, ":") || ((!t.Schema.ResolveEffectiveField(defaultField, false).EffectiveLowercase(true) || strings.ToLower(raw) == raw) && !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r"))))) {
-					col := strings.Trim(t.sqlColumnRef(defaultField, false, nctx), "`")
+					col := strings.Trim(t.sqlColumnRef(defaultField, strings.HasSuffix(defaultField, ".keyword"), nctx), "`")
 					pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
 					return CompiledQuery{
 						WhereSQL:          pred,
@@ -414,7 +414,7 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 					return "", false
 				}
 			}
-			col := strings.Trim(t.sqlColumnRef(field, false, nil), "`")
+			col := strings.Trim(t.sqlColumnRef(field, strings.HasSuffix(field, ".keyword"), nil), "`")
 			out = append(out, prefix+col+":"+val)
 		} else {
 			out = append(out, tok)
@@ -503,12 +503,19 @@ func (t *Transpiler) isDoris4SearchableField(fname string) bool {
 	if t.Schema == nil {
 		return false
 	}
-	b := t.Schema.ResolveEffectiveField(fname, false)
-	if b.NotIndexed || b.EnabledFalse || b.LowercaseNormalizer || b.ESType == "ip" || b.ESType == "binary" || b.ESType == "constant_keyword" || b.ESType == "wildcard" || b.ESType == "version" || b.ESType == "geo_point" || b.ESType == "completion" || b.ESType == "search_as_you_type" || b.NullValue != nil {
+	b := t.Schema.ResolveEffectiveField(fname, strings.HasSuffix(fname, ".keyword"))
+	if b.NotIndexed || b.EnabledFalse || b.LowercaseNormalizer || b.NormalizerName != "" || b.NullValue != nil {
 		return false
 	}
-	if an := strings.ToLower(strings.TrimSpace(b.Analyzer)); an != "" && an != "standard" && an != "english" && an != "default" {
+	switch b.ESType {
+	case "", "text", "match_only_text", "keyword":
+	default:
 		return false
+	}
+	for _, rawAn := range []string{b.Analyzer, b.SearchAnalyzer} {
+		if an := strings.ToLower(strings.TrimSpace(rawAn)); an != "" && an != "standard" && an != "english" && an != "default" {
+			return false
+		}
 	}
 	return b.Kind == schema.StoragePromotedScalar && (b.DorisType == schema.DorisString || b.DorisType == schema.DorisVarchar)
 }

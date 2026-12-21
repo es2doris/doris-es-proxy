@@ -45,6 +45,8 @@ func FuzzRound82_BigDecimalDivideAndStringJoiner(f *testing.F) {
 		_ = sj.addPart("x")
 		_ = sj.addPart(delim)
 		_ = sj.mergeJoiner(sj)
-		_ = sj.totalByteLen()
+		if l := sj.totalByteLen(); l < 0 {
+			t.Fatalf("negative StringJoiner byte length: %d", l)
+		}
 	})
 }
