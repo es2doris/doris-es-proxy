@@ -37,6 +37,8 @@ func FuzzWildcardPatternSubsumptionAndAPIKeyScope(f *testing.F) {
 	f.Add("?*", "*", "abc")
 	f.Add("a??*", "a*??", "abcd")
 	f.Add("a*b*c", "a*c", "axc")
+	f.Add("\x9b", "\xff", "\xff")
+	f.Add("?", "é", "é")
 	f.Fuzz(func(t *testing.T, sup, sub, witness string) {
 		if len(sup) > 48 || len(sub) > 48 || len(witness) > 48 {
 			return
