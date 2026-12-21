@@ -314,3 +314,22 @@ func TestRound87_Security_AdminCapsAndSnapshotCloneDeepCopy(t *testing.T) {
 	_ = json.Unmarshal([]byte(`{}`), &snapCheck)
 	_, _ = srv.computeAPIKeyOwnerLimitedByLockedR68("", srv.snapshotBasicAuthUserR87())
 }
+
+// TestRound87_Security_WildcardSubsumptionByteSoundness guards against rune/byte
+// divergence between wildcardPatternSubsumesR69 and matchWildcardPattern.
+func TestRound87_Security_WildcardSubsumptionByteSoundness(t *testing.T) {
+	t.Parallel()
+
+	if wildcardPatternSubsumesR69("\x9b", "\xff") {
+		t.Fatal("invalid UTF-8 bytes \\x9b and \\xff must not collide in wildcardPatternSubsumesR69")
+	}
+	if wildcardPatternSubsumesR69("?", "é") {
+		t.Fatal("single-byte '?' must not subsume 2-byte UTF-8 rune 'é'")
+	}
+	if !wildcardPatternSubsumesR69("??", "é") {
+		t.Fatal("two-byte '??' should subsume 2-byte UTF-8 rune 'é'")
+	}
+	if !wildcardPatternSubsumesR69("logs-*", "logs-2026-*") {
+		t.Fatal("logs-* should subsume logs-2026-*")
+	}
+}

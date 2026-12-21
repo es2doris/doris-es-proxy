@@ -1185,19 +1185,18 @@ func (s *Server) computeAPIKeyOwnerLimitedByLockedR68(owner, basicUser string) (
 	return out, string(b)
 }
 
-func canonicalizeWildcardPatternR69(pat string) []rune {
-	in := []rune(pat)
-	out := make([]rune, 0, len(in))
-	for i := 0; i < len(in); {
-		if in[i] != '*' && in[i] != '?' {
-			out = append(out, in[i])
+func canonicalizeWildcardPatternR69(pat string) []byte {
+	out := make([]byte, 0, len(pat))
+	for i := 0; i < len(pat); {
+		if pat[i] != '*' && pat[i] != '?' {
+			out = append(out, pat[i])
 			i++
 			continue
 		}
 		qCount := 0
 		hasStar := false
-		for i < len(in) && (in[i] == '*' || in[i] == '?') {
-			if in[i] == '?' {
+		for i < len(pat) && (pat[i] == '*' || pat[i] == '?') {
+			if pat[i] == '?' {
 				qCount++
 			} else {
 				hasStar = true
@@ -1215,7 +1214,8 @@ func canonicalizeWildcardPatternR69(pat string) []rune {
 }
 
 // wildcardPatternSubsumesR69 reports whether language L(sub) is a subset of L(sup)
-// for ES wildcard patterns ('*' matches 0+ runes, '?' matches any single rune).
+// for ES wildcard patterns ('*' matches 0+ bytes, '?' matches any single byte,
+// matching matchWildcardPattern byte-for-byte).
 // Guarantees zero false positives.
 func wildcardPatternSubsumesR69(sup, sub string) bool {
 	if sup == "*" || sup == "_all" {
