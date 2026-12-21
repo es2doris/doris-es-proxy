@@ -1860,10 +1860,6 @@ func flattenDocFieldValuesRound61(prefix string, m map[string]any, out map[strin
 	}
 }
 
-func (s *Server) computeIndexDiskUsageRound61(ctx context.Context, indexName string, human bool) map[string]any {
-	return s.computeIndexDiskUsageWithRequestR84(ctx, nil, indexName, human)
-}
-
 func (s *Server) computeIndexDiskUsageWithRequestR84(ctx context.Context, r *http.Request, indexName string, human bool) map[string]any {
 	docs := s.collectIndexedDocsWithIDsRound61(ctx, indexName, nil)
 	if r != nil && len(docs) > 0 {
@@ -4566,7 +4562,8 @@ func (s *Server) handleMonitoringBulkR65(w http.ResponseWriter, r *http.Request)
 	safeSysID := strings.ToLower(systemID)
 	safeSysVer := strings.ToLower(sysAPIVer)
 	targetIdx := fmt.Sprintf(".monitoring-%s-%s-%s", safeSysID, safeSysVer, time.Now().UTC().Format("2006.01.02"))
-	if s.findClosedTargetIndex(r, fmt.Sprintf(".monitoring-%s-*", safeSysID)) != "" || s.isIndexClosed(targetIdx) {
+	monReq := r.WithContext(context.WithValue(r.Context(), monitoringBulkAuthorizedCtxKeyR68{}, true))
+	if s.findClosedTargetIndex(monReq, fmt.Sprintf(".monitoring-%s-*", safeSysID)) != "" || s.isIndexClosed(targetIdx) {
 		writeESError(w, http.StatusInternalServerError, "export_exception", fmt.Sprintf("closed [%s]", targetIdx))
 		return
 	}

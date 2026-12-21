@@ -144,8 +144,8 @@ func TestRound85CovBitSetBudgetAndEdges(t *testing.T) {
 	if arr := nilBS.toLongArray(); len(arr) != 0 {
 		t.Fatalf("nilBS.toLongArray = %v", arr)
 	}
-	if arr := nilBS.streamSlice(); len(arr) != 0 {
-		t.Fatalf("nilBS.streamSlice = %v", arr)
+	if arr, err := nilBS.streamSliceBudgeted(nil); err != nil || len(arr) != 0 {
+		t.Fatalf("nilBS.streamSliceBudgeted = (%v, %v)", arr, err)
 	}
 }
 
@@ -574,8 +574,8 @@ func TestRound85CovRound60To63StmtStreamsStatic(t *testing.T) {
 	// round60.go
 	parent := map[string]any{"k": "v"}
 	child := map[string]any{"__parent_map": parent, "x": int64(1)}
-	if err := validateAcyclicWalkRound60(child, map[cycleNodeKeyRound60]bool{}, 0); err != nil {
-		t.Fatalf("validateAcyclicWalkRound60 __parent_map: %v", err)
+	if err := validateAcyclicWalkBudgetRound60(child, map[cycleNodeKeyRound60]bool{}, 0, newWalkBudgetR83()); err != nil {
+		t.Fatalf("validateAcyclicWalkBudgetRound60 __parent_map: %v", err)
 	}
 	if vs := normalizeSingleFieldDocValuesWithOptsRound61([]any{nil, "1.2.3"}, "version", false, false, "", false); len(vs) != 1 {
 		t.Fatalf("version doc values with nil = %v", vs)

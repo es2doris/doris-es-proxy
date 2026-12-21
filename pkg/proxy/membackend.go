@@ -957,8 +957,8 @@ var (
 	reAggDateHist               = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((?:TRY_)?CAST\\(FLOOR\\((?:\\((.+?) \\+ (-?\\d+)\\)|(.+?)) / (\\d+)\\) \\* \\d+(?: - -?\\d+)? AS BIGINT\\) AS STRING\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched`(?: LATERAL VIEW EXPLODE\\((?:CASE WHEN .+ END|`[^`]+`)\\) `_(?:t|ht|rng_t)` AS `_(?:elem|helem|bidx|off)`)?) WHERE (?:(?:\\((.+)\\) AND )?(?:`[^`]+`|(?:TRY_CAST|CAST)\\([^)]+\\)|`_doc`\\[[^\\]]+\\]) IS NOT NULL|(.+?)) GROUP BY `_bucket_key` ORDER BY (?:TRY_)?CAST\\(`_bucket_key` AS BIGINT\\) ASC")
 	reAggDateHistGeneric        = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+?) WHERE (.+?) GROUP BY `_bucket_key` ORDER BY (?:TRY_)?CAST\\(`_bucket_key` AS BIGINT\\) ASC")
 	reAggHist                   = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, CAST\\((?:\\()?(?:(?:TRY_)?CAST\\()?FLOOR\\(\\((.+?) - ([^)]+)\\) / ([^)]+)\\)(?: AS LARGEINT\\))? \\* [^)]+ \\+ [^)]+(?:\\))? AS STRING\\) AS `_bucket_key`, CAST\\((?:COUNT\\(\\*\\)|COUNT\\(DISTINCT `_id`\\)|COALESCE\\(SUM\\((.+?)\\), 0\\)) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched`(?: LATERAL VIEW EXPLODE\\(.+?\\) `_(?:t|ht|rng_t)` AS `_(?:elem|helem|bidx|off)`)?) WHERE (?:(?:\\((.+)\\) AND )?(?:`[^`]+`|(?:TRY_CAST|CAST)\\([^)]+\\)|`_doc`\\[[^\\]]+\\]) IS NOT NULL|(.+?)) GROUP BY `_bucket_key` ORDER BY (?:TRY_)?CAST\\(`_bucket_key` AS DOUBLE\\) ASC")
-	reAggRawValues              = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\('_vals:', (?:IF\\(COUNT\\(.+?\\) <= 50000, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)(?:, \\d+)?\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
-	reAggSubRawValues           = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\(CAST\\((.+?) AS STRING\\), '\\\\x1f(?:', '_vals:|_vals:)', (?:IF\\(COUNT\\(.+?\\) <= 50000, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)(?:, \\d+)?\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
+	reAggRawValues              = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\('_vals:', (?:IF\\(COUNT\\(.+?\\) <= \\d+, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)(?:, \\d+)?\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
+	reAggSubRawValues           = regexp.MustCompile(`^SELECT '(__raw_vals__(?:''|[^'])*)' AS ` + "`_agg_name`, CONCAT\\(CAST\\((.+?) AS STRING\\), '\\\\x1f(?:', '_vals:|_vals:)', (?:IF\\(COUNT\\(.+?\\) <= \\d+, )?COALESCE\\(ARRAY_JOIN\\(COLLECT_LIST\\((?:TRY_)?CAST\\((.+?) AS DOUBLE\\)(?:, \\d+)?\\), ','\\), ''\\)(?:, ':OVERFLOW:'\\))?\\) AS `_bucket_key`, CAST\\(COUNT\\(.+?\\) AS DOUBLE\\) AS `_doc_count` FROM (.+)$")
 	reAggRange                  = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '([^']+)' AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM (`base_matched`(?: LATERAL VIEW EXPLODE\\(`[^`]+`\\) `_t` AS `_elem`)?) WHERE (.+)$")
 	reAggRangeHistR65           = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '([^']+)' AS `_bucket_key`, CAST\\(COALESCE\\(SUM\\(TRY_CAST\\(SPLIT_PART\\(`_helem`, ',', 2\\) AS DOUBLE\\)\\), 0\\) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_ht` AS `_helem`) WHERE (.+)$")
 	reAggSubMetric              = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, (.+?) AS `_bucket_key`, CAST\\((?:COALESCE\\((AVG|SUM|MIN|MAX|COUNT|STDDEV_POP)\\((.+?)\\), 0\\)|(COUNT)\\((DISTINCT )?(.+?)\\)) AS DOUBLE\\) AS `_doc_count` FROM (.+) WHERE (.+?) GROUP BY `_bucket_key`$")
@@ -1154,7 +1154,7 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 			}
 			cnt := int64(len(parts))
 			rawJoined := strings.Join(parts, ",")
-			if cnt > 50000 {
+			if cnt > 4096 {
 				rawJoined = ":OVERFLOW:"
 			}
 			rows = append(rows, AggRow{
@@ -4256,19 +4256,25 @@ func splitTopLevelMulDivModR86(expr string) ([]byte, []string, bool) {
 	for i := 0; i < len(expr); i++ {
 		c := expr[i]
 		if inSingle {
+			if c == '\\' && i+1 < len(expr) {
+				i++
+				continue
+			}
 			if c == '\'' {
 				if i+1 < len(expr) && expr[i+1] == '\'' {
 					i++
 					continue
 				}
-				if i == 0 || expr[i-1] != '\\' {
-					inSingle = false
-				}
+				inSingle = false
 			}
 			continue
 		}
 		if inDouble {
-			if c == '"' && (i == 0 || expr[i-1] != '\\') {
+			if c == '\\' && i+1 < len(expr) {
+				i++
+				continue
+			}
+			if c == '"' {
 				inDouble = false
 			}
 			continue
@@ -6480,7 +6486,7 @@ func splitTopLevelBinaryMath(s string, op byte) []string {
 				}
 				if op == '+' || op == '-' {
 					lastChar := prev[len(prev)-1]
-					if lastChar == '+' || lastChar == '-' || lastChar == '*' || lastChar == '/' || lastChar == '(' ||
+					if lastChar == '+' || lastChar == '-' || lastChar == '*' || lastChar == '/' || lastChar == '%' || lastChar == '(' ||
 						lastChar == ',' || lastChar == '?' || lastChar == ':' || lastChar == '=' || lastChar == '<' || lastChar == '>' || lastChar == '!' ||
 						endsWithSQLUnaryPrefixKeyword(prev) {
 						continue
@@ -7301,10 +7307,6 @@ func memEvalFromUnixtime(row map[string]any, arg string) any {
 	return time.Unix(secInt, nsec).UTC().Format("2006-01-02 15:04:05.000000")
 }
 
-func memEvalConvertTZ(row map[string]any, dtExpr, fromTZExpr, toTZExpr string) any {
-	return memEvalConvertTZMemoR85(row, dtExpr, fromTZExpr, toTZExpr, 0, newMemExprEvalMemoR85())
-}
-
 func memEvalConvertTZMemoR85(row map[string]any, dtExpr, fromTZExpr, toTZExpr string, depth int, memo *memExprEvalMemoR85) any {
 	dtVal := resolveColumnValueMemoR85(row, strings.TrimSpace(dtExpr), depth+1, memo)
 	if dtVal == nil {
@@ -7336,10 +7338,6 @@ func memEvalConvertTZMemoR85(row map[string]any, dtExpr, fromTZExpr, toTZExpr st
 		}
 	}
 	return inst.In(toLoc).Format("2006-01-02 15:04:05.000000")
-}
-
-func memEvalDateTrunc(row map[string]any, arg0, arg1 string) any {
-	return memEvalDateTruncMemoR85(row, arg0, arg1, 0, newMemExprEvalMemoR85())
 }
 
 func memEvalDateTruncMemoR85(row map[string]any, arg0, arg1 string, depth int, memo *memExprEvalMemoR85) any {
@@ -7386,10 +7384,6 @@ func memEvalDateTruncMemoR85(row map[string]any, arg0, arg1 string, depth int, m
 	return trunc.Format("2006-01-02 15:04:05.000000")
 }
 
-func memEvalMicrosecond(row map[string]any, dtExpr string) any {
-	return memEvalMicrosecondMemoR85(row, dtExpr, 0, newMemExprEvalMemoR85())
-}
-
 func memEvalMicrosecondMemoR85(row map[string]any, dtExpr string, depth int, memo *memExprEvalMemoR85) any {
 	dtExpr = strings.TrimSpace(dtExpr)
 	if hasUnwrappedNullColumnRef(row, dtExpr) {
@@ -7430,10 +7424,6 @@ func trimDateTimeCastInnerR64Mem(colExpr string, prefixLen int) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func memEvalUnixTimestamp(row map[string]any, dtExpr string) any {
-	return memEvalUnixTimestampMemoR85(row, dtExpr, 0, newMemExprEvalMemoR85())
 }
 
 func memEvalUnixTimestampMemoR85(row map[string]any, dtExpr string, depth int, memo *memExprEvalMemoR85) any {
@@ -9127,10 +9117,6 @@ func finalizeMemTermsBucketsR79(
 		rows = rows[:limit]
 	}
 	return rows
-}
-
-func sortMemCompositeBucketsR80(rows []AggRow, orderClause string) {
-	sortMemCompositeBucketsWithPrefixR87(rows, orderClause, false)
 }
 
 func sortMemCompositeBucketsWithPrefixR87(rows []AggRow, orderClause string, isSubComposite bool) {

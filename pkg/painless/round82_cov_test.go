@@ -912,8 +912,8 @@ func TestRound82_Rounds54To63Coverage(t *testing.T) {
 	if _, err := parseESByteSizeRound60("99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999b"); err == nil {
 		t.Fatal("expected parseESByteSizeRound60 overflow error")
 	}
-	if _, err := convertProcessorScalarRound60([]any{"not-an-int"}, "integer"); err == nil {
-		t.Fatal("expected convertProcessorScalarRound60 slice element error")
+	if _, err := convertProcessorScalarCycleSafeR87([]any{"not-an-int"}, "integer", make(map[uintptr]bool), 0, newWalkBudgetR83(), nil); err == nil {
+		t.Fatal("expected convertProcessorScalarCycleSafeR87 slice element error")
 	}
 	if err := syncMetadataMapToParamsRound60(&evalBudget{metadataMap: map[string]any{"_routing": "r2"}}, map[string]any{"_ctx_routing": "r1", "__upsert_insert_mode": true}, map[string]any{}); err == nil {
 		t.Fatal("expected _routing upsert error")
@@ -1241,9 +1241,9 @@ func TestRound82_Pass3Targeted(t *testing.T) {
 		t.Fatalf("Math.fma float32 = (%v, %v, %v)", v, h, err)
 	}
 
-	// round60.go: validateAcyclicWalkRound60 __parent_map, normalizeSingleFieldDocValues nil, shouldSkipDynamicGetRewriteRound60
-	if err := validateAcyclicWalkRound60(map[string]any{"__parent_map": map[string]any{"a": 1}}, map[cycleNodeKeyRound60]bool{}, 0); err != nil {
-		t.Fatalf("validateAcyclicWalkRound60 __parent_map err: %v", err)
+	// round60.go: validateAcyclicWalkBudgetRound60 __parent_map, normalizeSingleFieldDocValues nil, shouldSkipDynamicGetRewriteRound60
+	if err := validateAcyclicWalkBudgetRound60(map[string]any{"__parent_map": map[string]any{"a": 1}}, map[cycleNodeKeyRound60]bool{}, 0, newWalkBudgetR83()); err != nil {
+		t.Fatalf("validateAcyclicWalkBudgetRound60 __parent_map err: %v", err)
 	}
 	_ = normalizeSingleFieldDocValuesWithOptsRound61([]any{nil, "a"}, "keyword", false, false, "", false)
 	if !shouldSkipDynamicGetRewriteRound60("dv.get(0)", 0, 2, "dv", map[string]any{"dv": &DenseVectorVal{}}) {

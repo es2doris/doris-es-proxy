@@ -79,16 +79,12 @@ jobs:
               rm -rf "${out_dir}"
             done
           done
-          if command -v helm >/dev/null 2>&1; then
-            helm lint --strict deploy/helm/doris-es-proxy
-            mkdir -p dist/charts
-            helm package deploy/helm/doris-es-proxy -d dist/charts
-            cp dist/charts/doris-es-proxy-*.tgz dist/
-            (cd dist && sha256sum -- *.tar.gz *.tgz > checksums.txt)
-            rm -f dist/*.tgz
-          else
-            (cd dist && sha256sum -- *.tar.gz > checksums.txt)
-          fi
+          helm lint --strict deploy/helm/doris-es-proxy
+          mkdir -p dist/charts
+          helm package deploy/helm/doris-es-proxy -d dist/charts
+          cp dist/charts/doris-es-proxy-*.tgz dist/
+          (cd dist && sha256sum -- *.tar.gz *.tgz > checksums.txt)
+          rm -f dist/*.tgz
 
       - name: Attest Release Archive Provenance
         if: startsWith(github.ref, 'refs/tags/v')
@@ -106,14 +102,14 @@ jobs:
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" dist/*.tar.gz dist/charts/doris-es-proxy-*.tgz dist/checksums.txt --clobber
           else
-            PRERELEASE_FLAG=""
+            EXTRA_FLAGS=()
             case "${GITHUB_REF_NAME}" in
-              *-*) PRERELEASE_FLAG="--prerelease" ;;
+              *-*) EXTRA_FLAGS+=(--prerelease) ;;
             esac
             gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/charts/doris-es-proxy-*.tgz dist/checksums.txt \
               --title "${GITHUB_REF_NAME}" \
               --generate-notes \
-              ${PRERELEASE_FLAG}
+              "${EXTRA_FLAGS[@]}"
           fi
 
       - name: Set up Docker Buildx
@@ -167,11 +163,6 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
-          if ! compgen -G "dist/charts/doris-es-proxy-*.tgz" >/dev/null; then
-            helm lint --strict deploy/helm/doris-es-proxy
-            mkdir -p dist/charts
-            helm package deploy/helm/doris-es-proxy -d dist/charts
-          fi
           echo "${GHCR_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           helm push dist/charts/doris-es-proxy-*.tgz "oci://ghcr.io/${REPO_LOWER}/charts"
 

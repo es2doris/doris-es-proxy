@@ -1590,9 +1590,9 @@ func TestRound65_F27b_ExactStretchBooster(t *testing.T) {
 		}
 	}
 	if _, _, err := ApplyUpdateWithResult(json.RawMessage(`{"v":1}`), &UpdateRequest{
+		DisallowUpdateCreateOp: true,
 		Script: &ScriptSpec{
 			Source: "ctx.op = 'create';",
-			Params: map[string]any{"__disallow_update_create_op": true},
 		},
 	}, true); err == nil {
 		t.Fatalf("expected disallow_update_create_op error")

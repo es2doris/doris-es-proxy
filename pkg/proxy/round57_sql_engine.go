@@ -1623,28 +1623,43 @@ func evalSQLScalarFunc(fn string, args []any) any {
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
 			return nil
 		}
+		if len(args) >= 3 && args[2] == nil {
+			return nil
+		}
 		runes := []rune(fmt.Sprintf("%v", args[0]))
 		start, ok := toInt64(args[1])
 		if !ok {
 			return nil
 		}
-		// SQL SUBSTRING is 1-based
-		idx := int(start) - 1
-		if idx < 0 {
+		// SQL SUBSTRING is 1-based; negative start counts from the end (ES SQL / ES|QL).
+		var idx int
+		if start > 0 {
+			if start-1 >= int64(len(runes)) {
+				return ""
+			}
+			idx = int(start - 1)
+		} else if start == 0 {
 			idx = 0
+		} else {
+			if start <= -int64(len(runes)) {
+				idx = 0
+			} else {
+				idx = len(runes) + int(start)
+			}
 		}
 		if idx >= len(runes) {
 			return ""
 		}
-		if len(args) >= 3 && args[2] != nil {
+		if len(args) >= 3 {
 			ln, okL := toInt64(args[2])
 			if !okL || ln <= 0 {
 				return ""
 			}
-			end := idx + int(ln)
-			if end > len(runes) {
-				end = len(runes)
+			rem := len(runes) - idx
+			if ln > int64(rem) {
+				ln = int64(rem)
 			}
+			end := idx + int(ln)
 			return string(runes[idx:end])
 		}
 		return string(runes[idx:])
@@ -1760,14 +1775,18 @@ func evalBucketOrHistogramR74(args []any) (any, bool) {
 	if len(args) < 2 || args[0] == nil || args[1] == nil {
 		return nil, true
 	}
-	if fv, okF := toESQLNumber(args[0]); okF {
-		if iv, okI := toESQLNumber(args[1]); okI && iv > 0 {
-			bucket := math.Floor(fv/iv) * iv
-			if _, okA := esqlAsInt64Exact(args[0]); okA {
-				if _, okB := esqlAsInt64Exact(args[1]); okB && bucket == float64(int64(bucket)) {
-					return int64(bucket), true
-				}
+	if ai, okA := esqlAsInt64Exact(args[0]); okA {
+		if bi, okB := esqlAsInt64Exact(args[1]); okB && bi > 0 {
+			q := ai / bi
+			if (ai^bi) < 0 && ai%bi != 0 {
+				q--
 			}
+			return q * bi, true
+		}
+	}
+	if fv, okF := toESQLNumber(args[0]); okF {
+		if iv, okI := toESQLNumber(args[1]); okI && iv > 0 && !math.IsInf(iv, 0) && !math.IsNaN(iv) && !math.IsInf(fv, 0) && !math.IsNaN(fv) {
+			bucket := math.Floor(fv/iv) * iv
 			return bucket, true
 		}
 	}

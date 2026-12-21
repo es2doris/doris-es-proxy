@@ -1458,12 +1458,12 @@ func TestRound79Cov_Pushdown_MemJSONAndBM25AndScripts(t *testing.T) {
 		{FunctionScore: &esast.FunctionScoreQuery{Functions: []esast.ScoreFunctionSpec{{Filter: &missingTL}}}},
 		{Nested: &esast.NestedQuery{Path: "n", Query: esast.Query{MatchAll: map[string]any{}}, InnerHits: &esast.InnerHitsSpec{Sort: []esast.SortSpec{{Entry: esast.SortEntry{Field: "k", Nested: &esast.NestedSortSpec{Path: "n", Filter: &missingTL}}}}}}},
 	} {
-		st, _, _ := srv.validateTermsLookupsExistR63(&esast.SearchRequest{Query: q})
+		st, _, _ := srv.validateTermsLookupsExistForReqR81(nil, &esast.SearchRequest{Query: q})
 		if st == 0 {
 			t.Fatalf("expected missing terms lookup index detected for %+v", q)
 		}
 	}
-	stAgg, _, _ := srv.validateTermsLookupsExistR63(&esast.SearchRequest{
+	stAgg, _, _ := srv.validateTermsLookupsExistForReqR81(nil, &esast.SearchRequest{
 		Aggs: map[string]esast.AggSpec{
 			"f": {Filters: &esast.FiltersAggSpec{Filters: map[string]esast.Query{"a": missingTL}}},
 			"t": {Terms: &esast.TermsAggSpec{Field: "f", BackgroundFilter: &missingTL}},

@@ -2151,23 +2151,23 @@ func TestRound77Cov_Wave12LowPctSchemaHelpersAndErrors(t *testing.T) {
 		t.Fatal("unexpected EscapeDorisDatabaseIdent")
 	}
 
-	// 3. maps.Clone, mergeVariantValue, normalizeVariantDocSlice
+	// 3. maps.Clone, mergeVariantValueWithDepth, normalizeVariantDocSliceWithDepth
 	if got := maps.Clone(map[string]string{"a": "keyword", "b": "long"}); len(got) != 2 {
 		t.Fatalf("unexpected maps.Clone: %+v", got)
 	}
-	if got := mergeVariantValue(map[string]any{"x": 1}, map[string]any{"y": 2}); got == nil {
-		t.Fatal("expected merged map")
+	if got, err := mergeVariantValueWithDepth(map[string]any{"x": 1}, map[string]any{"y": 2}, 1, maxVariantNormalizeDepth); err != nil || got == nil {
+		t.Fatalf("expected merged map, got %v err=%v", got, err)
 	}
-	// Exceed depth in mergeVariantValue & normalizeVariantDocSlice to trigger err != nil fallback paths
+	// Exceed depth in mergeVariantValueWithDepth & normalizeVariantDocSliceWithDepth to trigger error paths
 	deepA := map[string]any{"v": 1}
 	deepB := map[string]any{"v": 2}
 	for i := 0; i < 40; i++ {
 		deepA = map[string]any{"k": deepA}
 		deepB = map[string]any{"k": deepB}
 	}
-	_ = mergeVariantValue(deepA, deepB)
+	_, _ = mergeVariantValueWithDepth(deepA, deepB, 1, maxVariantNormalizeDepth)
 	deepSlice := []any{deepA}
-	_, _ = normalizeVariantDocSlice(deepSlice, &IndexSchema{}, "")
+	_, _, _ = normalizeVariantDocSliceWithDepth(deepSlice, &IndexSchema{}, "", 1, maxVariantNormalizeDepth)
 }
 
 func TestRound77Cov_Wave13Tiny2StmtSchemaHelpers(t *testing.T) {

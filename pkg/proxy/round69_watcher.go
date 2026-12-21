@@ -1226,6 +1226,10 @@ func (s *Server) evalWatcherScriptR69(scriptVal any, ctx map[string]any) (any, e
 	if scriptParams == nil {
 		scriptParams = make(map[string]any)
 	}
+	scriptParams = painless.StripInternalUserParams(scriptParams)
+	if scriptParams == nil {
+		scriptParams = make(map[string]any)
+	}
 	scriptParams["ctx"] = ctx
 	res, err := painless.Eval(map[string]any{"ctx": ctx}, src, scriptParams)
 	if err != nil {

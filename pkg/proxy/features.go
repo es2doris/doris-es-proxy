@@ -2788,6 +2788,11 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		if err != nil {
 			return
 		}
+		var readCutoff time.Time
+		var readCutoffStr string
+		if needsPrune {
+			readCutoff, readCutoffStr = s.nextBackfillCutoffR80(ctx, newSchema)
+		}
 		hits, err := s.backend.QueryHits(queryCtx, plan.HitsSQL)
 		if err != nil || len(hits) == 0 {
 			return
@@ -2839,16 +2844,25 @@ func (s *Server) backfillIndexSchema(ctx context.Context, newSchema *schema.Inde
 		}
 		var batchTS time.Time
 		var batchTSStr string
+		var latestByID map[string]HitRow
 		if needsPrune {
 			batchIDs := make([]string, len(hits))
 			for i, h := range hits {
 				batchIDs[i] = h.ID
 			}
-			batchTS, batchTSStr = s.nextBackfillCutoffForIDsR84(ctx, newSchema, batchIDs)
+			if curDocs, gErr := s.backend.GetDocsByIDs(s.pointLookupCtxR79(ctx, newSchema), newSchema.DorisDB, newSchema.DorisTable, batchIDs); gErr == nil {
+				latestByID = curDocs
+			}
+			batchTS, batchTSStr = readCutoff, readCutoffStr
 		}
 		ids := make([]string, 0, len(hits))
 		var buf bytes.Buffer
 		for _, h := range hits {
+			if needsPrune && latestByID != nil {
+				if latest, ok := latestByID[h.ID]; ok && latest.Version > h.Version {
+					continue
+				}
+			}
 			ver := h.Version
 			if ver <= 0 {
 				ver = 1

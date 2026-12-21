@@ -29,8 +29,8 @@
         "httpEndpoint": { "type": "string" },
         "dsn": { "type": "string" },
         "dsnParams": { "type": "string" },
-        "readTimeout": { "type": "string" },
-        "writeTimeout": { "type": "string" },
+        "readTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "writeTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
         "database": { "type": "string" },
         "user": { "type": "string" },
         "password": { "type": "string" },
@@ -43,7 +43,7 @@
         "storeRowColumn": { "type": ["boolean", "null"] },
         "vectorANN": { "type": "string", "enum": ["off", "auto", "hnsw", "ivf"] },
         "vectorANNIVFNList": { "type": "integer", "minimum": 1 },
-        "seqFlushInterval": { "type": "string" },
+        "seqFlushInterval": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
         "tableKeyModel": { "type": "string", "enum": ["", "unique", "duplicate"] },
         "autoPartitionInterval": { "type": "string", "enum": ["", "hour", "day", "month", "year"] },
         "autoPartitionColumn": { "type": "string" },
@@ -55,16 +55,16 @@
         "repositoriesURLAllowedURLs": { "type": "string" },
         "maxOpenConns": { "type": "integer", "minimum": 1 },
         "maxIdleConns": { "type": "integer", "minimum": 0 },
-        "connMaxLifetime": { "type": "string" },
-        "streamLoadTimeout": { "type": "string" },
-        "httpReadTimeout": { "type": "string" },
-        "httpWriteTimeout": { "type": "string" },
-        "httpIdleTimeout": { "type": "string" },
+        "connMaxLifetime": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "streamLoadTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "httpReadTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "httpWriteTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "httpIdleTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
         "useDoris4SearchFunc": { "type": "boolean" },
         "autoPromote": { "type": "boolean" },
         "bulkCoalesceMs": { "type": "integer", "minimum": 0 },
         "bulkCoalesceBytes": { "type": "integer", "minimum": 0 },
-        "queryCacheTTL": { "type": "string" },
+        "queryCacheTTL": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
         "logSQL": { "type": "boolean" }
       }
     },
@@ -72,7 +72,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "interval": { "type": "string" }
+        "interval": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" }
       }
     },
     "shadow": {
@@ -87,7 +87,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer", "ExternalName"] },
+        "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "targetPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "sessionAffinity": { "type": "string", "enum": ["None", "ClientIP"] },
@@ -124,8 +124,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
-        "interval": { "type": "string" },
-        "scrapeTimeout": { "type": "string" },
+        "interval": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
+        "scrapeTimeout": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
         "labels": { "type": "object" },
         "tlsConfig": {
           "type": "object",
@@ -146,7 +146,7 @@
         "enabled": { "type": "boolean" },
         "minReplicas": { "type": "integer", "minimum": 1 },
         "maxReplicas": { "type": "integer", "minimum": 1 },
-        "targetCPUUtilizationPercentage": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "targetCPUUtilizationPercentage": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
         "targetMemoryUtilizationPercentage": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
         "behavior": { "type": "object" }
       }
@@ -205,8 +205,8 @@
     "podSecurityContext": { "type": "object" },
     "securityContext": { "type": "object" },
     "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
-    "shutdownTimeout": { "type": "string" },
-    "shutdownDrainGrace": { "type": "string" },
+    "shutdownTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+    "shutdownDrainGrace": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
     "lifecycle": {
       "type": "object",
       "additionalProperties": false,

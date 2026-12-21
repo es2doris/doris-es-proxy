@@ -20,6 +20,7 @@ package painless
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -321,7 +322,7 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 				} else {
 					sb.WriteString("2006")
 				}
-			case 'M':
+			case 'M', 'L':
 				switch len(tok) {
 				case 1:
 					sb.WriteString("1")
@@ -331,6 +332,12 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("Jan")
 				default:
 					sb.WriteString("January")
+				}
+			case 'D':
+				if len(tok) == 3 {
+					sb.WriteString("002")
+				} else {
+					sb.WriteString("__2")
 				}
 			case 'd':
 				if len(tok) == 1 {
@@ -361,7 +368,11 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 			case 'S':
 				sb.WriteString(strings.Repeat("0", len(tok)))
 			case 'n', 'N':
-				sb.WriteString("999999999")
+				if sb.Len() > 0 && sb.String()[sb.Len()-1] == '.' {
+					sb.WriteString("999999999")
+				} else {
+					sb.WriteString(".999999999")
+				}
 			case 'a':
 				sb.WriteString("PM")
 			case 'E':
@@ -376,8 +387,10 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("Z07")
 				case 2:
 					sb.WriteString("Z0700")
-				default:
+				case 3, 4:
 					sb.WriteString("Z07:00")
+				default:
+					sb.WriteString("Z07:00:00")
 				}
 			case 'x':
 				switch len(tok) {
@@ -390,7 +403,7 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 				}
 			case 'Z':
 				if len(tok) >= 4 {
-					sb.WriteString("Z07:00")
+					sb.WriteString("GMT-07:00")
 				} else {
 					sb.WriteString("-0700")
 				}
@@ -543,10 +556,14 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 	}
 	s = s[1:]
 	inTime := false
-	var total time.Duration
+	parsedAfterT := false
+	total := new(big.Int)
 	parsedAny := false
 	for i := 0; i < len(s); {
 		if s[i] == 'T' {
+			if inTime {
+				return 0, false
+			}
 			inTime = true
 			i++
 			continue
@@ -569,13 +586,13 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 		numStr := strings.ReplaceAll(s[start:i], ",", ".")
 		unit := s[i]
 		i++
-		var d time.Duration
+		dBig := new(big.Int)
 		if !inTime && unit == 'D' {
 			iv, err := strconv.ParseInt(numStr, 10, 64)
 			if err != nil {
 				return 0, false
 			}
-			d = time.Duration(iv) * 24 * time.Hour
+			dBig.Mul(big.NewInt(iv), big.NewInt(int64(24*time.Hour)))
 		} else if inTime {
 			switch unit {
 			case 'H':
@@ -583,13 +600,13 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 				if err != nil {
 					return 0, false
 				}
-				d = time.Duration(iv) * time.Hour
+				dBig.Mul(big.NewInt(iv), big.NewInt(int64(time.Hour)))
 			case 'M':
 				iv, err := strconv.ParseInt(numStr, 10, 64)
 				if err != nil {
 					return 0, false
 				}
-				d = time.Duration(iv) * time.Minute
+				dBig.Mul(big.NewInt(iv), big.NewInt(int64(time.Minute)))
 			case 'S':
 				secPart := numStr
 				var fracNanos int64
@@ -612,26 +629,31 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 				if errS != nil {
 					return 0, false
 				}
-				d = time.Duration(sv)*time.Second + time.Duration(fracNanos)
+				dBig.Mul(big.NewInt(sv), big.NewInt(int64(time.Second)))
+				dBig.Add(dBig, big.NewInt(fracNanos))
 			default:
 				return 0, false
 			}
+			parsedAfterT = true
 		} else {
 			return 0, false
 		}
 		if partNeg {
-			d = -d
+			dBig.Neg(dBig)
 		}
-		total += d
+		total.Add(total, dBig)
 		parsedAny = true
 	}
-	if !parsedAny {
+	if !parsedAny || (inTime && !parsedAfterT) {
 		return 0, false
 	}
 	if neg {
-		total = -total
+		total.Neg(total)
 	}
-	return total, true
+	if !total.IsInt64() {
+		return 0, false
+	}
+	return time.Duration(total.Int64()), true
 }
 
 func parsePainlessPeriod(v any) (painlessPeriod, bool) {

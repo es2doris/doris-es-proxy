@@ -264,7 +264,7 @@ func TestRound62_ContainsStashLookupMapKeyMembershipAndExtractErrorText(t *testi
 	ctx.lastStatus = http.StatusOK
 	ctx.lastBodyKind = bodyKindParsed
 	ctx.lastBodyRaw = `{"profile":{"shards":[{"id":"[nodeA][test][0]","node_id":"nodeA","index":"test"}]},"fields":{"text":{"text":{}},"text.keyword":{"keyword":{}}}}`
-	ctx.lastResponse = parseResponsePayload(ctx.lastBodyRaw)
+	ctx.lastResponse, _ = parseResponsePayloadWithContentType(ctx.lastBodyRaw, "")
 
 	// 1. Stash extraction + $composite_id lookup in contains & not_contains (370_profile.yml)
 	if err := ctx.execSet(map[string]any{

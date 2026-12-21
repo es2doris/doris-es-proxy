@@ -4800,7 +4800,7 @@ uint_mid: 9223372036854775808
 func TestRound58_F1_ExactNumbersNonCoercingStringsAndTruthiness(t *testing.T) {
 	t.Parallel()
 	// 1. normalizeJSONNumbers preserves uint64 > MaxInt64 and int64 > 2^53
-	parsed := parseResponsePayload(`{"u":18446744073709551615,"i":9007199254740993,"n":-9007199254740993,"s":"001"}`)
+	parsed, _ := parseResponsePayloadWithContentType(`{"u":18446744073709551615,"i":9007199254740993,"n":-9007199254740993,"s":"001"}`, "")
 	pm, ok := parsed.(map[string]any)
 	if !ok {
 		t.Fatalf("expected parsed map, got %T", parsed)

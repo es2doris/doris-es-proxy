@@ -2365,6 +2365,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 	t.Parallel()
 	// F23: Chained mutators on method-call receivers (.computeIfAbsent, .compute, .get, .getOrDefault)
 	t.Run("F23_ChainedMutatorsOnMethodReceivers", func(t *testing.T) {
+		t.Parallel()
 		doc := map[string]any{
 			"nested": map[string]any{},
 		}
@@ -2413,6 +2414,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 
 	// F24: Direct ctx.<mapMethod> resolution & hiding internal _ingest key from map inspection
 	t.Run("F24_DirectCtxMapMethodsAndHideIngestKey", func(t *testing.T) {
+		t.Parallel()
 		doc := map[string]any{
 			"_ingest": map[string]any{"timestamp": "2026-01-01T00:00:00Z"},
 			"a":       int64(1),
@@ -2455,6 +2457,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 
 	// F25: DateTimeFormatter.format(temporal) inverted receiver, .now(), YearMonth, DayOfWeek, Month
 	t.Run("F25_DateTimeFormatterAndYearMonthDayOfWeekMonth", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy/MM/dd");
 			LocalDate ld = LocalDate.of(2024, Month.FEBRUARY, 15);
@@ -2497,6 +2500,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 
 	// F26: Base64 & new String(bytes[, charset]), StandardCharsets.*, Charset.forName
 	t.Run("F26_NewStringBytesAndStandardCharsets", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			Charset cs = StandardCharsets.UTF_8;
 			Charset cs2 = Charset.forName("UTF-8");
@@ -2522,6 +2526,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 
 	// F27: StringBuilder .setCharAt, .subSequence, .capacity, .ensureCapacity, .trimToSize, .codePointAt
 	t.Run("F27_StringBuilderMethods", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			StringBuilder sb = new StringBuilder("abcde");
 			sb.setCharAt(1, 'B');
@@ -2546,6 +2551,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 
 	// F28: Pattern.split(input[, limit]), Matcher.replaceAll(Function)/replaceFirst(Function), appendReplacement/appendTail, region
 	t.Run("F28_PatternSplitAndMatcherEnhancements", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			Pattern p = Pattern.compile(",\\s*");
 			def parts = p.split("a, b, c", 2);
@@ -2588,6 +2594,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 
 	// F29: IntStream/LongStream/DoubleStream.of, Stream.empty/concat, summaryStatistics, Collectors.summarizing*, collectingAndThen, reducing, Map.entry/ofEntries, Optional
 	t.Run("F29_StreamsCollectorsMapEntriesAndOptional", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			int isSum = IntStream.of(1, 2, 3, 4).sum();
 			long lsSum = LongStream.of(10L, 20L).sum();
@@ -2643,6 +2650,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 	})
 
 	t.Run("ArraysCollectionsDigestsAndEncodings", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			def a = [4, 2, 1, 3];
 			Arrays.sort(a, 0, 3);
@@ -2701,6 +2709,7 @@ func TestRound49PainlessFindingsF23ToF29(t *testing.T) {
 func TestRound50PainlessFindings(t *testing.T) {
 	t.Parallel()
 	t.Run("F20_MethodReferencesStreamTakeDropWhileAndOptional", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			List<String> raw = ["  Alpha ", null, "BETA", "  gamma "];
 			List<String> cleaned = raw.stream()
@@ -2788,6 +2797,7 @@ func TestRound50PainlessFindings(t *testing.T) {
 	})
 
 	t.Run("F21_LocalTimeAndTemporalBridges", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			LocalTime t1 = LocalTime.of(14, 30, 15);
 			LocalTime t2 = LocalTime.parse("09:05");
@@ -2848,6 +2858,7 @@ func TestRound50PainlessFindings(t *testing.T) {
 	})
 
 	t.Run("F22_BigDecimalAndRoundingMode", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			BigDecimal price = new BigDecimal("19.99");
 			BigDecimal tax = price.multiply(new BigDecimal("0.0825")).setScale(2, RoundingMode.HALF_UP);
@@ -2896,6 +2907,7 @@ func TestRound50PainlessFindings(t *testing.T) {
 	})
 
 	t.Run("F23_NumericWrapperStaticMethodsAndConstants", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			int bc = Integer.bitCount(255);
 			long lbc = Long.bitCount(255L);
@@ -2947,6 +2959,7 @@ func TestRound50PainlessFindings(t *testing.T) {
 	})
 
 	t.Run("F26_ParamsSourceRawUnflattenedNestedArrayAccess", func(t *testing.T) {
+		t.Parallel()
 		rawNested := map[string]any{
 			"items": []any{
 				map[string]any{"price": int64(10), "qty": int64(2)},
@@ -2974,6 +2987,7 @@ func TestRound50PainlessFindings(t *testing.T) {
 	})
 
 	t.Run("F20_F21_F22_F23_ExtendedBranchCoverage", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			BigDecimal a = new BigDecimal(100);
 			BigDecimal b = new BigDecimal(12.5);
@@ -3080,6 +3094,7 @@ func TestRound50PainlessFindings(t *testing.T) {
 func TestRound51F20ToF26Features(t *testing.T) {
 	t.Parallel()
 	t.Run("F20_Year_MonthDay_ChronoField", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			Year y = Year.of(2024);
 			Year yParsed = Year.parse("2025");
@@ -3177,6 +3192,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F21_JavaArrays_MultiDim_BraceInit_Clone", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			int[] a = new int[4];
 			a[1] = 10;
@@ -3233,6 +3249,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F22_SwitchArrow_MultiLabel_SwitchExpression_Yield", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			List out = new ArrayList();
 			for (int x : [1, 2, 3, 4, 5]) {
@@ -3286,6 +3303,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F23_IntDivByZero_ArithmeticException_GetClass", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			String caught1 = "";
 			String clsName = "";
@@ -3336,6 +3354,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F24_StringBuffer_Collections_Arrays_Overloads", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			StringBuffer sb = new StringBuffer("hello");
 			sb.append(" ").append("world");
@@ -3393,6 +3412,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F25_RegexNamedGroupStartEnd_Reset_PatternMethods_RhsRegexOps", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			Pattern p = Pattern.compile("(?<yr>\\d{4})-(?<mo>\\d{2})", Pattern.CASE_INSENSITIVE);
 			Matcher m = p.matcher("date: 2026-11");
@@ -3446,6 +3466,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F26_TypeSafeCollectionEquality_SetDeduplication_MapCopyOf", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `
 			List list = [1, 2, "3"];
 			boolean hasStr1 = list.contains("1");
@@ -3505,6 +3526,7 @@ func TestRound51F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("Round51_InternalBranchCoverage", func(t *testing.T) {
+		t.Parallel()
 		for _, mName := range []string{
 			"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
 			"JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
@@ -3663,6 +3685,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	}
 
 	t.Run("F20_OptionalEmptySentinel_GetException_IsEmpty_And_OrElseThrowSupplier", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			Optional o1 = Optional.empty();
 			Optional o2 = Optional.ofNullable(null);
@@ -3753,6 +3776,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F21_UUID_HexFormat_And_StrictBase64Validation", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			UUID u1 = UUID.fromString("123e4567-e89b-42d3-a456-426614174000");
 			UUID u2 = new UUID(u1.getMostSignificantBits(), u1.getLeastSignificantBits());
@@ -3847,6 +3871,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F22_StringAndCharSequenceMethods", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			char[] chars = "hello world".toCharArray();
 			String s1 = String.valueOf(chars);
@@ -3896,6 +3921,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F23_NavigableMap_NavigableSet_Deque_And_PriorityQueue", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			NavigableMap tm = new TreeMap();
 			tm.put("b", 2);
@@ -3982,6 +4008,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F24_StreamIterateGenerate_And_Collectors", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			List iter2 = Stream.iterate(1, n -> n * 2).limit(4).collect(Collectors.toList());
 			List iter3 = IntStream.iterate(1, n -> n < 10, n -> n + 3).boxed().collect(Collectors.toList());
@@ -4040,6 +4067,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F25_LabeledLoops_And_MultiVarForInitializer", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			int hits = 0;
 			outer: for (int i = 0; i < 4; i++) {
@@ -4076,6 +4104,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F26_CtxOpIllegalArgumentException_And_DirectCtxSourceAssign", func(t *testing.T) {
+		t.Parallel()
 		rawDoc := json.RawMessage(`{"old":"val"}`)
 		if _, _, err := ApplyUpdateWithResult(rawDoc, &UpdateRequest{
 			Script: &ScriptSpec{Source: `ctx.op = "invalid_op";`},
@@ -4111,6 +4140,7 @@ func TestRound52F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("HexFormat_Navigable_Deque_StreamIterate_And_CtxMutations_Coverage", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			def hf = HexFormat.ofDelimiter(":").withPrefix("0x").withSuffix("h").withUpperCase();
 			def formattedSub = hf.formatHex(new byte[]{1, 10, 255, 16}, 1, 3);
@@ -4362,6 +4392,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	}
 
 	t.Run("F20_BigInteger_MathContext_BigDecimal", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			BigInteger b0 = BigInteger.ZERO;
 			BigInteger b1 = BigInteger.ONE;
@@ -4494,6 +4525,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F21_TemporalAdjusters_Until_DatesUntil_ChronoUnitBetween", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			LocalDate d = LocalDate.of(2025, 2, 15);
 			LocalDate fdom = d.with(TemporalAdjusters.firstDayOfMonth());
@@ -4602,6 +4634,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F22_Comparator_FirstClass", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			Comparator nat = Comparator.naturalOrder();
 			Comparator rev = Comparator.reverseOrder();
@@ -4647,6 +4680,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F23_BitSet_StringJoiner_Character", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			BitSet bs1 = new BitSet();
 			bs1.set(1);
@@ -4765,6 +4799,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F24_UserDefinedClasses", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			class Counter {
 				int count = 1;
@@ -4813,6 +4848,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F25_MultiDimArrays_ArraysBulkOps", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			int[][] grid = new int[2][3];
 			grid[0][1] = 7;
@@ -4858,6 +4894,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F26_CtxMapMethods_And_ChainedMutationWriteBack", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			ctx._source.tags = ['a', 'b'];
 			ctx._source.get('tags').add('c');
@@ -4918,6 +4955,7 @@ func TestRound53F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F20_F22_F23_ExtendedBranches", func(t *testing.T) {
+		t.Parallel()
 		got := runDoc(t, `
 			MathContext mc2 = new MathContext(2, RoundingMode.HALF_UP);
 			BigDecimal bd10 = new BigDecimal("10.00");
@@ -5042,6 +5080,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	}
 
 	t.Run("F20_Optional_FirstClass_TypeFidelity_And_Methods", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			Optional oStr = Optional.of("abc");
 			Optional oEmpty = Optional.empty();
@@ -5153,6 +5192,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F21_SummaryStatistics_Constructors_Accept_Combine_And_Streams", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			IntSummaryStatistics is0 = new IntSummaryStatistics();
 			long is0Min = is0.getMin();

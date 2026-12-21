@@ -261,7 +261,9 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 							if t.Schema != nil {
 								fb = t.Schema.ResolveEffectiveField(fname, false)
 							}
-							if t.isDoris4SearchableField(fname) && (t.Schema == nil || !isExactKeywordField(fname, fb) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (!fb.EffectiveLowercase(true) || strings.ToLower(raw) == raw) && (strings.Contains(raw, ":") || !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r")))) {
+							if t.isDoris4SearchableField(fname) &&
+								(t.Schema == nil || fb.IgnoreAbove <= 0 || utf8.RuneCountInString(strings.TrimSpace(raw)) <= fb.IgnoreAbove) &&
+								(t.Schema == nil || !isExactKeywordField(fname, fb) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (!fb.EffectiveLowercase(true) || strings.ToLower(raw) == raw) && (strings.Contains(raw, ":") || !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r")))) {
 								col := strings.Trim(t.sqlColumnRef(fname, strings.HasSuffix(fname, ".keyword"), nctx), "`")
 								searchPreds = append(searchPreds, fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp)))
 							} else {
@@ -332,6 +334,41 @@ func (t *Transpiler) rewriteDoris4SearchQuery(raw string) (string, bool) {
 	return t.rewriteDoris4SearchQueryDepth(raw, 0)
 }
 
+func hasBalancedSearchParensAndQuotes(raw string) bool {
+	inQuotes := false
+	var hasContent []bool
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == '"' {
+			inQuotes = !inQuotes
+			if len(hasContent) > 0 {
+				hasContent[len(hasContent)-1] = true
+			}
+			continue
+		}
+		if inQuotes {
+			continue
+		}
+		switch c {
+		case '(':
+			if len(hasContent) > 0 {
+				hasContent[len(hasContent)-1] = true
+			}
+			hasContent = append(hasContent, false)
+		case ')':
+			if len(hasContent) == 0 || !hasContent[len(hasContent)-1] {
+				return false
+			}
+			hasContent = hasContent[:len(hasContent)-1]
+		default:
+			if c != ' ' && c != '\t' && c != '\n' && c != '\r' && len(hasContent) > 0 {
+				hasContent[len(hasContent)-1] = true
+			}
+		}
+	}
+	return !inQuotes && len(hasContent) == 0
+}
+
 func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (string, bool) {
 	if depth > esast.MaxQueryStringDepth {
 		return "", false
@@ -339,8 +376,14 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 	if strings.Contains(raw, "_exists_:") || strings.Contains(raw, "&&") || strings.Contains(raw, "||") || strings.Contains(raw, "|") || strings.Contains(raw, "!") || strings.Contains(raw, `\`) {
 		return "", false
 	}
+	if !hasBalancedSearchParensAndQuotes(raw) {
+		return "", false
+	}
 	tokens := tokenizeLucene(raw)
 	if len(tokens) == 0 {
+		if depth > 0 {
+			return "", false
+		}
 		return raw, true
 	}
 	isBoolBinOp := func(tok string) bool {
@@ -381,7 +424,7 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 		return raw, true
 	}
 	var out []string
-	for _, tok := range tokens {
+	for i, tok := range tokens {
 		prefix := ""
 		rest := tok
 		if strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-") {
@@ -407,7 +450,8 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 			}
 			if t.Schema != nil {
 				fb := t.Schema.ResolveEffectiveField(field, false)
-				if isExactKeywordField(field, fb) && (prefix != "" || strings.Contains(val, `"`) || (fb.EffectiveLowercase(true) && strings.ToLower(val) != val)) {
+				prevIsNOT := (i > 0 && tokens[i-1] == "NOT") || (i == 0 && tokens[0] == "NOT")
+				if isExactKeywordField(field, fb) && (prefix != "" || prevIsNOT || strings.Contains(val, `"`) || (fb.EffectiveLowercase(true) && strings.ToLower(val) != val)) {
 					return "", false
 				}
 				if fb.IgnoreAbove > 0 && len([]rune(strings.Trim(val, `"`))) > fb.IgnoreAbove {

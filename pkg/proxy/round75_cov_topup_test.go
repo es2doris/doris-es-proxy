@@ -1741,25 +1741,25 @@ func TestRound75CovTopup_IngestWireUpdateAndMemHelpers(t *testing.T) {
 
 	// 7. hasNullScalarCallOperandR64Mem (round63_membackend.go)
 	row := map[string]any{"x": 10, "n": nil}
-	if hasNullScalarCallOperandR64Mem(row, "CAST(COALESCE(n, FALSE) AS INT)") {
+	if hasNullScalarCallOperandMemoR64Mem(row, "CAST(COALESCE(n, FALSE) AS INT)", make(map[string]bool)) {
 		t.Fatalf("expected false for CAST(COALESCE(..., FALSE) AS INT)")
 	}
-	if hasNullScalarCallOperandR64Mem(row, "CAST(42 AS INT)") {
+	if hasNullScalarCallOperandMemoR64Mem(row, "CAST(42 AS INT)", make(map[string]bool)) {
 		t.Fatalf("expected false for literal CAST")
 	}
-	if !hasNullScalarCallOperandR64Mem(row, "TRY_CAST(missing AS INT)") {
+	if !hasNullScalarCallOperandMemoR64Mem(row, "TRY_CAST(missing AS INT)", make(map[string]bool)) {
 		t.Fatalf("expected true for null TRY_CAST")
 	}
-	if !hasNullScalarCallOperandR64Mem(row, "UNIX_TIMESTAMP(missing)") {
+	if !hasNullScalarCallOperandMemoR64Mem(row, "UNIX_TIMESTAMP(missing)", make(map[string]bool)) {
 		t.Fatalf("expected true for null UNIX_TIMESTAMP")
 	}
-	if hasNullScalarCallOperandR64Mem(row, "COALESCE(NULL, 'ok')") {
+	if hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(NULL, 'ok')", make(map[string]bool)) {
 		t.Fatalf("expected false for COALESCE with string literal")
 	}
-	if hasNullScalarCallOperandR64Mem(row, "COALESCE(NULL, 123)") {
+	if hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(NULL, 123)", make(map[string]bool)) {
 		t.Fatalf("expected false for COALESCE with numeric literal")
 	}
-	if !hasNullScalarCallOperandR64Mem(row, "COALESCE(NULL, missing)") {
+	if !hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(NULL, missing)", make(map[string]bool)) {
 		t.Fatalf("expected true for COALESCE with only null cols")
 	}
 }
@@ -1938,8 +1938,8 @@ func TestRound75CovTopup_ExtraR75AndPureHelpers(t *testing.T) {
 	}
 	recCur2 := httptest.NewRecorder()
 	sUnauth.handleSQLCursorFetchR75(recCur2, httptest.NewRequest(http.MethodPost, "/_sql?cursor=missing", nil), "missing", false)
-	if recCur2.Code != http.StatusOK {
-		t.Fatalf("expected 200 empty rows for missing cursor, got %d", recCur2.Code)
+	if recCur2.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing cursor, got %d", recCur2.Code)
 	}
 	if isAnonymousTokenExchangeSegsR75(http.MethodGet, []string{"_security", "oauth2", "token"}) {
 		t.Fatalf("GET should not be anonymous token exchange")

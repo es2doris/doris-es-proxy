@@ -579,9 +579,9 @@ func TestRound70Cov_ErrorPropagation_And_DirectHelpers(t *testing.T) {
 		{"false", "auto", true},
 		{"42", "auto", true},
 	} {
-		_, err := convertProcessorScalarRound60(tc.val, tc.typ)
+		_, err := convertProcessorScalarCycleSafeR87(tc.val, tc.typ, make(map[uintptr]bool), 0, newWalkBudgetR83(), nil)
 		if (err == nil) != tc.want {
-			t.Fatalf("convertProcessorScalarRound60(%v, %s) err=%v wantOK=%v", tc.val, tc.typ, err, tc.want)
+			t.Fatalf("convertProcessorScalarCycleSafeR87(%v, %s) err=%v wantOK=%v", tc.val, tc.typ, err, tc.want)
 		}
 	}
 

@@ -575,7 +575,7 @@ func TestRound80TopF_Round54To62DirectHelpers(t *testing.T) {
 	// round60.go: containerNodeKeyRound60 nil map/slice, validateAcyclicWalkRound60 __parent_map, paths, skip rewrite, duration/distance/bytesize errors
 	_, _ = containerNodeKeyRound60((map[string]any)(nil))
 	_, _ = containerNodeKeyRound60(([]any)(nil))
-	_ = validateAcyclicWalkRound60(map[string]any{"__parent_map": map[string]any{"k": 1}}, map[cycleNodeKeyRound60]bool{}, 0)
+	_ = validateAcyclicWalkBudgetRound60(map[string]any{"__parent_map": map[string]any{"k": 1}}, map[cycleNodeKeyRound60]bool{}, 0, newWalkBudgetR83())
 	_ = hasPathInMapRound60(map[string]any{"a": 1}, []string{"a", "b"})
 	_ = deletePathInMapRound60(map[string]any{"a": 1}, []string{"a", "b"})
 	_ = shouldSkipDynamicGetRewriteRound60("x.get(0)", 1, 8, "x", map[string]any{"x": []any{&ZonedDateTimeVal{}}})

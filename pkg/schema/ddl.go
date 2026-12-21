@@ -269,12 +269,15 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 	if partInterval == "" {
 		s.AutoPartitionInterval = ""
 		s.AutoPartitionColumn = ""
+		s.AutoPartitionDorisColumn = ""
 	} else if partFromIndexedAt {
 		s.AutoPartitionInterval = partInterval
 		s.AutoPartitionColumn = "_indexed_at"
+		s.AutoPartitionDorisColumn = "_indexed_at"
 	} else {
 		s.AutoPartitionInterval = partInterval
 		s.AutoPartitionColumn = partESField
+		s.AutoPartitionDorisColumn = partDorisCol
 	}
 	s.LayoutFinalized = true
 	if len(annCols) > 0 {
@@ -349,6 +352,13 @@ func resolveAutoPartitionSpec(s *IndexSchema, opts DorisDDLOptions) (interval, e
 		if b, ok := s.Fields[candidateField]; ok && b.Kind == StoragePromotedScalar && b.ColumnName != "" &&
 			(b.DorisType == DorisDateTimeV2 || strings.EqualFold(b.ESType, "date") || strings.EqualFold(b.ESType, "date_nanos")) {
 			return interval, candidateField, b.ColumnName, false
+		}
+		if s.AutoPartitionDorisColumn != "" && !strings.EqualFold(s.AutoPartitionDorisColumn, "_indexed_at") {
+			return interval, candidateField, s.AutoPartitionDorisColumn, false
+		}
+		if b, ok := s.Fields[candidateField]; ok && b.Kind == StoragePromotedArray &&
+			(b.DorisType == DorisDateTimeV2 || strings.EqualFold(b.ESType, "date") || strings.EqualFold(b.ESType, "date_nanos")) {
+			return interval, candidateField, FormatDorisColumnName("f__", candidateField, ""), false
 		}
 		// Fallback to _indexed_at ONLY on append-only tables (DUPLICATE KEY, time_series,
 		// logsdb, or `.ds-` data streams). Mutable UNIQUE KEY tables must not partition on
@@ -458,6 +468,10 @@ func GenerateAlterTableDDLWithOptions(oldSchema, newSchema *IndexSchema, opts Do
 				oldB.Kind == StoragePromotedScalar &&
 				b.Kind == StoragePromotedArray &&
 				b.ColumnName == oldB.ColumnName {
+				if newSchema.AutoPartitionDorisColumn == "" &&
+					(strings.TrimSpace(newSchema.AutoPartitionColumn) == k || strings.TrimSpace(oldSchema.AutoPartitionColumn) == k) {
+					newSchema.AutoPartitionDorisColumn = oldB.ColumnName
+				}
 				b.ColumnName = FormatDorisColumnName("f__arr__", k, "")
 				newSchema.Fields[k] = b
 				markRawMappingUpgradedArray(newSchema.RawMapping, k, b.SourceJSONPath)

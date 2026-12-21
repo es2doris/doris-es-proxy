@@ -83,7 +83,7 @@ func TestRound81_ESQL_SQL_EQL_PushdownSoundness(t *testing.T) {
 		t.Fatalf("expected keyword LIKE pushdown ok=true exact=true, got ok=%v exact=%v", okL, exL)
 	}
 	likeJSON, _ := json.Marshal(likeQ)
-	if !strings.Contains(string(likeJSON), `"case_insensitive":false`) || !strings.Contains(string(likeJSON), `"foo?bar*"`) {
+	if !strings.Contains(string(likeJSON), `"case_insensitive":false`) || !strings.Contains(string(likeJSON), `"foo_bar*"`) {
 		t.Fatalf("unexpected EQL LIKE DSL: %s", string(likeJSON))
 	}
 	textLike := &eqlBinExpr{op: "LIKE", left: &eqlFieldExpr{name: "msg"}, right: &eqlLitExpr{val: "hello*"}}

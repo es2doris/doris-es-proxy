@@ -77,6 +77,7 @@ func doR66Track4Req(
 func TestRound66Track4_Cluster16ConformanceFixes(t *testing.T) {
 	t.Parallel()
 	t.Run("voting_config_exclusions_warning_regex", func(t *testing.T) {
+		t.Parallel()
 		_, h := newR66Track4Server(t, "8.15.5")
 		code, hdr, _, raw := doR66Track4Req(t, h, http.MethodPost, "/_cluster/voting_config_exclusions/node_1", "", nil)
 		if code != http.StatusBadRequest {
@@ -97,6 +98,7 @@ func TestRound66Track4_Cluster16ConformanceFixes(t *testing.T) {
 	})
 
 	t.Run("rollup_deprecation_validation_and_sdk_compat", func(t *testing.T) {
+		t.Parallel()
 		_, h := newR66Track4Server(t, "8.15.5")
 		xpackAuth := map[string]string{
 			"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("x_pack_rest_user:x-pack-test-password")),
@@ -160,6 +162,7 @@ func TestRound66Track4_Cluster16ConformanceFixes(t *testing.T) {
 	})
 
 	t.Run("snapshot_recovery_files_recovered", func(t *testing.T) {
+		t.Parallel()
 		runCase := func(esVer string, wantSourceRecovered float64) {
 			t.Helper()
 			srv, h := newR66Track4Server(t, esVer)

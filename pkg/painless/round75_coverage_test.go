@@ -1910,9 +1910,9 @@ func TestRound75_Batch4_Round60_61_62_63_Script(t *testing.T) {
 	_, _ = evalMovingFunctionsStaticRound60("min", []any{[]any{}})
 	_, _ = evalMovingFunctionsStaticRound60("min", []any{[]any{int64(5), int64(2)}})
 	_, _ = evalMovingFunctionsStaticRound60("stdDev", []any{[]any{int64(1)}})
-	_, _ = convertProcessorScalarRound60(nil, "string")
-	_, _ = convertProcessorScalarRound60("bad", "integer")
-	_, _ = convertProcessorScalarRound60(int64(42), "string")
+	_, _ = convertProcessorScalarCycleSafeR87(nil, "string", make(map[uintptr]bool), 0, newWalkBudgetR83(), nil)
+	_, _ = convertProcessorScalarCycleSafeR87("bad", "integer", make(map[uintptr]bool), 0, newWalkBudgetR83(), nil)
+	_, _ = convertProcessorScalarCycleSafeR87(int64(42), "string", make(map[uintptr]bool), 0, newWalkBudgetR83(), nil)
 
 	_, _, _ = (*FieldVal)(nil).docAtRound60(0)
 	_, _, _ = (&FieldVal{Name: "a", Root: map[string]any{"a": []any{1}}, Values: []any{1}}).docAtRound60(5)

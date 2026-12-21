@@ -19,7 +19,11 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
@@ -32,12 +36,13 @@ func FuzzRound86_APIKeyDescriptorIntersectionAndTasksRBAC(f *testing.F) {
 	f.Add("*", ".search-applications*", "read", false)
 	f.Add("app-*", ".kibana*", "manage", true)
 
+	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
+	f.Cleanup(func() { _ = srv.Close(context.Background()) })
+
 	f.Fuzz(func(t *testing.T, ownerPat, reqPat, priv string, reqAR bool) {
 		if len(ownerPat) > 64 || len(reqPat) > 64 || len(priv) > 32 {
 			return
 		}
-		srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{})
-		defer func() { _ = srv.Close(context.Background()) }()
 		ownerRM := []map[string]any{
 			{
 				"indices": []any{
@@ -53,8 +58,17 @@ func FuzzRound86_APIKeyDescriptorIntersectionAndTasksRBAC(f *testing.F) {
 			},
 		}
 		srv.mu.RLock()
-		_ = srv.intersectRoleDescriptorsWithOwnerLockedR68(reqRD, ownerRM)
-		_ = srv.roleDescriptorsExceedRoleMapsLockedR69(reqRD, ownerRM)
+		inter := srv.intersectRoleDescriptorsWithOwnerLockedR68(reqRD, ownerRM)
+		if len(inter) > 0 {
+			interMap := make(map[string]any, len(inter))
+			for i, rm := range inter {
+				interMap[strconv.Itoa(i)] = rm
+			}
+			if srv.roleDescriptorsExceedRoleMapsLockedR69(interMap, ownerRM) {
+				srv.mu.RUnlock()
+				t.Fatalf("intersected role descriptors exceeded owner role maps: ownerPat=%q reqPat=%q priv=%q reqAR=%v inter=%#v", ownerPat, reqPat, priv, reqAR, inter)
+			}
+		}
 		srv.mu.RUnlock()
 	})
 }
@@ -88,14 +102,43 @@ func FuzzRound86_BackfillCursorStreamLoadStateAndCacheGenFence(f *testing.F) {
 	f.Add(`{"_id":"1","_routing":""}`, "2 quarters", "a % b * c")
 	f.Add(`not-json`, "1d", "10 / 2 * 3")
 	f.Add(`{"_id":"2","_routing":"r2"}`, "500milliseconds", "CASE WHEN 'a''b' = 'x' THEN a * b ELSE c END / b")
+	f.Add(`{"Status":"Label Already Exists","ExistingJobStatus":"PRECOMMITTED","Message":"dup"}`, "1h", "CASE WHEN x = 'a\\\\' THEN 2 ELSE 3 END * 4")
 
 	f.Fuzz(func(t *testing.T, rawJSON, interval, expr string) {
 		if len(rawJSON) > 256 || len(interval) > 32 || len(expr) > 128 {
 			return
 		}
-		_ = bytesHasTopLevelNonEmptyRoutingR86([]byte(rawJSON))
+		gotRouting := bytesHasTopLevelNonEmptyRoutingR86([]byte(rawJSON))
+		var parsed map[string]any
+		if json.Unmarshal([]byte(rawJSON), &parsed) == nil && parsed != nil {
+			if rs, ok := parsed["_routing"].(string); ok {
+				want := strings.TrimSpace(rs) != ""
+				if gotRouting != want {
+					t.Fatalf("bytesHasTopLevelNonEmptyRoutingR86(%q) = %v, want %v", rawJSON, gotRouting, want)
+				}
+			}
+		}
 		_, _, _ = parseBucketDateIntervalR74(interval)
-		_, _, _ = splitTopLevelMulDivModR86(expr)
+		_, parts, okSplit := splitTopLevelMulDivModR86(expr)
+		if okSplit && len(parts) > 0 {
+			for _, p := range parts {
+				if strings.Count(p, "'")%2 != 0 && !strings.Contains(expr, `\'`) && !strings.Contains(p, `\'`) {
+					// Best-effort quote balance guard only for unescaped single-quote inputs.
+					if strings.Count(expr, "'")%2 == 0 && !strings.Contains(expr, "\\") {
+						t.Fatalf("splitTopLevelMulDivModR86 split inside quotes for %q -> %#v", expr, parts)
+					}
+				}
+			}
+		}
 		_ = evalNumericExprMemoR85(map[string]any{"a": 10.0, "b": 3.0, "c": 2.0}, expr, 0, newMemExprEvalMemoR85())
+		var slResp streamLoadResponse
+		_ = json.Unmarshal([]byte(rawJSON), &slResp)
+		cache := newBM25CorpusCacheR67()
+		gen0 := cache.invalidationGen.Load()
+		cache.invalidateTable("db", "tbl")
+		cache.markOverRowCapWithGen("db\x00tbl\x00all", 999, time.Now(), gen0, true)
+		if _, hit := cache.getOverRowCap("db\x00tbl\x00all", time.Now()); hit {
+			t.Fatalf("stale invalidationGen write must be rejected")
+		}
 	})
 }

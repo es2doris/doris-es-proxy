@@ -1357,6 +1357,196 @@ func fieldEntryHasCaretBoostR85(fields []string) bool {
 	return false
 }
 
+func QueryCanUseNativeDorisScoreForSchemaR88(req *esast.SearchRequest, idxSchema *schema.IndexSchema) bool {
+	if idxSchema == nil || !QueryCanUseNativeDorisScoreR86(req) {
+		return false
+	}
+	return querySupportsNativeDorisScoreForSchemaR88(req.Query, idxSchema)
+}
+
+func hasNonZeroFuzzinessR88(f any) bool {
+	if f == nil {
+		return false
+	}
+	switch tv := f.(type) {
+	case string:
+		s := strings.TrimSpace(tv)
+		return s != "" && s != "0"
+	case float64:
+		return tv != 0
+	case int:
+		return tv != 0
+	case int64:
+		return tv != 0
+	case json.Number:
+		s := strings.TrimSpace(tv.String())
+		return s != "" && s != "0"
+	default:
+		return true
+	}
+}
+
+func isDorisNativeAnalyzerR88(idxSchema *schema.IndexSchema, effAnalyzer string) bool {
+	an := strings.ToLower(strings.TrimSpace(effAnalyzer))
+	if an == "" {
+		return true
+	}
+	if idxSchema != nil && idxSchema.AnalysisConfig != nil {
+		if _, isCustom := idxSchema.AnalysisConfig.AnalyzerDefs[effAnalyzer]; isCustom {
+			return false
+		}
+		if _, isCustom := idxSchema.AnalysisConfig.AnalyzerDefs[an]; isCustom {
+			return false
+		}
+	}
+	switch an {
+	case "standard", "simple", "english", "stop":
+		return true
+	default:
+		return false
+	}
+}
+
+func isDorisNativeScoreFieldR88(idxSchema *schema.IndexSchema, rawField, explicitAnalyzer string, queryVal any) bool {
+	field := strings.TrimSpace(strings.SplitN(rawField, "^", 2)[0])
+	if field == "" || strings.Contains(field, "*") {
+		return false
+	}
+	if field == "_all_text" {
+		return isDorisNativeAnalyzerR88(idxSchema, explicitAnalyzer)
+	}
+	if idxSchema == nil {
+		return false
+	}
+	b := idxSchema.ResolveEffectiveField(field, strings.HasSuffix(field, ".keyword"))
+	if b.NotIndexed || b.EnabledFalse || b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" {
+		return false
+	}
+	if b.DorisType != schema.DorisString && !schema.IsTextLikeESType(b.ESType) {
+		return false
+	}
+	if isExactKeywordField(field, b) {
+		return false
+	}
+	effAn := strings.TrimSpace(explicitAnalyzer)
+	if effAn == "" {
+		effAn = effectiveFieldSearchAnalyzer(b)
+	}
+	if !isDorisNativeAnalyzerR88(idxSchema, effAn) {
+		return false
+	}
+	if queryVal != nil && (effAn == "" || strings.EqualFold(effAn, "standard")) {
+		qStr := fmt.Sprintf("%v", queryVal)
+		if hasInternalUnderscoreToken(TokenizeByAnalyzer(qStr, effAn)) {
+			return false
+		}
+	}
+	return true
+}
+
+func querySupportsNativeDorisScoreForSchemaR88(q *esast.Query, idxSchema *schema.IndexSchema) bool {
+	if q == nil {
+		return true
+	}
+	for field, m := range q.Match {
+		if hasNonZeroFuzzinessR88(m.Fuzziness) || !isDorisNativeScoreFieldR88(idxSchema, field, m.Analyzer, m.Query) {
+			return false
+		}
+	}
+	for field, p := range q.MatchPhrase {
+		if !isDorisNativeScoreFieldR88(idxSchema, field, p.Analyzer, nil) {
+			return false
+		}
+	}
+	for field, p := range q.MatchPhrasePrefix {
+		if !isDorisNativeScoreFieldR88(idxSchema, field, p.Analyzer, nil) {
+			return false
+		}
+	}
+	for field, m := range q.MatchBoolPrefix {
+		if hasNonZeroFuzzinessR88(m.Fuzziness) || !isDorisNativeScoreFieldR88(idxSchema, field, m.Analyzer, m.Query) {
+			return false
+		}
+	}
+	for field, m := range q.Common {
+		if !isDorisNativeScoreFieldR88(idxSchema, field, m.Analyzer, m.Query) {
+			return false
+		}
+	}
+	if q.MultiMatch != nil {
+		if hasNonZeroFuzzinessR88(q.MultiMatch.Fuzziness) || len(q.MultiMatch.Fields) == 0 {
+			return false
+		}
+		for _, f := range q.MultiMatch.Fields {
+			if !isDorisNativeScoreFieldR88(idxSchema, f, q.MultiMatch.Analyzer, q.MultiMatch.Query) {
+				return false
+			}
+		}
+	}
+	if q.CombinedFields != nil {
+		if len(q.CombinedFields.Fields) == 0 {
+			return false
+		}
+		for _, f := range q.CombinedFields.Fields {
+			if !isDorisNativeScoreFieldR88(idxSchema, f, "", q.CombinedFields.Query) {
+				return false
+			}
+		}
+	}
+	if q.QueryString != nil {
+		if hasNonZeroFuzzinessR88(q.QueryString.Fuzziness) || strings.Contains(q.QueryString.Query, "~") {
+			return false
+		}
+		fields := q.QueryString.Fields
+		if len(fields) == 0 && q.QueryString.DefaultField != "" {
+			fields = []string{q.QueryString.DefaultField}
+		}
+		if len(fields) == 0 {
+			return false
+		}
+		for _, f := range fields {
+			if !isDorisNativeScoreFieldR88(idxSchema, f, q.QueryString.Analyzer, nil) {
+				return false
+			}
+		}
+	}
+	if q.SimpleQueryString != nil {
+		if hasNonZeroFuzzinessR88(q.SimpleQueryString.Fuzziness) || strings.Contains(q.SimpleQueryString.Query, "~") {
+			return false
+		}
+		fields := q.SimpleQueryString.Fields
+		if len(fields) == 0 && q.SimpleQueryString.DefaultField != "" {
+			fields = []string{q.SimpleQueryString.DefaultField}
+		}
+		if len(fields) == 0 {
+			return false
+		}
+		for _, f := range fields {
+			if !isDorisNativeScoreFieldR88(idxSchema, f, q.SimpleQueryString.Analyzer, nil) {
+				return false
+			}
+		}
+	}
+	if q.Wrapper != nil && q.Wrapper.Decoded != nil {
+		if !querySupportsNativeDorisScoreForSchemaR88(q.Wrapper.Decoded, idxSchema) {
+			return false
+		}
+	}
+	if q.Bool != nil {
+		for i := range q.Bool.Must {
+			if !querySupportsNativeDorisScoreForSchemaR88(&q.Bool.Must[i], idxSchema) {
+				return false
+			}
+		}
+		for i := range q.Bool.Should {
+			if !querySupportsNativeDorisScoreForSchemaR88(&q.Bool.Should[i], idxSchema) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func QueryCanUseNativeDorisScoreR86(req *esast.SearchRequest) bool {
 	if req == nil || req.Query == nil {
 		return false
@@ -1398,8 +1588,21 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 			return true
 		}
 	}
-	if q.MultiMatch != nil && (nonUnitBoostR83(q.MultiMatch.Boost) || fieldEntryHasCaretBoostR85(q.MultiMatch.Fields)) {
-		return true
+	if q.MultiMatch != nil {
+		if nonUnitBoostR83(q.MultiMatch.Boost) || fieldEntryHasCaretBoostR85(q.MultiMatch.Fields) || q.MultiMatch.TieBreaker != nil {
+			return true
+		}
+		mmType := strings.ToLower(strings.TrimSpace(q.MultiMatch.Type))
+		if mmType == "" || mmType == "best_fields" || mmType == "cross_fields" {
+			if len(q.MultiMatch.Fields) > 1 {
+				return true
+			}
+			for _, f := range q.MultiMatch.Fields {
+				if strings.Contains(f, "*") {
+					return true
+				}
+			}
+		}
 	}
 	if q.CombinedFields != nil && (nonUnitBoostR83(q.CombinedFields.Boost) || fieldEntryHasCaretBoostR85(q.CombinedFields.Fields)) {
 		return true
@@ -1418,10 +1621,10 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 			}
 		}
 	}
-	if q.QueryString != nil && (nonUnitBoostR83(q.QueryString.Boost) || fieldEntryHasCaretBoostR85(q.QueryString.Fields) || strings.Contains(q.QueryString.Query, "^")) {
+	if q.QueryString != nil && (nonUnitBoostR83(q.QueryString.Boost) || q.QueryString.TieBreaker != nil || fieldEntryHasCaretBoostR85(q.QueryString.Fields) || strings.Contains(q.QueryString.Query, "^")) {
 		return true
 	}
-	if q.SimpleQueryString != nil && (nonUnitBoostR83(q.SimpleQueryString.Boost) || fieldEntryHasCaretBoostR85(q.SimpleQueryString.Fields) || strings.Contains(q.SimpleQueryString.Query, "^")) {
+	if q.SimpleQueryString != nil && (nonUnitBoostR83(q.SimpleQueryString.Boost) || q.SimpleQueryString.TieBreaker != nil || fieldEntryHasCaretBoostR85(q.SimpleQueryString.Fields) || strings.Contains(q.SimpleQueryString.Query, "^")) {
 		return true
 	}
 	for _, m := range q.Match {
@@ -1515,6 +1718,20 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 				return true
 			}
 		}
+		if len(q.Bool.Should) > 1 {
+			hasFT := false
+			hasNonFT := false
+			for i := range q.Bool.Should {
+				if queryContainsFulltextMatchR86(&q.Bool.Should[i]) {
+					hasFT = true
+				} else {
+					hasNonFT = true
+				}
+				if hasFT && hasNonFT {
+					return true
+				}
+			}
+		}
 		for i := range q.Bool.Should {
 			if queryHasCustomScoringWrapperR83(&q.Bool.Should[i]) {
 				return true
@@ -1568,6 +1785,15 @@ func queryContainsFulltextMatchR86(q *esast.Query) bool {
 				return true
 			}
 		}
+	}
+	if q.FunctionScore != nil && q.FunctionScore.Query != nil {
+		return queryContainsFulltextMatchR86(q.FunctionScore.Query)
+	}
+	if q.ScriptScore != nil && q.ScriptScore.Query != nil {
+		return queryContainsFulltextMatchR86(q.ScriptScore.Query)
+	}
+	if q.Pinned != nil && q.Pinned.Organic != nil {
+		return queryContainsFulltextMatchR86(q.Pinned.Organic)
 	}
 	if q.ConstantScore != nil {
 		return queryContainsFulltextMatchR86(&q.ConstantScore.Filter)

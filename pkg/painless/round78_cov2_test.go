@@ -896,8 +896,8 @@ func TestRound78TopupD_Round57To60HelpersAndEdgePaths(t *testing.T) {
 	if _, ok := containerNodeKeyRound60(map[string]any(nil)); ok {
 		t.Fatal("expected false key for nil map")
 	}
-	if err := validateAcyclicWalkRound60(map[string]any{"__parent_map": map[string]any{}}, map[cycleNodeKeyRound60]bool{}, 0); err != nil {
-		t.Fatalf("validateAcyclicWalkRound60 err=%v", err)
+	if err := validateAcyclicWalkBudgetRound60(map[string]any{"__parent_map": map[string]any{}}, map[cycleNodeKeyRound60]bool{}, 0, newWalkBudgetR83()); err != nil {
+		t.Fatalf("validateAcyclicWalkBudgetRound60 err=%v", err)
 	}
 	if h := computeJavaHashCodeCycleSafeRound60(nil, nil, 0, nil); h != 0 {
 		t.Fatalf("expected 0 hash for nil, got %d", h)
@@ -1429,11 +1429,11 @@ func TestRound78TopupD_Round60PureHelpers20Plus(t *testing.T) {
 	if _, ok := resolveIngestTargetMapRound60(123, "x", nil); ok {
 		t.Fatal("expected false for int target map")
 	}
-	if v, err := convertProcessorScalarRound60(int64(5), "long"); err != nil || v != int64(5) {
-		t.Fatalf("convertProcessorScalarRound60(5, long) got %v %v", v, err)
+	if v, err := convertProcessorScalarCycleSafeR87(int64(5), "long", make(map[uintptr]bool), 0, newWalkBudgetR83(), nil); err != nil || v != int64(5) {
+		t.Fatalf("convertProcessorScalarCycleSafeR87(5, long) got %v %v", v, err)
 	}
-	if v := normalizeJSONNumbersRound60(json.Number("not-a-num")); v != "not-a-num" {
-		t.Fatalf("normalizeJSONNumbersRound60 invalid got %v", v)
+	if v, err := normalizeJSONNumbersBoundedR87(json.Number("not-a-num"), newWalkBudgetR83(), nil, "test"); err != nil || v != "not-a-num" {
+		t.Fatalf("normalizeJSONNumbersBoundedR87 invalid got %v %v", v, err)
 	}
 	if _, err := evalCommunityIDProcessorRound60([]any{"1.2.3.4"}); err == nil {
 		t.Fatal("expected error for community_id <2 args")

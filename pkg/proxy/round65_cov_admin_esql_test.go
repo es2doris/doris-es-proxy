@@ -642,11 +642,11 @@ func TestRound65CovAdminESQL_ESQLFunctionsStagesAndSimulate(t *testing.T) {
 		{"MV_DEDUPE", []any{[]any{nil, "x"}}, true},
 		{"MV_SORT", []any{nil}, false},
 		{"MV_SLICE", []any{nil, 0}, false},
-		{"MV_SLICE", []any{[]any{}, 0}, true},
+		{"MV_SLICE", []any{[]any{}, 0}, false},
 		{"MV_SLICE", []any{[]any{"a", "b"}, "bad"}, false},
 		{"MV_SLICE", []any{[]any{"a", "b", "c"}, int64(-2), int64(-1)}, true},
-		{"MV_SLICE", []any{[]any{"a", "b"}, int64(5), int64(1)}, true},
-		{"MV_SLICE", []any{[]any{"a", "b"}, int64(0), int64(0)}, true},
+		{"MV_SLICE", []any{[]any{"a", "b"}, int64(5), int64(1)}, false},
+		{"MV_SLICE", []any{[]any{"a", "b"}, int64(0), int64(0)}, false},
 		{"DATE_EXTRACT", []any{nil, "2026-01-01T00:00:00Z"}, false},
 		{"DATE_EXTRACT", []any{"year", "bad"}, false},
 		{"DATE_EXTRACT", []any{"month", "2026-03-01T01:02:03.456Z"}, true},
@@ -1157,7 +1157,7 @@ func TestRound65CovAdminESQL_SpatialUnindexedAndILM(t *testing.T) {
 		"shape": map[string]any{"type": "point", "coordinates": []any{-74.0, 40.7}},
 		"items": []any{map[string]any{"loc": map[string]any{"lat": 40.7, "lon": -74.0}}},
 	}
-	if !evalDocWithSpatialFallbackR64(spSchema, docSpatial, nil) {
+	if !evalDocWithSpatialFallbackWithServerR77(nil, spSchema, docSpatial, nil) {
 		t.Fatalf("expected true for nil spatial query")
 	}
 	bbox := &esast.Query{GeoBoundingBox: &esast.GeoBoundingBoxQuery{Field: "loc", Top: 41, Left: -75, Bottom: 40, Right: -73}}
@@ -1179,11 +1179,11 @@ func TestRound65CovAdminESQL_SpatialUnindexedAndILM(t *testing.T) {
 		{Pinned: &esast.PinnedQuery{IDs: []string{"d1"}, Organic: gshape}},
 		{Pinned: &esast.PinnedQuery{IDs: []string{"other"}, Organic: gshape}},
 	} {
-		if !evalDocWithSpatialFallbackR64(spSchema, docSpatial, q) {
+		if !evalDocWithSpatialFallbackWithServerR77(nil, spSchema, docSpatial, q) {
 			t.Fatalf("expected true for spatial query %+v", q)
 		}
 	}
-	if evalDocWithSpatialFallbackR64(spSchema, map[string]any{"shape": []any{}}, &esast.Query{Exists: &esast.ExistsQuery{Field: "shape"}}) {
+	if evalDocWithSpatialFallbackWithServerR77(nil, spSchema, map[string]any{"shape": []any{}}, &esast.Query{Exists: &esast.ExistsQuery{Field: "shape"}}) {
 		t.Fatalf("expected false for empty slice geo_shape exists")
 	}
 

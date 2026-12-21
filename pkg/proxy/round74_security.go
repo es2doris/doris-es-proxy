@@ -310,13 +310,6 @@ func flsRuleAllowsIntervalsRuleR84(ir *esast.IntervalsRule, fls flsRuleR68) bool
 	return true
 }
 
-func flsAllowsScriptSourceR84(src string, fls flsRuleR68) bool {
-	if !flsRuleIsActiveR78(fls) || strings.TrimSpace(src) == "" {
-		return true
-	}
-	return false
-}
-
 func flsRuleAllowsFieldR74(field string, rule flsRuleR68) bool {
 	if field == "" {
 		return true

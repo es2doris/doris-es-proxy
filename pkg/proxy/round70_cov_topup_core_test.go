@@ -563,45 +563,50 @@ func TestRound70CovTopup_Core_IngestProcessorsAndSimulate(t *testing.T) {
 			"on_failure": []any{map[string]any{"drop": map[string]any{}}},
 		}},
 	}
-	_, dropped, err := runIngestProcessorList(s, listDoc, procs, 0, &trace)
+	steps := 0
+	_, dropped, err := runIngestProcessorListBudgetedR81(s, listDoc, procs, 0, &trace, &steps)
 	if err != nil || !dropped {
-		t.Fatalf("runIngestProcessorList drop in on_failure unexpected: dropped=%v err=%v", dropped, err)
+		t.Fatalf("runIngestProcessorListBudgetedR81 drop in on_failure unexpected: dropped=%v err=%v", dropped, err)
 	}
-	// Terminate and reroute inside runIngestProcessorList on_failure
+	// Terminate and reroute inside runIngestProcessorListBudgetedR81 on_failure
 	termDoc := map[string]any{}
-	_, _, err = runIngestProcessorList(s, termDoc, []any{
+	steps = 0
+	_, _, err = runIngestProcessorListBudgetedR81(s, termDoc, []any{
 		map[string]any{"fail": map[string]any{
 			"message":    "term",
 			"on_failure": []any{map[string]any{"terminate": map[string]any{}}},
 		}},
-	}, 0, nil)
+	}, 0, nil, &steps)
 	if err != nil {
 		t.Fatalf("terminate in on_failure unexpected err: %v", err)
 	}
 	rerouteDoc := map[string]any{}
-	_, _, err = runIngestProcessorList(s, rerouteDoc, []any{
+	steps = 0
+	_, _, err = runIngestProcessorListBudgetedR81(s, rerouteDoc, []any{
 		map[string]any{"fail": map[string]any{
 			"message":    "rr",
 			"on_failure": []any{map[string]any{"reroute": map[string]any{"destination": "other_idx"}}},
 		}},
-	}, 0, nil)
+	}, 0, nil, &steps)
 	if err != nil {
 		t.Fatalf("reroute in on_failure unexpected err: %v", err)
 	}
 	// on_failure failing with error
-	_, _, err = runIngestProcessorList(s, map[string]any{}, []any{
+	steps = 0
+	_, _, err = runIngestProcessorListBudgetedR81(s, map[string]any{}, []any{
 		map[string]any{"fail": map[string]any{
 			"message":    "f1",
 			"on_failure": []any{map[string]any{"fail": map[string]any{"message": "f2"}}},
 		}},
-	}, 0, nil)
+	}, 0, nil, &steps)
 	if err == nil {
 		t.Fatalf("expected error from failing on_failure")
 	}
 	// ignore_failure without _ingest
-	_, _, err = runIngestProcessorList(s, map[string]any{}, []any{
+	steps = 0
+	_, _, err = runIngestProcessorListBudgetedR81(s, map[string]any{}, []any{
 		map[string]any{"fail": map[string]any{"message": "f_ign", "ignore_failure": true}},
-	}, 0, nil)
+	}, 0, nil, &steps)
 	if err != nil {
 		t.Fatalf("ignore_failure without _ingest failed: %v", err)
 	}

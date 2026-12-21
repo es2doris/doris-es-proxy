@@ -120,6 +120,33 @@ func resolvePushdownRangeFieldR72(col string, lit any, colTypes map[string]strin
 	return "", false
 }
 
+func convertEQLWildcardToLuceneR88(pat string) string {
+	var b strings.Builder
+	b.Grow(len(pat) + 4)
+	escaped := false
+	for i := 0; i < len(pat); i++ {
+		ch := pat[i]
+		if escaped {
+			if ch == '*' || ch == '?' || ch == '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		switch ch {
+		case '\\':
+			escaped = true
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	if escaped {
+		b.WriteString(`\\`)
+	}
+	return b.String()
+}
+
 func convertLikeToLuceneWildcardR72(pat string, treatGlobWildcards bool) string {
 	var b strings.Builder
 	b.Grow(len(pat) + 4)
@@ -535,7 +562,7 @@ func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
 		if t.kind == esqlTokOp && (t.str == "==" || t.str == "=" || t.str == "!=" || t.str == "<" || t.str == "<=" || t.str == ">" || t.str == ">=") {
 			p.next()
 			rv, okR := p.parseScalarLiteral()
-			if !okR {
+			if !okR || t.str == "!=" {
 				return nil, false
 			}
 			return buildComparisonDSLPredicateR72(col, t.str, rv, p.summary.colTypes)
@@ -559,6 +586,9 @@ func (p *esqlPushdownParserR72) parsePredicate() (any, bool) {
 				return nil, false
 			}
 			revOp := reverseComparisonOpR72(t.str)
+			if revOp == "!=" {
+				return nil, false
+			}
 			return buildComparisonDSLPredicateR72(colR, revOp, litL, p.summary.colTypes)
 		}
 	}

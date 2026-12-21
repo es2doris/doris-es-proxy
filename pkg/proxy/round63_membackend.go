@@ -2122,10 +2122,6 @@ func hasNullArithmeticOperandMemoR63MemRowR85(row map[string]any, expr string, m
 	return res
 }
 
-func hasNullScalarCallOperandR64Mem(row map[string]any, trimmed string) bool {
-	return hasNullScalarCallOperandMemoR64Mem(row, trimmed, make(map[string]bool))
-}
-
 func hasNullScalarCallOperandMemoR64Mem(row map[string]any, trimmed string, memo map[string]bool) bool {
 	return hasNullScalarCallOperandMemoR64MemRowR85(row, trimmed, memo, 0, newMemExprEvalMemoR85())
 }

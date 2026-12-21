@@ -324,13 +324,13 @@ func TestRound84Cov_MembackendHelpers(t *testing.T) {
 	if got := memEvalFromUnixtime(map[string]any{"x": -0.0000000001}, "x"); got == nil {
 		t.Fatalf("expected non-nil negative sub-second from_unixtime")
 	}
-	if got := memEvalConvertTZ(map[string]any{"d": "bad"}, "d", "'UTC'", "'UTC'"); got != nil {
+	if got := memEvalConvertTZMemoR85(map[string]any{"d": "bad"}, "d", "'UTC'", "'UTC'", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil convert_tz")
 	}
-	if got := memEvalDateTrunc(map[string]any{"d": "bad"}, "'day'", "d"); got != nil {
+	if got := memEvalDateTruncMemoR85(map[string]any{"d": "bad"}, "'day'", "d", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil date_trunc")
 	}
-	if got := memEvalMicrosecond(map[string]any{"d": "bad"}, "d"); got != nil {
+	if got := memEvalMicrosecondMemoR85(map[string]any{"d": "bad"}, "d", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil microsecond")
 	}
 	if got := memEvalDaysAddR79(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1 + 1"); got == nil {
@@ -482,8 +482,8 @@ func TestRound84Cov_MembackendHelpers(t *testing.T) {
 		t.Fatalf("expected empty bucket key")
 	}
 	cRows := []AggRow{{BucketKey: "2"}, {BucketKey: "10"}, {BucketKey: "a"}}
-	sortMemCompositeBucketsR80(cRows, "bucket_key ASC")
-	sortMemCompositeBucketsR80(cRows, "bucket_key DESC")
+	sortMemCompositeBucketsWithPrefixR87(cRows, "bucket_key ASC", false)
+	sortMemCompositeBucketsWithPrefixR87(cRows, "bucket_key DESC", false)
 	_ = finalizeMemTermsBucketsR79(func(r []AggRow) []AggRow { return r }, "t", map[string]int64{"a": 2, "b": 1}, "", "bucket_key ASC", 10)
 	if v := computeWeightedQuantile([]memWeightedVal{{v: 42, w: 1}}, 1, 0.5); v != 42 {
 		t.Fatalf("expected 42, got %v", v)
@@ -1687,7 +1687,7 @@ func TestRound84Cov_Batch3_MemAggsR62R63(t *testing.T) {
 }
 
 func sortMemCompositeBucketsCopy(rows []AggRow) []AggRow {
-	sortMemCompositeBucketsR80(rows, "bucket_key ASC")
+	sortMemCompositeBucketsWithPrefixR87(rows, "bucket_key ASC", false)
 	return rows
 }
 

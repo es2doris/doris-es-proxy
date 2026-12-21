@@ -267,17 +267,17 @@ func TestRound60Coverage_ScorecardAndDirectories(t *testing.T) {
 		t.Fatalf("unexpected ScoreSuiteFS result: %+v, err=%v", scFS, err)
 	}
 
-	// executeScoredSection panic recovery & setup skip inside executeScoredSection
+	// executeScoredSectionWithCleanup panic recovery & setup skip
 	panicHandler := func() http.Handler { panic("synthetic handler panic") }
-	if skipped, pErr := executeScoredSection(panicHandler, "7.17.0", nil, nil, &SpecDocument{}, SpecSection{Name: "p"}); skipped || pErr == nil || !strings.Contains(pErr.Error(), "panic:") {
+	if skipped, pErr := executeScoredSectionWithCleanup(panicHandler, nil, "7.17.0", nil, nil, &SpecDocument{}, SpecSection{Name: "p"}); skipped || pErr == nil || !strings.Contains(pErr.Error(), "panic:") {
 		t.Fatalf("expected recovered panic error, got skipped=%v, err=%v", skipped, pErr)
 	}
 	setupSkipDoc, err := ParseSpecFile("---\nsetup:\n  - skip:\n      version: all\n      reason: skip in setup\n")
 	if err != nil {
 		t.Fatalf("ParseSpecFile setupSkipDoc failed: %v", err)
 	}
-	if skipped, sErr := executeScoredSection(stubHandler, "7.17.0", nil, nil, setupSkipDoc, SpecSection{Name: "s"}); !skipped || sErr != nil {
-		t.Fatalf("expected setup skip inside executeScoredSection, got skipped=%v, err=%v", skipped, sErr)
+	if skipped, sErr := executeScoredSectionWithCleanup(stubHandler, nil, "7.17.0", nil, nil, setupSkipDoc, SpecSection{Name: "s"}); !skipped || sErr != nil {
+		t.Fatalf("expected setup skip inside executeScoredSectionWithCleanup, got skipped=%v, err=%v", skipped, sErr)
 	}
 
 	// FormatMarkdown & WriteJSON edge cases

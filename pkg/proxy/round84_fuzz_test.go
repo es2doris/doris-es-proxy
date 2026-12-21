@@ -18,7 +18,9 @@
 package proxy
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 )
@@ -32,11 +34,10 @@ func FuzzRound84_SecurityRBACDLSFLSRuntimeShadowing(f *testing.F) {
 			return
 		}
 		fls := flsRuleR68{hasGrant: true, grants: []string{grantPat}, excepts: []string{exceptPat}}
-		_ = flsRuleAllowsFieldR74(field, fls)
-		if flsAllowsScriptSourceR84("doc['secret'].value", fls) {
-			t.Fatalf("active FLS must never allow direct script source")
+		if exceptPat != "" && grantPat == "*" && flsRuleAllowsFieldR74(exceptPat, fls) {
+			t.Fatalf("FLS deny-wins violated for exceptPat=%q", exceptPat)
 		}
-		_ = flsRuleAllowsIntervalsRuleR84(&esast.IntervalsRule{
+		if flsRuleIsActiveR78(fls) && flsRuleAllowsIntervalsRuleR84(&esast.IntervalsRule{
 			Match: &esast.IntervalsMatch{
 				Query:    "x",
 				UseField: field,
@@ -44,7 +45,12 @@ func FuzzRound84_SecurityRBACDLSFLSRuntimeShadowing(f *testing.F) {
 					Script: &esast.ScriptSpec{Source: scriptSrc},
 				},
 			},
-		}, fls)
+		}, fls) {
+			t.Fatalf("active FLS must deny IntervalsFilter.Script")
+		}
+		if utf8.ValidString(field) && field != "" && strings.TrimSpace(field) == field && !strings.ContainsAny(field, ".*?") && !queryUsesRuntimeFieldR77(&esast.Query{Term: map[string]esast.TermEntry{field: {Value: "v"}}}, map[string]struct{}{field: {}}) {
+			t.Fatalf("expected queryUsesRuntimeFieldR77=true for runtime field %q", field)
+		}
 		_ = resolveCommaDateMathTokensR62Search(dateMath)
 		_ = queryUsesRuntimeFieldR77(&esast.Query{
 			Term: map[string]esast.TermEntry{field: {Value: "v"}},

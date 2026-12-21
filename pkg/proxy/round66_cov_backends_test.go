@@ -384,7 +384,7 @@ func TestRound66CovBackends_MemBackendEvalAndSQLHelpers(t *testing.T) {
 	if got := memEvalFromUnixtime(row, "`missing`"); got != nil {
 		t.Fatalf("expected nil for missing col, got %v", got)
 	}
-	if got := memEvalConvertTZ(row, "`ts`", "'America/New_York'", "'UTC'"); got == nil {
+	if got := memEvalConvertTZMemoR85(row, "`ts`", "'America/New_York'", "'UTC'", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatal("expected non-nil memEvalConvertTZ on DST spring-forward gap")
 	}
 	for _, tc := range []struct {
@@ -399,11 +399,11 @@ func TestRound66CovBackends_MemBackendEvalAndSQLHelpers(t *testing.T) {
 		{"`ts`", "'quarter'", "2026-01-01 00:00:00.000000"},
 		{"`ts`", "'year'", "2026-01-01 00:00:00.000000"},
 	} {
-		if got := memEvalDateTrunc(row, tc.a0, tc.a1); got != tc.want {
-			t.Fatalf("memEvalDateTrunc(%s,%s) = %v, want %s", tc.a0, tc.a1, got, tc.want)
+		if got := memEvalDateTruncMemoR85(row, tc.a0, tc.a1, 0, newMemExprEvalMemoR85()); got != tc.want {
+			t.Fatalf("memEvalDateTruncMemoR85(%s,%s, 0, newMemExprEvalMemoR85()) = %v, want %s", tc.a0, tc.a1, got, tc.want)
 		}
 	}
-	if got := memEvalDateTrunc(row, "`ts`", "'invalid'"); got != nil {
+	if got := memEvalDateTruncMemoR85(row, "`ts`", "'invalid'", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil on invalid date_trunc unit, got %v", got)
 	}
 	if got := memEvalSecondsAdd(row, "`ts`", "`sec_off`"); got != "2026-03-08 02:31:00.123456" {

@@ -1028,11 +1028,11 @@ func TestRound71Wave4_ShredderFinalTailEdges(t *testing.T) {
 	_ = extractScalarValue(map[string]any{"a": map[string]any{"b": 1}}, []string{"a", "b"})
 	_ = extractScalarValue(123, []string{"a"})
 
-	// mergeVariantValue, normalizeVariantDocSlice, deletePathInMap, docHasExplicitFieldPath
-	_ = mergeVariantValue(nil, 42)
-	_ = mergeVariantValue(map[string]any{"a": 1}, map[string]any{"b": 2})
-	_ = mergeVariantValue("scalar", nil)
-	_, _ = normalizeVariantDocSlice([]any{map[string]any{"k": "v"}}, idx, "dyn")
+	// mergeVariantValueWithDepth, normalizeVariantDocSliceWithDepth, deletePathInMap, docHasExplicitFieldPath
+	_, _ = mergeVariantValueWithDepth(nil, 42, 1, maxVariantNormalizeDepth)
+	_, _ = mergeVariantValueWithDepth(map[string]any{"a": 1}, map[string]any{"b": 2}, 1, maxVariantNormalizeDepth)
+	_, _ = mergeVariantValueWithDepth("scalar", nil, 1, maxVariantNormalizeDepth)
+	_, _, _ = normalizeVariantDocSliceWithDepth([]any{map[string]any{"k": "v"}}, idx, "dyn", 1, maxVariantNormalizeDepth)
 	m := map[string]any{"a": map[string]any{"b": 1}}
 	_ = deletePathInMap(m, []string{"a", "b"})
 	_ = deletePathInMap(m, []string{"missing", "x"})

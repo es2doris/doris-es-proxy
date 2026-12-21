@@ -969,6 +969,10 @@ func (s *Server) handleGetIndexR62Search(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	targets, ok = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read", "view_index_metadata", "manage"})
+	if !ok {
+		return
+	}
 	flsRules := s.resolveFLSRulesForRequestR70(r.WithContext(withRequestedTargetCtxR71(r.Context(), rawIndex)), targets)
 	wantAliases, wantMappings, wantSettings, hasFeatureFilter := parseIndexGetFeaturesR62Search(r, pathFeatureSeg)
 	human := isTruthyBoolQueryParam(r, "human")

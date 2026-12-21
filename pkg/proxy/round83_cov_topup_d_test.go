@@ -622,8 +622,8 @@ func TestRound83TopupD_R57ESQLEQL(t *testing.T) {
 	}
 	if got, ok := evalESQLFuncRound57("MV_SLICE", []any{[]any{"a", "b", "c"}, int64(-10), int64(1)}); !ok {
 		t.Fatalf("expected MV_SLICE handled, got %#v", got)
-	} else if sl, okS := got.([]any); !okS || len(sl) != 2 {
-		t.Fatalf("expected 2 elements, got %#v", got)
+	} else if s, okS := got.(string); !okS || s != "a" {
+		t.Fatalf("expected \"a\" under exclusive end [0, 1), got %#v", got)
 	}
 	if got, ok := evalESQLFuncRound57("ISNULL", []any{"not-null"}); !ok || got != false {
 		t.Fatalf("expected false for ISNULL('not-null'), got %#v %v", got, ok)

@@ -65,6 +65,9 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
 			return nil, true
 		}
+		if len(args) >= 3 && args[2] == nil {
+			return nil, true
+		}
 		runes := []rune(fmt.Sprintf("%v", args[0]))
 		start, okS := toInt64(args[1])
 		if !okS {
@@ -72,27 +75,32 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		}
 		var idx int
 		if start > 0 {
-			idx = int(start) - 1
+			if start-1 >= int64(len(runes)) {
+				return "", true
+			}
+			idx = int(start - 1)
 		} else if start == 0 {
 			idx = 0
 		} else {
-			idx = len(runes) + int(start)
-			if idx < 0 {
+			if start <= -int64(len(runes)) {
 				idx = 0
+			} else {
+				idx = len(runes) + int(start)
 			}
 		}
 		if idx >= len(runes) {
 			return "", true
 		}
-		if len(args) >= 3 && args[2] != nil {
+		if len(args) >= 3 {
 			ln, okL := toInt64(args[2])
 			if !okL || ln < 0 {
 				return nil, true
 			}
-			end := idx + int(ln)
-			if end > len(runes) {
-				end = len(runes)
+			rem := len(runes) - idx
+			if ln > int64(rem) {
+				ln = int64(rem)
 			}
+			end := idx + int(ln)
 			return string(runes[idx:end]), true
 		}
 		return string(runes[idx:]), true
@@ -124,13 +132,21 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
 			return nil, true
 		}
+		if len(args) >= 3 && args[2] == nil {
+			return nil, true
+		}
 		hay := []rune(fmt.Sprintf("%v", args[0]))
 		needle := []rune(fmt.Sprintf("%v", args[1]))
 		startPos := 1
-		if len(args) >= 3 && args[2] != nil {
-			if sp, okP := toInt64(args[2]); okP {
-				startPos = int(sp)
+		if len(args) >= 3 {
+			sp, okP := toInt64(args[2])
+			if !okP {
+				return nil, true
 			}
+			if sp > int64(len(hay)+1) {
+				return int64(0), true
+			}
+			startPos = int(sp)
 		}
 		if startPos < 1 {
 			return int64(0), true
@@ -543,10 +559,13 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
 			return nil, true
 		}
+		if len(args) >= 3 && args[2] == nil {
+			return nil, true
+		}
 		vals := toESQLMultiValueSlice(args[0])
 		n := len(vals)
 		if n == 0 {
-			return []any{}, true
+			return nil, true
 		}
 		sIdx, okS := toInt64(args[1])
 		if !okS {
@@ -559,8 +578,11 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if start < 0 {
 			start = 0
 		}
-		end := n - 1
-		if len(args) >= 3 && args[2] != nil {
+		if start > n {
+			start = n
+		}
+		end := n
+		if len(args) >= 3 {
 			eIdx, okE := toInt64(args[2])
 			if !okE {
 				return nil, true
@@ -570,13 +592,13 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 				end = n + end
 			}
 		}
-		if end >= n {
-			end = n - 1
+		if end > n {
+			end = n
 		}
-		if start > end || start >= n {
-			return []any{}, true
+		if start >= end || start >= n {
+			return nil, true
 		}
-		out := append([]any(nil), vals[start:end+1]...)
+		out := append([]any(nil), vals[start:end]...)
 		if len(out) == 1 {
 			return out[0], true
 		}
@@ -844,17 +866,27 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		return true, true
 
 	case "CIDR_MATCH":
-		if len(args) < 2 || args[0] == nil || args[1] == nil {
+		if len(args) < 2 || args[0] == nil {
 			return nil, true
 		}
 		var cidrs []*net.IPNet
-		for _, cEl := range toESQLMultiValueSlice(args[1]) {
-			if cEl == nil {
+		hasNonNilCIDRArg := false
+		for _, cidrArg := range args[1:] {
+			if cidrArg == nil {
 				continue
 			}
-			if _, ipNet, cErr := net.ParseCIDR(strings.TrimSpace(fmt.Sprintf("%v", cEl))); cErr == nil && ipNet != nil {
-				cidrs = append(cidrs, ipNet)
+			hasNonNilCIDRArg = true
+			for _, cEl := range toESQLMultiValueSlice(cidrArg) {
+				if cEl == nil {
+					continue
+				}
+				if _, ipNet, cErr := net.ParseCIDR(strings.TrimSpace(fmt.Sprintf("%v", cEl))); cErr == nil && ipNet != nil {
+					cidrs = append(cidrs, ipNet)
+				}
 			}
+		}
+		if !hasNonNilCIDRArg {
+			return nil, true
 		}
 		if len(cidrs) == 0 {
 			return false, true
@@ -2689,10 +2721,10 @@ func eqlCompareAny(lv, rv any, op string) bool {
 		return compareESQLValues(lv, rv) >= 0
 	case "like":
 		pat := fmt.Sprintf("%v", rv)
-		return matchESQLLike(fmt.Sprintf("%v", lv), pat)
+		return matchEQLWildcard(fmt.Sprintf("%v", lv), pat, false)
 	case ":", "like~":
 		pat := fmt.Sprintf("%v", rv)
-		return matchESQLLike(strings.ToLower(fmt.Sprintf("%v", lv)), strings.ToLower(pat))
+		return matchEQLWildcard(fmt.Sprintf("%v", lv), pat, true)
 	}
 	return false
 }
@@ -2742,11 +2774,6 @@ func eqlTargetColTypesR79(s *Server, ctx context.Context, targetIndex string) ma
 		out[col] = ct
 	}
 	return out
-}
-
-func translateEQLExprToESDSLR79(expr eqlExpr, colTypes map[string]string, depth int) (any, bool) {
-	dsl, ok, _ := translateEQLExprToESDSLWithExactR81(expr, colTypes, depth)
-	return dsl, ok
 }
 
 func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]string, depth int) (any, bool, bool) {
@@ -2824,7 +2851,7 @@ func translateEQLExprToESDSLWithExactR81(expr eqlExpr, colTypes map[string]strin
 							}
 							if targetField != "" {
 								if opUpper == "LIKE" || opUpper == "LIKE~" || opUpper == ":" {
-									wc := convertLikeToLuceneWildcardR72(pat, true)
+									wc := convertEQLWildcardToLuceneR88(pat)
 									return map[string]any{"wildcard": map[string]any{targetField: map[string]any{"value": wc, "case_insensitive": opUpper == "LIKE~" || opUpper == ":"}}}, true, true
 								}
 								// ES regexp is always full-string anchored and lacks PCRE anchors/lookaround/backrefs.

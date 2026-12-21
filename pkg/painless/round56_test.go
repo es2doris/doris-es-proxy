@@ -50,6 +50,7 @@ func assertRound56EvalErr(t *testing.T, script string, params map[string]any, wa
 func TestRound56_F20_IEEE754NaNAndInfinity(t *testing.T) {
 	t.Parallel()
 	t.Run("EqualityAndRelationalOperators", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			double nan = Double.NaN;
 			float fnan = Float.NaN;
@@ -139,6 +140,7 @@ func TestRound56_F20_IEEE754NaNAndInfinity(t *testing.T) {
 	})
 
 	t.Run("ObjectsEqualsCollectionsAndSetsWithNaNAndInfinity", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			boolean objEqNaN = Objects.equals(Double.NaN, Double.NaN);
 			boolean dblEqNaN = Double.valueOf(Double.NaN).equals(Double.NaN);
@@ -199,6 +201,7 @@ func TestRound56_F20_IEEE754NaNAndInfinity(t *testing.T) {
 	})
 
 	t.Run("ParsingValueOfAndFormatting", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			double pNaN = Double.parseDouble("NaN");
 			double pInf = Double.parseDouble("Infinity");
@@ -299,6 +302,7 @@ func TestRound56_F20_IEEE754NaNAndInfinity(t *testing.T) {
 	})
 
 	t.Run("CompareMinMaxStreamsCollectorsAndCasts", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			// Total order: -Infinity < -0.0 < +0.0 < +Infinity < NaN
 			double negZero = -1.0 * 0.0;

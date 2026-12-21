@@ -78,7 +78,9 @@ func (s *Server) physicalDeleteDocs(ctx context.Context, idxSchema *schema.Index
 	if !ok {
 		return false, nil
 	}
-	_ = s.coalescer.FlushTableIfAnyDocPending(ctx, idxSchema.DorisTable, ids)
+	if err := s.coalescer.FlushTableIfAnyDocPending(ctx, idxSchema.DorisTable, ids); err != nil {
+		return true, err
+	}
 	if err := pdb.DeleteDocsByIDs(ctx, idxSchema.DorisDB, idxSchema.DorisTable, ids); err != nil {
 		return true, err
 	}

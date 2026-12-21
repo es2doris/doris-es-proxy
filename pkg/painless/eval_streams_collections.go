@@ -1764,18 +1764,33 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 		joinArgStr := strings.TrimSpace(cExpr[len("Collectors.joining(") : len(cExpr)-1])
 		joinArgs := splitTopLevelCommaPainless(joinArgStr)
 		delim, prefix, suffix := "", "", ""
-		if len(joinArgs) >= 1 {
-			if dv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[0]), params, depth+1); err == nil && dv != nil {
-				delim = FormatValueSafe(dv)
+		if len(joinArgs) >= 1 && strings.TrimSpace(joinArgs[0]) != "" {
+			dv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[0]), params, depth+1)
+			if err != nil {
+				return nil, err
 			}
+			if isEmptyOptionalOrNilPainless(dv) {
+				return nil, &painlessExceptionError{exType: "NullPointerException", message: "The delimiter must not be null"}
+			}
+			delim = FormatValueSafe(dv)
 		}
 		if len(joinArgs) >= 3 {
-			if pv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[1]), params, depth+1); err == nil && pv != nil {
-				prefix = FormatValueSafe(pv)
+			pv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[1]), params, depth+1)
+			if err != nil {
+				return nil, err
 			}
-			if sv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[2]), params, depth+1); err == nil && sv != nil {
-				suffix = FormatValueSafe(sv)
+			if isEmptyOptionalOrNilPainless(pv) {
+				return nil, &painlessExceptionError{exType: "NullPointerException", message: "The prefix must not be null"}
 			}
+			prefix = FormatValueSafe(pv)
+			sv, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(joinArgs[2]), params, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			if isEmptyOptionalOrNilPainless(sv) {
+				return nil, &painlessExceptionError{exType: "NullPointerException", message: "The suffix must not be null"}
+			}
+			suffix = FormatValueSafe(sv)
 		}
 		totalLen := int64(len(prefix)) + int64(len(suffix))
 		if totalLen > int64(MaxPainlessStringBytes) {
@@ -1792,6 +1807,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 				return nil, fmt.Errorf("joining output exceeds max length (%d bytes)", MaxPainlessStringBytes)
 			}
 			parts = append(parts, part)
+		}
+		if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), int(totalLen), "Collectors.joining"); err != nil {
+			return nil, err
 		}
 		return prefix + strings.Join(parts, delim) + suffix, nil
 	}
@@ -2449,6 +2467,27 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 								}
 								flattened = append(flattened, el)
 							}
+						} else if subStr, ok := mv.([]string); ok {
+							for _, el := range subStr {
+								if len(flattened) >= MaxPainlessSliceItems {
+									break
+								}
+								flattened = append(flattened, el)
+							}
+						} else if subI64, ok := mv.([]int64); ok {
+							for _, el := range subI64 {
+								if len(flattened) >= MaxPainlessSliceItems {
+									break
+								}
+								flattened = append(flattened, el)
+							}
+						} else if subF64, ok := mv.([]float64); ok {
+							for _, el := range subF64 {
+								if len(flattened) >= MaxPainlessSliceItems {
+									break
+								}
+								flattened = append(flattened, el)
+							}
 						} else if mv != nil && len(flattened) < MaxPainlessSliceItems {
 							flattened = append(flattened, mv)
 						}
@@ -2515,7 +2554,7 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 					best = items[i]
 				}
 			}
-			return newPainlessOptional("Optional", true, best), nil
+			return newPainlessOptional("Optional", !isEmptyOptionalOrNilPainless(best), best), nil
 		}
 	}
 	if strings.Contains(cExpr, "toSet") {

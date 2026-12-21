@@ -1881,14 +1881,7 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if found && updReq.Script != nil {
-		scCopy := *updReq.Script
-		nextParams := make(map[string]any, len(scCopy.Params)+1)
-		for k, v := range scCopy.Params {
-			nextParams[k] = v
-		}
-		nextParams["__disallow_update_create_op"] = true
-		scCopy.Params = nextParams
-		updReq.Script = &scCopy
+		updReq.DisallowUpdateCreateOp = true
 	}
 	var rawSemUpdDocR69 map[string]any
 	if updReq.Doc != nil && indexHasSemanticTextFieldsR69(roSchema) {
@@ -2133,25 +2126,6 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 			s.recordPreMutationUnrefreshedState(indexName, docShard, docID, found, existingHit, syncRefresh)
 		}
 
-		if found && !isDelete && rerouted {
-			origSchema := s.ensureIndexSchema(r.Context(), origIndex)
-			origShard := s.shardForDocRoutingRound60(origIndex, origDocID, s.getDocRouting(origIndex, origDocID))
-			s.recordPreMutationUnrefreshedState(origIndex, origShard, origDocID, true, existingHit, syncRefresh)
-			origTombVer := existingHit.Version + 1
-			origSeq := s.allocIndexSeqNo(r.Context(), origIndex)
-			if usedOrigPhys, _ := s.physicalDeleteDocs(r.Context(), origSchema, []string{origDocID}); !usedOrigPhys {
-				if tombShredded, tErr := schema.ShredDocument(origSchema, origDocID, origTombVer, true, nil); tErr == nil {
-					if err := s.streamLoad(r.Context(), origSchema.DorisTable, append(tombShredded, '\n'), syncRefresh); err != nil {
-						s.queryCache.InvalidateIndices(origIndex, indexName)
-						writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
-						return
-					}
-				}
-			}
-			s.setDocRouting(origIndex, origDocID, "")
-			s.recordDocDeleteMetaRound60(origIndex, origDocID, origTombVer, origSeq, false)
-		}
-
 		if isDelete {
 			usedPhys, pErr := s.physicalDeleteDocs(r.Context(), idxSchema, []string{docID})
 			if pErr != nil {
@@ -2217,6 +2191,30 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", pErr.Error())
 					return
 				}
+			}
+			if found && rerouted {
+				origSchema := s.ensureIndexSchema(r.Context(), origIndex)
+				origShard := s.shardForDocRoutingRound60(origIndex, origDocID, s.getDocRouting(origIndex, origDocID))
+				s.recordPreMutationUnrefreshedState(origIndex, origShard, origDocID, true, existingHit, syncRefresh)
+				origTombVer := existingHit.Version + 1
+				origSeq := s.allocIndexSeqNo(r.Context(), origIndex)
+				usedOrigPhys, origPErr := s.physicalDeleteDocs(r.Context(), origSchema, []string{origDocID})
+				if origPErr != nil {
+					s.queryCache.InvalidateIndices(origIndex, indexName)
+					writeESError(w, http.StatusInternalServerError, "doris_delete_exception", origPErr.Error())
+					return
+				}
+				if !usedOrigPhys {
+					if tombShredded, tErr := schema.ShredDocument(origSchema, origDocID, origTombVer, true, nil); tErr == nil {
+						if err := s.streamLoad(r.Context(), origSchema.DorisTable, append(tombShredded, '\n'), syncRefresh); err != nil {
+							s.queryCache.InvalidateIndices(origIndex, indexName)
+							writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
+							return
+						}
+					}
+				}
+				s.setDocRouting(origIndex, origDocID, "")
+				s.recordDocDeleteMetaRound60(origIndex, origDocID, origTombVer, origSeq, false)
 			}
 			opSeqNo = s.allocIndexSeqNo(r.Context(), indexName)
 			s.setDocRouting(indexName, docID, effRouting)
@@ -4942,6 +4940,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				}
 				rawBulkSemUpdDocR69 = upd.Doc
 				upd.Doc = expandDottedKeysInMapR69(upd.Doc)
+			}
+			if found && upd.Script != nil {
+				upd.DisallowUpdateCreateOp = true
 			}
 			merged, opRes, err := applyUpdateDocWithFieldsAPIR61CRUD(baseSrc, &upd, found, s.isRoutingRequired(roSchema), false, s.isES8Mode(r))
 			if err != nil {

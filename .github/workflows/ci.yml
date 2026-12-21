@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.5%)
+      - name: Merged coverage gate (>= 97.6%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.5) { printf "Coverage %.1f%% is below 97.5%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.6) { printf "Coverage %.1f%% is below 97.6%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -208,9 +208,6 @@ jobs:
       - name: Verify repository version consistency
         run: bash scripts/check-version-parity.sh
 
-      - name: Run quickstart demo (in-memory Doris SQL engine)
-        run: bash examples/quickstart.sh
-
       - name: Verify CLI subcommands (version, transpile, ddl)
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/doris-es-proxy ./cmd/doris-es-proxy
@@ -219,6 +216,11 @@ jobs:
             | ./bin/doris-es-proxy transpile --index table_search_index
           echo '{"mappings":{"properties":{"name":{"type":"text"},"serviceType":{"type":"keyword"}}}}' \
             | ./bin/doris-es-proxy ddl --index table_search_index
+
+      - name: Run quickstart demo (in-memory Doris SQL engine)
+        env:
+          QUICKSTART_REUSE_BIN: "1"
+        run: bash examples/quickstart.sh
 
       - name: Setup Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
@@ -274,6 +276,22 @@ jobs:
           printf '%s\n' "$NP_EXTRA_OUT" | grep -q -- 'port: 4317'
           if helm template test-conflict deploy/helm/doris-es-proxy --set auth.existingSecret=custom-auth --set auth.apiKey=conflict >/dev/null 2>&1; then
             echo "ERROR: expected helm template to reject auth.existingSecret combined with inline auth.apiKey"
+            exit 1
+          fi
+          INLINE_KEY_OVERRIDE_OUT="$(helm template test-inline-key-override deploy/helm/doris-es-proxy --set auth.apiKey=test-key-ci --set auth.existingSecretApiKeyKey=custom-api-key --set serviceMonitor.enabled=true)"
+          printf '%s\n' "$INLINE_KEY_OVERRIDE_OUT" | grep -q -- 'key: API_KEY'
+          if printf '%s\n' "$INLINE_KEY_OVERRIDE_OUT" | grep -q -- 'key: custom-api-key'; then
+            echo "ERROR: inline auth must ignore auth.existingSecretApiKeyKey when auth.existingSecret is empty"
+            exit 1
+          fi
+          if helm template test-bad-dur deploy/helm/doris-es-proxy --set doris.readTimeout=notaduration >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject invalid duration doris.readTimeout"
+            exit 1
+          fi
+          MEM_HPA_OUT="$(helm template test-mem-hpa deploy/helm/doris-es-proxy --set autoscaling.enabled=true --set autoscaling.targetCPUUtilizationPercentage=null --set autoscaling.targetMemoryUtilizationPercentage=75)"
+          printf '%s\n' "$MEM_HPA_OUT" | grep -q -- 'name: memory'
+          if printf '%s\n' "$MEM_HPA_OUT" | grep -q -- 'name: cpu'; then
+            echo "ERROR: expected memory-only HPA to omit cpu metric"
             exit 1
           fi
 

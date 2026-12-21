@@ -4012,7 +4012,10 @@ func (s *Server) handleILMExplain(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		targets = validTargets
+		targets, ok = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, validTargets, []string{"read", "view_index_metadata", "monitor", "manage"})
+		if !ok {
+			return
+		}
 	} else {
 		allTargets := s.collectAllILMExplainTargetsR64()
 		for _, t := range allTargets {
@@ -4469,6 +4472,12 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		targets, _, ok = s.resolveValidatedReadTargets(w, r, rawIndex)
 		if !ok {
 			return
+		}
+		if !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+			targets, ok = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"write", "index", "create_index", "delete", "delete_index", "manage"})
+			if !ok {
+				return
+			}
 		}
 		if !s.ensureNoExplicitClosedTargetRound59(w, r, rawIndex) {
 			return
@@ -5074,10 +5083,16 @@ func (s *Server) findClosedTargetIndex(r *http.Request, rawIndex string) string 
 	if len(s.closedIndices) == 0 {
 		return ""
 	}
+	canSeeClosedLocked := func(idxName string) bool {
+		if r == nil || securityPrincipalFromRequestR67(r) == nil {
+			return true
+		}
+		return s.checkItemRBACLockedR70(r, idxName, []string{"read", "view_index_metadata", "monitor", "manage", "write", "index"})
+	}
 	if rawIndex == "" || rawIndex == "_all" || rawIndex == "*" {
 		if strings.Contains(ew, "closed") || ew == "all" {
 			for idxName := range s.indices {
-				if s.closedIndices[idxName] {
+				if s.closedIndices[idxName] && canSeeClosedLocked(idxName) {
 					return idxName
 				}
 			}
@@ -5094,17 +5109,17 @@ func (s *Server) findClosedTargetIndex(r *http.Request, rawIndex string) string 
 				continue
 			}
 			for idxName := range s.indices {
-				if (part == "_all" || matchWildcardPattern(part, idxName)) && s.closedIndices[idxName] {
+				if (part == "_all" || matchWildcardPattern(part, idxName)) && s.closedIndices[idxName] && canSeeClosedLocked(idxName) {
 					return idxName
 				}
 			}
 			continue
 		}
-		if s.closedIndices[part] {
+		if s.closedIndices[part] && canSeeClosedLocked(part) {
 			return part
 		}
 		for _, t := range s.aliases[part] {
-			if s.closedIndices[t] {
+			if s.closedIndices[t] && canSeeClosedLocked(t) {
 				return t
 			}
 		}

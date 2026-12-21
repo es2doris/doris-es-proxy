@@ -48,8 +48,8 @@ func TestRound87Cov_Painless_BitSetAndBigDecimal(t *testing.T) {
 	for i := range bigStreamBS.words {
 		bigStreamBS.words[i] = ^uint64(0)
 	}
-	if got := bigStreamBS.streamSlice(); len(got) != 0 {
-		t.Fatalf("expected empty slice on streamSlice overflow, got len=%d", len(got))
+	if got, err := bigStreamBS.streamSliceBudgeted(nil); err == nil || len(got) != 0 {
+		t.Fatalf("expected error on streamSliceBudgeted overflow, got len=%d err=%v", len(got), err)
 	}
 
 	// streamSliceBudgeted: out == nil (all zero words) and pinnedElements error.
@@ -535,9 +535,9 @@ func TestRound87Cov_Painless_Round60Helpers(t *testing.T) {
 		t.Fatal("expected evalBudget stickyErr")
 	}
 
-	// normalizeJSONNumbersRound60 error fallback returns original value.
-	if got := normalizeJSONNumbersRound60(deep); got == nil {
-		t.Fatal("expected original deep value returned on error fallback")
+	// normalizeJSONNumbersBoundedR87 rejects excessively deep input.
+	if _, err := normalizeJSONNumbersBoundedR87(deep, newWalkBudgetR83(), nil, "test"); err == nil {
+		t.Fatal("expected error for deep value in normalizeJSONNumbersBoundedR87")
 	}
 
 	// DenseVectorVal.empty property.

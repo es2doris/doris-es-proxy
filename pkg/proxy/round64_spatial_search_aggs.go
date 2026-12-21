@@ -3247,10 +3247,6 @@ func queryNeedsRuntimeSpatialEvalR64(q *esast.Query, idxSchema *schema.IndexSche
 	return false
 }
 
-func evalDocWithSpatialFallbackR64(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
-	return evalDocWithSpatialFallbackWithServerR77(nil, idxSchema, doc, q)
-}
-
 func evalDocWithSpatialFallbackWithServerR77(srv *Server, idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query) bool {
 	if q == nil {
 		return true

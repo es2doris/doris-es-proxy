@@ -180,7 +180,7 @@ func FuzzShredVariantAndHistogram(f *testing.F) {
 			if useHist {
 				_, _, _, _, _ = validateSingleHistogramObject(parsed, "h")
 			}
-			_, _ = buildVariantDocPayloadWithError(raw, parsed, false, unboundedIdx)
+			_, _ = buildVariantDocPayloadInternal(raw, parsed, false, unboundedIdx, false)
 		}
 	})
 }

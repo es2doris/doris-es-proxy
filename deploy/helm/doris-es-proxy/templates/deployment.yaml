@@ -72,8 +72,8 @@ spec:
           args:
             - "--listen=:{{ .Values.service.targetPort | default 9200 }}"
             - "--doris-http={{ $dorisHTTP }}"
-            - "--doris-db={{ .Values.doris.database }}"
-            - "--doris-user={{ .Values.doris.user }}"
+            - {{ printf "--doris-db=%s" .Values.doris.database | quote }}
+            - {{ printf "--doris-user=%s" .Values.doris.user | quote }}
             {{- if .Values.shutdownTimeout }}
             - "--shutdown-timeout={{ .Values.shutdownTimeout }}"
             {{- end }}
@@ -84,7 +84,7 @@ spec:
             - "--bm25-max-rows={{ int .Values.bm25.maxRows }}"
             - "--doris-replication-num={{ int .Values.doris.replicationNum }}"
             {{- if .Values.doris.replicationAllocation }}
-            - "--doris-replication-allocation={{ .Values.doris.replicationAllocation }}"
+            - {{ printf "--doris-replication-allocation=%s" .Values.doris.replicationAllocation | quote }}
             {{- end }}
             {{- if .Values.doris.cloudMode }}
             - "--doris-cloud=true"
@@ -121,16 +121,16 @@ spec:
             - "--es-distribution={{ .Values.doris.esDistribution }}"
             {{- end }}
             {{- if .Values.doris.reindexRemoteWhitelist }}
-            - "--reindex-remote-whitelist={{ .Values.doris.reindexRemoteWhitelist }}"
+            - {{ printf "--reindex-remote-whitelist=%s" .Values.doris.reindexRemoteWhitelist | quote }}
             {{- end }}
             {{- if .Values.doris.reindexRemoteAllowPrivate }}
             - "--reindex-remote-allow-private=true"
             {{- end }}
             {{- if .Values.doris.pathRepo }}
-            - "--path-repo={{ .Values.doris.pathRepo }}"
+            - {{ printf "--path-repo=%s" .Values.doris.pathRepo | quote }}
             {{- end }}
             {{- if .Values.doris.repositoriesURLAllowedURLs }}
-            - "--repositories-url-allowed-urls={{ .Values.doris.repositoriesURLAllowedURLs }}"
+            - {{ printf "--repositories-url-allowed-urls=%s" .Values.doris.repositoriesURLAllowedURLs | quote }}
             {{- end }}
             - "--catalog-sync-interval={{ .Values.catalogSync.interval }}"
             - "--doris-max-open-conns={{ int .Values.doris.maxOpenConns }}"
@@ -167,18 +167,18 @@ spec:
             - "--log-sql=true"
             {{- end }}
             {{- if .Values.shadow.esURL }}
-            - "--shadow-es-url={{ .Values.shadow.esURL }}"
+            - {{ printf "--shadow-es-url=%s" .Values.shadow.esURL | quote }}
             {{- end }}
             {{- if .Values.tls.enabled }}
             {{- if or (not .Values.tls.certFile) (not .Values.tls.keyFile) }}
             {{- fail "tls.certFile and tls.keyFile must both be non-empty when tls.enabled=true" }}
             {{- end }}
-            - "--tls-cert={{ .Values.tls.certFile }}"
-            - "--tls-key={{ .Values.tls.keyFile }}"
+            - {{ printf "--tls-cert=%s" .Values.tls.certFile | quote }}
+            - {{ printf "--tls-key=%s" .Values.tls.keyFile | quote }}
             {{- end }}
           env:
             - name: DORIS_DSN
-              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}"tcp({{ .Values.doris.feHost }}:{{ .Values.doris.mysqlPort }})/?interpolateParams=true&timeout=5s&readTimeout={{ .Values.doris.readTimeout | default "120s" }}&writeTimeout={{ .Values.doris.writeTimeout | default "60s" }}{{ if .Values.doris.dsnParams }}&{{ .Values.doris.dsnParams }}{{ end }}"{{ end }}
+              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" .Values.doris.feHost (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" .Values.doris.dsnParams) "" (ne (.Values.doris.dsnParams | default "") "")) | quote }}{{ end }}
             {{- if and .Values.doris.existingSecret .Values.doris.password }}
             {{- fail "doris.existingSecret cannot be combined with inline doris.password" }}
             {{- end }}
@@ -215,7 +215,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ .Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER" }}
+                  key: {{ if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER" }}{{ else }}BASIC_AUTH_USER{{ end }}
                   {{- if $authOptional }}
                   optional: true
                   {{- end }}
@@ -223,7 +223,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}
+                  key: {{ if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}{{ else }}BASIC_AUTH_PASS{{ end }}
                   {{- if $authOptional }}
                   optional: true
                   {{- end }}
@@ -233,7 +233,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}
+                  key: {{ if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}{{ else }}API_KEY{{ end }}
                   {{- if $authOptional }}
                   optional: true
                   {{- end }}
@@ -308,7 +308,7 @@ spec:
         - name: tls-certs
           secret:
             secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" .)) }}
-            defaultMode: 0440
+            defaultMode: 288 # 0440
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

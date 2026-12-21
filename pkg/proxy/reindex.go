@@ -1241,21 +1241,24 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 						postPruneIDs = append(postPruneIDs, id)
 					}
 					sort.Strings(postPruneIDs)
-					postPruneTS, postPruneTSStr = s.nextBackfillCutoffR80(r.Context(), sch)
+					postPruneTS, postPruneTSStr = s.nextBackfillCutoffForIDsR84(r.Context(), sch, postPruneIDs)
 				}
+				var writtenIDs []string
 				if writeMap := pendingWriteLinesByIdx[idxName]; len(writeMap) > 0 {
+					writtenIDs = make([]string, 0, len(pendingWriteOrderByIdx[idxName]))
 					for _, id := range pendingWriteOrderByIdx[idxName] {
 						if line, okL := writeMap[id]; okL {
 							if postPruneSet[id] && postPruneTSStr != "" {
 								line = stampIndexedAtOnShreddedRowR79(line, postPruneTSStr)
 							}
+							writtenIDs = append(writtenIDs, id)
 							buf.Write(line)
 							buf.WriteByte('\n')
 						}
 					}
 				}
 				if buf.Len() > 0 {
-					if err := s.streamLoad(r.Context(), sch.DorisTable, buf.Bytes(), true); err != nil {
+					if err := s.streamLoadWithDocIDs(r.Context(), sch.DorisTable, buf.Bytes(), writtenIDs, true); err != nil {
 						writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 						return
 					}

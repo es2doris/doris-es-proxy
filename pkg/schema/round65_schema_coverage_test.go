@@ -111,20 +111,26 @@ func TestRound65_VariantPayloadDedup_And_F12_Fixes(t *testing.T) {
 		t.Fatalf("expected subobjects:false dotted leaf preserved under metrics in _doc, got %#v", docNoSub)
 	}
 
-	// Verify mergeVariantValue merging slices & maps directly.
-	merged := mergeVariantValue(
+	// Verify mergeVariantValueWithDepth merging slices & maps directly.
+	mergedRaw, err := mergeVariantValueWithDepth(
 		map[string]any{"a": []any{"x"}, "nested": map[string]any{"k1": 1}},
 		map[string]any{"a": []any{"y"}, "nested": map[string]any{"k2": 2}},
-	).(map[string]any)
+		1,
+		maxVariantNormalizeDepth,
+	)
+	if err != nil {
+		t.Fatalf("mergeVariantValueWithDepth failed: %v", err)
+	}
+	merged := mergedRaw.(map[string]any)
 	if !reflect.DeepEqual(merged["a"], []any{"x", "y"}) {
 		t.Fatalf("expected merged slice, got %#v", merged["a"])
 	}
 	if nm := merged["nested"].(map[string]any); nm["k1"] != 1 || nm["k2"] != 2 {
 		t.Fatalf("expected deep merged nested map, got %#v", nm)
 	}
-	normArr, normArrMod := normalizeVariantDocSlice([]any{map[string]any{"a.b": 1, "a": map[string]any{"c": 2}}}, noSubIdx, "items")
-	if !normArrMod || len(normArr) != 1 {
-		t.Fatalf("expected normalized slice mod=true len=1, got mod=%v %#v", normArrMod, normArr)
+	normArr, normArrMod, err := normalizeVariantDocSliceWithDepth([]any{map[string]any{"a.b": 1, "a": map[string]any{"c": 2}}}, noSubIdx, "items", 1, maxVariantNormalizeDepth)
+	if err != nil || !normArrMod || len(normArr) != 1 {
+		t.Fatalf("expected normalized slice mod=true len=1, got mod=%v err=%v %#v", normArrMod, err, normArr)
 	}
 
 	// 2. F12 (`aggregations/ignored_metadata_field.yml` doc 011): empty string `""` on `ip` with `ignore_malformed: true`

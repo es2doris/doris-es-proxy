@@ -1046,7 +1046,7 @@ func buildTokenFilter(displayName string, typeName string, def map[string]any, i
 			apply: func(tokens []Token, budget *tokenStreamBudget) ([]Token, error) {
 				delimStr := string(delim)
 				for i := range tokens {
-					idx := strings.LastIndex(tokens[i].Term, delimStr)
+					idx := strings.Index(tokens[i].Term, delimStr)
 					if idx < 0 {
 						if err := budget.addToken(tokens[i]); err != nil {
 							return nil, err
@@ -1115,7 +1115,7 @@ func buildTokenFilter(displayName string, typeName string, def map[string]any, i
 			apply: func(tokens []Token, budget *tokenStreamBudget) ([]Token, error) {
 				delimStr := string(delim)
 				for i := range tokens {
-					idx := strings.LastIndex(tokens[i].Term, delimStr)
+					idx := strings.Index(tokens[i].Term, delimStr)
 					if idx < 0 {
 						if err := budget.addToken(tokens[i]); err != nil {
 							return nil, err

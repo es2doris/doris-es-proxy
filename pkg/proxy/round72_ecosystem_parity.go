@@ -572,6 +572,18 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		return nil, http.StatusBadRequest, "illegal_argument_exception",
 			fmt.Sprintf("[linear] retriever requires [rank_window_size: %d] >= [from + size: %d]", windowSize, minWindow)
 	}
+	for _, sub := range lin.Retrievers {
+		if sub.Weight != nil && (*sub.Weight < 0 || math.IsNaN(*sub.Weight) || math.IsInf(*sub.Weight, 0)) {
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				fmt.Sprintf("[linear] retriever [weight] must be a non-negative finite number, got [%v]", *sub.Weight)
+		}
+		switch strings.ToLower(strings.TrimSpace(sub.Normalizer)) {
+		case "", "none", "minmax", "min_max", "l2", "l2_norm":
+		default:
+			return nil, http.StatusBadRequest, "illegal_argument_exception",
+				fmt.Sprintf("[linear] retriever unknown [normalizer]: [%s]", sub.Normalizer)
+		}
+	}
 
 	type docEntry struct {
 		hitMap         map[string]any
@@ -1400,18 +1412,24 @@ func rewritePPLWhereR73(cond string) string {
 }
 
 func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
+	esql, _, err := translateOpenSearchPPLToESQLWithOffsetR88(ppl)
+	return esql, err
+}
+
+func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) {
 	raw := strings.TrimSpace(ppl)
 	if raw == "" {
-		return "", fmt.Errorf("empty PPL query")
+		return "", 0, fmt.Errorf("empty PPL query")
 	}
 	stages := splitESQLStages(raw)
 	if len(stages) == 0 {
-		return "", fmt.Errorf("empty PPL query")
+		return "", 0, fmt.Errorf("empty PPL query")
 	}
 	if len(stages) > maxPPLStagesR74 {
-		return "", fmt.Errorf("PPL query exceeds maximum pipeline stages (%d)", maxPPLStagesR74)
+		return "", 0, fmt.Errorf("PPL query exceeds maximum pipeline stages (%d)", maxPPLStagesR74)
 	}
 	var outStages []string
+	pplOffset := 0
 	for idx, st := range stages {
 		st = strings.TrimSpace(st)
 		if st == "" {
@@ -1426,10 +1444,10 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			}
 			srcIdx, extraPred, okSrc := splitPPLSearchSourcePrefixR73(rest)
 			if !okSrc || srcIdx == "" {
-				return "", fmt.Errorf("PPL search command requires source=<index>")
+				return "", 0, fmt.Errorf("PPL search command requires source=<index>")
 			}
 			if srcErr := validatePPLSourceTargetR74(srcIdx); srcErr != nil {
-				return "", srcErr
+				return "", 0, srcErr
 			}
 			outStages = append(outStages, "FROM "+srcIdx)
 			if extraPred != "" {
@@ -1461,26 +1479,48 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			outStages = append(outStages, "SORT "+strings.Join(esqlSorts, ", "))
 		case upper == "HEAD" || (strings.HasPrefix(upper, "HEAD ") && len(st) > 5):
 			limitVal := 10
+			offsetVal := 0
+			hasOffset := false
 			if len(st) > 5 {
-				n, err := strconv.Atoi(strings.TrimSpace(st[5:]))
-				if err != nil || n < 0 {
-					return "", fmt.Errorf("invalid PPL head limit [%s]", st)
+				rest := strings.TrimSpace(st[5:])
+				fields := strings.Fields(rest)
+				if len(fields) == 1 {
+					n, err := strconv.Atoi(fields[0])
+					if err != nil || n < 0 {
+						return "", 0, fmt.Errorf("invalid PPL head limit [%s]", st)
+					}
+					limitVal = n
+				} else if len(fields) == 3 && strings.EqualFold(fields[1], "FROM") {
+					n, errN := strconv.Atoi(fields[0])
+					off, errO := strconv.Atoi(fields[2])
+					if errN != nil || n < 0 || errO != nil || off < 0 {
+						return "", 0, fmt.Errorf("invalid PPL head clause [%s]", st)
+					}
+					limitVal = n
+					offsetVal = off
+					hasOffset = true
+				} else {
+					return "", 0, fmt.Errorf("invalid PPL head limit [%s]", st)
 				}
-				limitVal = n
 			}
-			outStages = append(outStages, fmt.Sprintf("LIMIT %d", limitVal))
+			if hasOffset {
+				pplOffset = offsetVal
+				outStages = append(outStages, fmt.Sprintf("LIMIT %d", limitVal+offsetVal))
+			} else {
+				outStages = append(outStages, fmt.Sprintf("LIMIT %d", limitVal))
+			}
 		case strings.HasPrefix(upper, "STATS "):
 			outStages = append(outStages, translatePPLStatsStageR74(st[6:]))
 		case strings.HasPrefix(upper, "TOP "):
 			topStages, err := translatePPLTopRareStageR74(st[4:], true)
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			outStages = append(outStages, topStages...)
 		case strings.HasPrefix(upper, "RARE "):
 			rareStages, err := translatePPLTopRareStageR74(st[5:], false)
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			outStages = append(outStages, rareStages...)
 		case strings.HasPrefix(upper, "EVAL "), strings.HasPrefix(upper, "RENAME "), strings.HasPrefix(upper, "DEDUP "), strings.HasPrefix(upper, "GROK "):
@@ -1492,10 +1532,10 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			}
 			srcIdx = unquoteESQLIdent(srcIdx)
 			if srcIdx == "" {
-				return "", fmt.Errorf("PPL describe requires index or source=<index>")
+				return "", 0, fmt.Errorf("PPL describe requires index or source=<index>")
 			}
 			if srcErr := validatePPLSourceTargetR74(srcIdx); srcErr != nil {
-				return "", srcErr
+				return "", 0, srcErr
 			}
 			outStages = append(outStages, "DESCRIBE "+srcIdx)
 		case strings.HasPrefix(upper, "PARSE "):
@@ -1504,7 +1544,7 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 		case strings.HasPrefix(upper, "FILLNULL "):
 			evalStage, err := translatePPLFillNullStageR75(st[len("FILLNULL "):])
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			if evalStage != "" {
 				outStages = append(outStages, evalStage)
@@ -1514,10 +1554,13 @@ func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
 			if fields := strings.Fields(st); len(fields) > 0 {
 				cmdTok = fields[0]
 			}
-			return "", fmt.Errorf("unsupported PPL command [%s]", cmdTok)
+			return "", 0, fmt.Errorf("unsupported PPL command [%s]", cmdTok)
 		}
 	}
-	return strings.Join(outStages, " | "), nil
+	if len(outStages) == 0 {
+		return "", 0, fmt.Errorf("empty PPL query")
+	}
+	return strings.Join(outStages, " | "), pplOffset, nil
 }
 
 func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Request, segs []string) {
@@ -1535,7 +1578,7 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		return
 	}
 	pplQuery, _ := body["query"].(string)
-	esqlQuery, err := translateOpenSearchPPLToESQLR72(pplQuery)
+	esqlQuery, pplOffset, err := translateOpenSearchPPLToESQLWithOffsetR88(pplQuery)
 	if err != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 		return
@@ -1568,6 +1611,13 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		cols = []any{}
 	}
 	vals, _ := esqlResp["values"].([]any)
+	if pplOffset > 0 {
+		if pplOffset >= len(vals) {
+			vals = []any{}
+		} else {
+			vals = vals[pplOffset:]
+		}
+	}
 	if vals == nil {
 		vals = []any{}
 	}

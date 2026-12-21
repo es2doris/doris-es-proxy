@@ -342,7 +342,7 @@ func TestRound81_Doris41_EvictedBEsPreservedAndBM25SkipAndParallelCount(t *testi
 			"@timestamp": {Type: "date"},
 		},
 	})
-	srv.bm25Cache.markOverRowCap(bm25TablePrefixR67("es_db", sc.DorisTable), 250000, time.Now())
+	srv.bm25Cache.markOverRowCapWithGen(bm25TablePrefixR67("es_db", sc.DorisTable), 250000, time.Now(), 0, false)
 	opts := transpiler.TranspilerOptions{ES8Compat: true}
 	zero := 0
 	srv.populateCorpusBM25StatsWithCacheR67(context.Background(), sc, &esast.SearchRequest{

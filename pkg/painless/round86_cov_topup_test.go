@@ -366,8 +366,8 @@ func TestRound86CovBigNumbersAndBitSet(t *testing.T) {
 	if got := emptyBS.toLongArray(); len(got) != 0 {
 		t.Fatalf("empty toLongArray len = %d", len(got))
 	}
-	if got := emptyBS.streamSlice(); len(got) != 0 {
-		t.Fatalf("empty streamSlice len = %d", len(got))
+	if got, err := emptyBS.streamSliceBudgeted(nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty streamSliceBudgeted len = %d err = %v", len(got), err)
 	}
 }
 

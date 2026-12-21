@@ -1398,6 +1398,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		}
 	}
 	for _, idxName := range deletedIndices {
+		s.purgeShardRequestCacheIndicesR63([]string{idxName})
 		s.invalidateBM25ForIndexFullR68(idxName)
 		s.mu.RLock()
 		sc := s.indices[idxName]

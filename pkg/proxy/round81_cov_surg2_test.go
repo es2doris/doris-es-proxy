@@ -1352,12 +1352,12 @@ func TestRound81S2_Round61_FieldCapsDiskUsageNodesStatsHealth(t *testing.T) {
 			}
 		}
 	}`, nil)
-	duEmpty := srv.computeIndexDiskUsageRound61(context.Background(), "r81s2_du", true)
+	duEmpty := srv.computeIndexDiskUsageWithRequestR84(context.Background(), nil, "r81s2_du", true)
 	if duEmpty["store_size_in_bytes"] != int64(208) {
 		t.Fatalf("expected 208 store_size for empty index, got %v", duEmpty["store_size_in_bytes"])
 	}
 	_, _, _ = doReqR81S2(t, h, http.MethodPut, "/r81s2_du/_doc/1?refresh=true", `{"kw":"a","txt":"hello","vec":[0.1,0.2],"empty_arr":[],"dyn_vec":[1.0,2.0],"f_num":3.5,"f_int":42}`, nil)
-	duPop := srv.computeIndexDiskUsageRound61(context.Background(), "r81s2_du", false)
+	duPop := srv.computeIndexDiskUsageWithRequestR84(context.Background(), nil, "r81s2_du", false)
 	if duPop["fields"] == nil {
 		t.Fatal("expected fields map in disk usage")
 	}

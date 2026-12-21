@@ -76,10 +76,19 @@ func FuzzRound74SQLAndESQLParserDepth(f *testing.F) {
 func FuzzRound74PPLSourceAndStageBounds(f *testing.F) {
 	f.Add("source=logs | where a=1 | fields a")
 	f.Add("source=METADATA | head 5")
+	f.Add("source=logs | parse msg '(?<k>\\w+)' | dedup k | eval x=a+1 | stats count() by k | sort -k | head 5 from 2")
+	f.Add("source=logs | rare 3 k | top 5 a")
+	f.Add("source=logs" + strings.Repeat(" | fields a", maxPPLStagesR74+5))
 	f.Fuzz(func(t *testing.T, ppl string) {
 		if len(ppl) > 8192 {
 			ppl = ppl[:8192]
 		}
-		_, _ = translateOpenSearchPPLToESQLR72(ppl)
+		esql, err := translateOpenSearchPPLToESQLR72(ppl)
+		if err == nil && strings.TrimSpace(esql) == "" {
+			t.Fatalf("empty ES|QL output for accepted PPL %q", ppl)
+		}
+		if err == nil && len(splitESQLStages(strings.TrimSpace(ppl))) > maxPPLStagesR74 {
+			t.Fatalf("PPL exceeding maxPPLStagesR74 (%d) was accepted", maxPPLStagesR74)
+		}
 	})
 }

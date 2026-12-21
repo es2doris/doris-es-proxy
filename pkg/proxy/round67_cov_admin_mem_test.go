@@ -629,7 +629,7 @@ func TestRound67Cov_AdminMem_BM25CacheModesAndCorpusScan(t *testing.T) {
 		t.Fatalf("unexpected hit on empty overCap")
 	}
 	for i := 0; i < maxBM25CacheEntriesR67+5; i++ {
-		c.markOverRowCap(fmt.Sprintf("db|t|%d", i), int64(i+100), now)
+		c.markOverRowCapWithGen(fmt.Sprintf("db|t|%d", i), int64(i+100), now, 0, false)
 		c.put(fmt.Sprintf("db|t|%d", i), map[string]*transpiler.BM25FieldTermStats{
 			"f": {TotalDocs: 10, AvgDL: 2.5, TermDocFreq: map[string]int64{"foo": 3}},
 		}, now)

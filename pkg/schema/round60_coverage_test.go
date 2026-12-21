@@ -817,24 +817,24 @@ func TestRound60Coverage_ShredderVectorsRangesNestedAndCoercion(t *testing.T) {
 		}
 	}
 
-	// normalizeNestedLeafValue & coerceScalarBindingForDoris & coerceScalarForDoris
+	// normalizeNestedLeafValueWithSchema & coerceScalarBindingForDoris & coerceScalarForDoris
 	constBind := FieldBinding{ESFieldPath: "c", ESType: "constant_keyword", ConstantValue: "PROD", LowercaseNormalizer: true}
-	if got := normalizeNestedLeafValue([]any{"prod", "dev"}, constBind, getNow); got == nil {
+	if got := normalizeNestedLeafValueWithSchema(nil, []any{"prod", "dev"}, constBind, getNow); got == nil {
 		t.Fatal("expected matching constant_keyword array item kept")
 	}
 	dnNoCoerce := FieldBinding{ESFieldPath: "dn", ESType: "date_nanos", Format: "strict_date_optional_time_nanos", Coerce: &fBool, IgnoreMalformed: &tBool}
-	if got := normalizeNestedLeafValue(12345, dnNoCoerce, getNow); got != nil {
+	if got := normalizeNestedLeafValueWithSchema(nil, 12345, dnNoCoerce, getNow); got != nil {
 		t.Fatalf("expected numeric rejected on date_nanos with coerce:false, got %v", got)
 	}
-	if got := normalizeNestedLeafValue("2024-05-10T01:02:03.123456789Z", dnNoCoerce, getNow); got == nil {
+	if got := normalizeNestedLeafValueWithSchema(nil, "2024-05-10T01:02:03.123456789Z", dnNoCoerce, getNow); got == nil {
 		t.Fatal("expected valid ISO nanos accepted on date_nanos")
 	}
 	boolNoCoerce := FieldBinding{ESFieldPath: "b", ESType: "boolean", DorisType: DorisBoolean, Coerce: &fBool, IgnoreMalformed: &tBool}
-	if got := normalizeNestedLeafValue("true", boolNoCoerce, getNow); got != nil {
+	if got := normalizeNestedLeafValueWithSchema(nil, "true", boolNoCoerce, getNow); got != nil {
 		t.Fatalf("expected string rejected on boolean with coerce:false, got %v", got)
 	}
 	ulongNested := FieldBinding{ESFieldPath: "u", ESType: "unsigned_long", DorisType: DorisLargeInt}
-	if got := normalizeNestedLeafValue(uint64(math.MaxUint64), ulongNested, getNow); got != json.Number("18446744073709551615") {
+	if got := normalizeNestedLeafValueWithSchema(nil, uint64(math.MaxUint64), ulongNested, getNow); got != json.Number("18446744073709551615") {
 		t.Fatalf("expected MaxUint64 json.Number, got %v (%T)", got, got)
 	}
 
