@@ -691,13 +691,7 @@ func TestRound65_YAMLAndScorecardEdgeCases(t *testing.T) {
 	}
 
 	// executeScoredSectionWithCleanup panic recovery when handler panics
-	skipped, execErr := executeScoredSectionWithCleanup(
-		func() http.Handler { panic("boom") },
-		nil,
-		"8.15.5", nil, nil,
-		&SpecDocument{},
-		SpecSection{Name: "panic_sec"},
-	)
+	skipped, execErr := executeScoredSectionWithCleanupAndHook(func() http.Handler { panic("boom") }, nil, nil, "8.15.5", nil, nil, &SpecDocument{}, SpecSection{Name: "panic_sec"})
 	if skipped || execErr == nil || !strings.Contains(execErr.Error(), "panic: boom") {
 		t.Fatalf("expected recovered panic error, got skipped=%v err=%v", skipped, execErr)
 	}

@@ -333,7 +333,7 @@ func TestRound61AdminCatStats_F3_IndicesStatsDiskUsageAndFieldUsage(t *testing.T
 
 	// 2. Search groups wildcard expansion (`?groups=grp_*`), fielddata_fields & completion_fields filtering
 	recordSearchStatsGroupsRound61(srv8, []string{"st_idx"}, []string{"grp_alpha", "grp_beta", "other"})
-	recordFieldAccessesRound61(srv8, "st_idx", []string{"title", "suggest"})
+	recordFieldUsageAccessRound61(srv8, []string{"st_idx"}, []string{"title", "suggest"})
 
 	code, _, m, raw = doRound61AdminReq(t, h8, http.MethodGet, "/st_idx/_stats/search,fielddata,completion?groups=grp_*&fielddata_fields=ti*&completion_fields=sug*", "", nil)
 	if code != http.StatusOK {
@@ -385,7 +385,7 @@ func TestRound61AdminCatStats_F3_IndicesStatsDiskUsageAndFieldUsage(t *testing.T
 
 	// 5. ES 7 `indexing.types` present vs ES 8 omitted
 	doRound61AdminReq(t, h7, http.MethodPut, "/v7_idx", `{}`, nil)
-	recordDocTypeIndexingRound61(srv7, "v7_idx", "_doc", false)
+	recordIndexDocTypeStatsRound61(srv7, "v7_idx", "_doc", false)
 	code, _, m, raw = doRound61AdminReq(t, h7, http.MethodGet, "/v7_idx/_stats/indexing?types=_doc", "", nil)
 	if code != http.StatusOK {
 		t.Fatalf("ES7 indexing stats failed: %d %s", code, raw)

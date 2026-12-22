@@ -87,10 +87,10 @@ func TestRound84_ProcessorsJoinBounds(t *testing.T) {
 	if err != nil || got != "one,two,three" || doc["items"] != "one,two,three" {
 		t.Fatalf("join 3-arg got (%v, %v, doc=%v)", got, err, doc["items"])
 	}
-	if empty, err := joinProcessorSliceRound60([]any{}, ","); err != nil || empty != "" {
+	if empty, err := joinProcessorSliceBudgetedR88([]any{}, ",", nil); err != nil || empty != "" {
 		t.Fatalf("join empty got (%q, %v)", empty, err)
 	}
-	if scalar, err := joinProcessorSliceRound60("solo", ","); err != nil || scalar != "solo" {
+	if scalar, err := joinProcessorSliceBudgetedR88("solo", ",", nil); err != nil || scalar != "solo" {
 		t.Fatalf("join scalar got (%q, %v)", scalar, err)
 	}
 
@@ -106,12 +106,12 @@ func TestRound84_ProcessorsJoinBounds(t *testing.T) {
 		emptyItems[i] = ""
 	}
 	bigSep := strings.Repeat("-", (MaxPainlessStringBytes/1023)+2)
-	if _, err := joinProcessorSliceRound60(emptyItems, bigSep); err == nil {
+	if _, err := joinProcessorSliceBudgetedR88(emptyItems, bigSep, nil); err == nil {
 		t.Fatal("expected error when separator expansion exceeds MaxPainlessStringBytes")
 	}
 
 	// Oversized scalar input.
-	if _, err := joinProcessorSliceRound60(strings.Repeat("b", MaxPainlessStringBytes+1), ","); err == nil {
+	if _, err := joinProcessorSliceBudgetedR88(strings.Repeat("b", MaxPainlessStringBytes+1), ",", nil); err == nil {
 		t.Fatal("expected error when scalar join value exceeds MaxPainlessStringBytes")
 	}
 }
@@ -195,25 +195,25 @@ func TestRound84_StringRepeatBounds(t *testing.T) {
 	t.Parallel()
 
 	// Normal valid repeat.
-	got, err := evalStringRepeatRound58("ab", int64(3))
+	got, err := evalStringRepeatBudgetedR88("ab", int64(3), nil)
 	if err != nil || got != "ababab" {
-		t.Fatalf("evalStringRepeatRound58 valid got (%v, %v), want (ababab, nil)", got, err)
+		t.Fatalf("evalStringRepeatBudgetedR88 valid got (%v, %v), want (ababab, nil)", got, err)
 	}
 
 	// Huge repeat count clamped strictly within MaxPainlessStringBytes.
-	clamped, err := evalStringRepeatRound58("x", int64(math.MaxInt64))
+	clamped, err := evalStringRepeatBudgetedR88("x", int64(math.MaxInt64), nil)
 	if err != nil {
-		t.Fatalf("evalStringRepeatRound58 huge failed: %v", err)
+		t.Fatalf("evalStringRepeatBudgetedR88 huge failed: %v", err)
 	}
 	if cs, ok := clamped.(string); !ok || len(cs) == 0 || len(cs) > MaxPainlessStringBytes {
-		t.Fatalf("evalStringRepeatRound58 huge len=%d exceeds MaxPainlessStringBytes=%d", len(cs), MaxPainlessStringBytes)
+		t.Fatalf("evalStringRepeatBudgetedR88 huge len=%d exceeds MaxPainlessStringBytes=%d", len(cs), MaxPainlessStringBytes)
 	}
 
 	// Base string larger than MaxPainlessStringBytes clamps repeat count to 0.
 	oversizedBase := strings.Repeat("q", MaxPainlessStringBytes+10)
-	zeroRes, err := evalStringRepeatRound58(oversizedBase, int64(2))
+	zeroRes, err := evalStringRepeatBudgetedR88(oversizedBase, int64(2), nil)
 	if err != nil {
-		t.Fatalf("evalStringRepeatRound58 oversized base failed: %v", err)
+		t.Fatalf("evalStringRepeatBudgetedR88 oversized base failed: %v", err)
 	}
 	if zs, ok := zeroRes.(string); !ok || len(zs) != 0 {
 		t.Fatalf("expected empty clamped string for oversized base, got len=%d", len(zs))

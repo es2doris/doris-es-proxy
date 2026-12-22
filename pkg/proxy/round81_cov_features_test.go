@@ -1453,16 +1453,16 @@ func TestRound81CovFeat_MemBackendAggBranchAndDates(t *testing.T) {
 	if v := memEvalUnixTimestampMemoR85(row, "dt", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected non-nil unix timestamp")
 	}
-	if v := memEvalDaysAddR79(row, "dt", "day"); v == nil {
+	if v := memEvalDaysAddR79MemoR85(row, "dt", "day", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected non-nil DaysAdd")
 	}
-	if v := memEvalDaysAddR79(row, "dt", "fday"); v == nil {
+	if v := memEvalDaysAddR79MemoR85(row, "dt", "fday", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected non-nil float DaysAdd")
 	}
-	if v := memEvalDaysAddR79(row, "dt", "1 + 2"); v == nil {
+	if v := memEvalDaysAddR79MemoR85(row, "dt", "1 + 2", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected non-nil arith DaysAdd")
 	}
-	if v := memEvalDaysAddR79(row, "dt", "bad"); v != nil {
+	if v := memEvalDaysAddR79MemoR85(row, "dt", "bad", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on bad DaysAdd")
 	}
 	for _, expr := range []string{

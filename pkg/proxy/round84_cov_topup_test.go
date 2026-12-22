@@ -333,16 +333,16 @@ func TestRound84Cov_MembackendHelpers(t *testing.T) {
 	if got := memEvalMicrosecondMemoR85(map[string]any{"d": "bad"}, "d", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil microsecond")
 	}
-	if got := memEvalDaysAddR79(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1 + 1"); got == nil {
+	if got := memEvalDaysAddR79MemoR85(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1 + 1", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil days_add")
 	}
-	if got := memEvalSecondsAdd(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1 + 2"); got == nil {
+	if got := memEvalSecondsAddMemoR85(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1 + 2", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil seconds_add")
 	}
-	if got := memEvalTimestampDiff(map[string]any{}, "SECOND", "a", "b"); got != nil {
+	if got := memEvalTimestampDiffMemoR85(map[string]any{}, "SECOND", "a", "b", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil timestampdiff")
 	}
-	if got := memEvalTimestampDiff(map[string]any{"a": "bad", "b": "bad"}, "SECOND", "a", "b"); got != nil {
+	if got := memEvalTimestampDiffMemoR85(map[string]any{"a": "bad", "b": "bad"}, "SECOND", "a", "b", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil timestampdiff bad dates")
 	}
 	if _, _, _, _, _, _, _, ok := memParseDateTimeWallClock(nil); ok {
@@ -1207,7 +1207,7 @@ func TestRound84Cov_Batch2_MemAndR58AndR62AndR63AndAggs(t *testing.T) {
 	_ = evalNumericExpr(map[string]any{"a": 1.0}, "CASE WHEN a > 0 THEN 1 END")
 	_ = evalNumericExpr(map[string]any{"a": 1.0}, "COALESCE(1, 2, 3)")
 	_ = resolveColumnValue(map[string]any{}, "ARRAY_JOIN(arr, ',')")
-	_ = memEvalDaysAddR79(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1 / 0")
+	_ = memEvalDaysAddR79MemoR85(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1 / 0", 0, newMemExprEvalMemoR85())
 	_ = resolveKNNTopKSubqueriesRowsR70([]map[string]any{{"_id": "1"}}, false, "SELECT _knn_rn FROM t WHERE _knn_rn <= 1")
 	_ = resolveDirectKNNTopKSubqueriesR80([]map[string]any{{"_id": "1"}}, false, "id IN (SELECT id FROM (SELECT id FROM t) `_knn_top`)")
 	_ = resolveRound62AggSubqueriesR62Mem([]map[string]any{{"_id": "1"}}, "id IN (SELECT id FROM (SELECT id FROM t) `_r62`)")
@@ -1597,9 +1597,9 @@ func TestRound84Cov_Batch3_MemAggsR62R63(t *testing.T) {
 	_, _ = memArrayMapCastType("ARRAY_MAP()")
 	_ = hasUnwrappedNullColumnRef(map[string]any{}, "IF(a, b")
 	_ = hasUnwrappedNullColumnRef(map[string]any{}, "COALESCE(a, b")
-	_ = memEvalDaysAddR79(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1/0")
-	_ = memEvalSecondsAdd(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1+2")
-	_ = memEvalTimestampDiff(map[string]any{"a": nil, "b": "2024-01-01 00:00:00"}, "SECOND", "a", "b")
+	_ = memEvalDaysAddR79MemoR85(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1/0", 0, newMemExprEvalMemoR85())
+	_ = memEvalSecondsAddMemoR85(map[string]any{"d": "2024-01-01 00:00:00"}, "d", "1+2", 0, newMemExprEvalMemoR85())
+	_ = memEvalTimestampDiffMemoR85(map[string]any{"a": nil, "b": "2024-01-01 00:00:00"}, "SECOND", "a", "b", 0, newMemExprEvalMemoR85())
 	_ = memCoerceArrayOfFloat("[ ]")
 	_ = evalJSONExtractArgsR67Mem(map[string]any{"j": map[string]any{"a": 1}}, "j", "'$.a'")
 	_ = findComparisonLHSStartR62Mem("(a = 1) = 1", 8)

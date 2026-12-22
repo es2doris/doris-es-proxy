@@ -992,6 +992,49 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			if tv.Time.After(tm2) {
 				return int64(1), true, nil
 			}
+			// Java ZonedDateTime.compareTo tie-breakers: local date-time, then zone ID.
+			cmpInt := func(a, b int) int64 {
+				if a < b {
+					return -1
+				}
+				if a > b {
+					return 1
+				}
+				return 0
+			}
+			for _, pair := range [][2]int{
+				{tv.Time.Year(), tm2.Year()},
+				{int(tv.Time.Month()), int(tm2.Month())},
+				{tv.Time.Day(), tm2.Day()},
+				{tv.Time.Hour(), tm2.Hour()},
+				{tv.Time.Minute(), tm2.Minute()},
+				{tv.Time.Second(), tm2.Second()},
+				{tv.Time.Nanosecond(), tm2.Nanosecond()},
+			} {
+				if c := cmpInt(pair[0], pair[1]); c != 0 {
+					return c, true, nil
+				}
+			}
+			z1 := tv.Time.Location().String()
+			if _, zid, okZ := extractBracketedZoneIDPainless(tv.Raw); okZ && zid != "" {
+				z1 = zid
+			}
+			z2 := tm2.Location().String()
+			if zVal2, okZ2 := args[0].(*ZonedDateTimeVal); okZ2 && zVal2 != nil {
+				if _, zid2, hasZ2 := extractBracketedZoneIDPainless(zVal2.Raw); hasZ2 && zid2 != "" {
+					z2 = zid2
+				}
+			} else if s2, okS2 := args[0].(string); okS2 {
+				if _, zid2, hasZ2 := extractBracketedZoneIDPainless(s2); hasZ2 && zid2 != "" {
+					z2 = zid2
+				}
+			}
+			if c := strings.Compare(z1, z2); c != 0 {
+				if c < 0 {
+					return int64(-1), true, nil
+				}
+				return int64(1), true, nil
+			}
 			return int64(0), true, nil
 		}
 
@@ -1017,7 +1060,7 @@ func evalZonedDateTimeMethodRound62(tv *ZonedDateTimeVal, mBare string, rawArgEx
 			if loc != nil {
 				tm = tm.In(loc)
 			}
-			return tm.Format(layout), true, nil
+			return formatTimeWithPainlessLayoutR89(tm, layout), true, nil
 		}
 	}
 

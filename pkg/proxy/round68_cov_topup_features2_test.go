@@ -260,12 +260,12 @@ func TestR68Top2Feat_IngestProcessorsAndApplyMeta(t *testing.T) {
 
 	// Sub-pipeline direct execution via executeSingleIngestProcessor without _ingest / __internal_ingest_orig
 	docNoMeta := map[string]any{"a": "v"}
-	_, _, _, _, _, pErr := executeSingleIngestProcessor(s, docNoMeta, map[string]any{"pipeline": map[string]any{"name": "sub_recover"}}, 0, nil)
+	_, _, _, _, _, pErr := executeSingleIngestProcessorBudgetedR81(s, docNoMeta, map[string]any{"pipeline": map[string]any{"name": "sub_recover"}}, 0, nil, new(int))
 	if pErr != nil {
 		t.Fatalf("expected sub_recover to succeed without _ingest, got %v", pErr)
 	}
 	// Sub-pipeline drop in on_failure
-	_, droppedSub, _, _, _, pErr := executeSingleIngestProcessor(s, map[string]any{"a": "v"}, map[string]any{"pipeline": map[string]any{"name": "sub_drop"}}, 0, nil)
+	_, droppedSub, _, _, _, pErr := executeSingleIngestProcessorBudgetedR81(s, map[string]any{"a": "v"}, map[string]any{"pipeline": map[string]any{"name": "sub_drop"}}, 0, nil, new(int))
 	if pErr != nil || !droppedSub {
 		t.Fatalf("expected sub_drop to drop doc, got err=%v dropped=%v", pErr, droppedSub)
 	}
@@ -2438,7 +2438,7 @@ func TestR68Top2Feat_SurgicalUncovered(t *testing.T) {
 		{map[string]any{}, map[string]any{"pipeline": map[string]any{"name": "r68_su_subfail"}}},
 	}
 	for _, tc := range procCases {
-		_, _, _, _, _, _ = executeSingleIngestProcessor(s, tc.doc, tc.proc, 0, nil)
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, tc.doc, tc.proc, 0, nil, new(int))
 	}
 
 	// 5. substituteSQLParams + parseSelect + splitESQLStages

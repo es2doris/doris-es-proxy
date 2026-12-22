@@ -59,7 +59,7 @@ func FuzzRound77IngestPipelineProcessors(f *testing.F) {
 			pMap = map[string]any{pname: map[string]any{"field": "msg", "target_field": "out", "ignore_missing": true}}
 		}
 		var trace []map[string]any
-		_, _, _, _, _, _ = executeSingleIngestProcessor(srv, doc, pMap, 0, &trace)
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(srv, doc, pMap, 0, &trace, new(int))
 		if rawDoc, err := json.Marshal(doc); err == nil {
 			_, _, _, _ = srv.applyWritePipelinesFullWithPrincipalR70("fuzz_idx", "_doc", "1", "", "", "", rawDoc, false, nil)
 		}

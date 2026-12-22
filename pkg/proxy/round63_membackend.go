@@ -1209,13 +1209,6 @@ func dorisJSONTypeNameR63Mem(v any, exists bool) any {
 	}
 }
 
-// evalColumnFuncR63Mem evaluates Round-63 Doris 4.1.3 SQL scalar functions in `MemoryBackend`
-// (`TRY_CAST`, `CAST(... AS DATETIMEV2(...))`, `JSON_TYPE`, `JSON_LENGTH`, `MICROSECOND`, `TRANSLATE`,
-// `FROM_BASE64_BINARY`, `REGEXP_EXTRACT`).
-func evalColumnFuncR63Mem(row map[string]any, colExpr string) (any, bool) {
-	return evalColumnFuncR63MemMemoR85(row, colExpr, 0, newMemExprEvalMemoR85())
-}
-
 func evalColumnFuncR63MemMemoR85(row map[string]any, colExpr string, depth int, memo *memExprEvalMemoR85) (any, bool) {
 	if depth > maxMemExprDepthR85 {
 		return nil, false
@@ -1674,10 +1667,6 @@ func findTopLevelLastAsR63Mem(s string) int {
 	return lastIdx
 }
 
-func evalTryCastBodyR63Mem(row map[string]any, innerAll string) any {
-	return evalTryCastBodyR63MemMemoR85(row, innerAll, 0, newMemExprEvalMemoR85())
-}
-
 func evalTryCastBodyR63MemMemoR85(row map[string]any, innerAll string, depth int, memo *memExprEvalMemoR85) any {
 	if depth > maxMemExprDepthR85 {
 		return nil
@@ -2120,10 +2109,6 @@ func hasNullArithmeticOperandMemoR63MemRowR85(row map[string]any, expr string, m
 	}
 	res = hasNullScalarCallOperandMemoR64MemRowR85(row, trimmed, memo, depth+1, rowMemo)
 	return res
-}
-
-func hasNullScalarCallOperandMemoR64Mem(row map[string]any, trimmed string, memo map[string]bool) bool {
-	return hasNullScalarCallOperandMemoR64MemRowR85(row, trimmed, memo, 0, newMemExprEvalMemoR85())
 }
 
 func hasNullScalarCallOperandMemoR64MemRowR85(row map[string]any, trimmed string, memo map[string]bool, depth int, rowMemo *memExprEvalMemoR85) bool {

@@ -27,7 +27,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -109,9 +108,20 @@ func FuzzFLSNestedArraysExceptAndAggRedaction(f *testing.F) {
 		excepts := []string{ex1, ex2}
 		grants := []string{gr1, gr2}
 		res := filterMapByFLSR67(doc, "", grants, excepts)
-		b, _ := json.Marshal(res)
+		b, err := json.Marshal(res)
+		if err != nil {
+			t.Fatalf("failed to marshal FLS-filtered doc: %v", err)
+		}
 		var roundTrip map[string]any
-		_ = json.Unmarshal(b, &roundTrip)
+		if err := json.Unmarshal(b, &roundTrip); err != nil {
+			t.Fatalf("failed to round-trip FLS-filtered doc: %v", err)
+		}
+		// Explicitly excepted top-level "secret" must never survive when not re-granted narrowly.
+		if ex1 == "secret" && gr1 == "*" && gr2 == "*" {
+			if _, leaked := roundTrip["secret"]; leaked {
+				t.Fatalf("FLS leaked excepted field secret: %#v", roundTrip)
+			}
+		}
 		aggOut := map[string]any{
 			"a1": map[string]any{
 				"top": []any{map[string]any{"metrics": map[string]any{"secret": "s", "public": "p"}}},
@@ -146,8 +156,13 @@ func FuzzCrossEndpointRBACDLSFLSMatrix(f *testing.F) {
 		req = req.WithContext(context.WithValue(req.Context(), securityPrincipalCtxKeyR67{}, p))
 		dls := s.applyDynamicDLSFiltersR67(req, []string{"idx_a"}, nil)
 		_ = dls["idx_a"]
-		_ = s.applyFLSToRawDocBytesR68(req, targetIdx, []byte(`{"secret":"v","user":{"ssn":"123","name":"alice"}}`))
-		_ = esast.Query{}
+		filtered := s.applyFLSToRawDocBytesR68(req, targetIdx, []byte(`{"secret":"v","user":{"ssn":"123","name":"alice"}}`))
+		if len(filtered) > 0 && !json.Valid(filtered) {
+			t.Fatalf("applyFLSToRawDocBytesR68 returned invalid JSON: %q", string(filtered))
+		}
+		if targetIdx == "idx_a" && flsExcept == "secret" && strings.Contains(string(filtered), `"secret"`) {
+			t.Fatalf("applyFLSToRawDocBytesR68 leaked excepted field secret: %s", string(filtered))
+		}
 	})
 }
 

@@ -51,6 +51,7 @@ func assertEvalThrowsRound58(t *testing.T, script string, wantExType string) {
 func TestRound58_F20_ReferenceIdentityTypeSafeEqualityOptionalAndElvis(t *testing.T) {
 	t.Parallel()
 	t.Run("ReferenceIdentityOperator", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound58Out(t, `
 			class Box {
 				int v;
@@ -159,6 +160,7 @@ func TestRound58_F20_ReferenceIdentityTypeSafeEqualityOptionalAndElvis(t *testin
 	})
 
 	t.Run("TypeSafeValuesEqualOptionalEqualityAndElvis", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound58Out(t, `
 			def elvisEmptyOpt = Optional.empty() ?: "fallback";
 			def elvisPresentOpt = Optional.of("val") ?: "fallback";
@@ -236,6 +238,7 @@ func TestRound58_F20_ReferenceIdentityTypeSafeEqualityOptionalAndElvis(t *testin
 func TestRound58_F21_IEEE754FloatArithmeticOverflowWholeFloatRetentionAndMath(t *testing.T) {
 	t.Parallel()
 	t.Run("IEEE754DivisionModuloOverflowAndTypeRetention", func(t *testing.T) {
+		t.Parallel()
 		resWhole, err := Eval(nil, `return 1.5 + 1.5;`, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -378,6 +381,7 @@ func TestRound58_F21_IEEE754FloatArithmeticOverflowWholeFloatRetentionAndMath(t 
 func TestRound58_F22_ConditionExceptionPropagationAndShortCircuiting(t *testing.T) {
 	t.Parallel()
 	t.Run("CaughtConditionExceptionsAndShortCircuiting", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound58Out(t, `
 			int nfe = 0;
 			int nsee = 0;
@@ -436,6 +440,7 @@ func TestRound58_F22_ConditionExceptionPropagationAndShortCircuiting(t *testing.
 	})
 
 	t.Run("UncaughtTopLevelConditionExceptions", func(t *testing.T) {
+		t.Parallel()
 		assertEvalThrowsRound58(t, `Integer.parseInt("abc") == 0`, "NumberFormatException")
 		assertEvalThrowsRound58(t, `Optional.empty().get() == null`, "NoSuchElementException")
 		assertEvalThrowsRound58(t, `false || (1 / 0 == 0)`, "ArithmeticException")
@@ -446,6 +451,7 @@ func TestRound58_F22_ConditionExceptionPropagationAndShortCircuiting(t *testing.
 func TestRound58_F23_NullSafeNavigationLazyShortCircuitNullNPEAndBooleanNull(t *testing.T) {
 	t.Parallel()
 	t.Run("SafeNavShortCircuitsArgsAndReturnsNullForBooleans", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound58Out(t, `
 			Map m = null;
 			List l = null;
@@ -541,6 +547,7 @@ func TestRound58_F23_NullSafeNavigationLazyShortCircuitNullNPEAndBooleanNull(t *
 	})
 
 	t.Run("NonNullSafeDotOnNullThrowsNPEWithoutAutoVivifying", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound58Out(t, `
 			Map m = null;
 			List l = null;

@@ -28,6 +28,7 @@ import (
 func TestRound84BigDecimalMathContextCarryAndSingleRounding(t *testing.T) {
 	t.Parallel()
 	t.Run("applyMathContextCarryNormalization", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name     string
 			unscaled int64
@@ -46,6 +47,7 @@ func TestRound84BigDecimalMathContextCarryAndSingleRounding(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				bd := newPainlessBigDecimal(big.NewInt(tc.unscaled), tc.scale)
 				got, err := applyMathContextPainless(bd, painlessMathContext{
 					precision:    tc.prec,
@@ -66,6 +68,7 @@ func TestRound84BigDecimalMathContextCarryAndSingleRounding(t *testing.T) {
 	})
 
 	t.Run("divideSingleRoundingNoDoubleRound", func(t *testing.T) {
+		t.Parallel()
 		// 1003999 / 800000 = 1.25499875.
 		// Rounding once to 3 sig figs gives 1.25 (NOT 1.2550 -> 1.26).
 		a := newPainlessBigDecimal(big.NewInt(1003999), 0)
@@ -155,6 +158,7 @@ func TestRound84ComparePainlessValuesExactInt64(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got := comparePainlessValues(tc.a, tc.b); got != tc.want {
 				t.Fatalf("comparePainlessValues(%v, %v) = %d, want %d", tc.a, tc.b, got, tc.want)
 			}
@@ -240,6 +244,7 @@ func TestRound84ChronoUnitBetweenAndLocalDateUntilPeriod(t *testing.T) {
 	}
 	for _, tc := range betweenCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := evalTemporalBetweenUnitPainless(tc.unit, tc.v1, tc.v2)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -251,6 +256,7 @@ func TestRound84ChronoUnitBetweenAndLocalDateUntilPeriod(t *testing.T) {
 	}
 
 	t.Run("localDateUntilPeriod_calendarDays", func(t *testing.T) {
+		t.Parallel()
 		p1 := evalLocalDateUntilPeriodPainless(
 			time.Date(2024, 1, 31, 12, 0, 0, 0, time.UTC),
 			time.Date(2024, 3, 1, 10, 0, 0, 0, time.UTC),
@@ -285,6 +291,7 @@ func TestRound84ChronoUnitBetweenAndLocalDateUntilPeriod(t *testing.T) {
 func TestRound84StreamMaxTieBreakAndAveragingLong(t *testing.T) {
 	t.Parallel()
 	t.Run("streamMaxNaturalTieKeepsFirst", func(t *testing.T) {
+		t.Parallel()
 		params := map[string]any{
 			"vals": []any{int64(5), float64(5.0)},
 		}
@@ -299,6 +306,7 @@ func TestRound84StreamMaxTieBreakAndAveragingLong(t *testing.T) {
 	})
 
 	t.Run("streamMaxComparatorTieKeepsFirst", func(t *testing.T) {
+		t.Parallel()
 		gotMax, err := Eval(nil, `["aa", "bb", "c"].stream().max((a, b) -> a.length() - b.length()).get()`, map[string]any{})
 		if err != nil {
 			t.Fatalf("stream().max(cmp) failed: %v", err)
@@ -317,6 +325,7 @@ func TestRound84StreamMaxTieBreakAndAveragingLong(t *testing.T) {
 	})
 
 	t.Run("collectorsAveragingLongExactAndOverflow", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name string
 			vals []any
@@ -345,6 +354,7 @@ func TestRound84StreamMaxTieBreakAndAveragingLong(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				params := map[string]any{"vals": tc.vals}
 				got, err := Eval(nil, "params.vals.stream().collect(Collectors.averagingLong(x -> x))", params)
 				if err != nil {

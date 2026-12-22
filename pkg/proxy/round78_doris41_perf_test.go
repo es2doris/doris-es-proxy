@@ -338,7 +338,7 @@ func TestRound78_ShardRequestCacheHitsAtomicUnderRLock(t *testing.T) {
 
 	srv := NewServer("es_compat", newMockDorisBackend(), transpiler.TranspilerOptions{})
 	key := "r78_shard_cache_key"
-	srv.storeAndRecordShardRequestCacheMissR63(key, []string{"idx_a", "idx_b"}, map[string]any{
+	storeShardRequestCacheMapForTest(srv, key, []string{"idx_a", "idx_b"}, map[string]any{
 		"took": 1,
 		"hits": map[string]any{"total": map[string]any{"value": 0}},
 	}, nil)

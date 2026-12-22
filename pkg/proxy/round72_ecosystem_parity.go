@@ -293,13 +293,62 @@ func compareRuleSortAfterR84(sortVals, sa []any, sorts esast.SortSlice) int {
 		if lv == nil && rv == nil {
 			continue
 		}
+		missingFirst := i < len(sorts) && strings.EqualFold(strings.TrimSpace(sorts[i].Entry.Missing), "_first")
 		if lv == nil {
+			if missingFirst {
+				return -1
+			}
 			return 1
 		}
 		if rv == nil {
+			if missingFirst {
+				return 1
+			}
 			return -1
 		}
-		cmp := compareESQLValues(lv, rv)
+		var cmp int
+		if ls, okLS := lv.(string); okLS {
+			if rs, okRS := rv.(string); okRS {
+				if li, errL := strconv.ParseInt(ls, 10, 64); errL == nil {
+					if ri, errR := strconv.ParseInt(rs, 10, 64); errR == nil {
+						switch {
+						case li < ri:
+							cmp = -1
+						case li > ri:
+							cmp = 1
+						}
+					}
+				}
+			}
+		}
+		if cmp == 0 {
+			if ls, okLS := lv.(string); okLS {
+				if ri, okRI := rv.(int64); okRI {
+					if li, errL := strconv.ParseInt(ls, 10, 64); errL == nil {
+						switch {
+						case li < ri:
+							cmp = -1
+						case li > ri:
+							cmp = 1
+						}
+					}
+				}
+			} else if li, okLI := lv.(int64); okLI {
+				if rs, okRS := rv.(string); okRS {
+					if ri, errR := strconv.ParseInt(rs, 10, 64); errR == nil {
+						switch {
+						case li < ri:
+							cmp = -1
+						case li > ri:
+							cmp = 1
+						}
+					}
+				}
+			}
+		}
+		if cmp == 0 {
+			cmp = compareESQLValues(lv, rv)
+		}
 		if cmp != 0 {
 			if desc {
 				return -cmp
@@ -468,11 +517,12 @@ func (s *Server) executeHybridQuerySearchR72(
 				docMap[key] = ent
 				ordered = append(ordered, ent)
 			}
+			wasPresent := ent.subPresent[subIdx]
 			ent.subPresent[subIdx] = true
 			if ent.subRanks[subIdx] == 0 || i+1 < ent.subRanks[subIdx] {
 				ent.subRanks[subIdx] = i + 1
 			}
-			if normScores[i] > ent.subScores[subIdx] {
+			if !wasPresent || normScores[i] > ent.subScores[subIdx] {
 				ent.subScores[subIdx] = normScores[i]
 			}
 		}
@@ -1411,11 +1461,6 @@ func rewritePPLWhereR73(cond string) string {
 	return b.String()
 }
 
-func translateOpenSearchPPLToESQLR72(ppl string) (string, error) {
-	esql, _, err := translateOpenSearchPPLToESQLWithOffsetR88(ppl)
-	return esql, err
-}
-
 func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) {
 	raw := strings.TrimSpace(ppl)
 	if raw == "" {
@@ -1478,21 +1523,21 @@ func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) 
 			}
 			outStages = append(outStages, "SORT "+strings.Join(esqlSorts, ", "))
 		case upper == "HEAD" || (strings.HasPrefix(upper, "HEAD ") && len(st) > 5):
-			limitVal := 10
-			offsetVal := 0
+			limitVal := int64(10)
+			offsetVal := int64(0)
 			hasOffset := false
 			if len(st) > 5 {
 				rest := strings.TrimSpace(st[5:])
 				fields := strings.Fields(rest)
 				if len(fields) == 1 {
-					n, err := strconv.Atoi(fields[0])
+					n, err := strconv.ParseInt(fields[0], 10, 64)
 					if err != nil || n < 0 {
 						return "", 0, fmt.Errorf("invalid PPL head limit [%s]", st)
 					}
 					limitVal = n
 				} else if len(fields) == 3 && strings.EqualFold(fields[1], "FROM") {
-					n, errN := strconv.Atoi(fields[0])
-					off, errO := strconv.Atoi(fields[2])
+					n, errN := strconv.ParseInt(fields[0], 10, 64)
+					off, errO := strconv.ParseInt(fields[2], 10, 64)
 					if errN != nil || n < 0 || errO != nil || off < 0 {
 						return "", 0, fmt.Errorf("invalid PPL head clause [%s]", st)
 					}
@@ -1503,9 +1548,8 @@ func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) 
 					return "", 0, fmt.Errorf("invalid PPL head limit [%s]", st)
 				}
 			}
-			if hasOffset {
-				pplOffset = offsetVal
-				outStages = append(outStages, fmt.Sprintf("LIMIT %d", limitVal+offsetVal))
+			if hasOffset && offsetVal > 0 {
+				outStages = append(outStages, fmt.Sprintf("LIMIT %d OFFSET %d", limitVal, offsetVal))
 			} else {
 				outStages = append(outStages, fmt.Sprintf("LIMIT %d", limitVal))
 			}
@@ -1977,8 +2021,14 @@ func (s *Server) executeRuleRetrieverSearchR74(
 			Query: &esast.Query{
 				Ids: &esast.IdsQuery{Values: missingPinned},
 			},
-			Sort:   req.Sort,
-			Source: req.Source,
+			Sort:            req.Sort,
+			Source:          req.Source,
+			Fields:          req.Fields,
+			DocvalueFields:  req.DocvalueFields,
+			ScriptFields:    req.ScriptFields,
+			Highlight:       req.Highlight,
+			RuntimeMappings: req.RuntimeMappings,
+			StoredFields:    req.StoredFields,
 		}
 		if pinResp, pinSt, _, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), rawIndexPattern, &pinReq); pinSt == http.StatusOK && pinResp != nil {
 			for _, hm := range extractSearchResponseHitsR72(pinResp) {
@@ -2302,7 +2352,11 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 		if inIdx <= 0 || inIdx >= len(toks)-1 {
 			return "", fmt.Errorf("PPL fillnull with requires IN <fields>")
 		}
-		valLit := formatFillLit(strings.Join(toks[:inIdx], " "))
+		valRaw := strings.Join(toks[:inIdx], " ")
+		if inIdx == 2 && (toks[0] == "-" || toks[0] == "+") {
+			valRaw = toks[0] + toks[1]
+		}
+		valLit := formatFillLit(valRaw)
 		fieldsRaw := strings.Join(toks[inIdx+1:], " ")
 		var evals []string
 		for _, seg := range splitESQLTopLevel(fieldsRaw, ',') {
@@ -2318,33 +2372,36 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 		}
 		return "EVAL " + strings.Join(evals, ", "), nil
 	}
-	// Form 3: fillnull value=<val> <f1> [<f2> ...]
-	if strings.HasPrefix(upper, "VALUE=") {
-		afterEq := strings.TrimSpace(trimmed[len("value="):])
-		toks, err := parseESQLStageTokens(afterEq)
-		if err != nil || len(toks) < 2 {
-			return "", fmt.Errorf("PPL fillnull value=<val> requires at least one field")
-		}
-		valPart := toks[0]
-		fieldToks := toks[1:]
-		if (toks[0] == "-" || toks[0] == "+") && len(toks) >= 3 {
-			valPart = toks[0] + toks[1]
-			fieldToks = toks[2:]
-		}
-		valLit := formatFillLit(valPart)
-		var evals []string
-		for _, seg := range fieldToks {
-			for _, f := range splitESQLTopLevel(seg, ',') {
-				clean := strings.Trim(strings.TrimSpace(f), ",")
-				if clean != "" {
-					evals = append(evals, fmt.Sprintf("%s = COALESCE(%s, %s)", clean, clean, valLit))
+	// Form 3: fillnull value=<val> <f1> [<f2> ...] (allow spaces around '=')
+	if strings.HasPrefix(upper, "VALUE") {
+		restVal := strings.TrimSpace(trimmed[len("value"):])
+		if strings.HasPrefix(restVal, "=") {
+			afterEq := strings.TrimSpace(restVal[1:])
+			toks, err := parseESQLStageTokens(afterEq)
+			if err != nil || len(toks) < 2 {
+				return "", fmt.Errorf("PPL fillnull value=<val> requires at least one field")
+			}
+			valPart := toks[0]
+			fieldToks := toks[1:]
+			if (toks[0] == "-" || toks[0] == "+") && len(toks) >= 3 {
+				valPart = toks[0] + toks[1]
+				fieldToks = toks[2:]
+			}
+			valLit := formatFillLit(valPart)
+			var evals []string
+			for _, seg := range fieldToks {
+				for _, f := range splitESQLTopLevel(seg, ',') {
+					clean := strings.Trim(strings.TrimSpace(f), ",")
+					if clean != "" {
+						evals = append(evals, fmt.Sprintf("%s = COALESCE(%s, %s)", clean, clean, valLit))
+					}
 				}
 			}
+			if len(evals) == 0 {
+				return "", fmt.Errorf("PPL fillnull value=<val> requires at least one field")
+			}
+			return "EVAL " + strings.Join(evals, ", "), nil
 		}
-		if len(evals) == 0 {
-			return "", fmt.Errorf("PPL fillnull value=<val> requires at least one field")
-		}
-		return "EVAL " + strings.Join(evals, ", "), nil
 	}
 	return "", fmt.Errorf("unsupported PPL fillnull syntax [%s]", trimmed)
 }

@@ -6286,10 +6286,6 @@ func painlessValuesEqual(a, b any) bool {
 	return painlessValuesEqualDepthWithBudgetR88(a, b, nil, nil, nil, 0, nil)
 }
 
-func painlessValuesEqualDepthR78(a, b any, depth int) bool {
-	return painlessValuesEqualDepthWithBudgetR88(a, b, nil, nil, nil, depth, nil)
-}
-
 func painlessValuesEqualDepthWithBudgetR88(a, b any, sourceMap, params map[string]any, seen map[cyclePairKeyRound60]bool, depth int, walkBudget *walkBudgetR83) bool {
 	if eq, handled := optionalsEqualCycleSafeR88(a, b, seen, depth, walkBudget, func(x, y any, s map[cyclePairKeyRound60]bool, d int, bgt *walkBudgetR83) bool {
 		return painlessValuesEqualDepthWithBudgetR88(x, y, sourceMap, params, s, d, bgt)
@@ -8088,6 +8084,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if len(pNames) == 0 {
 						return false, nil
 					}
+					if err := checkLambdaParamNamesR89(pNames); err != nil {
+						return nil, err
+					}
 					paramName := pNames[0]
 					condExpr := strings.TrimSpace(argExpr[arrowIdx+2:])
 					if !strings.Contains(recExpr, "(") {
@@ -9402,6 +9401,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					normReplArg := normalizeMethodReferenceToLambdaPainless(args[0], 1)
 					if arrowIdx := findNextUnquotedSubstr(normReplArg, "->", 0); arrowIdx > 0 {
 						pNames := parsePainlessLambdaHeader(normReplArg[:arrowIdx])
+						if err := checkLambdaParamNamesR89(pNames); err != nil {
+							return nil, err
+						}
 						if len(pNames) > 0 && pm.re != nil {
 							pName := pNames[0]
 							body := normReplArg[arrowIdx+2:]
@@ -10395,7 +10397,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if loc != nil {
 						tm = tm.In(loc)
 					}
-					return tm.Format(layout), nil
+					return formatTimeWithPainlessLayoutR89(tm, layout), nil
 				}
 				if ot, isOT := argVal.(*painlessOffsetTime); isOT && ot != nil {
 					fStr := strings.TrimSpace(FormatValueSafe(recVal))
@@ -10407,7 +10409,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if loc != nil {
 						tm = tm.In(loc)
 					}
-					return tm.Format(layout), nil
+					return formatTimeWithPainlessLayoutR89(tm, layout), nil
 				}
 				if isGoDateTimeLayoutPainless(recVal, recExpr) {
 					if tm, ok := parsePainlessDateTime(argVal); ok {
@@ -10415,7 +10417,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if loc != nil {
 							tm = tm.In(loc)
 						}
-						return tm.Format(layout), nil
+						return formatTimeWithPainlessLayoutR89(tm, layout), nil
 					}
 				}
 				if tm, ok := parsePainlessDateTime(recVal); ok {
@@ -10423,14 +10425,14 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if loc != nil {
 						tm = tm.In(loc)
 					}
-					return tm.Format(layout), nil
+					return formatTimeWithPainlessLayoutR89(tm, layout), nil
 				}
 				if tm, ok := parsePainlessDateTime(argVal); ok {
 					layout, loc := splitFormatterAndZonePainless(recVal)
 					if loc != nil {
 						tm = tm.In(loc)
 					}
-					return tm.Format(layout), nil
+					return formatTimeWithPainlessLayoutR89(tm, layout), nil
 				}
 				return FormatValueSafe(recVal), nil
 			case ".withZone(":
@@ -10543,11 +10545,24 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return false, nil
 			case ".setValue(":
 				if m, ok := recVal.(map[string]any); ok {
+					budget := getOrInitEvalBudget(params)
+					if err := checkMutableContainerPainless(budget, m); err != nil {
+						return nil, err
+					}
+					if pm, ok := m["__parent_map"].(map[string]any); ok {
+						if err := checkMutableContainerPainless(budget, pm); err != nil {
+							return nil, err
+						}
+						parentKey := encodePainlessMapKeyRound57(m["key"])
+						if isSameMapR87(pm, params) {
+							if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
+								return nil, err
+							}
+						}
+						pm[parentKey] = argVal
+					}
 					oldVal := m["value"]
 					m["value"] = argVal
-					if pm, ok := m["__parent_map"].(map[string]any); ok {
-						pm[encodePainlessMapKeyRound57(m["key"])] = argVal
-					}
 					return oldVal, nil
 				}
 				return nil, nil
@@ -10585,9 +10600,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if err != nil {
 						return false, err
 					}
+					budget := getOrInitEvalBudget(params)
 					for _, needle := range needles {
+						if err := budget.step(); err != nil {
+							return false, err
+						}
 						found := false
 						for _, item := range tv {
+							if err := budget.step(); err != nil {
+								return false, err
+							}
 							if painlessJavaObjectEqualsWithBudget(item, needle, sourceMap, params, depth+1) {
 								found = true
 								break
@@ -12015,10 +12037,22 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 		return math.MaxFloat64, nil
 	case "Double.MIN_VALUE":
 		return math.SmallestNonzeroFloat64, nil
+	case "Double.MIN_NORMAL":
+		return math.Ldexp(1, -1022), nil
+	case "Double.MAX_EXPONENT":
+		return int64(1023), nil
+	case "Double.MIN_EXPONENT":
+		return int64(-1022), nil
 	case "Float.MAX_VALUE":
 		return float64(math.MaxFloat32), nil
 	case "Float.MIN_VALUE":
 		return float64(math.SmallestNonzeroFloat32), nil
+	case "Float.MIN_NORMAL":
+		return float64(math.Float32frombits(0x00800000)), nil
+	case "Float.MAX_EXPONENT":
+		return int64(127), nil
+	case "Float.MIN_EXPONENT":
+		return int64(-126), nil
 	case "Double.NaN", "Float.NaN":
 		return math.NaN(), nil
 	case "Double.POSITIVE_INFINITY", "Float.POSITIVE_INFINITY":
@@ -12669,10 +12703,17 @@ func evalCollectionConstructorPainless(sourceMap map[string]any, rhs string, par
 						if capHint == 0 {
 							capHint = 1
 						}
+						budget := getOrInitEvalBudget(params)
 						outSlice = make([]any, 0, capHint)
 						for _, item := range srcSlice {
+							if err := budget.step(); err != nil {
+								return nil, true, err
+							}
 							seen := false
 							for _, ex := range outSlice {
+								if err := budget.step(); err != nil {
+									return nil, true, err
+								}
 								if painlessJavaObjectEquals(item, ex) {
 									seen = true
 									break
@@ -14365,6 +14406,9 @@ func evalBitwiseOrShiftPainless(sourceMap map[string]any, rhs string, params map
 }
 
 func removeIfCondFromSlice(sourceMap, root map[string]any, arrPath []string, paramName, condExpr string, params map[string]any) (bool, error) {
+	if err := checkLambdaParamNamesR89([]string{paramName}); err != nil {
+		return false, err
+	}
 	existing, ok := resolveParamPath(root, arrPath).([]any)
 	if !ok {
 		return false, nil
@@ -14595,6 +14639,9 @@ func evalPainlessComparatorPair(cmpExpr string, a, b any, sourceMap, params map[
 	cmpExpr = normalizeMethodReferenceToLambdaPainless(cmpExpr, 2)
 	if arrowIdx := strings.Index(cmpExpr, "->"); arrowIdx > 0 {
 		pNames := parsePainlessLambdaHeader(cmpExpr[:arrowIdx])
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return 0, err
+		}
 		if len(pNames) >= 2 {
 			pA, pB := pNames[0], pNames[1]
 			body := strings.TrimSpace(cmpExpr[arrowIdx+2:])
@@ -14933,6 +14980,18 @@ func parsePainlessLambdaHeader(lhs string) []string {
 	return names
 }
 
+func checkLambdaParamNamesR89(pNames []string) error {
+	for _, p := range pNames {
+		if p == "__mr0" || p == "__mr1" {
+			continue
+		}
+		if isInternalPainlessMapKey(nil, p) {
+			return rejectInternalParamsKeyR87(p, "bind lambda parameter")
+		}
+	}
+	return nil
+}
+
 func evalPainlessLambdaBody(body string, sourceMap, params map[string]any, depth int) (any, error) {
 	budget := getOrInitEvalBudget(params)
 	if err := budget.step(); err != nil {
@@ -15014,6 +15073,9 @@ func execPainlessListReplaceAllWithRec(recExpr, argExpr string, preRecVal any, h
 	pNames := parsePainlessLambdaHeader(argExpr[:arrowIdx])
 	if len(pNames) == 0 {
 		return false, nil
+	}
+	if err := checkLambdaParamNamesR89(pNames); err != nil {
+		return true, err
 	}
 	pName := pNames[0]
 	body := strings.TrimSpace(argExpr[arrowIdx+2:])
@@ -16191,7 +16253,10 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 		if s, okS := v0.(string); okS && len(s) > 0 {
 			ch, _ = utf8.DecodeRuneInString(s)
 		} else if iv, okI := toInt64Painless(v0); okI {
-			ch = rune(iv) // #nosec G115 -- char code point
+			if iv < 0 || iv > unicode.MaxRune {
+				return false, nil
+			}
+			ch = rune(iv) // #nosec G115 -- bounds checked 0..unicode.MaxRune
 		}
 		return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'), nil
 	case ".fromHexDigit(":
@@ -16206,7 +16271,10 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 		if s, okS := v0.(string); okS && len(s) > 0 {
 			ch, _ = utf8.DecodeRuneInString(s)
 		} else if iv, okI := toInt64Painless(v0); okI {
-			ch = rune(iv) // #nosec G115 -- char code point
+			if iv < 0 || iv > unicode.MaxRune {
+				return int64(0), &painlessExceptionError{exType: "NumberFormatException", message: fmt.Sprintf("not a hexadecimal digit: %d", iv)}
+			}
+			ch = rune(iv) // #nosec G115 -- bounds checked 0..unicode.MaxRune
 		}
 		switch {
 		case ch >= '0' && ch <= '9':
@@ -16593,10 +16661,14 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if err := checkBigDecimalScalePainless(int(newScale)); err != nil {
 				return nil, err
 			}
-			return &painlessBigDecimal{
+			res := &painlessBigDecimal{
 				unscaled: new(big.Int).Set(bd.unscaled),
 				scale:    int(newScale),
-			}, nil
+			}
+			if newScale < 0 {
+				return res.setScale(0, "UNNECESSARY")
+			}
+			return res, nil
 		case ".movePointRight(":
 			a0, err := evalArg(0)
 			if err != nil {
@@ -16619,10 +16691,14 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if err := checkBigDecimalScalePainless(int(newScale)); err != nil {
 				return nil, err
 			}
-			return &painlessBigDecimal{
+			res := &painlessBigDecimal{
 				unscaled: new(big.Int).Set(bd.unscaled),
 				scale:    int(newScale),
-			}, nil
+			}
+			if newScale < 0 {
+				return res.setScale(0, "UNNECESSARY")
+			}
+			return res, nil
 		case ".scaleByPowerOfTen(":
 			a0, err := evalArg(0)
 			if err != nil {

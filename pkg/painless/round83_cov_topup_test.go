@@ -599,8 +599,8 @@ func TestRound83TopupPainless_Round58(t *testing.T) {
 	if got, err := evalStringCharAtOrCodePointRound58("abcd", int32(1), false); err != nil || got != "b" {
 		t.Fatalf("evalStringCharAtOrCodePointRound58 int32 = (%v, %v), want b", got, err)
 	}
-	if got, err := evalStringRepeatRound58("ab", int32(2)); err != nil || got != "abab" {
-		t.Fatalf("evalStringRepeatRound58 int32 = (%v, %v), want abab", got, err)
+	if got, err := evalStringRepeatBudgetedR88("ab", int32(2), nil); err != nil || got != "abab" {
+		t.Fatalf("evalStringRepeatBudgetedR88 int32 = (%v, %v), want abab", got, err)
 	}
 	if got, err := evalCollectionsNCopiesRound58([]string{"s", "'x'"}, map[string]any{}, pI32, 0); err != nil {
 		t.Fatalf("evalCollectionsNCopiesRound58 int32 failed: %v (got=%v)", err, got)

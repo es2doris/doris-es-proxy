@@ -955,30 +955,30 @@ func TestRound68_QueryCache_O1LRUEvictionAndTouch(t *testing.T) {
 	st.maxSize = 2
 	st.mu.Unlock()
 
-	srv.storeAndRecordShardRequestCacheMissR63("k1", []string{"idx_a"}, map[string]any{"v": 1}, nil)
-	srv.storeAndRecordShardRequestCacheMissR63("k2", []string{"idx_a"}, map[string]any{"v": 2}, nil)
+	storeShardRequestCacheMapForTest(srv, "k1", []string{"idx_a"}, map[string]any{"v": 1}, nil)
+	storeShardRequestCacheMapForTest(srv, "k2", []string{"idx_a"}, map[string]any{"v": 2}, nil)
 
 	// Touch k1 so k2 becomes LRU, then insert k3 -> k2 must be evicted, k1 & k3 retained!
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k1", nil); !ok {
 		t.Fatalf("expected k1 cache hit")
 	}
-	srv.storeAndRecordShardRequestCacheMissR63("k3", []string{"idx_b"}, map[string]any{"v": 3}, nil)
+	storeShardRequestCacheMapForTest(srv, "k3", []string{"idx_b"}, map[string]any{"v": 3}, nil)
 
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k2"); ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k2", nil); ok {
 		t.Fatalf("expected k2 to be evicted as LRU")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k1", nil); !ok {
 		t.Fatalf("expected touched k1 to remain in cache")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k3"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k3", nil); !ok {
 		t.Fatalf("expected k3 to remain in cache")
 	}
 
 	srv.clearShardRequestCacheEntriesR63([]string{"idx_a"})
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k1", nil); ok {
 		t.Fatalf("expected idx_a entry k1 cleared")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k3"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k3", nil); !ok {
 		t.Fatalf("expected idx_b entry k3 preserved")
 	}
 }

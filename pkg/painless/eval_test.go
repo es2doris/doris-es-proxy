@@ -5260,6 +5260,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F22_Objects_And_Collections_Static_Methods", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			int cmpSame = Objects.compare("a", "a", Comparator.naturalOrder());
 			int cmpNulls = Objects.compare(null, null, Comparator.naturalOrder());
@@ -5340,6 +5341,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F23_ZoneOffset_ZoneId_Clock_And_OffsetTime", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			ZoneOffset zoMin = ZoneOffset.MIN;
 			ZoneOffset zoMax = ZoneOffset.MAX;
@@ -5426,6 +5428,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F24_Pattern_And_Matcher_Advanced_Methods", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			Pattern p = Pattern.compile("[a-z]+");
 			List splitStream = p.splitAsStream("123abc456def").collect(Collectors.toList());
@@ -5509,6 +5512,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F25_UserDefined_Classes_Inheritance_Static_ToString_Equals_HashCode", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			class Base {
 				static int counter = 10;
@@ -5605,6 +5609,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("F26_UUID_Constructor_V1Methods_SignedCompareTo_And_URI_URL", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			UUID u1 = new UUID(0x0123456789abcdefL, 0x1122334455667788L);
 			UUID uHighBit = UUID.fromString("80000000-0000-4000-8000-000000000000");
@@ -5692,6 +5697,7 @@ func TestRound54F20ToF26Features(t *testing.T) {
 	})
 
 	t.Run("Extended_Round54_Branch_Coverage", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			URI u3 = new URI("mailto", "user@example.com", "sec");
 			URI u4 = new URI("https", "example.com", "/docs/index.html", "top");
@@ -5820,6 +5826,7 @@ func TestRound55_F20_To_F26(t *testing.T) {
 	}
 
 	t.Run("F20_OffsetTime_Temporal_ValueRange_And_IsSupported", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			OffsetTime ot = OffsetTime.of(14, 30, 15, 123456789, ZoneOffset.ofHours(2));
 			boolean supField1 = ot.isSupported(ChronoField.HOUR_OF_DAY);
@@ -5969,6 +5976,7 @@ func TestRound55_F20_To_F26(t *testing.T) {
 	})
 
 	t.Run("F21_URI_PlusPreservation_CompareTo_And_MultiArgEncoding", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			URI uPlus = URI.create("http://example.com/a+b%20c?x=1+2%203");
 			String ssp = uPlus.getSchemeSpecificPart();
@@ -6026,6 +6034,7 @@ func TestRound55_F20_To_F26(t *testing.T) {
 	})
 
 	t.Run("F22_SummaryStatistics_ToString_CountZero_And_DoubleNaN", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			IntSummaryStatistics iss = new IntSummaryStatistics(2L, 3, 7, 10L);
 			String issStr1 = iss.toString();
@@ -6081,6 +6090,7 @@ func TestRound55_F20_To_F26(t *testing.T) {
 	})
 
 	t.Run("F23_F24_Collectors_Composition_3ArgGroupingBy_ToCollection_NullToMap_And_FlatMapOptional", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			List words = ["apple", "apricot", "banana", "blueberry", "avocado"];
 			Map grpMax = words.stream().collect(Collectors.groupingBy(
@@ -6152,6 +6162,7 @@ func TestRound55_F20_To_F26(t *testing.T) {
 	})
 
 	t.Run("F25_Matcher_PatternReturn_AnchoringBounds_And_Exceptions", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			Pattern p = Pattern.compile("^(?<word>[a-z]+)$");
 			Matcher m = p.matcher("hello");
@@ -6202,6 +6213,7 @@ func TestRound55_F20_To_F26(t *testing.T) {
 	})
 
 	t.Run("F26_TreeMap_NumericKeyOrder_DescendingMap_And_PollEntry", func(t *testing.T) {
+		t.Parallel()
 		got := evalOut(t, `
 			TreeMap tm = new TreeMap();
 			tm.put(10, "ten");

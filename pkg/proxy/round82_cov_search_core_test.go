@@ -742,6 +742,7 @@ func TestRound82Cov_SearchCore_Round62Eval(t *testing.T) {
 	})
 
 	t.Run("explain_ipPrefix_sort_autoDate_sigText_profile", func(t *testing.T) {
+		t.Parallel()
 		ex := buildSearchHitExplanationR62Search("idx", HitRow{ID: "1", Score: 1.5}, nil, &esast.SearchRequest{
 			Rescore: esast.RescoreSlice{{}},
 		})
@@ -1108,7 +1109,7 @@ func TestRound82Cov_SearchCore_MemBackend(t *testing.T) {
 	if got := memEvalFromUnixtime(map[string]any{}, "-0.25"); got == nil {
 		t.Fatal("expected non-nil from_unixtime negative fractional result")
 	}
-	if got := memEvalDaysAddR79(map[string]any{"d": 2.0}, "'2024-01-01 00:00:00'", "d + 1"); got == nil {
+	if got := memEvalDaysAddR79MemoR85(map[string]any{"d": 2.0}, "'2024-01-01 00:00:00'", "d + 1", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatal("expected non-nil days_add arithmetic result")
 	}
 

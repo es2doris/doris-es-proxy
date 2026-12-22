@@ -1034,7 +1034,7 @@ func TestRound70CovTopup_Features_RuntimeHelpersAndEdgePaths(t *testing.T) {
 		{&esast.Query{Boosting: &esast.BoostingQuery{Positive: esast.Query{Term: nopeTerm}}}, doc, false},
 		{&esast.Query{Boosting: &esast.BoostingQuery{Positive: esast.Query{ScriptScore: &esast.ScriptScoreQuery{Script: badScript}}}}, doc, true},
 	} {
-		_, err := evalRuntimeSearchScoreWithErrorRound59(sch, tc.d, tc.q, 1.0)
+		_, err := evalRuntimeSearchScoreWithErrorWithServerR77(nil, sch, tc.d, tc.q, 1.0)
 		if tc.wantErr && err == nil {
 			t.Fatalf("expected error for query %+v", tc.q)
 		}
@@ -1072,7 +1072,7 @@ func TestRound70CovTopup_Features_RuntimeHelpersAndEdgePaths(t *testing.T) {
 		"ARRAY_APPLY(arr, x -> x)",
 		"REPEAT('a', 200000)",
 	} {
-		_, _ = evalColumnFuncR63Mem(rowR63, expr)
+		_, _ = evalColumnFuncR63MemMemoR85(rowR63, expr, 0, newMemExprEvalMemoR85())
 	}
 	// Collapse on array field via HTTP search
 	_, _, _, _ = doR70TopFeatHTTP(t, h, http.MethodPut, "/r70_coll_idx", `{"mappings":{"properties":{"arr_f":{"type":"keyword"}}}}`)
@@ -1143,13 +1143,13 @@ func TestRound70CovTopup_Features_RuntimeHelpersAndEdgePaths(t *testing.T) {
 		DocID:       "1",
 		Doc:         json.RawMessage(`{"a":1}`),
 	}
-	if st, _, _ := s.finalizeReroutedDestinationRound63("r70_reroute_1", resRR); st != 0 || resRR.TargetIndex != "r70_reroute_3" {
+	if st, _, _ := s.finalizeReroutedDestinationWithPrincipalR71("r70_reroute_1", resRR, nil); st != 0 || resRR.TargetIndex != "r70_reroute_3" {
 		t.Fatalf("expected double reroute to r70_reroute_3, got st=%d target=%s", st, resRR.TargetIndex)
 	}
 	s.mu.Lock()
 	s.indexDefaultPipelines["r70_reroute_fail"] = "p_fail_r70"
 	s.mu.Unlock()
-	if st, _, _ := s.finalizeReroutedDestinationRound63("r70_reroute_1", &IngestWriteResultRound61{TargetIndex: "r70_reroute_fail", DocID: "1", Doc: json.RawMessage(`{}`)}); st != http.StatusBadRequest {
+	if st, _, _ := s.finalizeReroutedDestinationWithPrincipalR71("r70_reroute_1", &IngestWriteResultRound61{TargetIndex: "r70_reroute_fail", DocID: "1", Doc: json.RawMessage(`{}`)}, nil); st != http.StatusBadRequest {
 		t.Fatalf("expected 400 on reroute pipeline fail, got %d", st)
 	}
 
@@ -1446,7 +1446,7 @@ func TestRound70CovTopup_Features_DeepBranches(t *testing.T) {
 		"ARRAY_REPEAT('a')",
 		"INSTR(s)",
 	} {
-		_, _ = evalColumnFuncR63Mem(rowMem, expr)
+		_, _ = evalColumnFuncR63MemMemoR85(rowMem, expr, 0, newMemExprEvalMemoR85())
 	}
 
 	// --- ESQL ambiguous columns & dynamic fields ---

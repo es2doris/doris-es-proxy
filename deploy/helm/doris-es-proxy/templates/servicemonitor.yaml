@@ -88,13 +88,7 @@ spec:
           name: {{ $authSecretName }}
           key: {{ $apiKeyKey }}
       {{- else if .Values.auth.existingSecret }}
-      basicAuth:
-        username:
-          name: {{ $authSecretName }}
-          key: {{ $basicUserKey }}
-        password:
-          name: {{ $authSecretName }}
-          key: {{ $basicPassKey }}
+      {{- fail "serviceMonitor.enabled with auth.existingSecret requires auth.existingSecretAuthType (basic|apikey|both) or explicit key overrides" }}
       {{- end }}
       interval: {{ .Values.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}

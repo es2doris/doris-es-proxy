@@ -710,13 +710,13 @@ func TestRound66Wave25_FinalFiveClosures(t *testing.T) {
 		t.Fatalf("expected 3 hits for exists on sparse_vector (excluding [] but keeping {}), got %s", svSearch.Body.String())
 	}
 	sampleRow := map[string]any{"_source": `{"ml":{"tokens":["a","b"]},"obj":{"k":1},"s":"x"}`}
-	if lArr, okA := evalColumnFuncR63Mem(sampleRow, `JSON_LENGTH(TRY_CAST(`+"`_source`"+` AS JSON), '$."ml"."tokens"')`); !okA || lArr != int64(2) {
+	if lArr, okA := evalColumnFuncR63MemMemoR85(sampleRow, `JSON_LENGTH(TRY_CAST(`+"`_source`"+` AS JSON), '$."ml"."tokens"')`, 0, newMemExprEvalMemoR85()); !okA || lArr != int64(2) {
 		t.Fatalf("JSON_LENGTH array = (%#v, %v)", lArr, okA)
 	}
-	if lObj, okO := evalColumnFuncR63Mem(sampleRow, `JSON_LENGTH(TRY_CAST(`+"`_source`"+` AS JSON))`); !okO || lObj != int64(3) {
+	if lObj, okO := evalColumnFuncR63MemMemoR85(sampleRow, `JSON_LENGTH(TRY_CAST(`+"`_source`"+` AS JSON))`, 0, newMemExprEvalMemoR85()); !okO || lObj != int64(3) {
 		t.Fatalf("JSON_LENGTH root obj = (%#v, %v)", lObj, okO)
 	}
-	if lSc, okS := evalColumnFuncR63Mem(sampleRow, `JSON_LENGTH(TRY_CAST(`+"`_source`"+` AS JSON), '$."s"')`); !okS || lSc != int64(1) {
+	if lSc, okS := evalColumnFuncR63MemMemoR85(sampleRow, `JSON_LENGTH(TRY_CAST(`+"`_source`"+` AS JSON), '$."s"')`, 0, newMemExprEvalMemoR85()); !okS || lSc != int64(1) {
 		t.Fatalf("JSON_LENGTH scalar = (%#v, %v)", lSc, okS)
 	}
 }

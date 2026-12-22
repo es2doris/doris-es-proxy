@@ -51,13 +51,7 @@ func TestRound87_Security_IngestSplitJoinAppendBounds(t *testing.T) {
 	// 1. split zero-width regex cap (> 10,000 elements)
 	big := strings.Repeat("a", 10_050)
 	doc := map[string]any{"msg": big}
-	_, _, _, _, _, err := executeSingleIngestProcessor(
-		nil,
-		doc,
-		map[string]any{"split": map[string]any{"field": "msg", "separator": "(?:)"}},
-		0,
-		nil,
-	)
+	_, _, _, _, _, err := executeSingleIngestProcessorBudgetedR81(nil, doc, map[string]any{"split": map[string]any{"field": "msg", "separator": "(?:)"}}, 0, nil, new(int))
 	if err == nil || !strings.Contains(err.Error(), "exceeded maximum") {
 		t.Fatalf("expected split cap error, got %v", err)
 	}
@@ -69,13 +63,7 @@ func TestRound87_Security_IngestSplitJoinAppendBounds(t *testing.T) {
 		arr[i] = chunk
 	}
 	docJoin := map[string]any{"items": arr}
-	_, _, _, _, _, err = executeSingleIngestProcessor(
-		nil,
-		docJoin,
-		map[string]any{"join": map[string]any{"field": "items", "separator": ","}},
-		0,
-		nil,
-	)
+	_, _, _, _, _, err = executeSingleIngestProcessorBudgetedR81(nil, docJoin, map[string]any{"join": map[string]any{"field": "items", "separator": ","}}, 0, nil, new(int))
 	if err == nil || !strings.Contains(err.Error(), "exceeded maximum") {
 		t.Fatalf("expected join byte cap error, got %v", err)
 	}
@@ -86,13 +74,7 @@ func TestRound87_Security_IngestSplitJoinAppendBounds(t *testing.T) {
 		base[i] = "a"
 	}
 	docAppend := map[string]any{"arr": base}
-	_, _, _, _, _, err = executeSingleIngestProcessor(
-		nil,
-		docAppend,
-		map[string]any{"append": map[string]any{"field": "arr", "value": []any{"{{{arr}}}"}}},
-		0,
-		nil,
-	)
+	_, _, _, _, _, err = executeSingleIngestProcessorBudgetedR81(nil, docAppend, map[string]any{"append": map[string]any{"field": "arr", "value": []any{"{{{arr}}}"}}}, 0, nil, new(int))
 	if err == nil || !strings.Contains(err.Error(), "exceeded maximum") {
 		t.Fatalf("expected append cap error, got %v", err)
 	}

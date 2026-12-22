@@ -38,6 +38,7 @@ import (
 
 	"github.com/es2doris/doris-es-proxy/pkg/compliance"
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
+	"github.com/es2doris/doris-es-proxy/pkg/painless"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -904,10 +905,10 @@ func TestRound63_WP4_IngestWeekDate_Attachment_UserAgent_GrokGuard_Reroute_UBQ(t
 		t.Fatalf("expected collectPipelineHooksForWriteRound63 >1MiB grok error")
 	}
 
-	if err := ValidateUBQScriptVersionRound63(-1, true, true); err == nil {
+	if err := painless.ValidateCtxVersion(-1, true, true, true); err == nil {
 		t.Fatalf("expected negative _version in UBQ to fail")
 	}
-	if err := ValidateUBQScriptVersionRound63(0, false, true); err != nil {
+	if err := painless.ValidateCtxVersion(0, false, true, true); err != nil {
 		t.Fatalf("expected unmutated _version=0 in UBQ to succeed, got %v", err)
 	}
 

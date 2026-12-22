@@ -2778,11 +2778,35 @@ func applyIngestPipelineSpecWithNameAndRoutingAndIngestMeta(s *Server, pipe map[
 	if !mutated {
 		return raw, outIndex, outID, outIngestTS, outRouting, false, trace, outIngestMeta, nil
 	}
-	out, err := json.Marshal(doc)
+	out, err := marshalIngestDocBoundedR89(doc)
 	if err != nil {
 		return raw, outIndex, outID, outIngestTS, outRouting, false, trace, outIngestMeta, err
 	}
 	return json.RawMessage(out), outIndex, outID, outIngestTS, outRouting, false, trace, outIngestMeta, nil
+}
+
+const maxIngestSerializedDocBytesR89 = 64 << 20 // 64 MiB
+
+type boundedJSONWriterR89 struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (bw *boundedJSONWriterR89) Write(p []byte) (int, error) {
+	if bw.buf.Len()+len(p) > bw.limit {
+		return 0, fmt.Errorf("illegal_argument_exception: serialized ingest document exceeds maximum size (%d bytes)", bw.limit)
+	}
+	return bw.buf.Write(p)
+}
+
+func marshalIngestDocBoundedR89(doc map[string]any) ([]byte, error) {
+	bw := &boundedJSONWriterR89{limit: maxIngestSerializedDocBytesR89}
+	enc := json.NewEncoder(bw)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(bw.buf.Bytes(), []byte{'\n'}), nil
 }
 
 func findMissingStaticSubPipelineForES7SimulateRound60(s *Server, pipe map[string]any, substPipes map[string]map[string]any) string {

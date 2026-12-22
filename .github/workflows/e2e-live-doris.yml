@@ -49,9 +49,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: |
-            go.sum
-            e2e/sdkconformance/go.sum
+          cache-dependency-path: go.sum
 
       - name: Build doris-es-proxy
         run: make build
@@ -116,9 +114,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: |
-            go.sum
-            e2e/sdkconformance/go.sum
+          cache-dependency-path: go.sum
 
       - name: Build doris-es-proxy
         run: make build
@@ -145,6 +141,20 @@ jobs:
           DORIS_LIVE_YAML_MIN_PASSED: "1480"
           DORIS_LIVE_YAML_OUT_JSON: "/tmp/live-doris-yaml-scorecard-shard-${{ matrix.shard }}.json"
         run: go test -v -p 1 -race -count=1 -timeout 35m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./e2e/... -run TestLiveDorisUpstreamYAMLConformance_E2E
+
+      - name: Append shard scorecard summary
+        if: always()
+        env:
+          SCORECARD_JSON: "/tmp/live-doris-yaml-scorecard-shard-${{ matrix.shard }}.json"
+        run: |
+          if [ -f "${SCORECARD_JSON}" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Live Doris YAML Conformance — Shard ${{ matrix.shard }}/4"
+              echo '```json'
+              jq '{passed, failed, skipped, total}' "${SCORECARD_JSON}" 2>/dev/null || head -c 4000 "${SCORECARD_JSON}"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Dump Doris logs on failure
         if: failure()

@@ -691,20 +691,20 @@ func TestRound88CovA_MemBackend(t *testing.T) {
 	}
 
 	// memEvalDaysAddR79 arithmetic expr & NaN/Inf (7473-7478).
-	if got := memEvalDaysAddR79(row, "'2025-01-01 00:00:00'", "1 + 2"); got != "2025-01-04 00:00:00.000000" {
+	if got := memEvalDaysAddR79MemoR85(row, "'2025-01-01 00:00:00'", "1 + 2", 0, newMemExprEvalMemoR85()); got != "2025-01-04 00:00:00.000000" {
 		t.Fatalf("unexpected DaysAdd arithmetic: %v", got)
 	}
-	if got := memEvalDaysAddR79(row, "'2025-01-01 00:00:00'", "SQRT(-1)"); got != nil {
+	if got := memEvalDaysAddR79MemoR85(row, "'2025-01-01 00:00:00'", "SQRT(-1)", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil DaysAdd SQRT(-1), got %v", got)
 	}
 
 	// memEvalSecondsAdd arithmetic expr NaN/Inf (7582-7584).
-	if got := memEvalSecondsAdd(row, "'2025-01-01 00:00:00'", "SQRT(-1)"); got != nil {
+	if got := memEvalSecondsAddMemoR85(row, "'2025-01-01 00:00:00'", "SQRT(-1)", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil SecondsAdd SQRT(-1), got %v", got)
 	}
 
 	// memEvalTimestampDiff fast-path nil startExpr (7616-7618).
-	if got := memEvalTimestampDiff(row, "'HOUR'", "missing_ts", "CONVERT_TZ(missing_ts, '+00:00', '+02:00')"); got != nil {
+	if got := memEvalTimestampDiffMemoR85(row, "'HOUR'", "missing_ts", "CONVERT_TZ(missing_ts, '+00:00', '+02:00')", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil TimestampDiff missing_ts, got %v", got)
 	}
 

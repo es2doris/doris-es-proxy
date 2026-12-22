@@ -45,6 +45,46 @@ import (
 // thrown when serializing or returning a self-referencing Map or List.
 var ErrSelfReferencingIterable = errors.New("illegal_argument_exception: Iterable object is self-referencing itself")
 
+// isEngineMetadataKeyForAcyclicWalkR89 returns true only for engine-owned
+// internal metadata keys so user-supplied "__*" keys are still walked and
+// cycle/budget-checked during acyclic validation.
+func isEngineMetadataKeyForAcyclicWalkR89(k string) bool {
+	if !strings.HasPrefix(k, "__") || k == "__raw_source" {
+		return false
+	}
+	switch k {
+	case "__eval_budget", "__doc_values", "__fields", "__script_locals", "__loop_declared",
+		"__explicit_params_keys", "__user_funcs", "__reassigned_vars", "__out_of_scope_vars",
+		"__internal_ingest_orig", "__internal_ingest_rerouted", "__internal_ingest_terminated",
+		"__method_params", "__current_class", "__in_user_func", "__ctor_res", "__stream_res",
+		"__parent_map", "__backing_map", "__descending", "__exc_type", "__emitted_vals",
+		"__had_explicit_return", "__has_value_return", "__has_empty_return",
+		"__eval_number_double_target", "__is_update_doc", "__is_ubq", "__is_es8",
+		"__upsert_insert_mode", "__upsert_forbid_routing", "__readonly_ctx_meta",
+		"__disallow_update_create_op", "__forbid_metadata_routing", "__allow_create_op",
+		"__strict_doc_fields", "__strict_doc_mapping", "__field_types", "__field_formats",
+		"__fielddata_tokens", "__flattened_fields", "__disabled_doc_values",
+		"__disabled_fields_api", "__mutable_fields_api", "__constant_keyword_values",
+		"__vector_element_types", "__quantize_geo_point", "__runtime_date_format",
+		"__doc_id", "__reindex_id", "__reindex_index", "__reindex_version",
+		"__switch_yield_val", "__next_loop_label", "__keep_boolean_dups",
+		"__es8_mode", "__esql_locale", "__is_entry", "__raw_elem", "__raw_watch",
+		"__force_synthetic_source_r62", "__doris_delete_sign__", "__DORIS_DELETE_SIGN__",
+		"__DELETED__", "__term_vector", "__tsid":
+		return true
+	}
+	for _, pfx := range []string{
+		"__meta_", "__wb_", "__alias_", "__var_type_", "__user_var_class_",
+		"__col_kind_", "__painless_new_tmp_", "__temporal_kind_", "__mref_arg_",
+		"__bm25_", "__r78_adh_max_", "__r78_adh_min_", "__tc_cnt_", "__tc_val_",
+	} {
+		if strings.HasPrefix(k, pfx) {
+			return true
+		}
+	}
+	return false
+}
+
 type cycleNodeKeyRound60 struct {
 	kind byte
 	ptr  uintptr
@@ -148,7 +188,7 @@ func validateAcyclicWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound6
 	switch tv := val.(type) {
 	case map[string]any:
 		for k, v := range tv {
-			if strings.HasPrefix(k, "__") && k != "__raw_source" {
+			if isEngineMetadataKeyForAcyclicWalkR89(k) {
 				continue
 			}
 			if err := validateAcyclicWalkBudgetRound60(v, inProgress, depth+1, budget); err != nil {
@@ -256,7 +296,21 @@ func cloneValueWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound60]boo
 			out[i] = ce
 		}
 		return out, nil
+	case string:
+		if !budget.takeBytes(len(tv)) {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("value clone exceeds maximum bytes (%d)", MaxPainlessStringBytes),
+			}
+		}
+		return tv, nil
 	case []float64:
+		if len(tv) > math.MaxInt/8 || !budget.takeBytes(len(tv)*8) {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("value clone exceeds maximum bytes (%d)", MaxPainlessStringBytes),
+			}
+		}
 		out := make([]float64, len(tv))
 		copy(out, tv)
 		return out, nil
@@ -278,12 +332,24 @@ func cloneValueWalkBudgetRound60(val any, inProgress map[cycleNodeKeyRound60]boo
 		if tv == nil {
 			return nil, nil
 		}
+		if !budget.takeBytes(len(tv.Bytes)) {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("value clone exceeds maximum bytes (%d)", MaxPainlessStringBytes),
+			}
+		}
 		b := make([]byte, len(tv.Bytes))
 		copy(b, tv.Bytes)
 		return &BytesRefVal{Bytes: b, Offset: tv.Offset, Length: tv.Length}, nil
 	case *ByteBufferVal:
 		if tv == nil {
 			return nil, nil
+		}
+		if !budget.takeBytes(len(tv.Bytes)) {
+			return nil, &painlessExceptionError{
+				exType:  "IllegalArgumentException",
+				message: fmt.Sprintf("value clone exceeds maximum bytes (%d)", MaxPainlessStringBytes),
+			}
 		}
 		b := make([]byte, len(tv.Bytes))
 		copy(b, tv.Bytes)
@@ -4242,8 +4308,7 @@ func evalRandomScoreRound60(seed int64, fieldName string, hasField bool, sourceM
 		if docSalt != nil {
 			buf.WriteString(FormatValueSafe(docSalt))
 		} else if sourceMap != nil {
-			b, _ := json.Marshal(sourceMap)
-			buf.Write(b)
+			buf.WriteString(FormatValueSafe(sourceMap))
 		}
 	}
 	h := murmurHash3x8632Round60(buf.Bytes(), uint32(seed^(seed>>32))) // #nosec G115 -- deterministic 32-bit seed
@@ -5616,10 +5681,6 @@ func splitProcessorRegexBoundedR84(val, sepPattern string, params map[string]any
 		out[i] = p
 	}
 	return out, nil
-}
-
-func joinProcessorSliceRound60(val any, sep string) (string, error) {
-	return joinProcessorSliceBudgetedR88(val, sep, nil)
 }
 
 func joinProcessorSliceBudgetedR88(val any, sep string, budget *evalBudget) (string, error) {

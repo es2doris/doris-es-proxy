@@ -795,6 +795,32 @@ func (s *Server) handleSLMExecutePolicyRound57(w http.ResponseWriter, r *http.Re
 	}
 	sort.Strings(selectedIndices)
 
+	s.mu.Unlock()
+	if s.hasAuthConfiguredR68() && len(selectedIndices) > 0 {
+		if _, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, strings.Join(selectedIndices, ","), selectedIndices, []string{"read", "manage"}); !okAuth {
+			return
+		}
+		for _, idxName := range selectedIndices {
+			if s.callerHasDLSOrFLSOnIndexR69(r, idxName) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [cluster:admin/slm/execute] is unauthorized on index [%s] with active document or field level security", idxName))
+				return
+			}
+		}
+	}
+	if s.hasAuthConfiguredR68() && includeGlobalState && !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+		includeGlobalState = false
+	}
+	s.mu.Lock()
+	if s.slmStats == nil {
+		s.slmStats = make(map[string]int64)
+	}
+	if s.slmPolicyStats == nil {
+		s.slmPolicyStats = make(map[string]map[string]int64)
+	}
+	if s.slmPolicyStats[policyID] == nil {
+		s.slmPolicyStats[policyID] = make(map[string]int64)
+	}
 	s.slmStats["total_snapshots_taken"]++
 	s.slmPolicyStats[policyID]["snapshots_taken"]++
 	snapSeq := s.slmStats["total_snapshots_taken"]
@@ -3820,7 +3846,7 @@ func (s *Server) handleSimulateIndexIngestRound57(w http.ResponseWriter, r *http
 		var bm *esast.MappingSpec
 		var defPipe, finPipe string
 		if idxSchema := s.indices[targetIdx]; idxSchema != nil {
-			bm = idxSchema.RawMapping
+			bm = idxSchema.CloneIndexSchema().RawMapping
 			defPipe = s.indexDefaultPipelines[targetIdx]
 			finPipe = s.indexFinalPipelines[targetIdx]
 		} else {
@@ -3842,6 +3868,9 @@ func (s *Server) handleSimulateIndexIngestRound57(w http.ResponseWriter, r *http
 		}
 		s.mu.RLock()
 		p, ok := s.pipelines[pipeID]
+		if ok && p != nil {
+			p = deepCloneDocMap(p)
+		}
 		s.mu.RUnlock()
 		return p, ok
 	}
@@ -3887,6 +3916,11 @@ func (s *Server) handleSimulateIndexIngestRound57(w http.ResponseWriter, r *http
 			delete(sourceMap, "_id")
 		}
 
+		if s.hasAuthConfiguredR68() && docIndex != "" && !s.checkItemRBACR68(r, docIndex, []string{"write", "index", "manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/write/index] is unauthorized for index [%s]", docIndex))
+			return
+		}
 		baseMapping, defaultPipe, finalPipe := resolveIndexIngestConfig(docIndex)
 		compiledSchema := schema.CompileIndexSchema(s.dorisDB, docIndex, baseMapping)
 		existingDeclaredProps := make(map[string]esast.FieldProperty)
@@ -3900,6 +3934,9 @@ func (s *Server) handleSimulateIndexIngestRound57(w http.ResponseWriter, r *http
 		executedPipelines := make([]string, 0)
 		var allProcResults []map[string]any
 		var ingestMeta map[string]any
+		if cp := securityPrincipalFromRequestR67(r); cp != nil {
+			ingestMeta = map[string]any{"_security_principal": cp.username}
+		}
 		var docErr error
 		dropped := false
 

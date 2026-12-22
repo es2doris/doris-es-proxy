@@ -90,9 +90,13 @@ func FuzzCatalogSyncerDeltaParser(f *testing.F) {
 			UpdatedEpochMs: epoch,
 		})
 		now := time.Now()
-		_ = catalogEpochAgeMsR68(now, epoch)
+		if age := catalogEpochAgeMsR68(now, epoch); age < 0 {
+			t.Fatalf("catalogEpochAgeMsR68 returned negative age %d for epoch=%d", age, epoch)
+		}
 		_ = catalogTombstoneCutoffEpochR68(now, 5*time.Minute, epoch)
-		_ = srv.catalogSyncer.Sync(context.Background())
+		if err := srv.catalogSyncer.Sync(context.Background()); err != nil {
+			t.Fatalf("catalogSyncer.Sync returned unexpected error for type=%q key=%q: %v", entityType, entityKey, err)
+		}
 	})
 }
 

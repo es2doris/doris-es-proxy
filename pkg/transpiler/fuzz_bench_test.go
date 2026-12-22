@@ -130,7 +130,18 @@ func FuzzBuildSearchPlan(f *testing.F) {
 			return
 		}
 		tr := NewTranspiler(idxSchema, TranspilerOptions{})
-		_, _ = tr.BuildSearchPlan(&req)
+		plan, err := tr.BuildSearchPlan(&req)
+		if err == nil && plan != nil {
+			if strings.TrimSpace(plan.HitsSQL) == "" && strings.TrimSpace(plan.AggsSQL) == "" {
+				t.Fatalf("BuildSearchPlan returned empty HitsSQL and AggsSQL with nil err for %s", string(raw))
+			}
+			if !hasBalancedIdentifierBackticks(plan.HitsSQL) {
+				t.Fatalf("BuildSearchPlan returned unbalanced backticks/quotes in HitsSQL: %s", plan.HitsSQL)
+			}
+			if !hasBalancedIdentifierBackticks(plan.AggsSQL) {
+				t.Fatalf("BuildSearchPlan returned unbalanced backticks/quotes in AggsSQL: %s", plan.AggsSQL)
+			}
+		}
 	})
 }
 

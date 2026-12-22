@@ -980,11 +980,11 @@ func parseDateTimeWithFormatterStrictPainless(s string, fmtVal any) (time.Time, 
 	}
 	for _, c := range candidates {
 		if zLoc != nil {
-			if tm, err := time.ParseInLocation(c, s, zLoc); err == nil {
+			if tm, err := parseTimeWithPainlessLayoutR89(c, s, zLoc); err == nil {
 				return tm, true
 			}
 		}
-		if tm, err := time.Parse(c, s); err == nil {
+		if tm, err := parseTimeWithPainlessLayoutR89(c, s, nil); err == nil {
 			if zLoc != nil {
 				tm = tm.In(zLoc)
 			}
@@ -1584,7 +1584,7 @@ func tryBuildLambdaPredicateArgPainless(rawArg string, capturedParams map[string
 		return nil, false
 	}
 	pNames := parsePainlessLambdaHeader(norm[:arrowIdx])
-	if len(pNames) != 1 {
+	if len(pNames) != 1 || checkLambdaParamNamesR89(pNames) != nil {
 		return nil, false
 	}
 	pName := pNames[0]

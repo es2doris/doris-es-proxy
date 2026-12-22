@@ -395,6 +395,12 @@ func (s *Server) handleExplainDataLifecycle(w http.ResponseWriter, r *http.Reque
 			if part == "" || part == "_all" || strings.HasPrefix(part, "-") || strings.ContainsAny(part, "*?") {
 				continue
 			}
+			if s.hasAuthConfiguredLockedR69() && !s.checkItemRBACLockedR70(r, part, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/get] is unauthorized for index [%s]", part))
+				return
+			}
 			_, inIdx := s.indices[part]
 			_, inDS := s.dataStreams[part]
 			inAlias := len(s.aliases[part]) > 0
@@ -3278,6 +3284,8 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 				if meta == nil {
 					meta = map[string]any{}
 				}
+				secret := randomCryptoTokenB64R67(32)
+				secretHash := hashSecuritySecretPBKDF2R67(secret)
 				s.mu.Lock()
 				if configured && !s.principalHasClusterPrivLockedR67(callerP, "manage_security", "manage") {
 					s.mu.Unlock()
@@ -3296,11 +3304,20 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 				for s.securityAPIKeys[id] != nil {
 					id = "cck_" + randomCryptoTokenB64R67(16)
 				}
-				secret := randomCryptoTokenB64R67(32)
 				encoded := base64.StdEncoding.EncodeToString([]byte(id + ":" + secret))
 				ownerName := "elastic"
 				if callerP != nil && callerP.username != "" {
 					ownerName = callerP.username
+				}
+				if callerP != nil && strings.EqualFold(callerP.authType, "api_key") && callerP.apiKeyID != "" {
+					if parentKey := s.securityAPIKeys[callerP.apiKeyID]; parentKey != nil {
+						if pExp, hasPExp := toInt64(parentKey["expiration"]); hasPExp && pExp > 0 {
+							curExp, hasCurExp := toInt64(expVal)
+							if !hasCurExp || curExp <= 0 || curExp > pExp {
+								expVal = pExp
+							}
+						}
+					}
 				}
 				normAccess, ccRoleDescs := normalizeCrossClusterAccessAndDescriptorsR68(access)
 				s.securityAPIKeys[id] = map[string]any{
@@ -3316,7 +3333,7 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					"creation":               nowMS,
 					"expiration":             expVal,
 					"invalidated":            false,
-					"__secret_pbkdf2":        hashSecuritySecretPBKDF2R67(secret),
+					"__secret_pbkdf2":        secretHash,
 				}
 				persistedKey := deepCloneDocMap(s.securityAPIKeys[id])
 				s.mu.Unlock()
@@ -4442,15 +4459,9 @@ func (p *esqlParser) parseComparison() any {
 			return nil
 		}
 		var leftVals []any
-		switch lv := left.(type) {
-		case []any:
-			leftVals = lv
-		case []string:
-			leftVals = make([]any, len(lv))
-			for i, s := range lv {
-				leftVals[i] = s
-			}
-		default:
+		if mv, okMV := esqlToSliceAnyR85(left); okMV {
+			leftVals = mv
+		} else {
 			leftVals = []any{left}
 		}
 		found := false
@@ -5197,21 +5208,23 @@ func matchEQLWildcard(val, pattern string, caseInsensitive bool) bool {
 	}
 	var rb strings.Builder
 	rb.WriteString("^")
-	for i := 0; i < len(pattern); i++ {
-		ch := pattern[i]
-		if ch == '\\' && i+1 < len(pattern) {
-			i++
-			rb.WriteString(regexp.QuoteMeta(string(pattern[i])))
+	for i := 0; i < len(pattern); {
+		r, sz := utf8.DecodeRuneInString(pattern[i:])
+		if r == '\\' && i+sz < len(pattern) {
+			nr, nsz := utf8.DecodeRuneInString(pattern[i+sz:])
+			rb.WriteString(regexp.QuoteMeta(string(nr)))
+			i += sz + nsz
 			continue
 		}
-		switch ch {
+		switch r {
 		case '*':
 			rb.WriteString(".*")
 		case '?':
 			rb.WriteString(".")
 		default:
-			rb.WriteString(regexp.QuoteMeta(string(ch)))
+			rb.WriteString(regexp.QuoteMeta(string(r)))
 		}
+		i += sz
 	}
 	rb.WriteString("$")
 	re, err := painless.CompileBoundedRawRegex("(?s)" + rb.String())
@@ -5221,21 +5234,23 @@ func matchEQLWildcard(val, pattern string, caseInsensitive bool) bool {
 func matchESQLLike(val, pattern string) bool {
 	var rb strings.Builder
 	rb.WriteString("^")
-	for i := 0; i < len(pattern); i++ {
-		ch := pattern[i]
-		if ch == '\\' && i+1 < len(pattern) {
-			i++
-			rb.WriteString(regexp.QuoteMeta(string(pattern[i])))
+	for i := 0; i < len(pattern); {
+		r, sz := utf8.DecodeRuneInString(pattern[i:])
+		if r == '\\' && i+sz < len(pattern) {
+			nr, nsz := utf8.DecodeRuneInString(pattern[i+sz:])
+			rb.WriteString(regexp.QuoteMeta(string(nr)))
+			i += sz + nsz
 			continue
 		}
-		switch ch {
+		switch r {
 		case '*', '%':
 			rb.WriteString(".*")
 		case '?', '_':
 			rb.WriteString(".")
 		default:
-			rb.WriteString(regexp.QuoteMeta(string(ch)))
+			rb.WriteString(regexp.QuoteMeta(string(r)))
 		}
+		i += sz
 	}
 	rb.WriteString("$")
 	re, err := painless.CompileBoundedRawRegex("(?s)" + rb.String())
@@ -5927,11 +5942,35 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			return
 
 		case esqlStageHasKeyword(upper, "LIMIT") && len(st) > 5:
-			if n, err := strconv.Atoi(strings.TrimSpace(st[5:])); err == nil && n >= 0 {
-				limit = n
-				hasExplicitLimit = true
-				if len(rows) > n {
-					rows = rows[:n]
+			limFields := strings.Fields(strings.TrimSpace(st[5:]))
+			if len(limFields) == 1 {
+				if n, err := strconv.ParseInt(limFields[0], 10, 64); err == nil && n >= 0 {
+					if n > int64(math.MaxInt) {
+						n = int64(math.MaxInt)
+					}
+					limit = int(n)
+					hasExplicitLimit = true
+					if int64(len(rows)) > n {
+						rows = rows[:int(n)]
+					}
+				}
+			} else if len(limFields) == 3 && strings.EqualFold(limFields[1], "OFFSET") {
+				n, errN := strconv.ParseInt(limFields[0], 10, 64)
+				off, errO := strconv.ParseInt(limFields[2], 10, 64)
+				if errN == nil && n >= 0 && errO == nil && off >= 0 {
+					if off >= int64(len(rows)) {
+						rows = rows[:0]
+					} else if off > 0 {
+						rows = rows[int(off):]
+					}
+					if n > int64(math.MaxInt) {
+						n = int64(math.MaxInt)
+					}
+					limit = int(n)
+					hasExplicitLimit = true
+					if int64(len(rows)) > n {
+						rows = rows[:int(n)]
+					}
 				}
 			}
 
@@ -6343,7 +6382,11 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			keepEmpty := false
 			toks := strings.Fields(argStr)
 			if len(toks) > 0 {
-				if n, err := strconv.Atoi(toks[0]); err == nil && n > 0 {
+				if n, err := strconv.Atoi(toks[0]); err == nil {
+					if n <= 0 {
+						writeESError(w, http.StatusBadRequest, "verification_exception", "Found 1 problem\nline 1:1: [DEDUP] count must be > 0")
+						return
+					}
 					keepN = n
 					argStr = strings.TrimSpace(argStr[len(toks[0]):])
 				}
@@ -6375,25 +6418,27 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 			hasPrev := false
 			prevCount := 0
 			for _, row := range rows {
+				anyEmpty := false
 				allEmpty := true
-				var kb strings.Builder
+				vals := make([]any, len(keyFields))
 				for i, kf := range keyFields {
-					if i > 0 {
-						kb.WriteByte('\x00')
-					}
 					val := getESQLFieldVal(row, kf)
-					if val != nil && val != "" {
+					vals[i] = val
+					if val == nil || val == "" {
+						anyEmpty = true
+					} else {
 						allEmpty = false
 					}
-					_, _ = fmt.Fprintf(&kb, "%T:%v", val, val)
 				}
-				if allEmpty && keepEmpty {
-					deduped = append(deduped, row)
-					hasPrev = false
-					prevCount = 0
+				if anyEmpty {
+					if keepEmpty && (allEmpty || anyEmpty) {
+						deduped = append(deduped, row)
+						hasPrev = false
+						prevCount = 0
+					}
 					continue
 				}
-				k := kb.String()
+				k := canonicalGroupKeyR84(vals)
 				if consecutive {
 					if hasPrev && k == prevKey {
 						if prevCount < keepN {

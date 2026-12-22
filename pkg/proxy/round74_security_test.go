@@ -300,14 +300,14 @@ func TestRound74Security_RecursionDepthAndPPLBounds(t *testing.T) {
 	}
 
 	// 3. PPL stage & source= validation
-	if _, err := translateOpenSearchPPLToESQLR72("source=METADATA | fields a"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("source=METADATA | fields a"); err == nil {
 		t.Fatalf("expected error on PPL source=METADATA")
 	}
-	if _, err := translateOpenSearchPPLToESQLR72("source=idx..secret | fields a"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("source=idx..secret | fields a"); err == nil {
 		t.Fatalf("expected error on PPL source=idx..secret")
 	}
 	longPPL := "source=logs" + strings.Repeat(" | fields a", maxPPLStagesR74+2)
-	if _, err := translateOpenSearchPPLToESQLR72(longPPL); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88(longPPL); err == nil {
 		t.Fatalf("expected error on PPL stages > %d", maxPPLStagesR74)
 	}
 }

@@ -3019,7 +3019,16 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 					}
 					return buf
 				}
+				type ubqBufferedRowR89 struct {
+					id             string
+					line           []byte
+					needsPostPrune bool
+				}
 				physDelByIdx := make(map[string][]string)
+				bufferedByIdx := make(map[string][]ubqBufferedRowR89)
+				var bufferedIdxOrder []string
+				postPruneByIdx := make(map[string][]string)
+				postPruneCutoffsByIdx := make(map[string]time.Time)
 				writtenInBatch := make(map[string]bool, len(pending))
 				lastVerInBatch := make(map[string]int64, len(pending))
 				for _, pu := range pending {
@@ -3139,18 +3148,31 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 						}
 						totalDeleted++
 					} else {
-						if destExisted && needsPhysicalDeleteBeforeOverwriteR70(tSch) {
+						useWriteBeforePrune := destExisted && needsPhysicalDeleteBeforeOverwriteR70(tSch) && s.canUseWriteBeforePruneR81(tSch)
+						if destExisted && needsPhysicalDeleteBeforeOverwriteR70(tSch) && !useWriteBeforePrune {
 							physDelByIdx[pu.targetIndex] = append(physDelByIdx[pu.targetIndex], pu.id)
 						}
-						shredded, err := s.shredDocumentAndPersistAutoDimsR61CRUD(r.Context(), pu.targetIndex, tSch, pu.id, nextVer, false, pu.source)
+						shredded, updSch, err := s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(r.Context(), pu.targetIndex, tSch, pu.id, nextVer, false, pu.source, pu.routing)
 						if err != nil {
 							finishSyncTask(nil)
 							writeESError(w, http.StatusBadRequest, shredErrorType(err), err.Error())
 							return
 						}
-						buf := getTableBuf(tSch.DorisTable)
-						buf.Write(shredded)
-						buf.WriteByte('\n')
+						if updSch != nil {
+							tSch = updSch
+							schemasByIdx[pu.targetIndex] = updSch
+						}
+						if useWriteBeforePrune {
+							postPruneByIdx[pu.targetIndex] = append(postPruneByIdx[pu.targetIndex], pu.id)
+						}
+						if _, seenIdx := bufferedByIdx[pu.targetIndex]; !seenIdx {
+							bufferedIdxOrder = append(bufferedIdxOrder, pu.targetIndex)
+						}
+						bufferedByIdx[pu.targetIndex] = append(bufferedByIdx[pu.targetIndex], ubqBufferedRowR89{
+							id:             pu.id,
+							line:           shredded,
+							needsPostPrune: useWriteBeforePrune,
+						})
 						lastVerInBatch[targetKey] = nextVer
 						writtenInBatch[targetKey] = true
 						s.setDocRouting(pu.targetIndex, pu.id, pu.routing)
@@ -3166,7 +3188,46 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 
-				for delIdx, delIDs := range physDelByIdx {
+				for _, bIdx := range bufferedIdxOrder {
+					bSch := schemasByIdx[bIdx]
+					if bSch == nil {
+						bSch = s.ensureIndexSchema(r.Context(), bIdx)
+						schemasByIdx[bIdx] = bSch
+					}
+					var stampStr string
+					if ppIDs := postPruneByIdx[bIdx]; len(ppIDs) > 0 {
+						seenPP := make(map[string]struct{}, len(ppIDs))
+						uniqPP := make([]string, 0, len(ppIDs))
+						for _, id := range ppIDs {
+							if _, dup := seenPP[id]; !dup {
+								seenPP[id] = struct{}{}
+								uniqPP = append(uniqPP, id)
+							}
+						}
+						cutoffTS, cs := s.nextBackfillCutoffForIDsR84(r.Context(), bSch, uniqPP)
+						postPruneCutoffsByIdx[bIdx] = cutoffTS
+						postPruneByIdx[bIdx] = uniqPP
+						stampStr = cs
+					}
+					buf := getTableBuf(bSch.DorisTable)
+					for _, br := range bufferedByIdx[bIdx] {
+						line := br.line
+						if br.needsPostPrune && stampStr != "" {
+							line = stampIndexedAtOnShreddedRowR79(line, stampStr)
+						}
+						buf.Write(line)
+						buf.WriteByte('\n')
+					}
+				}
+				for _, delIdx := range func() []string {
+					keys := make([]string, 0, len(physDelByIdx))
+					for k := range physDelByIdx {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					return keys
+				}() {
+					delIDs := physDelByIdx[delIdx]
 					if len(delIDs) == 0 {
 						continue
 					}
@@ -3194,9 +3255,32 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 					buf := batchBufByTable[tbl]
 					if buf != nil && buf.Len() > 0 {
 						if err := s.streamLoad(r.Context(), tbl, buf.Bytes(), true); err != nil {
+							finishSyncTask(nil)
 							writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
 							return
 						}
+					}
+				}
+				for ppIdx, ppIDs := range postPruneByIdx {
+					if len(ppIDs) == 0 {
+						continue
+					}
+					ppSch := schemasByIdx[ppIdx]
+					if ppSch == nil {
+						ppSch = s.ensureIndexSchema(r.Context(), ppIdx)
+					}
+					seenPP := make(map[string]struct{}, len(ppIDs))
+					uniqPP := make([]string, 0, len(ppIDs))
+					for _, id := range ppIDs {
+						if _, dup := seenPP[id]; !dup {
+							seenPP[id] = struct{}{}
+							uniqPP = append(uniqPP, id)
+						}
+					}
+					if err := s.pruneBackfilledRowsBeforeR79(r.Context(), ppSch, uniqPP, postPruneCutoffsByIdx[ppIdx]); err != nil {
+						finishSyncTask(nil)
+						writeESError(w, http.StatusInternalServerError, "doris_stream_load_exception", err.Error())
+						return
 					}
 				}
 			}
@@ -3229,6 +3313,7 @@ func (s *Server) handleUpdateByQuery(w http.ResponseWriter, r *http.Request) {
 		ubqTouchedList = append(ubqTouchedList, idx)
 	}
 	s.queryCache.InvalidateIndices(ubqTouchedList...)
+	s.clearShardRequestCacheEntriesR63(ubqTouchedList)
 
 	resp := buildUBQResp(nil)
 	finishSyncTask(resp)
@@ -3672,6 +3757,7 @@ func (s *Server) handleDeleteByQuery(w http.ResponseWriter, r *http.Request) {
 		ubqTouchedList = append(ubqTouchedList, idx)
 	}
 	s.queryCache.InvalidateIndices(ubqTouchedList...)
+	s.clearShardRequestCacheEntriesR63(ubqTouchedList)
 
 	resp := buildDBQResp(nil)
 	finishSyncTask(resp)

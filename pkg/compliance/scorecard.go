@@ -723,18 +723,6 @@ func safeCleanupRunnerContext(ctx *runnerContext) {
 	ctx.cleanupAll()
 }
 
-func executeScoredSectionWithCleanup(
-	newHandler func() http.Handler,
-	newSectionHandler func() (http.Handler, func()),
-	targetVer string,
-	clusterFeats map[string]bool,
-	runnerFeats map[string]bool,
-	specDoc *SpecDocument,
-	sec SpecSection,
-) (skipped bool, err error) {
-	return executeScoredSectionWithCleanupAndHook(newHandler, newSectionHandler, nil, targetVer, clusterFeats, runnerFeats, specDoc, sec)
-}
-
 func executeScoredSectionWithCleanupAndHook(
 	newHandler func() http.Handler,
 	newSectionHandler func() (http.Handler, func()),

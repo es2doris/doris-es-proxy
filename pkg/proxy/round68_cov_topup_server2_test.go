@@ -958,7 +958,7 @@ func TestR68Top2Srv_NestedInnerHitsFieldsIntervalsScriptScoreRuntime(t *testing.
 
 	// 3. evalAndValidateSearchScriptScoreR61Search branches
 	docSc := map[string]any{"__meta_id": "s1", "kw": "hello", "num": int64(5), "txt": "quick brown fox"}
-	_, _, _, _ = evalAndValidateSearchScriptScoreR61Search(idxSchema, docSc, nil, 1.0, true)
+	_, _, _, _ = evalAndValidateSearchScriptScoreWithServerR77(nil, idxSchema, docSc, nil, 1.0, true)
 	ssCases := []string{
 		`{"script_score":{"query":{"match_all":{}},"script":{"source":"invalid((("}}}`,
 		`{"script_score":{"query":{"intervals":{"txt":{"match":{"query":"nonexistent"}}}},"script":{"source":"_score + 1"}}}`,
@@ -984,7 +984,7 @@ func TestR68Top2Srv_NestedInnerHitsFieldsIntervalsScriptScoreRuntime(t *testing.
 	}
 	for _, qs := range ssCases {
 		q := r68Top2SrvUnmarshal[esast.Query](t, qs)
-		_, _, _, _ = evalAndValidateSearchScriptScoreR61Search(idxSchema, docSc, &q, 1.0, true)
+		_, _, _, _ = evalAndValidateSearchScriptScoreWithServerR77(nil, idxSchema, docSc, &q, 1.0, true)
 	}
 
 	// 4. evalIntervalsCompoundQueryR61Search branches
@@ -1839,7 +1839,7 @@ func TestR68Top2Srv_SearchAggsMemBackendTopup(t *testing.T) {
 		{Bool: &esast.BoolQuery{Must: []esast.Query{{MatchAll: map[string]any{}}}, Boost: &w0}},
 	} {
 		_ = evalQueryScriptScoreOnDocWithSchema(idxSc, docMap, q, math.NaN())
-		_, _ = evalRuntimeSearchScoreWithErrorRound59(idxSc, docMap, q, 1.0)
+		_, _ = evalRuntimeSearchScoreWithErrorWithServerR77(nil, idxSc, docMap, q, 1.0)
 	}
 
 	// 3. MemBackend direct SQL: evalAggBranch, resolveColumnValue, evalColumnFuncR63Mem
@@ -2504,7 +2504,7 @@ func TestR68Top2Srv_SQL_ESQL_EQL_And_DirectIngestTopup(t *testing.T) {
 			},
 		}
 		var trace []map[string]any
-		_, _, _, _, _, _ = executeSingleIngestProcessor(srv, doc, pMap, 0, &trace)
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(srv, doc, pMap, 0, &trace, new(int))
 	}
 
 	// 2. Setup index & enrich policy for SQL / ESQL / EQL coverage

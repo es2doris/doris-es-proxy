@@ -245,8 +245,8 @@ func TestRound83TopupE_QueryCacheEdgeBranches(t *testing.T) {
 	st.mu.Unlock()
 	s.storeRawAndRecordShardRequestCacheMissR71("new_key", []string{"j_idx"}, []byte(`{"v":2}`), nil)
 
-	s.storeAndRecordShardRequestCacheMissR63("", nil, nil, nil)
-	s.storeAndRecordShardRequestCacheMissR63("k_err", []string{"j_idx"}, map[string]any{"bad": make(chan int)}, nil)
+	storeShardRequestCacheMapForTest(s, "", nil, nil, nil)
+	storeShardRequestCacheMapForTest(s, "k_err", []string{"j_idx"}, map[string]any{"bad": make(chan int)}, nil)
 
 	// clearShardRequestCacheEntriesR63 with stale LRU key and negative-clamp counters.
 	st.mu.Lock()

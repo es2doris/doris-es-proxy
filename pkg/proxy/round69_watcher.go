@@ -976,7 +976,7 @@ func (s *Server) resolveWatcherSearchTemplateR69(reqMap map[string]any, ctx map[
 			s.mu.RLock()
 			stored := s.scripts[strings.TrimSpace(tplID)]
 			if stored != nil {
-				tplSrc = stored["source"]
+				tplSrc = deepCloneAnyR68(stored["source"])
 			}
 			s.mu.RUnlock()
 			if tplSrc == nil {
@@ -1230,9 +1230,13 @@ func (s *Server) evalWatcherScriptR69(scriptVal any, ctx map[string]any) (any, e
 	if scriptParams == nil {
 		scriptParams = make(map[string]any)
 	}
-	scriptParams["ctx"] = ctx
-	res, err := painless.Eval(map[string]any{"ctx": ctx}, src, scriptParams)
+	ctxCopy := deepCloneDocMap(ctx)
+	scriptParams["ctx"] = ctxCopy
+	res, err := painless.Eval(map[string]any{"ctx": ctxCopy}, src, scriptParams)
 	if err != nil {
+		return nil, err
+	}
+	if err := painless.ValidateAcyclicValue(ctxCopy); err != nil {
 		return nil, err
 	}
 	sanitized, cycErr := painless.CloneValueCycleSafe(res)
@@ -1270,8 +1274,8 @@ func compareWatcherOpR69(val any, op string, expected any) bool {
 			return fv <= fe
 		}
 	}
-	sv := fmt.Sprint(val)
-	se := fmt.Sprint(expected)
+	sv := painless.FormatValueSafe(val)
+	se := painless.FormatValueSafe(expected)
 	switch op {
 	case "eq":
 		return sv == se
@@ -1587,9 +1591,9 @@ func (s *Server) evalOrRenderWatcherTextR69(textSpec any, ctx map[string]any) (s
 		if res == nil {
 			return "", nil
 		}
-		return fmt.Sprint(res), nil
+		return painless.FormatValueSafe(res), nil
 	default:
-		return fmt.Sprint(tv), nil
+		return painless.FormatValueSafe(tv), nil
 	}
 }
 

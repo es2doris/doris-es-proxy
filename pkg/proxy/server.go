@@ -291,20 +291,21 @@ func (m AliasMetadata) toMap() map[string]any {
 
 // Server implements the Elasticsearch / OpenSearch HTTP REST API adapter backed by Apache Doris.
 type Server struct {
-	dorisDB              string
-	backend              DorisBackend
-	transpileOpts        transpiler.TranspilerOptions
-	maxBodyBytes         int64
-	slowTracker          *SlowQueryTracker
-	shadowVerifier       *ShadowVerifier
-	coalescer            *StreamLoadCoalescer
-	queryCache           *QueryResultCache
-	shardReqCacheOnce    sync.Once
-	shardReqCache        *shardRequestCacheStoreR63
-	totalHTTPRequests    int64
-	autoPromoteThreshold int64
-	lastSeqVersion       int64
-	lastBackfillCutoffMs int64
+	dorisDB                 string
+	backend                 DorisBackend
+	transpileOpts           transpiler.TranspilerOptions
+	maxBodyBytes            int64
+	slowTracker             *SlowQueryTracker
+	shadowVerifier          *ShadowVerifier
+	coalescer               *StreamLoadCoalescer
+	queryCache              *QueryResultCache
+	shardReqCacheOnce       sync.Once
+	shardReqCache           *shardRequestCacheStoreR63
+	totalHTTPRequests       int64
+	autoPromoteThreshold    int64
+	lastSeqVersion          int64
+	lastBackfillCutoffMs    int64
+	lastBackfillCutoffByTbl sync.Map // map[string]*atomic.Int64 keyed by "db\x00table"
 
 	authMu        sync.RWMutex
 	basicAuthUser string
@@ -1500,6 +1501,9 @@ func (s *Server) persistIndex(ctx context.Context, indexName string, idxSchema *
 			}
 			if idxSchema.AutoPartitionColumn != "" {
 				payloadMap["_doris_auto_partition_column"] = idxSchema.AutoPartitionColumn
+			}
+			if idxSchema.AutoPartitionDorisColumn != "" {
+				payloadMap["_doris_auto_partition_doris_column"] = idxSchema.AutoPartitionDorisColumn
 			}
 			if idxSchema.VectorANNActive {
 				payloadMap["_doris_vector_ann_active"] = true

@@ -352,7 +352,7 @@ func TestRound67Cov_Features_IngestProcessorsAndSimulate(t *testing.T) {
 		if tc.name == "if_false_no_trace" {
 			trPtr = nil
 		}
-		_, _, _, _, _, err := executeSingleIngestProcessor(srv, tc.doc, tc.proc, tc.depth, trPtr)
+		_, _, _, _, _, err := executeSingleIngestProcessorBudgetedR81(srv, tc.doc, tc.proc, tc.depth, trPtr, new(int))
 		if tc.wantErr && err == nil {
 			t.Errorf("%s: expected error, got nil", tc.name)
 		}

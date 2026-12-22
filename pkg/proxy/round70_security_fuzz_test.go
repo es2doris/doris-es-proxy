@@ -113,7 +113,15 @@ func FuzzDynamicRBACMultiTargetAndFLSDLSR70(f *testing.F) {
 			roles:    []string{"f_role"},
 		}
 		req = req.WithContext(context.WithValue(req.Context(), securityPrincipalCtxKeyR67{}, p))
-		_ = s.checkDynamicRBACR67(rec, req, p)
+		allowed := s.checkDynamicRBACR67(rec, req, p)
+		// A role without allow_restricted_indices must never be authorized on an explicit .security-* target.
+		if !restrictedAllow && strings.HasPrefix(strings.TrimPrefix(target, "/"), ".security-") && !strings.Contains(target, ",") && allowed {
+			t.Fatalf("restricted index %q unexpectedly authorized with allow_restricted_indices=false (rolePat=%q)", target, rolePat)
+		}
+		// Any denied request must return 403.
+		if !allowed && rec.Code != http.StatusForbidden {
+			t.Fatalf("denied RBAC check returned status %d instead of 403 for target=%q method=%s", rec.Code, target, method)
+		}
 	})
 }
 

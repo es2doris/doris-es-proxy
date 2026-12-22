@@ -1603,12 +1603,6 @@ func mlEvaluateToFloat32(v float64, useFloat32 bool) float64 {
 	return v
 }
 
-// evaluateMLDataFrame implements POST /_ml/data_frame/_evaluate with full
-// ES validation and metric calculation for outlier_detection, classification, regression.
-func evaluateMLDataFrame(s *Server, body map[string]any) (map[string]any, int, string, string) {
-	return evaluateMLDataFrameWithReq(s, nil, body)
-}
-
 func evaluateMLDataFrameWithReq(s *Server, r *http.Request, body map[string]any) (map[string]any, int, string, string) {
 	idxName := strings.TrimSpace(strVal(body["index"]))
 	if idxName == "" {

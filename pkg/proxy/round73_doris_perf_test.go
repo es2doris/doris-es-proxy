@@ -516,10 +516,10 @@ func TestRound73_CatalogPersistenceSyncAndTargetedInvalidation(t *testing.T) {
 	if _, _, hitB := srv2.queryCache.GetRawWithMetaForAuth([]string{"idx_b"}, searchReq, "s"); !hitB {
 		t.Fatalf("expected unrelated idx_b queryCache entry preserved on idx_a seq_state update")
 	}
-	if _, _, sHitA := srv2.lookupShardRequestCacheRawR63("k_a"); sHitA {
+	if _, _, sHitA := srv2.lookupAndRecordShardRequestCacheRawR77("k_a", nil); sHitA {
 		t.Fatalf("expected idx_a shard cache entry invalidated")
 	}
-	if _, _, sHitB := srv2.lookupShardRequestCacheRawR63("k_b"); !sHitB {
+	if _, _, sHitB := srv2.lookupAndRecordShardRequestCacheRawR77("k_b", nil); !sHitB {
 		t.Fatalf("expected unrelated idx_b shard cache entry preserved")
 	}
 

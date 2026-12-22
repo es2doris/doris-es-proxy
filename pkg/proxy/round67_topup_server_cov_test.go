@@ -470,7 +470,7 @@ func TestRound67TopUpSrv_MemBackendR63EvalColumnFuncsAndTryCast(t *testing.T) {
 		}},
 	}
 	for _, tc := range cases {
-		got, ok := evalColumnFuncR63Mem(row, tc.expr)
+		got, ok := evalColumnFuncR63MemMemoR85(row, tc.expr, 0, newMemExprEvalMemoR85())
 		if ok != tc.wantOK {
 			t.Fatalf("%s: wantOK=%v got=%v", tc.expr, tc.wantOK, ok)
 		}
@@ -1108,14 +1108,14 @@ func TestRound67TopUpSrv_SearchRuntimeRRFIntervalsScriptScoreAndFields(t *testin
 		t.Fatalf("expected stored script_score pass, got sc=%v ok=%v st=%d", sc, okSS, stSS)
 	}
 	// Non-numeric return -> 400
-	_, _, stNonNum, _ := evalAndValidateSearchScriptScoreR61Search(sigSchema, ssDoc, &esast.Query{
+	_, _, stNonNum, _ := evalAndValidateSearchScriptScoreWithServerR77(nil, sigSchema, ssDoc, &esast.Query{
 		ScriptScore: &esast.ScriptScoreQuery{Script: "return 'abc';"},
 	}, 1.0, true)
 	if stNonNum != http.StatusBadRequest {
 		t.Fatalf("expected 400 for non-numeric script_score, got %d", stNonNum)
 	}
 	// Negative return -> 400
-	_, _, stNeg, _ := evalAndValidateSearchScriptScoreR61Search(sigSchema, ssDoc, &esast.Query{
+	_, _, stNeg, _ := evalAndValidateSearchScriptScoreWithServerR77(nil, sigSchema, ssDoc, &esast.Query{
 		ScriptScore: &esast.ScriptScoreQuery{Script: "return -1.0;"},
 	}, 1.0, true)
 	if stNeg != http.StatusBadRequest {

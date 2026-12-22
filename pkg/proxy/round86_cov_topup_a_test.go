@@ -707,7 +707,7 @@ func TestRound86CovA_IngestProcessorsAndGrok(t *testing.T) {
 		{map[string]any{"a": "1"}, map[string]any{"convert": map[string]any{"field": "a", "type": "integer", "target_field": badTpl}}},
 	}
 	for _, tc := range procs {
-		_, _, _, _, _, _ = executeSingleIngestProcessor(srv, tc.doc, tc.proc, 0, nil)
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(srv, tc.doc, tc.proc, 0, nil, new(int))
 	}
 	// on_failure handler with nil doc["_ingest"].
 	docFail := map[string]any{"msg": "boom"}
@@ -719,7 +719,7 @@ func TestRound86CovA_IngestProcessorsAndGrok(t *testing.T) {
 			},
 		},
 	}
-	_, _, _, _, _, _ = executeSingleIngestProcessor(srv, docFail, procFail, 0, nil)
+	_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(srv, docFail, procFail, 0, nil, new(int))
 }
 
 func TestRound86CovA_CatalogSyncerAndStreamLoad(t *testing.T) {

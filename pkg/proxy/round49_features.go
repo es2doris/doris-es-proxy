@@ -1823,6 +1823,27 @@ func (s *Server) handleSnapshotActionOrItem(w http.ResponseWriter, r *http.Reque
 				fmt.Sprintf("[%s:%s] Invalid snapshot name [%s], snapshot with the same name already exists", repo, snap, snap))
 			return
 		}
+		if s.hasAuthConfiguredR68() && len(successfulIndices) > 0 {
+			if _, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, strings.Join(successfulIndices, ","), successfulIndices, []string{"read", "manage"}); !okAuth {
+				return
+			}
+			for _, idxName := range successfulIndices {
+				if isRestrictedSecurityIndexR69(idxName) && !s.checkItemRBACR68(r, idxName, []string{"read", "manage"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/snapshot/create] is unauthorized for restricted index [%s]", idxName))
+					return
+				}
+				if s.callerHasDLSOrFLSOnIndexR69(r, idxName) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/snapshot/create] is unauthorized on index [%s] with active document or field level security", idxName))
+					return
+				}
+			}
+		}
+		if s.hasAuthConfiguredR68() && includeGlobalState && !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+			includeGlobalState = false
+			snapObj["include_global_state"] = false
+		}
 		savedSchemas, savedDocs, savedSettings, savedAliases := s.exportSnapshotIndexData(r.Context(), successfulIndices)
 		s.mu.Lock()
 		if s.snapshots != nil && s.snapshots[repo] != nil && s.snapshots[repo][snap] != nil {
@@ -2141,6 +2162,18 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 			writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", reason)
 			return
 		}
+		if s.hasAuthConfiguredR68() {
+			if !s.checkItemRBACR68(r, srcIdx, []string{"read", "manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for source index [%s]", srcIdx))
+				return
+			}
+			if !s.checkItemRBACR68(r, targetIdx, []string{"create_index", "manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for target index [%s]", targetIdx))
+				return
+			}
+		}
 		_ = s.syncCatalogFromBackend(r.Context())
 		s.mu.RLock()
 		alreadyExists := s.indices[targetIdx] != nil
@@ -2292,6 +2325,20 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 			writeESError(w, errSt, errType, errReason)
 			return
 		}
+		if s.hasAuthConfiguredR68() {
+			for _, pair := range pairs {
+				if !s.checkItemRBACR68(r, pair.srcIdx, []string{"read", "manage"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for source index [%s]", pair.srcIdx))
+					return
+				}
+				if !s.checkItemRBACR68(r, pair.targetIdx, []string{"create_index", "manage"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for target index [%s]", pair.targetIdx))
+					return
+				}
+			}
+		}
 		restoredIndices := make([]string, 0, len(pairs))
 		for _, pair := range pairs {
 			srcIdx := pair.srcIdx
@@ -2328,6 +2375,11 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 		}
 		if restoreGlobal, _ := reqMap["include_global_state"].(bool); restoreGlobal && rawSnapRef != nil {
 			if snapHasGlobal, _ := rawSnapRef["include_global_state"].(bool); snapHasGlobal {
+				if s.hasAuthConfiguredR68() && !s.callerHasClusterPrivilegeR78(r, []string{"manage", "all"}) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						"action [cluster:admin/snapshot/restore] with [include_global_state: true] requires [manage] cluster privilege")
+					return
+				}
 				restoredPipes := make(map[string]map[string]any)
 				restoredCTs := make(map[string]map[string]any)
 				s.mu.Lock()
@@ -2337,6 +2389,9 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 					}
 					for pk, pv := range savedPipes {
 						if pm, okM := pv.(map[string]any); okM {
+							if _, exists := s.pipelines[pk]; !exists && len(s.pipelines) >= maxAdminStoreEntriesR67 {
+								break
+							}
 							cp := deepCloneDocMap(pm)
 							s.pipelines[pk] = cp
 							restoredPipes[pk] = deepCloneDocMap(cp)
@@ -2349,6 +2404,9 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 					}
 					for ck, cv := range savedCT {
 						if cm, okM := cv.(map[string]any); okM {
+							if _, exists := s.componentTemplates[ck]; !exists && len(s.componentTemplates) >= maxAdminStoreEntriesR67 {
+								break
+							}
 							cp := deepCloneDocMap(cm)
 							s.componentTemplates[ck] = cp
 							restoredCTs[ck] = deepCloneDocMap(cp)
@@ -2361,6 +2419,9 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 					}
 					for sk, sv := range savedScr {
 						if sm, okM := sv.(map[string]any); okM {
+							if _, exists := s.scripts[sk]; !exists && len(s.scripts) >= maxAdminStoreEntriesR67 {
+								break
+							}
 							s.scripts[sk] = deepCloneDocMap(sm)
 						}
 					}

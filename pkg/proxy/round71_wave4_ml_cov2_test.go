@@ -2272,7 +2272,7 @@ func TestRound71Wave4_MLCov2_DeepTailAndSLM(t *testing.T) {
 	doMLParityReq(t, s, http.MethodPost, "/_ml/data_frame/_evaluate", `{"index":"cov2_ev2","evaluation":{"outlier_detection":{"actual_field":"af","predicted_field":"pf"}}}`)
 	doMLParityReq(t, s, http.MethodPost, "/_ml/data_frame/_evaluate", `{"index":"cov2_ev2","query":{"term":{"af":1}},"evaluation":{"regression":{"actual_field":"af","predicted_field":"pf","metrics":{"r_squared":{}}}}}`)
 	// Direct evaluateMLDataFrame with int/int64/json.Number/string actuals
-	if _, st, _, _ := evaluateMLDataFrame(s, map[string]any{
+	if _, st, _, _ := evaluateMLDataFrameWithReq(s, nil, map[string]any{
 		"index":      "cov2_ev2",
 		"evaluation": map[string]any{"classification": map[string]any{"actual_field": "ac", "metrics": map[string]any{"auc_roc": map[string]any{"class_name": "a"}}}},
 	}); st != http.StatusBadRequest {

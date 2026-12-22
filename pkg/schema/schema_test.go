@@ -18,6 +18,7 @@
 package schema
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -1923,10 +1924,15 @@ func TestRound49SchemaAndShredderSpecCompliance(t *testing.T) {
 		t.Fatalf("F13 ShredDocument failed: %v", err)
 	}
 	var uRow map[string]any
-	_ = json.Unmarshal(uRowBytes, &uRow)
+	dec := json.NewDecoder(bytes.NewReader(uRowBytes))
+	dec.UseNumber()
+	if err := dec.Decode(&uRow); err != nil {
+		t.Fatalf("F13 decode failed: %v", err)
+	}
 	uArr, _ := uRow["f__u_arr"].([]any)
-	if len(uArr) != 2 || uArr[0] != "10000000000000000000" || uArr[1] != "18446744073709551615" {
-		t.Fatalf("F13 expected exact uint64 strings in f__u_arr, got %+v", uArr)
+	// Round 89 P0-1: unsigned_long multi_valued uses ARRAY<LARGEINT> and shreds exact uint64 JSON numbers.
+	if len(uArr) != 2 || string(uArr[0].(json.Number)) != "10000000000000000000" || string(uArr[1].(json.Number)) != "18446744073709551615" {
+		t.Fatalf("F13 expected exact uint64 json.Numbers in f__u_arr, got %+v", uArr)
 	}
 	uNestedPre, _ := uRow["n__items__u_nested"].([]any)
 	if len(uNestedPre) != 1 || uNestedPre[0] != "18446744073709551615" {
@@ -2636,15 +2642,15 @@ func TestRound55SchemaAndShredderF12ToF14(t *testing.T) {
 	}
 	sc := CompileIndexSchema("db", "r55_idx", &spec)
 
-	// F12(1): dst_num and dst_parent.u64 upgraded to StoragePromotedArray have DorisType == DorisString;
-	// dst_u64 (unsigned_long copy_to target) preserves DorisLargeIntArray per Round 88 P2-9(4).
+	// F12(1): dst_num upgraded to StoragePromotedArray has DorisType == DorisString;
+	// dst_u64 and dst_parent.u64 (unsigned_long copy_to targets) preserve DorisLargeIntArray per Round 88 P2-9(4) and Round 89 P0-1.
 	for _, fieldName := range []string{"dst_num", "dst_u64", "dst_parent.u64"} {
 		b, ok := sc.Fields[fieldName]
 		if !ok {
 			t.Fatalf("F12 missing field %s", fieldName)
 		}
 		wantType := DorisString
-		if fieldName == "dst_u64" {
+		if fieldName == "dst_u64" || fieldName == "dst_parent.u64" {
 			wantType = DorisLargeIntArray
 		}
 		if b.Kind != StoragePromotedArray || b.DorisType != wantType {

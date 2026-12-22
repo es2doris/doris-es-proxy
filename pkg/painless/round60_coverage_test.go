@@ -91,12 +91,12 @@ func TestRound60CoverageCycleCloneFormatEqualsAndHash(t *testing.T) {
 		}
 
 		withMeta := map[string]any{
-			"__internal":   cycMap,
-			"__parent_map": cycMap,
-			"bytes":        []byte{1, 2, 3},
-			"floats":       []float64{1.5, 2.5},
-			"typed_map":    map[int]any{1: "ok"},
-			"typed_slice":  []string{"x", "y"},
+			"__eval_budget": cycMap,
+			"__parent_map":  cycMap,
+			"bytes":         []byte{1, 2, 3},
+			"floats":        []float64{1.5, 2.5},
+			"typed_map":     map[int]any{1: "ok"},
+			"typed_slice":   []string{"x", "y"},
 		}
 		if err := ValidateAcyclicValue(withMeta); err != nil {
 			t.Fatalf("unexpected error on acyclic typed containers: %v", err)
@@ -440,6 +440,7 @@ func TestRound60CoverageCompileValidateAndUpdateCtx(t *testing.T) {
 	}
 
 	t.Run("ValidateUpdateCtxMutations", func(t *testing.T) {
+		t.Parallel()
 		if err := ValidateUpdateCtxMutations("1", nil); err != nil {
 			t.Fatalf("expected nil on nil map, got %v", err)
 		}
@@ -837,6 +838,7 @@ func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {
 func TestRound60CoverageScoreEmitMovingAndIngestProcessors(t *testing.T) {
 	t.Parallel()
 	t.Run("ScriptScoreBuiltinsAndUnits", func(t *testing.T) {
+		t.Parallel()
 		durCases := []string{"100ns", "100us", "50ms", "2s", "3m", "1h", "2d", "1w", "250"}
 		for _, d := range durCases {
 			if _, err := parseESDurationMillisRound60(d); err != nil {
@@ -910,6 +912,7 @@ func TestRound60CoverageScoreEmitMovingAndIngestProcessors(t *testing.T) {
 	})
 
 	t.Run("EvalEmitContextAllFieldTypes", func(t *testing.T) {
+		t.Parallel()
 		doc := map[string]any{"x": int64(42), "dt": "2024-04-01T00:00:00Z"}
 		cases := []struct {
 			ctxType string
@@ -957,6 +960,7 @@ func TestRound60CoverageScoreEmitMovingAndIngestProcessors(t *testing.T) {
 	})
 
 	t.Run("MovingFunctionsAndIngestProcessors", func(t *testing.T) {
+		t.Parallel()
 		movingScripts := []string{
 			"return MovingFunctions.sum([]) + MovingFunctions.sum([1.0, 2.0, 3.0]);",
 			"return MovingFunctions.max([1.0, 5.0, 2.0]) + MovingFunctions.min([1.0, 5.0, 2.0]);",

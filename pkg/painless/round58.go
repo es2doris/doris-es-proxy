@@ -510,6 +510,13 @@ func asFloat32MathArgR88(rawExpr string, v any) (float32, bool) {
 		}
 		e = strings.TrimSpace(e[1 : len(e)-1])
 	}
+	switch e {
+	case "Float.MAX_VALUE", "Float.MIN_VALUE", "Float.MIN_NORMAL",
+		"Float.NaN", "Float.POSITIVE_INFINITY", "Float.NEGATIVE_INFINITY",
+		"java.lang.Float.MAX_VALUE", "java.lang.Float.MIN_VALUE", "java.lang.Float.MIN_NORMAL",
+		"java.lang.Float.NaN", "java.lang.Float.POSITIVE_INFINITY", "java.lang.Float.NEGATIVE_INFINITY":
+		return float32(fv), true
+	}
 	if len(e) > 1 && (e[len(e)-1] == 'f' || e[len(e)-1] == 'F') && reNumericLiteralSuffix.MatchString(stripNumericUnderscoresPainless(e)) {
 		return float32(fv), true
 	}
@@ -577,7 +584,7 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 			return iv, true, nil
 		}
 		res := math.Abs(f)
-		if _, isF32 := v0.(float32); isF32 {
+		if _, isF32 := asFloat32MathArgR88(args[0], v0); isF32 {
 			return float32(res), true, nil
 		}
 		return res, true, nil
@@ -670,7 +677,7 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 		if !ok || math.IsNaN(f) {
 			return int64(0), true, nil
 		}
-		if _, isF32 := v0.(float32); isF32 {
+		if _, isF32 := asFloat32MathArgR88(args[0], v0); isF32 {
 			if math.IsInf(f, 1) || f >= float64(math.MaxInt32) {
 				return int64(math.MaxInt32), true, nil
 			}
@@ -799,9 +806,9 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 			return float64(0), true, err3
 		}
 		res := math.FMA(f1, f2, f3)
-		_, isF1 := v1.(float32)
-		_, isF2 := v2.(float32)
-		_, isF3 := v3.(float32)
+		_, isF1 := asFloat32MathArgR88(args[0], v1)
+		_, isF2 := asFloat32MathArgR88(args[1], v2)
+		_, isF3 := asFloat32MathArgR88(args[2], v3)
 		if isF1 && isF2 && isF3 {
 			return float32(res), true, nil
 		}
@@ -811,7 +818,7 @@ func evalMathStaticCallRound58(fnName string, args []string, sourceMap, params m
 		if err != nil || !ok {
 			return int64(0), true, err
 		}
-		if f32, isF32 := v0.(float32); isF32 {
+		if f32, isF32 := asFloat32MathArgR88(args[0], v0); isF32 {
 			return int64((math.Float32bits(f32)>>23)&0xff) - 127, true, nil
 		}
 		return int64((math.Float64bits(f)>>52)&0x7ff) - 1023, true, nil
@@ -2331,10 +2338,6 @@ func evalStringCharAtOrCodePointRound58(s string, argVal any, asCodePoint bool) 
 	return string(runes[idx]), nil
 }
 
-func evalStringRepeatRound58(s string, argVal any) (any, error) {
-	return evalStringRepeatBudgetedR88(s, argVal, nil)
-}
-
 func evalStringRepeatBudgetedR88(s string, argVal any, budget *evalBudget) (any, error) {
 	if argVal == nil {
 		return nil, &painlessExceptionError{exType: "NullPointerException", message: "null count"}
@@ -2415,6 +2418,11 @@ func evalCollectionsNCopiesRound58(args []string, sourceMap, params map[string]a
 	}
 	out := allocUnmodSlicePainless(n)
 	for i := 0; i < n; i++ {
+		if i&1023 == 0 {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, val)
 	}
 	markUnmodSlicePainless(budget, out)

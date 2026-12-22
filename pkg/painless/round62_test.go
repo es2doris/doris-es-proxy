@@ -31,6 +31,7 @@ import (
 func TestRound62_Deliverable1_ZonedDateTimeValCompleteDispatchAndDateParse(t *testing.T) {
 	t.Parallel()
 	t.Run("40_date_yml_DocIterationAndSourceParse", func(t *testing.T) {
+		t.Parallel()
 		fieldTypes := map[string]string{"timestamp": "date"}
 
 		// 1. Iterating doc['timestamp'] and calling dt.plus(1, ChronoUnit.DAYS).toEpochMilli()
@@ -107,6 +108,7 @@ func TestRound62_Deliverable1_ZonedDateTimeValCompleteDispatchAndDateParse(t *te
 	})
 
 	t.Run("ZonedDateTimeValFullMethodParityAndExceptions", func(t *testing.T) {
+		t.Parallel()
 		doc := NormalizeDocValuesForScript(
 			map[string]any{
 				"ts":      "2024-02-29T14:35:45.123Z",
@@ -276,6 +278,7 @@ func TestRound62_Deliverable1_ZonedDateTimeValCompleteDispatchAndDateParse(t *te
 func TestRound62_Deliverable2_DayOfWeekAndMonthDisplayNameAndLocales(t *testing.T) {
 	t.Parallel()
 	t.Run("10_keyword_yml_BothDocValueAndFromSource", func(t *testing.T) {
+		t.Parallel()
 		fieldTypes := map[string]string{"timestamp": "date"}
 		// 1516124494000 == Tuesday 2018-01-16T17:41:34.000Z
 		doc := map[string]any{"timestamp": int64(1516124494000)}
@@ -308,6 +311,7 @@ func TestRound62_Deliverable2_DayOfWeekAndMonthDisplayNameAndLocales(t *testing.
 	})
 
 	t.Run("AllTextStylesLocalesAndEnumMethods", func(t *testing.T) {
+		t.Parallel()
 		doc := NormalizeDocValuesForScript(
 			map[string]any{"ts": "2024-02-29T12:00:00.000Z"}, // Thursday, February
 			map[string]string{"ts": "date"},
@@ -427,6 +431,7 @@ func TestRound62_Deliverable2_DayOfWeekAndMonthDisplayNameAndLocales(t *testing.
 func TestRound62_Deliverable3_GrokDissectCompileValidationAndCompositeEmit(t *testing.T) {
 	t.Parallel()
 	t.Run("250_grok_yml_And_110_composite_yml", func(t *testing.T) {
+		t.Parallel()
 		fieldTypes := map[string]string{"message": "keyword"}
 
 		// Matching Apache log with numeric bytes
@@ -533,6 +538,7 @@ func TestRound62_Deliverable3_GrokDissectCompileValidationAndCompositeEmit(t *te
 	})
 
 	t.Run("260_dissect_yml_ModifiersAndExtraction", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(
 			map[string]any{
 				"apache": `247.37.0.0 - - [30/Apr/1998:14:30:59 -0500] "GET /english/venues/cities/images/montpellier/18.gif HTTP/1.0" 200 3171`,
@@ -598,6 +604,7 @@ func TestRound62_Deliverable3_GrokDissectCompileValidationAndCompositeEmit(t *te
 	})
 
 	t.Run("CompileTimeValidationErrors_250_grok_And_260_dissect", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name    string
 			src     string
@@ -659,6 +666,7 @@ func TestRound62_Deliverable3_GrokDissectCompileValidationAndCompositeEmit(t *te
 func TestRound62_Deliverable4_FieldValFormattingAndDenseVectorDocValue(t *testing.T) {
 	t.Parallel()
 	t.Run("50_script_doc_values_yml_KeywordFloatDateTokenCount", func(t *testing.T) {
+		t.Parallel()
 		fieldTypes := map[string]string{
 			"keyword":     "keyword",
 			"missing_kw":  "keyword",
@@ -727,6 +735,7 @@ func TestRound62_Deliverable4_FieldValFormattingAndDenseVectorDocValue(t *testin
 	})
 
 	t.Run("180_And_185_LazyDenseVectorDocValue_FloatByteAndBit", func(t *testing.T) {
+		t.Parallel()
 		fieldTypes := map[string]string{
 			"fvec":         "dense_vector",
 			"missing_fvec": "dense_vector",

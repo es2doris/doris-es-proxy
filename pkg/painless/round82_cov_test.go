@@ -187,15 +187,15 @@ func TestRound82_BigDecimalAndBigIntEdgeCases(t *testing.T) {
 		t.Fatal("expected divideExactBigDecimalPainless scale overflow")
 	}
 
-	// painlessValuesEqualDepthR78 with *painlessBigInteger on LHS and RHS
+	// painlessValuesEqualDepthWithBudgetR88 with *painlessBigInteger on LHS and RHS
 	bi42 := newPainlessBigInteger(big.NewInt(42))
-	if !painlessValuesEqualDepthR78(bi42, int64(42), 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(bi42, int64(42), nil, nil, nil, 0, nil) {
 		t.Fatal("expected BigInteger(42) == int64(42)")
 	}
-	if !painlessValuesEqualDepthR78(int64(42), bi42, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(int64(42), bi42, nil, nil, nil, 0, nil) {
 		t.Fatal("expected int64(42) == BigInteger(42)")
 	}
-	if painlessValuesEqualDepthR78(bi42, int64(43), 0) {
+	if painlessValuesEqualDepthWithBudgetR88(bi42, int64(43), nil, nil, nil, 0, nil) {
 		t.Fatal("expected BigInteger(42) != int64(43)")
 	}
 
@@ -854,11 +854,11 @@ func TestRound82_Rounds54To63Coverage(t *testing.T) {
 	if _, err := evalStringCharAtOrCodePointRound58("abc", float64(1), false); err != nil {
 		t.Fatalf("evalStringCharAtOrCodePointRound58 float failed: %v", err)
 	}
-	if _, err := evalStringRepeatRound58("a", float64(3)); err != nil {
-		t.Fatalf("evalStringRepeatRound58 float failed: %v", err)
+	if _, err := evalStringRepeatBudgetedR88("a", float64(3), nil); err != nil {
+		t.Fatalf("evalStringRepeatBudgetedR88 float failed: %v", err)
 	}
-	if _, err := evalStringRepeatRound58("", int64(math.MaxInt64)); err != nil {
-		t.Fatalf("evalStringRepeatRound58 empty huge failed: %v", err)
+	if _, err := evalStringRepeatBudgetedR88("", int64(math.MaxInt64), nil); err != nil {
+		t.Fatalf("evalStringRepeatBudgetedR88 empty huge failed: %v", err)
 	}
 	if _, err := evalCollectionsNCopiesRound58([]string{"2.0", `"x"`}, nil, map[string]any{}, 0); err != nil {
 		t.Fatalf("evalCollectionsNCopiesRound58 float failed: %v", err)

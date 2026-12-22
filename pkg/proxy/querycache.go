@@ -609,10 +609,6 @@ func (st *shardRequestCacheStoreR63) touchOrderLocked(key string) {
 	st.lruIndex[key] = st.lruList.PushBack(key)
 }
 
-func (s *Server) lookupShardRequestCacheRawR63(key string) ([]byte, []string, bool) {
-	return s.lookupAndRecordShardRequestCacheRawR77(key, nil)
-}
-
 func (s *Server) lookupAndRecordShardRequestCacheRawR77(key string, targets []string) ([]byte, []string, bool) {
 	st := s.getOrCreateShardRequestCacheR63()
 	if st == nil || key == "" {
@@ -790,17 +786,6 @@ func (s *Server) storeRawAndRecordShardRequestCacheMissLockedR84(st *shardReques
 		targets:        cpTargets,
 		expiresAtNs:    time.Now().Add(ttl).UnixNano(),
 	}
-}
-
-func (s *Server) storeAndRecordShardRequestCacheMissR63(key string, targets []string, resp map[string]any, unindexed []string) {
-	if s == nil || key == "" || resp == nil {
-		return
-	}
-	encoded, err := json.Marshal(resp)
-	if err != nil {
-		return
-	}
-	s.storeRawAndRecordShardRequestCacheMissR71(key, targets, encoded, unindexed)
 }
 
 func (s *Server) clearShardRequestCacheEntriesR63(targets []string) {

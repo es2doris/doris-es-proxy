@@ -106,7 +106,7 @@ func FuzzRound75PPLAndSearchPipeline(f *testing.F) {
 		if len(pplText) > 2048 || len(defaultModel) > 128 {
 			return
 		}
-		_, _ = translateOpenSearchPPLToESQLR72(pplText)
+		_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88(pplText)
 
 		reqBody := map[string]any{
 			"query": map[string]any{

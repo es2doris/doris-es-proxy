@@ -328,7 +328,6 @@ func TestRound61Coverage_SearchProfileNamedScoresFormatsSuggestAndPercolate(t *t
 
 func TestRound61Coverage_TasksIngestAndPainlessProxyHelpers(t *testing.T) {
 	t.Parallel()
-	srv, _ := newServerR61CRUDTest(t, "8.15.5")
 
 	// 1. toFloat64Round61 & formatCatDurationNanosRound61
 	for _, v := range []any{float64(1.5), float32(2.5), int(3), int64(4), int32(5), json.Number("6.5"), "7.5"} {
@@ -398,8 +397,7 @@ func TestRound61Coverage_TasksIngestAndPainlessProxyHelpers(t *testing.T) {
 	var spec esast.MappingSpec
 	_ = json.Unmarshal([]byte(`{"properties":{"x":{"type":"long"}}}`), &spec)
 	idxSchema := schema.CompileIndexSchema("es_db", "rt_cov", &spec)
-	req := httptest.NewRequest(http.MethodPost, "/rt_cov/_search", nil)
-	prep := srv.PrepareDocForRuntimeScriptWithRequestRound61(req, idxSchema, map[string]any{"x": 10})
+	prep := PrepareDocForRuntimeScriptRound61(idxSchema, map[string]any{"x": 10}, true)
 	if prep["x"] == nil {
 		t.Fatalf("expected prepared doc to retain x")
 	}
@@ -661,9 +659,6 @@ func TestRound61Coverage_DiskUsageSuggestHighlightRuntimeTasksAndParsers(t *test
 	}); err == nil || !strings.Contains(err.Error(), "Cycle detected") {
 		t.Fatalf("expected runtime_mappings cycle error, got %v", err)
 	}
-	if st, _, rejected := CheckStoredScriptRuntimeFieldContextRound61("long_field"); !rejected || st != http.StatusBadRequest {
-		t.Fatalf("expected long_field stored script context to be rejected")
-	}
 }
 
 func TestRound61Coverage_IntervalsCompoundScriptScoreRuntimeRowsResolveAndIngest(t *testing.T) {
@@ -758,7 +753,7 @@ func TestRound61Coverage_IntervalsCompoundScriptScoreRuntimeRowsResolveAndIngest
 		if err := json.Unmarshal([]byte(tc.raw), &q); err != nil {
 			t.Fatalf("unmarshal script_score %s: %v", tc.raw, err)
 		}
-		_, m, st, _ := evalAndValidateSearchScriptScoreR61Search(ivSchema, ivDoc, &q, 1.0, true)
+		_, m, st, _ := evalAndValidateSearchScriptScoreWithServerR77(nil, ivSchema, ivDoc, &q, 1.0, true)
 		if st != tc.wantStatus || (st == 0 && m != tc.wantMatch) {
 			t.Fatalf("script_score %s: got status=%d matched=%v, want status=%d matched=%v", tc.raw, st, m, tc.wantStatus, tc.wantMatch)
 		}

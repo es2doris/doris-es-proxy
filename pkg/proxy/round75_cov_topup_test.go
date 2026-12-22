@@ -790,21 +790,21 @@ func TestRound75CovTopup_OpenSearchWireAndEcosystemParity(t *testing.T) {
 		}
 	}
 	// translateOpenSearchPPLToESQLR72 edge paths
-	if _, err := translateOpenSearchPPLToESQLR72("   "); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("   "); err == nil {
 		t.Fatalf("expected empty PPL error")
 	}
 	manyStages := "source=idx" + strings.Repeat(" | head 1", maxPPLStagesR74+1)
-	if _, err := translateOpenSearchPPLToESQLR72(manyStages); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88(manyStages); err == nil {
 		t.Fatalf("expected max stages PPL error")
 	}
-	if _, err := translateOpenSearchPPLToESQLR72("search bad_no_source"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("search bad_no_source"); err == nil {
 		t.Fatalf("expected missing source= error")
 	}
-	if _, err := translateOpenSearchPPLToESQLR72("source=idx | head -1"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("source=idx | head -1"); err == nil {
 		t.Fatalf("expected negative head error")
 	}
 	pplFull := `search source=idx status=200 | where isnotnull(msg) | fields -secret | sort -ts, +id | fillnull value=-1 cnt | top 5 env | head`
-	if esqlOut, err := translateOpenSearchPPLToESQLR72(pplFull); err != nil || !strings.Contains(esqlOut, "DROP secret") {
+	if esqlOut, _, err := translateOpenSearchPPLToESQLWithOffsetR88(pplFull); err != nil || !strings.Contains(esqlOut, "DROP secret") {
 		t.Fatalf("unexpected translateOpenSearchPPLToESQLR72: %q err=%v", esqlOut, err)
 	}
 }
@@ -1741,25 +1741,25 @@ func TestRound75CovTopup_IngestWireUpdateAndMemHelpers(t *testing.T) {
 
 	// 7. hasNullScalarCallOperandR64Mem (round63_membackend.go)
 	row := map[string]any{"x": 10, "n": nil}
-	if hasNullScalarCallOperandMemoR64Mem(row, "CAST(COALESCE(n, FALSE) AS INT)", make(map[string]bool)) {
+	if hasNullScalarCallOperandMemoR64MemRowR85(row, "CAST(COALESCE(n, FALSE) AS INT)", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected false for CAST(COALESCE(..., FALSE) AS INT)")
 	}
-	if hasNullScalarCallOperandMemoR64Mem(row, "CAST(42 AS INT)", make(map[string]bool)) {
+	if hasNullScalarCallOperandMemoR64MemRowR85(row, "CAST(42 AS INT)", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected false for literal CAST")
 	}
-	if !hasNullScalarCallOperandMemoR64Mem(row, "TRY_CAST(missing AS INT)", make(map[string]bool)) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(row, "TRY_CAST(missing AS INT)", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected true for null TRY_CAST")
 	}
-	if !hasNullScalarCallOperandMemoR64Mem(row, "UNIX_TIMESTAMP(missing)", make(map[string]bool)) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(row, "UNIX_TIMESTAMP(missing)", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected true for null UNIX_TIMESTAMP")
 	}
-	if hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(NULL, 'ok')", make(map[string]bool)) {
+	if hasNullScalarCallOperandMemoR64MemRowR85(row, "COALESCE(NULL, 'ok')", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected false for COALESCE with string literal")
 	}
-	if hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(NULL, 123)", make(map[string]bool)) {
+	if hasNullScalarCallOperandMemoR64MemRowR85(row, "COALESCE(NULL, 123)", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected false for COALESCE with numeric literal")
 	}
-	if !hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(NULL, missing)", make(map[string]bool)) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(row, "COALESCE(NULL, missing)", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected true for COALESCE with only null cols")
 	}
 }
@@ -1871,14 +1871,6 @@ func TestRound75CovTopup_ExtraR75AndPureHelpers(t *testing.T) {
 	}
 	if en, ex := sUnauth.isDataStreamFailureStoreEnabledR62Search("idx_plain"); en || !ex {
 		t.Fatalf("expected disabled+existed for idx_plain")
-	}
-
-	// 6. EvalUpdateScriptWithFieldsAPIRound61
-	if _, err := EvalUpdateScriptWithFieldsAPIRound61(map[string]any{}, "1", "idx", 0, "", false, false, painless.ScriptSpec{Lang: "mustache", Source: "x"}, false, true); err == nil {
-		t.Fatalf("expected unsupported script_lang error")
-	}
-	if _, err := EvalUpdateScriptWithFieldsAPIRound61(map[string]any{}, "1", "idx", 0, "", false, false, painless.ScriptSpec{Source: "return 1 + ;"}, false, true); err == nil {
-		t.Fatalf("expected compile error")
 	}
 
 	// 7. evalBucketSelectorExprDepth

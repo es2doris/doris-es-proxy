@@ -807,7 +807,7 @@ func TestRound60CoverageSearchPainlessAndExplain(t *testing.T) {
 		}
 		var srRun esast.SearchRequest
 		if err := json.Unmarshal([]byte(strings.ReplaceAll(tmpl, "__S__", "int z = 0; return 1 / z;")), &srRun); err == nil {
-			_ = validateRuntimeSearchScriptsOnHitsRound60(nil, &srRun, sampleHits)
+			_ = validateRuntimeSearchScriptsOnHitsWithFLSR79(nil, &srRun, sampleHits, nil, nil)
 		}
 	}
 

@@ -279,10 +279,10 @@ func TestRound87CovB_MemBackendHelpers(t *testing.T) {
 
 	// 3. memEvalDaysAddR79 with arithmetic dayExpr (L7483-7488).
 	row := map[string]any{"dt": "2026-01-01 00:00:00"}
-	if got := memEvalDaysAddR79(row, "`dt`", "1 + 2"); got == nil {
+	if got := memEvalDaysAddR79MemoR85(row, "`dt`", "1 + 2", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil date addition result for arithmetic expr")
 	}
-	if got := memEvalDaysAddR79(row, "`dt`", "1 / 0"); got == nil {
+	if got := memEvalDaysAddR79MemoR85(row, "`dt`", "1 / 0", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil date addition result (1/0 evaluates to 0 in memExprEval)")
 	}
 

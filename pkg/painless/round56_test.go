@@ -399,6 +399,7 @@ func TestRound56_F20_IEEE754NaNAndInfinity(t *testing.T) {
 func TestRound56_F21_IntegralParsingAndDecoding(t *testing.T) {
 	t.Parallel()
 	t.Run("SignedAndUnsignedParseAndValueOf", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			int iMax = Integer.parseInt("2147483647");
 			int iMin = Integer.parseInt("-2147483648");
@@ -481,6 +482,7 @@ func TestRound56_F21_IntegralParsingAndDecoding(t *testing.T) {
 	})
 
 	t.Run("DecodeHexOctalDecimalNullAndOverflow", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			int dHex = Integer.decode("0x7fffffff");
 			int dNegHex = Integer.decode("-0x80000000");
@@ -607,6 +609,7 @@ func TestRound56_F22_BigDecimalJSR13CanonicalScientificNotation(t *testing.T) {
 func TestRound56_F23_LocalDateTimeZoneLessAndTemporalWithChronoField(t *testing.T) {
 	t.Parallel()
 	t.Run("LocalDateTimeZoneLessPreservationAndZonedDateTimeBracketPreservation", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			LocalDateTime ldt = LocalDateTime.parse("2026-03-15T10:20:30.123");
 			boolean isLdt = ldt instanceof LocalDateTime;
@@ -650,6 +653,7 @@ func TestRound56_F23_LocalDateTimeZoneLessAndTemporalWithChronoField(t *testing.
 	})
 
 	t.Run("TemporalWithChronoFieldAdjustmentsValidationAndUnsupported", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			LocalDate ld = LocalDate.parse("2026-03-15"); // Sunday (7)
 			String ldEpoch = ld.with(ChronoField.EPOCH_DAY, 0).toString();
@@ -730,6 +734,7 @@ func TestRound56_F23_LocalDateTimeZoneLessAndTemporalWithChronoField(t *testing.
 func TestRound56_F24_NegativeDurationFormattingAndJavaTimeParseExceptions(t *testing.T) {
 	t.Parallel()
 	t.Run("NegativeMultiPartDurationISO8601AndStringConversions", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			Duration dNeg90m = Duration.ofMinutes(-90);
 			Duration dNegMillis = Duration.ofMillis(-61500);
@@ -772,6 +777,7 @@ func TestRound56_F24_NegativeDurationFormattingAndJavaTimeParseExceptions(t *tes
 	})
 
 	t.Run("JavaTimeParseNullPointerAndDateTimeParseExceptions", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			String ns = null;
 			DateTimeFormatter nf = null;
@@ -894,6 +900,7 @@ func TestRound56_F25_UserDefinedClassCollectionAndMapStatementDispatch(t *testin
 func TestRound56_F26_UnmodifiableCollectionsAndMaps(t *testing.T) {
 	t.Parallel()
 	t.Run("NullRejectionDuplicateKeyChecksAndRegressionGuards", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			// Regression guards: Set.copyOf deduplicates, Arrays.asList & Stream.of allow null
 			int setDedup1 = Set.copyOf(["a", "b", "a"]).size();
@@ -952,6 +959,7 @@ func TestRound56_F26_UnmodifiableCollectionsAndMaps(t *testing.T) {
 	})
 
 	t.Run("UnsupportedOperationExceptionOnMutatorsAndMutableBackingPreservation", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound56Out(t, `
 			List emptyImmutable = List.of();
 			List immList = List.of(3, 1, 2);

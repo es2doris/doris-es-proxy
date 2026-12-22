@@ -406,22 +406,22 @@ func TestRound66CovBackends_MemBackendEvalAndSQLHelpers(t *testing.T) {
 	if got := memEvalDateTruncMemoR85(row, "`ts`", "'invalid'", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil on invalid date_trunc unit, got %v", got)
 	}
-	if got := memEvalSecondsAdd(row, "`ts`", "`sec_off`"); got != "2026-03-08 02:31:00.123456" {
+	if got := memEvalSecondsAddMemoR85(row, "`ts`", "`sec_off`", 0, newMemExprEvalMemoR85()); got != "2026-03-08 02:31:00.123456" {
 		t.Fatalf("memEvalSecondsAdd col unexpected: %v", got)
 	}
-	if got := memEvalSecondsAdd(row, "`ts`", "30 + 30"); got != "2026-03-08 02:31:00.123456" {
+	if got := memEvalSecondsAddMemoR85(row, "`ts`", "30 + 30", 0, newMemExprEvalMemoR85()); got != "2026-03-08 02:31:00.123456" {
 		t.Fatalf("memEvalSecondsAdd arith unexpected: %v", got)
 	}
-	if got := memEvalTimestampDiff(row, "'MINUTE'", "'2026-03-08 02:00:00'", "`ts`"); got != int64(30) {
+	if got := memEvalTimestampDiffMemoR85(row, "'MINUTE'", "'2026-03-08 02:00:00'", "`ts`", 0, newMemExprEvalMemoR85()); got != int64(30) {
 		t.Fatalf("memEvalTimestampDiff minute unexpected: %v", got)
 	}
-	if got := memEvalTimestampDiff(row, "'HOUR'", "'2026-03-08 00:00:00'", "`ts`"); got != int64(2) {
+	if got := memEvalTimestampDiffMemoR85(row, "'HOUR'", "'2026-03-08 00:00:00'", "`ts`", 0, newMemExprEvalMemoR85()); got != int64(2) {
 		t.Fatalf("memEvalTimestampDiff hour unexpected: %v", got)
 	}
-	if got := memEvalTimestampDiff(row, "'DAY'", "'2026-03-07 00:00:00'", "`ts`"); got != int64(1) {
+	if got := memEvalTimestampDiffMemoR85(row, "'DAY'", "'2026-03-07 00:00:00'", "`ts`", 0, newMemExprEvalMemoR85()); got != int64(1) {
 		t.Fatalf("memEvalTimestampDiff day unexpected: %v", got)
 	}
-	if got := memEvalTimestampDiff(row, "'BAD'", "'2026-03-07 00:00:00'", "`ts`"); got != nil {
+	if got := memEvalTimestampDiffMemoR85(row, "'BAD'", "'2026-03-07 00:00:00'", "`ts`", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil on invalid unit, got %v", got)
 	}
 
@@ -543,7 +543,7 @@ func TestRound66CovBackends_MemBackendEvalAndSQLHelpers(t *testing.T) {
 		{"OCTET_LENGTH(`text_val`)", true},
 		{"TRUNCATE(`flt`, 1)", true},
 	} {
-		val, handled := evalColumnFuncR63Mem(row, tc.expr)
+		val, handled := evalColumnFuncR63MemMemoR85(row, tc.expr, 0, newMemExprEvalMemoR85())
 		if !handled {
 			t.Fatalf("expected handled for %s", tc.expr)
 		}

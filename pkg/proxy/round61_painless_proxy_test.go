@@ -18,9 +18,9 @@
 package proxy
 
 import (
-	"encoding/json"
 	"math"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 
@@ -85,7 +85,17 @@ func TestRound61PainlessProxy_TopologicalRuntimeMappingsAndCycleDetection(t *tes
 		"geo_point": "41.12,-71.34",
 		"ip":        "192.168.0.19",
 	}
-	evalDoc, modified, err := EvalRuntimeMappingsOnDocTopologicalRound61(idxSchema, reqMappings, doc, true)
+	rtMap := effectiveRuntimeMappings(idxSchema, reqMappings)
+	roots := make([]string, 0, len(rtMap))
+	for k := range rtMap {
+		roots = append(roots, k)
+	}
+	sort.Strings(roots)
+	rtOrder, err := resolveLazyRuntimeMappingsOrderR62Search(rtMap, roots)
+	if err != nil {
+		t.Fatalf("resolveLazyRuntimeMappingsOrderR62Search failed: %v", err)
+	}
+	evalDoc, modified, _, err := evalRuntimeMappingsOrderedOnDocR62Search(idxSchema, rtMap, rtOrder, doc, true)
 	if err != nil || !modified {
 		t.Fatalf("topological runtime evaluation failed: modified=%v err=%v", modified, err)
 	}
@@ -257,28 +267,5 @@ func TestRound61PainlessProxy_ContextsAPIStoredScriptGuardAndUpdateFieldsAPI(t *
 	ctxList := GetPainlessContextsPayloadRound61()["contexts"].([]string)
 	if len(ctxList) == 0 || ctxList[0] != "aggregation_selector" {
 		t.Fatalf("unexpected contexts list: %v", ctxList)
-	}
-	if st, detail := GetPainlessContextDetailPayloadRound61("score"); st != http.StatusOK || detail["name"] != "score" {
-		t.Fatalf("expected 200 score context detail, got %d %v", st, detail)
-	}
-	if st, _ := GetPainlessContextDetailPayloadRound61("nonexistent_ctx"); st != http.StatusBadRequest {
-		t.Fatalf("expected 400 on unknown Painless context, got %d", st)
-	}
-	if st, errObj, rejected := CheckStoredScriptRuntimeFieldContextRound61("long_field"); !rejected || st != http.StatusBadRequest || errObj["error"].(map[string]any)["caused_by"] == nil {
-		t.Fatalf("expected runtime-field stored script context rejection with caused_by, got rejected=%v st=%d body=%v", rejected, st, errObj)
-	}
-
-	// EvalUpdateScriptWithFieldsAPIRound61 with JSON string shorthand ScriptSpec
-	var spec painless.ScriptSpec
-	if err := json.Unmarshal([]byte(`"field('profile.tier').set('gold'); field('legacy').remove();"`), &spec); err != nil {
-		t.Fatalf("unmarshal shorthand failed: %v", err)
-	}
-	doc := map[string]any{"legacy": true}
-	op, err := EvalUpdateScriptWithFieldsAPIRound61(doc, "id-1", "users", 2, "r1", true, true, spec, false, true)
-	if err != nil || op != "index" {
-		t.Fatalf("EvalUpdateScriptWithFieldsAPIRound61 failed: op=%q err=%v", op, err)
-	}
-	if _, hasLegacy := doc["legacy"]; hasLegacy || doc["profile"].(map[string]any)["tier"] != "gold" {
-		t.Fatalf("unexpected updated doc: %v", doc)
 	}
 }

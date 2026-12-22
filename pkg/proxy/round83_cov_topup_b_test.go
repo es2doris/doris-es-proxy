@@ -192,7 +192,7 @@ func TestRound83TopupB_MemBackendHelpersAndErrors(t *testing.T) {
 	}
 
 	// memEvalDaysAddR79 arithmetic dayExpr (L7152-7154)
-	if got := memEvalDaysAddR79(map[string]any{"dt": "2025-01-01 00:00:00"}, "`dt`", "1 + 2"); got != "2025-01-04 00:00:00.000000" {
+	if got := memEvalDaysAddR79MemoR85(map[string]any{"dt": "2025-01-01 00:00:00"}, "`dt`", "1 + 2", 0, newMemExprEvalMemoR85()); got != "2025-01-04 00:00:00.000000" {
 		t.Fatalf("unexpected memEvalDaysAddR79 result: %v", got)
 	}
 

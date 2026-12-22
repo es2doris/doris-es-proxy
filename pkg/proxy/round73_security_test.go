@@ -335,10 +335,10 @@ func TestRound73_Security_PluginsRBACAndPPLPassthrough(t *testing.T) {
 	}
 
 	// PPL must reject non-PPL passthrough commands like ENRICH or LOOKUP
-	if _, err := translateOpenSearchPPLToESQLR72("search source=r73_tenant_a | ENRICH secret_pol ON ok"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("search source=r73_tenant_a | ENRICH secret_pol ON ok"); err == nil {
 		t.Fatalf("expected PPL translator to reject non-PPL ENRICH stage")
 	}
-	if _, err := translateOpenSearchPPLToESQLR72("search source=r73_tenant_a | LOOKUP JOIN secret_idx ON ok"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("search source=r73_tenant_a | LOOKUP JOIN secret_idx ON ok"); err == nil {
 		t.Fatalf("expected PPL translator to reject non-PPL LOOKUP stage")
 	}
 }

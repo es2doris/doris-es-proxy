@@ -353,14 +353,6 @@ func recordFieldUsageAccessRound61(s *Server, indexNames []string, fields []stri
 	}
 }
 
-// recordFieldAccessesRound61 is a single-index convenience alias for recordFieldUsageAccessRound61.
-func recordFieldAccessesRound61(s *Server, indexName string, fields []string) {
-	if indexName == "" {
-		return
-	}
-	recordFieldUsageAccessRound61(s, []string{indexName}, fields)
-}
-
 // recordTermVectorsFieldUsageRound61 records term-vector accesses for `/{index}/_termvectors` (Wave-2 `server.go` hook).
 func recordTermVectorsFieldUsageRound61(s *Server, indexName string, fields []string) {
 	if s == nil || indexName == "" {
@@ -767,11 +759,6 @@ func recordIndexDocTypeStatsRound61(s *Server, indexName, docType string, isDele
 	} else {
 		dc.indexTotal++
 	}
-}
-
-// recordDocTypeIndexingRound61 is a convenience alias for recordIndexDocTypeStatsRound61.
-func recordDocTypeIndexingRound61(s *Server, indexName, docType string, isDelete bool) {
-	recordIndexDocTypeStatsRound61(s, indexName, docType, isDelete)
 }
 
 // markIndexFlushedRound61 marks the current index/delete op total as flushed in translog stats.

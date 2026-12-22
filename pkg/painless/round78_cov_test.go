@@ -281,19 +281,19 @@ func TestRound78Cov_EqualityBudgetAndEvalPaths(t *testing.T) {
 	uo2 := &painlessUserObject{class: cls, fields: map[string]any{"x": int64(2)}}
 	uoBad := &painlessUserObject{class: errCls, fields: map[string]any{}}
 
-	// painlessValuesEqualDepthR78 branches
-	if !painlessValuesEqualDepthR78(uo1, uo2, 0) {
+	// painlessValuesEqualDepthWithBudgetR88 branches
+	if !painlessValuesEqualDepthWithBudgetR88(uo1, uo2, nil, nil, nil, 0, nil) {
 		t.Fatal("expected user object equals() to return true")
 	}
-	if painlessValuesEqualDepthR78(uo1, uo2, 65) {
+	if painlessValuesEqualDepthWithBudgetR88(uo1, uo2, nil, nil, nil, 65, nil) {
 		t.Fatal("expected depth > 64 to fall back to ref equality (false)")
 	}
 	bi := newPainlessBigInteger(big.NewInt(42))
-	if !painlessValuesEqualDepthR78(bi, int64(42), 0) || !painlessValuesEqualDepthR78(int64(42), bi, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(bi, int64(42), nil, nil, nil, 0, nil) || !painlessValuesEqualDepthWithBudgetR88(int64(42), bi, nil, nil, nil, 0, nil) {
 		t.Fatal("expected BigInteger == int64 in both arg orders")
 	}
 	bd := newPainlessBigDecimal(big.NewInt(125), 2)
-	if !painlessValuesEqualDepthR78(bd, 1.25, 0) || !painlessValuesEqualDepthR78(1.25, bd, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(bd, 1.25, nil, nil, nil, 0, nil) || !painlessValuesEqualDepthWithBudgetR88(1.25, bd, nil, nil, nil, 0, nil) {
 		t.Fatal("expected BigDecimal == float64 in both arg orders")
 	}
 

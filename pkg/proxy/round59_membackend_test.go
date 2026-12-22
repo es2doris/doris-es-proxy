@@ -322,7 +322,7 @@ func TestRound59_TranspilerHooksHelpers(t *testing.T) {
 	if !queryProducesCustomScoreRound59(&negSS) {
 		t.Fatalf("F18 expected queryProducesCustomScoreRound59=true")
 	}
-	if _, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, map[string]any{}, &negSS, 1.0); err == nil {
+	if _, err := evalRuntimeSearchScoreWithErrorWithServerR77(nil, idxSchema, map[string]any{}, &negSS, 1.0); err == nil {
 		t.Fatalf("F18 expected negative script_score to return error")
 	}
 

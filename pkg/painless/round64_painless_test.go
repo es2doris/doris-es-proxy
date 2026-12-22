@@ -27,6 +27,7 @@ import (
 func TestRound64_P0_7_BigDecimalBigIntegerBitSetRepeatAndNaNGuards(t *testing.T) {
 	t.Parallel()
 	t.Run("BigDecimal_HardBounds", func(t *testing.T) {
+		t.Parallel()
 		oobScripts := []string{
 			`return new BigDecimal('1e2147483647');`,
 			`return new BigDecimal('1e10001');`,
@@ -80,6 +81,7 @@ func TestRound64_P0_7_BigDecimalBigIntegerBitSetRepeatAndNaNGuards(t *testing.T)
 	})
 
 	t.Run("BigInteger_HardBounds", func(t *testing.T) {
+		t.Parallel()
 		oobScripts := []string{
 			`return BigInteger.valueOf(2).pow(65536);`,
 			`return BigInteger.ONE.shiftLeft(65536);`,
@@ -104,6 +106,7 @@ func TestRound64_P0_7_BigDecimalBigIntegerBitSetRepeatAndNaNGuards(t *testing.T)
 	})
 
 	t.Run("BitSet_HardBoundsAndBudgetStep", func(t *testing.T) {
+		t.Parallel()
 		oobScripts := []string{
 			`BitSet bs = new BitSet(); bs.set(1 << 20); return bs.cardinality();`,
 			`BitSet bs = new BitSet(); bs.set(0, (1 << 20) + 1); return bs.cardinality();`,
@@ -133,6 +136,7 @@ func TestRound64_P0_7_BigDecimalBigIntegerBitSetRepeatAndNaNGuards(t *testing.T)
 	})
 
 	t.Run("StringRepeatOverflowAndNaNCoercion", func(t *testing.T) {
+		t.Parallel()
 		res, err := Eval(nil, `return 'abc'.repeat(1L << 62);`, nil)
 		if err != nil {
 			t.Fatalf("String.repeat(1<<62) failed: %v", err)
@@ -143,8 +147,8 @@ func TestRound64_P0_7_BigDecimalBigIntegerBitSetRepeatAndNaNGuards(t *testing.T)
 			t.Fatalf("expected clamped length %d, got ok=%v len=%d", wantLen, ok, len(s))
 		}
 
-		if out, err := evalStringRepeatRound58("xy", int64(1)<<62); err != nil || len(out.(string)) != ((MaxPainlessSliceItems*64)/2)*2 {
-			t.Fatalf("evalStringRepeatRound58 overflow guard failed: (%v, %v)", err, out)
+		if out, err := evalStringRepeatBudgetedR88("xy", int64(1)<<62, nil); err != nil || len(out.(string)) != ((MaxPainlessSliceItems*64)/2)*2 {
+			t.Fatalf("evalStringRepeatBudgetedR88 overflow guard failed: (%v, %v)", err, out)
 		}
 
 		for _, badVal := range []any{math.NaN(), math.Inf(1), math.Inf(-1), float32(math.NaN()), float32(math.Inf(1))} {

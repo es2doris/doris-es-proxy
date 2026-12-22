@@ -92,8 +92,23 @@ func TestRound76_Doris41_SearchFuncPushdownAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSearchPlan Doris4 SEARCH on failed: %v", err)
 	}
-	if !strings.Contains(planOn.HitsSQL, "score()") {
-		t.Fatalf("expected score() in HitsSQL SELECT when UseDoris4SearchFunc=true, got:\n%s", planOn.HitsSQL)
+	// Per Round 89 P1-5, fielded query_string (containing ':') uses SEARCH() in WHERE
+	// but falls back from native Doris score() in SELECT.
+	if strings.Contains(planOn.HitsSQL, "score()") {
+		t.Fatalf("did not expect score() in HitsSQL SELECT for fielded query_string containing ':', got:\n%s", planOn.HitsSQL)
+	}
+	var reqPlainQS esast.SearchRequest
+	if err := json.Unmarshal([]byte(`{
+		"query": {"query_string": {"default_field": "title", "query": "doris vector"}}
+	}`), &reqPlainQS); err != nil {
+		t.Fatalf("unmarshal plain query_string failed: %v", err)
+	}
+	planPlainQS, err := trOn.BuildSearchPlan(&reqPlainQS)
+	if err != nil {
+		t.Fatalf("BuildSearchPlan plain query_string failed: %v", err)
+	}
+	if !strings.Contains(planPlainQS.HitsSQL, "score()") {
+		t.Fatalf("expected score() in HitsSQL SELECT for plain query_string when UseDoris4SearchFunc=true, got:\n%s", planPlainQS.HitsSQL)
 	}
 	if whereIdx := strings.Index(planOn.HitsSQL, " WHERE "); whereIdx < 0 || strings.Contains(planOn.HitsSQL[whereIdx:], "score(") {
 		t.Fatalf("score() must never appear inside HitsSQL WHERE:\n%s", planOn.HitsSQL)

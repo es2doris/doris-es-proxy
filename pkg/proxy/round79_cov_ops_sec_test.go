@@ -1739,41 +1739,41 @@ func TestRound79Cov_OpsSec_BackendAndSearchHelpers(t *testing.T) {
 		"d_bad":   "nope",
 		"nullcol": nil,
 	}
-	if memEvalDaysAddR79(row, "nullcol", "1") != nil || memEvalDaysAddR79(row, "missing", "1") != nil || memEvalDaysAddR79(row, "bad_dt", "1") != nil {
+	if memEvalDaysAddR79MemoR85(row, "nullcol", "1", 0, newMemExprEvalMemoR85()) != nil || memEvalDaysAddR79MemoR85(row, "missing", "1", 0, newMemExprEvalMemoR85()) != nil || memEvalDaysAddR79MemoR85(row, "bad_dt", "1", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for null/missing/bad_dt in memEvalDaysAddR79")
 	}
-	if got := memEvalDaysAddR79(row, "dt", "d_int"); got != "2026-01-12 12:00:00.000000" {
+	if got := memEvalDaysAddR79MemoR85(row, "dt", "d_int", 0, newMemExprEvalMemoR85()); got != "2026-01-12 12:00:00.000000" {
 		t.Fatalf("expected 2026-01-12, got %v", got)
 	}
-	if got := memEvalDaysAddR79(row, "dt", "d_flt"); got != "2026-01-13 12:00:00.000000" {
+	if got := memEvalDaysAddR79MemoR85(row, "dt", "d_flt", 0, newMemExprEvalMemoR85()); got != "2026-01-13 12:00:00.000000" {
 		t.Fatalf("expected 2026-01-13, got %v", got)
 	}
-	if memEvalDaysAddR79(row, "dt", "d_bad") != nil || memEvalDaysAddR79(row, "dt", "unknown_col") != nil {
+	if memEvalDaysAddR79MemoR85(row, "dt", "d_bad", 0, newMemExprEvalMemoR85()) != nil || memEvalDaysAddR79MemoR85(row, "dt", "unknown_col", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for bad/unknown dayExpr")
 	}
-	_ = memEvalDaysAddR79(row, "dt", "1/0")
-	if got := memEvalDaysAddR79(row, "dt", "1+1"); got != "2026-01-12 12:00:00.000000" {
+	_ = memEvalDaysAddR79MemoR85(row, "dt", "1/0", 0, newMemExprEvalMemoR85())
+	if got := memEvalDaysAddR79MemoR85(row, "dt", "1+1", 0, newMemExprEvalMemoR85()); got != "2026-01-12 12:00:00.000000" {
 		t.Fatalf("expected 2026-01-12 for arithmetic dayExpr, got %v", got)
 	}
 
-	if memEvalSecondsAdd(row, "DAYS_ADD(nullcol, 1)", "10") != nil ||
-		memEvalSecondsAdd(row, "DAYS_ADD(missing, 1)", "10") != nil ||
-		memEvalSecondsAdd(row, "DAYS_ADD(bad_dt, 1)", "10") != nil {
+	if memEvalSecondsAddMemoR85(row, "DAYS_ADD(nullcol, 1)", "10", 0, newMemExprEvalMemoR85()) != nil ||
+		memEvalSecondsAddMemoR85(row, "DAYS_ADD(missing, 1)", "10", 0, newMemExprEvalMemoR85()) != nil ||
+		memEvalSecondsAddMemoR85(row, "DAYS_ADD(bad_dt, 1)", "10", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for null/missing/bad_dt in memEvalSecondsAdd fast path")
 	}
-	if got := memEvalSecondsAdd(row, "DAYS_ADD(dt, 1)", "d_int"); got != "2026-01-11 12:00:02.000000" {
+	if got := memEvalSecondsAddMemoR85(row, "DAYS_ADD(dt, 1)", "d_int", 0, newMemExprEvalMemoR85()); got != "2026-01-11 12:00:02.000000" {
 		t.Fatalf("expected +1d2s, got %v", got)
 	}
-	if got := memEvalSecondsAdd(row, "DAYS_ADD(dt, 1)", "d_flt"); got != "2026-01-11 12:00:03.000000" {
+	if got := memEvalSecondsAddMemoR85(row, "DAYS_ADD(dt, 1)", "d_flt", 0, newMemExprEvalMemoR85()); got != "2026-01-11 12:00:03.000000" {
 		t.Fatalf("expected +1d3s, got %v", got)
 	}
-	if memEvalSecondsAdd(row, "DAYS_ADD(dt, 1)", "d_bad") != nil ||
-		memEvalSecondsAdd(row, "DAYS_ADD(dt, 1)", "unknown_col") != nil {
+	if memEvalSecondsAddMemoR85(row, "DAYS_ADD(dt, 1)", "d_bad", 0, newMemExprEvalMemoR85()) != nil ||
+		memEvalSecondsAddMemoR85(row, "DAYS_ADD(dt, 1)", "unknown_col", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for bad/unknown secExpr")
 	}
-	_ = memEvalSecondsAdd(row, "DAYS_ADD(dt, 1)", "nullcol + 1")
-	_ = memEvalSecondsAdd(row, "DAYS_ADD(dt, 1)", "1/0")
-	if got := memEvalSecondsAdd(row, "DAYS_ADD(dt, 1)", "10+5"); got != "2026-01-11 12:00:15.000000" {
+	_ = memEvalSecondsAddMemoR85(row, "DAYS_ADD(dt, 1)", "nullcol + 1", 0, newMemExprEvalMemoR85())
+	_ = memEvalSecondsAddMemoR85(row, "DAYS_ADD(dt, 1)", "1/0", 0, newMemExprEvalMemoR85())
+	if got := memEvalSecondsAddMemoR85(row, "DAYS_ADD(dt, 1)", "10+5", 0, newMemExprEvalMemoR85()); got != "2026-01-11 12:00:15.000000" {
 		t.Fatalf("expected +1d15s for arithmetic secExpr, got %v", got)
 	}
 
@@ -2368,27 +2368,27 @@ func TestRound79Cov_OpsSec_GapClosure500(t *testing.T) {
 	fastSec := func(sExpr string) string {
 		return "TRY_CAST((" + sExpr + ") % 86400 AS INT)"
 	}
-	if memEvalSecondsAdd(row, "DAYS_ADD(nullcol, TRY_CAST(TRUNCATE((1) / 86400.0, 0) AS INT))", fastSec("1")) != nil {
+	if memEvalSecondsAddMemoR85(row, "DAYS_ADD(nullcol, TRY_CAST(TRUNCATE((1) / 86400.0, 0) AS INT))", fastSec("1"), 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for null dt col")
 	}
-	if memEvalSecondsAdd(row, "DAYS_ADD(missing, TRY_CAST(TRUNCATE((1) / 86400.0, 0) AS INT))", fastSec("1")) != nil {
+	if memEvalSecondsAddMemoR85(row, "DAYS_ADD(missing, TRY_CAST(TRUNCATE((1) / 86400.0, 0) AS INT))", fastSec("1"), 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for missing dt col")
 	}
-	if memEvalSecondsAdd(row, "DAYS_ADD(bad_dt, TRY_CAST(TRUNCATE((1) / 86400.0, 0) AS INT))", fastSec("1")) != nil {
+	if memEvalSecondsAddMemoR85(row, "DAYS_ADD(bad_dt, TRY_CAST(TRUNCATE((1) / 86400.0, 0) AS INT))", fastSec("1"), 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for bad_dt col")
 	}
-	if got := memEvalSecondsAdd(row, fastDt("sec_i"), fastSec("sec_i")); got != "2026-01-10 12:00:05.000000" {
+	if got := memEvalSecondsAddMemoR85(row, fastDt("sec_i"), fastSec("sec_i"), 0, newMemExprEvalMemoR85()); got != "2026-01-10 12:00:05.000000" {
 		t.Fatalf("expected +5s, got %v", got)
 	}
-	if got := memEvalSecondsAdd(row, fastDt("sec_f"), fastSec("sec_f")); got != "2026-01-10 12:00:06.000000" {
+	if got := memEvalSecondsAddMemoR85(row, fastDt("sec_f"), fastSec("sec_f"), 0, newMemExprEvalMemoR85()); got != "2026-01-10 12:00:06.000000" {
 		t.Fatalf("expected +6s, got %v", got)
 	}
-	if memEvalSecondsAdd(row, fastDt("sec_bad"), fastSec("sec_bad")) != nil ||
-		memEvalSecondsAdd(row, fastDt("nullcol + 1"), fastSec("nullcol + 1")) != nil ||
-		memEvalSecondsAdd(row, fastDt("unknown_col"), fastSec("unknown_col")) != nil {
+	if memEvalSecondsAddMemoR85(row, fastDt("sec_bad"), fastSec("sec_bad"), 0, newMemExprEvalMemoR85()) != nil ||
+		memEvalSecondsAddMemoR85(row, fastDt("nullcol + 1"), fastSec("nullcol + 1"), 0, newMemExprEvalMemoR85()) != nil ||
+		memEvalSecondsAddMemoR85(row, fastDt("unknown_col"), fastSec("unknown_col"), 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for bad/null-arith/unknown fast-pair")
 	}
-	if got := memEvalSecondsAdd(row, fastDt("10+5"), fastSec("10+5")); got != "2026-01-10 12:00:15.000000" {
+	if got := memEvalSecondsAddMemoR85(row, fastDt("10+5"), fastSec("10+5"), 0, newMemExprEvalMemoR85()); got != "2026-01-10 12:00:15.000000" {
 		t.Fatalf("expected +15s fast-pair arith, got %v", got)
 	}
 	if _, _, _, ok := findLeadingBaseMatchedInnerJoin("`other`"); ok {
@@ -2619,13 +2619,13 @@ func TestRound79Cov_OpsSec_PushPast500(t *testing.T) {
 	if v, ok := evalStrictBitwiseOperandInt64R63Mem(row, "1+2"); !ok || v != 3 {
 		t.Fatalf("expected 3 for arithmetic expr, got %d %v", v, ok)
 	}
-	if got := evalTryCastBodyR63Mem(row, "arrstr AS ARRAY<DOUBLE>"); got == nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "arrstr AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatal("expected non-nil float slice")
 	}
-	if got := evalTryCastBodyR63Mem(row, "arrbad AS ARRAY<DOUBLE>"); got != nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "arrbad AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for arrbad, got %v", got)
 	}
-	if got := evalTryCastBodyR63Mem(row, "arrbad2 AS ARRAY<DOUBLE>"); got != nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "arrbad2 AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for arrbad2, got %v", got)
 	}
 	if got := evalDorisJSONTypeTwoArgR63Mem(row, "jobj", "'$.a'"); got == nil {

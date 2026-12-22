@@ -2240,11 +2240,6 @@ func ExtractDissectCheckedRound63(pattern, text string) (map[string]any, error) 
 	return d.ExtractChecked(text)
 }
 
-// ValidateUBQScriptVersionRound63 rejects negative `ctx._version` mutations in `update_by_query` scripts.
-func ValidateUBQScriptVersionRound63(version int64, mutated, isES8 bool) error {
-	return painless.ValidateCtxVersion(version, mutated, true, isES8)
-}
-
 // --- Pre/Post Write-Pipeline Hooks for `applyWritePipelinesFullRound61` & Simulate ---
 
 type ingestSavedAttachmentInputRound63 struct {
@@ -2457,16 +2452,6 @@ func (s *Server) applyPostIngestEnrichmentsRound63(
 		return outB
 	}
 	return rawDoc
-}
-
-// finalizeReroutedDestinationRound63 ensures that when an ingest `reroute` processor changes
-// `res.TargetIndex`, any destination data stream matching an index template is auto-created and
-// its template/backing-index `default_pipeline` + `final_pipeline` are executed if not yet run.
-func (s *Server) finalizeReroutedDestinationRound63(
-	rawTargetIndex string,
-	res *IngestWriteResultRound61,
-) (int, string, string) {
-	return s.finalizeReroutedDestinationWithPrincipalR71(rawTargetIndex, res, nil)
 }
 
 func (s *Server) finalizeReroutedDestinationWithPrincipalR71(
@@ -3229,11 +3214,6 @@ func ApplyGeoGridProcessorR64(doc map[string]any, cfg map[string]any) error {
 		setIngestPath(doc, precisionField, precision)
 	}
 	return nil
-}
-
-// FilterTermsEnumByDLSR64 checks whether the caller's Authorization credentials allow unrestricted `terms_enum` access for `fieldName` across `targetIndices` under FLS/DLS rules.
-func (s *Server) FilterTermsEnumByDLSR64(r *http.Request, targetIndices []string, fieldName string) bool {
-	return s.FilterTermsEnumByDLSWithRawTargetsR65(r, "", targetIndices, fieldName)
 }
 
 // FilterTermsEnumByDLSWithRawTargetsR65 checks FLS/DLS authorization for `terms_enum`, evaluating both

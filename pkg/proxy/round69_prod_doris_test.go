@@ -454,8 +454,8 @@ func TestRound69_CatalogSyncer_PropsLookbackAndShardCacheTTL(t *testing.T) {
 	}
 
 	// Shard request cache TTL expiration check (without sleep).
-	srvB.storeAndRecordShardRequestCacheMissR63("ttl-k1", []string{"synced_props"}, map[string]any{"hits": 1}, nil)
-	if _, _, ok := srvB.lookupShardRequestCacheRawR63("ttl-k1"); !ok {
+	storeShardRequestCacheMapForTest(srvB, "ttl-k1", []string{"synced_props"}, map[string]any{"hits": 1}, nil)
+	if _, _, ok := srvB.lookupAndRecordShardRequestCacheRawR77("ttl-k1", nil); !ok {
 		t.Fatalf("expected fresh shardRequestCache hit")
 	}
 	st := srvB.getOrCreateShardRequestCacheR63()
@@ -464,7 +464,7 @@ func TestRound69_CatalogSyncer_PropsLookbackAndShardCacheTTL(t *testing.T) {
 	entry.expiresAtNs = time.Now().Add(-time.Second).UnixNano()
 	st.entries["ttl-k1"] = entry
 	st.mu.Unlock()
-	if _, _, ok := srvB.lookupShardRequestCacheRawR63("ttl-k1"); ok {
+	if _, _, ok := srvB.lookupAndRecordShardRequestCacheRawR77("ttl-k1", nil); ok {
 		t.Fatalf("expected expired shardRequestCache entry to miss and be evicted")
 	}
 }

@@ -1593,16 +1593,16 @@ func TestRound81TopB_R63MemBackendEvalAndSQL(t *testing.T) {
 	if tn := dorisJSONTypeNameR63Mem(map[string]any{"a": 1}, true); tn != "object" {
 		t.Fatalf("expected object json type, got %v", tn)
 	}
-	if res, ok := evalColumnFuncR63Mem(row, "JSON_LENGTH(`json_doc`, '$.nums')"); !ok || res == nil {
+	if res, ok := evalColumnFuncR63MemMemoR85(row, "JSON_LENGTH(`json_doc`, '$.nums')", 0, newMemExprEvalMemoR85()); !ok || res == nil {
 		t.Fatalf("expected JSON_LENGTH result, got %v %v", res, ok)
 	}
-	if v := evalTryCastBodyR63Mem(row, "`snum` AS BIGINT"); v != int64(42) {
+	if v := evalTryCastBodyR63MemMemoR85(row, "`snum` AS BIGINT", 0, newMemExprEvalMemoR85()); v != int64(42) {
 		t.Fatalf("expected 42 from TRY_CAST, got %v", v)
 	}
-	if v := evalTryCastBodyR63Mem(row, "`badnum` AS DOUBLE"); v != nil {
+	if v := evalTryCastBodyR63MemMemoR85(row, "`badnum` AS DOUBLE", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil from invalid TRY_CAST, got %v", v)
 	}
-	if v := evalTryCastBodyR63Mem(row, "'true' AS BOOLEAN"); v != true {
+	if v := evalTryCastBodyR63MemMemoR85(row, "'true' AS BOOLEAN", 0, newMemExprEvalMemoR85()); v != true {
 		t.Fatalf("expected true from TRY_CAST boolean, got %v", v)
 	}
 
@@ -1616,10 +1616,10 @@ func TestRound81TopB_R63MemBackendEvalAndSQL(t *testing.T) {
 	if !hasNullArithmeticOperandMemoR63MemRowR85(row, "`missing_num` + 5", map[string]bool{}, 0, newMemExprEvalMemoR85()) {
 		t.Fatal("expected null arithmetic operand detected")
 	}
-	if !hasNullScalarCallOperandMemoR64Mem(row, "CAST(`missing_str` AS BIGINT)", map[string]bool{}) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(row, "CAST(`missing_str` AS BIGINT)", map[string]bool{}, 0, newMemExprEvalMemoR85()) {
 		t.Fatal("expected null scalar call operand detected on CAST")
 	}
-	if !hasNullScalarCallOperandMemoR64Mem(row, "DATE_TRUNC(`missing_str`, 'day')", map[string]bool{}) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(row, "DATE_TRUNC(`missing_str`, 'day')", map[string]bool{}, 0, newMemExprEvalMemoR85()) {
 		t.Fatal("expected null scalar call operand detected on DATE_TRUNC")
 	}
 
@@ -1763,7 +1763,7 @@ func TestRound81TopB_MemBackendEvalAndSearchDSL(t *testing.T) {
 	if v, ok := evalColumnFuncR62Mem(baseRows[0], "`base_matched`.`tag`"); !ok || v != "a" {
 		t.Fatalf("expected evalColumnFuncR62Mem base_matched.tag match, got %v %v", v, ok)
 	}
-	if added := memEvalDaysAddR79(baseRows[0], "`dt`", "1 + 2"); added == nil || !strings.HasPrefix(added.(string), "2024-01-04") {
+	if added := memEvalDaysAddR79MemoR85(baseRows[0], "`dt`", "1 + 2", 0, newMemExprEvalMemoR85()); added == nil || !strings.HasPrefix(added.(string), "2024-01-04") {
 		t.Fatalf("expected 2024-01-04 from days_add arithmetic, got %v", added)
 	}
 	if keys := evalBucketKeyExprs(baseRows[0], "CAST(`_elem` AS STRING)"); len(keys) == 0 {

@@ -3627,7 +3627,12 @@ func (s *Server) handleMLCalendars(w http.ResponseWriter, r *http.Request, segs 
 					cp["end_time"] = enMs
 				}
 				events = append(events, cp)
-				added = append(added, cp)
+				added = append(added, deepCloneDocMap(cp))
+			}
+			if len(events) > maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("calendar events store limit (%d) reached", maxAdminStoreEntriesR67))
+				return
 			}
 			cal["_events"] = events
 			s.mu.Unlock()
@@ -3941,6 +3946,11 @@ func (s *Server) handleMLFilters(w http.ResponseWriter, r *http.Request, segs []
 		}
 		items, _ := fObj["items"].([]any)
 		if addItems, ok := body["add_items"].([]any); ok {
+			if len(items)+len(addItems) > maxAdminStoreEntriesR67 {
+				s.mu.Unlock()
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", fmt.Sprintf("ML filter items limit (%d) reached", maxAdminStoreEntriesR67))
+				return
+			}
 			items = append(items, addItems...)
 		}
 		if removeItems, ok := body["remove_items"].([]any); ok {

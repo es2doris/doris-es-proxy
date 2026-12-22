@@ -95,6 +95,9 @@ func FuzzRound72SQLTranslateAndMSearchRBAC(f *testing.F) {
 		}
 		sqlRec := httptest.NewRecorder()
 		h.ServeHTTP(sqlRec, sqlReq)
+		if sqlRec.Code >= 500 {
+			t.Fatalf("unexpected 5xx on /_sql/translate for %q: %d %s", sqlQuery, sqlRec.Code, sqlRec.Body.String())
+		}
 
 		hdr, _ := json.Marshal(map[string]any{"index": targetIdx})
 		ndjson := append(hdr, []byte("\n{\"query\":{\"match_all\":{}}}\n")...)
@@ -102,5 +105,18 @@ func FuzzRound72SQLTranslateAndMSearchRBAC(f *testing.F) {
 		msReq.Header.Set("Content-Type", "application/x-ndjson")
 		msRec := httptest.NewRecorder()
 		h.ServeHTTP(msRec, msReq)
+		if msRec.Code >= 500 {
+			t.Fatalf("unexpected 5xx on /_msearch for %q: %d %s", targetIdx, msRec.Code, msRec.Body.String())
+		}
+		if strings.TrimSpace(targetIdx) == "restricted_idx" && msRec.Code == http.StatusOK {
+			var msOut struct {
+				Responses []map[string]any `json:"responses"`
+			}
+			if err := json.Unmarshal(msRec.Body.Bytes(), &msOut); err == nil && len(msOut.Responses) == 1 {
+				if hits, ok := msOut.Responses[0]["hits"].(map[string]any); ok && hits != nil {
+					t.Fatalf("restricted_idx leaked hits in /_msearch: %s", msRec.Body.String())
+				}
+			}
+		}
 	})
 }

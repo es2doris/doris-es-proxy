@@ -419,6 +419,7 @@ func TestRound64_Infra_NormalizeDorisSQLArrayLambdaFallbackTypes(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got := NormalizeDorisSQL(tc.in)
 			if got != tc.want {
 				t.Fatalf("NormalizeDorisSQL mismatch:\n got: %s\nwant: %s", got, tc.want)
@@ -517,19 +518,19 @@ func TestRound64_Infra_ShardRequestCacheByteBudgetAndCap(t *testing.T) {
 	}
 
 	// 1. Default >1 MiB per-entry payload must be rejected without evicting existing entries.
-	srv.storeAndRecordShardRequestCacheMissR63("small_keep", []string{"idx_a"}, map[string]any{"ok": true}, nil)
+	storeShardRequestCacheMapForTest(srv, "small_keep", []string{"idx_a"}, map[string]any{"ok": true}, nil)
 	hugePayload := map[string]any{"blob": strings.Repeat("a", (1<<20)+128)}
-	srv.storeAndRecordShardRequestCacheMissR63("too_big", []string{"idx_a"}, hugePayload, nil)
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("too_big"); ok {
+	storeShardRequestCacheMapForTest(srv, "too_big", []string{"idx_a"}, hugePayload, nil)
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("too_big", nil); ok {
 		t.Fatalf("expected >1 MiB entry not to be cached")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("small_keep"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("small_keep", nil); !ok {
 		t.Fatalf("expected existing entry not to be evicted by rejected >1 MiB entry")
 	}
 
 	// Updating an existing key with an oversized payload removes the stale entry.
-	srv.storeAndRecordShardRequestCacheMissR63("small_keep", []string{"idx_a"}, hugePayload, nil)
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("small_keep"); ok {
+	storeShardRequestCacheMapForTest(srv, "small_keep", []string{"idx_a"}, hugePayload, nil)
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("small_keep", nil); ok {
 		t.Fatalf("expected stale small_keep entry to be removed when overwritten by >1 MiB payload")
 	}
 	store.mu.RLock()
@@ -546,7 +547,7 @@ func TestRound64_Infra_ShardRequestCacheByteBudgetAndCap(t *testing.T) {
 	store.mu.Unlock()
 	chunk2K := map[string]any{"v": strings.Repeat("z", 2<<10)}
 	for i := 0; i < 24; i++ {
-		srv.storeAndRecordShardRequestCacheMissR63(fmt.Sprintf("big32k_%d", i), []string{"idx_64m"}, chunk2K, nil)
+		storeShardRequestCacheMapForTest(srv, fmt.Sprintf("big32k_%d", i), []string{"idx_64m"}, chunk2K, nil)
 	}
 	_, _, ev64, mem64 := srv.getShardRequestCacheStatsR63("idx_64m")
 	store.mu.RLock()
@@ -567,23 +568,23 @@ func TestRound64_Infra_ShardRequestCacheByteBudgetAndCap(t *testing.T) {
 	store.mu.Unlock()
 
 	p83 := map[string]any{"v": strings.Repeat("x", 75)} // {"v":"..."} = 83 bytes
-	srv.storeAndRecordShardRequestCacheMissR63("k1", []string{"idx_b"}, p83, nil)
-	srv.storeAndRecordShardRequestCacheMissR63("k2", []string{"idx_b"}, p83, nil)
+	storeShardRequestCacheMapForTest(srv, "k1", []string{"idx_b"}, p83, nil)
+	storeShardRequestCacheMapForTest(srv, "k2", []string{"idx_b"}, p83, nil)
 
 	// Touch k1 so k2 becomes the LRU victim.
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k1", nil); !ok {
 		t.Fatalf("expected k1 cache hit")
 	}
 	// Inserting k3 pushes totalBytes (249) over 200, so LRU k2 is evicted while k1 & k3 remain.
-	srv.storeAndRecordShardRequestCacheMissR63("k3", []string{"idx_b"}, p83, nil)
+	storeShardRequestCacheMapForTest(srv, "k3", []string{"idx_b"}, p83, nil)
 
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k2"); ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k2", nil); ok {
 		t.Fatalf("expected LRU k2 to be evicted on byte budget pressure")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k1"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k1", nil); !ok {
 		t.Fatalf("expected recently accessed k1 to remain in cache")
 	}
-	if _, _, ok := srv.lookupShardRequestCacheRawR63("k3"); !ok {
+	if _, _, ok := srv.lookupAndRecordShardRequestCacheRawR77("k3", nil); !ok {
 		t.Fatalf("expected newly inserted k3 to be in cache")
 	}
 	_, _, evicts, memBytes := srv.getShardRequestCacheStatsR63("idx_b")

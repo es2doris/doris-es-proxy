@@ -319,6 +319,12 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					fmt.Sprintf("action [cluster:admin/xpack/security/user/change_password] is unauthorized for user [%s]: token or api_key authentication cannot change passwords", callerP.username))
 				return
 			}
+			if callerP != nil && callerP.runAsBy != "" {
+				if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
+					writeESError(w, pSt, "security_exception", pReason)
+					return
+				}
+			}
 			selfTarget := "elastic"
 			if callerP != nil && callerP.username != "" {
 				selfTarget = callerP.username
@@ -458,7 +464,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 					fmt.Sprintf("action [cluster:admin/xpack/security/user/change_password] is unauthorized for user [%s]: token or api_key authentication cannot change passwords", callerP.username))
 				return
 			}
-			isSelfPassword := action == "_password" && callerP != nil && callerP.username == target
+			isSelfPassword := action == "_password" && callerP != nil && callerP.username == target && callerP.runAsBy == ""
 			if !isSelfPassword {
 				if okPriv, pSt, pReason := s.callerHasSecurityManagePrivR75(r); !okPriv {
 					writeESError(w, pSt, "security_exception", pReason)
@@ -4764,7 +4770,18 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 			}
 			_, existed := s.searchApplications[appName]
 			s.searchApplications[appName] = appObj
-			evictFIFOEntriesLockedR67(s.searchApplications, maxAdminStoreEntriesR67)
+			if len(s.searchApplications) > maxAdminStoreEntriesR67 {
+				beforeApps := make(map[string]struct{}, len(s.searchApplications))
+				for k := range s.searchApplications {
+					beforeApps[k] = struct{}{}
+				}
+				evictFIFOEntriesLockedR67(s.searchApplications, maxAdminStoreEntriesR67)
+				for k := range beforeApps {
+					if _, still := s.searchApplications[k]; !still {
+						delete(s.aliases, k)
+					}
+				}
+			}
 			if s.aliases == nil {
 				s.aliases = make(map[string][]string)
 			}

@@ -679,14 +679,39 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			finalVal = coerceTypedVarRound57Painless(declType, finalVal)
 		}
 		if len(fullPath) > 0 {
-			if decodeBracketSeg(varName) == "params" && len(fullPath) == 1 {
-				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[0]), "modify"); err != nil {
+			var targetMap map[string]any
+			if len(fullPath) == 1 && decodeBracketSeg(varName) == "params" {
+				targetMap = params
+			} else if len(fullPath) > 1 {
+				targetMap, _ = resolveParamPath(params, fullPath[:len(fullPath)-1]).(map[string]any)
+			}
+			isParamsTarget := isSameMapR87(targetMap, params)
+			if isParamsTarget {
+				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[len(fullPath)-1]), "modify"); err != nil {
 					return nil, err
 				}
 			}
+			if len(propPath) == 1 && propPath[0] == "value" {
+				if entryMap, ok := params[varName].(map[string]any); ok {
+					if err := checkMutableContainerPainless(budget, entryMap); err != nil {
+						return nil, err
+					}
+					if pm, ok := entryMap["__parent_map"].(map[string]any); ok {
+						if err := checkMutableContainerPainless(budget, pm); err != nil {
+							return nil, err
+						}
+						parentKey := encodePainlessMapKeyRound57(entryMap["key"])
+						if isSameMapR87(pm, params) {
+							if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
+								return nil, err
+							}
+						}
+					}
+				}
+			}
 			setValueAtPath(params, fullPath, finalVal)
-			if decodeBracketSeg(varName) == "params" && len(fullPath) == 1 {
-				markExplicitParamsKey(params, decodeBracketSeg(fullPath[0]))
+			if isParamsTarget {
+				markExplicitParamsKey(params, decodeBracketSeg(fullPath[len(fullPath)-1]))
 			}
 			latchCtxMetaOnBudget(budget, fullPath, finalVal)
 			if len(propPath) == 1 && propPath[0] == "value" {
@@ -705,6 +730,9 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 	varName := decodeBracketSeg(expLHS)
 	if !reIdentOnly.MatchString(varName) {
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Invalid assignment target [%s]", lhs)}
+	}
+	if isInternalPainlessMapKey(nil, varName) {
+		return nil, rejectInternalParamsKeyR87(varName, "assign")
 	}
 	if params == nil {
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Variable [%s] is not defined", varName)}
@@ -2188,8 +2216,14 @@ func mutateSliceRemoveOrRetainAtPathRound59(root map[string]any, path []string, 
 	}
 	out := make([]any, 0, max(1, len(existing)))
 	for _, item := range existing {
+		if err := budget.step(); err != nil {
+			return false, err
+		}
 		inNeedles := false
 		for _, needle := range needles {
+			if err := budget.step(); err != nil {
+				return false, err
+			}
 			if painlessJavaObjectEquals(item, needle) {
 				inNeedles = true
 				break
@@ -2530,6 +2564,9 @@ func applyLazyStreamIntermediateRound59(
 		if len(pNames) == 0 {
 			return prevIter, true, nil
 		}
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, true, err
+		}
 		pName := pNames[0]
 		body := normArg[arrowIdx+2:]
 		stepName := step.name
@@ -2581,6 +2618,9 @@ func applyLazyStreamIntermediateRound59(
 		pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
 		if len(pNames) == 0 {
 			return prevIter, true, nil
+		}
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, true, err
 		}
 		pName := pNames[0]
 		body := strings.TrimSpace(normArg[arrowIdx+2:])
@@ -2644,6 +2684,9 @@ func applyLazyStreamIntermediateRound59(
 		if len(pNames) == 0 {
 			return prevIter, true, nil
 		}
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, true, err
+		}
 		pName := pNames[0]
 		body := normArg[arrowIdx+2:]
 		upstream := prevIter
@@ -2667,6 +2710,7 @@ func applyLazyStreamIntermediateRound59(
 		}, true, nil
 	case "distinct":
 		upstream := prevIter
+		budget := getOrInitEvalBudget(params)
 		var seen []any
 		return func() (any, bool, error) {
 			for {
@@ -2674,14 +2718,26 @@ func applyLazyStreamIntermediateRound59(
 				if !ok || err != nil {
 					return nil, ok, err
 				}
+				if err := budget.step(); err != nil {
+					return nil, false, err
+				}
 				dup := false
 				for _, ex := range seen {
+					if err := budget.step(); err != nil {
+						return nil, false, err
+					}
 					if painlessValuesEqual(it, ex) {
 						dup = true
 						break
 					}
 				}
 				if !dup {
+					if len(seen) >= MaxPainlessSliceItems {
+						return nil, false, &painlessExceptionError{
+							exType:  "IllegalArgumentException",
+							message: fmt.Sprintf("Stream.distinct exceeded max items (%d)", MaxPainlessSliceItems),
+						}
+					}
 					seen = append(seen, it)
 					return it, true, nil
 				}
@@ -2769,6 +2825,9 @@ func execStreamIterForEachRound59(
 	pNames := parsePainlessLambdaHeader(argExpr[:arrowIdx])
 	if len(pNames) == 0 {
 		return nil
+	}
+	if err := checkLambdaParamNamesR89(pNames); err != nil {
+		return err
 	}
 	body := strings.TrimSpace(argExpr[arrowIdx+2:])
 	if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {

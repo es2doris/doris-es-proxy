@@ -474,11 +474,11 @@ func TestRound74_HandleBulk_MultiTablePartialFailure_Routing_And_SearchPerHitRou
 
 	// Verify CatalogSyncer script change invalidates both query & shard request caches, and invalidateQueryCacheForTableR72 clears shardReqCache.
 	srv.storeRawAndRecordShardRequestCacheMissR71("k-r74", []string{"bulk_ok"}, []byte(`{"hits":{"hits":[]}}`), nil)
-	if _, _, hit := srv.lookupShardRequestCacheRawR63("k-r74"); !hit {
+	if _, _, hit := srv.lookupAndRecordShardRequestCacheRawR77("k-r74", nil); !hit {
 		t.Fatalf("expected shardReqCache hit before invalidation")
 	}
 	srv.invalidateQueryCacheForTableR72(srv.indices["bulk_ok"].DorisTable)
-	if _, _, hit := srv.lookupShardRequestCacheRawR63("k-r74"); hit {
+	if _, _, hit := srv.lookupAndRecordShardRequestCacheRawR77("k-r74", nil); hit {
 		t.Fatalf("expected invalidateQueryCacheForTableR72 to clear shardReqCache entry")
 	}
 
@@ -494,7 +494,7 @@ func TestRound74_HandleBulk_MultiTablePartialFailure_Routing_And_SearchPerHitRou
 	if err := srv.catalogSyncer.Sync(context.Background()); err != nil {
 		t.Fatalf("catalogSyncer.Sync failed: %v", err)
 	}
-	if _, _, hit := srv.lookupShardRequestCacheRawR63("k-r74-script"); hit {
+	if _, _, hit := srv.lookupAndRecordShardRequestCacheRawR77("k-r74-script", nil); hit {
 		t.Fatalf("expected script delta sync to invalidate global shardReqCache entry")
 	}
 }

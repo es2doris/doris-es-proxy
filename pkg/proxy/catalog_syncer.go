@@ -58,6 +58,7 @@ type catalogCompiledIndexDeltaR67 struct {
 	dorisLayoutFinalized       bool
 	dorisAutoPartitionInterval string
 	dorisAutoPartitionColumn   string
+	dorisAutoPartitionDorisCol string
 	dorisVectorANNActive       bool
 	dorisVectorNormalizeCosine bool
 	dorisVectorANNMode         string
@@ -123,6 +124,8 @@ type CatalogSyncer struct {
 	stopCancel          context.CancelFunc
 	stopCh              chan struct{}
 	doneCh              chan struct{}
+	activeSyncGen       uint64
+	activeSyncCancel    context.CancelFunc
 	lastPurgeAt         time.Time
 	tombstoneRetent     time.Duration
 	lastSyncUnixNs      atomic.Int64
@@ -324,6 +327,7 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 		DorisLayoutFinalized       bool             `json:"_doris_layout_finalized,omitempty"`
 		DorisAutoPartitionInterval string           `json:"_doris_auto_partition_interval,omitempty"`
 		DorisAutoPartitionColumn   string           `json:"_doris_auto_partition_column,omitempty"`
+		DorisAutoPartitionDorisCol string           `json:"_doris_auto_partition_doris_column,omitempty"`
 		DorisVectorANNActive       bool             `json:"_doris_vector_ann_active,omitempty"`
 		DorisVectorNormalizeCosine bool             `json:"_doris_vector_normalize_cosine,omitempty"`
 		DorisVectorANNMode         string           `json:"_doris_vector_ann_mode,omitempty"`
@@ -367,6 +371,9 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	}
 	if metaEnv.DorisAutoPartitionColumn != "" {
 		compiled.AutoPartitionColumn = metaEnv.DorisAutoPartitionColumn
+	}
+	if metaEnv.DorisAutoPartitionDorisCol != "" {
+		compiled.AutoPartitionDorisColumn = metaEnv.DorisAutoPartitionDorisCol
 	}
 	if metaEnv.DorisVectorANNActive {
 		compiled.VectorANNActive = true
@@ -418,6 +425,10 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 // incremental polling when supported, zero-alloc fast path on no-op polls,
 // and outside-lock schema compilation.
 func (cs *CatalogSyncer) Sync(ctx context.Context) error {
+	return cs.syncWithStop(ctx, nil)
+}
+
+func (cs *CatalogSyncer) syncWithStop(ctx context.Context, expectStopCh chan struct{}) error {
 	if cs == nil || cs.server == nil {
 		return nil
 	}
@@ -434,17 +445,21 @@ func (cs *CatalogSyncer) Sync(ctx context.Context) error {
 		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		cs.tickerMu.Lock()
-		stopCh := cs.stopCh
-		cs.tickerMu.Unlock()
-		if stopCh != nil {
-			go func() {
-				select {
-				case <-stopCh:
-					cancel()
-				case <-syncCtx.Done():
-				}
-			}()
+		if expectStopCh != nil && cs.stopCh != expectStopCh {
+			cs.tickerMu.Unlock()
+			return nil, context.Canceled
 		}
+		cs.activeSyncGen++
+		gen := cs.activeSyncGen
+		cs.activeSyncCancel = cancel
+		cs.tickerMu.Unlock()
+		defer func() {
+			cs.tickerMu.Lock()
+			if cs.activeSyncGen == gen {
+				cs.activeSyncCancel = nil
+			}
+			cs.tickerMu.Unlock()
+		}()
 		return nil, cs.syncOnce(syncCtx, cb)
 	})
 	if err == nil {
@@ -1025,6 +1040,11 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 			} else if prevSchema != nil && prevSchema.AutoPartitionColumn != "" {
 				compiled.AutoPartitionColumn = prevSchema.AutoPartitionColumn
 			}
+			if d.dorisAutoPartitionDorisCol != "" {
+				compiled.AutoPartitionDorisColumn = d.dorisAutoPartitionDorisCol
+			} else if prevSchema != nil && prevSchema.AutoPartitionDorisColumn != "" {
+				compiled.AutoPartitionDorisColumn = prevSchema.AutoPartitionDorisColumn
+			}
 			if d.dorisVectorANNActive {
 				compiled.VectorANNActive = true
 			} else if prevSchema != nil && prevSchema.VectorANNActive {
@@ -1533,7 +1553,7 @@ func (cs *CatalogSyncer) Start(interval time.Duration) {
 				return
 			case <-ticker.C:
 				ctx, cancel := context.WithTimeout(stopCtx, tickTimeout)
-				if err := cs.Sync(ctx); err != nil && cs.server != nil && stopCtx.Err() == nil {
+				if err := cs.syncWithStop(ctx, stopCh); err != nil && cs.server != nil && stopCtx.Err() == nil {
 					cs.server.logWarn("background catalog sync failed", "error", err.Error())
 				}
 				cancel()
@@ -1555,15 +1575,20 @@ func (cs *CatalogSyncer) Stop() {
 func (cs *CatalogSyncer) stopLocked() {
 	cs.tickerMu.Lock()
 	stopCancel := cs.stopCancel
+	activeSyncCancel := cs.activeSyncCancel
 	stopCh := cs.stopCh
 	doneCh := cs.doneCh
 	cs.stopCancel = nil
+	cs.activeSyncCancel = nil
 	cs.stopCh = nil
 	cs.doneCh = nil
 	cs.tickerMu.Unlock()
 
 	if stopCancel != nil {
 		stopCancel()
+	}
+	if activeSyncCancel != nil {
+		activeSyncCancel()
 	}
 	if stopCh != nil {
 		close(stopCh)

@@ -653,10 +653,10 @@ func TestRound80TopF_EvalAndStreamsSurgical(t *testing.T) {
 		Script: &ScriptSpec{Source: `ctx._version = -5;`, Lang: "painless"},
 	}, true)
 
-	// eval.go:5756-5762 painlessValuesEqualDepthR78 BigInteger vs int
+	// eval.go:5756-5762 painlessValuesEqualDepthWithBudgetR88 BigInteger vs int
 	bi5 := newPainlessBigInteger(big.NewInt(5))
-	_ = painlessValuesEqualDepthR78(bi5, int64(5), 0)
-	_ = painlessValuesEqualDepthR78(int64(5), bi5, 0)
+	_ = painlessValuesEqualDepthWithBudgetR88(bi5, int64(5), nil, nil, nil, 0, nil)
+	_ = painlessValuesEqualDepthWithBudgetR88(int64(5), bi5, nil, nil, nil, 0, nil)
 
 	// eval.go:13733, 13743, 13817 sortPainlessSliceInPlace
 	cmpParams := map[string]any{"myCmp": &painlessComparator{reversed: true}}

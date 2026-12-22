@@ -1241,19 +1241,19 @@ func TestRound67TopUp2Proxy_ESQLRollupSpatialAndMemBackend(t *testing.T) {
 	if out := evalBucketKeyExprs(map[string]any{"tags": []string{"p", "q"}}, "tags"); len(out) != 2 {
 		t.Fatalf("expected 2 tags from []string, got %v", out)
 	}
-	if v := memEvalSecondsAdd(map[string]any{"dt": nil, "sec": 5}, "dt", "sec"); v != nil {
+	if v := memEvalSecondsAddMemoR85(map[string]any{"dt": nil, "sec": 5}, "dt", "sec", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil for null dt, got %v", v)
 	}
-	if v := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "sec": 10.6}, "dt", "sec"); v != "2026-01-01 00:00:10.000000" {
+	if v := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "sec": 10.6}, "dt", "sec", 0, newMemExprEvalMemoR85()); v != "2026-01-01 00:00:10.000000" {
 		t.Fatalf("expected truncated +10s, got %v", v)
 	}
-	if v := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "sec": "bad"}, "dt", "sec"); v != nil {
+	if v := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "sec": "bad"}, "dt", "sec", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil for non-numeric sec, got %v", v)
 	}
-	if v := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "a": 2}, "dt", "a + 3"); v != "2026-01-01 00:00:05.000000" {
+	if v := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "a": 2}, "dt", "a + 3", 0, newMemExprEvalMemoR85()); v != "2026-01-01 00:00:05.000000" {
 		t.Fatalf("expected +5s for arithmetic expr, got %v", v)
 	}
-	if v := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "sec": math.NaN()}, "dt", "sec"); v != nil {
+	if v := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "sec": math.NaN()}, "dt", "sec", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil for NaN sec, got %v", v)
 	}
 

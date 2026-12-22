@@ -201,8 +201,8 @@ func TestRound88CovPainless_StaticStreamsTemporal(t *testing.T) {
 
 	t.Run("translateJavaDateTimePatternToGo_D", func(t *testing.T) {
 		t.Parallel()
-		if got := translateJavaDateTimePatternToGo("D"); got != "__2" {
-			t.Fatalf("expected __2 for D, got %q", got)
+		if got := translateJavaDateTimePatternToGo("D"); got != painlessDayOfYear1TokenR89 {
+			t.Fatalf("expected %q for D, got %q", painlessDayOfYear1TokenR89, got)
 		}
 	})
 }

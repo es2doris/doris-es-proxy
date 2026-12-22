@@ -838,7 +838,7 @@ func TestRound80TopF2_IngestProcessorsEnrichAndRollover(t *testing.T) {
 	for i, tc := range procCases {
 		d := docBase()
 		d["big"] = strings.Repeat("a", maxIngestGrokDissectBytesRound63+16)
-		_, _, _, _, _, err := executeSingleIngestProcessor(s, d, tc.pMap, 0, nil)
+		_, _, _, _, _, err := executeSingleIngestProcessorBudgetedR81(s, d, tc.pMap, 0, nil, new(int))
 		if tc.wantErr && err == nil {
 			t.Fatalf("case %d (%v): expected error, got nil", i, tc.pMap)
 		}
@@ -850,7 +850,7 @@ func TestRound80TopF2_IngestProcessorsEnrichAndRollover(t *testing.T) {
 	// set_security_user with apiKey principal + unauthenticated when auth configured
 	s.SetAuth("admin", "adminpass", "")
 	docNoAuth := map[string]any{}
-	if _, _, _, _, _, err := executeSingleIngestProcessor(s, docNoAuth, map[string]any{"set_security_user": map[string]any{"field": "user"}}, 0, nil); err == nil {
+	if _, _, _, _, _, err := executeSingleIngestProcessorBudgetedR81(s, docNoAuth, map[string]any{"set_security_user": map[string]any{"field": "user"}}, 0, nil, new(int)); err == nil {
 		t.Fatalf("expected error for set_security_user without principal")
 	}
 	s.mu.Lock()
@@ -870,7 +870,7 @@ func TestRound80TopF2_IngestProcessorsEnrichAndRollover(t *testing.T) {
 			},
 		},
 	}
-	if _, _, _, _, _, err := executeSingleIngestProcessor(s, docAPIKey, map[string]any{"set_security_user": map[string]any{"field": "user"}}, 0, nil); err != nil {
+	if _, _, _, _, _, err := executeSingleIngestProcessorBudgetedR81(s, docAPIKey, map[string]any{"set_security_user": map[string]any{"field": "user"}}, 0, nil, new(int)); err != nil {
 		t.Fatalf("set_security_user api_key: %v", err)
 	}
 	s.SetAuth("", "", "")

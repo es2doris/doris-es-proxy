@@ -1073,6 +1073,15 @@ func (s *Server) handleTaskRethrottleRound60(w http.ResponseWriter, r *http.Requ
 		rps = parsed
 	}
 	if rawIndex != "" && rawIndex != "*" && rawIndex != "_all" {
+		if s.hasAuthConfiguredR68() {
+			preTargets := s.resolveTargetIndices(rawIndex)
+			if len(preTargets) == 0 {
+				preTargets = []string{rawIndex}
+			}
+			if _, okAuthIdx := s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, preTargets, []string{"manage", "write", "index"}); !okAuthIdx {
+				return
+			}
+		}
 		idxTargets, okIdx := s.resolveMaintenanceTargetIndices(w, rawIndex)
 		if !okIdx {
 			return
