@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
@@ -223,5 +224,24 @@ func TestRound89Security_SnapshotSLMTransformRunAsAndOracles(t *testing.T) {
 	// Ensure JSON marshal of deepCloneAnyR68 on acyclic doc works.
 	if b, err := json.Marshal(deepCloneAnyR68(map[string]any{"a": []any{1, "x"}})); err != nil || len(b) == 0 {
 		t.Fatalf("unexpected marshal error: %v", err)
+	}
+}
+
+func TestRound89Security_RuntimeFieldCaretNameMatched(t *testing.T) {
+	t.Parallel()
+
+	rtNames := map[string]struct{}{
+		"secret^field": {},
+		"^lead":        {},
+	}
+	for _, field := range []string{"secret^field", "^lead", "secret^field.keyword", "secret^field^2.5"} {
+		q := &esast.Query{Term: map[string]esast.TermEntry{field: {Value: "v"}}}
+		if !queryUsesRuntimeFieldR77(q, rtNames) {
+			t.Fatalf("expected queryUsesRuntimeFieldR77=true for field %q", field)
+		}
+	}
+	unrelated := &esast.Query{Term: map[string]esast.TermEntry{"^other": {Value: "v"}}}
+	if queryUsesRuntimeFieldR77(unrelated, rtNames) {
+		t.Fatalf("expected queryUsesRuntimeFieldR77=false for unrelated field ^other")
 	}
 }
