@@ -91,3 +91,30 @@ func TestRound89Doris41_BM25ExplainAndScoreScriptGating(t *testing.T) {
 		t.Fatal("expected aggsNeedBM25ScoreR81 to return false for plain terms agg")
 	}
 }
+
+func TestRound89Doris41_SQLBackendUnicodeUpperNoPanic(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	inputs := []struct {
+		sql    string
+		wantDB string
+		wantT  string
+		wantOK bool
+	}{
+		{"ﬀFROM `a`", "", "", false},
+		{"ſFROM `db`.`tbl`", "db", "tbl", true},
+		{"ⱥFROM `es_db`.`tbl`", "es_db", "tbl", true},
+		{"WITH `c` AS (SELECT 'ﬀ') SELECT `_id` FROM `es_db`.`tbl`", "es_db", "tbl", true},
+		{"ſelect 1", "", "", false},
+	}
+	for _, tc := range inputs {
+		db, tbl, ok := extractDorisFromDBAndTableR73(tc.sql)
+		if ok != tc.wantOK || db != tc.wantDB || tbl != tc.wantT {
+			t.Fatalf("extractDorisFromDBAndTableR73(%q) = (%q, %q, %v), want (%q, %q, %v)", tc.sql, db, tbl, ok, tc.wantDB, tc.wantT, tc.wantOK)
+		}
+		_ = injectDorisQueryTimeoutHintR80(ctx, tc.sql)
+	}
+}

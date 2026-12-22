@@ -169,6 +169,8 @@ func FuzzRound81DorisBackendParsersAndTimeoutHint(f *testing.F) {
 	f.Add("WITH `c` AS (SELECT * FROM `t`) (SELECT `_id`, `_version`, `_source`, `_routing` FROM `c`) UNION ALL (SELECT `_id`, `_version`, `_source` FROM `c`)", "Error 1105 (HY000): [E-7412] Invalid type for variant column", true, true)
 	f.Add("SELECT `_id`, `_version`, '' AS `_source`, CAST(1.0 AS DOUBLE) AS `_score` FROM `es_db`.`tbl`", "Unknown column '__DORIS_DELETE_SIGN__' in 'field list'", false, true)
 	f.Add("SELECT `_id` FROM `es_db`.`tbl`", "SELECT `_id`", true, false)
+	f.Add("ⱥFROM `a`.`b`", "", true, true)
+	f.Add("WITH `c` AS (SELECT 'ﬀ') SELECT `_id` FROM `es_db`.`tbl`", "", true, true)
 
 	f.Fuzz(func(t *testing.T, sqlStr, errMsg string, incRaw, incRouting bool) {
 		if len(sqlStr) > 2048 || len(errMsg) > 512 {
