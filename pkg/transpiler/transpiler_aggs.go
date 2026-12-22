@@ -171,8 +171,7 @@ func (t *Transpiler) appendAggBranches(
 				}
 			}
 			_, b := t.resolveFieldInNestedCtx(effField, true, nil)
-			termsOrderSQL := resolveSimpleTermsOrderSQLR79(termsSpec, b)
-			simpleOrder := termsOrderIsSimpleCountOrKeyR80(termsSpec)
+			termsOrderSQL, simpleOrder := resolveSimpleTermsOrderR90(termsSpec, b)
 			var termsIncludeValues, termsExcludeValues []string
 			var hasTermsIncludeValues, hasTermsExcludeValues bool
 			if strings.TrimSpace(termsSpec.Format) == "" {
@@ -185,7 +184,8 @@ func (t *Transpiler) appendAggBranches(
 			if capSz := t.capBucketSize(termsSpec.Size); capSz > size {
 				size = capSz
 			}
-			useSemiJoin := !spec.IsSignificantTerms() && !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline
+			useSemiJoin := !spec.IsSignificantTerms() && !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline &&
+				termsSpec.MissingOrder == "" && termsSpec.ValueType == ""
 			semiJoinLimit := size
 			effTermsSize := termsSpec.Size
 			if effTermsSize <= 0 {
@@ -5213,7 +5213,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 	}
 }
 
-func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.FieldBinding) string {
+func resolveSimpleTermsOrderR90(termsSpec *esast.TermsAggSpec, b schema.FieldBinding) (string, bool) {
 	isNumericKey := false
 	switch strings.ToLower(strings.TrimSpace(b.ESType)) {
 	case "byte", "short", "integer", "long", "unsigned_long", "float", "half_float", "scaled_float", "double", "date", "date_nanos":
@@ -5226,7 +5226,7 @@ func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.Field
 		switch strings.ToLower(strings.TrimSpace(b.ESType)) {
 		case "unsigned_long":
 			return "TRY_CAST(`_bucket_key` AS LARGEINT) " + dir + ", `_bucket_key` " + dir
-		case "byte", "short", "integer", "long":
+		case "byte", "short", "integer", "long", "date", "date_nanos":
 			return "TRY_CAST(`_bucket_key` AS BIGINT) " + dir + ", `_bucket_key` " + dir
 		default:
 			return "TRY_CAST(`_bucket_key` AS DOUBLE) " + dir + ", `_bucket_key` " + dir
@@ -5234,38 +5234,49 @@ func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.Field
 	}
 	defaultOrder := "`_doc_count` DESC, " + keyOrderForDir("ASC")
 	if termsSpec == nil || termsSpec.Order == nil {
-		return defaultOrder
+		return defaultOrder, true
 	}
 	var pairs []map[string]any
 	switch ov := termsSpec.Order.(type) {
 	case map[string]any:
-		if len(ov) == 1 {
-			pairs = []map[string]any{ov}
+		if len(ov) != 1 {
+			return defaultOrder, false
 		}
+		pairs = []map[string]any{ov}
 	case []map[string]any:
-		pairs = ov
+		for _, m := range ov {
+			if len(m) != 1 {
+				return defaultOrder, false
+			}
+			pairs = append(pairs, m)
+		}
 	case []any:
 		for _, el := range ov {
 			if m, okM := el.(map[string]any); okM && len(m) == 1 {
 				pairs = append(pairs, m)
 			} else {
-				return defaultOrder
+				return defaultOrder, false
 			}
 		}
+	default:
+		return defaultOrder, false
 	}
 	if len(pairs) == 0 {
-		return defaultOrder
+		return defaultOrder, false
 	}
 	var parts []string
 	hasKey := false
 	for _, m := range pairs {
 		for k, v := range m {
-			dirStr, _ := v.(string)
+			dirStr, okDir := v.(string)
+			if !okDir {
+				return defaultOrder, false
+			}
 			dir := "ASC"
 			if strings.EqualFold(strings.TrimSpace(dirStr), "desc") {
 				dir = "DESC"
 			} else if !strings.EqualFold(strings.TrimSpace(dirStr), "asc") {
-				return defaultOrder
+				return defaultOrder, false
 			}
 			switch k {
 			case "_count":
@@ -5274,17 +5285,22 @@ func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.Field
 				hasKey = true
 				parts = append(parts, keyOrderForDir(dir))
 			default:
-				return defaultOrder
+				return defaultOrder, false
 			}
 		}
 	}
 	if len(parts) == 0 {
-		return defaultOrder
+		return defaultOrder, false
 	}
 	if !hasKey {
 		parts = append(parts, keyOrderForDir("ASC"))
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(parts, ", "), true
+}
+
+func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.FieldBinding) string {
+	sql, _ := resolveSimpleTermsOrderR90(termsSpec, b)
+	return sql
 }
 
 func extractSimpleTermsFilterValuesR79(tie *esast.TermsIncludeExclude, b schema.FieldBinding, fieldPath string) ([]string, bool) {
@@ -5332,34 +5348,8 @@ func (t *Transpiler) effectiveTermsMinDocCountSQLR80(termsSpec *esast.TermsAggSp
 }
 
 func termsOrderIsSimpleCountOrKeyR80(termsSpec *esast.TermsAggSpec) bool {
-	if termsSpec == nil || termsSpec.Order == nil {
-		return true
-	}
-	var pairs []map[string]any
-	switch ov := termsSpec.Order.(type) {
-	case map[string]any:
-		pairs = []map[string]any{ov}
-	case []map[string]any:
-		pairs = ov
-	case []any:
-		for _, el := range ov {
-			if m, ok := el.(map[string]any); ok {
-				pairs = append(pairs, m)
-			} else {
-				return false
-			}
-		}
-	default:
-		return false
-	}
-	for _, m := range pairs {
-		for k := range m {
-			if k != "_count" && k != "_key" && k != "_term" {
-				return false
-			}
-		}
-	}
-	return true
+	_, isSimple := resolveSimpleTermsOrderR90(termsSpec, schema.FieldBinding{})
+	return isSimple
 }
 
 func specHasChildBucketPipelineAggR80(subAggs map[string]esast.AggSpec) bool {

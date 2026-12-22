@@ -529,7 +529,7 @@ func TestRound82TopupC_Round61_ScrollStoredFieldsAutoDimsUpdate(t *testing.T) {
 	vecSc := s.indices["r82tc_vec"]
 	s.mu.RUnlock()
 	if vecSc != nil && vecSc.Fields["emb"].AutoDims {
-		if _, err := s.shredDocumentAndPersistAutoDimsR61CRUD(context.Background(), "r82tc_vec", vecSc, "v1", 1, false, json.RawMessage(`{"emb":[1.0,2.0,3.0]}`)); err != nil {
+		if _, _, err := s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(context.Background(), "r82tc_vec", vecSc, "v1", 1, false, json.RawMessage(`{"emb":[1.0,2.0,3.0]}`), ""); err != nil {
 			t.Fatalf("shred auto dims: %v", err)
 		}
 	}

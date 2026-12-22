@@ -2002,7 +2002,10 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.mu.RLock()
-	srcSchema := s.indices[srcIndex]
+	var srcSchema *schema.IndexSchema
+	if sc := s.indices[srcIndex]; sc != nil {
+		srcSchema = sc.CloneIndexSchema()
+	}
 	srcSettings := deepCloneDocMap(s.indexCustomSettings[srcIndex])
 	_, targetExists := s.indices[targetIndex]
 	hasTargetCollision := len(s.aliases[targetIndex]) > 0 || s.dataStreams[targetIndex] != nil

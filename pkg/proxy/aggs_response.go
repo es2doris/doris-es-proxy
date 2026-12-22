@@ -1007,7 +1007,7 @@ func buildCompositeAggObjectIndexedWithSchemaR72(
 						tCopy.ValueType = "ip"
 					default:
 						switch b.DorisType {
-						case schema.DorisLargeInt:
+						case schema.DorisLargeInt, schema.DorisLargeIntArray:
 							tCopy.ValueType = "unsigned_long"
 						case schema.DorisBigInt, schema.DorisInt:
 							tCopy.ValueType = "long"
@@ -2176,7 +2176,7 @@ func filterAndSortTermsRowsWithSubAggsIndexedR72(
 			"date", "date_nanos":
 			isNumericValueType = true
 		}
-		if b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisBigInt || b.DorisType == schema.DorisInt || b.DorisType == schema.DorisDouble {
+		if b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray || b.DorisType == schema.DorisBigInt || b.DorisType == schema.DorisInt || b.DorisType == schema.DorisDouble {
 			isNumericValueType = true
 		}
 	}
@@ -3035,8 +3035,17 @@ func evaluateChildPipelineAggsWithoutBucketSort(buckets []map[string]any, subAgg
 			case spec.Derivative != nil:
 				pathStr := spec.Derivative.EffectivePath()
 				insertZeros := strings.EqualFold(spec.Derivative.GapPolicy, "insert_zeros")
-				var prev float64
-				hasPrev := false
+				unitStr := strings.TrimSpace(spec.Derivative.Unit)
+				var unitVal float64
+				if unitStr != "" {
+					if ms := rateUnitToMs(unitStr); ms > 0 {
+						unitVal = float64(ms)
+					} else if nv, nErr := strconv.ParseFloat(unitStr, 64); nErr == nil && nv > 0 {
+						unitVal = nv
+					}
+				}
+				var prev, prevX float64
+				hasPrev, hasPrevX := false, false
 				for _, b := range buckets {
 					curr, ok := extractBucketMetricByPath(b, pathStr)
 					if !ok {
@@ -3044,14 +3053,27 @@ func evaluateChildPipelineAggsWithoutBucketSort(buckets []map[string]any, subAgg
 							curr = 0
 						} else {
 							hasPrev = false
+							hasPrevX = false
 							continue
 						}
 					}
+					currX, okX := toFloat64(b["key"])
 					if hasPrev {
-						b[subName] = makePipelineMetricObj(curr-prev, spec.Derivative.Format)
+						obj := makePipelineMetricObj(curr-prev, spec.Derivative.Format)
+						if unitVal > 0 && hasPrevX && okX && currX != prevX {
+							normVal := (curr - prev) * unitVal / (currX - prevX)
+							obj["normalized_value"] = normVal
+							if spec.Derivative.Format != "" {
+								if ns := formatPipelineMetricValueWithMode(normVal, spec.Derivative.Format, false); ns != "" {
+									obj["normalized_value_as_string"] = ns
+								}
+							}
+						}
+						b[subName] = obj
 					}
 					prev = curr
 					hasPrev = true
+					prevX, hasPrevX = currX, okX
 				}
 			case spec.EffectiveMovingAvg() != nil:
 				maSpec := spec.EffectiveMovingAvg()

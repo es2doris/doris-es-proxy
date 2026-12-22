@@ -2296,6 +2296,7 @@ func (s *Server) collectPipelineHooksForWriteRound63(
 			}
 		}
 		if pm != nil {
+			pm = deepCloneDocMap(pm)
 			pipeSpecs = append(pipeSpecs, pm)
 			if procs, ok := pm["processors"].([]any); ok {
 				for _, pr := range procs {
@@ -3216,16 +3217,6 @@ func ApplyGeoGridProcessorR64(doc map[string]any, cfg map[string]any) error {
 	return nil
 }
 
-// FilterTermsEnumByDLSWithRawTargetsR65 checks FLS/DLS authorization for `terms_enum`, evaluating both
-// concrete `targetIndices` and matching alias names from `rawIndex` against `targetIndices` schemas.
-func (s *Server) FilterTermsEnumByDLSWithRawTargetsR65(r *http.Request, rawIndex string, targetIndices []string, fieldName string) bool {
-	if s == nil || r == nil || len(targetIndices) == 0 {
-		return false
-	}
-	allowed, _ := s.resolveAuthorizedTermsEnumTargetsAndFiltersR66(r, rawIndex, targetIndices, nil, fieldName)
-	return len(allowed) == len(targetIndices)
-}
-
 func cloneAliasFiltersMapR66(in map[string]*esast.Query) map[string]*esast.Query {
 	if len(in) == 0 {
 		return nil
@@ -3950,7 +3941,7 @@ func esqlIsCounterTypeR64(t string) bool {
 func esqlStripConversionWrappersR64(expr string) string {
 	s := expr
 	for {
-		up := strings.ToUpper(s)
+		up := asciiUpperSQLR89(s)
 		changed := false
 		for _, fn := range []string{"TO_IP(", "TO_LONG(", "TO_INTEGER(", "TO_UNSIGNED_LONG(", "TO_DOUBLE(", "TO_BOOLEAN(", "TO_STRING(", "TO_DATETIME(", "TO_VERSION("} {
 			idx := strings.Index(up, fn)

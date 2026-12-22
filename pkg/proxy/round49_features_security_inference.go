@@ -1704,6 +1704,25 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]", ownerUsername))
 					return
 				}
+				if isGrant && callerP == nil && !grantPrincipal.isServiceToken {
+					grantEffMaps, grantEffSuper := s.collectEffectiveRoleMapsLockedR67(grantPrincipal)
+					hasGrantPriv := grantEffSuper
+					if !hasGrantPriv {
+						neededGrantPrivs := []string{"grant_api_key", "manage_api_key", "manage_own_api_key", "manage_security", "manage", "all"}
+						for _, rm := range grantEffMaps {
+							if roleHasClusterPrivilegeR67(rm, neededGrantPrivs) {
+								hasGrantPriv = true
+								break
+							}
+						}
+					}
+					if !hasGrantPriv {
+						s.mu.Unlock()
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [cluster:admin/xpack/security/api_key/grant] is unauthorized for user [%s]", grantPrincipal.username))
+						return
+					}
+				}
 				if callerP != nil && strings.EqualFold(callerP.authType, "api_key") && callerP.apiKeyID != "" {
 					if parentKey := s.securityAPIKeys[callerP.apiKeyID]; parentKey != nil {
 						if parentExp, okPE := toInt64(parentKey["expiration"]); okPE && parentExp > 0 {

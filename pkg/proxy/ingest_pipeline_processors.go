@@ -262,12 +262,12 @@ func lookupRuntimeIngestPipelineRound60(s *Server, name string, substPipes map[s
 	}
 	if s != nil {
 		s.mu.RLock()
-		subPipe := s.pipelines[name]
+		subPipe := deepCloneDocMap(s.pipelines[name])
 		s.mu.RUnlock()
 		if subPipe == nil {
 			_ = s.syncCatalogFromBackend(context.Background())
 			s.mu.RLock()
-			subPipe = s.pipelines[name]
+			subPipe = deepCloneDocMap(s.pipelines[name])
 			s.mu.RUnlock()
 		}
 		if subPipe == nil {

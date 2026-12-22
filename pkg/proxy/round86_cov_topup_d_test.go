@@ -191,8 +191,8 @@ func TestRound86CovDR61MappingAliasesScroll(t *testing.T) {
 	vecSchema := srv.indices["r86d_vec"]
 	srv.mu.RUnlock()
 	if vecSchema != nil {
-		if _, err := srv.shredDocumentAndPersistAutoDimsR61CRUD(ctx, "r86d_vec", vecSchema, "v1", 1, false, json.RawMessage(`{"emb":[0.1,0.2,0.3]}`)); err != nil {
-			t.Fatalf("shredDocumentAndPersistAutoDimsR61CRUD failed: %v", err)
+		if _, _, err := srv.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(ctx, "r86d_vec", vecSchema, "v1", 1, false, json.RawMessage(`{"emb":[0.1,0.2,0.3]}`), ""); err != nil {
+			t.Fatalf("shredDocumentCopyOnWriteAutoDimsWithRoutingR71 failed: %v", err)
 		}
 	}
 }

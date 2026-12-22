@@ -88,7 +88,18 @@ func FuzzRouterVsRBACPathEquivalence(f *testing.F) {
 		s.mu.Unlock()
 		rec := httptest.NewRecorder()
 		p := &securityPrincipalR67{username: "u", roles: []string{"meta"}, authType: "REALM"}
-		_ = s.checkDynamicRBACR67(rec, probeReq, p)
+		allowed := s.checkDynamicRBACR67(rec, probeReq, p)
+		if !allowed && rec.Code != http.StatusForbidden {
+			t.Fatalf("denied RBAC check for %s %s returned status %d, want 403", method, rawPath, rec.Code)
+		}
+		if allowed {
+			if strings.HasPrefix(rawPath, "/_security/") || strings.HasPrefix(rawPath, "/_xpack/security/") ||
+				rawPath == "/_cluster/settings" || rawPath == "/metrics" ||
+				(method == http.MethodDelete && rawPath == "/logs-1") ||
+				(method == http.MethodPost && rawPath == "/logs-1/_search") {
+				t.Fatalf("view_index_metadata-only role unexpectedly allowed on %s %s", method, rawPath)
+			}
+		}
 	})
 }
 

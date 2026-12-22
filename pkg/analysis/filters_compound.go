@@ -518,11 +518,12 @@ func applyShingleFilter(tokens []Token, minSize, maxSize int, outputUnigrams, ou
 type wdCharType uint8
 
 const (
-	wdDelim wdCharType = iota
-	wdLower
-	wdUpper
-	wdAlpha
-	wdDigit
+	wdDelim    wdCharType = 0
+	wdLower    wdCharType = 1 << 0
+	wdUpper    wdCharType = 1 << 1
+	wdAlpha    wdCharType = wdLower | wdUpper
+	wdDigit    wdCharType = 1 << 2
+	wdAlphaNum wdCharType = wdAlpha | wdDigit
 )
 
 type wordDelimiterOpts struct {
@@ -621,7 +622,7 @@ func parseWordDelimiterOptions(def map[string]any, isGraph bool, globalOpts Opti
 		case "DIGIT":
 			ct = wdDigit
 		case "ALPHANUM":
-			ct = wdAlpha
+			ct = wdAlphaNum
 		case "SUBWORD_DELIM":
 			ct = wdDelim
 		default:
@@ -652,7 +653,11 @@ func (o wordDelimiterOpts) classifyRune(r rune) wdCharType {
 }
 
 func isWDAlpha(ct wdCharType) bool {
-	return ct == wdLower || ct == wdUpper || ct == wdAlpha
+	return ct&wdAlpha != 0
+}
+
+func isWDDigit(ct wdCharType) bool {
+	return ct&wdDigit != 0
 }
 
 type wdSubword struct {
@@ -884,14 +889,14 @@ func splitWordDelimiterSubwords(rs []rune, o wordDelimiterOpts) []wdSubword {
 		start := i
 		lastType := ct
 		hasAlpha := isWDAlpha(ct)
-		hasDigit := ct == wdDigit
+		hasDigit := isWDDigit(ct)
 		i++
 		for i < n {
 			cur := o.classifyRune(rs[i])
 			if cur == wdDelim {
 				break
 			}
-			if o.splitOnNumerics && ((isWDAlpha(lastType) && cur == wdDigit) || (lastType == wdDigit && isWDAlpha(cur))) {
+			if o.splitOnNumerics && lastType&cur == 0 && (isWDDigit(lastType) != isWDDigit(cur)) {
 				break
 			}
 			if o.splitOnCaseChange && isWDAlpha(lastType) && isWDAlpha(cur) {
@@ -906,7 +911,7 @@ func splitWordDelimiterSubwords(rs []rune, o wordDelimiterOpts) []wdSubword {
 			if isWDAlpha(cur) {
 				hasAlpha = true
 			}
-			if cur == wdDigit {
+			if isWDDigit(cur) {
 				hasDigit = true
 			}
 			lastType = cur

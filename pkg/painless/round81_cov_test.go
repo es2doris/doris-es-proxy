@@ -815,8 +815,8 @@ func TestRound81Cov_BatchSweepPainless(t *testing.T) {
 	_ = bs.flipBit(maxBitSetBits + 100)
 	_ = bs.flipRange(0, maxBitSetBits+100, nil)
 	bigBS := &painlessBitSet{words: make([]uint64, (maxBitSetBits/64)+2)}
-	_ = bs.or(bigBS)
-	_ = bs.xor(bigBS)
+	_ = bs.orBudgeted(bigBS, nil)
+	_ = bs.xorBudgeted(bigBS, nil)
 
 	// BigDecimal parse overflows.
 	_, _ = parsePainlessBigDecimalStringChecked("1." + strings.Repeat("0", 10) + "e-9223372036854775808")

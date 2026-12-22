@@ -26,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
 func isGoDateTimeLayoutPainless(v any, expr string) bool {
@@ -191,6 +193,9 @@ func parsePainlessDateTime(v any) (time.Time, bool) {
 		if hasZone {
 			s = body
 			zLoc, okZ = loadStrictZoneLocationPainless(zid)
+			if !okZ {
+				return time.Time{}, false
+			}
 		}
 		for _, layout := range []string{
 			time.RFC3339Nano,
@@ -1019,6 +1024,12 @@ func evalWithTemporalAdjusterPainless(recVal, adjVal any) (any, error) {
 		cur := isoDow(t)
 		return formatResult(time.Date(t.Year(), t.Month(), t.Day()+(dow-cur), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())), nil
 	}
+	switch adjVal.(type) {
+	case MonthEnum, *MonthEnum:
+		if mIdx := parseMonthIndexPainless(adjVal); mIdx >= 1 && mIdx <= 12 {
+			return formatResult(setDateComponentClampedPainless(t, t.Year(), mIdx, t.Day())), nil
+		}
+	}
 	if sAdj, okS := adjVal.(string); okS {
 		st := strings.TrimSpace(sAdj)
 		switch strings.ToUpper(st) {
@@ -1070,6 +1081,13 @@ func evalWithTemporalAdjusterPainless(recVal, adjVal any) (any, error) {
 }
 
 func parseDayOfWeekNumberPainless(v any) (int, bool) {
+	switch v.(type) {
+	case DayOfWeekEnum, *DayOfWeekEnum:
+		if idx := parseDayOfWeekIndexPainless(v); idx >= 1 && idx <= 7 {
+			return idx, true
+		}
+		return 0, false
+	}
 	if s, ok := v.(string); ok {
 		switch strings.ToUpper(strings.TrimSpace(s)) {
 		case "MONDAY":
@@ -1441,7 +1459,18 @@ func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
 	return rb.String(), curGroup, found
 }
 
+const maxDOYTokensPerLayoutR90 = 4
+
 func parseTimeWithPainlessLayoutR89(layout, value string, loc *time.Location) (time.Time, error) {
+	return parseTimeWithPainlessLayoutBudgetedR90(layout, value, loc, nil)
+}
+
+func parseTimeWithPainlessLayoutBudgetedR90(layout, value string, loc *time.Location, budget *evalBudget) (time.Time, error) {
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return time.Time{}, err
+		}
+	}
 	if !strings.Contains(layout, "\x01DOY") {
 		if loc != nil {
 			return time.ParseInLocation(layout, value, loc)
@@ -1450,12 +1479,20 @@ func parseTimeWithPainlessLayoutR89(layout, value string, loc *time.Location) (t
 	}
 	normLayout := layout
 	normVal := value
-	for strings.Contains(normLayout, "\x01DOY") {
+	for iter := 0; strings.Contains(normLayout, "\x01DOY"); iter++ {
+		if iter >= maxDOYTokensPerLayoutR90 {
+			return time.Time{}, fmt.Errorf("layout contains too many day-of-year tokens (max %d)", maxDOYTokensPerLayoutR90)
+		}
+		if budget != nil && iter > 0 {
+			if err := budget.step(); err != nil {
+				return time.Time{}, err
+			}
+		}
 		pat, groupIdx, ok := buildPainlessDOYRegexR89(normLayout)
 		if !ok {
 			break
 		}
-		re, err := regexp.Compile(pat)
+		re, err := saferegex.Compile(pat)
 		if err != nil {
 			return time.Time{}, err
 		}

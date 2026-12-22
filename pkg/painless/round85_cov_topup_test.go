@@ -40,17 +40,25 @@ func TestRound85CovBitSetBudgetAndEdges(t *testing.T) {
 
 	var nilBS *painlessBitSet
 	emptyBS := newPainlessBitSet()
-	if got, err := nilBS.getRangeBudgeted(0, 10, nil); err != nil || got.length() != 0 {
+	if got, err := nilBS.getRangeBudgeted(0, 10, nil); err != nil {
 		t.Fatalf("nil getRangeBudgeted = (%v, %v)", got, err)
+	} else if l, lErr := got.lengthBudgeted(nil); lErr != nil || l != 0 {
+		t.Fatalf("nil getRangeBudgeted length = (%d, %v)", l, lErr)
 	}
-	if got, err := emptyBS.getRangeBudgeted(0, 10, nil); err != nil || got.length() != 0 {
+	if got, err := emptyBS.getRangeBudgeted(0, 10, nil); err != nil {
 		t.Fatalf("empty getRangeBudgeted = (%v, %v)", got, err)
+	} else if l, lErr := got.lengthBudgeted(nil); lErr != nil || l != 0 {
+		t.Fatalf("empty getRangeBudgeted length = (%d, %v)", l, lErr)
 	}
-	if got, err := bs.getRangeBudgeted(10, 10, nil); err != nil || got.length() != 0 {
+	if got, err := bs.getRangeBudgeted(10, 10, nil); err != nil {
 		t.Fatalf("from>=limit getRangeBudgeted = (%v, %v)", got, err)
+	} else if l, lErr := got.lengthBudgeted(nil); lErr != nil || l != 0 {
+		t.Fatalf("from>=limit getRangeBudgeted length = (%d, %v)", l, lErr)
 	}
-	if got, err := bs.getRangeBudgeted(128, 256, nil); err != nil || got.length() != 0 {
+	if got, err := bs.getRangeBudgeted(128, 256, nil); err != nil {
 		t.Fatalf("past-len getRangeBudgeted = (%v, %v)", got, err)
+	} else if l, lErr := got.lengthBudgeted(nil); lErr != nil || l != 0 {
+		t.Fatalf("past-len getRangeBudgeted length = (%d, %v)", l, lErr)
 	}
 	if got, err := nilBS.nextSetBitBudgeted(0, nil); err != nil || got != -1 {
 		t.Fatalf("nil nextSetBitBudgeted = (%d, %v)", got, err)
@@ -138,11 +146,11 @@ func TestRound85CovBitSetBudgetAndEdges(t *testing.T) {
 			t.Fatalf("expected budget error for %s", expr)
 		}
 	}
-	if arr := nilBS.toByteArray(); len(arr) != 0 {
-		t.Fatalf("nilBS.toByteArray = %v", arr)
+	if arr, err := nilBS.toByteArrayBudgeted(nil); err != nil || len(arr) != 0 {
+		t.Fatalf("nilBS.toByteArrayBudgeted = (%v, %v)", arr, err)
 	}
-	if arr := nilBS.toLongArray(); len(arr) != 0 {
-		t.Fatalf("nilBS.toLongArray = %v", arr)
+	if arr, err := nilBS.toLongArrayBudgeted(nil); err != nil || len(arr) != 0 {
+		t.Fatalf("nilBS.toLongArrayBudgeted = (%v, %v)", arr, err)
 	}
 	if arr, err := nilBS.streamSliceBudgeted(nil); err != nil || len(arr) != 0 {
 		t.Fatalf("nilBS.streamSliceBudgeted = (%v, %v)", arr, err)

@@ -1313,6 +1313,12 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
 					return err
 				}
+			} else if len(path) >= 2 {
+				if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isSameMapR87(tm, params) {
+					if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[len(path)-1]), "modify"); err != nil {
+						return err
+					}
+				}
 			}
 			curVal := resolveParamPath(params, path)
 			nextVal, prevVal := applyIncDecRound57Painless(curVal, op == "++", declType)
@@ -2418,6 +2424,12 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 		if len(rawPath) > 0 && decodeBracketSeg(rawPath[0]) == "params" && len(path) == 1 {
 			if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
 				return err
+			}
+		} else if len(path) >= 2 {
+			if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isSameMapR87(tm, params) {
+				if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[len(path)-1]), "modify"); err != nil {
+					return err
+				}
 			}
 		}
 		curVal := resolveParamPath(params, path)

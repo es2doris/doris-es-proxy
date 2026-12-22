@@ -135,6 +135,7 @@ func TestRound84_Pushdown_EQLESQLSQLRetrieversAndWire(t *testing.T) {
 
 	// EQL sequence `until [...] by <field>` parses and terminates only for matching key.
 	t.Run("EQLUntilByKey", func(t *testing.T) {
+		t.Parallel()
 		toks, err := tokenizeEQL(`sequence by host [any where phase == "start"] [any where phase == "end"] until [any where phase == "abort"] by host`)
 		if err != nil {
 			t.Fatalf("tokenizeEQL failed: %v", err)

@@ -264,7 +264,7 @@ func TestRound61PainlessProxy_ScriptFieldsAndScriptScoreErrorEnvelopesAndExplain
 
 func TestRound61PainlessProxy_ContextsAPIStoredScriptGuardAndUpdateFieldsAPI(t *testing.T) {
 	t.Parallel()
-	ctxList := GetPainlessContextsPayloadRound61()["contexts"].([]string)
+	ctxList := painlessScriptContextsListRound61()
 	if len(ctxList) == 0 || ctxList[0] != "aggregation_selector" {
 		t.Fatalf("unexpected contexts list: %v", ctxList)
 	}

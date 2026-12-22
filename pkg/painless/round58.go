@@ -1680,9 +1680,24 @@ func validateJavaMonthDayRound58(month, day int) error {
 	return nil
 }
 
-const validJavaDateTimePatternLettersRound58 = "GuyYDMdQqMLwWEecFahKkHmsSAnNVvzOXxZp"
+const (
+	validJavaDateTimePatternLettersRound58 = "GuyYDMdQqMLwWEecFahKkHmsSAnNVvzOXxZp"
+	maxDateTimePatternLen                  = 1024
+)
 
 func validateJavaDateTimePatternRound58(pattern string) error {
+	if len(pattern) > maxDateTimePatternLen {
+		return &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: fmt.Sprintf("Pattern length %d exceeds maximum (%d)", len(pattern), maxDateTimePatternLen),
+		}
+	}
+	if strings.IndexByte(pattern, '\x01') >= 0 {
+		return &painlessExceptionError{
+			exType:  "IllegalArgumentException",
+			message: "Pattern contains invalid control character",
+		}
+	}
 	inQuote := false
 	optDepth := 0
 	for i := 0; i < len(pattern); i++ {

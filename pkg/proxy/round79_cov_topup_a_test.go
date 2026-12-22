@@ -704,7 +704,7 @@ func TestRound79Cov_TopupA_SearchExecAndFetch(t *testing.T) {
 	}
 	// Wrap QueryAggs via a second server for custom agg rows
 	s := newR79aServer(t, "es_r79a_search", hb)
-	s.targetESVersion = "8.17.0"
+	s.SetTargetESVersion("8.17.0")
 	_ = omitPreloadHits
 	if rec := doR79aReq(t, s, http.MethodPut, "/r79a_sidx", `{
 		"mappings":{"properties":{
@@ -1695,9 +1695,9 @@ func TestRound79Cov_TopupA_Extra3(t *testing.T) {
 	_ = ingestProcessorStepErrorTypeRound60(s, "pipeline", errors.New("Cycle detected for pipeline: p1 -> p1"), map[string]any{
 		"__internal_ingest_orig": map[string]any{"_is_es8_mode": false},
 	}, 0)
-	s.targetESVersion = "7.17.0"
+	s.SetTargetESVersion("7.17.0")
 	_ = ingestProcessorStepErrorTypeRound60(s, "pipeline", errors.New("Cycle detected for pipeline: p1 -> p1"), map[string]any{}, 0)
-	s.targetESVersion = "8.17.0"
+	s.SetTargetESVersion("8.17.0")
 	_ = ingestProcessorStepErrorTypeRound60(s, "pipeline", errors.New("Cycle detected for pipeline: p1 -> p1"), map[string]any{}, 0)
 	_ = ingestProcessorStepErrorTypeRound60(s, "pipeline", errors.New("Pipeline processor configured for non-existent pipeline [missing]"), map[string]any{
 		"__internal_ingest_orig": map[string]any{"_inline_sim_pipeline": true},
@@ -2028,7 +2028,7 @@ func TestRound79Cov_TopupA_Extra5(t *testing.T) {
 	_ = doR79aReq(t, s, http.MethodPost, "/r79a_ilm_missing/_ilm/move/step1", `{"current_step":{"phase":"hot"},"next_step":{"phase":"warm"}}`, nil)
 	sES8 := newR79aServer(t, "es_r79a_ex5_es8", nil)
 	sES8.mu.Lock()
-	sES8.targetESVersion = "8.15.0"
+	sES8.SetTargetESVersion("8.15.0")
 	sES8.mu.Unlock()
 	_ = doR79aReq(t, sES8, http.MethodPost, "/r79a_ilm_missing/_ilm/retry", "", nil)
 	_ = doR79aReq(t, sES8, http.MethodPost, "/r79a_ilm_missing/_ilm/move/step1", `{"current_step":{"phase":"hot"},"next_step":{"phase":"warm"}}`, nil)
@@ -2449,19 +2449,19 @@ func TestRound79Cov_TopupA_Extra7(t *testing.T) {
 
 	// 2. coalescer.go:1761-1784 (QueryResultCache.GetRawWithMetaForAuth)
 	qcDisabled := newQueryResultCache()
-	_, _, _ = qcDisabled.GetRawWithMetaForAuth([]string{"idx"}, &esast.SearchRequest{}, "")
+	_, _, _ = qcDisabled.GetRawByDigestWithMeta(qcDisabled.BuildKeyDigestForAuthWithParams([]string{"idx"}, &esast.SearchRequest{}, "", nil))
 	qc := newQueryResultCache()
 	qc.Configure(time.Minute, 10)
-	_, _, _ = qc.GetRawWithMetaForAuth([]string{"idx"}, nil, "")
-	_, _, _ = qc.GetRawWithMetaForAuth([]string{"idx"}, &esast.SearchRequest{}, "")
+	_, _, _ = qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx"}, nil, "", nil))
+	_, _, _ = qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx"}, &esast.SearchRequest{}, "", nil))
 	qc.Put([]string{"idx"}, &esast.SearchRequest{}, map[string]any{"ok": true})
-	if raw, _, ok := qc.GetRawWithMetaForAuth([]string{"idx"}, &esast.SearchRequest{}, ""); !ok || len(raw) == 0 {
+	if raw, _, ok := qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx"}, &esast.SearchRequest{}, "", nil)); !ok || len(raw) == 0 {
 		t.Fatalf("expected raw cache hit")
 	}
 	qc.mu.Lock()
 	qc.ttl = 0
 	qc.mu.Unlock()
-	_, _, _ = qc.GetRawWithMetaForAuth([]string{"idx"}, &esast.SearchRequest{}, "")
+	_, _, _ = qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx"}, &esast.SearchRequest{}, "", nil))
 
 	// 3. round61_search_fetch.go:2600-2670 (mergeNestedFieldWithFullPrefixR63Search sub-nested)
 	scSubNest := schema.CompileIndexSchema("db", "i_snest", &esast.MappingSpec{

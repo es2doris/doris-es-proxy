@@ -18,9 +18,7 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"sort"
@@ -341,10 +339,6 @@ func (c *bm25CorpusCacheR67) get(key string, now time.Time) (map[string]*transpi
 		return nil, false
 	}
 	return cloneBM25StatsMapR67(ent.stats), true
-}
-
-func (c *bm25CorpusCacheR67) put(key string, stats map[string]*transpiler.BM25FieldTermStats, now time.Time) {
-	c.putWithGen(key, stats, now, 0, false)
 }
 
 func (c *bm25CorpusCacheR67) putWithGen(key string, stats map[string]*transpiler.BM25FieldTermStats, now time.Time, startGen uint64, checkGen bool) {
@@ -1130,6 +1124,24 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 	mergeBM25StatsIntoOptsR67(opts, rawReqs, resStats)
 }
 
+func scriptAnyUsesScoreR90(raw any) bool {
+	switch s := raw.(type) {
+	case string:
+		return strings.Contains(s, "_score")
+	case map[string]any:
+		for _, k := range []string{"source", "inline", "id"} {
+			if sv, ok := s[k].(string); ok && (strings.Contains(sv, "_score") || (k == "id" && sv != "")) {
+				return true
+			}
+		}
+	case *esast.ScriptSpec:
+		if s != nil {
+			return strings.Contains(s.Source, "_score") || s.ID != ""
+		}
+	}
+	return false
+}
+
 func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 	for _, spec := range aggs {
 		if spec.Sampler != nil || spec.DiversifiedSampler != nil {
@@ -1152,8 +1164,39 @@ func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 		if spec.ScriptedMetric != nil {
 			return true
 		}
-		if rawSpec, err := json.Marshal(spec); err == nil && bytes.Contains(rawSpec, []byte(`"script"`)) && bytes.Contains(rawSpec, []byte(`_score`)) {
+		if (spec.Terms != nil && scriptAnyUsesScoreR90(spec.Terms.Script)) ||
+			(spec.CountedTerms != nil && scriptAnyUsesScoreR90(spec.CountedTerms.Script)) ||
+			(spec.SignificantTerms != nil && scriptAnyUsesScoreR90(spec.SignificantTerms.Script)) ||
+			(spec.SignificantText != nil && scriptAnyUsesScoreR90(spec.SignificantText.Script)) ||
+			(spec.Avg != nil && scriptAnyUsesScoreR90(spec.Avg.Script)) ||
+			(spec.Sum != nil && scriptAnyUsesScoreR90(spec.Sum.Script)) ||
+			(spec.Min != nil && scriptAnyUsesScoreR90(spec.Min.Script)) ||
+			(spec.Max != nil && scriptAnyUsesScoreR90(spec.Max.Script)) ||
+			(spec.ValueCount != nil && scriptAnyUsesScoreR90(spec.ValueCount.Script)) ||
+			(spec.MedianAbsoluteDeviation != nil && scriptAnyUsesScoreR90(spec.MedianAbsoluteDeviation.Script)) ||
+			(spec.StringStats != nil && scriptAnyUsesScoreR90(spec.StringStats.Script)) ||
+			(spec.Boxplot != nil && scriptAnyUsesScoreR90(spec.Boxplot.Script)) ||
+			(spec.Stats != nil && scriptAnyUsesScoreR90(spec.Stats.Script)) ||
+			(spec.ExtendedStats != nil && scriptAnyUsesScoreR90(spec.ExtendedStats.Script)) ||
+			(spec.Percentiles != nil && scriptAnyUsesScoreR90(spec.Percentiles.Script)) ||
+			(spec.PercentileRanks != nil && scriptAnyUsesScoreR90(spec.PercentileRanks.Script)) ||
+			(spec.Cardinality != nil && scriptAnyUsesScoreR90(spec.Cardinality.Script)) ||
+			(spec.Histogram != nil && scriptAnyUsesScoreR90(spec.Histogram.Script)) ||
+			(spec.DateHistogram != nil && scriptAnyUsesScoreR90(spec.DateHistogram.Script)) ||
+			(spec.Range != nil && scriptAnyUsesScoreR90(spec.Range.Script)) ||
+			(spec.DateRange != nil && scriptAnyUsesScoreR90(spec.DateRange.Script)) ||
+			(spec.IPRange != nil && scriptAnyUsesScoreR90(spec.IPRange.Script)) ||
+			(spec.WeightedAvg != nil && (scriptAnyUsesScoreR90(spec.WeightedAvg.Value.Script) || scriptAnyUsesScoreR90(spec.WeightedAvg.Weight.Script))) ||
+			(spec.BucketScript != nil && scriptAnyUsesScoreR90(spec.BucketScript.Script)) ||
+			(spec.BucketSelector != nil && scriptAnyUsesScoreR90(spec.BucketSelector.Script)) {
 			return true
+		}
+		if spec.MultiTerms != nil {
+			for _, mt := range spec.MultiTerms.Terms {
+				if scriptAnyUsesScoreR90(mt.Script) {
+					return true
+				}
+			}
 		}
 		if len(spec.Aggs) > 0 && aggsNeedBM25ScoreR81(spec.Aggs) {
 			return true

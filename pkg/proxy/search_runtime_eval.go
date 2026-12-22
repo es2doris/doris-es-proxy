@@ -811,6 +811,15 @@ func evalGeoDistanceSortValue(doc map[string]any, s esast.SortSpec) any {
 func parseGeoPointLatLon(v any) (lat, lon float64, ok bool) {
 	switch tv := v.(type) {
 	case map[string]any:
+		if typeStr, okT := tv["type"].(string); okT && strings.EqualFold(strings.TrimSpace(typeStr), "Point") {
+			if coords, okC := tv["coordinates"].([]any); okC && len(coords) >= 2 {
+				lonVal, okLon := toFloat64(coords[0])
+				latVal, okLat := toFloat64(coords[1])
+				if okLat && okLon {
+					return latVal, lonVal, true
+				}
+			}
+		}
 		latVal, okLat := toFloat64(tv["lat"])
 		lonVal, okLon := toFloat64(tv["lon"])
 		if okLat && okLon {
@@ -830,12 +839,32 @@ func parseGeoPointLatLon(v any) (lat, lon float64, ok bool) {
 			openIdx := strings.IndexByte(str, '(')
 			closeIdx := strings.LastIndexByte(str, ')')
 			if openIdx > 0 && closeIdx > openIdx {
-				fields := strings.Fields(str[openIdx+1 : closeIdx])
-				if len(fields) == 2 {
-					lonVal, err1 := strconv.ParseFloat(fields[0], 64)
-					latVal, err2 := strconv.ParseFloat(fields[1], 64)
-					if err1 == nil && err2 == nil {
-						return latVal, lonVal, true
+				qual := strings.ToUpper(strings.TrimSpace(str[len("POINT"):openIdx]))
+				wantCoords := 0
+				switch qual {
+				case "":
+					wantCoords = 2
+				case "Z", "M":
+					wantCoords = 3
+				case "ZM":
+					wantCoords = 4
+				}
+				if wantCoords > 0 {
+					fields := strings.Fields(str[openIdx+1 : closeIdx])
+					if len(fields) == wantCoords {
+						lonVal, err1 := strconv.ParseFloat(fields[0], 64)
+						latVal, err2 := strconv.ParseFloat(fields[1], 64)
+						extraOK := true
+						for _, f := range fields[2:] {
+							ev, eErr := strconv.ParseFloat(f, 64)
+							if eErr != nil || math.IsNaN(ev) || math.IsInf(ev, 0) {
+								extraOK = false
+								break
+							}
+						}
+						if err1 == nil && err2 == nil && extraOK && !math.IsNaN(latVal) && !math.IsInf(latVal, 0) && !math.IsNaN(lonVal) && !math.IsInf(lonVal, 0) {
+							return latVal, lonVal, true
+						}
 					}
 				}
 			}

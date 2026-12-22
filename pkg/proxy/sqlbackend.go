@@ -2173,6 +2173,19 @@ func asciiUpperSQLR89(s string) string {
 	return string(b)
 }
 
+// asciiLowerSQLR90 lowercases ASCII letters only so byte offsets stay 1:1 with the input string.
+func asciiLowerSQLR90(s string) string {
+	b := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return string(b)
+}
+
 func extractDorisFromDBAndTableR73(sqlStr string) (string, string, bool) {
 	upper := asciiUpperSQLR89(sqlStr)
 	idx := strings.Index(upper, "FROM `")

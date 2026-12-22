@@ -232,18 +232,18 @@ func TestRound83TopupE_QueryCacheEdgeBranches(t *testing.T) {
 	}
 
 	// Store guard, overwrite negative-clamp, and eviction negative-clamp branches.
-	s.storeRawAndRecordShardRequestCacheMissR71("", nil, nil, nil)
+	s.storeRawAndRecordShardRequestCacheMissWithGenR84("", nil, nil, nil, s.shardRequestCacheGenR84())
 	st.mu.Lock()
 	st.totalBytes = 0
 	st.bytesByIdx["j_idx"] = 0
 	st.mu.Unlock()
-	s.storeRawAndRecordShardRequestCacheMissR71("bad_json", []string{"j_idx"}, []byte(`{"v":1}`), nil)
+	s.storeRawAndRecordShardRequestCacheMissWithGenR84("bad_json", []string{"j_idx"}, []byte(`{"v":1}`), nil, s.shardRequestCacheGenR84())
 
 	st.mu.Lock()
 	st.totalBytes = 0
 	st.bytesByIdx["j_idx"] = 0
 	st.mu.Unlock()
-	s.storeRawAndRecordShardRequestCacheMissR71("new_key", []string{"j_idx"}, []byte(`{"v":2}`), nil)
+	s.storeRawAndRecordShardRequestCacheMissWithGenR84("new_key", []string{"j_idx"}, []byte(`{"v":2}`), nil, s.shardRequestCacheGenR84())
 
 	storeShardRequestCacheMapForTest(s, "", nil, nil, nil)
 	storeShardRequestCacheMapForTest(s, "k_err", []string{"j_idx"}, map[string]any{"bad": make(chan int)}, nil)

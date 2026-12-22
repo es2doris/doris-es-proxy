@@ -111,11 +111,6 @@ func shouldTryWrapperPropRound63(rhs, wProp string) bool {
 	return strings.Contains(prefix, ".value.") || strings.Contains(prefix, ".values.") || strings.Contains(prefix, "(")
 }
 
-// FormatFloat32DocValue formats an IEEE-754 single-precision float matching JDK Float.toString(float).
-func FormatFloat32DocValue(v float32) string {
-	return FormatJavaFloat32(v)
-}
-
 // VersionVal models Elasticsearch's `Version` wrapper in Painless (`new Version('1.2.3')`,
 // `field('ver').get(new Version(”))`).
 type VersionVal struct {

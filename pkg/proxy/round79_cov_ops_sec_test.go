@@ -2959,11 +2959,11 @@ func TestRound79Cov_OpsSec_Over520(t *testing.T) {
 	q1 := &esast.SearchRequest{Size: &sz10}
 	q2 := &esast.SearchRequest{Size: &sz20}
 	q3 := &esast.SearchRequest{Size: &sz30}
-	if _, _, ok := qc.GetRawWithMetaForAuth([]string{"idx1"}, q1, "u1"); ok {
+	if _, _, ok := qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx1"}, q1, "u1", nil)); ok {
 		t.Fatal("expected cache miss on empty cache")
 	}
 	qc.PutWithMetaForAuth([]string{"idx1"}, q1, "u1", map[string]any{"took": 1}, []string{"f1"})
-	if raw, unidx, ok := qc.GetRawWithMetaForAuth([]string{"idx1"}, q1, "u1"); !ok || len(raw) == 0 || len(unidx) != 1 {
+	if raw, unidx, ok := qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx1"}, q1, "u1", nil)); !ok || len(raw) == 0 || len(unidx) != 1 {
 		t.Fatalf("expected cache hit, got ok=%v raw=%q unidx=%v", ok, string(raw), unidx)
 	}
 	qc.PutWithMetaForAuth([]string{"idx2"}, q2, "u1", map[string]any{"took": 2}, nil)

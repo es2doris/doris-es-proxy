@@ -493,6 +493,23 @@ func validateEndpointCompatibilityWithModelSettingsR69(fieldName, inferenceID st
 }
 
 func validateSemanticTextMappingSpecsR69(s *Server, oldSpec, newSpec *esast.MappingSpec) (int, string, string) {
+	return validateSemanticTextMappingSpecsWithLookupR69(oldSpec, newSpec, s.getInferenceEndpointSnapshotR69)
+}
+
+func validateSemanticTextMappingSpecsLockedR69(s *Server, oldSpec, newSpec *esast.MappingSpec) (int, string, string) {
+	return validateSemanticTextMappingSpecsWithLookupR69(oldSpec, newSpec, func(id string) (map[string]any, bool) {
+		if s == nil {
+			return nil, false
+		}
+		ep, exists := s.inferenceEndpoints[strings.TrimSpace(id)]
+		if !exists || ep == nil {
+			return nil, false
+		}
+		return deepCloneDocMap(ep), true
+	})
+}
+
+func validateSemanticTextMappingSpecsWithLookupR69(oldSpec, newSpec *esast.MappingSpec, lookup func(string) (map[string]any, bool)) (int, string, string) {
 	if newSpec == nil || len(newSpec.Properties) == 0 {
 		return 0, "", ""
 	}
@@ -517,7 +534,7 @@ func validateSemanticTextMappingSpecsR69(s *Server, oldSpec, newSpec *esast.Mapp
 						fmt.Sprintf("[inference_id] is required for semantic_text field [%s]", full)
 				}
 				if len(prop.ModelSettings) > 0 {
-					if ep, exists := s.getInferenceEndpointSnapshotR69(infID); exists {
+					if ep, exists := lookup(infID); exists {
 						st, et, er, caused := validateEndpointCompatibilityWithModelSettingsR69(full, infID, prop.ModelSettings, ep)
 						if st != 0 {
 							if caused != "" {
@@ -541,7 +558,7 @@ func validateSemanticTextMappingSpecsR69(s *Server, oldSpec, newSpec *esast.Mapp
 							if embProp, hasEmb := chunksProp.Properties["embeddings"]; !hasEmb {
 								return http.StatusBadRequest, "illegal_argument_exception",
 									fmt.Sprintf("semantic_text field [%s] missing [inference.chunks.embeddings] field", full)
-							} else if ep, exists := s.getInferenceEndpointSnapshotR69(infID); exists {
+							} else if ep, exists := lookup(infID); exists {
 								ms := buildLockedModelSettingsFromEndpointR69(ep, prop.ModelSettings)
 								taskT := extractStringFromSettingMapR69(ms, "task_type")
 								if taskT == "text_embedding" && strings.EqualFold(embProp.Type, "sparse_vector") {

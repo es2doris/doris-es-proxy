@@ -1065,7 +1065,7 @@ func TestRound84CovB_Round60CompatAndWireHeaders(t *testing.T) {
 	sOS := NewServer("es_os", NewMemoryBackend(false), transpiler.TranspilerOptions{})
 	sOS.SetESDistribution("opensearch")
 	sOS.mu.Lock()
-	sOS.targetESVersion = "2.11.0"
+	sOS.SetTargetESVersion("2.11.0")
 	sOS.mu.Unlock()
 	if sOS.isES9Mode(req9Meta) {
 		t.Fatalf("opensearch should not be ES9")

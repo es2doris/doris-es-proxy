@@ -702,16 +702,6 @@ func (s *Server) storeRawAndRecordShardRequestCacheMissWithGenR84(key string, ta
 	s.storeRawAndRecordShardRequestCacheMissLockedR84(st, key, targets, encoded, unindexed)
 }
 
-func (s *Server) storeRawAndRecordShardRequestCacheMissR71(key string, targets []string, encoded []byte, unindexed []string) {
-	st := s.getOrCreateShardRequestCacheR63()
-	if st == nil || key == "" || len(encoded) == 0 {
-		return
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	s.storeRawAndRecordShardRequestCacheMissLockedR84(st, key, targets, encoded, unindexed)
-}
-
 func (s *Server) storeRawAndRecordShardRequestCacheMissLockedR84(st *shardRequestCacheStoreR63, key string, targets []string, encoded []byte, unindexed []string) {
 	for _, t := range targets {
 		if t != "" {

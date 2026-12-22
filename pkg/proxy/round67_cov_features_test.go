@@ -615,7 +615,7 @@ func TestRound67Cov_Features_SecurityAuthRBACAndYAMLWire(t *testing.T) {
 
 	// 4. Security API CRUD before enabling static inbound auth
 	mustR67CovFeatHTTP(t, srv, http.MethodPut, "/_security/role/dls_fls_role", `{
-		"cluster":["monitor","read_slm"],
+		"cluster":["monitor","read_slm","manage_own_api_key"],
 		"indices":[{
 			"names":["sec_*"],
 			"privileges":["read","view_index_metadata"],

@@ -41,6 +41,13 @@ func FuzzRound88_ProbeEnvURLAndMigrateSchemaParsers(f *testing.F) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
 		_ = runSleepSubcommandErr(ctx, []string{durStr})
-		_ = runProbeSubcommandErr(ctx, []string{"-url", rawURL, "-timeout", "10ms"}, io.Discard, io.Discard)
+		// Positional URL arg (runProbeSubcommandErr has no -url flag).
+		// Restrict to non-routable/malformed inputs so fuzzing never dials live hosts.
+		if rawURL == "" || rawURL[0] == ':' || rawURL[0] == '-' {
+			_ = runProbeSubcommandErr(ctx, []string{"-timeout", "10ms", rawURL}, io.Discard, io.Discard)
+		}
+		if _, err := buildSlogLogger(logFmt, logLvl, &buf); logFmt == "json" && logLvl == "info" && err != nil {
+			t.Fatalf("expected buildSlogLogger(json, info) to succeed, got %v", err)
+		}
 	})
 }

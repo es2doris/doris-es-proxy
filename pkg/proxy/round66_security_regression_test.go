@@ -474,7 +474,7 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 		for i := 0; i < 40; i++ {
 			req := httptest.NewRequest(http.MethodPost, "/cat_shared/_terms_enum", nil)
 			req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("test_admin:x-pack-test-password")))
-			_ = srv.FilterTermsEnumByDLSWithRawTargetsR65(req, "cat_shared", []string{"cat_shared"}, "tag")
+			_, _ = srv.resolveAuthorizedTermsEnumTargetsAndFiltersR66(req, "cat_shared", []string{"cat_shared"}, nil, "tag")
 		}
 	}()
 	raceWG.Wait()
@@ -482,7 +482,7 @@ func TestRound66_P1_AuthDLSFilteredAliasesAndCache(t *testing.T) {
 	srv.SetAuth("", "", "proxy-secret-token")
 	reqTA := httptest.NewRequest(http.MethodPost, "/cat_shared/_terms_enum", nil)
 	reqTA.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("test_admin:x-pack-test-password")))
-	if srv.FilterTermsEnumByDLSWithRawTargetsR65(reqTA, "cat_shared", []string{"cat_shared"}, "tag") {
+	if allowed, _ := srv.resolveAuthorizedTermsEnumTargetsAndFiltersR66(reqTA, "cat_shared", []string{"cat_shared"}, nil, "tag"); len(allowed) == 1 {
 		t.Fatalf("expected test_admin fixture backdoor rejected when apiKey is configured")
 	}
 	srv.SetAuth("", "", "")

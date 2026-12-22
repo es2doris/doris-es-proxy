@@ -269,6 +269,7 @@ func TestRound63TargetedAdminYAMLSpecs(t *testing.T) {
 		}
 		corp := corp
 		t.Run(corp.name, func(t *testing.T) {
+			t.Parallel()
 			opts := compliance.SuiteOptions{
 				CorpusName:                  corp.name,
 				TargetVersion:               corp.targetVer,

@@ -89,7 +89,12 @@ func FuzzRound78SecurityFLSAPIKeyPrivileges(f *testing.F) {
 					excepts:  []string{exceptPat},
 				},
 			}
-			_ = redactDocMapForFLSR70(doc, "sec_idx", []string{"sec_idx"}, rules)
+			redacted := redactDocMapForFLSR70(doc, "sec_idx", []string{"sec_idx"}, rules)
+			if exceptPat == "secret" && grantPat != "" {
+				if _, leaked := redacted["secret"]; leaked {
+					t.Fatalf("FLS except=secret failed to strip top-level secret field: %+v", redacted)
+				}
+			}
 		}
 		srv.mu.RLock()
 		defer srv.mu.RUnlock()
@@ -98,11 +103,14 @@ func FuzzRound78SecurityFLSAPIKeyPrivileges(f *testing.F) {
 			authType:           "api_key",
 			hasRoleDescriptors: mode%2 == 1,
 		}
-		_, _ = srv.authorizeAPIKeyUpdateLockedR78(callerP, "alice", true, map[string]any{
+		okUpd, _ := srv.authorizeAPIKeyUpdateLockedR78(callerP, "alice", true, map[string]any{
 			"r": map[string]any{
 				"cluster": []any{"monitor"},
 				"indices": []any{map[string]any{"names": []any{grantPat}, "privileges": []any{"read"}}},
 			},
 		})
+		if callerName != "alice" && okUpd {
+			t.Fatalf("expected authorizeAPIKeyUpdateLockedR78 to deny unprivileged caller %q updating alice's key", callerName)
+		}
 	})
 }

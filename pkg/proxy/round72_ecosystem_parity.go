@@ -1480,7 +1480,7 @@ func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) 
 		if st == "" {
 			continue
 		}
-		upper := strings.ToUpper(st)
+		upper := asciiUpperSQLR89(st)
 		switch {
 		case idx == 0 && (strings.HasPrefix(upper, "SEARCH ") || strings.HasPrefix(upper, "SOURCE ") || strings.HasPrefix(upper, "SOURCE=")):
 			rest := st
@@ -1746,6 +1746,19 @@ func (s *Server) handleOpenSearchISMActionR72(w http.ResponseWriter, r *http.Req
 		}
 	}
 	sort.Strings(targets)
+	s.mu.Unlock()
+	if len(targets) > 0 {
+		authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, target, targets, []string{"manage"})
+		if rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+		targets = authTargets
+	}
+	s.mu.Lock()
+	if s.ismManagedIndices == nil {
+		s.ismManagedIndices = make(map[string]map[string]any)
+	}
 	updated := 0
 	var persisted map[string]map[string]any
 	for _, idxName := range targets {

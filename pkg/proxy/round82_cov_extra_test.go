@@ -636,7 +636,7 @@ func TestRound82Cov_Extra_SearchFetchHelpers(t *testing.T) {
 	// extractMetadataFieldR61Search
 	srv, _ := newTestServer()
 	srv.mu.Lock()
-	srv.targetESVersion = "8.15.0"
+	srv.SetTargetESVersion("8.15.0")
 	srv.mu.Unlock()
 	if v, ok, _, _, _ := extractMetadataFieldR61Search(HitRow{}, "idx", "_routing", "", false, nil); !ok || v != nil {
 		t.Fatalf("expected nil routing, got %v %v", v, ok)

@@ -134,7 +134,7 @@ func TestRound77ExecDoRunnerAndTransformEdgeCases(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":true,"hdr":"` + r.Header.Get("X-Any") + r.Header.Get("X-Str") + `"}`))
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	// execDo branches: nil paramMap, map[string]any headers, map[string]string headers, teardown 404/400 ignore.
 	ctx := newRunnerContext(srv.Client(), srv.URL)
@@ -224,6 +224,7 @@ func TestRound77ExecDoRunnerAndTransformEdgeCases(t *testing.T) {
 		},
 	}
 	t.Run("suite_fs_setup_skip", func(t *testing.T) {
+		t.Parallel()
 		rep := RunSuiteFSWithVersion(t, fs, srv.URL, "")
 		_ = rep
 	})
@@ -414,7 +415,7 @@ func TestRound77RunnerAssertionsAndScorecardEdgeCases(t *testing.T) {
 			_, _ = w.Write([]byte(`{"supported":false}`))
 		}
 	}))
-	defer capSrv.Close()
+	t.Cleanup(capSrv.Close)
 
 	badURLCtx := newRunnerContext(capSrv.Client(), "http://[::1")
 	if badURLCtx.probeServerCapability(CapabilityRequirement{Method: "GET"}) {
@@ -636,6 +637,7 @@ func TestRound77RunnerAssertionsAndScorecardEdgeCases(t *testing.T) {
 		"01_skip.yml": &fstest.MapFile{Data: []byte(skipYML)},
 	}
 	t.Run("run_suite_and_spec_skip_paths", func(t *testing.T) {
+		t.Parallel()
 		_ = RunSuiteFS(t, skipFS, capSrv.URL)
 		_ = RunSpecFile(t, "s1.yml", skipYML, capSrv.URL)
 		_ = RunSpecFileWithVersion(t, "s2.yml", skipYML, capSrv.URL, "")

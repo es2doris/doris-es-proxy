@@ -742,7 +742,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	case "Year.parse":
 		if hasFmt {
-			tm, ok := parseDateTimeWithFormatterStrictPainless(rawStr, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(rawStr, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -756,7 +759,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	case "YearMonth.parse":
 		if hasFmt {
-			tm, ok := parseDateTimeWithFormatterStrictPainless(rawStr, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(rawStr, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -770,7 +776,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	case "MonthDay.parse":
 		if hasFmt {
-			tm, ok := parseDateTimeWithFormatterStrictPainless(rawStr, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(rawStr, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -784,7 +793,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	case "LocalDate.parse":
 		if hasFmt {
-			tm, ok := parseDateTimeWithFormatterStrictPainless(rawStr, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(rawStr, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -801,7 +813,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	case "LocalTime.parse":
 		if hasFmt {
-			tm, ok := parseDateTimeWithFormatterStrictPainless(rawStr, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(rawStr, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -818,7 +833,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	case "LocalDateTime.parse":
 		if hasFmt {
-			tm, ok := parseDateTimeWithFormatterStrictPainless(rawStr, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(rawStr, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -861,7 +879,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 
 	case "OffsetDateTime.parse":
 		if hasFmt {
-			tm, ok := parseDateTimeWithFormatterStrictPainless(rawStr, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(rawStr, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -879,7 +900,10 @@ func parseStrictJavaTemporalPainless(fnName string, args []string, sourceMap, pa
 	case "ZonedDateTime.parse":
 		if hasFmt {
 			body, zid, hasZ := extractBracketedZoneIDPainless(rawStr)
-			tm, ok := parseDateTimeWithFormatterStrictPainless(body, fmtVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(body, fmtVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, bErr
+			}
 			if !ok {
 				return nil, parseErr()
 			}
@@ -960,8 +984,13 @@ func parseStrictOffsetDateTimeStringPainless(s string) (time.Time, bool) {
 }
 
 func parseDateTimeWithFormatterStrictPainless(s string, fmtVal any) (time.Time, bool) {
+	tm, ok, _ := parseDateTimeWithFormatterStrictBudgetedR90(s, fmtVal, nil)
+	return tm, ok
+}
+
+func parseDateTimeWithFormatterStrictBudgetedR90(s string, fmtVal any, budget *evalBudget) (time.Time, bool, error) {
 	if s == "" {
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	}
 	layout, zLoc := splitFormatterAndZonePainless(fmtVal)
 	candidates := []string{
@@ -980,18 +1009,26 @@ func parseDateTimeWithFormatterStrictPainless(s string, fmtVal any) (time.Time, 
 	}
 	for _, c := range candidates {
 		if zLoc != nil {
-			if tm, err := parseTimeWithPainlessLayoutR89(c, s, zLoc); err == nil {
-				return tm, true
+			tm, err := parseTimeWithPainlessLayoutBudgetedR90(c, s, zLoc, budget)
+			if err == nil {
+				return tm, true, nil
+			}
+			if _, isP := err.(*painlessExceptionError); isP || strings.Contains(err.Error(), "budget") || strings.Contains(err.Error(), "maximum steps") {
+				return time.Time{}, false, err
 			}
 		}
-		if tm, err := parseTimeWithPainlessLayoutR89(c, s, nil); err == nil {
+		tm, err := parseTimeWithPainlessLayoutBudgetedR90(c, s, nil, budget)
+		if err == nil {
 			if zLoc != nil {
 				tm = tm.In(zLoc)
 			}
-			return tm, true
+			return tm, true, nil
+		}
+		if _, isP := err.(*painlessExceptionError); isP || strings.Contains(err.Error(), "budget") || strings.Contains(err.Error(), "maximum steps") {
+			return time.Time{}, false, err
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, false, nil
 }
 
 func parseStrictISOYearPainless(s string) (int64, bool) {

@@ -890,7 +890,7 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scanner := bufio.NewScanner(r.Body)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 64*1024*1024)
+	scanner.Buffer(make([]byte, 0, 16*1024), 64*1024*1024)
 
 	buildMSearchErrItem := func(status int, eType, eReason, errIdx string) map[string]any {
 		return s.buildMSearchErrItemR61CRUD(status, eType, eReason, errIdx)
@@ -1665,7 +1665,28 @@ func (s *Server) executeSearchRequest(
 			return nil, spSt, spType, spReason
 		}
 		var rawAggsForDownsampleVal map[string]any
+		needDownsampleAggVal := false
 		if len(req.EffectiveAggs()) > 0 {
+			for _, sc := range rawSchemasForVal {
+				if sc == nil {
+					continue
+				}
+				if schemaHasDownsampleFixedIntervalR66(sc) {
+					needDownsampleAggVal = true
+					break
+				}
+				for _, fb := range sc.Fields {
+					if strings.EqualFold(fb.ESType, "aggregate_metric_double") {
+						needDownsampleAggVal = true
+						break
+					}
+				}
+				if needDownsampleAggVal {
+					break
+				}
+			}
+		}
+		if needDownsampleAggVal {
 			if len(rawSearchBody) > 0 {
 				var rawBodyMap map[string]any
 				if json.Unmarshal(rawSearchBody, &rawBodyMap) == nil {
@@ -2462,6 +2483,9 @@ func (s *Server) executeSearchRequest(
 						wg.Done()
 					}()
 					saCountRows, saCountErr = s.backend.QueryAggs(qCtx, saCountSQL)
+					if saCountErr != nil && !isTableNotFoundError(saCountErr) {
+						qCancel()
+					}
 				}()
 			}
 			if rowsBackend != nil {
@@ -2489,6 +2513,9 @@ func (s *Server) executeSearchRequest(
 		}
 		if aggsErr != nil && !isTableNotFoundError(aggsErr) {
 			return errRes(http.StatusInternalServerError, "doris_aggs_exception", aggsErr.Error(), nil)
+		}
+		if saCountErr != nil && !isTableNotFoundError(saCountErr) {
+			return errRes(http.StatusInternalServerError, "doris_aggs_exception", saCountErr.Error(), nil)
 		}
 		if collapseMaxErr == nil && len(collapseMaxRows) > 0 {
 			if cmScore, okCM := sqlRowValToFloat64R66(collapseMaxRows[0]["_overall_max_score"]); okCM {

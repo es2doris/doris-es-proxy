@@ -4160,7 +4160,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			s.mu.RLock()
 			bCur := s.indices[bIdx]
 			s.mu.RUnlock()
-			if bCur == nil {
+			if bCur == nil || indexHasSemanticTextFieldsR69(bCur) {
 				continue
 			}
 			if evolved, evErr := s.validateAndEvolveExistingIndexR61CRUD(r.Context(), reqES8, bIdx, bCur, bDocs); evErr == nil && evolved != nil {
@@ -4428,6 +4428,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for tIdx, bSamples := range batchSamplesByIdx {
+		if preEvolvedBatchSchemas[tIdx] != nil {
+			continue
+		}
 		if len(bSamples) > 1 && !batchDocTypeConflict[tIdx] {
 			if roSem := s.getOrCompileReadOnlySchema(r.Context(), tIdx); indexHasSemanticTextFieldsR69(roSem) {
 				continue
@@ -4762,10 +4765,19 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		var cachedUpdReq painless.UpdateRequest
+		var cachedUpdErr error
+		var cachedUpdParsed bool
+		parseCachedUpd := func() (*painless.UpdateRequest, error) {
+			if !cachedUpdParsed {
+				cachedUpdParsed = true
+				cachedUpdErr = json.Unmarshal(op.Source, &cachedUpdReq)
+			}
+			return &cachedUpdReq, cachedUpdErr
+		}
 		canDeferUpdateRouting := false
 		if op.Action == "update" && len(op.Source) > 0 {
-			var updCheck painless.UpdateRequest
-			if json.Unmarshal(op.Source, &updCheck) == nil && updCheck.Script != nil && strings.Contains(updCheck.Script.Source, "_routing") {
+			if updCheck, uErr := parseCachedUpd(); uErr == nil && updCheck.Script != nil && strings.Contains(updCheck.Script.Source, "_routing") {
 				canDeferUpdateRouting = true
 			}
 		}
@@ -4788,8 +4800,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 		// On update without upsert, check document existence (404) BEFORE OCC (409).
 		if op.Action == "update" && len(op.Source) > 0 && !wasExistingBeforeOp {
-			var updPre painless.UpdateRequest
-			if json.Unmarshal(op.Source, &updPre) == nil {
+			if updPre, uErr := parseCachedUpd(); uErr == nil {
 				docAsUpsert := updPre.DocAsUpsert
 				if op.DocAsUpsert != nil && !docAsUpsert {
 					docAsUpsert = *op.DocAsUpsert
@@ -4940,11 +4951,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			var upd painless.UpdateRequest
-			if err := json.Unmarshal(op.Source, &upd); err != nil {
+			updPtr, err := parseCachedUpd()
+			if err != nil {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "mapper_parsing_exception", err.Error())
 				continue
 			}
+			upd := *updPtr
 			if op.DocAsUpsert != nil && !upd.DocAsUpsert {
 				upd.DocAsUpsert = *op.DocAsUpsert
 			}
@@ -5337,8 +5349,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if preEvolvedSchema != nil {
 			idxSchema = preEvolvedSchema
 		} else if !deleted && len(sourceToShred) > 0 && (op.Action == "index" || op.Action == "create") && docType == "" &&
+			!indexHasSemanticTextFieldsR69(roSchema) &&
 			(opIdx >= len(extBulkMetas) || len(extBulkMetas[opIdx].dynamicTemplates) == 0) &&
-			(opIdx >= len(pipedOps) || !pipedOps[opIdx]) && preEvolvedBatchSchemas[targetIndex] != nil {
+			preEvolvedBatchSchemas[targetIndex] != nil {
 			idxSchema = preEvolvedBatchSchemas[targetIndex]
 		} else if !deleted && len(sourceToShred) > 0 {
 			var mErr error

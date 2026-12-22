@@ -51,7 +51,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.45.0"
+var version = "v0.46.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -276,12 +276,24 @@ func (f *cliDDLFlags) buildDDLOptions(allowUniqueKeyANN bool) (schema.DorisDDLOp
 	return opts, transpileANNMode, allowANNPushdown, nil
 }
 
+func asciiLowerCLI(s string) string {
+	b := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return string(b)
+}
+
 func parseDorisSemver(raw string) (major, minor, patch int, ok bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return 0, 0, 0, false
 	}
-	lower := strings.ToLower(trimmed)
+	lower := asciiLowerCLI(trimmed)
 	search := trimmed
 	hasDorisMarker := false
 	if idx := strings.LastIndex(lower, "doris"); idx >= 0 {

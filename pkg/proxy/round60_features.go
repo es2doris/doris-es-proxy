@@ -99,9 +99,7 @@ func (s *Server) SetTargetESVersion(ver string) {
 	if ver == "" {
 		ver = "7.10.2"
 	}
-	s.mu.Lock()
-	s.targetESVersion = ver
-	s.mu.Unlock()
+	s.targetESVersion.Store(&ver)
 	s.explicitTargetESVerAtomic.Store(true)
 }
 
@@ -116,13 +114,10 @@ func (s *Server) getTargetESVersion() string {
 	if s == nil {
 		return "7.10.2"
 	}
-	s.mu.RLock()
-	ver := s.targetESVersion
-	s.mu.RUnlock()
-	if ver == "" {
-		return "7.10.2"
+	if p := s.targetESVersion.Load(); p != nil && *p != "" {
+		return *p
 	}
-	return ver
+	return "7.10.2"
 }
 
 // negotiateAcceptESCompatRound65 inspects Accept header media ranges with RFC 9110 quality

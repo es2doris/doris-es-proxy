@@ -1192,7 +1192,7 @@ func TestRound79Cov_Pushdown_SearchExecAndAggsEval(t *testing.T) {
 		{es8Ver, "/s_idx/_search", `{"knn":{"field":"vec","query_vector":[1,2],"k":100000}}`},
 	} {
 		srv.mu.Lock()
-		srv.targetESVersion = tc.target
+		srv.targetESVersion.Store(&tc.target)
 		srv.mu.Unlock()
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))

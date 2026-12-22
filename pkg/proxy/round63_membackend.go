@@ -54,7 +54,7 @@ var (
 func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	// Scan outside SQL string literals and backticks for top-level `CONV(...)` directly
 	// participating in `&` without an enclosing `CAST(` / `TRY_CAST(`.
-	upper := strings.ToUpper(sqlStr)
+	upper := asciiUpperSQLR89(sqlStr)
 	searchFrom := 0
 	for {
 		idx := strings.Index(upper[searchFrom:], "CONV(")
@@ -202,7 +202,7 @@ func hasNestedLambdaExprR66Mem(sqlStr string) bool {
 	if !strings.Contains(sqlStr, "->") {
 		return false
 	}
-	upper := strings.ToUpper(sqlStr)
+	upper := asciiUpperSQLR89(sqlStr)
 	for _, kw := range []string{"ARRAY_EXISTS(", "ARRAY_MAP(", "ARRAY_FILTER(", "ARRAY_SORT(", "ARRAY_FIRST(", "ARRAY_LAST("} {
 		searchFrom := 0
 		for {

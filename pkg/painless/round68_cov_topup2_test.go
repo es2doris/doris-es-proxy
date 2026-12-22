@@ -1599,7 +1599,7 @@ func TestRound68Top2_Painless_EvalHelpersAndDirectTargets(t *testing.T) {
 	_, _ = newPainlessBitSet().get(0)
 	_ = (*painlessBitSet)(nil).clone()
 	var nilBS *painlessBitSet
-	_ = nilBS.or(nil)
+	_ = nilBS.orBudgeted(nil, nil)
 	_, _ = newPainlessBitSetFromValueOfChecked([]any{})
 	_, _ = newPainlessBitSetFromValueOfChecked(make([]any, maxBitSetBits/64+2))
 	_, _ = extractInt64BoundArgPainless(uint64(math.MaxInt64) + 1)

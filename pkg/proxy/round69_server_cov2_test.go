@@ -865,7 +865,7 @@ func TestRound69Cov2Server_MGetMSearchAndIndexSettings(t *testing.T) {
 		}
 	}
 	s.mu.Lock()
-	s.targetESVersion = "8.15.0"
+	s.SetTargetESVersion("8.15.0")
 	s.mu.Unlock()
 	st, _, _ = doHTTPCov2ServerR69(t, h, http.MethodPut, "/mg_ok_r69/_settings", `{"index":{"translog.retention.age":"1h"}}`, adminHdr)
 	if st != http.StatusBadRequest {

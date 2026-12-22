@@ -1596,13 +1596,123 @@ func (s *Server) handleSnapshotClone(w http.ResponseWriter, r *http.Request, seg
 	if !ok {
 		return
 	}
+	s.mu.RLock()
+	if _, repoExists := s.snapshotRepos[repo]; !repoExists {
+		s.mu.RUnlock()
+		writeESError(w, http.StatusNotFound, "repository_missing_exception", fmt.Sprintf("[%s] missing", repo))
+		return
+	}
+	srcEntry, snapExists := s.snapshots[repo][srcSnap]
+	if !snapExists {
+		s.mu.RUnlock()
+		writeESError(w, http.StatusNotFound, "snapshot_missing_exception", fmt.Sprintf("[%s:%s] is missing", repo, srcSnap))
+		return
+	}
+	if _, targetExists := s.snapshots[repo][targetSnap]; targetExists {
+		s.mu.RUnlock()
+		writeESError(w, http.StatusBadRequest, "invalid_snapshot_name_exception", fmt.Sprintf("[%s:%s] Invalid snapshot name [%s], snapshot with the same name already exists", repo, targetSnap, targetSnap))
+		return
+	}
+	var srcIndices []string
+	if idxSlice, okI := srcEntry["indices"].([]string); okI {
+		srcIndices = append([]string(nil), idxSlice...)
+	} else if idxAny, okA := srcEntry["indices"].([]any); okA {
+		for _, el := range idxAny {
+			if p := strings.TrimSpace(fmt.Sprintf("%v", el)); p != "" {
+				srcIndices = append(srcIndices, p)
+			}
+		}
+	}
+	s.mu.RUnlock()
+
+	// Determine effective cloned index set and enforce per-index RBAC, restricted-index, and DLS/FLS checks.
+	srcSet := make(map[string]struct{}, len(srcIndices))
+	for _, nm := range srcIndices {
+		srcSet[nm] = struct{}{}
+	}
+	cloneIndices := srcIndices
+	filterSpecified := false
+	if rawIndices, hasIndices := body["indices"]; hasIndices && rawIndices != nil {
+		var requested []string
+		switch iv := rawIndices.(type) {
+		case string:
+			for _, p := range strings.Split(iv, ",") {
+				if p = strings.TrimSpace(p); p != "" && p != "*" && p != "_all" {
+					requested = append(requested, p)
+				}
+			}
+		case []any:
+			for _, el := range iv {
+				if p := strings.TrimSpace(fmt.Sprintf("%v", el)); p != "" && p != "*" && p != "_all" {
+					requested = append(requested, p)
+				}
+			}
+		}
+		if len(requested) > 0 {
+			filterSpecified = true
+			cloneIndices = make([]string, 0, len(requested))
+			seen := make(map[string]struct{}, len(requested))
+			for _, nm := range requested {
+				if strings.ContainsAny(nm, "*?") {
+					for _, cand := range srcIndices {
+						if matchWildcardPattern(nm, cand) {
+							if _, dup := seen[cand]; !dup {
+								seen[cand] = struct{}{}
+								cloneIndices = append(cloneIndices, cand)
+							}
+						}
+					}
+					continue
+				}
+				if _, okInSrc := srcSet[nm]; !okInSrc {
+					writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+						fmt.Sprintf("[%s:%s] index [%s] does not exist in source snapshot [%s]", repo, targetSnap, nm, srcSnap))
+					return
+				}
+				if _, dup := seen[nm]; !dup {
+					seen[nm] = struct{}{}
+					cloneIndices = append(cloneIndices, nm)
+				}
+			}
+		}
+	}
+	if len(cloneIndices) > 0 {
+		rawExpr := strings.Join(cloneIndices, ",")
+		authIndices, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, rawExpr, cloneIndices, []string{"read", "manage"})
+		if rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+		for _, idx := range authIndices {
+			if isRestrictedSecurityIndexR69(idx) && !s.checkItemRBACR68(r, idx, []string{"manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [cluster:admin/snapshot/clone] is unauthorized for restricted index [%s]", idx))
+				return
+			}
+			if s.callerHasDLSOrFLSOnIndexR69(r, idx) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [cluster:admin/snapshot/clone] is forbidden for index [%s] with DLS/FLS", idx))
+				return
+			}
+		}
+		if len(authIndices) != len(cloneIndices) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [cluster:admin/snapshot/clone] is unauthorized for snapshot [%s:%s]", repo, srcSnap))
+			return
+		}
+	}
+	allowedSet := make(map[string]struct{}, len(cloneIndices))
+	for _, nm := range cloneIndices {
+		allowedSet[nm] = struct{}{}
+	}
+
 	s.mu.Lock()
 	if _, repoExists := s.snapshotRepos[repo]; !repoExists {
 		s.mu.Unlock()
 		writeESError(w, http.StatusNotFound, "repository_missing_exception", fmt.Sprintf("[%s] missing", repo))
 		return
 	}
-	srcEntry, snapExists := s.snapshots[repo][srcSnap]
+	srcEntry, snapExists = s.snapshots[repo][srcSnap]
 	if !snapExists {
 		s.mu.Unlock()
 		writeESError(w, http.StatusNotFound, "snapshot_missing_exception", fmt.Sprintf("[%s:%s] is missing", repo, srcSnap))
@@ -1620,43 +1730,55 @@ func (s *Server) handleSnapshotClone(w http.ResponseWriter, r *http.Request, seg
 	}
 	cloned := deepCloneDocMap(srcEntry)
 	if sch, okSch := srcEntry["__schemas"].(map[string]*schema.IndexSchema); okSch && sch != nil {
-		schCopy := make(map[string]*schema.IndexSchema, len(sch))
+		schCopy := make(map[string]*schema.IndexSchema, len(cloneIndices))
 		for k, sc := range sch {
-			if sc != nil {
+			if _, okKeep := allowedSet[k]; okKeep && sc != nil {
 				schCopy[k] = sc.CloneIndexSchema()
 			}
 		}
 		cloned["__schemas"] = schCopy
 	} else if schAny, okAny := srcEntry["__schemas"].(map[string]any); okAny && schAny != nil {
-		cloned["__schemas"] = deepCloneDocMap(schAny)
+		pruned := make(map[string]any, len(cloneIndices))
+		for k, v := range schAny {
+			if _, okKeep := allowedSet[k]; okKeep {
+				pruned[k] = deepCloneAnyR68(v)
+			}
+		}
+		cloned["__schemas"] = pruned
 	}
-	if idxSlice, okI := srcEntry["indices"].([]string); okI {
+	for _, internalKey := range []string{"__docs", "__settings"} {
+		if m, okM := cloned[internalKey].(map[string]any); okM && m != nil {
+			pruned := make(map[string]any, len(cloneIndices))
+			for k, v := range m {
+				if _, okKeep := allowedSet[k]; okKeep {
+					pruned[k] = v
+				}
+			}
+			cloned[internalKey] = pruned
+		}
+	}
+	if al, okA := cloned["__aliases"].(map[string][]string); okA && al != nil {
+		pruned := make(map[string][]string, len(al))
+		for aName, aTargets := range al {
+			var kept []string
+			for _, t := range aTargets {
+				if _, okKeep := allowedSet[t]; okKeep {
+					kept = append(kept, t)
+				}
+			}
+			if len(kept) > 0 {
+				pruned[aName] = kept
+			}
+		}
+		cloned["__aliases"] = pruned
+	}
+	if filterSpecified || len(cloneIndices) > 0 {
+		cloned["indices"] = append([]string(nil), cloneIndices...)
+	} else if idxSlice, okI := srcEntry["indices"].([]string); okI {
 		cloned["indices"] = append([]string(nil), idxSlice...)
 	}
 	cloned["snapshot"] = targetSnap
 	cloned["uuid"] = targetSnap + "-uuid"
-	if rawIndices, hasIndices := body["indices"]; hasIndices && rawIndices != nil {
-		switch iv := rawIndices.(type) {
-		case string:
-			var parts []string
-			for _, p := range strings.Split(iv, ",") {
-				if p = strings.TrimSpace(p); p != "" && p != "*" && p != "_all" {
-					parts = append(parts, p)
-				}
-			}
-			if len(parts) > 0 {
-				cloned["indices"] = parts
-			}
-		case []any:
-			var parts []string
-			for _, el := range iv {
-				if p := strings.TrimSpace(fmt.Sprintf("%v", el)); p != "" {
-					parts = append(parts, p)
-				}
-			}
-			cloned["indices"] = parts
-		}
-	}
 	s.snapshots[repo][targetSnap] = cloned
 	respSnap := cloneSnapshotWithoutInternal(cloned)
 	s.mu.Unlock()

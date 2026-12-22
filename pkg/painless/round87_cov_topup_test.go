@@ -34,14 +34,14 @@ func TestRound87Cov_Painless_BitSetAndBigDecimal(t *testing.T) {
 	// BitSet toByteArray / toLongArray / streamSlice overflow error paths.
 	bigByteBS := &painlessBitSet{words: make([]uint64, MaxPainlessSliceItems/8+2)}
 	bigByteBS.words[len(bigByteBS.words)-1] = 1
-	if got := bigByteBS.toByteArray(); len(got) != 0 {
-		t.Fatalf("expected empty slice on toByteArray overflow, got len=%d", len(got))
+	if got, err := bigByteBS.toByteArrayBudgeted(nil); err == nil || len(got) != 0 {
+		t.Fatalf("expected error on toByteArrayBudgeted overflow, got len=%d err=%v", len(got), err)
 	}
 
 	bigLongBS := &painlessBitSet{words: make([]uint64, MaxPainlessSliceItems+2)}
 	bigLongBS.words[len(bigLongBS.words)-1] = 1
-	if got := bigLongBS.toLongArray(); len(got) != 0 {
-		t.Fatalf("expected empty slice on toLongArray overflow, got len=%d", len(got))
+	if got, err := bigLongBS.toLongArrayBudgeted(nil); err == nil || len(got) != 0 {
+		t.Fatalf("expected error on toLongArrayBudgeted overflow, got len=%d err=%v", len(got), err)
 	}
 
 	bigStreamBS := &painlessBitSet{words: make([]uint64, (MaxPainlessSliceItems+64)/64)}

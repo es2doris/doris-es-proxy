@@ -499,7 +499,7 @@ func TestRound69Cov2MemSearch_FieldCapsEdgeCases(t *testing.T) {
 
 	// include_empty_fields=false with index_filter + types/filters + include_unmapped=true + target ES version set
 	s.mu.Lock()
-	s.targetESVersion = "8.15.0"
+	s.SetTargetESVersion("8.15.0")
 	s.mu.Unlock()
 	st, fcRes, fcRaw := doHTTPCov2MemR69(t, h, http.MethodPost, "/fc_dyn_r69,fc_tsdb_r69/_field_caps?include_empty_fields=false&include_unmapped=true&types=text,keyword,long,double,float,boolean,date", `{
 		"fields":["*"],
@@ -869,7 +869,7 @@ func TestRound69Cov2MemSearch_IntervalsMetaFieldsAndMemTimeFuncs(t *testing.T) {
 	// extractMetadataFieldR61Search
 	s, h := newServerCov2MemR69(t)
 	s.mu.Lock()
-	s.targetESVersion = "8.15.0"
+	s.SetTargetESVersion("8.15.0")
 	s.mu.Unlock()
 	tsSc := schema.CompileIndexSchema("es_cov2_mem_r69", "ts_meta_r69", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{"@timestamp": {Type: "date"}, "host": {Type: "keyword"}},

@@ -631,18 +631,6 @@ func findDeterministicRuntimeCycleRound61(allNames []string, inDegree map[string
 	}
 }
 
-// IsRuntimeFieldScriptContextRound61 reports whether `ctxName` is one of Elasticsearch's
-// runtime-field `emit(...)` script contexts (`boolean_field`, `long_field`, `double_field`,
-// `keyword_field`, `date_field`, `ip_field`, `geo_point_field`, `composite_field`).
-func IsRuntimeFieldScriptContextRound61(ctxName string) bool {
-	switch strings.ToLower(strings.TrimSpace(ctxName)) {
-	case "boolean_field", "long_field", "double_field", "keyword_field",
-		"date_field", "ip_field", "geo_point_field", "composite_field":
-		return true
-	}
-	return false
-}
-
 func extractStoredScriptIDRound61(raw any) (string, bool) {
 	switch v := raw.(type) {
 	case *esast.ScriptSpec:
@@ -1228,11 +1216,3 @@ func BuildScriptScoreExplainNodeRound61(finalScore float64, scriptSource string,
 // Round 61 F21 & F26: `/_scripts/painless/_context` Payloads & Update / UBQ
 // Write `field(...)` + `ctx` Validation Helper
 // ============================================================================
-
-// GetPainlessContextsPayloadRound61 returns the `{"contexts": [...]}` payload for
-// `GET /_scripts/painless/_context`.
-func GetPainlessContextsPayloadRound61() map[string]any {
-	return map[string]any{
-		"contexts": painlessScriptContextsListRound61(),
-	}
-}

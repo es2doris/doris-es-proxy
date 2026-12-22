@@ -235,8 +235,8 @@ func TestRound65_DLS_TermsEnumFailClosedAndFeatures(t *testing.T) {
 	srv.authMu.Lock()
 	srv.basicAuthUser = "sec_enabled"
 	srv.authMu.Unlock()
-	if srv.FilterTermsEnumByDLSWithRawTargetsR65(httptest.NewRequest(http.MethodPost, "/te_idx/_terms_enum", nil), "te_idx", []string{"te_idx"}, "tag") {
-		t.Fatalf("expected unauthenticated FilterTermsEnumByDLSWithRawTargetsR65 to fail closed when basicAuthUser is configured")
+	if allowed, _ := srv.resolveAuthorizedTermsEnumTargetsAndFiltersR66(httptest.NewRequest(http.MethodPost, "/te_idx/_terms_enum", nil), "te_idx", []string{"te_idx"}, nil, "tag"); len(allowed) == 1 {
+		t.Fatalf("expected unauthenticated resolveAuthorizedTermsEnumTargetsAndFiltersR66 to fail closed when basicAuthUser is configured")
 	}
 	srv.authMu.Lock()
 	srv.basicAuthUser = ""
@@ -292,8 +292,8 @@ func TestRound65_DLS_TermsEnumFailClosedAndFeatures(t *testing.T) {
 		t.Fatalf("expected 0 terms when accessing concrete index te_idx directly, got %+v", directDenied)
 	}
 
-	// Direct FilterTermsEnumByDLSR64 & FilterTermsEnumByDLSWithRawTargetsR65 & parseTermsEnumDLSMinShouldMatchR65 edge cases.
-	if srv.FilterTermsEnumByDLSWithRawTargetsR65(nil, "", []string{"te_idx"}, "tag") {
+	// Direct resolveAuthorizedTermsEnumTargetsAndFiltersR66 & parseTermsEnumDLSMinShouldMatchR65 edge cases.
+	if allowed, _ := srv.resolveAuthorizedTermsEnumTargetsAndFiltersR66(nil, "", []string{"te_idx"}, nil, "tag"); len(allowed) > 0 {
 		t.Fatalf("nil request must fail closed")
 	}
 	if _, ok := parseTermsEnumDLSMinShouldMatchR65("invalid", 2); ok {
