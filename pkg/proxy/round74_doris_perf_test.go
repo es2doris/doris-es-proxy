@@ -473,7 +473,7 @@ func TestRound74_HandleBulk_MultiTablePartialFailure_Routing_And_SearchPerHitRou
 	}
 
 	// Verify CatalogSyncer script change invalidates both query & shard request caches, and invalidateQueryCacheForTableR72 clears shardReqCache.
-	srv.storeRawAndRecordShardRequestCacheMissR71("k-r74", []string{"bulk_ok"}, []byte(`{"hits":{"hits":[]}}`), nil)
+	srv.storeRawAndRecordShardRequestCacheMissWithGenR84("k-r74", []string{"bulk_ok"}, []byte(`{"hits":{"hits":[]}}`), nil, srv.shardRequestCacheGenR84())
 	if _, _, hit := srv.lookupAndRecordShardRequestCacheRawR77("k-r74", nil); !hit {
 		t.Fatalf("expected shardReqCache hit before invalidation")
 	}
@@ -482,7 +482,7 @@ func TestRound74_HandleBulk_MultiTablePartialFailure_Routing_And_SearchPerHitRou
 		t.Fatalf("expected invalidateQueryCacheForTableR72 to clear shardReqCache entry")
 	}
 
-	srv.storeRawAndRecordShardRequestCacheMissR71("k-r74-script", []string{"bulk_ok"}, []byte(`{"hits":{"hits":[]}}`), nil)
+	srv.storeRawAndRecordShardRequestCacheMissWithGenR84("k-r74-script", []string{"bulk_ok"}, []byte(`{"hits":{"hits":[]}}`), nil, srv.shardRequestCacheGenR84())
 	if err := be.UpsertCatalogEntry(context.Background(), "es_db", CatalogEntry{
 		EntityType:     "script",
 		EntityKey:      "s1",

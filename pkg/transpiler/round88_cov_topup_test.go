@@ -151,8 +151,8 @@ func TestRound88CovTranspiler_IsDorisNativeScoreField(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := isDorisNativeScoreFieldR88(tc.sc, tc.rawField, tc.analyzer, tc.queryVal); got != tc.want {
-				t.Fatalf("isDorisNativeScoreFieldR88(%q, %q, %v) = %v, want %v", tc.rawField, tc.analyzer, tc.queryVal, got, tc.want)
+			if got := isDorisNativeScoreFieldWithRTR89(tc.sc, nil, tc.rawField, tc.analyzer, tc.queryVal); got != tc.want {
+				t.Fatalf("isDorisNativeScoreFieldWithRTR89(%q, %q, %v) = %v, want %v", tc.rawField, tc.analyzer, tc.queryVal, got, tc.want)
 			}
 		})
 	}
@@ -217,8 +217,8 @@ func TestRound88CovTranspiler_QuerySupportsNativeDorisScoreForSchema(t *testing.
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := querySupportsNativeDorisScoreForSchemaR88(tc.q, sc); got != tc.want {
-				t.Fatalf("querySupportsNativeDorisScoreForSchemaR88(%s) = %v, want %v", tc.name, got, tc.want)
+			if got := querySupportsNativeDorisScoreForSchemaWithRTR89(tc.q, sc, nil); got != tc.want {
+				t.Fatalf("querySupportsNativeDorisScoreForSchemaWithRTR89(%s) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
 	}

@@ -39,13 +39,45 @@ func FuzzRound82_BBoxAndPolygonToCells(f *testing.F) {
 		if res > 15 {
 			res = 15
 		}
-		_, _ = BBoxToCells(lat1, lon1, lat2, lon2, res)
+		checkCells := func(label string, cells []uint64, err error) {
+			if err != nil {
+				return
+			}
+			if len(cells) > maxGridCellsLimit {
+				t.Fatalf("%s returned %d cells > maxGridCellsLimit %d (res=%d)", label, len(cells), maxGridCellsLimit, res)
+			}
+			for _, c := range cells {
+				if !IsValidCell(c) || Resolution(c) != res {
+					t.Fatalf("%s returned invalid cell %#x (valid=%v gotRes=%d wantRes=%d)", label, c, IsValidCell(c), Resolution(c), res)
+				}
+			}
+		}
+		cells, err := BBoxToCells(lat1, lon1, lat2, lon2, res)
+		checkCells("BBoxToCells", cells, err)
 		ring := [][2]float64{{lon1, lat1}, {lon2, lat1}, {lon2, lat2}, {lon1, lat2}, {lon1, lat1}}
-		_, _ = PolygonToCells(ring, nil, res)
-		_, _ = PolygonIntersectingCells(ring, nil, res)
+		pCells, pErr := PolygonToCells(ring, nil, res)
+		checkCells("PolygonToCells", pCells, pErr)
+		iCells, iErr := PolygonIntersectingCells(ring, nil, res)
+		checkCells("PolygonIntersectingCells", iCells, iErr)
 		gh := EncodeGeohash(lat1, lon1, ghPrec)
 		if gh != "" {
-			_, _, _, _, _ = DecodeGeohashBBox(gh)
+			latMin, latMax, lonMin, lonMax, ok := DecodeGeohashBBox(gh)
+			if !ok {
+				t.Fatalf("DecodeGeohashBBox(%q) failed for lat=%v lon=%v prec=%d", gh, lat1, lon1, ghPrec)
+			}
+			if math.IsNaN(latMin) || math.IsNaN(latMax) || math.IsNaN(lonMin) || math.IsNaN(lonMax) ||
+				math.IsInf(latMin, 0) || math.IsInf(latMax, 0) || math.IsInf(lonMin, 0) || math.IsInf(lonMax, 0) {
+				t.Fatalf("DecodeGeohashBBox(%q) returned non-finite bounds: [%v,%v] [%v,%v]", gh, latMin, latMax, lonMin, lonMax)
+			}
+			if latMin > latMax || lonMin > lonMax {
+				t.Fatalf("DecodeGeohashBBox(%q) returned unordered bounds: lat=[%v,%v] lon=[%v,%v]", gh, latMin, latMax, lonMin, lonMax)
+			}
+			if lat1 >= -90.0 && lat1 <= 90.0 && lon1 >= -180.0 && lon1 <= 180.0 {
+				const eps = 1e-9
+				if lat1 < latMin-eps || lat1 > latMax+eps || lon1 < lonMin-eps || lon1 > lonMax+eps {
+					t.Fatalf("DecodeGeohashBBox(%q) bounds lat=[%v,%v] lon=[%v,%v] do not contain (%v,%v)", gh, latMin, latMax, lonMin, lonMax, lat1, lon1)
+				}
+			}
 		}
 	})
 }

@@ -410,7 +410,7 @@ type Server struct {
 	invalidatedScrollSessions     map[string]bool
 	scrollSeq                     int64
 	taskReg                       *taskRegistry
-	targetESVersion               string
+	targetESVersion               atomic.Pointer[string]
 	explicitTargetESVerAtomic     atomic.Bool
 	indexNextSeqNo                map[string]int64
 	docSeqNos                     map[string]map[string]int64
@@ -568,7 +568,6 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 		scrollContexts:                make(map[string]*scrollContextEntry),
 		invalidatedScrollSessions:     make(map[string]bool),
 		taskReg:                       newTaskRegistry(),
-		targetESVersion:               "7.10.2",
 		indexNextSeqNo:                make(map[string]int64),
 		docSeqNos:                     make(map[string]map[string]int64),
 		docDeleted:                    make(map[string]map[string]bool),

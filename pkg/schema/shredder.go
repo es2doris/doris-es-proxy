@@ -1767,10 +1767,14 @@ func parseAndFormatGeoPointValue(val any) (formatted string, lat, lon float64, o
 	case map[string]any:
 		if coords, hasCoords := tv["coordinates"]; hasCoords {
 			if tStr, _ := tv["type"].(string); strings.EqualFold(strings.TrimSpace(tStr), "Point") {
-				if arr, okArr := coords.([]any); okArr && len(arr) == 2 {
+				if arr, okArr := coords.([]any); okArr && (len(arr) == 2 || len(arr) == 3) {
 					lo, okLon := parseGeoFloatElem(arr[0])
 					la, okLat := parseGeoFloatElem(arr[1])
-					if okLat && okLon {
+					okZ := len(arr) == 2
+					if len(arr) == 3 {
+						_, okZ = parseGeoFloatElem(arr[2])
+					}
+					if okLat && okLon && okZ {
 						return checkBounds(la, lo)
 					}
 				}
@@ -1812,11 +1816,29 @@ func parseAndFormatGeoPointValue(val any) (formatted string, lat, lon float64, o
 			openIdx := strings.IndexByte(str, '(')
 			closeIdx := strings.LastIndexByte(str, ')')
 			if openIdx > 0 && closeIdx > openIdx && strings.TrimSpace(str[closeIdx+1:]) == "" {
+				qual := strings.ToUpper(strings.TrimSpace(str[len("POINT"):openIdx]))
+				wantCoords := 0
+				switch qual {
+				case "":
+					wantCoords = 2
+				case "Z", "M":
+					wantCoords = 3
+				case "ZM":
+					wantCoords = 4
+				}
 				fields := strings.Fields(str[openIdx+1 : closeIdx])
-				if len(fields) == 2 {
+				if wantCoords > 0 && len(fields) == wantCoords {
 					lo, err1 := strconv.ParseFloat(fields[0], 64)
 					la, err2 := strconv.ParseFloat(fields[1], 64)
-					if err1 == nil && err2 == nil {
+					extraOK := true
+					for _, f := range fields[2:] {
+						ev, eErr := strconv.ParseFloat(f, 64)
+						if eErr != nil || math.IsNaN(ev) || math.IsInf(ev, 0) {
+							extraOK = false
+							break
+						}
+					}
+					if err1 == nil && err2 == nil && extraOK {
 						return checkBounds(la, lo)
 					}
 				}
@@ -5674,6 +5696,49 @@ func FilterSourceBytesIncludesExcludes(raw []byte, includes, excludes []string) 
 	return out
 }
 
+// matchGlobWildcard matches pattern against candidate where '*' matches any sequence
+// of runes (including '\n') and '?' matches any single rune (including '\n').
+// It is zero-alloc, lock-free, and iterative.
+func matchGlobWildcard(pattern, candidate string) bool {
+	pi, si := 0, 0
+	starPi := -1
+	starSi := 0
+	pn, sn := len(pattern), len(candidate)
+	for si < sn {
+		if pi < pn {
+			pr, pw := utf8.DecodeRuneInString(pattern[pi:])
+			if pr == '*' {
+				for pi+pw < pn && pattern[pi+pw] == '*' {
+					pi += pw
+					pw = 1
+				}
+				starPi = pi
+				starSi = si
+				pi += pw
+				continue
+			}
+			sr, sw := utf8.DecodeRuneInString(candidate[si:])
+			if pr == '?' || pr == sr {
+				pi += pw
+				si += sw
+				continue
+			}
+		}
+		if starPi >= 0 {
+			_, sw := utf8.DecodeRuneInString(candidate[starSi:])
+			starSi += sw
+			si = starSi
+			pi = starPi + 1
+			continue
+		}
+		return false
+	}
+	for pi < pn && pattern[pi] == '*' {
+		pi++
+	}
+	return pi == pn
+}
+
 func matchSourceFilterGlob(pattern, candidate string) bool {
 	if pattern == "" {
 		return false
@@ -5681,12 +5746,7 @@ func matchSourceFilterGlob(pattern, candidate string) bool {
 	if pattern == "*" || pattern == candidate {
 		return true
 	}
-	reStr := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$"
-	re, err := saferegex.Compile(reStr)
-	if err != nil {
-		return false
-	}
-	return re.MatchString(candidate)
+	return matchGlobWildcard(pattern, candidate)
 }
 
 func sourcePathMatchesPatterns(fullPath string, patterns []string) (direct bool, ancestorOrDescendant bool) {
@@ -5702,17 +5762,40 @@ func sourcePathMatchesPatterns(fullPath string, patterns []string) (direct bool,
 			return true, true
 		}
 		// Check if fullPath is a parent prefix of pattern p (so we must descend into object)
-		pSegs := strings.Split(p, ".")
-		fSegs := strings.Split(fullPath, ".")
-		if len(fSegs) < len(pSegs) {
+		if !ancestorOrDescendant {
+			pi, fi := 0, 0
 			prefixMatch := true
-			for i := range fSegs {
-				if !matchSourceFilterGlob(pSegs[i], fSegs[i]) {
+			hasMorePatternSegs := false
+			for {
+				pDot := strings.IndexByte(p[pi:], '.')
+				fDot := strings.IndexByte(fullPath[fi:], '.')
+				var pSeg, fSeg string
+				if pDot >= 0 {
+					pSeg = p[pi : pi+pDot]
+				} else {
+					pSeg = p[pi:]
+				}
+				if fDot >= 0 {
+					fSeg = fullPath[fi : fi+fDot]
+				} else {
+					fSeg = fullPath[fi:]
+				}
+				if !matchSourceFilterGlob(pSeg, fSeg) {
 					prefixMatch = false
 					break
 				}
+				if fDot < 0 {
+					hasMorePatternSegs = pDot >= 0
+					break
+				}
+				if pDot < 0 {
+					prefixMatch = false
+					break
+				}
+				pi += pDot + 1
+				fi += fDot + 1
 			}
-			if prefixMatch {
+			if prefixMatch && hasMorePatternSegs {
 				ancestorOrDescendant = true
 			}
 		}

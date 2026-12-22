@@ -455,7 +455,7 @@ func (s *Server) handleExplainDataLifecycle(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	sort.Strings(matchedIndices)
-	if s.hasAuthConfiguredR68() {
+	if s.hasAuthConfiguredLockedR69() {
 		s.mu.RUnlock()
 		authIndices, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, target, matchedIndices, []string{"read", "view_index_metadata", "manage"})
 		if rbacSt != 0 {
@@ -6330,7 +6330,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 		case esqlStageHasKeyword(upper, "RENAME") && len(st) > 6:
 			for _, spec := range splitESQLTopLevel(strings.TrimSpace(st[6:]), ',') {
 				spec = strings.TrimSpace(spec)
-				upSpec := strings.ToUpper(spec)
+				upSpec := asciiUpperSQLR89(spec)
 				asIdx := strings.Index(upSpec, " AS ")
 				if asIdx <= 0 {
 					continue

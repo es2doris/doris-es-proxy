@@ -4356,7 +4356,10 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			if fVal == nil || fVal == painlessEmptyOptional {
 				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "formatter"}
 			}
-			tm, ok := parseDateTimeWithFormatterStrictPainless(FormatValueSafe(v0), fVal)
+			tm, ok, bErr := parseDateTimeWithFormatterStrictBudgetedR90(FormatValueSafe(v0), fVal, getOrInitEvalBudget(params))
+			if bErr != nil {
+				return nil, true, bErr
+			}
 			if !ok {
 				return nil, true, &painlessExceptionError{exType: "DateTimeParseException", message: fmt.Sprintf("Text %q could not be parsed as OffsetTime", FormatValueSafe(v0))}
 			}

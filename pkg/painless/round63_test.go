@@ -181,8 +181,8 @@ func TestRound63_F21_Float32DocValuesTokenCountConstantKeywordAndVersion(t *test
 			t.Fatalf("%s -> (%#v, %v), want %q", fc.expr, got, err, fc.want)
 		}
 	}
-	if FormatFloat32DocValue(float32(1.2)) != "1.2" || FormatFloat32DocValue(float32(1.0)) != "1.0" {
-		t.Fatalf("unexpected FormatFloat32DocValue results")
+	if FormatJavaFloat32(float32(1.2)) != "1.2" || FormatJavaFloat32(float32(1.0)) != "1.0" {
+		t.Fatalf("unexpected FormatJavaFloat32 results")
 	}
 
 	searchParams := map[string]any{
@@ -1315,8 +1315,10 @@ func TestRound63_ExtendedEngineCoverageSuite(t *testing.T) {
 	bs := &painlessBitSet{}
 	_ = bs.setBit(2, true)
 	_ = bs.setBit(5, true)
-	if subBS, err := bs.getRangeBudgeted(1, 6, nil); err != nil || subBS.cardinality() != 2 {
+	if subBS, err := bs.getRangeBudgeted(1, 6, nil); err != nil {
 		t.Fatalf("unexpected BitSet.getRangeBudgeted: (%#v, %v)", subBS, err)
+	} else if card, cErr := subBS.cardinalityBudgeted(nil); cErr != nil || card != 2 {
+		t.Fatalf("unexpected BitSet.getRangeBudgeted cardinality: (%d, %v)", card, cErr)
 	}
 	if !painlessDeepEquals([]any{int64(1), map[string]any{"k": "v"}}, []any{int64(1), map[string]any{"k": "v"}}) {
 		t.Fatalf("expected painlessDeepEquals true")

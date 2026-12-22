@@ -461,7 +461,7 @@ func TestRound83TopupA_ServerCrudIndices(t *testing.T) {
 		fb.VectorDims = 0
 		vecSchema.Fields["emb"] = fb
 	}
-	_, _ = srv.shredDocumentAndPersistAutoDimsR61CRUD(context.Background(), "r83ta_vec", vecSchema, "v1", 1, false, json.RawMessage(`{"emb":[1.0,2.0]}`))
+	_, _, _ = srv.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(context.Background(), "r83ta_vec", vecSchema, "v1", 1, false, json.RawMessage(`{"emb":[1.0,2.0]}`), "")
 
 	// applyUpdateDocWithFieldsAPIR61CRUD: self-ref map with op=create (L4990-4992)
 	_, _, _ = applyUpdateDocWithFieldsAPIR61CRUD(

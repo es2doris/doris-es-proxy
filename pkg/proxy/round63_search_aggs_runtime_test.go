@@ -1385,5 +1385,5 @@ func storeShardRequestCacheMapForTest(s *Server, key string, targets []string, r
 	if err != nil {
 		return
 	}
-	s.storeRawAndRecordShardRequestCacheMissR71(key, targets, encoded, unindexed)
+	s.storeRawAndRecordShardRequestCacheMissWithGenR84(key, targets, encoded, unindexed, s.shardRequestCacheGenR84())
 }

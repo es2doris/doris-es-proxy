@@ -1208,12 +1208,12 @@ func TestRound70Cov_AdminOps_CRUDAndIndices(t *testing.T) {
 	s.mu.Lock()
 	s.indices["r70_autodims"] = autoSch
 	s.mu.Unlock()
-	if _, err := s.shredDocumentAndPersistAutoDimsR61CRUD(context.Background(), "r70_autodims", autoSch, "1", 1, false, json.RawMessage(`{bad`)); err == nil {
+	if _, _, err := s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(context.Background(), "r70_autodims", autoSch, "1", 1, false, json.RawMessage(`{bad`), ""); err == nil {
 		t.Fatalf("expected error on bad JSON payload")
 	}
-	shredded, err := s.shredDocumentAndPersistAutoDimsR61CRUD(context.Background(), "r70_autodims", autoSch, "1", 1, false, json.RawMessage(`{"vec":[0.1,0.2,0.3]}`))
+	shredded, _, err := s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(context.Background(), "r70_autodims", autoSch, "1", 1, false, json.RawMessage(`{"vec":[0.1,0.2,0.3]}`), "")
 	if err != nil || len(shredded) == 0 {
-		t.Fatalf("unexpected shredDocumentAndPersistAutoDimsR61CRUD err=%v len=%d", err, len(shredded))
+		t.Fatalf("unexpected shredDocumentCopyOnWriteAutoDimsWithRoutingR71 err=%v len=%d", err, len(shredded))
 	}
 
 	// 8. checkByQueryConflictSafeR61CRUD

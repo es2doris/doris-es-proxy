@@ -331,7 +331,7 @@ func (s *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	var destSchema *schema.IndexSchema
-	aliasFilters = s.resolveTermsLookupsInAliasFilters(r.Context(), aliasFilters)
+	aliasFilters = s.resolveTermsLookupsInAliasFilters(withHTTPRequestCtxR69(r.Context(), r), aliasFilters)
 
 	var totalMatched, totalCreated, totalUpdated, totalDeleted, totalNoops, versionConflicts, batches int
 	failures := make([]any, 0)

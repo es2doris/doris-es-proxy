@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.7%)
+      - name: Merged coverage gate (>= 97.8%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.7) { printf "Coverage %.1f%% is below 97.7%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.8) { printf "Coverage %.1f%% is below 97.8%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -302,12 +302,23 @@ jobs:
             echo "ERROR: expected memory-only HPA to omit cpu metric"
             exit 1
           fi
+          NP_MULTI_EP_OUT="$(helm template test-np-multi-ep deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set 'doris.httpEndpoint=https://fe1:8443\,https://fe2')"
+          printf '%s\n' "$NP_MULTI_EP_OUT" | grep -q -- 'port: 8443'
+          printf '%s\n' "$NP_MULTI_EP_OUT" | grep -q -- 'port: 443'
+          if helm template test-bad-hpa deploy/helm/doris-es-proxy --set autoscaling.enabled=true --set autoscaling.minReplicas=4 --set autoscaling.maxReplicas=2 >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject autoscaling.maxReplicas < minReplicas"
+            exit 1
+          fi
+          if helm template test-bad-tls deploy/helm/doris-es-proxy --set tls.enabled=true --set tls.certFile="" --set tls.keyFile=/etc/tls/key.pem >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject tls.enabled=true with empty tls.certFile"
+            exit 1
+          fi
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |
           jq empty deploy/grafana/doris-es-proxy-dashboard.json
           python3 -c 'import yaml; list(yaml.safe_load_all(open("deploy/grafana/prometheus-alerts.yaml")))'
-          python3 -c 'import yaml, sys; list(yaml.safe_load_all(open("deploy/kubernetes/doris-es-proxy.yaml")))'
+          python3 -c 'import yaml; list(yaml.safe_load_all(open("deploy/kubernetes/doris-es-proxy.yaml")))'
           docker compose config -q
           docker build -t es2doris/doris-es-proxy:ci .
           EXPECTED_VER=$(awk -F= '/^ARG VERSION=/{print $2}' Dockerfile | sort -u | head -n1)

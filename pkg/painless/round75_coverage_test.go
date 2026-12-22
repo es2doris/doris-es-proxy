@@ -1484,8 +1484,10 @@ func TestRound75_Batch3_BudgetStepAndDeepEdges(t *testing.T) {
 	if v, err := evalRHSExprDepth(nil, "42.orElseThrow()", pDirect, 0); err != nil || v != int64(42) {
 		t.Fatalf("42.orElseThrow() = %v (%v)", v, err)
 	}
-	if _, err := evalRHSExprDepth(nil, "(bs).clear()", pDirect, 0); err != nil || bsDirect.cardinality() != 0 {
-		t.Fatalf("(bs).clear() failed: %v card=%d", err, bsDirect.cardinality())
+	if _, err := evalRHSExprDepth(nil, "(bs).clear()", pDirect, 0); err != nil {
+		t.Fatalf("(bs).clear() failed: %v", err)
+	} else if card, cErr := bsDirect.cardinalityBudgeted(nil); cErr != nil || card != 0 {
+		t.Fatalf("(bs).clear() failed: card=%d err=%v", card, cErr)
 	}
 
 	got, err := Eval(map[string]any{"arr": []any{int64(1), int64(2)}, "k": 1}, `

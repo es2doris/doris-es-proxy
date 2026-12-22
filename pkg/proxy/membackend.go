@@ -573,14 +573,14 @@ func parseOrderSpec(spec string) (colExpr string, desc bool, nullsFirst bool) {
 	if s == "" {
 		return "", false, false
 	}
-	upper := strings.ToUpper(s)
+	upper := asciiUpperSQLR89(s)
 	if strings.HasSuffix(upper, " NULLS FIRST") {
 		nullsFirst = true
 		s = strings.TrimSpace(s[:len(s)-len(" NULLS FIRST")])
-		upper = strings.ToUpper(s)
+		upper = asciiUpperSQLR89(s)
 	} else if strings.HasSuffix(upper, " NULLS LAST") {
 		s = strings.TrimSpace(s[:len(s)-len(" NULLS LAST")])
-		upper = strings.ToUpper(s)
+		upper = asciiUpperSQLR89(s)
 	}
 	switch {
 	case strings.HasSuffix(upper, " DESC"):

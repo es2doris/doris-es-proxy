@@ -315,7 +315,7 @@ func TestR86TopupC_FeaturesBackfillRolloverTermsUpgrade(t *testing.T) {
 
 	// 4. _upgrade RBAC denial with empty targets (L2206-2210) & ES7 compat targeting 8.x (L2218-2220).
 	srv7, _ := newR86TopCServer(false)
-	srv7.targetESVersion = "8.15.5"
+	srv7.SetTargetESVersion("8.15.5")
 	h7 := srv7.Handler()
 	if rec := doR86TopCReq(h7, http.MethodPut, "/r86c_upg", `{"mappings":{"properties":{"a":{"type":"keyword"}}}}`); rec.Code != http.StatusOK {
 		t.Fatalf("create r86c_upg: %d %s", rec.Code, rec.Body.String())

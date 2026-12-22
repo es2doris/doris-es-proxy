@@ -973,6 +973,20 @@ func extractLuceneScopedTermsForHighlight(raw string, defaultMatched bool, allow
 	}
 }
 
+func runeIdxToByteOffsetR90(s string, targetRune int) int {
+	if targetRune <= 0 {
+		return 0
+	}
+	runeCount := 0
+	for byteIdx := range s {
+		if runeCount == targetRune {
+			return byteIdx
+		}
+		runeCount++
+	}
+	return len(s)
+}
+
 func buildHighlightedFieldSnippetsWithMaxOffset(
 	vals []string,
 	re *regexp.Regexp,
@@ -1017,22 +1031,32 @@ func buildHighlightedFieldSnippetsWithMaxOffset(
 			if loc[0] < lastEnd {
 				continue
 			}
-			half := (fragSize - (loc[1] - loc[0])) / 2
-			if half < 0 {
-				half = 0
+			// Compute fragment window in UTF-8 runes rather than raw bytes so multibyte
+			// text (CJK/emoji/accented) keeps the requested character count.
+			matchStartRune := utf8.RuneCountInString(v[:loc[0]])
+			matchLenRunes := utf8.RuneCountInString(v[loc[0]:loc[1]])
+			halfRunes := (fragSize - matchLenRunes) / 2
+			if halfRunes < 0 {
+				halfRunes = 0
 			}
-			start := loc[0] - half
-			if start < 0 {
-				start = 0
+			startRune := matchStartRune - halfRunes
+			if startRune < 0 {
+				startRune = 0
 			}
-			end := start + fragSize
-			if end > len(v) {
-				end = len(v)
-				start = end - fragSize
-				if start < 0 {
-					start = 0
+			totalRunes := utf8.RuneCountInString(v)
+			endRune := startRune + fragSize
+			if endRune > totalRunes {
+				endRune = totalRunes
+				startRune = endRune - fragSize
+				if startRune < 0 {
+					startRune = 0
 				}
 			}
+			if endRune < matchStartRune+matchLenRunes {
+				endRune = matchStartRune + matchLenRunes
+			}
+			start := runeIdxToByteOffsetR90(v, startRune)
+			end := runeIdxToByteOffsetR90(v, endRune)
 			if end < loc[1] {
 				end = loc[1]
 			}

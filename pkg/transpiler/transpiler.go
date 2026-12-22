@@ -1408,22 +1408,43 @@ func isDorisNativeAnalyzerR88(idxSchema *schema.IndexSchema, effAnalyzer string)
 	}
 }
 
-func isDorisNativeScoreFieldR88(idxSchema *schema.IndexSchema, rawField, explicitAnalyzer string, queryVal any) bool {
-	return isDorisNativeScoreFieldWithRTR89(idxSchema, nil, rawField, explicitAnalyzer, queryVal)
+func isRuntimeShadowedR90(rawField, strippedField string, runtimeMappings map[string]esast.FieldProperty, idxSchema *schema.IndexSchema) bool {
+	checkMap := func(m map[string]esast.FieldProperty) bool {
+		if len(m) == 0 {
+			return false
+		}
+		if rawField != "" {
+			if _, ok := m[rawField]; ok {
+				return true
+			}
+		}
+		if strippedField != "" {
+			if _, ok := m[strippedField]; ok {
+				return true
+			}
+			if _, ok := m[strings.TrimSuffix(strippedField, ".keyword")]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	if checkMap(runtimeMappings) {
+		return true
+	}
+	if idxSchema != nil && idxSchema.RawMapping != nil && checkMap(idxSchema.RawMapping.Runtime) {
+		return true
+	}
+	return false
 }
 
 func isDorisNativeScoreFieldWithRTR89(idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty, rawField, explicitAnalyzer string, queryVal any) bool {
+	trimmedRaw := strings.TrimSpace(rawField)
 	field := strings.TrimSpace(strings.SplitN(rawField, "^", 2)[0])
-	if field == "" || strings.Contains(field, "*") {
+	if isRuntimeShadowedR90(trimmedRaw, field, runtimeMappings, idxSchema) {
 		return false
 	}
-	if len(runtimeMappings) > 0 {
-		if _, shadowed := runtimeMappings[field]; shadowed {
-			return false
-		}
-		if _, shadowed := runtimeMappings[strings.TrimSuffix(field, ".keyword")]; shadowed {
-			return false
-		}
+	if field == "" || strings.Contains(field, "*") {
+		return false
 	}
 	if field == "_all_text" {
 		return isDorisNativeAnalyzerR88(idxSchema, explicitAnalyzer)
@@ -1455,10 +1476,6 @@ func isDorisNativeScoreFieldWithRTR89(idxSchema *schema.IndexSchema, runtimeMapp
 		}
 	}
 	return true
-}
-
-func querySupportsNativeDorisScoreForSchemaR88(q *esast.Query, idxSchema *schema.IndexSchema) bool {
-	return querySupportsNativeDorisScoreForSchemaWithRTR89(q, idxSchema, nil)
 }
 
 func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty) bool {

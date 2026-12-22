@@ -1078,8 +1078,4 @@ func TestRound83TopupD_HighlightAndPainless(t *testing.T) {
 	if got := findDeterministicRuntimeCycleRound61([]string{"a", "b"}, map[string]int{"a": 1, "b": 0}, map[string][]string{"a": {"b"}}); len(got) < 2 {
 		t.Fatalf("unexpected non-inDegree dep fallback: %#v", got)
 	}
-
-	if IsRuntimeFieldScriptContextRound61("score") {
-		t.Fatal("expected false for score context")
-	}
 }

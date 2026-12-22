@@ -2973,10 +2973,6 @@ func (bs *painlessBitSet) getRangeBudgeted(fromIdx, toIdx int, budget *evalBudge
 	return res, nil
 }
 
-func (bs *painlessBitSet) nextSetBit(fromIdx int) (int64, error) {
-	return bs.nextSetBitBudgeted(fromIdx, nil)
-}
-
 func (bs *painlessBitSet) nextSetBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
 	if fromIdx < 0 {
 		return -1, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex < 0: %d", fromIdx)}
@@ -3011,10 +3007,6 @@ func (bs *painlessBitSet) nextSetBitBudgeted(fromIdx int, budget *evalBudget) (i
 	}
 }
 
-func (bs *painlessBitSet) nextClearBit(fromIdx int) (int64, error) {
-	return bs.nextClearBitBudgeted(fromIdx, nil)
-}
-
 func (bs *painlessBitSet) nextClearBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
 	if fromIdx < 0 {
 		return -1, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: fmt.Sprintf("fromIndex < 0: %d", fromIdx)}
@@ -3047,10 +3039,6 @@ func (bs *painlessBitSet) nextClearBitBudgeted(fromIdx int, budget *evalBudget) 
 		}
 		w = ^bs.words[wordIdx]
 	}
-}
-
-func (bs *painlessBitSet) previousSetBit(fromIdx int) (int64, error) {
-	return bs.previousSetBitBudgeted(fromIdx, nil)
 }
 
 func (bs *painlessBitSet) previousSetBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
@@ -3093,10 +3081,6 @@ func (bs *painlessBitSet) previousSetBitBudgeted(fromIdx int, budget *evalBudget
 	}
 }
 
-func (bs *painlessBitSet) previousClearBit(fromIdx int) (int64, error) {
-	return bs.previousClearBitBudgeted(fromIdx, nil)
-}
-
 func (bs *painlessBitSet) previousClearBitBudgeted(fromIdx int, budget *evalBudget) (int64, error) {
 	if fromIdx < 0 {
 		if fromIdx == -1 {
@@ -3134,11 +3118,6 @@ func (bs *painlessBitSet) previousClearBitBudgeted(fromIdx int, budget *evalBudg
 	}
 }
 
-func (bs *painlessBitSet) cardinality() int64 {
-	c, _ := bs.cardinalityBudgeted(nil)
-	return c
-}
-
 func (bs *painlessBitSet) cardinalityBudgeted(budget *evalBudget) (int64, error) {
 	if budget != nil {
 		if err := budget.step(); err != nil {
@@ -3158,11 +3137,6 @@ func (bs *painlessBitSet) cardinalityBudgeted(budget *evalBudget) (int64, error)
 		count += int64(bits.OnesCount64(w))
 	}
 	return count, nil
-}
-
-func (bs *painlessBitSet) length() int64 {
-	l, _ := bs.lengthBudgeted(nil)
-	return l
 }
 
 func (bs *painlessBitSet) lengthBudgeted(budget *evalBudget) (int64, error) {
@@ -3187,11 +3161,6 @@ func (bs *painlessBitSet) size() int64 {
 		return 0
 	}
 	return int64(len(bs.words) * 64)
-}
-
-func (bs *painlessBitSet) intersects(other *painlessBitSet) bool {
-	ok, _ := bs.intersectsBudgeted(other, nil)
-	return ok
 }
 
 func (bs *painlessBitSet) intersectsBudgeted(other *painlessBitSet, budget *evalBudget) (bool, error) {
@@ -3220,10 +3189,6 @@ func (bs *painlessBitSet) intersectsBudgeted(other *painlessBitSet, budget *eval
 	return false, nil
 }
 
-func (bs *painlessBitSet) and(other *painlessBitSet) {
-	_ = bs.andBudgeted(other, nil)
-}
-
 func (bs *painlessBitSet) andBudgeted(other *painlessBitSet, budget *evalBudget) error {
 	if budget != nil {
 		if err := budget.step(); err != nil {
@@ -3247,10 +3212,6 @@ func (bs *painlessBitSet) andBudgeted(other *painlessBitSet, budget *evalBudget)
 	}
 	bs.trimWords()
 	return nil
-}
-
-func (bs *painlessBitSet) or(other *painlessBitSet) error {
-	return bs.orBudgeted(other, nil)
 }
 
 func (bs *painlessBitSet) orBudgeted(other *painlessBitSet, budget *evalBudget) error {
@@ -3277,10 +3238,6 @@ func (bs *painlessBitSet) orBudgeted(other *painlessBitSet, budget *evalBudget) 
 	}
 	bs.trimWords()
 	return nil
-}
-
-func (bs *painlessBitSet) xor(other *painlessBitSet) error {
-	return bs.xorBudgeted(other, nil)
 }
 
 func (bs *painlessBitSet) xorBudgeted(other *painlessBitSet, budget *evalBudget) error {
@@ -3313,10 +3270,6 @@ func (bs *painlessBitSet) xorBudgeted(other *painlessBitSet, budget *evalBudget)
 	return nil
 }
 
-func (bs *painlessBitSet) andNot(other *painlessBitSet) {
-	_ = bs.andNotBudgeted(other, nil)
-}
-
 func (bs *painlessBitSet) andNotBudgeted(other *painlessBitSet, budget *evalBudget) error {
 	if budget != nil {
 		if err := budget.step(); err != nil {
@@ -3340,14 +3293,6 @@ func (bs *painlessBitSet) andNotBudgeted(other *painlessBitSet, budget *evalBudg
 	}
 	bs.trimWords()
 	return nil
-}
-
-func (bs *painlessBitSet) toByteArray() []any {
-	out, err := bs.toByteArrayBudgeted(nil)
-	if err != nil {
-		return []any{}
-	}
-	return out
 }
 
 func (bs *painlessBitSet) toByteArrayBudgeted(budget *evalBudget) ([]any, error) {
@@ -3389,14 +3334,6 @@ func (bs *painlessBitSet) toByteArrayBudgeted(budget *evalBudget) ([]any, error)
 		}
 	}
 	return out, nil
-}
-
-func (bs *painlessBitSet) toLongArray() []any {
-	out, err := bs.toLongArrayBudgeted(nil)
-	if err != nil {
-		return []any{}
-	}
-	return out
 }
 
 func (bs *painlessBitSet) toLongArrayBudgeted(budget *evalBudget) ([]any, error) {
@@ -6631,6 +6568,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
 					return nil, err
 				}
+			} else if len(path) >= 2 {
+				if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isSameMapR87(tm, params) {
+					if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[len(path)-1]), "modify"); err != nil {
+						return nil, err
+					}
+				}
 			}
 			curVal := resolveParamPath(params, path)
 			nextVal, prevVal := applyIncDecRound57Painless(curVal, op == "++", declType)
@@ -8273,6 +8216,11 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								if err := checkMutableAtPathPainless(budget, params, parentPath); err != nil {
 									return nil, err
 								}
+								if tm, ok := resolveParamPath(params, parentPath).(map[string]any); ok && isSameMapR87(tm, params) && kVal != nil {
+									if err := rejectInternalParamsKeyR87(FormatValueSafe(kVal), "remove"); err != nil {
+										return nil, err
+									}
+								}
 								removed := removeKeyValueAtPath(params, parentPath, kVal, vVal)
 								syncLocalVarAlias(sourceMap, params, rootVar)
 								return removed, nil
@@ -8338,6 +8286,11 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if _, exists := params[rootVar]; exists {
 							if err := checkMutableAtPathPainless(budget, params, parentPath); err != nil {
 								return nil, err
+							}
+							if tm, ok := resolveParamPath(params, parentPath).(map[string]any); ok && isSameMapR87(tm, params) && argVal != nil {
+								if err := rejectInternalParamsKeyR87(FormatValueSafe(argVal), "remove"); err != nil {
+									return nil, err
+								}
 							}
 							removed, err := removeKeyOrIndexAtPathRound59(params, parentPath, argVal, argExpr, params, budget)
 							if err != nil {
@@ -8900,6 +8853,13 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								return nil, err
 							}
 							if isSubMap {
+								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && isSameMapR87(tm, params) {
+									for k := range subMap {
+										if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
+											return nil, err
+										}
+									}
+								}
 								putAllAtPath(params, targetPath, subMap)
 								syncLocalVarAlias(sourceMap, params, rootVar)
 							}
@@ -8992,6 +8952,11 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								fullKeyPath := append(targetPath, encKey)
 								var prev any
 								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && tm != nil {
+									if isSameMapR87(tm, params) {
+										if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
+											return nil, err
+										}
+									}
 									prev = tm[keyStr]
 									tm[keyStr] = vVal
 								} else {
@@ -9098,6 +9063,11 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								fullKeyPath := append(targetPath, encKey)
 								var prev any
 								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && tm != nil {
+									if isSameMapR87(tm, params) {
+										if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
+											return nil, err
+										}
+									}
 									var hasPrev bool
 									prev, hasPrev = tm[keyStr]
 									if !hasPrev || prev == nil {
@@ -17158,20 +17128,61 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if err != nil {
 				return nil, err
 			}
-			if nf, okN := toFloat64(a0); okN {
-				certainty := int(nf)
-				if certainty <= 0 {
+			var nf float64
+			var okN bool
+			switch fv := a0.(type) {
+			case float64:
+				nf, okN = fv, true
+			case float32:
+				nf, okN = float64(fv), true
+			default:
+				nf, okN = toFloat64(a0)
+			}
+			if okN {
+				if math.IsNaN(nf) {
+					return nil, &painlessExceptionError{
+						exType:  "IllegalArgumentException",
+						message: "BigInteger.isProbablePrime certainty must not be NaN",
+					}
+				}
+				if nf <= 0 {
 					return true, nil
 				}
 				if bi.val.Sign() <= 0 {
 					return false, nil
 				}
-				reps := (certainty + 1) / 2
-				if reps < 1 {
-					reps = 1
+				const maxPainlessModPowBitsR81 = 4096
+				if bi.val.BitLen() > maxPainlessModPowBitsR81 {
+					return nil, &painlessExceptionError{
+						exType:  "IllegalArgumentException",
+						message: fmt.Sprintf("BigInteger.isProbablePrime operand exceeds maximum %d bits", maxPainlessModPowBitsR81),
+					}
 				}
-				if reps > 50 {
+				var reps int
+				if nf >= 100 {
 					reps = 50
+				} else {
+					certainty := int(nf)
+					if certainty <= 0 {
+						return true, nil
+					}
+					reps = (certainty + 1) / 2
+					if reps < 1 {
+						reps = 1
+					}
+					if reps > 50 {
+						reps = 50
+					}
+				}
+				if params != nil {
+					if budget, okB := params["__eval_budget"].(*evalBudget); okB && budget != nil {
+						chargeSteps := reps * (1 + bi.val.BitLen()/64)
+						for c := 0; c < chargeSteps; c++ {
+							if bErr := budget.step(); bErr != nil {
+								return nil, bErr
+							}
+						}
+					}
 				}
 				return bi.val.ProbablyPrime(reps), nil
 			}

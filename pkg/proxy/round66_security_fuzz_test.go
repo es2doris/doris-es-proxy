@@ -71,12 +71,23 @@ func FuzzStrictNereidsSQLGuards(f *testing.F) {
 	f.Add(`SELECT _id FROM db.tbl WHERE JSON_TYPE(json_extract(_source, '$."a"')) = 'STRING'`)
 	f.Add(`SELECT _id FROM db.tbl WHERE CAST(CONV('FF', 16, 10) AS LARGEINT) = 255`)
 	f.Add(`SELECT _id FROM db.tbl WHERE JSON_EXISTS_PATH(_doc, '$.a')`)
+	f.Add(`SELECT 'ΐΐ', CONV('FF', 16, 10) & 1`)
+	f.Add(`SELECT 'ﬀſⱥ', JSON_TYPE(x)`)
 
 	f.Fuzz(func(t *testing.T, sqlStr string) {
 		if len(sqlStr) > 16384 {
 			sqlStr = sqlStr[:16384]
 		}
 		_ = checkStrictNereidsSQLTypesR63Mem(sqlStr)
+		if checkStrictNereidsSQLTypesR63Mem(`SELECT 'ΐ', CONV('FF', 16, 10) & 1`) == nil {
+			t.Fatal("expected unwrapped CONV(...) & 1 to be rejected")
+		}
+		if checkStrictNereidsSQLTypesR63Mem(`SELECT 'ﬀ', JSON_TYPE(x)`) == nil {
+			t.Fatal("expected 1-arg JSON_TYPE(x) to be rejected")
+		}
+		if err := checkStrictNereidsSQLTypesR63Mem(`SELECT CAST(CONV('FF', 16, 10) AS BIGINT) & 1`); err != nil {
+			t.Fatalf("expected CAST(CONV(...)) & 1 to pass, got %v", err)
+		}
 	})
 }
 

@@ -1542,6 +1542,9 @@ func (t *Transpiler) compileBool(b *esast.BoolQuery, scoring bool, nctx *nestedC
 }
 
 func effectiveDorisScalarType(b schema.FieldBinding) schema.DorisScalarType {
+	if b.DorisType == schema.DorisLargeIntArray {
+		return schema.DorisLargeInt
+	}
 	if b.DorisType != schema.DorisString && b.DorisType != schema.DorisVarchar && b.DorisType != schema.DorisVariant {
 		return b.DorisType
 	}
@@ -2433,8 +2436,9 @@ func (t *Transpiler) compileMatchFieldWithAnalyzer(
 		}
 	}
 
-	// Inside nested `array_exists(_el -> ...)` lambdas or on untokenized array / dynamic variant / unindexed doc-values columns, use projection-safe matching.
-	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || (b.Kind == schema.StorageDynamicVariant && field != "_all_text" && field != "*") {
+	// Inside nested `array_exists(_el -> ...)` lambdas or on untokenized array / dynamic variant / unindexed doc-values / non-text columns, use projection-safe matching.
+	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield ||
+		((b.Kind == schema.StorageDynamicVariant || b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text" && field != "*") {
 		return CompiledQuery{WhereSQL: scorePred, SafeWhereSQL: scorePred, ScoreSQL: score, UsesFulltextMatch: false}
 	}
 
@@ -2590,8 +2594,9 @@ func (t *Transpiler) compileMatchPhraseField(
 				return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: sc}
 			}
 			if nctx != nil || b.NotIndexed || b.ESType == "search_as_you_type" || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant ||
+				((b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text") ||
 				((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(toks)) ||
-				(slop == 0 && strings.Contains(queryStr, "~")) {
+				strings.Contains(queryStr, "~") {
 				cp.UsesFulltextMatch = false
 				return cp
 			}
@@ -2629,8 +2634,9 @@ func (t *Transpiler) compileMatchPhraseField(
 	effAn := effectiveFieldSearchAnalyzer(b)
 	pToks := TokenizeByAnalyzer(queryStr, effAn)
 	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant ||
+		((b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text") ||
 		((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(pToks)) ||
-		(slop == 0 && strings.Contains(queryStr, "~")) {
+		strings.Contains(queryStr, "~") {
 		return CompiledQuery{WhereSQL: scorePred, SafeWhereSQL: scorePred, ScoreSQL: score, UsesFulltextMatch: false}
 	}
 	col := t.sqlColumnRef(field, false, nil)

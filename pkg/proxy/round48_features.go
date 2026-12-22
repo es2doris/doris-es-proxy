@@ -164,7 +164,7 @@ func classifyInnerScriptExceptionRound60(msg string) (string, string) {
 		"pattern_syntax_exception",
 		"date_time_parse_exception",
 	}
-	lower := strings.ToLower(msg)
+	lower := asciiLowerSQLR90(msg)
 	for _, p := range prefixes {
 		if idx := strings.Index(lower, p+":"); idx >= 0 {
 			reason := strings.TrimSpace(msg[idx+len(p)+1:])

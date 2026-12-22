@@ -717,7 +717,7 @@ func TestRound80TopF2_SecurityAPIAndEcosystemParity(t *testing.T) {
 	if rec := r80TopF2Req(t, h, http.MethodPost, "/_security/api_key/_grant", `{"grant_type":"access_token","access_token":"opaque","client_authentication":{},"api_key":{"name":"k0"}}`, nil, nil); rec.Code != 403 && rec.Code != 400 {
 		t.Fatalf("api_key grant client_authentication: %d", rec.Code)
 	}
-	if rec := r80TopF2Req(t, h, http.MethodPost, "/_security/api_key/_grant", `{"grant_type":"access_token","access_token":"`+accTok+`","api_key":{"name":"k_oauth"}}`, nil, nil); rec.Code != 200 {
+	if rec := r80TopF2Req(t, h, http.MethodPost, "/_security/api_key/_grant", `{"grant_type":"access_token","access_token":"`+accTok+`","api_key":{"name":"k_oauth"}}`, adminP, nil); rec.Code != 200 {
 		t.Fatalf("api_key grant oauth2 token: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := r80TopF2Req(t, h, http.MethodPost, "/_security/api_key/_grant", `{"grant_type":"access_token","access_token":"`+svcTok+`","api_key":{"name":"k_svc"}}`, nil, nil); rec.Code != 200 {

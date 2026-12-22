@@ -614,6 +614,12 @@ func FuzzRound76RBACRouteClassify(f *testing.F) {
 		}
 		req = req.WithContext(context.WithValue(req.Context(), securityPrincipalCtxKeyR67{}, p))
 		rec := httptest.NewRecorder()
-		_ = s.checkDynamicRBACR67(rec, req, p)
+		allowed := s.checkDynamicRBACR67(rec, req, p)
+		if !allowed && rec.Code != http.StatusForbidden {
+			t.Fatalf("denied RBAC for %s %s (priv=%q) returned %d, want 403", method, rawPath, priv, rec.Code)
+		}
+		if allowed && priv == "read" && ((method == http.MethodDelete && rawPath == "/idx_a") || (method == http.MethodPut && rawPath == "/_cluster/settings")) {
+			t.Fatalf("read-only privilege unexpectedly allowed %s %s", method, rawPath)
+		}
 	})
 }

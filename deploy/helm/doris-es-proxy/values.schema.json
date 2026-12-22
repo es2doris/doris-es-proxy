@@ -29,8 +29,8 @@
         "httpEndpoint": { "type": "string" },
         "dsn": { "type": "string" },
         "dsnParams": { "type": "string" },
-        "readTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
-        "writeTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "readTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$" },
+        "writeTimeout": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$" },
         "database": { "type": "string" },
         "user": { "type": "string" },
         "password": { "type": "string" },
@@ -43,7 +43,7 @@
         "storeRowColumn": { "type": ["boolean", "null"] },
         "vectorANN": { "type": "string", "enum": ["off", "auto", "hnsw", "ivf"] },
         "vectorANNIVFNList": { "type": "integer", "minimum": 1 },
-        "seqFlushInterval": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "seqFlushInterval": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$" },
         "tableKeyModel": { "type": "string", "enum": ["", "unique", "duplicate"] },
         "autoPartitionInterval": { "type": "string", "enum": ["", "hour", "day", "month", "year"] },
         "autoPartitionColumn": { "type": "string" },
@@ -55,7 +55,7 @@
         "repositoriesURLAllowedURLs": { "type": "string" },
         "maxOpenConns": { "type": "integer", "minimum": 1 },
         "maxIdleConns": { "type": "integer", "minimum": 0 },
-        "connMaxLifetime": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "connMaxLifetime": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$" },
         "streamLoadTimeout": { "type": "string", "pattern": "^(|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))*([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(ns|us|µs|μs|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))*)$" },
         "httpReadTimeout": { "type": "string", "pattern": "^(|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))*([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(ns|us|µs|μs|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))*)$" },
         "httpWriteTimeout": { "type": "string", "pattern": "^(|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))*([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(ns|us|µs|μs|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))*)$" },
@@ -64,7 +64,7 @@
         "autoPromote": { "type": "boolean" },
         "bulkCoalesceMs": { "type": "integer", "minimum": 0 },
         "bulkCoalesceBytes": { "type": "integer", "minimum": 0 },
-        "queryCacheTTL": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" },
+        "queryCacheTTL": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$" },
         "logSQL": { "type": "boolean" }
       }
     },
@@ -72,7 +72,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "interval": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$" }
+        "interval": { "type": "string", "pattern": "^(|0|([0-9]+(\\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$" }
       }
     },
     "shadow": {
@@ -124,8 +124,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
-        "interval": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
-        "scrapeTimeout": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
+        "interval": { "type": "string", "pattern": "^[1-9][0-9]*(ms|s|m|h)$" },
+        "scrapeTimeout": { "type": "string", "pattern": "^[1-9][0-9]*(ms|s|m|h)$" },
         "labels": { "type": "object" },
         "tlsConfig": {
           "type": "object",

@@ -94,6 +94,7 @@ jobs:
         with:
           subject-path: |
             dist/*.tar.gz
+            dist/charts/doris-es-proxy-*.tgz
             dist/checksums.txt
 
       - name: Publish GitHub Release (on tag push)
@@ -167,10 +168,3 @@ jobs:
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
           echo "${GHCR_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           helm push dist/charts/doris-es-proxy-*.tgz "oci://ghcr.io/${REPO_LOWER}/charts"
-
-      - name: Attest Helm Chart Provenance
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/charts/doris-es-proxy-*.tgz

@@ -412,6 +412,7 @@ func compileCatalogIndexDeltaR67(dorisDB string, e CatalogEntry) *catalogCompile
 	out.dorisLayoutFinalized = compiled.LayoutFinalized
 	out.dorisAutoPartitionInterval = metaEnv.DorisAutoPartitionInterval
 	out.dorisAutoPartitionColumn = metaEnv.DorisAutoPartitionColumn
+	out.dorisAutoPartitionDorisCol = metaEnv.DorisAutoPartitionDorisCol
 	out.dorisVectorANNActive = metaEnv.DorisVectorANNActive
 	out.dorisVectorNormalizeCosine = metaEnv.DorisVectorNormalizeCosine
 	out.dorisVectorANNMode = metaEnv.DorisVectorANNMode

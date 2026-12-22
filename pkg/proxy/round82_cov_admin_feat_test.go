@@ -485,8 +485,8 @@ func TestRound82Cov_AdminFeat_R61CrudIndices(t *testing.T) {
 	vecSchema := schema.CompileIndexSchema(s.dorisDB, "vec_r82", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{"emb": {Type: "dense_vector"}},
 	})
-	if _, err := s.shredDocumentAndPersistAutoDimsR61CRUD(context.Background(), "vec_r82", vecSchema, "v1", 1, false, json.RawMessage(`{"emb":[0.1,0.2,0.3]}`)); err != nil {
-		t.Fatalf("shredDocumentAndPersistAutoDimsR61CRUD failed: %v", err)
+	if _, _, err := s.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(context.Background(), "vec_r82", vecSchema, "v1", 1, false, json.RawMessage(`{"emb":[0.1,0.2,0.3]}`), ""); err != nil {
+		t.Fatalf("shredDocumentCopyOnWriteAutoDimsWithRoutingR71 failed: %v", err)
 	}
 
 	// checkIncludeTypeNameParamR61CRUD invalid bool (L918-921).

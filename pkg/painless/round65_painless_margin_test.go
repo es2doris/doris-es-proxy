@@ -396,29 +396,31 @@ func TestRound65_F27b_BigDecimalBigIntegerBoundsAndBitSet(t *testing.T) {
 	_ = bs1.setBit(70, true)
 	_ = bs2.setBit(70, true)
 	_ = bs2.setBit(130, true)
-	if !bs1.intersects(bs2) || bs1.length() != 71 || bs1.size() < 128 {
-		t.Fatalf("unexpected BitSet state: intersects=%v len=%d size=%d", bs1.intersects(bs2), bs1.length(), bs1.size())
+	intersects, _ := bs1.intersectsBudgeted(bs2, nil)
+	bs1Len, _ := bs1.lengthBudgeted(nil)
+	if !intersects || bs1Len != 71 || bs1.size() < 128 {
+		t.Fatalf("unexpected BitSet state: intersects=%v len=%d size=%d", intersects, bs1Len, bs1.size())
 	}
-	if ncb, err := bs1.nextClearBit(70); err != nil || ncb != 71 {
+	if ncb, err := bs1.nextClearBitBudgeted(70, nil); err != nil || ncb != 71 {
 		t.Fatalf("unexpected nextClearBit(70): (%d, %v)", ncb, err)
 	}
-	if psb, err := bs1.previousSetBit(69); err != nil || psb != 10 {
+	if psb, err := bs1.previousSetBitBudgeted(69, nil); err != nil || psb != 10 {
 		t.Fatalf("unexpected previousSetBit(69): (%d, %v)", psb, err)
 	}
-	if pcb, err := bs1.previousClearBit(10); err != nil || pcb != 9 {
+	if pcb, err := bs1.previousClearBitBudgeted(10, nil); err != nil || pcb != 9 {
 		t.Fatalf("unexpected previousClearBit(10): (%d, %v)", pcb, err)
 	}
-	if _, err := bs1.previousSetBit(-2); err == nil {
+	if _, err := bs1.previousSetBitBudgeted(-2, nil); err == nil {
 		t.Fatalf("expected negative previousSetBit error")
 	}
-	if _, err := bs1.previousClearBit(-2); err == nil {
+	if _, err := bs1.previousClearBitBudgeted(-2, nil); err == nil {
 		t.Fatalf("expected negative previousClearBit error")
 	}
-	_ = bs1.or(bs2)
-	bs1.and(bs2)
-	_ = bs1.xor(newPainlessBitSet())
-	bs1.andNot(bs2)
-	_ = bs1.toByteArray()
+	_ = bs1.orBudgeted(bs2, nil)
+	_ = bs1.andBudgeted(bs2, nil)
+	_ = bs1.xorBudgeted(newPainlessBitSet(), nil)
+	_ = bs1.andNotBudgeted(bs2, nil)
+	_, _ = bs1.toByteArrayBudgeted(nil)
 	if res, err := Eval(nil, `
 		BitSet a = new BitSet();
 		a.set(1); a.set(5); a.set(7);

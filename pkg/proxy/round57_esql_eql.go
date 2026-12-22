@@ -1484,7 +1484,13 @@ func (s *Server) executeESQLExtraStageWithBody(
 		if !isIPPolicyField {
 			s.mu.RLock()
 			for _, sIdx := range srcIndices {
-				if sch := s.indices[s.resolveIndexName(sIdx)]; sch != nil {
+				resolvedName := sIdx
+				if _, okIdx := s.indices[resolvedName]; !okIdx {
+					if targets, okA := s.aliases[sIdx]; okA && len(targets) > 0 {
+						resolvedName = targets[0]
+					}
+				}
+				if sch := s.indices[resolvedName]; sch != nil {
 					if fm, okF := sch.Fields[policyMatchField]; okF {
 						etLow := strings.ToLower(fm.ESType)
 						if etLow == "ip" || etLow == "ip_range" {

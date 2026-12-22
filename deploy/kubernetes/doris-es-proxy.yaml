@@ -50,7 +50,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: doris-es-proxy
-          image: ghcr.io/es2doris/doris-es-proxy:v0.45.0
+          image: ghcr.io/es2doris/doris-es-proxy:v0.46.0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -93,13 +93,13 @@ spec:
             - name: DORIS_MAX_OPEN_CONNS
               value: "50"
             - name: DORIS_MAX_IDLE_CONNS
-              value: "25"
+              value: "10"
             - name: DORIS_CONN_MAX_LIFETIME
               value: "5m"
             - name: DORIS_STREAM_LOAD_TIMEOUT
               value: "60s"
             - name: HTTP_READ_TIMEOUT
-              value: "30s"
+              value: "60s"
             - name: HTTP_WRITE_TIMEOUT
               value: "120s"
             - name: HTTP_IDLE_TIMEOUT

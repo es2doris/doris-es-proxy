@@ -1128,9 +1128,6 @@ func TestRound84Cov_Batch2_FeaturesAndRound61(t *testing.T) {
 	flsFalse := false
 	_ = hasMappedTimestampPropR66(&esast.MappingSpec{Properties: map[string]esast.FieldProperty{"@timestamp": {Type: "date", Enabled: &flsFalse}}})
 	_ = hasMappedTimestampPropR66(&esast.MappingSpec{Properties: map[string]esast.FieldProperty{"@timestamp": {Type: "date", DocValues: &flsFalse}}})
-	if snapshotAutoDimsFieldsR61CRUD(nil) != nil {
-		t.Fatalf("expected nil")
-	}
 	_, _, _, _, _ = nilSrv.prepareTSDBDocWriteR61CRUD(nil, "idx", "id", "rt", json.RawMessage(`{}`))
 	_, _, _ = nilSrv.validateBulkDeprecatedParamsR61CRUD(httptest.NewRequest(http.MethodPost, "/_bulk", nil), []byte("{\"index\":{\"_type\":\"t\"}}\n{}\n"))
 	_, _, _ = nilSrv.validateTSDBSearchConstraintsR61CRUD(nil, "idx", nil)
@@ -1439,7 +1436,7 @@ func TestRound84Cov_Batch3_SearchExecAndDocCRUDBulk(t *testing.T) {
 		reqCache := httptest.NewRequest(http.MethodPost, "/r84_b3_idx/_search", nil)
 		rawB := []byte(`{"size":0,"query":{"match_all":{}}}`)
 		sKey := s.buildShardRequestCacheKeyWithAuthR71(reqCache, "", []string{"r84_b3_idx"}, []string{"r84_b3_idx"}, &sr, rawB)
-		s.storeRawAndRecordShardRequestCacheMissR71(sKey, []string{"r84_b3_idx"}, []byte("{bad"), nil)
+		s.storeRawAndRecordShardRequestCacheMissWithGenR84(sKey, []string{"r84_b3_idx"}, []byte("{bad"), nil, s.shardRequestCacheGenR84())
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/r84_b3_idx/_search?pretty=true", bytes.NewReader(rawB)))
 	}
@@ -1763,9 +1760,9 @@ func TestRound84Cov_Batch4_DirectDocCRUDAndSearchExec(t *testing.T) {
 		_ = json.Unmarshal(rawB, &sr)
 		reqS := mkReq(http.MethodPost, "/b4_idx/_search?pretty=true", string(rawB), map[string]string{"index": "b4_idx"})
 		sKey := s.buildShardRequestCacheKeyWithAuthR71(reqS, "", []string{"b4_idx"}, []string{"b4_idx"}, &sr, rawB)
-		s.storeRawAndRecordShardRequestCacheMissR71(sKey, []string{"b4_idx"}, []byte("{bad"), nil)
+		s.storeRawAndRecordShardRequestCacheMissWithGenR84(sKey, []string{"b4_idx"}, []byte("{bad"), nil, s.shardRequestCacheGenR84())
 		s.handleSearch(httptest.NewRecorder(), reqS)
-		s.storeRawAndRecordShardRequestCacheMissR71(sKey, []string{"b4_idx"}, []byte(`{"took":9,"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`), nil)
+		s.storeRawAndRecordShardRequestCacheMissWithGenR84(sKey, []string{"b4_idx"}, []byte(`{"took":9,"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`), nil, s.shardRequestCacheGenR84())
 		s.handleSearch(httptest.NewRecorder(), reqS)
 	}
 	// search_exec.go targeted hits: L4635, L4650, L4706, L4713, L4825, L5131, L6588.

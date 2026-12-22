@@ -2682,6 +2682,7 @@ type PipelineAggSpec struct {
 	GapPolicy   string   `json:"gap_policy,omitempty"`
 	Format      string   `json:"format,omitempty"`
 	Sigma       *float64 `json:"sigma,omitempty"`
+	Unit        string   `json:"unit,omitempty"`
 }
 
 func (p *PipelineAggSpec) UnmarshalJSON(data []byte) error {

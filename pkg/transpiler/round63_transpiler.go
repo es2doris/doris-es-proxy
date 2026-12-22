@@ -105,10 +105,10 @@ func sqlRuntimeSourceJSONTypeIsArrayExpr(field string) string {
 
 // sqlRuntimeSourceDateMillisExpr coerces a scalar runtime string expression `scalarStr` to
 // epoch milliseconds (`BIGINT`) under Doris 4.1.3 `enable_strict_cast = true` using `TRY_CAST`
-// and `DATETIMEV2(6)` so fractional milliseconds are preserved without `ERROR 1105` (`C-08`).
+// and `DATETIMEV2(6)` so fractional milliseconds and trailing timezone offsets are preserved without `ERROR 1105` (`C-08`).
 func sqlRuntimeSourceDateMillisExpr(scalarStr string) string {
-	noZ := fmt.Sprintf("REPLACE(REPLACE(%s, 'Z', ''), 'z', '')", scalarStr)
-	dt6 := fmt.Sprintf("TRY_CAST(REPLACE(SUBSTRING(%s, 1, 26), 'T', ' ') AS DATETIMEV2(6))", noZ)
+	clamped := fmt.Sprintf("REGEXP_REPLACE(%s, '(\\\\.[0-9]{6})[0-9]+', '$1')", scalarStr)
+	dt6 := fmt.Sprintf("TRY_CAST(REPLACE(%s, 'T', ' ') AS DATETIMEV2(6))", clamped)
 	isoMillis := fmt.Sprintf(
 		"CAST(CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000 + CAST(FLOOR(MICROSECOND(%s) / 1000.0) AS BIGINT) AS BIGINT)",
 		dt6, dt6,
@@ -119,11 +119,11 @@ func sqlRuntimeSourceDateMillisExpr(scalarStr string) string {
 // sqlRuntimeSourceDateNanosExpr coerces a scalar runtime string expression `scalarStr` to
 // epoch nanoseconds (`BIGINT`) under Doris 4.1.3 `enable_strict_cast = true` (`C-08`).
 func sqlRuntimeSourceDateNanosExpr(scalarStr string) string {
-	noZ := fmt.Sprintf("REPLACE(REPLACE(%s, 'Z', ''), 'z', '')", scalarStr)
-	dt6 := fmt.Sprintf("TRY_CAST(REPLACE(SUBSTRING(%s, 1, 26), 'T', ' ') AS DATETIMEV2(6))", noZ)
+	clamped := fmt.Sprintf("REGEXP_REPLACE(%s, '(\\\\.[0-9]{6})[0-9]+', '$1')", scalarStr)
+	dt6 := fmt.Sprintf("TRY_CAST(REPLACE(%s, 'T', ' ') AS DATETIMEV2(6))", clamped)
 	subNanoTail := fmt.Sprintf(
-		"COALESCE(TRY_CAST(RPAD(REGEXP_EXTRACT(SUBSTRING(%s, 27, 3), '^([0-9]{1,3})', 1), 3, '0') AS BIGINT), 0)",
-		noZ,
+		"COALESCE(TRY_CAST(RPAD(REGEXP_EXTRACT(%s, '\\\\.[0-9]{6}([0-9]{1,3})', 1), 3, '0') AS BIGINT), 0)",
+		scalarStr,
 	)
 	isoNanos := fmt.Sprintf(
 		"CAST(CAST(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', DATE_TRUNC(%s, 'second')) AS BIGINT) * 1000000000 + CAST(MICROSECOND(%s) AS BIGINT) * 1000 + %s AS BIGINT)",

@@ -2590,7 +2590,11 @@ func (t *Transpiler) compileGeoShape(gs *esast.GeoShapeQuery, scoring bool, nctx
 			}
 		}
 		if rel == "CONTAINS" && radiusMeters > 0 {
-			return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+			if b.ESType != "geo_shape" && b.ESType != "shape" {
+				return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+			}
+			w := t.compileExistsPredicate(gs.Field, nctx)
+			return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: scoreSQL}
 		}
 		cLonStr := strconv.FormatFloat(cLon, 'f', -1, 64)
 		cLatStr := strconv.FormatFloat(cLat, 'f', -1, 64)
@@ -2609,7 +2613,11 @@ func (t *Transpiler) compileGeoShape(gs *esast.GeoShapeQuery, scoring bool, nctx
 		polys := extractGeoShapePolygons(gs.Shape["coordinates"], shapeType)
 		if len(polys) > 0 {
 			if rel == "CONTAINS" {
-				return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+				if b.ESType != "geo_shape" && b.ESType != "shape" {
+					return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+				}
+				w := t.compileExistsPredicate(gs.Field, nctx)
+				return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: scoreSQL}
 			}
 			posWhere := t.evalGeoPointPredForFieldWithRelationR63(gs.Field, rel, nctx, func(latExpr, lonExpr string) string {
 				var polyPreds []string

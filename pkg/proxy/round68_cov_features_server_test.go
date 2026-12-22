@@ -243,7 +243,7 @@ func TestRound68CovFS_BM25CacheAndSQLBackendRawDoc(t *testing.T) {
 	if _, ok := nilCache.get("k", time.Now()); ok {
 		t.Fatalf("expected false from nil get")
 	}
-	nilCache.put("k", map[string]*transpiler.BM25FieldTermStats{"f": {TotalDocs: 1}}, time.Now())
+	nilCache.putWithGen("k", map[string]*transpiler.BM25FieldTermStats{"f": {TotalDocs: 1}}, time.Now(), 0, false)
 
 	var nilSQLBE *DorisSQLBackend
 	nilSQLBE.SetAlwaysProjectRawDoc(true)
@@ -254,7 +254,7 @@ func TestRound68CovFS_BM25CacheAndSQLBackendRawDoc(t *testing.T) {
 	now := time.Now()
 	c.ttl = 0
 	c.overCapTTL = 0
-	c.put("empty", nil, now)
+	c.putWithGen("empty", nil, now, 0, false)
 	sampleStats := map[string]*transpiler.BM25FieldTermStats{
 		"nil_entry": nil,
 		"col_a":     {TotalDocs: 10, AvgDL: 2.5, TermDocFreq: map[string]int64{"go": 3}},
@@ -268,11 +268,11 @@ func TestRound68CovFS_BM25CacheAndSQLBackendRawDoc(t *testing.T) {
 		c.overCap[fmt.Sprintf("oc_%d", i)] = bm25OverRowCapEntryR67{totalRows: int64(i + 1), expiresAt: now.Add(time.Minute)}
 	}
 	// Evicts expired entries first, then triggers full reset when still >= cap.
-	c.put("new_k1", sampleStats, now)
+	c.putWithGen("new_k1", sampleStats, now, 0, false)
 	for i := 0; i < maxBM25CacheEntriesR67; i++ {
 		c.entries[fmt.Sprintf("full_%d", i)] = bm25CacheEntryR67{stats: sampleStats, expiresAt: now.Add(time.Minute)}
 	}
-	c.put("new_k2", sampleStats, now)
+	c.putWithGen("new_k2", sampleStats, now, 0, false)
 	c.markOverRowCapWithGen("new_oc", 999, now, 0, false)
 	if len(c.overCap) != 1 || len(c.entries) != 1 {
 		t.Fatalf("expected cache eviction reset, got entries=%d overCap=%d", len(c.entries), len(c.overCap))

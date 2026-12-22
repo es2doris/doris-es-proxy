@@ -1002,7 +1002,7 @@ func TestRound67TopUpFeat_SecurityAPIOAuth2ProfilesSAMLQueryDSL(t *testing.T) {
 
 	// Role + User + Privileges + Password + Enable/Disable + Clear Cache
 	mustR67TFHTTP(t, srv, http.MethodPut, "/_security/role/r67_role", `{
-		"cluster": ["monitor"],
+		"cluster": ["monitor", "manage_own_api_key"],
 		"indices": [{"names": ["logs-*"], "privileges": ["read"]}],
 		"applications": [{"application": "kibana-*", "privileges": ["all"], "resources": ["*"]}],
 		"run_as": ["other_u"]

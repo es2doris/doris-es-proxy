@@ -421,8 +421,8 @@ func TestRound87CovC_R61CRUD_DeleteIndexAutoDimsAndHelpers(t *testing.T) {
 			"vec": {Type: "dense_vector"},
 		},
 	})
-	if _, err := srv.shredDocumentAndPersistAutoDimsR61CRUD(ctx, "r87_autodim", vecSch, "1", 1, false, json.RawMessage(`{"vec":[1.0,2.0,3.0]}`)); err != nil {
-		t.Fatalf("shredDocumentAndPersistAutoDimsR61CRUD failed: %v", err)
+	if _, _, err := srv.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(ctx, "r87_autodim", vecSch, "1", 1, false, json.RawMessage(`{"vec":[1.0,2.0,3.0]}`), ""); err != nil {
+		t.Fatalf("shredDocumentCopyOnWriteAutoDimsWithRoutingR71 failed: %v", err)
 	}
 
 	// computeDocIgnoredFieldsR61CRUD (L3342-3358).

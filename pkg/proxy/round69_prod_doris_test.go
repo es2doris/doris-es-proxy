@@ -436,9 +436,9 @@ func TestRound69_CatalogSyncer_PropsLookbackAndShardCacheTTL(t *testing.T) {
 
 	// Peer index_seq_state advance invalidates BM25 cache and query cache.
 	bm25Key := bm25TablePrefixR67("es_db", scB.DorisTable) + "key"
-	srvB.bm25Cache.put(bm25Key, map[string]*transpiler.BM25FieldTermStats{
+	srvB.bm25Cache.putWithGen(bm25Key, map[string]*transpiler.BM25FieldTermStats{
 		"f": {TotalDocs: 1, AvgDL: 1, TermDocFreq: map[string]int64{"a": 1}},
-	}, time.Now())
+	}, time.Now(), 0, false)
 	srvB.queryCache.Put([]string{"synced_props"}, &esast.SearchRequest{}, map[string]any{"took": 1})
 	_ = mb.UpsertCatalogEntry(context.Background(), "es_db", CatalogEntry{
 		EntityType:     "index_seq_state",

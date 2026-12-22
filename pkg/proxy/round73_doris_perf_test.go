@@ -324,10 +324,10 @@ func TestRound73_QueryCachePrefixInvalidationAndRawFastPath(t *testing.T) {
 	qc.PutWithMetaForAuth([]string{"idx_b"}, req, "scope", map[string]any{"took": 2}, nil)
 
 	qc.InvalidateIndices("idx_a")
-	if _, _, hit := qc.GetRawWithMetaForAuth([]string{"idx_a\x00af:{\"term\":{\"k\":1}}"}, req, "scope"); hit {
+	if _, _, hit := qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx_a\x00af:{\"term\":{\"k\":1}}"}, req, "scope", nil)); hit {
 		t.Fatalf("expected idx_a alias-filtered entry to be invalidated")
 	}
-	if rawB, _, hitB := qc.GetRawWithMetaForAuth([]string{"idx_b"}, req, "scope"); !hitB || len(rawB) == 0 {
+	if rawB, _, hitB := qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams([]string{"idx_b"}, req, "scope", nil)); !hitB || len(rawB) == 0 {
 		t.Fatalf("expected idx_b cached raw JSON to remain warm")
 	}
 
@@ -498,8 +498,8 @@ func TestRound73_CatalogPersistenceSyncAndTargetedInvalidation(t *testing.T) {
 	srv2.queryCache.PutWithMetaForAuth([]string{"idx_b"}, searchReq, "s", map[string]any{"idx": "b"}, nil)
 	rawA, _ := json.Marshal(map[string]any{"idx": "a"})
 	rawB, _ := json.Marshal(map[string]any{"idx": "b"})
-	srv2.storeRawAndRecordShardRequestCacheMissR71("k_a", []string{"idx_a"}, rawA, nil)
-	srv2.storeRawAndRecordShardRequestCacheMissR71("k_b", []string{"idx_b"}, rawB, nil)
+	srv2.storeRawAndRecordShardRequestCacheMissWithGenR84("k_a", []string{"idx_a"}, rawA, nil, srv2.shardRequestCacheGenR84())
+	srv2.storeRawAndRecordShardRequestCacheMissWithGenR84("k_b", []string{"idx_b"}, rawB, nil, srv2.shardRequestCacheGenR84())
 
 	_ = sharedBE.UpsertCatalogEntry(context.Background(), "es_cat", CatalogEntry{
 		EntityType:     "index_seq_state",
@@ -510,10 +510,10 @@ func TestRound73_CatalogPersistenceSyncAndTargetedInvalidation(t *testing.T) {
 	if err := srv2.catalogSyncer.Sync(context.Background()); err != nil {
 		t.Fatalf("incremental Sync failed: %v", err)
 	}
-	if _, _, hitA := srv2.queryCache.GetRawWithMetaForAuth([]string{"idx_a"}, searchReq, "s"); hitA {
+	if _, _, hitA := srv2.queryCache.GetRawByDigestWithMeta(srv2.queryCache.BuildKeyDigestForAuthWithParams([]string{"idx_a"}, searchReq, "s", nil)); hitA {
 		t.Fatalf("expected idx_a queryCache entry invalidated on index_seq_state update")
 	}
-	if _, _, hitB := srv2.queryCache.GetRawWithMetaForAuth([]string{"idx_b"}, searchReq, "s"); !hitB {
+	if _, _, hitB := srv2.queryCache.GetRawByDigestWithMeta(srv2.queryCache.BuildKeyDigestForAuthWithParams([]string{"idx_b"}, searchReq, "s", nil)); !hitB {
 		t.Fatalf("expected unrelated idx_b queryCache entry preserved on idx_a seq_state update")
 	}
 	if _, _, sHitA := srv2.lookupAndRecordShardRequestCacheRawR77("k_a", nil); sHitA {

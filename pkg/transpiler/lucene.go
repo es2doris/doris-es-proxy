@@ -170,15 +170,16 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 			_, b := t.resolveFieldInNestedCtx(fname, false, nctx)
 			return schema.IsTextLikeESType(b.ESType)
 		}
-		flags.isWhitespaceField = func(fname string) bool {
-			if strings.EqualFold(flags.analyzer, "whitespace") {
+		flags.isCaseSensitiveWildcardField = func(fname string) bool {
+			if strings.EqualFold(flags.analyzer, "whitespace") || strings.EqualFold(flags.analyzer, "keyword") {
 				return true
 			}
-			if strings.HasSuffix(fname, ".keyword") {
-				return false
-			}
 			_, b := t.resolveFieldInNestedCtx(fname, false, nctx)
-			return strings.EqualFold(effectiveFieldSearchAnalyzer(b), "whitespace")
+			effAn := effectiveFieldSearchAnalyzer(b)
+			isExactOrWS := strings.HasSuffix(fname, ".keyword") ||
+				b.ESType == "keyword" || b.ESType == "constant_keyword" || b.ESType == "wildcard" || b.ESType == "flattened" ||
+				strings.EqualFold(effAn, "whitespace") || strings.EqualFold(effAn, "keyword")
+			return isExactOrWS && !b.EffectiveLowercase(true)
 		}
 		flags.expandFields = func(pat string) []string {
 			exp := t.expandFieldPatternForContext(pat, nctx)
@@ -535,12 +536,10 @@ func (t *Transpiler) isDoris4SearchableField(fname string) bool {
 	if _, _, isRT := t.resolveScriptlessRuntimeField(fname); isRT {
 		return false
 	}
-	if t != nil && len(t.Opts.RuntimeMappings) > 0 {
-		clean := strings.TrimSuffix(strings.TrimSpace(fname), ".keyword")
-		if _, ok := t.Opts.RuntimeMappings[fname]; ok {
-			return false
-		}
-		if _, ok := t.Opts.RuntimeMappings[clean]; ok {
+	if t != nil {
+		trimmedRaw := strings.TrimSpace(fname)
+		stripped := strings.TrimSpace(strings.SplitN(fname, "^", 2)[0])
+		if isRuntimeShadowedR90(trimmedRaw, stripped, t.Opts.RuntimeMappings, t.Schema) {
 			return false
 		}
 	}
@@ -594,7 +593,7 @@ type simpleQueryFlags struct {
 	autoGenerateSynonymsPhraseQuery *bool
 	expandFields                    func(string) []string
 	isTextField                     func(string) bool
-	isWhitespaceField               func(string) bool
+	isCaseSensitiveWildcardField    func(string) bool
 	checkRegexLen                   func(string)
 }
 
@@ -1644,7 +1643,7 @@ func buildLuceneAtomQueryWithFlags(token, defaultField string, fields []string, 
 				var shoulds []esast.Query
 				for _, ef := range expFields {
 					fname, fBoost := splitLuceneBoost(ef)
-					ci := flags.isWhitespaceField == nil || !flags.isWhitespaceField(fname)
+					ci := flags.isCaseSensitiveWildcardField == nil || !flags.isCaseSensitiveWildcardField(fname)
 					shoulds = append(shoulds, esast.Query{
 						Wildcard: map[string]esast.WildcardEntry{
 							fname: {Value: rawWild, CaseInsensitive: ci, Boost: boost * fBoost, HasBoost: true},
@@ -1656,7 +1655,7 @@ func buildLuceneAtomQueryWithFlags(token, defaultField string, fields []string, 
 				}
 				return esast.Query{Bool: &esast.BoolQuery{Should: shoulds}}
 			}
-			ci := flags.isWhitespaceField == nil || !flags.isWhitespaceField(field)
+			ci := flags.isCaseSensitiveWildcardField == nil || !flags.isCaseSensitiveWildcardField(field)
 			return esast.Query{
 				Wildcard: map[string]esast.WildcardEntry{
 					field: {Value: rawWild, CaseInsensitive: ci, Boost: boost, HasBoost: true},
@@ -1908,7 +1907,7 @@ func buildLuceneAtomQueryWithFlags(token, defaultField string, fields []string, 
 					}
 					continue
 				}
-				ci := flags.isWhitespaceField == nil || !flags.isWhitespaceField(fname)
+				ci := flags.isCaseSensitiveWildcardField == nil || !flags.isCaseSensitiveWildcardField(fname)
 				shoulds = append(shoulds, esast.Query{
 					Wildcard: map[string]esast.WildcardEntry{
 						fname: {Value: rawWild, CaseInsensitive: ci, Boost: boost * fBoost, HasBoost: true},
@@ -1929,7 +1928,7 @@ func buildLuceneAtomQueryWithFlags(token, defaultField string, fields []string, 
 			}
 			return esast.Query{Exists: &esast.ExistsQuery{Field: defaultField}}
 		}
-		ci := flags.isWhitespaceField == nil || !flags.isWhitespaceField(defaultField)
+		ci := flags.isCaseSensitiveWildcardField == nil || !flags.isCaseSensitiveWildcardField(defaultField)
 		return esast.Query{
 			Wildcard: map[string]esast.WildcardEntry{
 				defaultField: {Value: rawWild, CaseInsensitive: ci, Boost: boost, HasBoost: true},

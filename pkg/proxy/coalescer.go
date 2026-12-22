@@ -1880,12 +1880,6 @@ func (qc *QueryResultCache) GetByDigestWithMeta(dk QueryCacheDigestKeyR80) (map[
 	return normalized, append([]string(nil), entry.unindexedFields...), true
 }
 
-// GetRawWithMetaForAuth looks up raw cached response bytes and unindexed fields
-// without JSON decode/re-encode overhead.
-func (qc *QueryResultCache) GetRawWithMetaForAuth(targets []string, req *esast.SearchRequest, authScope string) ([]byte, []string, bool) {
-	return qc.GetRawByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams(targets, req, authScope, nil))
-}
-
 // GetWithMetaForAuthWithParams looks up a cached search response isolated by auth scope, security epoch, and response-shaping URL parameters.
 func (qc *QueryResultCache) GetWithMetaForAuthWithParams(targets []string, req *esast.SearchRequest, authScope string, urlParams url.Values) (map[string]any, []string, bool) {
 	return qc.GetByDigestWithMeta(qc.BuildKeyDigestForAuthWithParams(targets, req, authScope, urlParams))

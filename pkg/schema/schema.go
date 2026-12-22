@@ -5039,12 +5039,7 @@ func matchDynamicTemplatePattern(pattern, candidate, matchPatternType string) bo
 		}
 		return re.MatchString(candidate)
 	}
-	reStr := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$"
-	re, err := saferegex.Compile(reStr)
-	if err != nil {
-		return false
-	}
-	return re.MatchString(candidate)
+	return matchGlobWildcard(pattern, candidate)
 }
 
 func matchesDynamicMappingType(rawMMT any, detectedType string) bool {

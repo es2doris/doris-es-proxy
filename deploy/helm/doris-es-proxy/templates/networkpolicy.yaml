@@ -57,15 +57,29 @@ spec:
         - protocol: TCP
           port: {{ .Values.doris.httpPort }}
         {{- if .Values.doris.httpEndpoint }}
-        {{- $epHostPort := urlParse .Values.doris.httpEndpoint }}
+        {{- $seenPorts := dict (printf "%d" (int .Values.doris.httpPort)) true }}
+        {{- range splitList "," .Values.doris.httpEndpoint }}
+        {{- $epRaw := trim . }}
+        {{- if $epRaw }}
+        {{- $epHostPort := urlParse $epRaw }}
         {{- $epPort := "" }}
         {{- if contains ":" $epHostPort.host }}
         {{- $epParts := splitList ":" $epHostPort.host }}
         {{- $epPort = last $epParts }}
+        {{- else if eq (lower $epHostPort.scheme) "https" }}
+        {{- $epPort = "443" }}
+        {{- else if eq (lower $epHostPort.scheme) "http" }}
+        {{- $epPort = "80" }}
         {{- end }}
-        {{- if and $epPort (ne (int $epPort) (int .Values.doris.httpPort)) }}
+        {{- if $epPort }}
+        {{- $epPortKey := printf "%d" (int $epPort) }}
+        {{- if not (hasKey $seenPorts $epPortKey) }}
+        {{- $_ := set $seenPorts $epPortKey true }}
         - protocol: TCP
           port: {{ int $epPort }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
         {{- end }}
         {{- end }}
         - protocol: TCP

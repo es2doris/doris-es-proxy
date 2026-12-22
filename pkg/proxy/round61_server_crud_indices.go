@@ -2118,7 +2118,7 @@ func (s *Server) handlePutMappingR61CRUD(w http.ResponseWriter, r *http.Request)
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 			return
 		}
-		if st, et, er := validateSemanticTextMappingSpecsR69(s, oldRaw, &spec); st != 0 {
+		if st, et, er := validateSemanticTextMappingSpecsLockedR69(s, oldRaw, &spec); st != 0 {
 			s.mu.RUnlock()
 			writeESError(w, st, et, er)
 			return
@@ -4725,52 +4725,6 @@ func hasMappedTimestampPropR66(m *esast.MappingSpec) bool {
 	}
 	t := strings.ToLower(strings.TrimSpace(fp.Type))
 	return t == "date" || t == "date_nanos"
-}
-
-func snapshotAutoDimsFieldsR61CRUD(idxSchema *schema.IndexSchema) map[string]bool {
-	if idxSchema == nil {
-		return nil
-	}
-	var out map[string]bool
-	for fPath, fb := range idxSchema.Fields {
-		if fb.AutoDims && fb.VectorDims == 0 {
-			if out == nil {
-				out = make(map[string]bool)
-			}
-			out[fPath] = true
-		}
-	}
-	return out
-}
-
-func (s *Server) shredDocumentAndPersistAutoDimsR61CRUD(
-	ctx context.Context,
-	indexName string,
-	idxSchema *schema.IndexSchema,
-	docID string,
-	nextVer int64,
-	isDelete bool,
-	docPayload json.RawMessage,
-) ([]byte, error) {
-	preAuto := snapshotAutoDimsFieldsR61CRUD(idxSchema)
-	shredded, err := schema.ShredDocument(idxSchema, docID, nextVer, isDelete, docPayload)
-	if err != nil {
-		return nil, err
-	}
-	if len(preAuto) > 0 && idxSchema != nil {
-		lockedAny := false
-		for fPath := range preAuto {
-			if fb, ok := idxSchema.Fields[fPath]; ok && !fb.AutoDims && fb.VectorDims > 0 {
-				lockedAny = true
-				break
-			}
-		}
-		if lockedAny {
-			s.persistIndex(ctx, indexName, idxSchema)
-			s.queryCache.InvalidateAll()
-		}
-	}
-	return shredded, nil
 }
 
 // prepareTSDBDocWriteR61CRUD validates TSDB write constraints (`ValidateTSDBDocID`, explicit routing rejection,

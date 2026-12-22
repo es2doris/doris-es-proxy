@@ -758,7 +758,7 @@ func TestRound89CovB_Round61CRUDIndicesAndScroll(t *testing.T) {
 	srv.mu.Lock()
 	srv.indices["r89b_vec"] = autoSc
 	srv.mu.Unlock()
-	if _, err := srv.shredDocumentAndPersistAutoDimsR61CRUD(context.Background(), "r89b_vec", autoSc, "v1", 1, false, json.RawMessage(`{"emb":[0.1,0.2,0.3]}`)); err != nil {
+	if _, _, err := srv.shredDocumentCopyOnWriteAutoDimsWithRoutingR71(context.Background(), "r89b_vec", autoSc, "v1", 1, false, json.RawMessage(`{"emb":[0.1,0.2,0.3]}`), ""); err != nil {
 		t.Fatalf("expected auto-dims shred success, got %v", err)
 	}
 

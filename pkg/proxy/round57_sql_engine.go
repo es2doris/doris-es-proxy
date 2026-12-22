@@ -1689,22 +1689,24 @@ func evalSQLScalarFunc(fn string, args []any) any {
 		return evalESQLFunc("ROUND", args)
 	case "ABS":
 		return evalESQLFunc("ABS", args)
+	case "LOCATE":
+		if len(args) < 2 || args[0] == nil || args[1] == nil {
+			return nil
+		}
+		// ES SQL defines LOCATE(substring, string [, start]); ES|QL defines LOCATE(string, substring [, start]).
+		swapped := make([]any, len(args))
+		copy(swapped, args)
+		swapped[0], swapped[1] = args[1], args[0]
+		return evalESQLFunc("LOCATE", swapped)
+	case "REPLACE":
+		if len(args) < 3 || args[0] == nil || args[1] == nil || args[2] == nil {
+			return nil
+		}
+		return strings.ReplaceAll(fmt.Sprint(args[0]), fmt.Sprint(args[1]), fmt.Sprint(args[2]))
 	case "FLOOR":
-		if len(args) == 0 || args[0] == nil {
-			return nil
-		}
-		if fv, ok := toESQLNumber(args[0]); ok {
-			return int64(math.Floor(fv))
-		}
-		return nil
+		return evalESQLFunc("FLOOR", args)
 	case "CEIL", "CEILING":
-		if len(args) == 0 || args[0] == nil {
-			return nil
-		}
-		if fv, ok := toESQLNumber(args[0]); ok {
-			return int64(math.Ceil(fv))
-		}
-		return nil
+		return evalESQLFunc("CEIL", args)
 	case "SQRT":
 		if len(args) == 0 || args[0] == nil {
 			return nil

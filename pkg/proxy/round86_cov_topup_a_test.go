@@ -278,7 +278,7 @@ func TestRound86CovA_FeaturesUpgradeExplainValidateTermsRollover(t *testing.T) {
 		t.Fatalf("create r86a-upidx: %d %s", rec.Code, rec.Body.String())
 	}
 	srvES7.mu.Lock()
-	srvES7.targetESVersion = "8.12.0"
+	srvES7.SetTargetESVersion("8.12.0")
 	srvES7.explicitTargetESVerAtomic.Store(true)
 	srvES7.mu.Unlock()
 	reqES7 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/r86a-upidx/_upgrade", nil)
