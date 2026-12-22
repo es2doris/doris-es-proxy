@@ -1440,7 +1440,7 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 		return sqlStr
 	}
 	hint := fmt.Sprintf("/*+ SET_VAR(query_timeout=%d) */ ", remSecs)
-	upper := strings.ToUpper(sqlStr)
+	upper := asciiUpperSQLR89(sqlStr)
 	if strings.HasPrefix(upper, "SELECT ") {
 		return "SELECT " + hint + sqlStr[len("SELECT "):]
 	}
@@ -2160,8 +2160,21 @@ func (b *DorisSQLBackend) shouldProjectRawDocInQueryHits(ctx context.Context, no
 	return true
 }
 
+// asciiUpperSQLR89 uppercases ASCII letters only so byte offsets stay 1:1 with the input string.
+func asciiUpperSQLR89(s string) string {
+	b := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return string(b)
+}
+
 func extractDorisFromDBAndTableR73(sqlStr string) (string, string, bool) {
-	upper := strings.ToUpper(sqlStr)
+	upper := asciiUpperSQLR89(sqlStr)
 	idx := strings.Index(upper, "FROM `")
 	if idx < 0 {
 		return "", "", false
@@ -2178,7 +2191,7 @@ func extractDorisFromDBAndTableR73(sqlStr string) (string, string, bool) {
 		return "", "", false
 	}
 	tblName := tblPart[:endTbl]
-	afterTblUpper := strings.ToUpper(tblPart[endTbl+1:])
+	afterTblUpper := asciiUpperSQLR89(tblPart[endTbl+1:])
 	if strings.Contains(afterTblUpper, "FROM `") || strings.Contains(afterTblUpper, "JOIN `") {
 		return "", "", false
 	}
