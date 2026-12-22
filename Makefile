@@ -37,13 +37,13 @@ test:
 	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
 
 bench:
-	go test -bench=. -benchmem -run=^$$ ./pkg/...
+	GOMEMLIMIT=4GiB GOGC=50 go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -bench=. -benchmem -run=^$$ ./pkg/...
 
 FUZZTIME ?= 5s
 
 fuzz:
 	@for pkg in ./cmd/doris-es-proxy ./pkg/analysis ./pkg/compliance ./pkg/spatial ./pkg/saferegex ./pkg/painless ./pkg/schema ./pkg/esast ./pkg/transpiler ./pkg/proxy; do \
-		targets=$$(GOMEMLIMIT=4GiB GOGC=50 go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -list='^Fuzz' "$$pkg" | grep '^Fuzz' || true); \
+		targets=$$(GOMEMLIMIT=4GiB GOGC=50 go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -list='^Fuzz' "$$pkg" | grep '^Fuzz' | LC_ALL=C sort || true); \
 		pflag=""; \
 		if [ "$$pkg" = "./pkg/proxy" ]; then pflag="-parallel=2"; fi; \
 		for t in $$targets; do \
@@ -52,13 +52,18 @@ fuzz:
 		done; \
 	done
 
+COVERAGE_MIN ?= 97.7
+
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \
 	NON_PROXY_PKGS=$$(go list ./... | grep -v '/pkg/proxy$$'); \
 	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -cover -coverpkg=./... -count=1 -timeout 20m $$NON_PROXY_PKGS -args -test.gocoverdir="$$COVDIR" && \
 	CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -cover -coverpkg=./... -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy -args -test.gocoverdir="$$COVDIR" && \
 	go tool covdata textfmt -i="$$COVDIR" -o=coverage.out && \
-	go tool cover -func=coverage.out | tail -1
+	TOTAL_LINE=$$(go tool cover -func=coverage.out | tail -1) && \
+	echo "$$TOTAL_LINE" && \
+	PCT=$$(echo "$$TOTAL_LINE" | awk '{gsub("%","",$$3); print $$3}') && \
+	awk -v pct="$$PCT" -v min="$(COVERAGE_MIN)" 'BEGIN { if (pct + 0 < min + 0) { printf "Coverage %.1f%% is below %.1f%% threshold\n", pct, min; exit 1 } }'
 
 helm-lint:
 	helm lint --strict deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null

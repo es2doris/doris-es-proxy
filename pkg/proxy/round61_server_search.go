@@ -1157,21 +1157,6 @@ func resolveCompletionFuzzyEditsR61Search(raw any, runeLen int) int {
 	return 1
 }
 
-// evaluateCompletionSuggestSpecR61Search executes full ES `completion` suggester runtime evaluation:
-//   - Honors `b.SourceJSONPath` and document completion values as `"str"`, `["s1", "s2"]`, or `{input, weight, contexts}`.
-//   - Enforces mandatory `b.Contexts` (`400 illegal_argument_exception` when field defines contexts and query omits them).
-//   - Evaluates `category` & `geo` contexts (geohash/lat-lon precision + 8-cell `neighbours` adjacency) + `boost`.
-//   - Supports `fuzzy` prefix edit distance, `regex` mode, and `skip_duplicates: true`.
-func evaluateCompletionSuggestSpecR61Search(
-	s *Server,
-	ctx context.Context,
-	targets []string,
-	globalText string,
-	sugSpec esast.SuggestSpec,
-) ([]map[string]any, int, string, string) {
-	return evaluateCompletionSuggestSpecWithAliasesR61Search(s, ctx, targets, nil, globalText, sugSpec)
-}
-
 func evaluateCompletionSuggestSpecWithAliasesR61Search(
 	s *Server,
 	ctx context.Context,
@@ -2741,21 +2726,6 @@ func evalSearchScriptFieldsR61Search(
 	return outByHit, 0, nil
 }
 
-// evalAndValidateSearchScriptScoreR61Search evaluates `script_score` and `function_score` `script_score`
-// using `PrepareDocForRuntimeScriptRound61`:
-//   - Multiplies `q.ScriptScore.Boost` ONLY ONCE.
-//   - Enforces `ValidateNonNegativeScriptScoreRound61` on script output.
-//   - Formats compile, runtime, and negative/NaN score errors via `FormatScriptScorePhaseErrorRound61`.
-func evalAndValidateSearchScriptScoreR61Search(
-	idxSchema *schema.IndexSchema,
-	doc map[string]any,
-	q *esast.Query,
-	baseScore float64,
-	isES8 bool,
-) (score float64, matched bool, status int, errPayload map[string]any) {
-	return evalAndValidateSearchScriptScoreWithServerR77(nil, idxSchema, doc, q, baseScore, isES8)
-}
-
 func evalAndValidateSearchScriptScoreWithServerR77(
 	srv *Server,
 	idxSchema *schema.IndexSchema,
@@ -3075,19 +3045,6 @@ func evalAndValidateSearchScriptScoreWithServerR77(
 // term weight explanation description (`lang_mustache/30_search_template.yml:131`).
 func formatTermWeightExplainDescriptionR61Search(field, term string, docNum int) string {
 	return "weight(" + field + ":" + term + " in " + strconv.Itoa(docNum) + ") [PerFieldSimilarity], result of:"
-}
-
-// buildScriptScoreExplainTreeR61Search integrates `BuildScriptScoreExplainNodeRound61` with
-// `evalAndValidateSearchScriptScoreR61Search` to produce an ES-conformant `_explain` node for `script_score`.
-func buildScriptScoreExplainTreeR61Search(
-	idxSchema *schema.IndexSchema,
-	doc map[string]any,
-	q *esast.Query,
-	baseScore float64,
-	subQueryExplain map[string]any,
-	isES8 bool,
-) (map[string]any, int, map[string]any) {
-	return buildScriptScoreExplainTreeWithServerR78(nil, idxSchema, doc, q, baseScore, subQueryExplain, isES8)
 }
 
 func buildScriptScoreExplainTreeWithServerR78(

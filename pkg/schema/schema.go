@@ -923,6 +923,10 @@ func (s *IndexSchema) finalizeCompiledSlices() {
 				}
 				tb.IsMultiValued = true
 				s.Fields[target] = tb
+			} else if tb.Kind == StoragePromotedArray && (tb.ESType == "unsigned_long" || tb.DorisType == DorisLargeInt) && tb.DorisType != DorisLargeIntArray {
+				tb.DorisType = DorisLargeIntArray
+				tb.IsMultiValued = true
+				s.Fields[target] = tb
 			} else if tb.Kind == StorageNestedSubfield && !IsTextLikeESType(tb.ESType) {
 				tb.IsMultiValued = true
 				s.Fields[target] = tb
@@ -948,9 +952,19 @@ func (s *IndexSchema) finalizeCompiledSlices() {
 						switch subB.Kind {
 						case StoragePromotedScalar:
 							subB.Kind = StoragePromotedArray
-							subB.DorisType = DorisString
+							if subB.ESType == "unsigned_long" || subB.DorisType == DorisLargeInt || subB.DorisType == DorisLargeIntArray {
+								subB.DorisType = DorisLargeIntArray
+							} else {
+								subB.DorisType = DorisString
+							}
 							subB.IsMultiValued = true
 							s.Fields[subK] = subB
+						case StoragePromotedArray:
+							if (subB.ESType == "unsigned_long" || subB.DorisType == DorisLargeInt) && subB.DorisType != DorisLargeIntArray {
+								subB.DorisType = DorisLargeIntArray
+								subB.IsMultiValued = true
+								s.Fields[subK] = subB
+							}
 						case StorageNestedSubfield:
 							subB.IsMultiValued = true
 							s.Fields[subK] = subB
@@ -3937,12 +3951,16 @@ func (s *IndexSchema) registerLeafField(
 		if prop.UpgradedArray {
 			arrColName = FormatDorisColumnName("f__arr__", dotPath, "")
 		}
+		arrDorisType := DorisString
+		if esType == "unsigned_long" {
+			arrDorisType = DorisLargeIntArray
+		}
 		s.Fields[dotPath] = FieldBinding{
 			ESFieldPath:              dotPath,
 			SourceJSONPath:           sourceJSONPath,
 			Kind:                     StoragePromotedArray,
 			ColumnName:               arrColName,
-			DorisType:                DorisString,
+			DorisType:                arrDorisType,
 			ESType:                   esType,
 			Format:                   prop.Format,
 			Locale:                   prop.Locale,

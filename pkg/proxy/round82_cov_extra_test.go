@@ -459,25 +459,25 @@ func TestRound82Cov_Extra_MemBackendHelpers(t *testing.T) {
 		"fstr":  "[1.5, NaN]",
 		"bad":   "not-json",
 	}
-	if got := evalTryCastBodyR63Mem(row, "'123' AS INT"); got == nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "'123' AS INT", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil for string literal TRY_CAST")
 	}
-	if got := evalTryCastBodyR63Mem(row, "42.5 AS DOUBLE"); got == nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "42.5 AS DOUBLE", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil for float literal TRY_CAST")
 	}
-	if got := evalTryCastBodyR63Mem(row, "_source AS JSON"); got == nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "_source AS JSON", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil for _source JSON fallback")
 	}
-	if got := evalTryCastBodyR63Mem(row, "bad AS ARRAY<STRING>"); got != nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "bad AS ARRAY<STRING>", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for bad ARRAY<STRING> JSON, got %v", got)
 	}
-	if got := evalTryCastBodyR63Mem(row, "ints AS ARRAY<DOUBLE>"); got == nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "ints AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatalf("expected non-nil for ARRAY<DOUBLE> int64/uint64")
 	}
-	if got := evalTryCastBodyR63Mem(row, "empty AS ARRAY<DOUBLE>"); got != nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "empty AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for empty ARRAY<DOUBLE>, got %v", got)
 	}
-	if got := evalTryCastBodyR63Mem(row, "bad AS JSON"); got != nil {
+	if got := evalTryCastBodyR63MemMemoR85(row, "bad AS JSON", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for bad JSON cast, got %v", got)
 	}
 
@@ -496,13 +496,13 @@ func TestRound82Cov_Extra_MemBackendHelpers(t *testing.T) {
 
 	// hasNullScalarCallOperandMemoR64Mem
 	memo := map[string]bool{"sc:ABS(x)": true}
-	if !hasNullScalarCallOperandMemoR64Mem(map[string]any{}, "ABS(x)", memo) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(map[string]any{}, "ABS(x)", memo, 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected memo cache hit")
 	}
-	if hasNullScalarCallOperandMemoR64Mem(map[string]any{}, "CAST( AS INT)", map[string]bool{}) {
+	if hasNullScalarCallOperandMemoR64MemRowR85(map[string]any{}, "CAST( AS INT)", map[string]bool{}, 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected false for empty CAST inner")
 	}
-	if !hasNullScalarCallOperandMemoR64Mem(map[string]any{}, "DAYS_ADD('2024-01-01', missing_col)", map[string]bool{}) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(map[string]any{}, "DAYS_ADD('2024-01-01', missing_col)", map[string]bool{}, 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected true for bare nil col arg in DAYS_ADD")
 	}
 

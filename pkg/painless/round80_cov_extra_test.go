@@ -269,13 +269,13 @@ func TestRound80CovExtra_DeepPainlessCoverage(t *testing.T) {
 		}
 	}
 
-	// 2. compareOrderedValues, painlessValuesEqualDepthR78, toEngineeringString, extractInt64BoundArgPainless, painlessClassForValuePainless
+	// 2. compareOrderedValues, painlessValuesEqualDepthWithBudgetR88, toEngineeringString, extractInt64BoundArgPainless, painlessClassForValuePainless
 	if !compareOrderedValues(int64(5), int64(3), ">=") || !compareOrderedValues(int64(3), int64(5), "<=") {
 		t.Fatalf("compareOrderedValues >=/<= failed")
 	}
 	bi5 := newPainlessBigInteger(big.NewInt(5))
-	if !painlessValuesEqualDepthR78(bi5, int64(5), 0) || !painlessValuesEqualDepthR78(int64(5), bi5, 0) {
-		t.Fatalf("painlessValuesEqualDepthR78 BigInteger equality failed")
+	if !painlessValuesEqualDepthWithBudgetR88(bi5, int64(5), nil, nil, nil, 0, nil) || !painlessValuesEqualDepthWithBudgetR88(int64(5), bi5, nil, nil, nil, 0, nil) {
+		t.Fatalf("painlessValuesEqualDepthWithBudgetR88 BigInteger equality failed")
 	}
 	if s := newPainlessBigDecimal(big.NewInt(0), 0).toEngineeringString(); s != "0" {
 		t.Fatalf("expected 0, got %s", s)

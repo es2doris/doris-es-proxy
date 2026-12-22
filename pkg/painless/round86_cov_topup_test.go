@@ -304,10 +304,10 @@ func TestRound86CovBigNumbersAndBitSet(t *testing.T) {
 
 	// BigInteger equality, toByteArray padding, pow overflow, isProbablePrime(0).
 	biPos := newPainlessBigInteger(big.NewInt(42))
-	if !painlessValuesEqualDepthR78(biPos, int64(42), 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(biPos, int64(42), nil, nil, nil, 0, nil) {
 		t.Fatal("expected BigInteger(42) == int64(42)")
 	}
-	if !painlessValuesEqualDepthR78(int64(42), biPos, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(int64(42), biPos, nil, nil, nil, 0, nil) {
 		t.Fatal("expected int64(42) == BigInteger(42)")
 	}
 	negBI := newPainlessBigInteger(big.NewInt(-128))
@@ -644,7 +644,7 @@ func TestRound86CovRound54To60AndEvalEdges(t *testing.T) {
 
 	// round58.go: compileJavaPatternWithFlagsRound58 oversized pattern,
 	// evalRegexMatchPainlessErr invalid pattern, parseStrictZoneOrOffsetLocRound58,
-	// evalStringRepeatRound58 max-int clamp, evalCollectionsNCopiesRound58 stickyErr.
+	// evalStringRepeatBudgetedR88 max-int clamp, evalCollectionsNCopiesRound58 stickyErr.
 	if _, err := compileJavaPatternWithFlagsRound58(strings.Repeat("a", MaxRegexPatternLen+10), 0, "literal"); err == nil {
 		t.Fatal("expected error for oversized pattern")
 	}
@@ -657,8 +657,8 @@ func TestRound86CovRound54To60AndEvalEdges(t *testing.T) {
 	if loc, err := parseStrictZoneOrOffsetLocRound58("America/New_York", false); err != nil || loc == nil {
 		t.Fatalf("parseStrictZoneOrOffsetLocRound58(America/New_York) = (%v, %v)", loc, err)
 	}
-	if res, err := evalStringRepeatRound58("a", int64(math.MaxInt64)); err != nil || len(FormatValueSafe(res)) == 0 {
-		t.Fatalf("evalStringRepeatRound58 max clamp = (%v, %v)", res, err)
+	if res, err := evalStringRepeatBudgetedR88("a", int64(math.MaxInt64), nil); err != nil || len(FormatValueSafe(res)) == 0 {
+		t.Fatalf("evalStringRepeatBudgetedR88 max clamp = (%v, %v)", res, err)
 	}
 	if _, err := evalCollectionsNCopiesRound58([]string{"2", `"x"`}, map[string]any{}, map[string]any{
 		"__eval_budget": &evalBudget{stickyErr: errPainlessReturn},

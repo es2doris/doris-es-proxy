@@ -330,7 +330,7 @@ func TestRound65_Wave1B_DenseVectorElementTypesAndScriptUpsertDefaultOp(t *testi
 	}
 
 	// Verify evalRuntimeSearchScoreWithErrorRound59 runs with __vector_element_types populated
-	score, err := evalRuntimeSearchScoreWithErrorRound59(idxSchema, map[string]any{
+	score, err := evalRuntimeSearchScoreWithErrorWithServerR77(nil, idxSchema, map[string]any{
 		"bit_vec":  []any{1, 0, 1, 0, 1, 0, 1, 0},
 		"byte_vec": []any{3, 4},
 	}, &esast.Query{

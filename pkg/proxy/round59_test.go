@@ -1721,7 +1721,7 @@ func TestRound59_TranspilerHooksUnitCoverage(t *testing.T) {
 		if !queryProducesCustomScoreRound59(&q) {
 			t.Fatalf("case %d expected queryProducesCustomScoreRound59=true", i)
 		}
-		sc, err := evalRuntimeSearchScoreWithErrorRound59(nil, testDoc, &q, 1.0)
+		sc, err := evalRuntimeSearchScoreWithErrorWithServerR77(nil, nil, testDoc, &q, 1.0)
 		if err != nil || sc < 0 {
 			t.Fatalf("case %d evalRuntimeSearchScoreWithErrorRound59 failed: sc=%v err=%v", i, sc, err)
 		}

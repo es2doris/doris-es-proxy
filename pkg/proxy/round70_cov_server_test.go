@@ -327,27 +327,27 @@ func TestRound70Cov_Server_Round63MemAndMemSmallHelpers(t *testing.T) {
 	_ = memEvalFromUnixtime(map[string]any{}, "ABS(-2)")
 
 	// 6. memEvalSecondsAdd
-	if got := memEvalSecondsAdd(map[string]any{"dt": "not-a-date", "s": 5}, "`dt`", "`s`"); got != nil {
+	if got := memEvalSecondsAddMemoR85(map[string]any{"dt": "not-a-date", "s": 5}, "`dt`", "`s`", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for invalid datetime, got %v", got)
 	}
-	if got := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "s": "5.6"}, "`dt`", "`s`"); got != "2026-01-01 00:00:06.000000" {
+	if got := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "s": "5.6"}, "`dt`", "`s`", 0, newMemExprEvalMemoR85()); got != "2026-01-01 00:00:06.000000" {
 		t.Fatalf("expected float string seconds add, got %v", got)
 	}
-	if got := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "s": "bad"}, "`dt`", "`s`"); got != nil {
+	if got := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "s": "bad"}, "`dt`", "`s`", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for non-numeric sec, got %v", got)
 	}
-	if got := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "s": 2.0}, "`dt`", "`s` + 3"); got != "2026-01-01 00:00:05.000000" {
+	if got := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "s": 2.0}, "`dt`", "`s` + 3", 0, newMemExprEvalMemoR85()); got != "2026-01-01 00:00:05.000000" {
 		t.Fatalf("expected arithmetic seconds add, got %v", got)
 	}
-	if got := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "2 + 3"); got != "2026-01-01 00:00:05.000000" {
+	if got := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "2 + 3", 0, newMemExprEvalMemoR85()); got != "2026-01-01 00:00:05.000000" {
 		t.Fatalf("expected literal arithmetic seconds add, got %v", got)
 	}
-	if got := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00", "s": math.Inf(1)}, "`dt`", "`s`"); got != nil {
+	if got := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00", "s": math.Inf(1)}, "`dt`", "`s`", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for Inf sec, got %v", got)
 	}
-	_ = memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "ABS(-2)")
-	_ = memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "SQRT(-1)")
-	if got := memEvalSecondsAdd(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "unknown_sec"); got != nil {
+	_ = memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "ABS(-2)", 0, newMemExprEvalMemoR85())
+	_ = memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "SQRT(-1)", 0, newMemExprEvalMemoR85())
+	if got := memEvalSecondsAddMemoR85(map[string]any{"dt": "2026-01-01 00:00:00"}, "`dt`", "unknown_sec", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for unknown secExpr, got %v", got)
 	}
 }
@@ -2186,8 +2186,9 @@ func TestRound70Cov_Server_ExecuteSearchPaths(t *testing.T) {
 	mustAdminR70Cov(t, h, adminHdr, http.MethodPut, "/_security/user/r70_s_u", `{"password":"pw","roles":["r70_s_deny"]}`)
 	sDenyHdr := basicHdrR70Cov("r70_s_u", "pw")
 	st, _, _ = doHTTPR70Cov(t, h, http.MethodPost, "/r70_none*/_search?ignore_unavailable=true", `{"query":{"match_all":{}}}`, sDenyHdr)
-	if st != http.StatusForbidden {
-		t.Fatalf("expected 403 for unauthorized empty wildcard search, got %d", st)
+	// Round 89: unauthorized wildcard search returns 200 OK (0 hits) to eliminate existence oracle.
+	if st != http.StatusOK {
+		t.Fatalf("expected 200 for unauthorized empty wildcard search, got %d", st)
 	}
 	st, _, _ = doHTTPR70Cov(t, h, http.MethodPost, "/r70_s1/_search", `{"query":{"match_all":{}}}`, sDenyHdr)
 	if st != http.StatusForbidden {

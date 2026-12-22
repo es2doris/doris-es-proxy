@@ -148,7 +148,7 @@ func TestRound82TopupB_AdminHelpers(t *testing.T) {
 		t.Fatalf("expected nil for non-string/slice stats")
 	}
 
-	recordFieldAccessesRound61(s, "", []string{"f"})
+	recordFieldUsageAccessRound61(s, []string{""}, []string{"f"})
 	recordIndexDocTypeStatsRound61(nil, "a", "_doc", false)
 	recordIndexDocTypeStatsRound61(s, "idx1", "   ", false)
 	markIndexFlushedRound61(nil, "a")
@@ -321,7 +321,7 @@ func TestRound82TopupB_AdminFieldCapsAndDiskUsage(t *testing.T) {
 
 	// Disk usage and field usage (2 shards hits sh > 0 branch).
 	_ = s.computeIndexDiskUsageWithRequestR84(context.Background(), nil, "idx_a", true)
-	recordFieldAccessesRound61(s, "idx_a", []string{"title"})
+	recordFieldUsageAccessRound61(s, []string{"idx_a"}, []string{"title"})
 	fu := s.computeIndexFieldUsageStatsRound61(context.Background(), "idx_a")
 	if fu == nil {
 		t.Fatalf("expected non-nil field usage stats")

@@ -623,20 +623,20 @@ func TestRound85CovA_OpenSearchPPLAndPIT(t *testing.T) {
 	t.Parallel()
 
 	// translateOpenSearchPPLToESQLR72 branches
-	if _, err := translateOpenSearchPPLToESQLR72("   "); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("   "); err == nil {
 		t.Error("expected error for empty PPL")
 	}
-	_, _ = translateOpenSearchPPLToESQLR72(" | ")
-	if got, err := translateOpenSearchPPLToESQLR72("source=idx | | fields a"); err != nil || !strings.Contains(got, "KEEP a") {
+	_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88(" | ")
+	if got, _, err := translateOpenSearchPPLToESQLWithOffsetR88("source=idx | | fields a"); err != nil || !strings.Contains(got, "KEEP a") {
 		t.Errorf("got %q, err %v", got, err)
 	}
-	if _, err := translateOpenSearchPPLToESQLR72("source=idx | top"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("source=idx | top"); err == nil {
 		t.Error("expected error for empty PPL top")
 	}
-	if _, err := translateOpenSearchPPLToESQLR72("source=idx | rare"); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("source=idx | rare"); err == nil {
 		t.Error("expected error for empty PPL rare")
 	}
-	if _, err := translateOpenSearchPPLToESQLR72("describe source="); err == nil {
+	if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88("describe source="); err == nil {
 		t.Error("expected error for empty PPL describe")
 	}
 
@@ -1373,10 +1373,10 @@ func TestRound85CovA_FinalPush(t *testing.T) {
 	_ = buildESQLSearchPushdownR72([]string{`WHERE a == unmapped_col`}, map[string]any{}, 0, summary, nil)
 
 	// 6. round72_ecosystem_parity.go: translateOpenSearchPPLToESQLR72 error paths
-	_, _ = translateOpenSearchPPLToESQLR72("source=idx | top invalid=foo")
-	_, _ = translateOpenSearchPPLToESQLR72("source=idx | rare invalid=foo")
-	_, _ = translateOpenSearchPPLToESQLR72("describe source=bad..idx")
-	_, _ = translateOpenSearchPPLToESQLR72("source=idx | unsupported_cmd foo")
+	_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88("source=idx | top invalid=foo")
+	_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88("source=idx | rare invalid=foo")
+	_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88("describe source=bad..idx")
+	_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88("source=idx | unsupported_cmd foo")
 
 	// 7. round49_features_transforms_rules.go: handleRollup caps + handleCCR err bodies
 	srv, _ := newRound85CovAServer()

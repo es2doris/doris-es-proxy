@@ -122,6 +122,22 @@ func GenerateCreateTableDDLWithOptions(s *IndexSchema, opts DorisDDLOptions) str
 		cols = append(cols, "    `_indexed_at` DATETIMEV2(3) NOT NULL DEFAULT CURRENT_TIMESTAMP")
 	} else if partInterval != "" && partESField != "" {
 		if b, ok := s.Fields[partESField]; ok {
+			if b.Kind == StoragePromotedArray && strings.EqualFold(b.ColumnName, partDorisCol) {
+				oldCol := b.ColumnName
+				relocatedCol := FormatDorisColumnName("f__arr__", partESField, "")
+				b.ColumnName = relocatedCol
+				s.Fields[partESField] = b
+				for k, ab := range s.Fields {
+					if ab.AliasTarget == partESField || (k != partESField && strings.EqualFold(ab.ColumnName, oldCol) && ab.Kind == StoragePromotedArray) {
+						ab.ColumnName = relocatedCol
+						s.Fields[k] = ab
+					}
+				}
+				markRawMappingUpgradedArray(s.RawMapping, partESField, b.SourceJSONPath)
+				s.AutoPartitionDorisColumn = partDorisCol
+				s.syncAliasAndOrderedSlices()
+				s.recomputePrecomputedSlices()
+			}
 			seenCols[strings.ToLower(partDorisCol)] = true
 			cols = append(cols, fmt.Sprintf("    `%s` %s NOT NULL DEFAULT \"1970-01-01 00:00:00.000\"", EscapeDorisBacktickIdent(partDorisCol), partColumnDorisType(b.DorisType)))
 			if !b.NotIndexed {

@@ -434,7 +434,7 @@ func TestRound70CovTopup_Core_IngestProcessorsAndSimulate(t *testing.T) {
 			"ts":     "2026-01-01T00:00:00Z",
 			"huge":   hugeStr,
 		}
-		_, _, _, _, _, err := executeSingleIngestProcessor(s, doc, p, 0, nil)
+		_, _, _, _, _, err := executeSingleIngestProcessorBudgetedR81(s, doc, p, 0, nil, new(int))
 		if err == nil {
 			t.Fatalf("case %d (%v): expected error, got nil", i, p)
 		}
@@ -457,18 +457,18 @@ func TestRound70CovTopup_Core_IngestProcessorsAndSimulate(t *testing.T) {
 	}
 	for _, p := range procExerciseCases {
 		doc := map[string]any{"s": "hello world", "arr": []any{"one", "two"}, "kvstr": "k=v"}
-		_, _, _, _, _, _ = executeSingleIngestProcessor(s, doc, p, 0, nil)
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, doc, p, 0, nil, new(int))
 	}
 
 	// Successful grok edge cases: trace_match without _ingest, non-string/empty pattern, bracketed ECS field, repeated capture -> slice
 	grokDoc := map[string]any{"msg": "a b"}
-	_, _, _, _, _, err := executeSingleIngestProcessor(s, grokDoc, map[string]any{
+	_, _, _, _, _, err := executeSingleIngestProcessorBudgetedR81(s, grokDoc, map[string]any{
 		"grok": map[string]any{
 			"field":       "msg",
 			"patterns":    []any{123, "", "%{WORD:[ecs][w]} %{WORD:[ecs][w]}"},
 			"trace_match": true,
 		},
-	}, 0, nil)
+	}, 0, nil, new(int))
 	if err != nil {
 		t.Fatalf("grok edge cases failed: %v", err)
 	}
@@ -484,34 +484,34 @@ func TestRound70CovTopup_Core_IngestProcessorsAndSimulate(t *testing.T) {
 	}
 	s.mu.Unlock()
 	subDoc := map[string]any{"x": 1}
-	_, _, _, _, _, err = executeSingleIngestProcessor(s, subDoc, map[string]any{
+	_, _, _, _, _, err = executeSingleIngestProcessorBudgetedR81(s, subDoc, map[string]any{
 		"pipeline": map[string]any{"name": "r70c_sub_fail"},
-	}, 0, nil)
+	}, 0, nil, new(int))
 	if err != nil || subDoc["recovered"] != true {
 		t.Fatalf("sub-pipeline on_failure without _ingest failed: %v %#v", err, subDoc)
 	}
 
 	// user_agent with os_major/os_minor, registered_domain invalid suffix, foreach with _key and missing _ingest
 	uaDoc := map[string]any{"ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"}
-	_, _, _, _, _, _ = executeSingleIngestProcessor(s, uaDoc, map[string]any{
+	_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, uaDoc, map[string]any{
 		"user_agent": map[string]any{"field": "ua", "properties": []any{"OS_NAME", "OS_MAJOR", "OS_MINOR"}},
-	}, 0, nil)
+	}, 0, nil, new(int))
 	rdDoc := map[string]any{"host": "foo.unknownsuffix999"}
-	_, _, _, _, _, _ = executeSingleIngestProcessor(s, rdDoc, map[string]any{
+	_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, rdDoc, map[string]any{
 		"registered_domain": map[string]any{"field": "host"},
-	}, 0, nil)
+	}, 0, nil, new(int))
 	feDoc := map[string]any{
 		"items":   []any{"a", "b"},
 		"_ingest": map[string]any{"_key": "outer_k"},
 	}
-	_, _, _, _, _, _ = executeSingleIngestProcessor(s, feDoc, map[string]any{
+	_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, feDoc, map[string]any{
 		"foreach": map[string]any{
 			"field": "items",
 			"processor": map[string]any{
 				"script": map[string]any{"source": "ctx._ingest.remove('_value');"},
 			},
 		},
-	}, 0, nil)
+	}, 0, nil, new(int))
 
 	// script processor with _version_type & preserved _version & restored _ingest
 	scDoc := map[string]any{
@@ -520,19 +520,19 @@ func TestRound70CovTopup_Core_IngestProcessorsAndSimulate(t *testing.T) {
 		"_ingest":       map[string]any{"pipeline": "p1"},
 		"x":             1,
 	}
-	_, _, _, _, _, _ = executeSingleIngestProcessor(s, scDoc, map[string]any{
+	_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, scDoc, map[string]any{
 		"script": map[string]any{"source": "ctx.x = 2; ctx._ingest = null;"},
-	}, 0, nil)
+	}, 0, nil, new(int))
 
 	// redact with invalid utf8 / overlapping groups / non-string pattern
-	_, _, _, _, _, _ = executeSingleIngestProcessor(s, map[string]any{"s": "abc 123"}, map[string]any{
+	_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, map[string]any{"s": "abc 123"}, map[string]any{
 		"redact": map[string]any{"field": "s", "patterns": []any{123, "", "%{INT:num}"}},
-	}, 0, nil)
+	}, 0, nil, new(int))
 
 	// csv with invalid utf-8 separator & quote chars
-	_, _, _, _, _, _ = executeSingleIngestProcessor(s, map[string]any{"line": "a,b"}, map[string]any{
+	_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(s, map[string]any{"line": "a,b"}, map[string]any{
 		"csv": map[string]any{"field": "line", "target_fields": []any{"c1", "c2"}, "separator": "\xff", "quote": "\xff"},
-	}, 0, nil)
+	}, 0, nil, new(int))
 
 	// runIngestProcessorList: non-map, empty procType, skipped if with tag+desc, trace with tag+desc, on_failure restoring/dropping/erroring/terminating/rerouting, ignore_failure without _ingest
 	var trace []map[string]any

@@ -61,6 +61,7 @@ func assertRound57EvalErr(t *testing.T, script string, params map[string]any, wa
 func TestRound57_F20_BitwiseShiftsAndExact64BitOps(t *testing.T) {
 	t.Parallel()
 	t.Run("Int32ShiftMaskingAndUnsignedRightShift", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			ctx._source.out = [
 				'shl32': 1 << 32,
@@ -96,6 +97,7 @@ func TestRound57_F20_BitwiseShiftsAndExact64BitOps(t *testing.T) {
 	})
 
 	t.Run("Long64ShiftMaskingAndExactBitwise", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			long lv = 1L;
 			ctx._source.out = [
@@ -146,6 +148,7 @@ func TestRound57_F20_BitwiseShiftsAndExact64BitOps(t *testing.T) {
 	})
 
 	t.Run("CompoundBitwiseAssignments", func(t *testing.T) {
+		t.Parallel()
 		doc := map[string]any{"flags": int64(9223372036854775806)}
 		_, err := Eval(doc, `
 			int i = 1;
@@ -169,6 +172,7 @@ func TestRound57_F20_BitwiseShiftsAndExact64BitOps(t *testing.T) {
 	})
 
 	t.Run("HelperTypeVariants", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			in   any
 			want int64
@@ -217,6 +221,7 @@ func TestRound57_F20_BitwiseShiftsAndExact64BitOps(t *testing.T) {
 func TestRound57_F21_PrimitiveNarrowingCastsAndTypedLocalVars(t *testing.T) {
 	t.Parallel()
 	t.Run("ExactIntegerAndJLS513FloatNarrowingCasts", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			ctx._source.out = [
 				'intFromLong': (int) 3000000000L,
@@ -280,6 +285,7 @@ func TestRound57_F21_PrimitiveNarrowingCastsAndTypedLocalVars(t *testing.T) {
 	})
 
 	t.Run("TypedLocalVarOverflowCompoundAssignIncDecAndScoping", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			byte b = 127;
 			byte postB = b++;
@@ -366,6 +372,7 @@ func TestRound57_F21_PrimitiveNarrowingCastsAndTypedLocalVars(t *testing.T) {
 	})
 
 	t.Run("TypedUserClassFieldsOverflow", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Return(t, `
 			class Counter {
 				byte b = 127;
@@ -391,6 +398,7 @@ func TestRound57_F21_PrimitiveNarrowingCastsAndTypedLocalVars(t *testing.T) {
 func TestRound57_F22_MathAndStrictMathExactAndFloorDivMod(t *testing.T) {
 	t.Parallel()
 	t.Run("IntAndLongExactSuccessPaths", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			ctx._source.out = [
 				'addInt': Math.addExact(100, 200),
@@ -430,6 +438,7 @@ func TestRound57_F22_MathAndStrictMathExactAndFloorDivMod(t *testing.T) {
 	})
 
 	t.Run("IntVsLongExactOverflowExceptions", func(t *testing.T) {
+		t.Parallel()
 		intOverflows := []string{
 			`return Math.addExact(2147483647, 1);`,
 			`return StrictMath.subtractExact(-2147483648, 1);`,
@@ -457,6 +466,7 @@ func TestRound57_F22_MathAndStrictMathExactAndFloorDivMod(t *testing.T) {
 	})
 
 	t.Run("FloorDivAndFloorModExactAndEdgeCases", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			ctx._source.out = [
 				'fdNegPos': Math.floorDiv(-7, 3),
@@ -497,6 +507,7 @@ func TestRound57_F22_MathAndStrictMathExactAndFloorDivMod(t *testing.T) {
 func TestRound57_F23_BigDecimalExactDivideAndScaleStrictEquals(t *testing.T) {
 	t.Parallel()
 	t.Run("ExactDivideAndMathContextUnlimited", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			BigDecimal q1 = new BigDecimal("1").divide(new BigDecimal("8"));
 			BigDecimal q2 = new BigDecimal("1.0000").divide(new BigDecimal("2"));
@@ -531,6 +542,7 @@ func TestRound57_F23_BigDecimalExactDivideAndScaleStrictEquals(t *testing.T) {
 	})
 
 	t.Run("CatchableArithmeticExceptionAcrossBigDecimalAndBigInteger", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Return(t, `
 			int caught = 0;
 			try { new BigDecimal("1").divide(BigDecimal.ZERO); } catch (ArithmeticException e) { caught++; }
@@ -550,6 +562,7 @@ func TestRound57_F23_BigDecimalExactDivideAndScaleStrictEquals(t *testing.T) {
 	})
 
 	t.Run("ScaleStrictBigDecimalEqualsAndCollectionParity", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			BigDecimal a = new BigDecimal("1.0");
 			BigDecimal b = new BigDecimal("1.00");
@@ -629,6 +642,7 @@ func TestRound57_F23_BigDecimalExactDivideAndScaleStrictEquals(t *testing.T) {
 func TestRound57_F24_RegexSplitAndReplacementSemantics(t *testing.T) {
 	t.Parallel()
 	t.Run("Java8StringAndPatternSplit", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			Pattern pComma = Pattern.compile(",");
 			Pattern pEmpty = Pattern.compile("");
@@ -677,6 +691,7 @@ func TestRound57_F24_RegexSplitAndReplacementSemantics(t *testing.T) {
 	})
 
 	t.Run("ReplaceAllReplaceFirstAndAppendReplacementGroupAndEscapeRules", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			String s1 = "foo123bar".replaceAll("([a-z]+)(\\d+)", "$2-$1-\\$99-\\\\");
 			String s2 = "foo123".replaceFirst("([a-z]+)", "$10");
@@ -741,6 +756,7 @@ func TestRound57_F24_RegexSplitAndReplacementSemantics(t *testing.T) {
 func TestRound57_F25_TryCatchFinallyHierarchyAbruptFlowAndClassInit(t *testing.T) {
 	t.Parallel()
 	t.Run("StrictJavaExceptionHierarchyAndUserExceptions", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			class AppException extends RuntimeException {
 				AppException(String m) { super(m); }
@@ -787,6 +803,7 @@ func TestRound57_F25_TryCatchFinallyHierarchyAbruptFlowAndClassInit(t *testing.T
 	})
 
 	t.Run("AbruptReturnBreakContinueAndFinallySemantics", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			int f(List log) {
 				try {
@@ -859,6 +876,7 @@ func TestRound57_F25_TryCatchFinallyHierarchyAbruptFlowAndClassInit(t *testing.T
 	})
 
 	t.Run("ChainedReceiverErrorNullUserObjectNPEAndPostSuperFieldInit", func(t *testing.T) {
+		t.Parallel()
 		got := evalRound57Out(t, `
 			class Base {
 				int observedDuringSuper = -1;
@@ -949,6 +967,7 @@ func TestRound57_F25_TryCatchFinallyHierarchyAbruptFlowAndClassInit(t *testing.T
 func TestRound57_F26_MapComputeMergeAndGroupingByContracts(t *testing.T) {
 	t.Parallel()
 	t.Run("MapComputeAndMergeNPEAndNullKeyTypedKeyContracts", func(t *testing.T) {
+		t.Parallel()
 		assertRound57EvalErr(t, `Map m = ['a': 1]; return m.computeIfAbsent('a', null);`, nil, "NullPointerException")
 		assertRound57EvalErr(t, `Map m = [:]; return m.computeIfPresent('a', null);`, nil, "NullPointerException")
 		assertRound57EvalErr(t, `Map m = [:]; return m.compute('a', null);`, nil, "NullPointerException")
@@ -1004,6 +1023,7 @@ func TestRound57_F26_MapComputeMergeAndGroupingByContracts(t *testing.T) {
 	})
 
 	t.Run("CollectorsGroupingByNullKeyNPEAndBigDecimalScaleKeys", func(t *testing.T) {
+		t.Parallel()
 		assertRound57EvalErr(t, `
 			return ["a", "b"].stream().collect(Collectors.groupingBy(s -> s == "b" ? null : s));
 		`, nil, "NullPointerException")
@@ -1026,6 +1046,7 @@ func TestRound57_F26_MapComputeMergeAndGroupingByContracts(t *testing.T) {
 func TestRound57_HelperBranchCoverage(t *testing.T) {
 	t.Parallel()
 	t.Run("ExtractExactIntegralAndNarrowBranches", func(t *testing.T) {
+		t.Parallel()
 		if _, ok := extractExactIntegralPainless(nil, true); ok {
 			t.Fatal("expected nil to return false")
 		}
@@ -1086,6 +1107,7 @@ func TestRound57_HelperBranchCoverage(t *testing.T) {
 	})
 
 	t.Run("LiteralAndLongPromotionBranches", func(t *testing.T) {
+		t.Parallel()
 		litCases := []struct {
 			in       string
 			wantLong bool
@@ -1237,6 +1259,7 @@ func TestRound57_HelperBranchCoverage(t *testing.T) {
 	})
 
 	t.Run("IncDecEqualsSplitExceptionAndMapHelpers", func(t *testing.T) {
+		t.Parallel()
 		for _, dt := range []string{"byte", "short", "char", "int", "long", "float", "double", ""} {
 			next, prev := applyIncDecRound57Painless(int64(5), true, dt)
 			if next == nil || prev == nil {

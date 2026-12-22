@@ -690,9 +690,9 @@ func (t *Transpiler) appendAggBranches(
 							pctKey += ".0"
 						}
 						*branches = append(*branches, fmt.Sprintf(
-							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s HAVING COUNT(%s) > 0",
-							quoteStr(subFull), quoteStr(pctKey), numExpr, q, corrCol, nWhere, numExpr,
+							quoteStr(subFull), quoteStr(pctKey), numExpr, strconv.FormatFloat(q, 'f', -1, 64), corrCol, nWhere, numExpr,
 						))
 					}
 					*branches = append(*branches, sqlCollectRawValuesBranch(
@@ -793,9 +793,9 @@ func (t *Transpiler) appendAggBranches(
 						q := pct / 100.0
 						pctKey := fmt.Sprintf("%.1f", pct)
 						*branches = append(*branches, fmt.Sprintf(
-							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %.4f), 0) AS DOUBLE) AS `_doc_count` "+
+							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s HAVING COUNT(%s) > 0",
-							quoteStr(subFull), quoteStr(pctKey), numExpr, q, corrCol, nWhere, numExpr,
+							quoteStr(subFull), quoteStr(pctKey), numExpr, strconv.FormatFloat(q, 'f', -1, 64), corrCol, nWhere, numExpr,
 						))
 					}
 					*branches = append(*branches, sqlCollectRawValuesBranch(
@@ -2209,7 +2209,7 @@ func (t *Transpiler) appendAggBranches(
 						b := t.Schema.ResolveEffectiveField(effField, true)
 						effDT := effectiveDorisScalarType(b)
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.Terms.Order)
-						isNumOrDate := effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble
+						isNumOrDate := effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble || effDT == schema.DorisDateTimeV2 || b.ESType == "date" || b.ESType == "date_nanos"
 						isNonPushable := b.ESType == "ip" || b.ESType == "version" || b.ESType == "unsigned_long" || effDT == schema.DorisLargeInt || srcSpec.Terms.Script != nil || srcSpec.Terms.MissingOrder != ""
 						if isNonPushable || srcSpec.Terms.Missing != nil || srcSpec.Terms.MissingBucket {
 							hasHistogramSrc = true
@@ -4638,7 +4638,11 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 						_, b := t.resolveFieldInNestedCtx(effField, true, nctx)
 						effDT := effectiveDorisScalarType(b)
+						isNonPushable := b.ESType == "ip" || b.ESType == "version" || b.ESType == "unsigned_long" || effDT == schema.DorisLargeInt || srcSpec.Terms.Script != nil || srcSpec.Terms.MissingOrder != ""
 						hasMiss := srcSpec.Terms.Missing != nil || srcSpec.Terms.MissingBucket
+						if isNonPushable || hasMiss {
+							hasHistogramSrc = true
+						}
 						col := resolveSubCompSourceCol(effField, false, hasMiss)
 						if srcSpec.Terms.Script != nil {
 							overrideExpr := ""
@@ -4651,8 +4655,10 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 						expr := fmt.Sprintf("CAST(%s AS STRING)", col)
 						if effDT == schema.DorisBoolean && srcSpec.Terms.Script == nil {
+							hasHistogramSrc = true
 							expr = fmt.Sprintf("CASE WHEN %s IS NULL THEN NULL WHEN LOWER(CAST(%s AS STRING)) IN ('true', '1') THEN 'true' ELSE 'false' END", col, col)
 						} else if b.EffectiveLowercase(!strings.HasSuffix(effField, ".keyword")) && srcSpec.Terms.Script == nil && !strings.HasPrefix(expr, "LOWER(") {
+							hasHistogramSrc = true
 							expr = fmt.Sprintf("LOWER(%s)", expr)
 						}
 						if srcSpec.Terms.Missing != nil {
@@ -4665,13 +4671,17 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						colExprs = append(colExprs, expr)
 						srcNames = append(srcNames, sk)
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.Terms.Order)
-						isNum := (effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble) && srcSpec.Terms.Script == nil
+						isNum := (effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble || effDT == schema.DorisDateTimeV2 || b.ESType == "date" || b.ESType == "date_nanos") && srcSpec.Terms.Script == nil && !isNonPushable
 						if isDesc || isNum {
 							needsTypedOrDescOrder = true
 						}
 						if isNum {
 							if strings.HasPrefix(col, "`_scomp_el_") {
-								sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", col))
+								if effDT == schema.DorisBigInt || effDT == schema.DorisInt || effDT == schema.DorisDateTimeV2 || b.ESType == "date" || b.ESType == "date_nanos" {
+									sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS BIGINT)", col))
+								} else {
+									sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", col))
+								}
 							} else {
 								sortExprs = append(sortExprs, t.sqlNumericColumnRef(effField, nctx))
 							}
@@ -4682,6 +4692,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						sortDescs = append(sortDescs, isDesc)
 					case srcSpec.DateHistogram != nil:
 						hasMiss := srcSpec.DateHistogram.Missing != nil || srcSpec.DateHistogram.MissingBucket
+						if srcSpec.DateHistogram.Script != nil || hasMiss || srcSpec.DateHistogram.MissingOrder != "" {
+							hasHistogramSrc = true
+						}
 						effDHField := srcSpec.DateHistogram.Field
 						if effDHField == "" && srcSpec.DateHistogram.Script != nil {
 							if docF, ok := extractSimpleDocFieldFromScript(srcSpec.DateHistogram.Script); ok {
@@ -4720,7 +4733,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						colExprs = append(colExprs, expr)
 						srcNames = append(srcNames, sk)
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.DateHistogram.Order)
-						sortExprs = append(sortExprs, col)
+						sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS BIGINT)", expr))
 						sortNumerics = append(sortNumerics, true)
 						sortDescs = append(sortDescs, isDesc)
 						needsTypedOrDescOrder = true
@@ -4771,13 +4784,12 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						srcNames = append(srcNames, sk)
 						hasHistogramSrc = true
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.Histogram.Order)
-						if isDesc {
-							needsTypedOrDescOrder = true
-						}
-						sortExprs = append(sortExprs, colDiv)
+						needsTypedOrDescOrder = true
+						sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr))
 						sortNumerics = append(sortNumerics, true)
 						sortDescs = append(sortDescs, isDesc)
 					case srcSpec.GeotileGrid != nil:
+						hasHistogramSrc = true
 						prec := 7
 						if srcSpec.GeotileGrid.Precision != nil {
 							prec = *srcSpec.GeotileGrid.Precision

@@ -505,10 +505,10 @@ func TestRound63ShardRequestCacheAndStats(t *testing.T) {
 	store.mu.Lock()
 	store.maxSize = 2
 	store.mu.Unlock()
-	srv.storeAndRecordShardRequestCacheMissR63("k1", []string{"rc_idx"}, map[string]any{"ok": 1}, []string{"u1"})
-	srv.storeAndRecordShardRequestCacheMissR63("k1", []string{"rc_idx"}, map[string]any{"ok": 2}, nil)
-	srv.storeAndRecordShardRequestCacheMissR63("k2", []string{"rc_idx"}, map[string]any{"ok": 3}, nil)
-	srv.storeAndRecordShardRequestCacheMissR63("k3", []string{"rc_idx"}, map[string]any{"ok": 4}, nil)
+	storeShardRequestCacheMapForTest(srv, "k1", []string{"rc_idx"}, map[string]any{"ok": 1}, []string{"u1"})
+	storeShardRequestCacheMapForTest(srv, "k1", []string{"rc_idx"}, map[string]any{"ok": 2}, nil)
+	storeShardRequestCacheMapForTest(srv, "k2", []string{"rc_idx"}, map[string]any{"ok": 3}, nil)
+	storeShardRequestCacheMapForTest(srv, "k3", []string{"rc_idx"}, map[string]any{"ok": 4}, nil)
 	_, _, evicts, _ := srv.getShardRequestCacheStatsR63("rc_idx")
 	if evicts < 1 {
 		t.Fatalf("expected LRU eviction >= 1, got %d", evicts)
@@ -1375,4 +1375,15 @@ func TestRound63DeepBranchUnitCoverage(t *testing.T) {
 	_, _, _ = validateQueryMaxRegexAndPrefixLengthR63(&escRxReq, map[string]map[string]any{"i": {"max_regex_length": 3}})
 	rePhrase := regexp.MustCompile(`(?i)hello world`)
 	_ = buildHighlightedSnippetsModeAwareWithFieldTypeR63([]string{"hello world"}, rePhrase, "<b>", "</b>", false, 100, 1, 0, -1, "plain", true)
+}
+
+func storeShardRequestCacheMapForTest(s *Server, key string, targets []string, resp map[string]any, unindexed []string) {
+	if s == nil || key == "" || resp == nil {
+		return
+	}
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	s.storeRawAndRecordShardRequestCacheMissR71(key, targets, encoded, unindexed)
 }

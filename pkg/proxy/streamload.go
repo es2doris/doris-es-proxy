@@ -1604,8 +1604,32 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				continue
 			}
 			if attempt < maxAttempts {
-				lastErr = fmt.Errorf("doris stream load transient failure (status=%s, sync_refresh=true): %s", slResp.Status, slResp.Message)
-				continue
+				backoffPoll := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
+				if backoffPoll == "VISIBLE" {
+					if slResp.NumberFilteredRows > 0 {
+						detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
+						return fmt.Errorf("doris stream load filtered %d/%d rows: %s (error_url=%s detail=%s)",
+							slResp.NumberFilteredRows, slResp.NumberTotalRows, slResp.Message, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
+					}
+					if resp.Request != nil && resp.Request.URL != nil &&
+						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
+						resolvedBase := streamLoadNormalizedBase(resp.Request.URL)
+						c.recordDiscoveredRedirectBE(resolvedBase, feBaseSet)
+					}
+					return nil
+				}
+				if backoffPoll == "ABORTED" || backoffPoll == "UNKNOWN" {
+					batchLabel = buildStreamLoadBatchLabelR68(table)
+					lastErr = fmt.Errorf("doris stream load aborted after publish timeout (status=%s, poll=%s): %s", slResp.Status, backoffPoll, slResp.Message)
+					continue
+				}
+				detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
+				msg := slResp.Message
+				if msg == "" {
+					msg = string(bodyBytes)
+				}
+				return fmt.Errorf("doris stream load failed (HTTP %d, status=%s, sync_refresh=true): %s (error_url=%s detail=%s)",
+					resp.StatusCode, slResp.Status, msg, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
 			}
 			detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
 			msg := slResp.Message
@@ -1756,9 +1780,16 @@ func isTransientStreamLoadError(status, msg string) bool {
 		strings.Contains(combined, "-235") ||
 		strings.Contains(combined, "TOO MANY TABLET VERSIONS") ||
 		strings.Contains(combined, "MEM_LIMIT_EXCEEDED") ||
+		strings.Contains(combined, "MEMORY LIMIT EXCEEDED") ||
 		strings.Contains(combined, "SERVICE_UNAVAILABLE") ||
 		strings.Contains(combined, "SCHEMA_CHANGE") ||
 		strings.Contains(combined, "DOING SCHEMA CHANGE") ||
+		strings.Contains(combined, "UNDER SCHEMA CHANGE") ||
+		strings.Contains(combined, "BACKEND IS NOT ALIVE") ||
+		strings.Contains(combined, "NO AVAILABLE BACKEND") ||
+		strings.Contains(combined, "NOT MASTER") ||
+		strings.Contains(combined, "E1008") ||
+		strings.Contains(combined, "LOAD CHANNEL") ||
 		strings.Contains(combined, "IS NOT NORMAL") ||
 		strings.Contains(combined, "TXN_CONFLICT") ||
 		strings.Contains(combined, "TABLET_NOT_FOUND") ||

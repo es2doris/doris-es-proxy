@@ -130,6 +130,7 @@ func TestRound67CovAnalysis_BuildTokenFilterErrorsAndEdges(t *testing.T) {
 	}
 	for _, tc := range errCases {
 		t.Run("err_"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := buildTokenFilter(tc.name, tc.typeName, tc.def, tc.isPreconfigured, bctx); err == nil {
 				t.Fatalf("expected error for %s (%s)", tc.name, tc.typeName)
 			}
@@ -546,6 +547,7 @@ func TestRound67CovAnalysis_CompoundFiltersWordDelimiterSynonyms(t *testing.T) {
 	}
 	for _, tc := range compoundErrs {
 		t.Run("err_"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := buildCompoundTokenFilter(tc.name, tc.typeName, tc.def, bctx); err == nil {
 				t.Fatalf("expected error for %s", tc.name)
 			}

@@ -1334,7 +1334,7 @@ func TestRound75_Batch2_Round56_57_58_60_62(t *testing.T) {
 		boolean c = 1.5 && true;
 		return fma + ':' + subL.size() + ':' + subS + ':' + rep + ':' + c;
 	`, nil)
-	if err != nil || got != "5:2:bcd:aaa:true" {
+	if err != nil || got != "5.0:2:bcd:aaa:true" {
 		t.Fatalf("round58 happy suite = %v (%v)", got, err)
 	}
 	for _, sc := range []string{
@@ -2141,8 +2141,8 @@ func TestRound75_Batch5_SweepHighYield(t *testing.T) {
 	_, _ = evalTemporalRangePainless(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), painlessChronoField("UNKNOWN"))
 	_ = applyUnaryMathDoubleRound58("rint", 2.5)
 	_ = applyUnaryMathDoubleRound58("toDegrees", 1.0)
-	_, _ = evalStringRepeatRound58("a", int64(-1))
-	_, _ = evalStringRepeatRound58("a", int64(MaxPainlessStringBytes+1))
+	_, _ = evalStringRepeatBudgetedR88("a", int64(-1), nil)
+	_, _ = evalStringRepeatBudgetedR88("a", int64(MaxPainlessStringBytes+1), nil)
 	_, _ = evalCollectionsNCopiesRound58([]string{"Integer.parseInt('bad')", "1"}, nil, nil, 0)
 	_, _ = evalCollectionsNCopiesRound58([]string{"1", "Integer.parseInt('bad')"}, nil, nil, 0)
 	_, _ = evalRegexMatchPainlessErr("abc", "def", false, true)

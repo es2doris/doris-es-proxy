@@ -3432,6 +3432,9 @@ func evalFieldValTransformRound61(fv *FieldVal, rawLambdaArg string, sourceMap, 
 			message: "field.transform requires a 1-argument lambda",
 		}
 	}
+	if err := checkLambdaParamNamesR89(pNames); err != nil {
+		return nil, err
+	}
 	pName := pNames[0]
 	body := normArg[arrowIdx+2:]
 

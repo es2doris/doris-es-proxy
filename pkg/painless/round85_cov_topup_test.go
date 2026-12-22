@@ -221,7 +221,7 @@ func TestRound85CovBigDecimalAndBigInteger(t *testing.T) {
 		t.Fatal("expected non-empty two's complement byte array")
 	}
 	bi42 := newPainlessBigInteger(big.NewInt(42))
-	if !painlessValuesEqualDepthR78(bi42, int64(42), 0) || !painlessValuesEqualDepthR78(int64(42), bi42, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(bi42, int64(42), nil, nil, nil, 0, nil) || !painlessValuesEqualDepthWithBudgetR88(int64(42), bi42, nil, nil, nil, 0, nil) {
 		t.Fatal("expected BigInteger 42 == int64(42) in both directions")
 	}
 	overBD := &painlessBigDecimal{unscaled: big.NewInt(1), scale: maxBigDecimalScale + 1}

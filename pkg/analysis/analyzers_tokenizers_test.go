@@ -89,6 +89,7 @@ func TestBuiltInAndLanguageAnalyzers(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.analyzer, func(t *testing.T) {
+			t.Parallel()
 			if !IsBuiltInAnalyzer(tc.analyzer) {
 				t.Fatalf("expected IsBuiltInAnalyzer(%q) == true", tc.analyzer)
 			}

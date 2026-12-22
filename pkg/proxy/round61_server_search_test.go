@@ -880,7 +880,7 @@ func TestR61Search_F18_HighlightAndCompletionSuggest(t *testing.T) {
 			"s": {"prefix": "star", "completion": {"field": "suggest_cat"}}
 		}
 	}`)
-	if _, st, errT, _ := evaluateCompletionSuggestSpecR61Search(srv, context.Background(), []string{"places_sug"}, "", missingCtxReq.Suggest["s"]); st != http.StatusBadRequest || errT != "illegal_argument_exception" {
+	if _, st, errT, _ := evaluateCompletionSuggestSpecWithAliasesR61Search(srv, context.Background(), []string{"places_sug"}, nil, "", missingCtxReq.Suggest["s"]); st != http.StatusBadRequest || errT != "illegal_argument_exception" {
 		t.Fatalf("expected 400 when mandatory contexts omitted, got %d %s", st, errT)
 	}
 
@@ -899,7 +899,7 @@ func TestR61Search_F18_HighlightAndCompletionSuggest(t *testing.T) {
 			}
 		}
 	}`)
-	entries, st, errT, errR := evaluateCompletionSuggestSpecR61Search(srv, context.Background(), []string{"places_sug"}, "", ctxSugReq.Suggest["s"])
+	entries, st, errT, errR := evaluateCompletionSuggestSpecWithAliasesR61Search(srv, context.Background(), []string{"places_sug"}, nil, "", ctxSugReq.Suggest["s"])
 	if st != 0 || len(entries) != 1 {
 		t.Fatalf("context completion failed: st=%d %s: %s entries=%+v", st, errT, errR, entries)
 	}
@@ -921,7 +921,7 @@ func TestR61Search_F18_HighlightAndCompletionSuggest(t *testing.T) {
 			}
 		}
 	}`)
-	fEntries, st, errT, errR := evaluateCompletionSuggestSpecR61Search(srv, context.Background(), []string{"places_sug"}, "", fuzzySugReq.Suggest["s"])
+	fEntries, st, errT, errR := evaluateCompletionSuggestSpecWithAliasesR61Search(srv, context.Background(), []string{"places_sug"}, nil, "", fuzzySugReq.Suggest["s"])
 	if st != 0 {
 		t.Fatalf("fuzzy completion failed: %d %s: %s", st, errT, errR)
 	}
@@ -939,7 +939,7 @@ func TestR61Search_F18_HighlightAndCompletionSuggest(t *testing.T) {
 			}
 		}
 	}`)
-	rEntries, st, _, _ := evaluateCompletionSuggestSpecR61Search(srv, context.Background(), []string{"places_sug"}, "", regexSugReq.Suggest["s"])
+	rEntries, st, _, _ := evaluateCompletionSuggestSpecWithAliasesR61Search(srv, context.Background(), []string{"places_sug"}, nil, "", regexSugReq.Suggest["s"])
 	if st != 0 || len(rEntries[0]["options"].([]map[string]any)) != 1 {
 		t.Fatalf("expected 1 regex completion match for starl.*, got st=%d %+v", st, rEntries)
 	}
@@ -1132,7 +1132,7 @@ func TestR61Search_F24_F25_F26_F28_ScriptFieldsScriptScoreAndExplain(t *testing.
 			}
 		}
 	}`)
-	scVal, matched, st, errPayload := evalAndValidateSearchScriptScoreR61Search(scSchema, doc, ssReq.Query, 1.0, true)
+	scVal, matched, st, errPayload := evalAndValidateSearchScriptScoreWithServerR77(nil, scSchema, doc, ssReq.Query, 1.0, true)
 	// Script returns 12.0; boost=2.5 applied ONCE -> 30.0 (NOT 75.0!)
 	if st != 0 || !matched || math.Abs(scVal-30.0) > 1e-9 {
 		t.Fatalf("expected single-boosted script_score=30.0, got sc=%v matched=%v st=%d err=%+v", scVal, matched, st, errPayload)
@@ -1146,7 +1146,7 @@ func TestR61Search_F24_F25_F26_F28_ScriptFieldsScriptScoreAndExplain(t *testing.
 			}
 		}
 	}`)
-	if _, _, st, errPayload := evalAndValidateSearchScriptScoreR61Search(scSchema, doc, negReq.Query, 1.0, true); st != http.StatusBadRequest || errPayload == nil {
+	if _, _, st, errPayload := evalAndValidateSearchScriptScoreWithServerR77(nil, scSchema, doc, negReq.Query, 1.0, true); st != http.StatusBadRequest || errPayload == nil {
 		t.Fatalf("expected 400 error on negative script_score, got st=%d payload=%+v", st, errPayload)
 	}
 
@@ -1156,7 +1156,7 @@ func TestR61Search_F24_F25_F26_F28_ScriptFieldsScriptScoreAndExplain(t *testing.
 		t.Fatalf("unexpected PerFieldSimilarity explain description: %q", desc)
 	}
 	subExp := map[string]any{"value": 1.0, "description": "*:*", "details": []map[string]any{}}
-	expNode, st, errPayload := buildScriptScoreExplainTreeR61Search(scSchema, doc, ssReq.Query, 1.0, subExp, true)
+	expNode, st, errPayload := buildScriptScoreExplainTreeWithServerR78(nil, scSchema, doc, ssReq.Query, 1.0, subExp, true)
 	if st != 0 || errPayload != nil || expNode["value"] != float64(30.0) {
 		t.Fatalf("unexpected script_score explain node: st=%d node=%+v err=%+v", st, expNode, errPayload)
 	}

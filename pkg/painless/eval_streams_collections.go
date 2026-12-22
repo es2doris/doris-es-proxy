@@ -132,6 +132,9 @@ func evalPainlessGroovyCollectionMethodR78(mName string, recVal any, argExpr str
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("expected lambda argument in %s", mName)}
 	}
 	pNames := parsePainlessLambdaHeader(lam[:arrowIdx])
+	if err := checkLambdaParamNamesR89(pNames); err != nil {
+		return nil, err
+	}
 	body := strings.TrimSpace(lam[arrowIdx+2:])
 	if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {
 		body = strings.TrimSpace(body[1 : len(body)-1])
@@ -321,6 +324,9 @@ func sumPainlessSliceR78(recVal any, argExpr string, sourceMap, params map[strin
 			return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "expected lambda argument in sum"}
 		}
 		pNames = parsePainlessLambdaHeader(lam[:arrowIdx])
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, err
+		}
 		body = strings.TrimSpace(lam[arrowIdx+2:])
 		if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {
 			body = strings.TrimSpace(body[1 : len(body)-1])
@@ -381,6 +387,9 @@ func execPainlessForEachWithRec(recExpr, argExpr string, preRecVal any, hasPreRe
 	pNames := parsePainlessLambdaHeader(argExpr[:arrowIdx])
 	if len(pNames) == 0 {
 		return nil
+	}
+	if err := checkLambdaParamNamesR89(pNames); err != nil {
+		return err
 	}
 	body := strings.TrimSpace(argExpr[arrowIdx+2:])
 	if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {
@@ -645,6 +654,11 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			return nil, err
 		}
 		keyStr := encodePainlessMapKeyRound57(kVal)
+		if isSameMapR87(m, params) {
+			if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
+				return nil, err
+			}
+		}
 		if cur, exists := m[keyStr]; exists && cur != nil {
 			return cur, nil
 		}
@@ -652,6 +666,9 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			return nil, nil
 		}
 		pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, err
+		}
 		var pName string
 		if len(pNames) > 0 {
 			pName = pNames[0]
@@ -704,6 +721,11 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			return nil, err
 		}
 		keyStr := encodePainlessMapKeyRound57(kVal)
+		if isSameMapR87(m, params) {
+			if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
+				return nil, err
+			}
+		}
 		cur, exists := m[keyStr]
 		if mName == ".computeIfPresent(" && (!exists || cur == nil) {
 			return nil, nil
@@ -712,6 +734,9 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			return cur, nil
 		}
 		pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, err
+		}
 		if len(pNames) < 2 {
 			return cur, nil
 		}
@@ -795,6 +820,11 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			}
 		}
 		keyStr := encodePainlessMapKeyRound57(kVal)
+		if isSameMapR87(m, params) {
+			if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
+				return nil, err
+			}
+		}
 		cur, exists := m[keyStr]
 		if !exists || cur == nil {
 			m[keyStr] = vVal
@@ -805,6 +835,9 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			return vVal, nil
 		}
 		pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, err
+		}
 		if len(pNames) < 2 {
 			return vVal, nil
 		}
@@ -1188,6 +1221,9 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 					normArg := normalizeMethodReferenceToLambdaPainless(step.args, 1)
 					if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 						pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+						if err := checkLambdaParamNamesR89(pNames); err != nil {
+							return nil, true, err
+						}
 						if len(pNames) > 0 {
 							pName := pNames[0]
 							prev, hadPrev := params[pName]
@@ -1223,6 +1259,9 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 						normArg := normalizeMethodReferenceToLambdaPainless(step.args, 1)
 						if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 							pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+							if err := checkLambdaParamNamesR89(pNames); err != nil {
+								return nil, true, err
+							}
 							if len(pNames) > 0 {
 								pName := pNames[0]
 								prev, hadPrev := params[pName]
@@ -1249,6 +1288,9 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 							normArg := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(ieArgs[0]), 1)
 							if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 								pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+								if err := checkLambdaParamNamesR89(pNames); err != nil {
+									return nil, true, err
+								}
 								if len(pNames) > 0 {
 									pName := pNames[0]
 									prev, hadPrev := params[pName]
@@ -1759,7 +1801,7 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 }
 
 func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, params map[string]any, depth int) (any, error) {
-	cExpr := strings.TrimSpace(collectorExpr)
+	cExpr := strings.TrimPrefix(strings.TrimSpace(collectorExpr), "java.util.stream.")
 	if strings.HasPrefix(cExpr, "Collectors.joining(") && strings.HasSuffix(cExpr, ")") {
 		joinArgStr := strings.TrimSpace(cExpr[len("Collectors.joining(") : len(cExpr)-1])
 		joinArgs := splitTopLevelCommaPainless(joinArgStr)
@@ -1835,7 +1877,11 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 		} else {
 			dedup = make([]any, 0, len(items))
 		}
+		budget := getOrInitEvalBudget(params)
 		for _, it := range items {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
 			if isUnmodSet && (it == nil || it == painlessEmptyOptional) {
 				return nil, &painlessExceptionError{
 					exType:  "NullPointerException",
@@ -1844,6 +1890,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			}
 			seen := false
 			for _, ex := range dedup {
+				if err := budget.step(); err != nil {
+					return nil, err
+				}
 				if painlessJavaObjectEquals(it, ex) {
 					seen = true
 					break
@@ -1863,11 +1912,18 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 		supArg := strings.TrimSpace(cExpr[len("Collectors.toCollection(") : len(cExpr)-1])
 		isSet := strings.Contains(supArg, "Set")
 		isTreeSet := strings.Contains(supArg, "TreeSet")
+		budget := getOrInitEvalBudget(params)
 		out := make([]any, 0, len(items))
 		for _, it := range items {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
 			if isSet {
 				seen := false
 				for _, ex := range out {
+					if err := budget.step(); err != nil {
+						return nil, err
+					}
 					if painlessJavaObjectEquals(it, ex) {
 						seen = true
 						break
@@ -2564,7 +2620,7 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 }
 
 func isOptionalCollectorExprPainless(collectorExpr string) bool {
-	cExpr := strings.TrimSpace(collectorExpr)
+	cExpr := strings.TrimPrefix(strings.TrimSpace(collectorExpr), "java.util.stream.")
 	if strings.HasPrefix(cExpr, "Collectors.minBy(") || strings.HasPrefix(cExpr, "Collectors.maxBy(") {
 		return true
 	}

@@ -80,23 +80,23 @@ func TestRound65CovRuntime_MemBackendR63CastsAndBitwise(t *testing.T) {
 	}
 
 	// 1. evalTryCastBodyR63Mem across all target types
-	if evalTryCastBodyR63Mem(row, "no_as_keyword") != nil {
+	if evalTryCastBodyR63MemMemoR85(row, "no_as_keyword", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil without AS")
 	}
 	// DATETIMEV2 / DATETIME
-	if got := evalTryCastBodyR63Mem(row, "`dt_iso` AS DATETIMEV2(6)"); got != "2026-05-01 12:34:56.789123" {
+	if got := evalTryCastBodyR63MemMemoR85(row, "`dt_iso` AS DATETIMEV2(6)", 0, newMemExprEvalMemoR85()); got != "2026-05-01 12:34:56.789123" {
 		t.Fatalf("unexpected DATETIMEV2(6): %v", got)
 	}
-	if got := evalTryCastBodyR63Mem(row, "`dt_spc` AS DATETIMEV2(3)"); got != "2026-05-01 12:34:56.789" {
+	if got := evalTryCastBodyR63MemMemoR85(row, "`dt_spc` AS DATETIMEV2(3)", 0, newMemExprEvalMemoR85()); got != "2026-05-01 12:34:56.789" {
 		t.Fatalf("unexpected DATETIMEV2(3): %v", got)
 	}
-	if got := evalTryCastBodyR63Mem(row, "`dt_day` AS DATETIME"); got != "2026-05-01 00:00:00" {
+	if got := evalTryCastBodyR63MemMemoR85(row, "`dt_day` AS DATETIME", 0, newMemExprEvalMemoR85()); got != "2026-05-01 00:00:00" {
 		t.Fatalf("unexpected DATETIME: %v", got)
 	}
-	if evalTryCastBodyR63Mem(row, "'2026-05-01T01:02:03' AS DATETIMEV2") != "2026-05-01 01:02:03.000000" {
+	if evalTryCastBodyR63MemMemoR85(row, "'2026-05-01T01:02:03' AS DATETIMEV2", 0, newMemExprEvalMemoR85()) != "2026-05-01 01:02:03.000000" {
 		t.Fatal("expected literal DATETIMEV2 parse")
 	}
-	if evalTryCastBodyR63Mem(row, "`dt_bad` AS DATETIMEV2") != nil || evalTryCastBodyR63Mem(row, "`str_emp` AS DATETIMEV2") != nil || evalTryCastBodyR63Mem(row, "`missing` AS DATETIMEV2") != nil {
+	if evalTryCastBodyR63MemMemoR85(row, "`dt_bad` AS DATETIMEV2", 0, newMemExprEvalMemoR85()) != nil || evalTryCastBodyR63MemMemoR85(row, "`str_emp` AS DATETIMEV2", 0, newMemExprEvalMemoR85()) != nil || evalTryCastBodyR63MemMemoR85(row, "`missing` AS DATETIMEV2", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil for invalid/empty/missing DATETIMEV2")
 	}
 
@@ -106,7 +106,7 @@ func TestRound65CovRuntime_MemBackendR63CastsAndBitwise(t *testing.T) {
 		"`flt` AS INT", "`jn_int` AS BIGINT", "`str_int` AS BIGINT", "`arr_mix` AS BIGINT",
 		"`str_int` AS STRING", "`u64_big` AS LARGEINT", "'42' AS INT", "15 AS BIGINT",
 	} {
-		if evalTryCastBodyR63Mem(row, expr) == nil {
+		if evalTryCastBodyR63MemMemoR85(row, expr, 0, newMemExprEvalMemoR85()) == nil {
 			t.Fatalf("expected non-nil for TRY_CAST(%s)", expr)
 		}
 	}
@@ -114,41 +114,41 @@ func TestRound65CovRuntime_MemBackendR63CastsAndBitwise(t *testing.T) {
 		"`u64_big` AS BIGINT", "`flt_nan` AS BIGINT", "`flt_oob` AS BIGINT", "`jn_flt` AS BIGINT",
 		"`str_emp` AS BIGINT", "`str_bad` AS BIGINT", "`arr_bad` AS BIGINT", "`obj_map` AS BIGINT", "`missing` AS BIGINT",
 	} {
-		if got := evalTryCastBodyR63Mem(row, expr); got != nil {
+		if got := evalTryCastBodyR63MemMemoR85(row, expr, 0, newMemExprEvalMemoR85()); got != nil {
 			t.Fatalf("expected nil for TRY_CAST(%s), got %v", expr, got)
 		}
 	}
 
 	// DOUBLE / FLOAT
 	for _, expr := range []string{"`str_flt` AS DOUBLE", "`flt` AS FLOAT", "`arr_mix` AS DOUBLE", "`b_str` AS BOOLEAN"} {
-		if evalTryCastBodyR63Mem(row, expr) == nil {
+		if evalTryCastBodyR63MemMemoR85(row, expr, 0, newMemExprEvalMemoR85()) == nil {
 			t.Fatalf("expected non-nil for TRY_CAST(%s)", expr)
 		}
 	}
 	for _, expr := range []string{"`str_emp` AS DOUBLE", "`str_bad` AS DOUBLE", "`flt_inf` AS DOUBLE", "`arr_bad` AS DOUBLE", "`str_bad` AS BOOLEAN"} {
-		if got := evalTryCastBodyR63Mem(row, expr); got != nil {
+		if got := evalTryCastBodyR63MemMemoR85(row, expr, 0, newMemExprEvalMemoR85()); got != nil {
 			t.Fatalf("expected nil for TRY_CAST(%s), got %v", expr, got)
 		}
 	}
 
 	// ARRAY<STRING>, ARRAY<FLOAT>, ARRAY<DOUBLE>, JSON, default fallback
-	if evalTryCastBodyR63Mem(row, "`str_arr` AS ARRAY<STRING>") == nil || evalTryCastBodyR63Mem(row, "`obj_map` AS ARRAY<STRING>") != nil || evalTryCastBodyR63Mem(row, "`str_bad` AS ARRAY<STRING>") != nil {
+	if evalTryCastBodyR63MemMemoR85(row, "`str_arr` AS ARRAY<STRING>", 0, newMemExprEvalMemoR85()) == nil || evalTryCastBodyR63MemMemoR85(row, "`obj_map` AS ARRAY<STRING>", 0, newMemExprEvalMemoR85()) != nil || evalTryCastBodyR63MemMemoR85(row, "`str_bad` AS ARRAY<STRING>", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("unexpected ARRAY<STRING> results")
 	}
-	if evalTryCastBodyR63Mem(row, "`arr_f64` AS ARRAY<FLOAT>") == nil || evalTryCastBodyR63Mem(row, "`arr_emp` AS ARRAY<FLOAT>") != nil {
+	if evalTryCastBodyR63MemMemoR85(row, "`arr_f64` AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85()) == nil || evalTryCastBodyR63MemMemoR85(row, "`arr_emp` AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("unexpected []float64 ARRAY<FLOAT> results")
 	}
-	if evalTryCastBodyR63Mem(row, "`arr_mix` AS ARRAY<DOUBLE>") != nil {
+	if evalTryCastBodyR63MemMemoR85(row, "`arr_mix` AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("expected nil when arr_mix has invalid elements")
 	}
-	if evalTryCastBodyR63Mem(row, "`str_f64` AS ARRAY<DOUBLE>") == nil || evalTryCastBodyR63Mem(row, "`str_bad` AS ARRAY<DOUBLE>") != nil || evalTryCastBodyR63Mem(row, "`i` AS ARRAY<DOUBLE>") != nil {
+	if evalTryCastBodyR63MemMemoR85(row, "`str_f64` AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()) == nil || evalTryCastBodyR63MemMemoR85(row, "`str_bad` AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()) != nil || evalTryCastBodyR63MemMemoR85(row, "`i` AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()) != nil {
 		t.Fatal("unexpected string/default ARRAY<DOUBLE> results")
 	}
-	if evalTryCastBodyR63Mem(row, "`str_j` AS JSON") == nil || evalTryCastBodyR63Mem(row, "`str_bad` AS JSON") != nil || evalTryCastBodyR63Mem(row, "`obj_map` AS JSON") == nil {
+	if evalTryCastBodyR63MemMemoR85(row, "`str_j` AS JSON", 0, newMemExprEvalMemoR85()) == nil || evalTryCastBodyR63MemMemoR85(row, "`str_bad` AS JSON", 0, newMemExprEvalMemoR85()) != nil || evalTryCastBodyR63MemMemoR85(row, "`obj_map` AS JSON", 0, newMemExprEvalMemoR85()) == nil {
 		t.Fatal("unexpected JSON TRY_CAST results")
 	}
-	_ = evalTryCastBodyR63Mem(row, "`str_int` AS VARCHAR")
-	_ = evalTryCastBodyR63Mem(row, "`str_int` AS DECIMAL")
+	_ = evalTryCastBodyR63MemMemoR85(row, "`str_int` AS VARCHAR", 0, newMemExprEvalMemoR85())
+	_ = evalTryCastBodyR63MemMemoR85(row, "`str_int` AS DECIMAL", 0, newMemExprEvalMemoR85())
 
 	// 2. evalStrictBitwiseOperandInt64R63Mem
 	if _, ok := evalStrictBitwiseOperandInt64R63Mem(row, ""); ok {

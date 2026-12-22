@@ -431,6 +431,7 @@ func TestBuildActionRequest(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spec, err := ctx.buildActionRequest(tc.action, tc.params)
 			if err != nil {
 				t.Fatalf("buildActionRequest(%q, %v) unexpected error: %v", tc.action, tc.params, err)
@@ -1034,6 +1035,7 @@ func TestRound52BuildActionRequestF0(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spec, err := ctx.buildActionRequest(tc.action, tc.params)
 			if err != nil {
 				t.Fatalf("buildActionRequest(%q, %v) unexpected error: %v", tc.action, tc.params, err)
@@ -2065,6 +2067,7 @@ func TestRound53BuildActionRequestF0(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spec, err := ctx.buildActionRequest(tc.action, tc.params)
 			if err != nil {
 				t.Fatalf("buildActionRequest(%q, %v) unexpected error: %v", tc.action, tc.params, err)
@@ -2418,11 +2421,12 @@ func TestRound54ActionBuildersAndRunnerFeatures(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"created-id","acknowledged":true,"items":["first","second","last"],"raw_text":"hello+world/test"}`))
 	}))
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 	ctx := newRunnerContext(ts.Client(), ts.URL)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spec, err := ctx.buildActionRequest(tc.action, tc.params)
 			if err != nil {
 				t.Fatalf("buildActionRequest(%q) failed: %v", tc.action, err)
@@ -2632,11 +2636,12 @@ func TestRound55BuildActionRequestAndOperatorsF0F1(t *testing.T) {
 			"num_val": 99
 		}`))
 	}))
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 	ctx := newRunnerContext(ts.Client(), ts.URL)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spec, err := ctx.buildActionRequest(tc.action, tc.params)
 			if err != nil {
 				t.Fatalf("buildActionRequest(%q) failed: %v", tc.action, err)
@@ -2874,6 +2879,7 @@ func TestRound56_ActionBuildersAndCleanup(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spec, err := ctx.buildActionRequest(tc.action, tc.params)
 			if err != nil {
 				t.Fatalf("buildActionRequest(%q, %v) unexpected error: %v", tc.action, tc.params, err)
@@ -3527,6 +3533,7 @@ func TestRound57_ActionBuildersAndCleanup(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			req, err := ctx.buildActionRequest(tc.action, tc.params)
 			if err != nil {
 				t.Fatalf("buildActionRequest(%q) failed: %v", tc.action, err)

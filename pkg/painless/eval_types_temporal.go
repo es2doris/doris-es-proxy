@@ -20,7 +20,9 @@ package painless
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -334,10 +336,13 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("January")
 				}
 			case 'D':
-				if len(tok) == 3 {
+				switch len(tok) {
+				case 1:
+					sb.WriteString(painlessDayOfYear1TokenR89)
+				case 2:
+					sb.WriteString(painlessDayOfYear2TokenR89)
+				default:
 					sb.WriteString("002")
-				} else {
-					sb.WriteString("__2")
 				}
 			case 'd':
 				if len(tok) == 1 {
@@ -385,9 +390,9 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 				switch len(tok) {
 				case 1:
 					sb.WriteString("Z07")
-				case 2:
+				case 2, 4:
 					sb.WriteString("Z0700")
-				case 3, 4:
+				case 3:
 					sb.WriteString("Z07:00")
 				default:
 					sb.WriteString("Z07:00:00")
@@ -398,8 +403,10 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("-07")
 				case 2:
 					sb.WriteString("-0700")
-				default:
+				case 3, 4:
 					sb.WriteString("-07:00")
+				default:
+					sb.WriteString("-07:00:00")
 				}
 			case 'Z':
 				if len(tok) >= 4 {
@@ -559,6 +566,7 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 	parsedAfterT := false
 	total := new(big.Int)
 	parsedAny := false
+	lastOrder := 0
 	for i := 0; i < len(s); {
 		if s[i] == 'T' {
 			if inTime {
@@ -587,7 +595,13 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 		unit := s[i]
 		i++
 		dBig := new(big.Int)
+		var unitOrder int
 		if !inTime && unit == 'D' {
+			unitOrder = 1
+			if unitOrder <= lastOrder {
+				return 0, false
+			}
+			lastOrder = unitOrder
 			iv, err := strconv.ParseInt(numStr, 10, 64)
 			if err != nil {
 				return 0, false
@@ -596,18 +610,33 @@ func parseISO8601DurationPainless(s string) (time.Duration, bool) {
 		} else if inTime {
 			switch unit {
 			case 'H':
+				unitOrder = 2
+				if unitOrder <= lastOrder {
+					return 0, false
+				}
+				lastOrder = unitOrder
 				iv, err := strconv.ParseInt(numStr, 10, 64)
 				if err != nil {
 					return 0, false
 				}
 				dBig.Mul(big.NewInt(iv), big.NewInt(int64(time.Hour)))
 			case 'M':
+				unitOrder = 3
+				if unitOrder <= lastOrder {
+					return 0, false
+				}
+				lastOrder = unitOrder
 				iv, err := strconv.ParseInt(numStr, 10, 64)
 				if err != nil {
 					return 0, false
 				}
 				dBig.Mul(big.NewInt(iv), big.NewInt(int64(time.Minute)))
 			case 'S':
+				unitOrder = 4
+				if unitOrder <= lastOrder {
+					return 0, false
+				}
+				lastOrder = unitOrder
 				secPart := numStr
 				var fracNanos int64
 				if dotIdx := strings.IndexByte(numStr, '.'); dotIdx >= 0 {
@@ -683,10 +712,11 @@ func parseISO8601PeriodPainless(s string) (painlessPeriod, bool) {
 		return painlessPeriod{}, false
 	}
 	s = s[1:]
-	var years, months, days int
+	var years, months, days int64
+	lastOrder := 0
 	parsedAny := false
 	for i := 0; i < len(s); {
-		partSign := 1
+		partSign := int64(1)
 		switch s[i] {
 		case '-':
 			partSign = -1
@@ -701,22 +731,63 @@ func parseISO8601PeriodPainless(s string) (painlessPeriod, bool) {
 		if i == start || i >= len(s) {
 			return painlessPeriod{}, false
 		}
-		val, err := strconv.Atoi(s[start:i])
+		val, err := strconv.ParseInt(s[start:i], 10, 64)
 		if err != nil {
 			return painlessPeriod{}, false
 		}
-		val *= neg * partSign
+		sign := int64(neg) * partSign
+		if sign < 0 {
+			if val > int64(math.MaxInt32)+1 {
+				return painlessPeriod{}, false
+			}
+			val = -val
+		} else if val > math.MaxInt32 {
+			return painlessPeriod{}, false
+		}
 		unit := s[i]
 		i++
+		var unitOrder int
 		switch unit {
 		case 'Y':
+			unitOrder = 1
+			if unitOrder <= lastOrder {
+				return painlessPeriod{}, false
+			}
+			lastOrder = unitOrder
 			years += val
+			if years < math.MinInt32 || years > math.MaxInt32 {
+				return painlessPeriod{}, false
+			}
 		case 'M':
+			unitOrder = 2
+			if unitOrder <= lastOrder {
+				return painlessPeriod{}, false
+			}
+			lastOrder = unitOrder
 			months += val
+			if months < math.MinInt32 || months > math.MaxInt32 {
+				return painlessPeriod{}, false
+			}
 		case 'W':
+			unitOrder = 3
+			if unitOrder <= lastOrder {
+				return painlessPeriod{}, false
+			}
+			lastOrder = unitOrder
 			days += val * 7
+			if days < math.MinInt32 || days > math.MaxInt32 {
+				return painlessPeriod{}, false
+			}
 		case 'D':
+			unitOrder = 4
+			if unitOrder <= lastOrder {
+				return painlessPeriod{}, false
+			}
+			lastOrder = unitOrder
 			days += val
+			if days < math.MinInt32 || days > math.MaxInt32 {
+				return painlessPeriod{}, false
+			}
 		default:
 			return painlessPeriod{}, false
 		}
@@ -725,7 +796,7 @@ func parseISO8601PeriodPainless(s string) (painlessPeriod, bool) {
 	if !parsedAny {
 		return painlessPeriod{}, false
 	}
-	return painlessPeriod{years: years, months: months, days: days}, true
+	return painlessPeriod{years: int(years), months: int(months), days: int(days)}, true
 }
 
 func daysInMonthPainless(year int, month time.Month) int {
@@ -1256,4 +1327,158 @@ func evalLocalDateDatesUntilPainless(recVal, endVal, stepVal any) ([]any, error)
 		out = append(out, cur.Format("2006-01-02"))
 	}
 	return out, nil
+}
+
+// Non-digit sentinels for Java day-of-year D (1..366 unpadded) and DD (2+ digit zero-padded),
+// which Go's time package lacks natively (Go only offers "002" and space-padded "__2").
+const (
+	painlessDayOfYear1TokenR89 = "\x01DOYA\x01"
+	painlessDayOfYear2TokenR89 = "\x01DOYB\x01"
+)
+
+func formatTimeWithPainlessLayoutR89(tm time.Time, layout string) string {
+	out := tm.Format(layout)
+	if !strings.Contains(out, "\x01DOY") {
+		return out
+	}
+	yd := tm.YearDay()
+	out = strings.ReplaceAll(out, painlessDayOfYear1TokenR89, strconv.Itoa(yd))
+	out = strings.ReplaceAll(out, painlessDayOfYear2TokenR89, fmt.Sprintf("%02d", yd))
+	return out
+}
+
+func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
+	var rb strings.Builder
+	rb.WriteByte('^')
+	groupIdx := 0
+	found := false
+	curGroup := 0
+	for i := 0; i < len(layout); {
+		switch {
+		case strings.HasPrefix(layout[i:], painlessDayOfYear1TokenR89):
+			groupIdx++
+			if !found {
+				curGroup = groupIdx
+				found = true
+				rb.WriteString(`(\d{1,3})`)
+			} else {
+				rb.WriteString(`\d{1,3}`)
+			}
+			i += len(painlessDayOfYear1TokenR89)
+		case strings.HasPrefix(layout[i:], painlessDayOfYear2TokenR89):
+			groupIdx++
+			if !found {
+				curGroup = groupIdx
+				found = true
+				rb.WriteString(`(\d{2,3})`)
+			} else {
+				rb.WriteString(`\d{2,3}`)
+			}
+			i += len(painlessDayOfYear2TokenR89)
+		case strings.HasPrefix(layout[i:], "Z07:00:00"):
+			rb.WriteString(`(?:Z|[+-]\d{2}:\d{2}(?::\d{2})?)`)
+			i += len("Z07:00:00")
+		case strings.HasPrefix(layout[i:], "-07:00:00"):
+			rb.WriteString(`[+-]\d{2}:\d{2}(?::\d{2})?`)
+			i += len("-07:00:00")
+		case strings.HasPrefix(layout[i:], "Z07:00"):
+			rb.WriteString(`(?:Z|[+-]\d{2}:\d{2})`)
+			i += len("Z07:00")
+		case strings.HasPrefix(layout[i:], "-07:00"):
+			rb.WriteString(`[+-]\d{2}:\d{2}`)
+			i += len("-07:00")
+		case strings.HasPrefix(layout[i:], "Z0700"):
+			rb.WriteString(`(?:Z|[+-]\d{4})`)
+			i += len("Z0700")
+		case strings.HasPrefix(layout[i:], "-0700"):
+			rb.WriteString(`[+-]\d{4}`)
+			i += len("-0700")
+		case strings.HasPrefix(layout[i:], "Z07"):
+			rb.WriteString(`(?:Z|[+-]\d{2})`)
+			i += len("Z07")
+		case strings.HasPrefix(layout[i:], "-07"):
+			rb.WriteString(`[+-]\d{2}`)
+			i += len("-07")
+		case strings.HasPrefix(layout[i:], "2006"):
+			rb.WriteString(`\d{4}`)
+			i += 4
+		case strings.HasPrefix(layout[i:], "002"):
+			rb.WriteString(`\d{3}`)
+			i += 3
+		case strings.HasPrefix(layout[i:], "15"), strings.HasPrefix(layout[i:], "01"),
+			strings.HasPrefix(layout[i:], "02"), strings.HasPrefix(layout[i:], "03"),
+			strings.HasPrefix(layout[i:], "04"), strings.HasPrefix(layout[i:], "05"),
+			strings.HasPrefix(layout[i:], "06"):
+			rb.WriteString(`\d{2}`)
+			i += 2
+		case strings.HasPrefix(layout[i:], "January"):
+			rb.WriteString(`[A-Za-z]+`)
+			i += len("January")
+		case strings.HasPrefix(layout[i:], "Monday"):
+			rb.WriteString(`[A-Za-z]+`)
+			i += len("Monday")
+		case strings.HasPrefix(layout[i:], "Jan"), strings.HasPrefix(layout[i:], "Mon"):
+			rb.WriteString(`[A-Za-z]{3}`)
+			i += 3
+		case strings.HasPrefix(layout[i:], "PM"):
+			rb.WriteString(`[AP]M`)
+			i += 2
+		case strings.HasPrefix(layout[i:], "MST"):
+			rb.WriteString(`[A-Za-z0-9_+\-/]+`)
+			i += 3
+		case layout[i] == '1' || layout[i] == '2' || layout[i] == '3' || layout[i] == '4' || layout[i] == '5':
+			rb.WriteString(`\d{1,2}`)
+			i++
+		case layout[i] == '0':
+			rb.WriteString(`\d`)
+			i++
+		default:
+			rb.WriteString(regexp.QuoteMeta(layout[i : i+1]))
+			i++
+		}
+	}
+	rb.WriteByte('$')
+	return rb.String(), curGroup, found
+}
+
+func parseTimeWithPainlessLayoutR89(layout, value string, loc *time.Location) (time.Time, error) {
+	if !strings.Contains(layout, "\x01DOY") {
+		if loc != nil {
+			return time.ParseInLocation(layout, value, loc)
+		}
+		return time.Parse(layout, value)
+	}
+	normLayout := layout
+	normVal := value
+	for strings.Contains(normLayout, "\x01DOY") {
+		pat, groupIdx, ok := buildPainlessDOYRegexR89(normLayout)
+		if !ok {
+			break
+		}
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			return time.Time{}, err
+		}
+		locs := re.FindStringSubmatchIndex(normVal)
+		if locs == nil || len(locs) < (groupIdx+1)*2 {
+			return time.Time{}, fmt.Errorf("cannot parse %q with day-of-year layout", value)
+		}
+		sStart, sEnd := locs[groupIdx*2], locs[groupIdx*2+1]
+		yd, err := strconv.Atoi(normVal[sStart:sEnd])
+		if err != nil || yd < 1 || yd > 366 {
+			return time.Time{}, fmt.Errorf("day-of-year %q out of range", normVal[sStart:sEnd])
+		}
+		normVal = normVal[:sStart] + fmt.Sprintf("%03d", yd) + normVal[sEnd:]
+		idx1 := strings.Index(normLayout, painlessDayOfYear1TokenR89)
+		idx2 := strings.Index(normLayout, painlessDayOfYear2TokenR89)
+		if idx1 >= 0 && (idx2 < 0 || idx1 < idx2) {
+			normLayout = strings.Replace(normLayout, painlessDayOfYear1TokenR89, "002", 1)
+		} else {
+			normLayout = strings.Replace(normLayout, painlessDayOfYear2TokenR89, "002", 1)
+		}
+	}
+	if loc != nil {
+		return time.ParseInLocation(normLayout, normVal, loc)
+	}
+	return time.Parse(normLayout, normVal)
 }

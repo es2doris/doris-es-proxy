@@ -994,7 +994,8 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			t.Opts.UseDoris4SearchFunc &&
 			req.MinScore == nil && req.Collapse == nil && req.PIT == nil &&
 			len(req.SearchAfter) == 0 && isScorePrimarySortR81(effSorts) &&
-			!queryHasCustomScoringWrapperR83(req.Query)
+			!queryHasCustomScoringWrapperR83(req.Query) &&
+			querySupportsNativeDorisScoreForSchemaWithRTR89(req.Query, t.Schema, t.Opts.RuntimeMappings)
 		if useDorisScore {
 			scoreExpr = "score()"
 		}
@@ -1361,7 +1362,7 @@ func QueryCanUseNativeDorisScoreForSchemaR88(req *esast.SearchRequest, idxSchema
 	if idxSchema == nil || !QueryCanUseNativeDorisScoreR86(req) {
 		return false
 	}
-	return querySupportsNativeDorisScoreForSchemaR88(req.Query, idxSchema)
+	return querySupportsNativeDorisScoreForSchemaWithRTR89(req.Query, idxSchema, req.RuntimeMappings)
 }
 
 func hasNonZeroFuzzinessR88(f any) bool {
@@ -1408,9 +1409,21 @@ func isDorisNativeAnalyzerR88(idxSchema *schema.IndexSchema, effAnalyzer string)
 }
 
 func isDorisNativeScoreFieldR88(idxSchema *schema.IndexSchema, rawField, explicitAnalyzer string, queryVal any) bool {
+	return isDorisNativeScoreFieldWithRTR89(idxSchema, nil, rawField, explicitAnalyzer, queryVal)
+}
+
+func isDorisNativeScoreFieldWithRTR89(idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty, rawField, explicitAnalyzer string, queryVal any) bool {
 	field := strings.TrimSpace(strings.SplitN(rawField, "^", 2)[0])
 	if field == "" || strings.Contains(field, "*") {
 		return false
+	}
+	if len(runtimeMappings) > 0 {
+		if _, shadowed := runtimeMappings[field]; shadowed {
+			return false
+		}
+		if _, shadowed := runtimeMappings[strings.TrimSuffix(field, ".keyword")]; shadowed {
+			return false
+		}
 	}
 	if field == "_all_text" {
 		return isDorisNativeAnalyzerR88(idxSchema, explicitAnalyzer)
@@ -1422,7 +1435,7 @@ func isDorisNativeScoreFieldR88(idxSchema *schema.IndexSchema, rawField, explici
 	if b.NotIndexed || b.EnabledFalse || b.Kind != schema.StoragePromotedScalar || b.ColumnName == "" {
 		return false
 	}
-	if b.DorisType != schema.DorisString && !schema.IsTextLikeESType(b.ESType) {
+	if !schema.IsTextLikeESType(b.ESType) {
 		return false
 	}
 	if isExactKeywordField(field, b) {
@@ -1445,31 +1458,35 @@ func isDorisNativeScoreFieldR88(idxSchema *schema.IndexSchema, rawField, explici
 }
 
 func querySupportsNativeDorisScoreForSchemaR88(q *esast.Query, idxSchema *schema.IndexSchema) bool {
+	return querySupportsNativeDorisScoreForSchemaWithRTR89(q, idxSchema, nil)
+}
+
+func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty) bool {
 	if q == nil {
 		return true
 	}
 	for field, m := range q.Match {
-		if hasNonZeroFuzzinessR88(m.Fuzziness) || !isDorisNativeScoreFieldR88(idxSchema, field, m.Analyzer, m.Query) {
+		if hasNonZeroFuzzinessR88(m.Fuzziness) || !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, field, m.Analyzer, m.Query) {
 			return false
 		}
 	}
 	for field, p := range q.MatchPhrase {
-		if !isDorisNativeScoreFieldR88(idxSchema, field, p.Analyzer, nil) {
+		if (p.Slop == 0 && strings.Contains(p.Query, "~")) || !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, field, p.Analyzer, p.Query) {
 			return false
 		}
 	}
 	for field, p := range q.MatchPhrasePrefix {
-		if !isDorisNativeScoreFieldR88(idxSchema, field, p.Analyzer, nil) {
+		if p.Slop > 0 || (p.Slop == 0 && strings.Contains(p.Query, "~")) || !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, field, p.Analyzer, p.Query) {
 			return false
 		}
 	}
 	for field, m := range q.MatchBoolPrefix {
-		if hasNonZeroFuzzinessR88(m.Fuzziness) || !isDorisNativeScoreFieldR88(idxSchema, field, m.Analyzer, m.Query) {
+		if hasNonZeroFuzzinessR88(m.Fuzziness) || !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, field, m.Analyzer, m.Query) {
 			return false
 		}
 	}
 	for field, m := range q.Common {
-		if !isDorisNativeScoreFieldR88(idxSchema, field, m.Analyzer, m.Query) {
+		if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, field, m.Analyzer, m.Query) {
 			return false
 		}
 	}
@@ -1478,7 +1495,7 @@ func querySupportsNativeDorisScoreForSchemaR88(q *esast.Query, idxSchema *schema
 			return false
 		}
 		for _, f := range q.MultiMatch.Fields {
-			if !isDorisNativeScoreFieldR88(idxSchema, f, q.MultiMatch.Analyzer, q.MultiMatch.Query) {
+			if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, f, q.MultiMatch.Analyzer, q.MultiMatch.Query) {
 				return false
 			}
 		}
@@ -1488,13 +1505,17 @@ func querySupportsNativeDorisScoreForSchemaR88(q *esast.Query, idxSchema *schema
 			return false
 		}
 		for _, f := range q.CombinedFields.Fields {
-			if !isDorisNativeScoreFieldR88(idxSchema, f, "", q.CombinedFields.Query) {
+			if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, f, "", q.CombinedFields.Query) {
 				return false
 			}
 		}
 	}
 	if q.QueryString != nil {
-		if hasNonZeroFuzzinessR88(q.QueryString.Fuzziness) || strings.Contains(q.QueryString.Query, "~") {
+		if hasNonZeroFuzzinessR88(q.QueryString.Fuzziness) ||
+			strings.TrimSpace(q.QueryString.QuoteAnalyzer) != "" ||
+			q.QueryString.PhraseSlop > 0 ||
+			strings.ContainsAny(q.QueryString.Query, "~:*?/[]{") ||
+			hasInternalUnderscoreToken(TokenizeByAnalyzer(q.QueryString.Query, q.QueryString.Analyzer)) {
 			return false
 		}
 		fields := q.QueryString.Fields
@@ -1505,13 +1526,17 @@ func querySupportsNativeDorisScoreForSchemaR88(q *esast.Query, idxSchema *schema
 			return false
 		}
 		for _, f := range fields {
-			if !isDorisNativeScoreFieldR88(idxSchema, f, q.QueryString.Analyzer, nil) {
+			if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, f, q.QueryString.Analyzer, q.QueryString.Query) {
 				return false
 			}
 		}
 	}
 	if q.SimpleQueryString != nil {
-		if hasNonZeroFuzzinessR88(q.SimpleQueryString.Fuzziness) || strings.Contains(q.SimpleQueryString.Query, "~") {
+		if hasNonZeroFuzzinessR88(q.SimpleQueryString.Fuzziness) ||
+			strings.TrimSpace(q.SimpleQueryString.QuoteAnalyzer) != "" ||
+			q.SimpleQueryString.PhraseSlop > 0 ||
+			strings.ContainsAny(q.SimpleQueryString.Query, "~:*?/[]{") ||
+			hasInternalUnderscoreToken(TokenizeByAnalyzer(q.SimpleQueryString.Query, q.SimpleQueryString.Analyzer)) {
 			return false
 		}
 		fields := q.SimpleQueryString.Fields
@@ -1522,24 +1547,24 @@ func querySupportsNativeDorisScoreForSchemaR88(q *esast.Query, idxSchema *schema
 			return false
 		}
 		for _, f := range fields {
-			if !isDorisNativeScoreFieldR88(idxSchema, f, q.SimpleQueryString.Analyzer, nil) {
+			if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, f, q.SimpleQueryString.Analyzer, q.SimpleQueryString.Query) {
 				return false
 			}
 		}
 	}
 	if q.Wrapper != nil && q.Wrapper.Decoded != nil {
-		if !querySupportsNativeDorisScoreForSchemaR88(q.Wrapper.Decoded, idxSchema) {
+		if !querySupportsNativeDorisScoreForSchemaWithRTR89(q.Wrapper.Decoded, idxSchema, runtimeMappings) {
 			return false
 		}
 	}
 	if q.Bool != nil {
 		for i := range q.Bool.Must {
-			if !querySupportsNativeDorisScoreForSchemaR88(&q.Bool.Must[i], idxSchema) {
+			if !querySupportsNativeDorisScoreForSchemaWithRTR89(&q.Bool.Must[i], idxSchema, runtimeMappings) {
 				return false
 			}
 		}
 		for i := range q.Bool.Should {
-			if !querySupportsNativeDorisScoreForSchemaR88(&q.Bool.Should[i], idxSchema) {
+			if !querySupportsNativeDorisScoreForSchemaWithRTR89(&q.Bool.Should[i], idxSchema, runtimeMappings) {
 				return false
 			}
 		}

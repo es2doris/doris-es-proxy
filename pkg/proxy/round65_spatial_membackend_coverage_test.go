@@ -609,7 +609,7 @@ func TestRound65_F27_MemBackend_ColumnFuncsVectorAndAggsCoverage(t *testing.T) {
 	if v := resolveColumnValue(row, "TRY_CAST('9223372036854775808' AS LARGEINT)"); v == nil {
 		t.Fatalf("expected LARGEINT parse for 2^63")
 	}
-	if !hasNullScalarCallOperandMemoR64Mem(row, "ROUND(`f__missing`, 2)", make(map[string]bool)) || !hasNullScalarCallOperandMemoR64Mem(row, "COALESCE(`f__missing`, NULL)", make(map[string]bool)) {
+	if !hasNullScalarCallOperandMemoR64MemRowR85(row, "ROUND(`f__missing`, 2)", make(map[string]bool), 0, newMemExprEvalMemoR85()) || !hasNullScalarCallOperandMemoR64MemRowR85(row, "COALESCE(`f__missing`, NULL)", make(map[string]bool), 0, newMemExprEvalMemoR85()) {
 		t.Fatalf("expected hasNullScalarCallOperandR64Mem true on missing ROUND/COALESCE arg")
 	}
 	if !hasNullArithmeticOperandR63Mem(row, "`f__missing` + 1") {
@@ -652,10 +652,10 @@ func TestRound65_F27_MemBackend_ColumnFuncsVectorAndAggsCoverage(t *testing.T) {
 	if dt := memEvalDateTruncMemoR85(map[string]any{"d": "2026-03-15 12:34:56"}, "`d`", "'hour'", 0, newMemExprEvalMemoR85()); dt == nil {
 		t.Fatalf("memEvalDateTrunc returned nil")
 	}
-	if sAdd := memEvalSecondsAdd(map[string]any{"d": "2026-03-15 12:34:56"}, "`d`", "60"); sAdd == nil {
+	if sAdd := memEvalSecondsAddMemoR85(map[string]any{"d": "2026-03-15 12:34:56"}, "`d`", "60", 0, newMemExprEvalMemoR85()); sAdd == nil {
 		t.Fatalf("memEvalSecondsAdd returned nil")
 	}
-	if tDiff := memEvalTimestampDiff(map[string]any{}, "'SECOND'", "'2026-03-15 12:00:00'", "'2026-03-15 12:01:00'"); tDiff != int64(60) {
+	if tDiff := memEvalTimestampDiffMemoR85(map[string]any{}, "'SECOND'", "'2026-03-15 12:00:00'", "'2026-03-15 12:01:00'", 0, newMemExprEvalMemoR85()); tDiff != int64(60) {
 		t.Fatalf("memEvalTimestampDiff = %#v, want 60", tDiff)
 	}
 	if tz := memEvalConvertTZMemoR85(map[string]any{"d": "2026-03-15 12:00:00"}, "`d`", "'UTC'", "'America/New_York'", 0, newMemExprEvalMemoR85()); tz == nil {

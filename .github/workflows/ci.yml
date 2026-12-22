@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.6%)
+      - name: Merged coverage gate (>= 97.7%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.6) { printf "Coverage %.1f%% is below 97.6%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.7) { printf "Coverage %.1f%% is below 97.7%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -265,7 +265,7 @@ jobs:
             echo "ERROR: expected helm template to reject doris.existingSecret combined with inline doris.password"
             exit 1
           fi
-          OS_OUT="$(helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.enabled=true --set tls.existingSecret=proxy-tls --set serviceMonitor.enabled=true --set auth.existingSecret=custom-auth --set doris.existingSecret=custom-doris --set doris.storeRowColumn=false)"
+          OS_OUT="$(helm template test-opensearch deploy/helm/doris-es-proxy --set doris.esDistribution=opensearch --set doris.beScheme=https --set doris.autoPartitionInterval=day --set tls.enabled=true --set tls.existingSecret=proxy-tls --set serviceMonitor.enabled=true --set auth.existingSecret=custom-auth --set auth.existingSecretAuthType=basic --set doris.existingSecret=custom-doris --set doris.storeRowColumn=false)"
           printf '%s\n' "$OS_OUT" | grep -q -- 'kind: ServiceMonitor'
           printf '%s\n' "$OS_OUT" | grep -q -- 'scheme: https'
           printf '%s\n' "$OS_OUT" | grep -q -- '--es-distribution=opensearch'
@@ -288,6 +288,14 @@ jobs:
             echo "ERROR: expected helm template to reject invalid duration doris.readTimeout"
             exit 1
           fi
+          if helm template test-zero-shutdown deploy/helm/doris-es-proxy --set shutdownTimeout=0s >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject non-positive shutdownTimeout=0s"
+            exit 1
+          fi
+          if helm template test-ambig-sm deploy/helm/doris-es-proxy --set serviceMonitor.enabled=true --set auth.existingSecret=my-sec >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject ambiguous serviceMonitor auth.existingSecret without type/keys"
+            exit 1
+          fi
           MEM_HPA_OUT="$(helm template test-mem-hpa deploy/helm/doris-es-proxy --set autoscaling.enabled=true --set autoscaling.targetCPUUtilizationPercentage=null --set autoscaling.targetMemoryUtilizationPercentage=75)"
           printf '%s\n' "$MEM_HPA_OUT" | grep -q -- 'name: memory'
           if printf '%s\n' "$MEM_HPA_OUT" | grep -q -- 'name: cpu'; then
@@ -298,6 +306,7 @@ jobs:
       - name: Build & verify distroless Docker image and deployment assets
         run: |
           jq empty deploy/grafana/doris-es-proxy-dashboard.json
+          python3 -c 'import yaml; list(yaml.safe_load_all(open("deploy/grafana/prometheus-alerts.yaml")))'
           python3 -c 'import yaml, sys; list(yaml.safe_load_all(open("deploy/kubernetes/doris-es-proxy.yaml")))'
           docker compose config -q
           docker build -t es2doris/doris-es-proxy:ci .

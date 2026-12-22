@@ -834,16 +834,16 @@ func TestRound78TopupD_Round57To60HelpersAndEdgePaths(t *testing.T) {
 	if ch, err := evalStringCharAtOrCodePointRound58("abc", float64(1), false); err != nil || ch != "b" {
 		t.Fatalf("evalStringCharAtOrCodePointRound58 float index got %v %v", ch, err)
 	}
-	if rep, err := evalStringRepeatRound58("x", float64(3)); err != nil || rep != "xxx" {
-		t.Fatalf("evalStringRepeatRound58 float got %v %v", rep, err)
+	if rep, err := evalStringRepeatBudgetedR88("x", float64(3), nil); err != nil || rep != "xxx" {
+		t.Fatalf("evalStringRepeatBudgetedR88 float got %v %v", rep, err)
 	}
-	if rep, err := evalStringRepeatRound58("x", int64(math.MaxInt64)); err != nil || len(rep.(string)) == 0 {
-		t.Fatalf("evalStringRepeatRound58 clamped huge got err=%v", err)
+	if rep, err := evalStringRepeatBudgetedR88("x", int64(math.MaxInt64), nil); err != nil || len(rep.(string)) == 0 {
+		t.Fatalf("evalStringRepeatBudgetedR88 clamped huge got err=%v", err)
 	}
-	if _, err := evalStringRepeatRound58("x", int64(-1)); err == nil {
+	if _, err := evalStringRepeatBudgetedR88("x", int64(-1), nil); err == nil {
 		t.Fatal("expected error for negative repeat")
 	}
-	if _, err := evalStringRepeatRound58("x", nil); err == nil {
+	if _, err := evalStringRepeatBudgetedR88("x", nil, nil); err == nil {
 		t.Fatal("expected error for nil repeat")
 	}
 	if copies, err := evalCollectionsNCopiesRound58([]string{"2.0", "'a'"}, nil, nil, 0); err != nil || len(copies.([]any)) != 2 {

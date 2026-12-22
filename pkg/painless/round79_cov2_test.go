@@ -67,12 +67,12 @@ func TestEvalDayMonthNumericPlusMinusAndDateTimeFormatR79Cov2(t *testing.T) {
 func TestEvalNestedEqualsAddExprAndContextPathsR79Cov2(t *testing.T) {
 	t.Parallel()
 
-	// eval.go:L5495-5503: painlessValuesEqualDepthR78 with *painlessBigInteger on left and right
-	if !painlessValuesEqualDepthR78(newPainlessBigInteger(big.NewInt(5)), int64(5), 0) {
-		t.Fatalf("expected painlessValuesEqualDepthR78(BigInteger(5), 5) = true")
+	// eval.go:L5495-5503: painlessValuesEqualDepthWithBudgetR88 with *painlessBigInteger on left and right
+	if !painlessValuesEqualDepthWithBudgetR88(newPainlessBigInteger(big.NewInt(5)), int64(5), nil, nil, nil, 0, nil) {
+		t.Fatalf("expected painlessValuesEqualDepthWithBudgetR88(BigInteger(5), 5) = true")
 	}
-	if !painlessValuesEqualDepthR78(int64(5), newPainlessBigInteger(big.NewInt(5)), 0) {
-		t.Fatalf("expected painlessValuesEqualDepthR78(5, BigInteger(5)) = true")
+	if !painlessValuesEqualDepthWithBudgetR88(int64(5), newPainlessBigInteger(big.NewInt(5)), nil, nil, nil, 0, nil) {
+		t.Fatalf("expected painlessValuesEqualDepthWithBudgetR88(5, BigInteger(5)) = true")
 	}
 
 	// eval.go:L7833-7842: expression receiver .add(idx, val) inside return/assignment (not top-level stmt)

@@ -1943,21 +1943,23 @@ func matchSQLLikeWithCaseR75(val, pattern string, caseInsensitive bool) bool {
 	} else {
 		rb.WriteString("^(?s)")
 	}
-	for i := 0; i < len(pattern); i++ {
-		ch := pattern[i]
-		if ch == '\\' && i+1 < len(pattern) {
-			i++
-			rb.WriteString(regexp.QuoteMeta(string(pattern[i])))
+	for i := 0; i < len(pattern); {
+		r, sz := utf8.DecodeRuneInString(pattern[i:])
+		if r == '\\' && i+sz < len(pattern) {
+			nr, nsz := utf8.DecodeRuneInString(pattern[i+sz:])
+			rb.WriteString(regexp.QuoteMeta(string(nr)))
+			i += sz + nsz
 			continue
 		}
-		switch ch {
+		switch r {
 		case '%':
 			rb.WriteString(".*")
 		case '_':
 			rb.WriteString(".")
 		default:
-			rb.WriteString(regexp.QuoteMeta(string(ch)))
+			rb.WriteString(regexp.QuoteMeta(string(r)))
 		}
+		i += sz
 	}
 	rb.WriteString("$")
 	re, err := painless.CompileBoundedRawRegex(rb.String())

@@ -33,6 +33,7 @@ import (
 func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
 	t.Parallel()
 	t.Run("SelfReferentialMapEvalAndValidate", func(t *testing.T) {
+		t.Parallel()
 		val, err := Eval(map[string]any{}, "Map m = [:]; m.put('self', m); return m;", nil)
 		if err != nil {
 			t.Fatalf("unexpected Eval error: %v", err)
@@ -51,6 +52,7 @@ func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
 	})
 
 	t.Run("MutualMapAndSelfReferentialListCycles", func(t *testing.T) {
+		t.Parallel()
 		val, err := Eval(map[string]any{}, "Map a = [:]; Map b = [:]; a.put('b', b); b.put('a', a); return a;", nil)
 		if err != nil {
 			t.Fatalf("unexpected Eval error: %v", err)
@@ -80,6 +82,7 @@ func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
 	})
 
 	t.Run("SharedDAGAndEmptySlicesAllowed", func(t *testing.T) {
+		t.Parallel()
 		dagVal, err := Eval(map[string]any{}, "Map shared = ['k': 1]; List e1 = []; List e2 = []; return ['a': shared, 'b': shared, 'e1': e1, 'e2': e2];", nil)
 		if err != nil {
 			t.Fatalf("unexpected Eval error: %v", err)
@@ -99,6 +102,7 @@ func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
 	})
 
 	t.Run("RuntimeStringEqualsHashCodeArraysNoStackOverflow", func(t *testing.T) {
+		t.Parallel()
 		scripts := []string{
 			`Map m = [:]; m.put('self', m); return 'p:' + m + ':' + String.valueOf(m) + ':' + m.hashCode();`,
 			`List l = []; l.add(l); return 'p:' + l + ':' + String.valueOf(l) + ':' + l.hashCode();`,
@@ -118,6 +122,7 @@ func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
 	})
 
 	t.Run("ApplyUpdateRejectsSelfReferencingSource", func(t *testing.T) {
+		t.Parallel()
 		_, err := ApplyUpdate(json.RawMessage(`{"a":1}`), &UpdateRequest{
 			Script: &ScriptSpec{Source: "Map m = [:]; m.put('self', m); ctx._source.m = m;"},
 		})
@@ -134,6 +139,7 @@ func TestRound60F20CyclicContainersNoStackOverflow(t *testing.T) {
 func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
 	t.Parallel()
 	t.Run("CompileValidatePositionAndDiagnostics", func(t *testing.T) {
+		t.Parallel()
 		// Exact ES 25-char context window check (`17_update_error.yml`: offset 13, start 0, end 38)
 		src38 := "ctx._source.a $$$ invalid painless end"
 		if len(src38) != 38 {
@@ -187,6 +193,7 @@ func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
 	})
 
 	t.Run("SystemCurrentTimeMillisAndNanoTime", func(t *testing.T) {
+		t.Parallel()
 		beforeMs := time.Now().UnixMilli()
 		gotMs, err := Eval(nil, "long ms = System.currentTimeMillis(); return ms;", nil)
 		afterMs := time.Now().UnixMilli()
@@ -205,6 +212,7 @@ func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
 	})
 
 	t.Run("UpdateCtxIdAndOpGuards", func(t *testing.T) {
+		t.Parallel()
 		_, err := ApplyUpdate(json.RawMessage(`{"x":1}`), &UpdateRequest{
 			MetaID: "1",
 			Script: &ScriptSpec{Source: "ctx._id = '2';"},
@@ -259,6 +267,7 @@ func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
 func TestRound60F22DocValuesFieldsAPIAndLambdas(t *testing.T) {
 	t.Parallel()
 	t.Run("NormalizeDocValuesSortAndDedup", func(t *testing.T) {
+		t.Parallel()
 		rawDoc := map[string]any{
 			"nums":   []any{3, 1, 3},
 			"tags":   []any{"b", "a", "b"},
@@ -343,6 +352,7 @@ func TestRound60F22DocValuesFieldsAPIAndLambdas(t *testing.T) {
 	})
 
 	t.Run("StrictUnmappedDocFieldError", func(t *testing.T) {
+		t.Parallel()
 		doc := map[string]any{
 			"known":               int64(10),
 			"__strict_doc_fields": map[string]bool{"known": true},
@@ -354,6 +364,7 @@ func TestRound60F22DocValuesFieldsAPIAndLambdas(t *testing.T) {
 	})
 
 	t.Run("ES8FieldsAndDollarAPI", func(t *testing.T) {
+		t.Parallel()
 		doc := map[string]any{
 			"price":  []any{20, 10, 20},
 			"title":  "es-8-fields",
@@ -393,6 +404,7 @@ func TestRound60F22DocValuesFieldsAPIAndLambdas(t *testing.T) {
 	})
 
 	t.Run("FunctionalInterfaceLambdasInUserFunctions", func(t *testing.T) {
+		t.Parallel()
 		src := `
 			int callSup(Supplier s) { return s.get(); }
 			int callIntSup(IntSupplier s) { return s.getAsInt(); }

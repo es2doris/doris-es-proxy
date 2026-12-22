@@ -289,13 +289,13 @@ func TestRound67_MemoryBackend_JSONPathCollectListTryCastAndBoundedRegex(t *test
 	if evalWhereExpr(row1, fmt.Sprintf("MATCH_REGEXP(`f__title`, '%s')", hugePat)) {
 		t.Fatalf("expected oversized MATCH_REGEXP pattern to return false via CompileBoundedRawRegex")
 	}
-	if v, ok := evalColumnFuncR63Mem(row1, fmt.Sprintf("REGEXP_EXTRACT(`f__title`, '%s', 1)", hugePat)); !ok || v != "" {
+	if v, ok := evalColumnFuncR63MemMemoR85(row1, fmt.Sprintf("REGEXP_EXTRACT(`f__title`, '%s', 1)", hugePat), 0, newMemExprEvalMemoR85()); !ok || v != "" {
 		t.Fatalf("expected oversized REGEXP_EXTRACT to return empty string, got (%v, %v)", v, ok)
 	}
-	if v, ok := evalColumnFuncR63Mem(row1, fmt.Sprintf("REGEXP_REPLACE(`f__title`, '%s', 'z')", hugePat)); !ok || v != "alpha widget" {
+	if v, ok := evalColumnFuncR63MemMemoR85(row1, fmt.Sprintf("REGEXP_REPLACE(`f__title`, '%s', 'z')", hugePat), 0, newMemExprEvalMemoR85()); !ok || v != "alpha widget" {
 		t.Fatalf("expected oversized REGEXP_REPLACE to return original value, got (%v, %v)", v, ok)
 	}
-	if v, ok := evalColumnFuncR63Mem(row1, `REGEXP_EXTRACT(`+"`f__title`"+`, '([a-z]+)', 1)`); !ok || v != "alpha" {
+	if v, ok := evalColumnFuncR63MemMemoR85(row1, `REGEXP_EXTRACT(`+"`f__title`"+`, '([a-z]+)', 1)`, 0, newMemExprEvalMemoR85()); !ok || v != "alpha" {
 		t.Fatalf("expected normal REGEXP_EXTRACT match 'alpha', got (%v, %v)", v, ok)
 	}
 }
@@ -448,7 +448,8 @@ func TestRound67_StreamLoad_BackoffPublishTimeoutSemaphoreTraceAndChunks(t *test
 		CheckRedirect: slRetry.checkStreamLoadRedirect,
 		Transport: round67TestRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if strings.Contains(req.URL.Path, "/get_load_state") {
-				return newRound67TestJSONResponse(req, http.StatusNotFound, nil, `{}`), nil
+				// Round 89: re-upload after Publish Timeout is only allowed when poll state is ABORTED/UNKNOWN.
+				return newRound67TestJSONResponse(req, http.StatusOK, nil, `{"code":0,"state":"UNKNOWN"}`), nil
 			}
 			n := attempts.Add(1)
 			switch n {

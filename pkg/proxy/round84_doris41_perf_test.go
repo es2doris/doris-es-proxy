@@ -89,7 +89,7 @@ func TestRound84_Doris41_CacheBM25SyncerAndHints(t *testing.T) {
 	startGen := srv.shardRequestCacheGenR84()
 	srv.clearShardRequestCacheEntriesR63([]string{"idx_gen"})
 	srv.storeRawAndRecordShardRequestCacheMissWithGenR84("stale_k", []string{"idx_gen"}, []byte(`{"hits":[]}`), nil, startGen)
-	if _, _, hit := srv.lookupShardRequestCacheRawR63("stale_k"); hit {
+	if _, _, hit := srv.lookupAndRecordShardRequestCacheRawR77("stale_k", nil); hit {
 		t.Fatal("expected stale pre-invalidation write rejected by invalidationGen fence")
 	}
 

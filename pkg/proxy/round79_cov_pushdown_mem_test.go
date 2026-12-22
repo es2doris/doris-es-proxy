@@ -493,31 +493,31 @@ func TestRound79Cov_Pushdown_MemBackendDatesTermsJoinKNN(t *testing.T) {
 		"vec":     []any{1.0, 2.5},
 		"_id":     "doc1",
 	}
-	if v := memEvalDaysAddR79(row, "`nullcol`", "`d_int`"); v != nil {
+	if v := memEvalDaysAddR79MemoR85(row, "`nullcol`", "`d_int`", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on null dt")
 	}
-	if v := memEvalDaysAddR79(row, "`dt`", "`nullcol`"); v != nil {
+	if v := memEvalDaysAddR79MemoR85(row, "`dt`", "`nullcol`", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on null day")
 	}
-	if v := memEvalDaysAddR79(map[string]any{"dt": "bad-date", "d_int": 1}, "`dt`", "`d_int`"); v != nil {
+	if v := memEvalDaysAddR79MemoR85(map[string]any{"dt": "bad-date", "d_int": 1}, "`dt`", "`d_int`", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on bad date")
 	}
-	if v := memEvalDaysAddR79(row, "`dt`", "`d_int`"); v != "2025-01-12 12:30:00.000000" {
+	if v := memEvalDaysAddR79MemoR85(row, "`dt`", "`d_int`", 0, newMemExprEvalMemoR85()); v != "2025-01-12 12:30:00.000000" {
 		t.Fatalf("unexpected days add int result: %v", v)
 	}
-	if v := memEvalDaysAddR79(row, "`dt`", "`d_flt`"); v != "2025-01-12 12:30:00.000000" {
+	if v := memEvalDaysAddR79MemoR85(row, "`dt`", "`d_flt`", 0, newMemExprEvalMemoR85()); v != "2025-01-12 12:30:00.000000" {
 		t.Fatalf("unexpected days add float result: %v", v)
 	}
-	if v := memEvalDaysAddR79(row, "`dt`", "`d_bad`"); v != nil {
+	if v := memEvalDaysAddR79MemoR85(row, "`dt`", "`d_bad`", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on bad day value")
 	}
-	if v := memEvalDaysAddR79(row, "`dt`", "1 + 2"); v != "2025-01-13 12:30:00.000000" {
+	if v := memEvalDaysAddR79MemoR85(row, "`dt`", "1 + 2", 0, newMemExprEvalMemoR85()); v != "2025-01-13 12:30:00.000000" {
 		t.Fatalf("unexpected days add arithmetic result: %v", v)
 	}
-	if v := memEvalDaysAddR79(row, "`dt`", "SQRT(-1)"); v != nil {
+	if v := memEvalDaysAddR79MemoR85(row, "`dt`", "SQRT(-1)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on NaN arithmetic, got %v", v)
 	}
-	if v := memEvalDaysAddR79(row, "`dt`", "unknown_ident"); v != nil {
+	if v := memEvalDaysAddR79MemoR85(row, "`dt`", "unknown_ident", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on unknown dayExpr")
 	}
 
@@ -539,53 +539,53 @@ func TestRound79Cov_Pushdown_MemBackendDatesTermsJoinKNN(t *testing.T) {
 	if _, _, ok := parseEpochSecondsAddFastPairR79(dtFast, "TRY_CAST((`other`) % 86400 AS INT)"); ok {
 		t.Fatalf("expected mismatched exprs to fail")
 	}
-	if v := memEvalSecondsAdd(row, dtFast, secFast); v != "2025-01-11 13:31:01.000000" {
+	if v := memEvalSecondsAddMemoR85(row, dtFast, secFast, 0, newMemExprEvalMemoR85()); v != "2025-01-11 13:31:01.000000" {
 		t.Fatalf("unexpected fast seconds add: %v", v)
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`sec_f`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec_f`) % 86400 AS INT)"); v == nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`sec_f`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec_f`) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected float fast seconds add to succeed")
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`d_bad`) / 86400.0, 0) AS INT))", "TRY_CAST((`d_bad`) % 86400 AS INT)"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`d_bad`) / 86400.0, 0) AS INT))", "TRY_CAST((`d_bad`) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on bad fast seconds col")
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`nullcol` + 1) / 86400.0, 0) AS INT))", "TRY_CAST((`nullcol` + 1) % 86400 AS INT)"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`nullcol` + 1) / 86400.0, 0) AS INT))", "TRY_CAST((`nullcol` + 1) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on null arithmetic fast seconds")
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((10 + 5) / 86400.0, 0) AS INT))", "TRY_CAST((10 + 5) % 86400 AS INT)"); v != "2025-01-10 12:30:15.000000" {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((10 + 5) / 86400.0, 0) AS INT))", "TRY_CAST((10 + 5) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != "2025-01-10 12:30:15.000000" {
 		t.Fatalf("unexpected arith fast seconds add: %v", v)
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((SQRT(-1)) / 86400.0, 0) AS INT))", "TRY_CAST((SQRT(-1)) % 86400 AS INT)"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((SQRT(-1)) / 86400.0, 0) AS INT))", "TRY_CAST((SQRT(-1)) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on NaN arith fast seconds, got %v", v)
 	}
-	if v := memEvalSecondsAdd(row, "`dt`", "`sec_f`"); v == nil {
+	if v := memEvalSecondsAddMemoR85(row, "`dt`", "`sec_f`", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected fallback float seconds add")
 	}
-	if v := memEvalSecondsAdd(row, "`dt`", "`d_bad`"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "`dt`", "`d_bad`", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on fallback bad seconds")
 	}
-	if v := memEvalSecondsAdd(row, "`dt`", "10 + 5"); v != "2025-01-10 12:30:15.000000" {
+	if v := memEvalSecondsAddMemoR85(row, "`dt`", "10 + 5", 0, newMemExprEvalMemoR85()); v != "2025-01-10 12:30:15.000000" {
 		t.Fatalf("unexpected fallback arith seconds add: %v", v)
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`nullcol`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`nullcol`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on null fast dt")
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`missing_col`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`missing_col`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on missing fast dt")
 	}
-	if v := memEvalSecondsAdd(map[string]any{"dt": "bad-dt", "sec": 5}, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)"); v != nil {
+	if v := memEvalSecondsAddMemoR85(map[string]any{"dt": "bad-dt", "sec": 5}, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on bad fast dt")
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((COALESCE(`nullcol`, 10) + 5) / 86400.0, 0) AS INT))", "TRY_CAST((COALESCE(`nullcol`, 10) + 5) % 86400 AS INT)"); v == nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((COALESCE(`nullcol`, 10) + 5) / 86400.0, 0) AS INT))", "TRY_CAST((COALESCE(`nullcol`, 10) + 5) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected arith fallback on COALESCE+5 fast seconds")
 	}
-	if v := memEvalSecondsAdd(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((COALESCE(`nullcol`, 10) + SQRT(-1)) / 86400.0, 0) AS INT))", "TRY_CAST((COALESCE(`nullcol`, 10) + SQRT(-1)) % 86400 AS INT)"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((COALESCE(`nullcol`, 10) + SQRT(-1)) / 86400.0, 0) AS INT))", "TRY_CAST((COALESCE(`nullcol`, 10) + SQRT(-1)) % 86400 AS INT)", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on NaN COALESCE arith fast seconds")
 	}
-	if v := memEvalSecondsAdd(row, "`dt`", "COALESCE(`nullcol`, 10) + 5"); v == nil {
+	if v := memEvalSecondsAddMemoR85(row, "`dt`", "COALESCE(`nullcol`, 10) + 5", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatalf("expected fallback COALESCE arith seconds")
 	}
 	_ = resolveColumnValue(row, "DAYS_ADD(`dt`, 3)")
-	if v := memEvalSecondsAdd(row, "`dt`", "unknown_sec"); v != nil {
+	if v := memEvalSecondsAddMemoR85(row, "`dt`", "unknown_sec", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil on fallback unknown seconds")
 	}
 
@@ -706,10 +706,10 @@ func TestRound79Cov_Pushdown_MemBackendDatesTermsJoinKNN(t *testing.T) {
 		t.Fatalf("unexpected LARGEINT hist bucket key: %q", s)
 	}
 	for _, unit := range []string{"'SECOND'", "'MINUTE'", "'HOUR'", "'DAY'", "'WEEK'"} {
-		_ = memEvalTimestampDiff(map[string]any{"dt": "2025-01-10 12:00:00"}, unit, "`dt`", "CONVERT_TZ(`dt`, '+00:00', 'America/New_York')")
+		_ = memEvalTimestampDiffMemoR85(map[string]any{"dt": "2025-01-10 12:00:00"}, unit, "`dt`", "CONVERT_TZ(`dt`, '+00:00', 'America/New_York')", 0, newMemExprEvalMemoR85())
 	}
-	_ = memEvalTimestampDiff(map[string]any{"dt": "bad"}, "'SECOND'", "`dt`", "CONVERT_TZ(`dt`, '+00:00', '+02:00')")
-	_ = memEvalTimestampDiff(map[string]any{"dt": nil}, "'SECOND'", "`dt`", "CONVERT_TZ(`dt`, '+00:00', '+02:00')")
+	_ = memEvalTimestampDiffMemoR85(map[string]any{"dt": "bad"}, "'SECOND'", "`dt`", "CONVERT_TZ(`dt`, '+00:00', '+02:00')", 0, newMemExprEvalMemoR85())
+	_ = memEvalTimestampDiffMemoR85(map[string]any{"dt": nil}, "'SECOND'", "`dt`", "CONVERT_TZ(`dt`, '+00:00', '+02:00')", 0, newMemExprEvalMemoR85())
 	if v := memCoerceArrayOfFloat([]float64{1, 2}); len(v) != 2 {
 		t.Fatalf("expected []float64 coercion")
 	}
@@ -1354,12 +1354,12 @@ func TestRound79Cov_Pushdown_MemJSONAndBM25AndScripts(t *testing.T) {
 		`'["x","y"]' AS ARRAY<STRING>`,
 		`'bad-json' AS ARRAY<STRING>`,
 	} {
-		_ = evalTryCastBodyR63Mem(row, expr)
+		_ = evalTryCastBodyR63MemMemoR85(row, expr, 0, newMemExprEvalMemoR85())
 	}
-	_ = evalTryCastBodyR63Mem(map[string]any{"v": []any{float64(1.0), json.Number("2.5")}}, "`v` AS ARRAY<FLOAT>")
-	_ = evalTryCastBodyR63Mem(map[string]any{"v": []any{math.NaN()}}, "`v` AS ARRAY<FLOAT>")
-	_ = evalTryCastBodyR63Mem(map[string]any{"v": []any{"bad"}}, "`v` AS ARRAY<FLOAT>")
-	_ = evalTryCastBodyR63Mem(map[string]any{"v": map[string]any{"a": 1}}, "`v` AS ARRAY<STRING>")
+	_ = evalTryCastBodyR63MemMemoR85(map[string]any{"v": []any{float64(1.0), json.Number("2.5")}}, "`v` AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85())
+	_ = evalTryCastBodyR63MemMemoR85(map[string]any{"v": []any{math.NaN()}}, "`v` AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85())
+	_ = evalTryCastBodyR63MemMemoR85(map[string]any{"v": []any{"bad"}}, "`v` AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85())
+	_ = evalTryCastBodyR63MemMemoR85(map[string]any{"v": map[string]any{"a": 1}}, "`v` AS ARRAY<STRING>", 0, newMemExprEvalMemoR85())
 
 	// parseDorisJSONPathSegmentsR63Mem, evalDorisJSONTypeTwoArgR63Mem, evalDorisJSONLengthR66Mem
 	if segs := parseDorisJSONPathSegmentsR63Mem("a.b"); len(segs) != 2 {
@@ -1725,7 +1725,7 @@ func TestRound79Cov_Pushdown_RetrieversIntervalsRuntimeAggs(t *testing.T) {
 		"DAYS_ADD(`okf`, `missingf`)",
 		"COALESCE(`nullf`, `missingf`)",
 	} {
-		_ = hasNullScalarCallOperandMemoR64Mem(nullRow, callExpr, nullMemo)
+		_ = hasNullScalarCallOperandMemoR64MemRowR85(nullRow, callExpr, nullMemo, 0, newMemExprEvalMemoR85())
 	}
 
 	vars := map[string]float64{"a": 10, "b": 2}
@@ -2531,7 +2531,7 @@ func TestRound79Cov_Pushdown_SQLInjectRuntimeCollectAndHybrid(t *testing.T) {
 	_, _ = splitTopLevelFromAndWhere("`base_matched` WHERE `a` = 'x\\'y''z' AND `b` = ``c``")
 	_ = parseLateralViewExplodes("LATERAL VIEW EXPLODE(`a`) bad_no_as LATERAL VIEW EXPLODE(`b`) AS bad_no_tick")
 	_ = evalWhereExpr(map[string]any{"s": "ax"}, "`s` LIKE '%a%b%'")
-	_ = memEvalSecondsAdd(map[string]any{"dt": "2025-01-10 12:30:00", "sec": "3600.2"}, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)")
+	_ = memEvalSecondsAddMemoR85(map[string]any{"dt": "2025-01-10 12:30:00", "sec": "3600.2"}, "DAYS_ADD(`dt`, TRY_CAST(TRUNCATE((`sec`) / 86400.0, 0) AS INT))", "TRY_CAST((`sec`) % 86400 AS INT)", 0, newMemExprEvalMemoR85())
 
 	polyOut := parsedGeomR64{kind: geomPolygonR64, outer: [][2]float64{{19.9, 9.9}, {20.1, 9.9}, {20.1, 10.1}, {19.9, 10.1}, {19.9, 9.9}}}
 	_ = enumerateGeotileCellsForGeomR64(polyOut, 8, true, 5, 5, 4, 6)

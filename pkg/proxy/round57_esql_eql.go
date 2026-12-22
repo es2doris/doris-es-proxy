@@ -57,7 +57,7 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			if out, rErr := applyIngestGsubReplacement(re, src, repl); rErr == nil {
 				return out, true
 			}
-			return re.ReplaceAllString(src, repl), true
+			return nil, true
 		}
 		return strings.ReplaceAll(src, pat, repl), true
 
@@ -217,7 +217,14 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			return nil, true
 		}
 		if fv, ok := toESQLNumber(args[0]); ok {
-			return int64(math.Floor(fv)), true
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return nil, true
+			}
+			fl := math.Floor(fv)
+			if fl < float64(math.MinInt64) || fl >= float64(math.MaxInt64) {
+				return fl, true
+			}
+			return int64(fl), true
 		}
 		return nil, true
 
@@ -226,7 +233,14 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			return nil, true
 		}
 		if fv, ok := toESQLNumber(args[0]); ok {
-			return int64(math.Ceil(fv)), true
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return nil, true
+			}
+			cl := math.Ceil(fv)
+			if cl < float64(math.MinInt64) || cl >= float64(math.MaxInt64) {
+				return cl, true
+			}
+			return int64(cl), true
 		}
 		return nil, true
 
@@ -360,14 +374,36 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) == 0 || args[0] == nil {
 			return nil, true
 		}
-		if iv, ok := toInt64(args[0]); ok && iv >= 0 {
+		switch nv := args[0].(type) {
+		case uint64:
+			if nv <= math.MaxInt64 {
+				return int64(nv), true
+			}
+			return nv, true
+		case json.Number:
+			s := strings.TrimSpace(nv.String())
+			if strings.HasPrefix(s, "-") {
+				return nil, true
+			}
+			if uv, err := strconv.ParseUint(s, 10, 64); err == nil {
+				if uv <= math.MaxInt64 {
+					return int64(uv), true
+				}
+				return uv, true
+			}
+			return nil, true
+		}
+		if iv, ok := toInt64(args[0]); ok {
+			if iv < 0 {
+				return nil, true
+			}
 			return iv, true
 		}
 		if uv, err := strconv.ParseUint(strings.TrimSpace(fmt.Sprintf("%v", args[0])), 10, 64); err == nil {
 			if uv <= math.MaxInt64 {
 				return int64(uv), true
 			}
-			return strconv.FormatUint(uv, 10), true
+			return uv, true
 		}
 		return nil, true
 
@@ -857,16 +893,26 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) == 0 || args[0] == nil {
 			return true, true
 		}
+		if mv, okMV := esqlToSliceAnyR85(args[0]); okMV && len(mv) == 0 {
+			return true, true
+		}
 		return false, true
 
 	case "ISNOTNULL":
 		if len(args) == 0 || args[0] == nil {
 			return false, true
 		}
+		if mv, okMV := esqlToSliceAnyR85(args[0]); okMV && len(mv) == 0 {
+			return false, true
+		}
 		return true, true
 
 	case "CIDR_MATCH":
 		if len(args) < 2 || args[0] == nil {
+			return nil, true
+		}
+		ipVals := toESQLMultiValueSlice(args[0])
+		if len(ipVals) == 0 {
 			return nil, true
 		}
 		var cidrs []*net.IPNet
@@ -891,7 +937,7 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(cidrs) == 0 {
 			return false, true
 		}
-		for _, ipEl := range toESQLMultiValueSlice(args[0]) {
+		for _, ipEl := range ipVals {
 			if ipEl == nil {
 				continue
 			}
@@ -2119,9 +2165,8 @@ func (p *eqlParser) parseQuery() (*eqlQueryAST, error) {
 						}
 						ast.maxspanMS = ms
 						ast.hasMaxspan = true
-					} else if p.cur().kind == eqlTokOp && p.cur().val == "=" {
-						p.pos++
-						p.pos++
+					} else {
+						return nil, fmt.Errorf("unknown sequence option [%s]", opt)
 					}
 					if p.cur().kind == eqlTokComma {
 						p.pos++
@@ -2154,6 +2199,30 @@ func (p *eqlParser) parseQuery() (*eqlQueryAST, error) {
 				}
 				st.byKeys = append(st.byKeys, keys...)
 			}
+			runsCount := 1
+			if p.matchKw("with") {
+				if p.cur().kind != eqlTokIdent || !strings.EqualFold(p.cur().val, "runs") {
+					return nil, fmt.Errorf("unknown sequence stage option [%s]", p.cur().val)
+				}
+				p.pos++
+				if p.cur().kind != eqlTokOp || p.cur().val != "=" {
+					return nil, fmt.Errorf("expected '=' after runs")
+				}
+				p.pos++
+				numTok := p.cur()
+				if numTok.kind != eqlTokNumber {
+					return nil, fmt.Errorf("invalid runs value [%s]", numTok.raw)
+				}
+				p.pos++
+				n, nErr := strconv.Atoi(numTok.val)
+				if nErr != nil || n < 1 || n > 100 {
+					return nil, fmt.Errorf("runs value [%s] must be between 1 and 100", numTok.val)
+				}
+				if isAbsent {
+					return nil, fmt.Errorf("EQL missing stage '![...]' does not support [with runs=%d]", n)
+				}
+				runsCount = n
+			}
 			if isAbsent {
 				if len(ast.stages) == 0 {
 					return nil, fmt.Errorf("EQL missing stage '![...]' cannot be the first stage")
@@ -2163,7 +2232,9 @@ func (p *eqlParser) parseQuery() (*eqlQueryAST, error) {
 				}
 				ast.absentAfter[len(ast.stages)] = append(ast.absentAfter[len(ast.stages)], st)
 			} else {
-				ast.stages = append(ast.stages, st)
+				for ri := 0; ri < runsCount; ri++ {
+					ast.stages = append(ast.stages, st)
+				}
 			}
 		}
 		if len(ast.stages) == 0 || (len(ast.stages)+len(ast.absentAfter) < 2) {

@@ -1161,7 +1161,7 @@ func TestRound77Cov_Pushdown_EcosystemParity(t *testing.T) {
 	t.Run("translateOpenSearchPPLToESQLR72", func(t *testing.T) {
 		t.Parallel()
 		ppl := `SEARCH source=logs status=200 | WHERE age > 10 | FIELDS +a, b | FIELDS -secret | SORT -ts, +id, name | HEAD 5 | STATS count() by tag | TOP 3 tag | RARE 2 tag | EVAL x = a + 1 | RENAME a AS a1 | DEDUP tag | PARSE msg ".*" | FILLNULL value=0 count`
-		esql, err := translateOpenSearchPPLToESQLR72(ppl)
+		esql, _, err := translateOpenSearchPPLToESQLWithOffsetR88(ppl)
 		if err != nil {
 			t.Fatalf("unexpected PPL translation error: %v", err)
 		}
@@ -1171,7 +1171,7 @@ func TestRound77Cov_Pushdown_EcosystemParity(t *testing.T) {
 			}
 		}
 
-		if d, err := translateOpenSearchPPLToESQLR72("DESCRIBE source=logs"); err != nil || d != "DESCRIBE logs" {
+		if d, _, err := translateOpenSearchPPLToESQLWithOffsetR88("DESCRIBE source=logs"); err != nil || d != "DESCRIBE logs" {
 			t.Fatalf("describe failed: %q %v", d, err)
 		}
 		badPPLs := []string{
@@ -1182,7 +1182,7 @@ func TestRound77Cov_Pushdown_EcosystemParity(t *testing.T) {
 			"SEARCH source=logs | UNKNOWNCMD x",
 		}
 		for _, bad := range badPPLs {
-			if _, err := translateOpenSearchPPLToESQLR72(bad); err == nil {
+			if _, _, err := translateOpenSearchPPLToESQLWithOffsetR88(bad); err == nil {
 				t.Errorf("expected error for PPL %q", bad)
 			}
 		}
@@ -1315,30 +1315,6 @@ func TestRound77Cov_Pushdown_PainlessProxyHelpers(t *testing.T) {
 			if len(out) < ck.minOut {
 				t.Errorf("%s (fromScript=%v): got %d outputs (%v), want >= %d", ck.esType, ck.fromScript, len(out), out, ck.minOut)
 			}
-		}
-	})
-
-	t.Run("EvalUpdateScriptWithFieldsAPIRound61", func(t *testing.T) {
-		t.Parallel()
-		doc := map[string]any{"count": int64(1)}
-
-		if _, err := EvalUpdateScriptWithFieldsAPIRound61(doc, "1", "idx", 0, "", false, true, painless.ScriptSpec{Lang: "js", Source: "1"}, false, true); err == nil {
-			t.Fatal("expected unsupported lang error")
-		}
-		if _, err := EvalUpdateScriptWithFieldsAPIRound61(doc, "1", "idx", 0, "", false, true, painless.ScriptSpec{Source: "if ("}, false, true); err == nil {
-			t.Fatal("expected compile error")
-		}
-		op, err := EvalUpdateScriptWithFieldsAPIRound61(doc, "1", "idx", 2, "r1", false, true, painless.ScriptSpec{Source: `ctx._source.count += params.inc`, Params: map[string]any{"inc": int64(2)}}, false, true)
-		if err != nil || op != "index" || doc["count"] != int64(3) {
-			t.Fatalf("unexpected update result: op=%q err=%v doc=%v", op, err, doc)
-		}
-		// Upsert routing guard error (routingRequired=true, routing="")
-		if _, err := EvalUpdateScriptWithFieldsAPIRound61(map[string]any{}, "2", "idx", 0, "", true, false, painless.ScriptSpec{Source: `ctx._source.x = 1`}, false, true); err == nil {
-			t.Fatal("expected routing required error on upsert")
-		}
-		// ctx._id mutation rejected
-		if _, err := EvalUpdateScriptWithFieldsAPIRound61(map[string]any{}, "3", "idx", 1, "", false, true, painless.ScriptSpec{Source: `ctx._id = 'other'`}, false, true); err == nil {
-			t.Fatal("expected ctx._id mutation error")
 		}
 	})
 }

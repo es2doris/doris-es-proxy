@@ -293,7 +293,7 @@ func TestRound65_DLS_TermsEnumFailClosedAndFeatures(t *testing.T) {
 	}
 
 	// Direct FilterTermsEnumByDLSR64 & FilterTermsEnumByDLSWithRawTargetsR65 & parseTermsEnumDLSMinShouldMatchR65 edge cases.
-	if srv.FilterTermsEnumByDLSR64(nil, []string{"te_idx"}, "tag") {
+	if srv.FilterTermsEnumByDLSWithRawTargetsR65(nil, "", []string{"te_idx"}, "tag") {
 		t.Fatalf("nil request must fail closed")
 	}
 	if _, ok := parseTermsEnumDLSMinShouldMatchR65("invalid", 2); ok {
@@ -796,7 +796,7 @@ func TestRound65_Modules_UncoveredHelpers(t *testing.T) {
 		TargetIndex: "reroute_dst",
 		DocID:       "r1",
 	}
-	if st, _, er := srv.finalizeReroutedDestinationRound63("orig_idx", resReroute); st != 0 || !strings.Contains(string(resReroute.Doc), `"after":true`) {
+	if st, _, er := srv.finalizeReroutedDestinationWithPrincipalR71("orig_idx", resReroute, nil); st != 0 || !strings.Contains(string(resReroute.Doc), `"after":true`) {
 		t.Fatalf("finalizeReroutedDestinationRound63 mismatch: st=%d er=%s doc=%s", st, er, string(resReroute.Doc))
 	}
 	if pol := doRound65Req(t, h, http.MethodPut, "/_ilm/policy/cov_pol", `{"policy":{"phases":{"hot":{"actions":{}},"warm":{"actions":{}}}}}`, nil); pol.Code != http.StatusOK {

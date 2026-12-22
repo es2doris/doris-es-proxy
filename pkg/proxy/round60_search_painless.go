@@ -848,13 +848,6 @@ func checkRuntimeAggScriptsOnDocRound60(idxSchema *schema.IndexSchema, doc map[s
 	return nil
 }
 
-// validateRuntimeSearchScriptsOnHitsRound60 checks runtime Painless script execution and
-// cyclic return values (ErrSelfReferencingIterable) across query filters, intervals scripts,
-// script_fields, sort._script, and aggregation scripts BEFORE hit/bucket materialization.
-func validateRuntimeSearchScriptsOnHitsRound60(idxSchema *schema.IndexSchema, req *esast.SearchRequest, hits []HitRow) error {
-	return validateRuntimeSearchScriptsOnHitsWithFLSR79(idxSchema, req, hits, nil, nil)
-}
-
 func validateRuntimeSearchScriptsOnHitsWithFLSR79(idxSchema *schema.IndexSchema, req *esast.SearchRequest, hits []HitRow, flsTargets []string, flsRules map[string]flsRuleR68) error {
 	if req == nil || len(hits) == 0 {
 		return nil

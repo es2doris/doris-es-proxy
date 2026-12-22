@@ -3829,11 +3829,12 @@ func (s *Server) executeRemoteReindexRound61(
 				nextVer = srcVer
 			}
 
-			shredded, sErr := schema.ShredDocument(tSchema, targetID, nextVer, false, curDoc)
+			shredded, sErr := shredDocumentWithActiveSchemaAndRoutingR71(tSchema, targetID, nextVer, false, curDoc, effRouting)
 			if sErr != nil {
 				writeESError(w, http.StatusBadRequest, shredErrorType(sErr), sErr.Error())
 				return
 			}
+			shredded = s.postProcessShreddedRowWave3R63(targetIdx, tSchema, curDoc, effRouting, shredded)
 			if existed && needsPhysicalDeleteBeforeOverwriteR70(tSchema) {
 				if s.canUseWriteBeforePruneR81(tSchema) {
 					if postPruneDest == nil {

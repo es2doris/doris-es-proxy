@@ -96,6 +96,7 @@ func TestRound68_Painless_EvalEntrySwitchAndLoopScope(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := Eval(tc.doc, tc.src, tc.params)
 			if tc.wantErr {
 				if err == nil {

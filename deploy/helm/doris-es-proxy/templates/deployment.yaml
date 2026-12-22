@@ -178,7 +178,8 @@ spec:
             {{- end }}
           env:
             - name: DORIS_DSN
-              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" .Values.doris.feHost (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" .Values.doris.dsnParams) "" (ne (.Values.doris.dsnParams | default "") "")) | quote }}{{ end }}
+              {{- $dsnParams := trimPrefix "&" (trimPrefix "?" (.Values.doris.dsnParams | default "")) }}
+              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" .Values.doris.feHost (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" $dsnParams) "" (ne $dsnParams "")) | quote }}{{ end }}
             {{- if and .Values.doris.existingSecret .Values.doris.password }}
             {{- fail "doris.existingSecret cannot be combined with inline doris.password" }}
             {{- end }}
@@ -287,9 +288,10 @@ spec:
               exec:
                 command: ["/doris-es-proxy", "sleep", "{{ int .Values.lifecycle.preStopSleepSeconds }}s"]
           {{- end }}
-          {{- if or .Values.tls.enabled .Values.extraVolumeMounts }}
+          {{- $mountDefaultTLS := and .Values.tls.enabled (or (ne (.Values.tls.existingSecret | default "") "") (hasPrefix "/etc/doris-es-proxy/tls" (.Values.tls.certFile | default "")) (hasPrefix "/etc/doris-es-proxy/tls" (.Values.tls.keyFile | default ""))) }}
+          {{- if or $mountDefaultTLS .Values.extraVolumeMounts }}
           volumeMounts:
-            {{- if .Values.tls.enabled }}
+            {{- if $mountDefaultTLS }}
             - name: tls-certs
               mountPath: /etc/doris-es-proxy/tls
               readOnly: true
@@ -302,9 +304,9 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- if or .Values.tls.enabled .Values.extraVolumes }}
+      {{- if or $mountDefaultTLS .Values.extraVolumes }}
       volumes:
-        {{- if .Values.tls.enabled }}
+        {{- if $mountDefaultTLS }}
         - name: tls-certs
           secret:
             secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" .)) }}

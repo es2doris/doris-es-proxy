@@ -336,13 +336,13 @@ func TestRound67Cov_Runtime_R61ScriptScoreIntervalsKNNCollapseAndRankEval(t *tes
 	if st, _ := compileValidateQueryScriptScoreR61Search("r61_adv_idx", &validSSQ); st != 0 {
 		t.Fatalf("expected valid script_score compilation, got %d", st)
 	}
-	if sVal, okM, st, _ := evalAndValidateSearchScriptScoreR61Search(sc, doc, &validSSQ, 1.5, true); st != 0 || !okM || sVal <= 0 {
+	if sVal, okM, st, _ := evalAndValidateSearchScriptScoreWithServerR77(nil, sc, doc, &validSSQ, 1.5, true); st != 0 || !okM || sVal <= 0 {
 		t.Logf("script score eval result score=%v okM=%v st=%d", sVal, okM, st)
 	}
 
 	// Boosting + Pinned + Wrapper + negative score + invalid script compile paths
 	negSSQ := mustUnmarshalR67CovRT[esast.Query](t, `{"script_score":{"query":{"match_all":{}},"script":{"source":"-5.0"}}}`)
-	_, _, _, _ = evalAndValidateSearchScriptScoreR61Search(sc, doc, &negSSQ, 1.0, true)
+	_, _, _, _ = evalAndValidateSearchScriptScoreWithServerR77(nil, sc, doc, &negSSQ, 1.0, true)
 
 	badCompileWrap := mustUnmarshalR67CovRT[esast.Query](t, `{
 		"boosting": {
@@ -1564,7 +1564,7 @@ func TestRound67Cov_Runtime_R63ServerDownsampleMVTILMMLTPercolateAndESQL(t *test
 		t.Fatalf("collectPipelineHooksForWriteRound63 failed: %v", errHooks)
 	}
 	_ = srv.applyPostIngestEnrichmentsRound63(rawIngDoc, atts, uas)
-	_, _, _ = srv.finalizeReroutedDestinationRound63("r63_mlt_idx", &IngestWriteResultRound61{TargetIndex: "r63_rerouted_dst"})
+	_, _, _ = srv.finalizeReroutedDestinationWithPrincipalR71("r63_mlt_idx", &IngestWriteResultRound61{TargetIndex: "r63_rerouted_dst"}, nil)
 
 	// 7. resolveAuthorizedTermsEnumTargetsAndFiltersR66
 	tReq := httptest.NewRequest(http.MethodPost, "/r63_mlt_idx/_terms_enum", nil)

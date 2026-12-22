@@ -699,7 +699,9 @@ func applyWordDelimiterFilter(tokens []Token, o wordDelimiterOpts, budget *token
 
 		// If single unsplit subword identical to input term:
 		if len(subs) == 1 && subs[0].rStart == 0 && subs[0].rEnd == origRuneLen {
-			keep := (subs[0].isAlpha && o.generateWordParts) || (subs[0].isDigit && o.generateNumberParts) || o.preserveOriginal
+			keep := (subs[0].isAlpha && (o.generateWordParts || o.catenateWords || o.catenateAll)) ||
+				(subs[0].isDigit && (o.generateNumberParts || o.catenateNumbers || o.catenateAll)) ||
+				o.preserveOriginal
 			if keep {
 				cp := tok.clone()
 				cp.Position = basePos
@@ -871,10 +873,6 @@ func applyWordDelimiterFilter(tokens []Token, o wordDelimiterOpts, budget *token
 
 func splitWordDelimiterSubwords(rs []rune, o wordDelimiterOpts) []wdSubword {
 	n := len(rs)
-	// Strip trailing English possessive 's / 'S if enabled
-	if o.stemEnglishPossessive && n >= 3 && (rs[n-1] == 's' || rs[n-1] == 'S') && (rs[n-2] == '\'' || rs[n-2] == '\u2019') {
-		n -= 2
-	}
 	var subs []wdSubword
 	i := 0
 	for i < n {
@@ -921,6 +919,10 @@ func splitWordDelimiterSubwords(rs []rune, o wordDelimiterOpts) []wdSubword {
 			isAlpha: hasAlpha,
 			isDigit: hasDigit && !hasAlpha,
 		})
+		// Strip English possessive 's / 'S (or \u2019s / \u2019S) whenever followed by a delimiter or end-of-token.
+		if o.stemEnglishPossessive && i+1 < n && (rs[i] == '\'' || rs[i] == '\u2019') && (rs[i+1] == 's' || rs[i+1] == 'S') && (i+2 == n || o.classifyRune(rs[i+2]) == wdDelim) {
+			i += 2
+		}
 	}
 	return subs
 }

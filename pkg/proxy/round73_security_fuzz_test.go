@@ -91,6 +91,6 @@ func FuzzRound73HybridLinearDepthAndPPLCommands(f *testing.F) {
 			t.Fatalf("expected hybrid width %d > %d to fail", width, maxHybridQueryChildrenR73)
 		}
 
-		_, _ = translateOpenSearchPPLToESQLR72(ppl)
+		_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88(ppl)
 	})
 }

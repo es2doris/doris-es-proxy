@@ -193,16 +193,16 @@ func TestRound88_Security_CyclicUpdateCtx_IngestOOM_PrivilegeCap_And_Epoch(t *te
 	}
 	doc := map[string]any{"arr": bigItems}
 	var trace []map[string]any
-	_, _, _, _, _, gsubErr := executeSingleIngestProcessor(srv, doc, map[string]any{
+	_, _, _, _, _, gsubErr := executeSingleIngestProcessorBudgetedR81(srv, doc, map[string]any{
 		"gsub": map[string]any{"field": "arr", "pattern": "a", "replacement": strings.Repeat("b", 500)},
-	}, 0, &trace)
+	}, 0, &trace, new(int))
 	if gsubErr == nil || !strings.Contains(gsubErr.Error(), "gsub array output exceeds") {
 		t.Fatalf("P1-6 expected gsub array cap error, got %v", gsubErr)
 	}
 	attDoc := map[string]any{"data": strings.Repeat("A", maxIngestAttachmentBase64Bytes+64)}
-	_, _, _, _, _, attErr := executeSingleIngestProcessor(srv, attDoc, map[string]any{
+	_, _, _, _, _, attErr := executeSingleIngestProcessorBudgetedR81(srv, attDoc, map[string]any{
 		"attachment": map[string]any{"field": "data"},
-	}, 0, &trace)
+	}, 0, &trace, new(int))
 	if attErr == nil || !strings.Contains(attErr.Error(), "maximum base64 length") {
 		t.Fatalf("P1-6 expected attachment base64 cap error, got %v", attErr)
 	}

@@ -305,15 +305,25 @@ func TestRound40_F10_Doris4SearchPushdownGuardsAndSymbolicOperators(t *testing.T
 		t.Fatalf("expected not-indexed error on secret with Doris4Search enabled, got %v", err)
 	}
 
-	// 2. query_string with prefix + and - on field:val rewrites column names for SEARCH() pushdown
+	// 2. query_string with prefix + and - falls back to null-safe AST SQL per Round 89 P2-10
+	//    (IS NULL guard), while positive +field:val rewrites column names for SEARCH() pushdown.
 	var req2 esast.SearchRequest
 	_ = json.Unmarshal([]byte(`{"query":{"query_string":{"default_field":"title","query":"+title:foo -title:bar"}}}`), &req2)
 	res2, err := tr.BuildSearchPlan(&req2)
 	if err != nil {
 		t.Fatalf("unexpected error on prefixed query_string: %v", err)
 	}
-	if !strings.Contains(res2.HitsSQL, "SEARCH('+f__title:foo -f__title:bar'") {
-		t.Fatalf("expected SEARCH() with rewritten +f__title:foo -f__title:bar, got %s", res2.HitsSQL)
+	if strings.Contains(res2.HitsSQL, "SEARCH(") || !strings.Contains(res2.HitsSQL, "IS NULL OR NOT") {
+		t.Fatalf("expected negated query_string with IS NULL guard to fall back to AST SQL, got %s", res2.HitsSQL)
+	}
+	var req2Pos esast.SearchRequest
+	_ = json.Unmarshal([]byte(`{"query":{"query_string":{"default_field":"title","query":"+title:foo +title:bar"}}}`), &req2Pos)
+	res2Pos, err := tr.BuildSearchPlan(&req2Pos)
+	if err != nil {
+		t.Fatalf("unexpected error on positive prefixed query_string: %v", err)
+	}
+	if !strings.Contains(res2Pos.HitsSQL, "SEARCH('+f__title:foo +f__title:bar'") {
+		t.Fatalf("expected SEARCH() with rewritten +f__title:foo +f__title:bar, got %s", res2Pos.HitsSQL)
 	}
 
 	// 3. query_string with symbolic operators &&, ||, ! falls back to AST SQL without corrupting SEARCH()

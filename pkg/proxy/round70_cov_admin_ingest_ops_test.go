@@ -168,13 +168,21 @@ func TestRound70Cov_AdminOps_EQLAndESQLStages(t *testing.T) {
 	if err != nil || !astSample.isSample || len(astSample.stages) != 1 || len(astSample.byKeys) != 1 {
 		t.Fatalf("unexpected sample AST: %+v err=%v", astSample, err)
 	}
-	toksSeq, err := tokenizeEQL(`sequence by host with maxspan=10s, unknown_opt=foo [process] ![file] by pid [network] until [process where exit == 0]`)
+	toksSeq, err := tokenizeEQL(`sequence by host with maxspan=10s [process] ![file] by pid [network] until [process where exit == 0]`)
 	if err != nil {
 		t.Fatalf("tokenize sequence failed: %v", err)
 	}
 	astSeq, err := (&eqlParser{toks: toksSeq, allowImplicitWhere: true}).parseQuery()
 	if err != nil || !astSeq.hasMaxspan || astSeq.untilStage == nil || len(astSeq.absentAfter) == 0 {
 		t.Fatalf("unexpected sequence AST: %+v err=%v", astSeq, err)
+	}
+	// Round 89: unknown sequence option must be rejected.
+	toksSeqBad, err := tokenizeEQL(`sequence by host with maxspan=10s, unknown_opt=foo [process]`)
+	if err != nil {
+		t.Fatalf("tokenize bad sequence failed: %v", err)
+	}
+	if _, err := (&eqlParser{toks: toksSeqBad, allowImplicitWhere: true}).parseQuery(); err == nil {
+		t.Fatalf("expected error for unknown_opt sequence option")
 	}
 
 	s, h := newAdminOpsTestServerR70(t)
@@ -3679,7 +3687,7 @@ func TestRound70Cov_AdminOps_RemoteReindexScriptDownsampleAndHooks(t *testing.T)
 		DocID:       "doc1",
 		Doc:         json.RawMessage(`{"x":1}`),
 	}
-	if st, et, er := s.finalizeReroutedDestinationRound63("r70_orig_idx", rerRes); st != 0 {
+	if st, et, er := s.finalizeReroutedDestinationWithPrincipalR71("r70_orig_idx", rerRes, nil); st != 0 {
 		t.Fatalf("expected finalizeReroutedDestinationRound63 ok, got %d %s %s", st, et, er)
 	}
 

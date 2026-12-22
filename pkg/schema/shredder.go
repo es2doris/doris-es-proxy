@@ -129,66 +129,60 @@ func applyAutoPartitionDateTimeFormatting(s *IndexSchema, row map[string]any) {
 		}
 		return "", false
 	}
+	formatValue := func(val any) (string, bool) {
+		switch arr := val.(type) {
+		case []string:
+			for _, elem := range arr {
+				if dt, ok := formatCandidate(elem); ok {
+					return dt, true
+				}
+			}
+			return "", false
+		case []any:
+			for _, elem := range arr {
+				if dt, ok := formatCandidate(elem); ok {
+					return dt, true
+				}
+			}
+			return "", false
+		case []json.Number:
+			for _, elem := range arr {
+				if dt, ok := formatCandidate(elem); ok {
+					return dt, true
+				}
+			}
+			return "", false
+		case []int64:
+			for _, elem := range arr {
+				if dt, ok := formatCandidate(elem); ok {
+					return dt, true
+				}
+			}
+			return "", false
+		default:
+			return formatCandidate(val)
+		}
+	}
 	rawVal, exists := row[partDorisCol]
 	if !exists || rawVal == nil {
 		// If the partition ES field was upgraded to StoragePromotedArray (f__arr__*),
 		// derive the physical partition DATETIMEV2 column from the first parsed element.
 		if hasPartBinding && partBinding.Kind == StoragePromotedArray && partBinding.ColumnName != "" && partBinding.ColumnName != partDorisCol {
 			if arrRaw, okArr := row[partBinding.ColumnName]; okArr && arrRaw != nil {
-				switch arr := arrRaw.(type) {
-				case []string:
-					for _, elem := range arr {
-						if dt, ok := formatCandidate(elem); ok {
-							row[partDorisCol] = dt
-							return
-						}
-					}
-				case []any:
-					for _, elem := range arr {
-						if dt, ok := formatCandidate(elem); ok {
-							row[partDorisCol] = dt
-							return
-						}
-					}
-				case []json.Number:
-					for _, elem := range arr {
-						if dt, ok := formatCandidate(elem); ok {
-							row[partDorisCol] = dt
-							return
-						}
-					}
-				case []int64:
-					for _, elem := range arr {
-						if dt, ok := formatCandidate(elem); ok {
-							row[partDorisCol] = dt
-							return
-						}
-					}
+				if dt, ok := formatValue(arrRaw); ok {
+					row[partDorisCol] = dt
+					return
 				}
 			}
 		}
 		row[partDorisCol] = defaultPartitionDT
 		return
 	}
-	if sVal, isStr := rawVal.(string); isStr && strings.TrimSpace(sVal) == "" {
-		row[partDorisCol] = defaultPartitionDT
+	if dt, ok := formatValue(rawVal); ok {
+		row[partDorisCol] = dt
 		return
 	}
-	switch v := rawVal.(type) {
-	case int64:
-		row[partDorisCol] = formatUnixTime(v)
-	case float64:
-		row[partDorisCol] = formatUnixTime(int64(v))
-	case json.Number:
-		if iv, err := v.Int64(); err == nil {
-			row[partDorisCol] = formatUnixTime(iv)
-		}
-	case string:
-		tsStr := strings.TrimSpace(v)
-		if tParsed, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
-			row[partDorisCol] = formatClampedPartitionDT(tParsed)
-		}
-	}
+	row[partDorisCol] = defaultPartitionDT
 }
 
 // ShredDocument transforms an Elasticsearch document (`rawSource`) into a flat Doris Stream Load

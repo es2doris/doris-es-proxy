@@ -130,6 +130,7 @@ type securityPrincipalR67 struct {
 	apiKeyID           string
 	apiKeyName         string
 	tokenName          string
+	runAsBy            string
 	roleDescriptors    map[string]any
 	hasRoleDescriptors bool
 	isStaticAdmin      bool
@@ -274,15 +275,33 @@ func extractRolesListFromAnyR67(raw any) []string {
 	return out
 }
 
+const maxDeepCloneDepthR89 = 256
+
 func deepCloneAnyR68(v any) any {
+	return deepCloneAnyCycleSafeR89(v, nil, 0)
+}
+
+func deepCloneAnyCycleSafeR89(v any, inProgress map[uintptr]bool, depth int) any {
+	if depth > maxDeepCloneDepthR89 {
+		return nil
+	}
 	switch tv := v.(type) {
 	case map[string]any:
 		if tv == nil {
 			return nil
 		}
+		ptr := reflect.ValueOf(tv).Pointer()
+		if inProgress == nil {
+			inProgress = make(map[uintptr]bool)
+		}
+		if inProgress[ptr] {
+			return map[string]any{}
+		}
+		inProgress[ptr] = true
+		defer delete(inProgress, ptr)
 		out := make(map[string]any, len(tv))
 		for k, elem := range tv {
-			out[k] = deepCloneAnyR68(elem)
+			out[k] = deepCloneAnyCycleSafeR89(elem, inProgress, depth+1)
 		}
 		return out
 	case map[string]string:
@@ -298,9 +317,18 @@ func deepCloneAnyR68(v any) any {
 		if tv == nil {
 			return nil
 		}
+		ptr := reflect.ValueOf(tv).Pointer()
+		if inProgress == nil {
+			inProgress = make(map[uintptr]bool)
+		}
+		if inProgress[ptr] {
+			return []any{}
+		}
+		inProgress[ptr] = true
+		defer delete(inProgress, ptr)
 		out := make([]any, len(tv))
 		for i, elem := range tv {
-			out[i] = deepCloneAnyR68(elem)
+			out[i] = deepCloneAnyCycleSafeR89(elem, inProgress, depth+1)
 		}
 		return out
 	case []string:
@@ -314,10 +342,21 @@ func deepCloneAnyR68(v any) any {
 		if tv == nil {
 			return nil
 		}
+		ptr := reflect.ValueOf(tv).Pointer()
+		if inProgress == nil {
+			inProgress = make(map[uintptr]bool)
+		}
+		if inProgress[ptr] {
+			return []map[string]any{}
+		}
+		inProgress[ptr] = true
+		defer delete(inProgress, ptr)
 		out := make([]map[string]any, len(tv))
 		for i, elem := range tv {
 			if elem != nil {
-				out[i] = cloneStringAnyMapR67(elem)
+				if cloned, ok := deepCloneAnyCycleSafeR89(elem, inProgress, depth+1).(map[string]any); ok {
+					out[i] = cloned
+				}
 			}
 		}
 		return out
@@ -1518,13 +1557,22 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 						}
 					}
 					oAllowsRestricted := (oEntHasAR && oEntAR) || (!oEntHasAR && !oHasWildcard)
+					rHasWildcard := false
+					for _, rPat := range reqNames {
+						if strings.ContainsAny(rPat, "*?") || rPat == "_all" {
+							rHasWildcard = true
+							break
+						}
+					}
+					rAllowsRestricted := (entHasAR && entAR) || (!entHasAR && !rHasWildcard)
 					var effNames []string
 					seenName := make(map[string]struct{})
 					for _, rPat := range reqNames {
+						rPatAllowsRestricted := (entHasAR && entAR) || (!entHasAR && !strings.ContainsAny(rPat, "*?") && rPat != "_all")
 						for _, oPat := range oNames {
 							oPatAllowsRestricted := (oEntHasAR && oEntAR) || (!oEntHasAR && !strings.ContainsAny(oPat, "*?") && oPat != "_all")
 							for _, m := range intersectPatternNamesLockedR68(rPat, oPat, s.indices, s.aliases) {
-								if !oPatAllowsRestricted && isRestrictedSecurityIndexR69(m) {
+								if (!oPatAllowsRestricted || !rPatAllowsRestricted) && isRestrictedSecurityIndexR69(m) {
 									continue
 								}
 								if _, dup := seenName[m]; !dup {
@@ -1541,7 +1589,7 @@ func (s *Server) intersectRoleDescriptorsWithOwnerLockedR68(descs map[string]any
 						"names":      effNames,
 						"privileges": effPrivs,
 					}
-					if !oAllowsRestricted || (entHasAR && !entAR) {
+					if !oAllowsRestricted || !rAllowsRestricted || (entHasAR && !entAR) {
 						newEnt["allow_restricted_indices"] = false
 					} else if entHasAR && entAR {
 						newEnt["allow_restricted_indices"] = true
@@ -1982,7 +2030,7 @@ func roleIndexEntriesMatchingTargetLockedR67(role map[string]any, targetIdx stri
 		names := extractRolesListFromAnyR67(ent["names"])
 		nameMatched := false
 		for _, pat := range names {
-			if isRestrictedTarget && strings.ContainsAny(pat, "*?") && (!hasAR || !allowRes) {
+			if isRestrictedTarget && (strings.ContainsAny(pat, "*?") || pat == "_all") && (!hasAR || !allowRes) {
 				continue
 			}
 			if matchWildcardPattern(pat, targetIdx) {
@@ -3174,6 +3222,15 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 		}
 		return denyRBAC()
 	}
+	if len(segs) >= 2 && segs[1] == "_ingest" {
+		for _, rm := range roleMaps {
+			if roleHasClusterPrivilegeR67(rm, []string{"manage_ingest_pipelines", "manage"}) {
+				s.mu.RUnlock()
+				return true
+			}
+		}
+		return denyRBAC()
+	}
 	isMetadataReadOp := (isReadMethod && (len(segs) == 1 || (len(segs) >= 2 && (segs[1] == "_mapping" || segs[1] == "_mappings" || segs[1] == "_settings" || segs[1] == "_alias" || segs[1] == "_aliases" || segs[1] == "_ilm" || segs[1] == "_searchable_snapshots" || segs[1] == "_migration" || isIndexGetFeaturesSegmentR62Search(segs[1]))))) ||
 		(len(segs) >= 2 && (segs[1] == "_field_caps" || segs[1] == "_validate" || segs[1] == "_search_shards" || segs[1] == "_render_search_template" || segs[1] == "_analyze" || segs[1] == "_disk_usage" || segs[1] == "_field_usage_stats"))
 	isDorisManageEndpoint := len(segs) >= 3 && segs[1] == "_doris" && (segs[2] == "slowlog" || segs[2] == "ddl" || segs[2] == "promote")
@@ -3187,8 +3244,9 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 			segs[1] == "_downgrade" ||
 			segs[1] == "_ilm" || segs[1] == "_upgrade" || segs[1] == "_searchable_snapshots"))))
 	isDocReadOp := (!isDorisManageEndpoint && !isMetadataWriteOp && isReadMethod) ||
-		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_percolate" || segs[1] == "_mpercolate" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
-		(len(segs) == 3 && (segs[1] == "_doc" || !isReservedActionEndpointSegment(segs[1])) && (segs[2] == "_search" || segs[2] == "_msearch" || segs[2] == "_percolate" || segs[2] == "_mpercolate" || segs[2] == "_mget" || segs[2] == "_count" || segs[2] == "_mtermvectors" || segs[2] == "_mtermvector"))
+		(len(segs) >= 2 && (segs[1] == "_search" || segs[1] == "_msearch" || segs[1] == "_percolate" || segs[1] == "_mpercolate" || segs[1] == "_count" || segs[1] == "_mget" || segs[1] == "_explain" || (len(segs) >= 3 && segs[1] == "_doris" && segs[2] == "explain") || segs[1] == "_knn_search" || segs[1] == "_mtermvectors" || segs[1] == "_termvectors" || segs[1] == "_termvector" || segs[1] == "_mtermvector" || segs[1] == "_terms_enum" || segs[1] == "_mvt" || segs[1] == "_sql" || segs[1] == "_query" || segs[1] == "_eql" || segs[1] == "_async_search" || segs[1] == "_pit" || segs[1] == "_rollup_search" || segs[1] == "_graph" || segs[1] == "_rank_eval")) ||
+		(len(segs) == 3 && (segs[1] == "_doc" || !isReservedActionEndpointSegment(segs[1])) && (segs[2] == "_search" || segs[2] == "_msearch" || segs[2] == "_percolate" || segs[2] == "_mpercolate" || segs[2] == "_mget" || segs[2] == "_count" || segs[2] == "_mtermvectors" || segs[2] == "_mtermvector" || segs[2] == "_terms_enum" || segs[2] == "_mvt")) ||
+		(len(segs) == 4 && (segs[3] == "_explain" || segs[3] == "_termvectors" || segs[3] == "_termvector"))
 	opTypeParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("op_type")))
 	var needed []string
 	switch {
@@ -3278,13 +3336,11 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 				}
 			}
 		}
-		if explicitOK {
-			if resolvedTargets := resolveRBACTargetsLockedR67(s.indices, s.aliases, rawTarget); len(resolvedTargets) > 0 && isDocReadOp {
-				for _, rm := range roleMaps {
-					if roleHasAnyIndexRoleEntryLockedR69(rm, needed) {
-						s.mu.RUnlock()
-						return true
-					}
+		if explicitOK && isDocReadOp {
+			for _, rm := range roleMaps {
+				if roleHasAnyIndexRoleEntryLockedR69(rm, needed) {
+					s.mu.RUnlock()
+					return true
 				}
 			}
 		}
@@ -4891,7 +4947,7 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				fmt.Sprintf("action [indices:admin/security/run_as] is unauthorized for user [%s] to run_as [%s]", principal.username, runAs))
 			return r, false
 		}
-		isAPIKeyCaller := strings.EqualFold(principal.authType, "api_key")
+		isNonBasicCaller := strings.EqualFold(principal.authType, "api_key") || strings.EqualFold(principal.authType, "token") || principal.isServiceToken
 		if runAs != principal.username {
 			runAsObj := s.securityUsers[runAs]
 			if runAsObj == nil {
@@ -4903,25 +4959,27 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				}
 				cp := *principal
 				cp.username = runAs
+				cp.runAsBy = principal.username
 				cp.roles = []string{"superuser"}
 				cp.fullName = "doris-es-proxy"
 				cp.email = ""
 				cp.metadata = map[string]any{}
 				cp.roleDescriptors = nil
 				cp.hasRoleDescriptors = false
-				if isAPIKeyCaller {
+				if isNonBasicCaller {
 					cp.authType = principal.authType
 					cp.apiKeyID = principal.apiKeyID
 					cp.apiKeyName = principal.apiKeyName
-					cp.isStaticAdmin = false
+					cp.tokenName = principal.tokenName
+					cp.isServiceToken = principal.isServiceToken
 				} else {
 					cp.apiKeyID = ""
 					cp.apiKeyName = ""
-					cp.authType = "basic"
+					cp.authType = "REALM"
 					cp.realm = "default_native"
 					cp.isServiceToken = false
-					cp.isStaticAdmin = true
 				}
+				cp.isStaticAdmin = false
 				principal = &cp
 			} else {
 				if enabled, hasEnabled := runAsObj["enabled"].(bool); hasEnabled && !enabled {
@@ -4931,6 +4989,7 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				}
 				cp := *principal
 				cp.username = runAs
+				cp.runAsBy = principal.username
 				cp.roles = extractRolesListFromAnyR67(runAsObj["roles"])
 				if cp.roles == nil {
 					cp.roles = []string{}
@@ -4950,17 +5009,19 @@ func (s *Server) checkInboundAuthWithRequestR67(w http.ResponseWriter, r *http.R
 				}
 				cp.roleDescriptors = nil
 				cp.hasRoleDescriptors = false
-				if isAPIKeyCaller {
+				if isNonBasicCaller {
 					cp.authType = principal.authType
 					cp.apiKeyID = principal.apiKeyID
 					cp.apiKeyName = principal.apiKeyName
+					cp.tokenName = principal.tokenName
+					cp.isServiceToken = principal.isServiceToken
 				} else {
 					cp.apiKeyID = ""
 					cp.apiKeyName = ""
 					cp.authType = "REALM"
 					cp.realm = "default_native"
+					cp.isServiceToken = false
 				}
-				cp.isServiceToken = false
 				cp.isStaticAdmin = false
 				principal = &cp
 			}

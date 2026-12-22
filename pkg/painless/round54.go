@@ -588,6 +588,9 @@ func computeSummaryStatsWithKindPainless(items []any, fnExpr string, statType st
 		arrowIdx := findNextUnquotedSubstr(fnExpr, "->", 0)
 		if arrowIdx > 0 {
 			pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
+			if err := checkLambdaParamNamesR89(pNames); err != nil {
+				return nil, err
+			}
 			if len(pNames) > 0 {
 				pName := pNames[0]
 				body := fnExpr[arrowIdx+2:]
@@ -2805,6 +2808,9 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 				normArg := normalizeMethodReferenceToLambdaPainless(argExpr, 1)
 				if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 					pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+					if err := checkLambdaParamNamesR89(pNames); err != nil {
+						return nil, true, err
+					}
 					if len(pNames) > 0 {
 						pName := pNames[0]
 						prev, hadPrev := params[pName]
@@ -2827,6 +2833,9 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 					normArg := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(ieArgs[0]), 1)
 					if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 						pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+						if err := checkLambdaParamNamesR89(pNames); err != nil {
+							return nil, true, err
+						}
 						if len(pNames) > 0 {
 							pName := pNames[0]
 							prev, hadPrev := params[pName]
@@ -2868,6 +2877,9 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			normArg := normalizeMethodReferenceToLambdaPainless(argExpr, 1)
 			if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+				if err := checkLambdaParamNamesR89(pNames); err != nil {
+					return nil, true, err
+				}
 				if len(pNames) > 0 {
 					pName := pNames[0]
 					prev, hadPrev := params[pName]
@@ -2895,6 +2907,9 @@ func evalRound54ParamMethodPreArgPainless(mName, recExpr string, recVal any, arg
 			normArg := normalizeMethodReferenceToLambdaPainless(argExpr, 1)
 			if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+				if err := checkLambdaParamNamesR89(pNames); err != nil {
+					return nil, true, err
+				}
 				if len(pNames) > 0 {
 					pName := pNames[0]
 					prev, hadPrev := params[pName]
@@ -3348,6 +3363,9 @@ func evalPredicateArgOnItemPainless(predExpr string, item any, sourceMap, params
 	normArg := normalizeMethodReferenceToLambdaPainless(predExpr, 1)
 	if arrowIdx := findNextUnquotedSubstr(normArg, "->", 0); arrowIdx > 0 {
 		pNames := parsePainlessLambdaHeader(normArg[:arrowIdx])
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return false, err
+		}
 		if len(pNames) > 0 {
 			pName := pNames[0]
 			prev, hadPrev := params[pName]
@@ -3907,10 +3925,17 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			return int64(0), true, nil
 		}
 		limit := len(src) - len(tgt)
+		budget := getOrInitEvalBudget(params)
 		if fnName == "Collections.lastIndexOfSubList" {
 			for i := limit; i >= 0; i-- {
+				if err := budget.step(); err != nil {
+					return int64(-1), true, err
+				}
 				match := true
 				for j := 0; j < len(tgt); j++ {
+					if err := budget.step(); err != nil {
+						return int64(-1), true, err
+					}
 					if !painlessJavaObjectEquals(src[i+j], tgt[j]) {
 						match = false
 						break
@@ -3923,8 +3948,14 @@ func evalRound54StaticCallPainless(fnName string, args []string, argStr string, 
 			return int64(-1), true, nil
 		}
 		for i := 0; i <= limit; i++ {
+			if err := budget.step(); err != nil {
+				return int64(-1), true, err
+			}
 			match := true
 			for j := 0; j < len(tgt); j++ {
+				if err := budget.step(); err != nil {
+					return int64(-1), true, err
+				}
 				if !painlessJavaObjectEquals(src[i+j], tgt[j]) {
 					match = false
 					break

@@ -822,8 +822,9 @@ func TestRound81S1_SearchExecAndHelpers(t *testing.T) {
 	}
 
 	// 5. executeSearchRequest branches (L1521-1523, L1891-1898, L2045-2046, L2131-2137)
-	if code, _, _ := doHTTPR81S1(t, h, http.MethodPost, "/r81_nomatch_*/_search", `{"query":{"match_all":{}}}`, deniedHdr); code != http.StatusForbidden {
-		t.Fatalf("expected 403 on unauthorized empty wildcard search, got %d", code)
+	// Round 89: unauthorized wildcard search returns 200 OK (0 hits) to eliminate existence oracle.
+	if code, _, _ := doHTTPR81S1(t, h, http.MethodPost, "/r81_nomatch_*/_search", `{"query":{"match_all":{}}}`, deniedHdr); code != http.StatusOK {
+		t.Fatalf("expected 200 on unauthorized empty wildcard search, got %d", code)
 	}
 	// Hybrid inside bool.filter (L1891-1898)
 	if code, _, raw := doHTTPR81S1(t, h, http.MethodPost, "/r81_s_a/_search", `{

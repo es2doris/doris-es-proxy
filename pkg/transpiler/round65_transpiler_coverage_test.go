@@ -696,8 +696,22 @@ func TestRound65_F3_F4a_Regressions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("F4a non-min_score BuildSearchPlan failed: %v", err)
 	}
-	if !strings.Contains(f4ScorePlan.HitsSQL, "score()") {
-		t.Fatalf("expected score() in HitsSQL when UseDoris4SearchFunc=true without min_score, got:\n%s", f4ScorePlan.HitsSQL)
+	// Per Round 89 P1-5, bool.must containing custom synonym analyzer field (REGEXP fallback)
+	// must NOT mix Doris native score().
+	if strings.Contains(f4ScorePlan.HitsSQL, "score()") {
+		t.Fatalf("did not expect score() in HitsSQL when custom synonym analyzer field is present, got:\n%s", f4ScorePlan.HitsSQL)
+	}
+	f4NativeReq := mustUnmarshalSearchReqR62(t, `{
+		"size": 5,
+		"query": {"match": {"title_only": "pizza"}},
+		"aggs": {"by_kw": {"terms": {"field": "kw", "size": 3}}}
+	}`)
+	f4NativePlan, err := trD4.BuildSearchPlan(f4NativeReq)
+	if err != nil {
+		t.Fatalf("F4a native non-min_score BuildSearchPlan failed: %v", err)
+	}
+	if !strings.Contains(f4NativePlan.HitsSQL, "score()") {
+		t.Fatalf("expected score() in HitsSQL for plain native text match without min_score, got:\n%s", f4NativePlan.HitsSQL)
 	}
 	if hasScoreInFromBaseMatchedR65(f4ScorePlan.AggsSQL) || strings.Contains(trD4.activeMainScoreSQL, "score()") {
 		t.Fatalf("F4a regression: score() leaked into AggsSQL FROM base_matched or activeMainScoreSQL:\nactiveMainScoreSQL=%s\nAggsSQL=%s", trD4.activeMainScoreSQL, f4ScorePlan.AggsSQL)

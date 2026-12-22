@@ -18,7 +18,9 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"sort"
@@ -835,7 +837,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		(req.PostFilter == nil || !queryUsesFulltextBM25ScoringR78(req.PostFilter))) {
 		return
 	}
-	if req.MinScore == nil && len(req.Rescore) == 0 && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) {
+	if req.MinScore == nil && len(req.Rescore) == 0 && !req.Explain && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) {
 		if opts.UseDoris4SearchFunc && (len(req.Sort) != 0 || !opts.ImplicitTimestampSort) && transpiler.QueryCanUseNativeDorisScoreForSchemaR88(req, idxSchema) {
 			s.RecordBM25ScanMetric("skipped_doris_score")
 			return
@@ -1148,6 +1150,9 @@ func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 			return true
 		}
 		if spec.ScriptedMetric != nil {
+			return true
+		}
+		if rawSpec, err := json.Marshal(spec); err == nil && bytes.Contains(rawSpec, []byte(`"script"`)) && bytes.Contains(rawSpec, []byte(`_score`)) {
 			return true
 		}
 		if len(spec.Aggs) > 0 && aggsNeedBM25ScoreR81(spec.Aggs) {

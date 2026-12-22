@@ -269,12 +269,12 @@ func TestRound84Cov_BigDecimalAndBigInteger(t *testing.T) {
 		t.Fatalf("expected coerceToBigIntegerRound63 signed bitlen error")
 	}
 
-	// painlessValuesEqualDepthR78 BigInteger both directions
+	// painlessValuesEqualDepthWithBudgetR88 BigInteger both directions
 	bi42 := newPainlessBigInteger(big.NewInt(42))
-	if !painlessValuesEqualDepthR78(bi42, int64(42), 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(bi42, int64(42), nil, nil, nil, 0, nil) {
 		t.Fatalf("expected BigInteger(42) == int64(42)")
 	}
-	if !painlessValuesEqualDepthR78(int64(42), bi42, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(int64(42), bi42, nil, nil, nil, 0, nil) {
 		t.Fatalf("expected int64(42) == BigInteger(42)")
 	}
 

@@ -393,13 +393,6 @@ func PrepareDocForRuntimeScriptRound61(idxSchema *schema.IndexSchema, doc map[st
 	return cp
 }
 
-// PrepareDocForRuntimeScriptWithRequestRound61 resolves ES 8 vs ES 7 mode from `s` / `r`
-// and prepares `doc` for Painless runtime evaluation.
-func (s *Server) PrepareDocForRuntimeScriptWithRequestRound61(r *http.Request, idxSchema *schema.IndexSchema, doc map[string]any) map[string]any {
-	isES8 := s == nil || s.isES8Mode(r)
-	return PrepareDocForRuntimeScriptRound61(idxSchema, doc, isES8)
-}
-
 // ============================================================================
 // Round 61 F26: Topological `runtime_mappings` Sorting, Cycle Detection,
 // Stored-Script Context Rejection & Chained `emit(...)` Evaluation
@@ -648,36 +641,6 @@ func IsRuntimeFieldScriptContextRound61(ctxName string) bool {
 		return true
 	}
 	return false
-}
-
-// CheckStoredScriptRuntimeFieldContextRound61 checks whether `PUT /_scripts/{id}/{context}`
-// attempts to compile/store a script with a runtime-field context that forbids context-bound
-// stored compilation or unknown contexts, returning `(status, errorPayload, rejected)`.
-func CheckStoredScriptRuntimeFieldContextRound61(contextName string) (int, map[string]any, bool) {
-	ctx := strings.TrimSpace(contextName)
-	if ctx == "" {
-		return 0, nil, false
-	}
-	if IsRuntimeFieldScriptContextRound61(ctx) {
-		innerReason := fmt.Sprintf("Runtime field context [%s] cannot be used for stored scripts without matching runtime mapping compilation", ctx)
-		outerReason := fmt.Sprintf("Failed to compile stored script in context [%s]", ctx)
-		errObj := map[string]any{
-			"root_cause": []map[string]any{
-				{
-					"type":   "illegal_argument_exception",
-					"reason": innerReason,
-				},
-			},
-			"type":   "script_exception",
-			"reason": outerReason,
-			"caused_by": map[string]any{
-				"type":   "illegal_argument_exception",
-				"reason": innerReason,
-			},
-		}
-		return http.StatusBadRequest, map[string]any{"error": errObj, "status": http.StatusBadRequest}, true
-	}
-	return 0, nil, false
 }
 
 func extractStoredScriptIDRound61(raw any) (string, bool) {
@@ -930,32 +893,6 @@ func coerceRuntimeValuesWithScriptFlagR62Search(esType, format string, rawVals [
 		}
 	}
 	return coerced
-}
-
-// EvalRuntimeMappingsOnDocTopologicalRound61 evaluates merged index + search `runtime_mappings`
-// in topological dependency order on `doc`, mutating `doc` with emitted runtime values and
-// returning the enriched runtime `evalDoc` ready for downstream `query`, `script_fields`, `sort`, or `aggs`.
-func EvalRuntimeMappingsOnDocTopologicalRound61(
-	idxSchema *schema.IndexSchema,
-	reqMappings map[string]esast.FieldProperty,
-	doc map[string]any,
-	isES8 bool,
-) (map[string]any, bool, error) {
-	rtMap := effectiveRuntimeMappings(idxSchema, reqMappings)
-	if len(rtMap) == 0 {
-		return PrepareDocForRuntimeScriptRound61(idxSchema, doc, isES8), false, nil
-	}
-	roots := make([]string, 0, len(rtMap))
-	for k := range rtMap {
-		roots = append(roots, k)
-	}
-	sort.Strings(roots)
-	rtOrder, err := resolveLazyRuntimeMappingsOrderR62Search(rtMap, roots)
-	if err != nil {
-		return PrepareDocForRuntimeScriptRound61(idxSchema, doc, isES8), false, err
-	}
-	evalDoc, modified, _, rtErr := evalRuntimeMappingsOrderedOnDocR62Search(idxSchema, rtMap, rtOrder, doc, isES8)
-	return evalDoc, modified, rtErr
 }
 
 // EvalRuntimeMappingsOnHitRowsTopologicalRound61 evaluates index + search `runtime_mappings`
@@ -1298,119 +1235,4 @@ func GetPainlessContextsPayloadRound61() map[string]any {
 	return map[string]any{
 		"contexts": painlessScriptContextsListRound61(),
 	}
-}
-
-// GetPainlessContextDetailPayloadRound61 returns `(status, payload)` for
-// `GET /_scripts/painless/_context/{context}`.
-func GetPainlessContextDetailPayloadRound61(ctxName string) (int, map[string]any) {
-	trimmed := strings.TrimSpace(ctxName)
-	if trimmed == "" || trimmed == "_context" {
-		return http.StatusOK, GetPainlessContextsPayloadRound61()
-	}
-	if !isKnownPainlessContextRound61(trimmed) {
-		reason := fmt.Sprintf("Unable to find script context [%s] for lang [painless]", trimmed)
-		return http.StatusBadRequest, map[string]any{
-			"error": map[string]any{
-				"root_cause": []map[string]any{
-					{
-						"type":   "illegal_argument_exception",
-						"reason": reason,
-					},
-				},
-				"type":   "illegal_argument_exception",
-				"reason": reason,
-			},
-			"status": http.StatusBadRequest,
-		}
-	}
-	return http.StatusOK, buildPainlessContextAPIPayloadRound61(trimmed)
-}
-
-// EvalUpdateScriptWithFieldsAPIRound61 executes a Painless `_update` or `_update_by_query`
-// script (`painless.ScriptSpec` supporting JSON string shorthand or object form) with:
-//   - Mutable ES 8 Write Fields API (`field('a.b').set(...)`, `.remove()`, `.get(def)`, `.transform(...)`, `.doc()`)
-//   - `metadata()` wrapper (`15_update.yml` / `16_update_field_api.yml`)
-//   - `ctx` validation (`ctx.junk` unknown key, `ctx._id` modification, `ctx.op` validation, ES 8 `ctx._version = -1`)
-//   - Upsert `_routing` guard (`CheckUpsertRoutingGuardRound61`)
-//   - Cyclic self-referencing container check (`"Iterable object is self-referencing itself"`).
-func EvalUpdateScriptWithFieldsAPIRound61(
-	doc map[string]any,
-	origID string,
-	indexName string,
-	version int64,
-	routing string,
-	routingRequired bool,
-	docExisted bool,
-	scriptSpec painless.ScriptSpec,
-	isUBQ bool,
-	isES8 bool,
-) (string, error) {
-	lang := strings.ToLower(strings.TrimSpace(scriptSpec.Lang))
-	if lang != "" && lang != "painless" {
-		return "", fmt.Errorf("illegal_argument_exception: script_lang not supported [%s]", scriptSpec.Lang)
-	}
-	if err := painless.CompileValidate(scriptSpec.EffectiveSource()); err != nil {
-		return "", err
-	}
-	params := make(map[string]any, len(scriptSpec.Params)+12)
-	for k, v := range scriptSpec.Params {
-		params[k] = v
-	}
-	params["_ctx_id"] = origID
-	params["_ctx_index"] = indexName
-	if version != 0 {
-		params["_ctx_version"] = version
-	} else {
-		params["_ctx_version"] = int64(1)
-	}
-	if routing != "" {
-		params["_ctx_routing"] = routing
-	}
-	params["__is_ubq"] = isUBQ
-	params["__is_update_doc"] = !isUBQ
-	params["__is_es8"] = isES8
-	params["__mutable_fields_api"] = true
-	if !docExisted {
-		params["__upsert_insert_mode"] = true
-		if routing == "" {
-			params["__upsert_forbid_routing"] = true
-		}
-	}
-
-	origVer := params["_ctx_version"]
-	op, err := painless.EvalPainlessWithOp(doc, scriptSpec.EffectiveSource(), params)
-	if err != nil {
-		return "", err
-	}
-	if op == "" || (!docExisted && op == "create") {
-		op = "index"
-	}
-	mutatedRouting := ""
-	if rVal, ok := params["_ctx_routing"]; ok && rVal != nil {
-		mutatedRouting = fmt.Sprintf("%v", rVal)
-	}
-	existingRouting := ""
-	if docExisted {
-		existingRouting = routing
-	}
-	if err := painless.CheckUpsertRoutingGuardRound61(routingRequired, routing, existingRouting, mutatedRouting, docExisted); err != nil {
-		return "", err
-	}
-	versionMutated := fmt.Sprintf("%v", params["_ctx_version"]) != fmt.Sprintf("%v", origVer)
-	if err := painless.ValidateUBQAndUpdateCtx(
-		map[string]any{
-			"_source":  doc,
-			"_id":      params["_ctx_id"],
-			"_index":   params["_ctx_index"],
-			"_version": params["_ctx_version"],
-			"op":       op,
-		},
-		origID,
-		isUBQ,
-		isES8,
-		versionMutated,
-	); err != nil {
-		return "", err
-	}
-	return op, nil
 }

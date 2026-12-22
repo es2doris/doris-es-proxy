@@ -442,6 +442,12 @@ func (s *Server) handleTransformAction(w http.ResponseWriter, r *http.Request) {
 		if _, okVal := s.validateTransformConfigBodyR65(w, r, merged, false, false); !okVal {
 			return
 		}
+		if s.hasAuthConfiguredR68() {
+			if rbacSt, rbacET, rbacER := s.checkTransformConfigRBACR81(r, merged); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+		}
 		s.mu.Lock()
 		entry, exists := s.transforms[id]
 		if !exists || entry == nil {
@@ -485,9 +491,36 @@ func (s *Server) handleTransformAction(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("Cannot reset transform [%s] as the task is running; stop the transform first or use force=true", id))
 			return
 		}
+		entryCopy := deepCloneDocMap(entry)
 		destIdx := ""
 		if dstM, okD := entry["dest"].(map[string]any); okD && dstM != nil {
 			destIdx, _ = dstM["index"].(string)
+		}
+		s.mu.Unlock()
+		if s.hasAuthConfiguredR68() {
+			if rbacSt, rbacET, rbacER := s.checkTransformConfigRBACR81(r, entryCopy); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+			if destIdx != "" && !s.checkItemRBACR68(r, destIdx, []string{"delete_index", "manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/delete] is unauthorized for index [%s]", destIdx))
+				return
+			}
+		}
+		s.mu.Lock()
+		entry, exists = s.transforms[id]
+		if !exists || entry == nil {
+			s.mu.Unlock()
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception",
+				fmt.Sprintf("Transform with id [%s] could not be found", id))
+			return
+		}
+		if st, _ := entry["state"].(string); st == "started" && !force {
+			s.mu.Unlock()
+			writeESError(w, http.StatusConflict, "status_exception",
+				fmt.Sprintf("Cannot reset transform [%s] as the task is running; stop the transform first or use force=true", id))
+			return
 		}
 		entry["state"] = "stopped"
 		delete(entry, "checkpoint")
@@ -1444,6 +1477,10 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			}
 			seenIDs := make(map[string]bool, len(rawRules))
 			rules := make([]map[string]any, 0, len(rawRules))
+			if len(rawRules) > maxAdminStoreEntriesR67 {
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of synonym rules in set exceeded")
+				return
+			}
 			for idx, item := range rawRules {
 				rm, ok := item.(map[string]any)
 				if !ok || rm == nil {
@@ -1489,7 +1526,10 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			evictFIFOSliceEntriesLockedR69(s.synonymSets, maxAdminStoreEntriesR67)
 			reloadDetails := s.buildSynonymReloadPayloadRound61Locked(setID)
 			s.adjustSynonymReloadShardsLockedRound63(setID, reloadDetails)
-			rulesSnap := append([]map[string]any(nil), s.synonymSets[setID]...)
+			rulesSnap := make([]map[string]any, 0, len(s.synonymSets[setID]))
+			for _, rm := range s.synonymSets[setID] {
+				rulesSnap = append(rulesSnap, deepCloneDocMap(rm))
+			}
 			s.mu.Unlock()
 			s.persistSynonymSetCatalogR73(r.Context(), setID, rulesSnap)
 			resStr := "created"
@@ -1523,7 +1563,7 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			total := len(sortedRules)
 			page := make([]any, 0)
 			for i := from; i < total && len(page) < size; i++ {
-				page = append(page, sortedRules[i])
+				page = append(page, deepCloneDocMap(sortedRules[i]))
 			}
 			s.mu.RUnlock()
 			if r.Method == http.MethodHead {
@@ -1655,7 +1695,10 @@ func (s *Server) handleSynonyms(w http.ResponseWriter, r *http.Request, segs []s
 			s.synonymSets[setID] = rules
 			reloadDetails := s.buildSynonymReloadPayloadRound61Locked(setID)
 			s.adjustSynonymReloadShardsLockedRound63(setID, reloadDetails)
-			rulesSnap := append([]map[string]any(nil), rules...)
+			rulesSnap := make([]map[string]any, 0, len(rules))
+			for _, rm := range rules {
+				rulesSnap = append(rulesSnap, deepCloneDocMap(rm))
+			}
 			s.mu.Unlock()
 			s.persistSynonymSetCatalogR73(r.Context(), setID, rulesSnap)
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
@@ -1997,6 +2040,10 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 				writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "[rules] required property is missing or empty")
 				return
 			}
+			if len(rawRules) > maxAdminStoreEntriesR67 {
+				writeESError(w, http.StatusTooManyRequests, "es_rejected_execution_exception", "maximum number of query rules in ruleset exceeded")
+				return
+			}
 			seenIDs := make(map[string]bool, len(rawRules))
 			rules := make([]map[string]any, 0, len(rawRules))
 			for _, item := range rawRules {
@@ -2021,7 +2068,10 @@ func (s *Server) handleQueryRules(w http.ResponseWriter, r *http.Request, segs [
 			_, existed := s.queryRulesets[rulesetID]
 			s.queryRulesets[rulesetID] = rules
 			evictFIFOSliceEntriesLockedR69(s.queryRulesets, maxAdminStoreEntriesR67)
-			rulesSnap := append([]map[string]any(nil), s.queryRulesets[rulesetID]...)
+			rulesSnap := make([]map[string]any, 0, len(s.queryRulesets[rulesetID]))
+			for _, rm := range s.queryRulesets[rulesetID] {
+				rulesSnap = append(rulesSnap, deepCloneDocMap(rm))
+			}
 			s.mu.Unlock()
 			s.persistQueryRulesetCatalogR73(r.Context(), rulesetID, rulesSnap)
 			if existed {

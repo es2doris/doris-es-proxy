@@ -50,6 +50,7 @@ func assertEvalThrowsRound59(t *testing.T, script string, params map[string]any,
 func TestRound59_F20_RightAssocAssignmentsAndLeftAssocChaining(t *testing.T) {
 	t.Parallel()
 	t.Run("LeftAssociativeEqualityAndRelationalChaining", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			boolean eq1 = 1 == 1 == true;
 			boolean eq2 = 1 != 2 == false;
@@ -102,6 +103,7 @@ func TestRound59_F20_RightAssocAssignmentsAndLeftAssocChaining(t *testing.T) {
 	})
 
 	t.Run("RightAssociativeAssignmentAndCompoundAssignmentExpressions", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			class Counter {
 				static int shared = 1;
@@ -248,6 +250,7 @@ func TestRound59_F20_RightAssocAssignmentsAndLeftAssocChaining(t *testing.T) {
 	})
 
 	t.Run("AssignmentValidationErrors", func(t *testing.T) {
+		t.Parallel()
 		assertEvalThrowsRound59(t, `
 			class Dog {}
 			class Cat {}
@@ -284,6 +287,7 @@ func TestRound59_F20_RightAssocAssignmentsAndLeftAssocChaining(t *testing.T) {
 func TestRound59_F21_TypeCasts(t *testing.T) {
 	t.Parallel()
 	t.Run("NullReferenceCastsSucceedAndPrimitiveNullThrowsNPE", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			class Item {}
 			def n = null;
@@ -326,6 +330,7 @@ func TestRound59_F21_TypeCasts(t *testing.T) {
 	})
 
 	t.Run("ValidReferenceCollectionArrayUserClassCastsAndGrouping", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			class Animal { String kind() { return "animal"; } }
 			class Dog extends Animal { String bark() { return "woof"; } }
@@ -407,6 +412,7 @@ func TestRound59_F21_TypeCasts(t *testing.T) {
 	})
 
 	t.Run("IncompatibleNonNullCastsThrowClassCastException", func(t *testing.T) {
+		t.Parallel()
 		badScripts := []string{
 			`def x = (String) 123;`,
 			`def x = (CharSequence) 123;`,
@@ -447,6 +453,7 @@ func TestRound59_F21_TypeCasts(t *testing.T) {
 func TestRound59_F22_SwitchNullNonCoerciveAndBlockScope(t *testing.T) {
 	t.Parallel()
 	t.Run("SwitchNullSelectorThrowsNPE", func(t *testing.T) {
+		t.Parallel()
 		assertEvalThrowsRound59(t, `
 			def s = null;
 			switch (s) {
@@ -465,6 +472,7 @@ func TestRound59_F22_SwitchNullNonCoerciveAndBlockScope(t *testing.T) {
 	})
 
 	t.Run("NonCoerciveCaseMatchingAndErrorPropagation", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			def m1 = switch ("01") {
 				case "1" -> "wrong";
@@ -531,6 +539,7 @@ func TestRound59_F22_SwitchNullNonCoerciveAndBlockScope(t *testing.T) {
 	})
 
 	t.Run("SwitchBlockScopedLocalsDoNotLeak", func(t *testing.T) {
+		t.Parallel()
 		// Statement switch block-declared local cannot be read after exiting switch
 		assertEvalThrowsRound59(t, `
 			int sel = 1;
@@ -591,6 +600,7 @@ func TestRound59_F22_SwitchNullNonCoerciveAndBlockScope(t *testing.T) {
 func TestRound59_F23_UserFunctionsOverloadingTypesAndScope(t *testing.T) {
 	t.Parallel()
 	t.Run("OverloadingByArityAndStrictArityErrors", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			int compute() { return 10; }
 			int compute(int a) { return a * 2; }
@@ -639,6 +649,7 @@ func TestRound59_F23_UserFunctionsOverloadingTypesAndScope(t *testing.T) {
 	})
 
 	t.Run("ParameterAndReturnTypeValidationAndVoidEnforcement", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			class Badge {
 				String code;
@@ -703,6 +714,7 @@ func TestRound59_F23_UserFunctionsOverloadingTypesAndScope(t *testing.T) {
 	})
 
 	t.Run("StaticScopeIsolationPreservingParamsCtxAndDoc", func(t *testing.T) {
+		t.Parallel()
 		// Caller script local variable is NOT visible inside static user function (read)
 		assertEvalThrowsRound59(t, `
 			int leakRead() { return callerSecret + 1; }
@@ -739,6 +751,7 @@ func TestRound59_F23_UserFunctionsOverloadingTypesAndScope(t *testing.T) {
 func TestRound59_F24_ArraysBoundsAndNullNPE(t *testing.T) {
 	t.Parallel()
 	t.Run("NullArrayThrowsNPEWhileNullTolerantMethodsWork", func(t *testing.T) {
+		t.Parallel()
 		npeScripts := []string{
 			`int[] a = null; Arrays.sort(a);`,
 			`int[] a = null; Arrays.sort(a, 0, 0);`,
@@ -790,6 +803,7 @@ func TestRound59_F24_ArraysBoundsAndNullNPE(t *testing.T) {
 	})
 
 	t.Run("CopyOfCopyOfRangeAndRangeCheckExceptionsAndPadding", func(t *testing.T) {
+		t.Parallel()
 		assertEvalThrowsRound59(t, `
 			int[] a = new int[] { 1, 2, 3 };
 			def b = Arrays.copyOf(a, -1);
@@ -898,6 +912,7 @@ func TestRound59_F24_ArraysBoundsAndNullNPE(t *testing.T) {
 func TestRound59_F25_ListCollectionMapBoundsAndNullNPE(t *testing.T) {
 	t.Parallel()
 	t.Run("StrictListIndexBoundsAndSetVsListRemoveOverloads", func(t *testing.T) {
+		t.Parallel()
 		oobScripts := []string{
 			`List l = [10, 20]; def x = l.get(-1);`,
 			`List l = [10, 20]; def x = l.get(2);`,
@@ -968,6 +983,7 @@ func TestRound59_F25_ListCollectionMapBoundsAndNullNPE(t *testing.T) {
 	})
 
 	t.Run("NullCollectionAndMapArgumentsThrowNPE", func(t *testing.T) {
+		t.Parallel()
 		npeColMapScripts := []string{
 			`List l = [1, 2]; l.addAll(null);`,
 			`List l = [1, 2]; boolean c = l.addAll(null);`,
@@ -1001,6 +1017,7 @@ func TestRound59_F25_ListCollectionMapBoundsAndNullNPE(t *testing.T) {
 func TestRound59_F26_LazyStreamsUnboundedRangeAndFlatMap(t *testing.T) {
 	t.Parallel()
 	t.Run("LazyShortCircuitingStopsUpstreamEvaluationImmediately", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			// findFirst / findAny do not evaluate downstream elements that would divide by zero
 			int firstSafe = [2, 5, 0].stream().map(x -> 10 / x).findFirst().get();
@@ -1089,6 +1106,7 @@ func TestRound59_F26_LazyStreamsUnboundedRangeAndFlatMap(t *testing.T) {
 	})
 
 	t.Run("UnboundedLazyIntAndLongRangesAndMaterializationCap", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			long sum20k = IntStream.rangeClosed(1, 20000).sum();
 			long cnt15k = IntStream.range(0, 15000).count();
@@ -1135,6 +1153,7 @@ func TestRound59_F26_LazyStreamsUnboundedRangeAndFlatMap(t *testing.T) {
 	})
 
 	t.Run("FlatMapLazyShortCircuitNullEmptyAndInvalidReturnClassCastException", func(t *testing.T) {
+		t.Parallel()
 		out := evalRound59Out(t, `
 			// flatMap accepts null (treated as empty stream), Stream, List, Set, typed array, and range streams lazily
 			List flatNullAndStreams = [null, [1, 2], [], [3]].stream()

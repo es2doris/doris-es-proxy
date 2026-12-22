@@ -1325,8 +1325,8 @@ func TestRound81Cov_Wave3PainlessSweep(t *testing.T) {
 	_ = findTopLevelAssignOpStartPainless("a <= b && c >= d")
 	_ = findTopLevelOpPainless("a <<= b", "<<")
 	_ = findMatchingTernaryColonPainless("(a ? b : c) ? d : e")
-	_ = painlessValuesEqualDepthR78(newPainlessBigInteger(big.NewInt(5)), "5", 0)
-	_ = painlessValuesEqualDepthR78("5", newPainlessBigInteger(big.NewInt(5)), 0)
+	_ = painlessValuesEqualDepthWithBudgetR88(newPainlessBigInteger(big.NewInt(5)), "5", nil, nil, nil, 0, nil)
+	_ = painlessValuesEqualDepthWithBudgetR88("5", newPainlessBigInteger(big.NewInt(5)), nil, nil, nil, 0, nil)
 
 	// 2. EvalPainlessWithOp & Eval ctx/source/version & zero-arg methods (eval.go:4097, 4368, 6245, 6288-6292, 6544)
 	_, _ = EvalPainlessWithOp(map[string]any{}, "ctx._version = 2L;", map[string]any{"_ctx_version": int64(1)})
@@ -1459,7 +1459,7 @@ func TestRound81Cov_Wave4PrecisionHits(t *testing.T) {
 	_, _ = coerceOptionalPrimitivePainless("OptionalLong", float64(5.5))
 	_, _ = coerceOptionalPrimitivePainless("OptionalLong", json.Number("5.5"))
 	_, _ = coerceOptionalPrimitivePainless("OptionalDouble", json.Number("5.5"))
-	_, _ = evalStringRepeatRound58("ab", float64(2.5))
+	_, _ = evalStringRepeatBudgetedR88("ab", float64(2.5), nil)
 	_, _ = evalCollectionsNCopiesRound58([]string{"2.5", "'a'"}, map[string]any{}, map[string]any{}, 0)
 	_, _ = evalStringSubstringRound58("abcd", []string{"1.5", "3.5"}, map[string]any{}, map[string]any{}, 0)
 	_, _ = Eval(nil, `return ['abcd'.charAt(1.5), 'abcd'.codePointAt(1.5), 'abcd'.codePointBefore(2.5), 'abcd'.offsetByCodePoints(0.5, 1.5)];`, nil)
@@ -1632,7 +1632,7 @@ func TestRound81Cov_Wave5PrecisionSweep(t *testing.T) {
 func TestRound81Cov_Wave6BudgetAndSplitCalls(t *testing.T) {
 	t.Parallel()
 
-	// 1. BigDecimal fallback into toFloat64 for extractInt64BoundArgPainless, coerceOptionalPrimitivePainless, evalStringRepeatRound58, evalStringSubstringRound58
+	// 1. BigDecimal fallback into toFloat64 for extractInt64BoundArgPainless, coerceOptionalPrimitivePainless, evalStringRepeatBudgetedR88, evalStringSubstringRound58
 	bdFrac := &painlessBigDecimal{unscaled: big.NewInt(15), scale: 1}
 	bdHuge := &painlessBigDecimal{unscaled: big.NewInt(1), scale: -30}
 	_, _ = extractInt64BoundArgPainless(bdFrac)
@@ -1640,8 +1640,8 @@ func TestRound81Cov_Wave6BudgetAndSplitCalls(t *testing.T) {
 	_, _ = coerceOptionalPrimitivePainless("OptionalInt", bdFrac)
 	_, _ = coerceOptionalPrimitivePainless("OptionalLong", bdFrac)
 	_, _ = coerceOptionalPrimitivePainless("OptionalDouble", bdFrac)
-	_, _ = evalStringRepeatRound58("ab", bdFrac)
-	_, _ = evalStringRepeatRound58("ab", bdHuge)
+	_, _ = evalStringRepeatBudgetedR88("ab", bdFrac, nil)
+	_, _ = evalStringRepeatBudgetedR88("ab", bdHuge, nil)
 	_, _ = evalListSubListRound58([]any{1, 2, 3, 4}, []string{"params.bd", "params.bd"}, map[string]any{}, map[string]any{"bd": bdFrac}, 0)
 	_, _ = evalStringSubstringRound58("abcd", []string{"params.bd", "params.bd"}, map[string]any{}, map[string]any{"bd": bdFrac}, 0)
 
@@ -1904,7 +1904,7 @@ func TestRound81Cov_Wave8DeepTargets(t *testing.T) {
 	_, _ = evalListSubListRound58([]any{1, 2, 3}, []string{"0.5", "1.5"}, map[string]any{}, map[string]any{}, 0)
 	_, _ = evalStringSubstringRound58("abcd", []string{"0.5", "2.5"}, map[string]any{}, map[string]any{}, 0)
 	_, _ = evalStringCharAtOrCodePointRound58("abcd", float64(1.5), false)
-	_, _ = evalStringRepeatRound58("a", float64(2.5))
+	_, _ = evalStringRepeatBudgetedR88("a", float64(2.5), nil)
 	_, _ = evalCollectionsNCopiesRound58([]string{"2.5", "'x'"}, map[string]any{}, map[string]any{}, 0)
 	_ = evalBitwiseOrShiftOpRound57("5", "0", int64(5), int64(0), "<<", map[string]any{})
 	_, _ = findLastTopLevelBinaryArithRound57("1 + -2")
@@ -1942,13 +1942,13 @@ func TestRound81Cov_Wave8DeepTargets(t *testing.T) {
 func TestRound81Cov_Wave9DirectSweep(t *testing.T) {
 	t.Parallel()
 
-	// 1. painlessValuesEqualDepthR78 with *painlessBigInteger and *painlessBigDecimal vs primitives
+	// 1. painlessValuesEqualDepthWithBudgetR88 with *painlessBigInteger and *painlessBigDecimal vs primitives
 	bi1 := &painlessBigInteger{val: big.NewInt(42)}
 	bi2 := &painlessBigInteger{val: big.NewInt(99)}
-	if !painlessValuesEqualDepthR78(bi1, int64(42), 0) || !painlessValuesEqualDepthR78(int64(42), bi1, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(bi1, int64(42), nil, nil, nil, 0, nil) || !painlessValuesEqualDepthWithBudgetR88(int64(42), bi1, nil, nil, nil, 0, nil) {
 		t.Fatalf("expected BigInteger == int64")
 	}
-	if painlessValuesEqualDepthR78(bi1, bi2, 0) || painlessValuesEqualDepthR78(bi1, float64(42.5), 0) {
+	if painlessValuesEqualDepthWithBudgetR88(bi1, bi2, nil, nil, nil, 0, nil) || painlessValuesEqualDepthWithBudgetR88(bi1, float64(42.5), nil, nil, nil, 0, nil) {
 		t.Fatalf("unexpected BigInteger inequality")
 	}
 

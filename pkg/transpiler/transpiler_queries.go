@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
@@ -2588,7 +2589,10 @@ func (t *Transpiler) compileMatchPhraseField(
 				}
 				return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: sc}
 			}
-			if nctx != nil || b.NotIndexed || b.ESType == "search_as_you_type" || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant {
+			if nctx != nil || b.NotIndexed || b.ESType == "search_as_you_type" || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant ||
+				((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(toks)) ||
+				(slop == 0 && strings.Contains(queryStr, "~")) {
+				cp.UsesFulltextMatch = false
 				return cp
 			}
 			col := t.sqlColumnRef(field, false, nil)
@@ -2622,7 +2626,11 @@ func (t *Transpiler) compileMatchPhraseField(
 			}
 		}
 	}
-	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant {
+	effAn := effectiveFieldSearchAnalyzer(b)
+	pToks := TokenizeByAnalyzer(queryStr, effAn)
+	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant ||
+		((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(pToks)) ||
+		(slop == 0 && strings.Contains(queryStr, "~")) {
 		return CompiledQuery{WhereSQL: scorePred, SafeWhereSQL: scorePred, ScoreSQL: score, UsesFulltextMatch: false}
 	}
 	col := t.sqlColumnRef(field, false, nil)
@@ -2644,7 +2652,7 @@ func (t *Transpiler) projectionSafeTextMatchSQL(field, queryStr, operator string
 	field, b := t.resolveFieldInNestedCtx(field, false, nctx)
 	if isExactKeywordField(field, b) {
 		qTrim := strings.TrimSpace(queryStr)
-		if b.IgnoreAbove > 0 && len([]rune(qTrim)) > b.IgnoreAbove {
+		if b.IgnoreAbove > 0 && utf8.RuneCountInString(qTrim) > b.IgnoreAbove {
 			return "FALSE"
 		}
 		if !t.isBoundToNestedCtx(field, b, nctx) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield) {

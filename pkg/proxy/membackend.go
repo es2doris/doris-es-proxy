@@ -7443,10 +7443,6 @@ func memEvalUnixTimestampMemoR85(row map[string]any, dtExpr string, depth int, m
 	return float64(t.Unix()) + float64(t.Nanosecond())/1e9
 }
 
-func memEvalDaysAddR79(row map[string]any, dtExpr, dayExpr string) any {
-	return memEvalDaysAddR79MemoR85(row, dtExpr, dayExpr, 0, newMemExprEvalMemoR85())
-}
-
 func memEvalDaysAddR79MemoR85(row map[string]any, dtExpr, dayExpr string, depth int, memo *memExprEvalMemoR85) any {
 	dtExpr = strings.TrimSpace(dtExpr)
 	dayExpr = strings.TrimSpace(dayExpr)
@@ -7510,10 +7506,6 @@ func parseEpochSecondsAddFastPairR79(dtExpr, secExpr string) (baseDtExpr, rawSec
 		return "", "", false
 	}
 	return baseDtExpr, s1, true
-}
-
-func memEvalSecondsAdd(row map[string]any, dtExpr, secExpr string) any {
-	return memEvalSecondsAddMemoR85(row, dtExpr, secExpr, 0, newMemExprEvalMemoR85())
 }
 
 func memEvalSecondsAddMemoR85(row map[string]any, dtExpr, secExpr string, depth int, memo *memExprEvalMemoR85) any {
@@ -7590,10 +7582,6 @@ func memEvalSecondsAddMemoR85(row map[string]any, dtExpr, secExpr string, depth 
 	days := sec / 86400
 	rem := sec % 86400
 	return base.AddDate(0, 0, int(days)).Add(time.Duration(rem) * time.Second).UTC().Format("2006-01-02 15:04:05.000000")
-}
-
-func memEvalTimestampDiff(row map[string]any, unitExpr, startExpr, endExpr string) any {
-	return memEvalTimestampDiffMemoR85(row, unitExpr, startExpr, endExpr, 0, newMemExprEvalMemoR85())
 }
 
 func memEvalTimestampDiffMemoR85(row map[string]any, unitExpr, startExpr, endExpr string, depth int, memo *memExprEvalMemoR85) any {

@@ -98,9 +98,9 @@ func TestRound88_Conformance_ESQL_SQL_EQL_MemBackend_And_Retrievers(t *testing.T
 		t.Fatalf("P1-4 splitTopLevelMulDivModR86 escaped backslash: parts=%#v ops=%#v ok=%v", parts, ops, ok)
 	}
 
-	// P2-2: OpenSearch PPL HEAD <n> FROM <offset>.
+	// P2-2: OpenSearch PPL HEAD <n> FROM <offset> (executed in-pipeline via LIMIT n OFFSET off in Round 89).
 	esql, off, err := translateOpenSearchPPLToESQLWithOffsetR88("source=logs | head 5 from 2")
-	if err != nil || off != 2 || !strings.Contains(esql, "LIMIT 7") {
+	if err != nil || off != 0 || !strings.Contains(esql, "LIMIT 5 OFFSET 2") {
 		t.Fatalf("P2-2 PPL HEAD FROM: esql=%q off=%d err=%v", esql, off, err)
 	}
 

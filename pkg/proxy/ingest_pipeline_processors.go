@@ -379,11 +379,6 @@ func buildVerboseTraceEntryDocRound60(doc map[string]any) map[string]any {
 	return entryDoc
 }
 
-func executeSingleIngestProcessor(s *Server, doc map[string]any, pMap map[string]any, depth int, trace *[]map[string]any) (mutated bool, dropped bool, procType string, procTag string, specMap map[string]any, procErr error) {
-	steps := 0
-	return executeSingleIngestProcessorBudgetedR81(s, doc, pMap, depth, trace, &steps)
-}
-
 func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap map[string]any, depth int, trace *[]map[string]any, steps *int) (mutated bool, dropped bool, procType string, procTag string, specMap map[string]any, procErr error) {
 	procType, procTag, procDesc, ifCond, hasIf, specMap := extractIngestProcessorSpecRound60(pMap)
 	if procType == "" || specMap == nil {
@@ -1120,11 +1115,54 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 				toAdd = []any{v}
 			}
 			const maxIngestAppendItemsR87 = 10_000
+			scalarKeyR89 := func(v any) (string, bool) {
+				switch tv := v.(type) {
+				case string:
+					return "s:" + tv, true
+				case bool:
+					if tv {
+						return "b:1", true
+					}
+					return "b:0", true
+				case int:
+					return "n:" + strconv.FormatInt(int64(tv), 10), true
+				case int64:
+					return "n:" + strconv.FormatInt(tv, 10), true
+				case float64:
+					return "f:" + strconv.FormatFloat(tv, 'g', -1, 64), true
+				case json.Number:
+					return "n:" + tv.String(), true
+				case nil:
+					return "z:", true
+				}
+				return "", false
+			}
+			var scalarSeen map[string]struct{}
+			if !allowDups {
+				scalarSeen = make(map[string]struct{}, len(curSlice))
+				for _, ex := range curSlice {
+					if k, ok := scalarKeyR89(ex); ok {
+						scalarSeen[k] = struct{}{}
+					}
+				}
+			}
 			appendSingleItem := func(val any) error {
 				if !allowDups {
-					for _, ex := range curSlice {
-						if ingestValuesEqual(ex, val) {
+					if k, ok := scalarKeyR89(val); ok {
+						if _, dup := scalarSeen[k]; dup {
 							return nil
+						}
+					} else {
+						for _, ex := range curSlice {
+							if steps != nil {
+								*steps++
+								if *steps > maxIngestProcessorStepsR81 {
+									return fmt.Errorf("ingest processor execution count exceeds max [%d]", maxIngestProcessorStepsR81)
+								}
+							}
+							if ingestValuesEqual(ex, val) {
+								return nil
+							}
 						}
 					}
 				}
@@ -1132,6 +1170,11 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 					return fmt.Errorf("illegal_argument_exception: append processor exceeded maximum [%d] elements", maxIngestAppendItemsR87)
 				}
 				curSlice = append(curSlice, val)
+				if scalarSeen != nil {
+					if k, ok := scalarKeyR89(val); ok {
+						scalarSeen[k] = struct{}{}
+					}
+				}
 				return nil
 			}
 			for _, item := range toAdd {

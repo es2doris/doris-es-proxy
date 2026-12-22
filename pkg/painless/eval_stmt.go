@@ -2262,7 +2262,13 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					if err := checkMutableContainerPainless(budget, pm); err != nil {
 						return err
 					}
-					pm[encodePainlessMapKeyRound57(m["key"])] = argVal
+					parentKey := encodePainlessMapKeyRound57(m["key"])
+					if isSameMapR87(pm, params) {
+						if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
+							return err
+						}
+					}
+					pm[parentKey] = argVal
 				}
 				oldVal := m["value"]
 				m["value"] = argVal
@@ -2523,6 +2529,12 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 						if err := checkMutableContainerPainless(budget, pm); err != nil {
 							return err
 						}
+						parentKey := encodePainlessMapKeyRound57(entryMap["key"])
+						if isSameMapR87(pm, params) {
+							if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
+								return err
+							}
+						}
 					}
 				}
 			}
@@ -2533,14 +2545,21 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					}
 				}
 			}
-			if decodeBracketSeg(varName) == "params" && len(fullPath) == 1 {
-				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[0]), "modify"); err != nil {
+			var targetMap map[string]any
+			if len(fullPath) == 1 && decodeBracketSeg(varName) == "params" {
+				targetMap = params
+			} else if len(fullPath) > 1 {
+				targetMap, _ = resolveParamPath(params, fullPath[:len(fullPath)-1]).(map[string]any)
+			}
+			isParamsTarget := isSameMapR87(targetMap, params)
+			if isParamsTarget {
+				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[len(fullPath)-1]), "modify"); err != nil {
 					return err
 				}
 			}
 			setValueAtPath(params, fullPath, val)
-			if decodeBracketSeg(varName) == "params" && len(fullPath) == 1 {
-				markExplicitParamsKey(params, decodeBracketSeg(fullPath[0]))
+			if isParamsTarget {
+				markExplicitParamsKey(params, decodeBracketSeg(fullPath[len(fullPath)-1]))
 			}
 			latchCtxMetaOnBudget(budget, fullPath, val)
 			if len(propPath) == 1 && propPath[0] == "value" {
@@ -2633,6 +2652,9 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 	}
 	if m := reLocalVarAssign.FindStringSubmatch(stmt); m != nil && !strings.HasPrefix(strings.TrimSpace(m[2]), "=") && !strings.HasPrefix(strings.TrimSpace(m[2]), "~") {
 		varName := m[1]
+		if isInternalPainlessMapKey(nil, varName) {
+			return rejectInternalParamsKeyR87(varName, "assign")
+		}
 		_, existed := params[varName]
 		var isLocalDecl bool
 		if reVarTypeDeclPrefix.MatchString(stmt) {
@@ -2791,6 +2813,9 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 		return nil
 	}
 	if m := reNullVarDecl.FindStringSubmatch(stmt); m != nil {
+		if isInternalPainlessMapKey(nil, m[1]) {
+			return rejectInternalParamsKeyR87(m[1], "declare")
+		}
 		if oos, ok := params["__out_of_scope_vars"].(map[string]bool); ok {
 			delete(oos, m[1])
 		}

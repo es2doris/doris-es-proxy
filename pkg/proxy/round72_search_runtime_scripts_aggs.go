@@ -475,8 +475,14 @@ func (s *Server) applyRescoreToHits(
 			continue
 		}
 		win := defaultWin
-		if rs.WindowSize != nil && *rs.WindowSize > 0 {
+		if rs.WindowSize != nil {
+			if *rs.WindowSize < 0 {
+				continue
+			}
 			win = *rs.WindowSize
+		}
+		if win == 0 {
+			continue
 		}
 		if win > len(hits) {
 			win = len(hits)

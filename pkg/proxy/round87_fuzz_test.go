@@ -47,15 +47,15 @@ func FuzzRound87_IngestSplitJoinAppendAndRBACOracles(f *testing.F) {
 
 		doc := map[string]any{field: rawVal}
 		var trace []map[string]any
-		_, _, _, _, _, _ = executeSingleIngestProcessor(srv, doc, map[string]any{
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(srv, doc, map[string]any{
 			"split": map[string]any{"field": field, "separator": sep, "ignore_failure": true},
-		}, 0, &trace)
-		_, _, _, _, _, _ = executeSingleIngestProcessor(srv, doc, map[string]any{
+		}, 0, &trace, new(int))
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(srv, doc, map[string]any{
 			"append": map[string]any{"field": field, "value": []any{rawVal}, "ignore_failure": true},
-		}, 0, &trace)
-		_, _, _, _, _, _ = executeSingleIngestProcessor(srv, doc, map[string]any{
+		}, 0, &trace, new(int))
+		_, _, _, _, _, _ = executeSingleIngestProcessorBudgetedR81(srv, doc, map[string]any{
 			"join": map[string]any{"field": field, "separator": sep, "ignore_failure": true},
-		}, 0, &trace)
+		}, 0, &trace, new(int))
 
 		ownerRM := []map[string]any{
 			{"indices": []any{map[string]any{"names": []any{pattern}, "privileges": []any{priv}}}},

@@ -227,6 +227,7 @@ func TestRound65Wave3C_ES8QueryValidationAndKNN(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rec := doRound63Req(t, h8, http.MethodPost, "/qtest/_search", []byte(tc.body), nil)
 			if rec.Code < 400 || !strings.Contains(rec.Body.String(), tc.want) {
 				t.Fatalf("%s: expected 4xx containing %q, got %d %s", tc.name, tc.want, rec.Code, rec.Body.String())

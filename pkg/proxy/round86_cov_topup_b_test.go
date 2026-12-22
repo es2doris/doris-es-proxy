@@ -552,16 +552,16 @@ func TestR86TopupB_MemBackendHelpers(t *testing.T) {
 
 	// memEvalDaysAddR79 edge cases (membackend.go L7439-7467).
 	row := map[string]any{"dt": "2026-01-01 00:00:00", "d": 2.4, "bad": "xyz"}
-	if got := memEvalDaysAddR79(row, "dt", "1+2"); got == nil {
+	if got := memEvalDaysAddR79MemoR85(row, "dt", "1+2", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatal("expected non-nil date for arithmetic dayExpr 1+2")
 	}
-	if got := memEvalDaysAddR79(row, "dt", "d"); got == nil {
+	if got := memEvalDaysAddR79MemoR85(row, "dt", "d", 0, newMemExprEvalMemoR85()); got == nil {
 		t.Fatal("expected non-nil date for float dayExpr")
 	}
-	if got := memEvalDaysAddR79(row, "dt", "bad"); got != nil {
+	if got := memEvalDaysAddR79MemoR85(row, "dt", "bad", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for non-numeric dayExpr, got %v", got)
 	}
-	if got := memEvalDaysAddR79(row, "dt", "missing_col"); got != nil {
+	if got := memEvalDaysAddR79MemoR85(row, "dt", "missing_col", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("expected nil for missing dayExpr col, got %v", got)
 	}
 

@@ -368,42 +368,42 @@ func TestRound83TopupD_R63MemBackend(t *testing.T) {
 	}
 
 	// evalColumnFuncR63Mem: MICROSECOND invalid datetime, ARRAY_REMOVE nil elem, ARRAY_UNION wrong arity
-	if v, ok := evalColumnFuncR63Mem(row, "MICROSECOND('not-a-date')"); !ok || v != nil {
+	if v, ok := evalColumnFuncR63MemMemoR85(row, "MICROSECOND('not-a-date')", 0, newMemExprEvalMemoR85()); !ok || v != nil {
 		t.Fatalf("expected nil for invalid MICROSECOND, got %#v %v", v, ok)
 	}
 	arrRow := map[string]any{"arr": []any{nil, "a", "b"}, "t": "a"}
-	if v, ok := evalColumnFuncR63Mem(arrRow, "ARRAY_REMOVE(arr, t)"); !ok {
+	if v, ok := evalColumnFuncR63MemMemoR85(arrRow, "ARRAY_REMOVE(arr, t)", 0, newMemExprEvalMemoR85()); !ok {
 		t.Fatalf("expected ARRAY_REMOVE handled, got %#v", v)
 	} else if sl, okS := v.([]any); !okS || len(sl) != 2 || sl[0] != nil || sl[1] != "b" {
 		t.Fatalf("unexpected ARRAY_REMOVE output: %#v", v)
 	}
-	if v, ok := evalColumnFuncR63Mem(arrRow, "ARRAY_UNION(arr)"); !ok || v != nil {
+	if v, ok := evalColumnFuncR63MemMemoR85(arrRow, "ARRAY_UNION(arr)", 0, newMemExprEvalMemoR85()); !ok || v != nil {
 		t.Fatalf("expected nil for 1-arg ARRAY_UNION, got %#v %v", v, ok)
 	}
 
 	// evalTryCastBodyR63Mem branches
-	if v := evalTryCastBodyR63Mem(map[string]any{}, "'42' AS BIGINT"); v != int64(42) {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{}, "'42' AS BIGINT", 0, newMemExprEvalMemoR85()); v != int64(42) {
 		t.Fatalf("expected 42, got %#v", v)
 	}
-	if v := evalTryCastBodyR63Mem(map[string]any{}, "42 AS BIGINT"); v != int64(42) {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{}, "42 AS BIGINT", 0, newMemExprEvalMemoR85()); v != int64(42) {
 		t.Fatalf("expected 42 from numeric literal, got %#v", v)
 	}
-	if v := evalTryCastBodyR63Mem(map[string]any{"a": []any{"x", "y"}}, "a AS ARRAY<STRING>"); v == nil {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{"a": []any{"x", "y"}}, "a AS ARRAY<STRING>", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatal("expected coerced ARRAY<STRING>")
 	}
-	if v := evalTryCastBodyR63Mem(map[string]any{"a": []any{json.Number("1e999")}}, "a AS ARRAY<FLOAT>"); v != nil {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{"a": []any{json.Number("1e999")}}, "a AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil for overflowing json.Number, got %#v", v)
 	}
-	if v := evalTryCastBodyR63Mem(map[string]any{"s": "[1e999]"}, "s AS ARRAY<FLOAT>"); v != nil {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{"s": "[1e999]"}, "s AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85()); v != nil {
 		t.Fatalf("expected nil for overflowing json string float, got %#v", v)
 	}
-	if v := evalTryCastBodyR63Mem(map[string]any{"s": "[1.5]"}, "s AS ARRAY<FLOAT>"); v == nil {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{"s": "[1.5]"}, "s AS ARRAY<FLOAT>", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatal("expected valid json string float array")
 	}
-	if v := evalTryCastBodyR63Mem(map[string]any{"s": "[1.25]"}, "s AS ARRAY<DOUBLE>"); v == nil {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{"s": "[1.25]"}, "s AS ARRAY<DOUBLE>", 0, newMemExprEvalMemoR85()); v == nil {
 		t.Fatal("expected valid json string double array")
 	}
-	if v := evalTryCastBodyR63Mem(map[string]any{}, "'2026-01-01' AS DATETIME"); v != "2026-01-01 00:00:00" {
+	if v := evalTryCastBodyR63MemMemoR85(map[string]any{}, "'2026-01-01' AS DATETIME", 0, newMemExprEvalMemoR85()); v != "2026-01-01 00:00:00" {
 		t.Fatalf("unexpected cast datetime literal: %#v", v)
 	}
 
@@ -1081,11 +1081,5 @@ func TestRound83TopupD_HighlightAndPainless(t *testing.T) {
 
 	if IsRuntimeFieldScriptContextRound61("score") {
 		t.Fatal("expected false for score context")
-	}
-	if _, _, rej := CheckStoredScriptRuntimeFieldContextRound61(""); rej {
-		t.Fatal("expected not rejected for empty context")
-	}
-	if _, _, rej := CheckStoredScriptRuntimeFieldContextRound61("score"); rej {
-		t.Fatal("expected not rejected for non-runtime context")
 	}
 }

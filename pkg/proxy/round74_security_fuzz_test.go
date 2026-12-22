@@ -83,7 +83,7 @@ func FuzzRound74PPLSourceAndStageBounds(f *testing.F) {
 		if len(ppl) > 8192 {
 			ppl = ppl[:8192]
 		}
-		esql, err := translateOpenSearchPPLToESQLR72(ppl)
+		esql, _, err := translateOpenSearchPPLToESQLWithOffsetR88(ppl)
 		if err == nil && strings.TrimSpace(esql) == "" {
 			t.Fatalf("empty ES|QL output for accepted PPL %q", ppl)
 		}

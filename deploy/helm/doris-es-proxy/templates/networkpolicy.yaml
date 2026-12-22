@@ -56,6 +56,18 @@ spec:
           port: {{ .Values.doris.mysqlPort }}
         - protocol: TCP
           port: {{ .Values.doris.httpPort }}
+        {{- if .Values.doris.httpEndpoint }}
+        {{- $epHostPort := urlParse .Values.doris.httpEndpoint }}
+        {{- $epPort := "" }}
+        {{- if contains ":" $epHostPort.host }}
+        {{- $epParts := splitList ":" $epHostPort.host }}
+        {{- $epPort = last $epParts }}
+        {{- end }}
+        {{- if and $epPort (ne (int $epPort) (int .Values.doris.httpPort)) }}
+        - protocol: TCP
+          port: {{ int $epPort }}
+        {{- end }}
+        {{- end }}
         - protocol: TCP
           port: {{ .Values.doris.beHttpPort | default 8040 }}
         {{- if .Values.shadow.esURL }}

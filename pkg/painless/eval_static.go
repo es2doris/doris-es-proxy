@@ -18,6 +18,7 @@
 package painless
 
 import (
+	"bytes"
 	"crypto/md5" // #nosec G501 -- Painless Digest.md5 compatibility
 	"crypto/rand"
 	"crypto/sha1" // #nosec G505 -- Painless Digest.sha1 compatibility
@@ -26,6 +27,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -347,6 +349,10 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			f1, ok1 := toFloat64WithRawPainless(v1)
 			f2, ok2 := toFloat64WithRawPainless(v2)
 			if ok1 && ok2 {
+				if fnName == "Float.compare" {
+					f1 = float64(float32(f1))
+					f2 = float64(float32(f2))
+				}
 				return int64(compareJavaDoubleTotalOrderPainless(f1, f2)), true, nil
 			}
 		}
@@ -443,6 +449,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err0 != nil {
 				return "", true, err0
 			}
+			if v0 == nil || v0 == painlessEmptyOptional {
+				return "", true, &painlessExceptionError{exType: "NullPointerException", message: "RoundingMode name is null"}
+			}
 			if iv, ok := toInt64Painless(v0); ok {
 				switch iv {
 				case 0:
@@ -461,9 +470,17 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					return "HALF_EVEN", true, nil
 				case 7:
 					return "UNNECESSARY", true, nil
+				default:
+					return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Invalid RoundingMode ordinal: %d", iv)}
 				}
 			}
-			return strings.ToUpper(strings.TrimSpace(FormatValueSafe(v0))), true, nil
+			modeName := strings.TrimSpace(FormatValueSafe(v0))
+			switch modeName {
+			case "UP", "DOWN", "CEILING", "FLOOR", "HALF_UP", "HALF_DOWN", "HALF_EVEN", "UNNECESSARY":
+				return modeName, true, nil
+			default:
+				return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("No enum constant java.math.RoundingMode.%s", modeName)}
+			}
 		}
 		return "HALF_UP", true, nil
 	case "Integer.sum", "Long.sum":
@@ -489,6 +506,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			f1, ok1 := toFloat64WithRawPainless(v1)
 			f2, ok2 := toFloat64WithRawPainless(v2)
 			if ok1 && ok2 {
+				if fnName == "Float.sum" {
+					return float64(float32(f1) + float32(f2)), true, nil
+				}
 				return f1 + f2, true, nil
 			}
 		}
@@ -526,6 +546,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			f1, ok1 := toFloat64WithRawPainless(v1)
 			f2, ok2 := toFloat64WithRawPainless(v2)
 			if ok1 && ok2 {
+				if fnName == "Float.max" {
+					return float64(float32(javaFloatingMaxPainless(float64(float32(f1)), float64(float32(f2))))), true, nil
+				}
 				return javaFloatingMaxPainless(f1, f2), true, nil
 			}
 		}
@@ -543,6 +566,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			f1, ok1 := toFloat64WithRawPainless(v1)
 			f2, ok2 := toFloat64WithRawPainless(v2)
 			if ok1 && ok2 {
+				if fnName == "Float.min" {
+					return float64(float32(javaFloatingMinPainless(float64(float32(f1)), float64(float32(f2))))), true, nil
+				}
 				return javaFloatingMinPainless(f1, f2), true, nil
 			}
 		}
@@ -1094,20 +1120,32 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if cErr != nil {
 				return "", true, cErr
 			}
-			b, err := json.Marshal(cloned)
-			if err != nil {
+			bw := &boundedJSONWriterR89{limit: MaxPainlessStringBytes + 1}
+			enc := json.NewEncoder(bw)
+			if err := enc.Encode(cloned); err != nil {
+				if errors.Is(err, errBoundedJSONExceededR89) {
+					budget := getOrInitEvalBudget(params)
+					_ = chargeBoundedStringAllocationR84(budget, MaxPainlessStringBytes, "Json.dump")
+					return "", true, &painlessExceptionError{
+						exType:  "IllegalArgumentException",
+						message: fmt.Sprintf("Json.dump output exceeds max length (%d bytes)", MaxPainlessStringBytes),
+					}
+				}
 				return "", true, err
 			}
-			if len(b) > MaxPainlessStringBytes {
+			out := strings.TrimSuffix(bw.buf.String(), "\n")
+			if len(out) > MaxPainlessStringBytes {
+				budget := getOrInitEvalBudget(params)
+				_ = chargeBoundedStringAllocationR84(budget, MaxPainlessStringBytes, "Json.dump")
 				return "", true, &painlessExceptionError{
 					exType:  "IllegalArgumentException",
 					message: fmt.Sprintf("Json.dump output exceeds max length (%d bytes)", MaxPainlessStringBytes),
 				}
 			}
-			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(b), "Json.dump"); err != nil {
+			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(out), "Json.dump"); err != nil {
 				return "", true, err
 			}
-			return string(b), true, nil
+			return out, true, nil
 		}
 		return "null", true, nil
 	case "Json.load":
@@ -1254,6 +1292,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if fnName == "Set.copyOf" {
 				seen := false
 				for _, ex := range out {
+					if err := budget.step(); err != nil {
+						return nil, true, err
+					}
 					if painlessJavaObjectEquals(item, ex) {
 						seen = true
 						break
@@ -1442,7 +1483,11 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return nil, true, err
 			}
+			budget := getOrInitEvalBudget(params)
 			for i := fromIdx; i < toIdx; i++ {
+				if err := budget.step(); err != nil {
+					return nil, true, err
+				}
 				arr[i] = fillVal
 			}
 			syncMutatedListExprPainless(args[0], arr, sourceMap, params)
@@ -1554,6 +1599,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 			if arrowIdx := findNextUnquotedSubstr(genExpr, "->", 0); arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(genExpr[:arrowIdx])
+				if err := checkLambdaParamNamesR89(pNames); err != nil {
+					return nil, true, err
+				}
 				if len(pNames) > 0 {
 					pName := pNames[0]
 					body := strings.TrimSpace(genExpr[arrowIdx+2:])
@@ -1618,6 +1666,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			}
 			if arrowIdx := findNextUnquotedSubstr(opExpr, "->", 0); arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(opExpr[:arrowIdx])
+				if err := checkLambdaParamNamesR89(pNames); err != nil {
+					return nil, true, err
+				}
 				if len(pNames) >= 2 {
 					pA, pB := pNames[0], pNames[1]
 					body := strings.TrimSpace(opExpr[arrowIdx+2:])
@@ -2087,8 +2138,12 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return int64(0), true, err
 			}
 			if arr, ok := listVal.([]any); ok {
+				budget := getOrInitEvalBudget(params)
 				var count int64
 				for _, it := range arr {
+					if err := budget.step(); err != nil {
+						return int64(0), true, err
+					}
 					if painlessJavaObjectEquals(it, needle) {
 						count++
 					}
@@ -2110,8 +2165,15 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			a1, ok1 := c1Val.([]any)
 			a2, ok2 := c2Val.([]any)
 			if ok1 && ok2 {
+				budget := getOrInitEvalBudget(params)
 				for _, x := range a1 {
+					if err := budget.step(); err != nil {
+						return false, true, err
+					}
 					for _, y := range a2 {
+						if err := budget.step(); err != nil {
+							return false, true, err
+						}
 						if painlessJavaObjectEquals(x, y) {
 							return false, true, nil
 						}
@@ -2129,17 +2191,27 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return nil, true, err
 			}
-			f1, ok1 := evalNumArg(1)
-			f2, ok2 := evalNumArg(2)
+			i1, ok1 := evalInt64Arg(1)
+			i2, ok2 := evalInt64Arg(2)
 			if arr, ok := listVal.([]any); ok && ok1 && ok2 {
 				if err := checkMutableContainerPainless(getOrInitEvalBudget(params), arr); err != nil {
 					return nil, true, err
 				}
-				i, j := int(f1), int(f2)
-				if i >= 0 && i < len(arr) && j >= 0 && j < len(arr) {
-					arr[i], arr[j] = arr[j], arr[i]
-					syncMutatedListExprPainless(args[0], arr, sourceMap, params)
+				if i1 < 0 || i1 >= int64(len(arr)) {
+					return nil, true, &painlessExceptionError{
+						exType:  "IndexOutOfBoundsException",
+						message: fmt.Sprintf("Index %d out of bounds for length %d", i1, len(arr)),
+					}
 				}
+				if i2 < 0 || i2 >= int64(len(arr)) {
+					return nil, true, &painlessExceptionError{
+						exType:  "IndexOutOfBoundsException",
+						message: fmt.Sprintf("Index %d out of bounds for length %d", i2, len(arr)),
+					}
+				}
+				i, j := int(i1), int(i2)
+				arr[i], arr[j] = arr[j], arr[i]
+				syncMutatedListExprPainless(args[0], arr, sourceMap, params)
 				return arr, true, nil
 			}
 		}
@@ -2155,10 +2227,14 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return nil, true, err
 			}
 			if arr, ok := listVal.([]any); ok {
-				if err := checkMutableContainerPainless(getOrInitEvalBudget(params), arr); err != nil {
+				budget := getOrInitEvalBudget(params)
+				if err := checkMutableContainerPainless(budget, arr); err != nil {
 					return nil, true, err
 				}
 				for i := range arr {
+					if err := budget.step(); err != nil {
+						return nil, true, err
+					}
 					arr[i] = fillVal
 				}
 				syncMutatedListExprPainless(args[0], arr, sourceMap, params)
@@ -2172,20 +2248,24 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return nil, true, err
 			}
-			df, okDist := evalNumArg(1)
+			dist, okDist := evalInt64Arg(1)
 			if arr, ok := listVal.([]any); ok && okDist {
-				if err := checkMutableContainerPainless(getOrInitEvalBudget(params), arr); err != nil {
+				budget := getOrInitEvalBudget(params)
+				if err := checkMutableContainerPainless(budget, arr); err != nil {
 					return nil, true, err
 				}
 				n := len(arr)
 				if n > 1 {
-					d := int(df) % n
+					d := int(dist % int64(n))
 					if d < 0 {
 						d += n
 					}
 					if d > 0 {
 						tmp := make([]any, n)
 						for i := 0; i < n; i++ {
+							if err := budget.step(); err != nil {
+								return nil, true, err
+							}
 							tmp[(i+d)%n] = arr[i]
 						}
 						copy(arr, tmp)
@@ -2211,11 +2291,15 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return false, true, err
 			}
 			if arr, ok := listVal.([]any); ok {
-				if err := checkMutableContainerPainless(getOrInitEvalBudget(params), arr); err != nil {
+				budget := getOrInitEvalBudget(params)
+				if err := checkMutableContainerPainless(budget, arr); err != nil {
 					return false, true, err
 				}
 				changed := false
 				for i, it := range arr {
+					if err := budget.step(); err != nil {
+						return false, true, err
+					}
 					if painlessJavaObjectEquals(it, oldVal) {
 						arr[i] = newVal
 						changed = true
@@ -2837,6 +2921,9 @@ func evalComparatorKeyExtractPainless(keyExpr string, item any, sourceMap, param
 	keyFn := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(keyExpr), 1)
 	if arrowIdx := findNextUnquotedSubstr(keyFn, "->", 0); arrowIdx > 0 {
 		pNames := parsePainlessLambdaHeader(keyFn[:arrowIdx])
+		if err := checkLambdaParamNamesR89(pNames); err != nil {
+			return nil, err
+		}
 		if len(pNames) > 0 {
 			pName := pNames[0]
 			body := strings.TrimSpace(keyFn[arrowIdx+2:])
@@ -3419,4 +3506,18 @@ func evalCharacterStaticPainless(fnName string, args []string, sourceMap, params
 		return res, err
 	}
 	return nil, nil
+}
+
+var errBoundedJSONExceededR89 = errors.New("bounded json output limit exceeded")
+
+type boundedJSONWriterR89 struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (w *boundedJSONWriterR89) Write(p []byte) (int, error) {
+	if len(p) > w.limit-w.buf.Len() {
+		return 0, errBoundedJSONExceededR89
+	}
+	return w.buf.Write(p)
 }

@@ -2365,7 +2365,7 @@ func tryBuildESQLTopNTermsDSLR78(
 	}
 	u0 := strings.ToUpper(nextNonEmpty[0])
 	u1 := strings.ToUpper(nextNonEmpty[1])
-	if !esqlStageHasKeyword(u0, "SORT") || len(nextNonEmpty[0]) <= 4 || !esqlStageHasKeyword(u1, "LIMIT") || len(nextNonEmpty[1]) <= 5 {
+	if !esqlStageHasKeyword(u0, "SORT") || len(nextNonEmpty[0]) <= 4 || !esqlStageHasKeyword(u1, "LIMIT") || len(nextNonEmpty[1]) <= 5 || strings.Contains(u1, "OFFSET") {
 		return nil, false
 	}
 	sortItems := splitESQLTopLevel(strings.TrimSpace(nextNonEmpty[0][4:]), ',')

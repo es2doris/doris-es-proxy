@@ -727,7 +727,7 @@ func TestRound78TopupB_MemBackend_ExtractQueryHitsJoinWhereFulltextFuncs(t *test
 		t.Fatalf("memCoerceArrayOfFloat(bad) = %v", arr)
 	}
 	tsRow := map[string]any{"t1": "2026-06-01 00:00:00", "t2": "2026-06-02 01:02:03"}
-	if got := memEvalSecondsAdd(tsRow, "`t1`", "10 + 5"); got != "2026-06-01 00:00:15.000000" {
+	if got := memEvalSecondsAddMemoR85(tsRow, "`t1`", "10 + 5", 0, newMemExprEvalMemoR85()); got != "2026-06-01 00:00:15.000000" {
 		t.Fatalf("memEvalSecondsAdd arithmetic = %v", got)
 	}
 	for _, tc := range []struct {
@@ -739,11 +739,11 @@ func TestRound78TopupB_MemBackend_ExtractQueryHitsJoinWhereFulltextFuncs(t *test
 		{"'HOUR'", 25},
 		{"'DAY'", 1},
 	} {
-		if got := memEvalTimestampDiff(tsRow, tc.unit, "`t1`", "`t2`"); got != tc.want {
-			t.Fatalf("memEvalTimestampDiff(%s) = %v, want %d", tc.unit, got, tc.want)
+		if got := memEvalTimestampDiffMemoR85(tsRow, tc.unit, "`t1`", "`t2`", 0, newMemExprEvalMemoR85()); got != tc.want {
+			t.Fatalf("memEvalTimestampDiffMemoR85(%s, 0, newMemExprEvalMemoR85()) = %v, want %d", tc.unit, got, tc.want)
 		}
 	}
-	if got := memEvalTimestampDiff(tsRow, "'WEEK'", "`t1`", "`t2`"); got != nil {
+	if got := memEvalTimestampDiffMemoR85(tsRow, "'WEEK'", "`t1`", "`t2`", 0, newMemExprEvalMemoR85()); got != nil {
 		t.Fatalf("memEvalTimestampDiff unknown unit = %v", got)
 	}
 }

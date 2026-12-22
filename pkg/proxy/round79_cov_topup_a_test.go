@@ -2362,10 +2362,10 @@ func TestRound79Cov_TopupA_Extra6(t *testing.T) {
 	_ = matchPhraseWithSlop([]string{"a", "x", "y", "b"}, []string{"a", "b"}, 1)
 	_ = matchPhraseWithSlop([]string{"a", "b"}, []string{"a", "missing"}, 1)
 	_ = matchPhraseWithSlop([]string{"a", "x", "b"}, []string{"a", "b"}, 2)
-	_ = memEvalDaysAddR79(map[string]any{"dt": "2024-01-01 00:00:00", "d": 2.4}, "dt", "d")
-	_ = memEvalDaysAddR79(map[string]any{"dt": "2024-01-01 00:00:00"}, "dt", "1 + 2")
-	_ = memEvalDaysAddR79(map[string]any{"dt": "bad"}, "dt", "1")
-	_ = memEvalDaysAddR79(map[string]any{"dt": "2024-01-01 00:00:00", "d": "bad"}, "dt", "d")
+	_ = memEvalDaysAddR79MemoR85(map[string]any{"dt": "2024-01-01 00:00:00", "d": 2.4}, "dt", "d", 0, newMemExprEvalMemoR85())
+	_ = memEvalDaysAddR79MemoR85(map[string]any{"dt": "2024-01-01 00:00:00"}, "dt", "1 + 2", 0, newMemExprEvalMemoR85())
+	_ = memEvalDaysAddR79MemoR85(map[string]any{"dt": "bad"}, "dt", "1", 0, newMemExprEvalMemoR85())
+	_ = memEvalDaysAddR79MemoR85(map[string]any{"dt": "2024-01-01 00:00:00", "d": "bad"}, "dt", "d", 0, newMemExprEvalMemoR85())
 
 	// 12. round57_features.go:3235-3275 & round57_sql_engine.go:2195-2225
 	_, _ = evalSecurityDocQueryDSL(map[string]any{"k": "v"}, map[string]any{

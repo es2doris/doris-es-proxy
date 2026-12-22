@@ -846,18 +846,6 @@ func validateNonNegativeFiniteSearchScoreRound59(hasCustomScoreQuery bool, score
 	return score, nil
 }
 
-// evalRuntimeSearchScoreWithErrorRound59 evaluates `script_score` and `function_score` queries on
-// `doc` and returns an error (`400 search_phase_execution_exception`) if any script runtime error,
-// `field_value_factor` domain violation, `NaN`, `±Inf`, or negative score occurs (`F18`).
-func evalRuntimeSearchScoreWithErrorRound59(
-	idxSchema *schema.IndexSchema,
-	doc map[string]any,
-	q *esast.Query,
-	baseScore float64,
-) (float64, error) {
-	return evalRuntimeSearchScoreWithErrorWithServerR77(nil, idxSchema, doc, q, baseScore)
-}
-
 func evalRuntimeSearchScoreWithErrorWithServerR77(
 	srv *Server,
 	idxSchema *schema.IndexSchema,

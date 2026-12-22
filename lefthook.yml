@@ -80,8 +80,8 @@ pre-push:
   commands:
     test:
       run: |
-        mapfile -t NON_PROXY_PKGS < <(go list ./... | grep -v '/pkg/proxy$')
-        CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -race -count=1 -timeout 20m "${NON_PROXY_PKGS[@]}"
+        NON_PROXY_PKGS=$(go list ./... | grep -v '/pkg/proxy$')
+        CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -race -count=1 -timeout 20m $NON_PROXY_PKGS
         CONFORMANCE_CACHE_DIR=/nonexistent GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' ./pkg/proxy
     build:
       run: CGO_ENABLED=0 go build -o /dev/null ./cmd/doris-es-proxy

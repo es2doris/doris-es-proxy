@@ -250,7 +250,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 			}
 		}
 		if !hasBoostedField {
-			if rewrittenRaw, ok := t.rewriteDoris4SearchQuery(raw); ok && t.Opts.UseDoris4SearchFunc && nctx == nil && qsq.MinimumShouldMatch == nil && defaultField != "__unmatched_wildcard__" && !strings.ContainsAny(raw, "[{><~/^\\") && !strings.Contains(compiled.WhereSQL, "`_doc`[") && !strings.Contains(compiled.WhereSQL, "array_exists(") && !strings.Contains(compiled.EffectiveSafeWhere(), "array_exists(") && !strings.Contains(compiled.WhereSQL, "array_contains(") && !strings.Contains(compiled.WhereSQL, " LIKE ") && !strings.Contains(compiled.WhereSQL, " REGEXP ") && !strings.Contains(compiled.WhereSQL, "`n__") && !strings.Contains(compiled.WhereSQL, " IS NOT NULL") && !strings.Contains(compiled.WhereSQL, "array_size(") {
+			if rewrittenRaw, ok := t.rewriteDoris4SearchQuery(raw); ok && t.Opts.UseDoris4SearchFunc && nctx == nil && qsq.MinimumShouldMatch == nil && defaultField != "__unmatched_wildcard__" && !strings.ContainsAny(raw, "[{><~/^\\") && !strings.Contains(compiled.WhereSQL, "`_doc`[") && !strings.Contains(compiled.WhereSQL, "array_exists(") && !strings.Contains(compiled.EffectiveSafeWhere(), "array_exists(") && !strings.Contains(compiled.WhereSQL, "array_contains(") && !strings.Contains(compiled.WhereSQL, " LIKE ") && !strings.Contains(compiled.WhereSQL, " REGEXP ") && !strings.Contains(compiled.WhereSQL, "`n__") && !strings.Contains(compiled.WhereSQL, " IS NOT NULL") && !strings.Contains(compiled.WhereSQL, " IS NULL") && !strings.Contains(compiled.WhereSQL, "array_size(") {
 				if len(expandedFields) > 1 {
 					if canEmitMultiFieldDoris4SearchDisjunction(rewrittenRaw, defaultOp) {
 						var searchPreds []string
@@ -313,7 +313,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 						UsesFulltextMatch: true,
 					}
 				} else if t.isDoris4SearchableField(defaultField) &&
-					(t.Schema == nil || t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove <= 0 || len([]rune(strings.TrimSpace(raw))) <= t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove) &&
+					(t.Schema == nil || t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove <= 0 || utf8.RuneCountInString(strings.TrimSpace(raw)) <= t.Schema.ResolveEffectiveField(defaultField, false).IgnoreAbove) &&
 					(t.Schema == nil || !isExactKeywordField(defaultField, t.Schema.ResolveEffectiveField(defaultField, false)) || (!strings.Contains(raw, `"`) && !strings.ContainsAny(raw, "+-") && (strings.Contains(raw, ":") || ((!t.Schema.ResolveEffectiveField(defaultField, false).EffectiveLowercase(true) || strings.ToLower(raw) == raw) && !strings.ContainsAny(strings.TrimSpace(raw), " \t\n\r"))))) {
 					col := strings.Trim(t.sqlColumnRef(defaultField, strings.HasSuffix(defaultField, ".keyword"), nctx), "`")
 					pred := fmt.Sprintf("SEARCH(%s, %s, %s)", quoteStr(rewrittenRaw), quoteStr(col), quoteStr(defaultOp))
@@ -442,7 +442,7 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 		if idx := findLuceneFieldColon(rest); idx > 0 {
 			field := unescapeLuceneToken(rest[:idx])
 			val := rest[idx+1:]
-			if val == "" || hasMatchingOuterParens(val) || strings.HasPrefix(val, "+") || strings.HasPrefix(val, "-") || strings.HasPrefix(val, "!") || strings.Contains(val, ":") || strings.Contains(val, "^") {
+			if val == "" || hasMatchingOuterParens(val) || strings.ContainsAny(val, "()") || strings.HasPrefix(val, "+") || strings.HasPrefix(val, "-") || strings.HasPrefix(val, "!") || strings.Contains(val, ":") || strings.Contains(val, "^") {
 				return "", false
 			}
 			if !t.isDoris4SearchableField(field) {
@@ -454,7 +454,7 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 				if isExactKeywordField(field, fb) && (prefix != "" || prevIsNOT || strings.Contains(val, `"`) || (fb.EffectiveLowercase(true) && strings.ToLower(val) != val)) {
 					return "", false
 				}
-				if fb.IgnoreAbove > 0 && len([]rune(strings.Trim(val, `"`))) > fb.IgnoreAbove {
+				if fb.IgnoreAbove > 0 && utf8.RuneCountInString(strings.Trim(val, `"`)) > fb.IgnoreAbove {
 					return "", false
 				}
 			}

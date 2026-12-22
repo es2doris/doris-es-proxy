@@ -2687,6 +2687,22 @@ func (s *Server) nextBackfillCutoffForIDsR84(ctx context.Context, sc *schema.Ind
 	}
 	if s != nil {
 		ms := ts.UnixMilli()
+		if sc != nil && sc.DorisTable != "" {
+			key := sc.DorisDB + "\x00" + sc.DorisTable
+			v, _ := s.lastBackfillCutoffByTbl.LoadOrStore(key, &atomic.Int64{})
+			if ap, ok := v.(*atomic.Int64); ok && ap != nil {
+				for {
+					cur := ap.Load()
+					if ms <= cur {
+						ms = cur + 1
+					}
+					if ap.CompareAndSwap(cur, ms) {
+						ts = time.UnixMilli(ms).UTC()
+						return ts, ts.Format("2006-01-02 15:04:05.000")
+					}
+				}
+			}
+		}
 		for {
 			cur := atomic.LoadInt64(&s.lastBackfillCutoffMs)
 			if ms <= cur {

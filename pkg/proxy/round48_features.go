@@ -2794,16 +2794,21 @@ func (s *Server) computeSingleTermVectorResponseWithRequestRound61(
 		preAlTargets := append([]string(nil), s.aliases[rawIndex]...)
 		preAuth := false
 		if !isConcreteIdxPre && len(preAlTargets) > 0 {
-			preAuth = s.checkItemRBACLockedR70(r, rawIndex, []string{"read"})
-			if !preAuth {
-				allOK := true
-				for _, at := range preAlTargets {
-					if !s.checkItemRBACLockedR70(r, at, []string{"read"}) {
-						allOK = false
-						break
-					}
+			hasRestricted := false
+			allOK := true
+			for _, at := range preAlTargets {
+				if isRestrictedSecurityIndexR69(at) {
+					hasRestricted = true
 				}
+				if !s.checkItemRBACLockedR70(r, at, []string{"read"}) {
+					allOK = false
+					break
+				}
+			}
+			if hasRestricted {
 				preAuth = allOK
+			} else {
+				preAuth = s.checkItemRBACLockedR70(r, rawIndex, []string{"read"}) || allOK
 			}
 		} else {
 			preAuth = s.checkItemRBACLockedR70(r, rawIndex, []string{"read"})
@@ -3424,6 +3429,15 @@ func (s *Server) handleRankEval(w http.ResponseWriter, r *http.Request) {
 	_ = s.syncCatalogFromBackend(r.Context())
 	targetIndex := strings.TrimSpace(r.PathValue("index"))
 	if targetIndex != "" {
+		if s.hasAuthConfiguredR68() {
+			preTargets := s.resolveTargetIndices(targetIndex)
+			if len(preTargets) == 0 {
+				preTargets = []string{targetIndex}
+			}
+			if _, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, targetIndex, preTargets, []string{"read"}); !okAuth {
+				return
+			}
+		}
 		if _, _, ok := s.resolveValidatedReadTargets(w, r, targetIndex); !ok {
 			return
 		}

@@ -505,10 +505,10 @@ func (s *Server) serveMVTRound63(w http.ResponseWriter, r *http.Request) {
 	rawMVTTargets := s.resolveTargetIndices(rawIndex)
 	if len(rawMVTTargets) > 0 {
 		var okAuth bool
-		if _, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, rawMVTTargets, []string{"manage"}); !okAuth {
+		if _, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, rawMVTTargets, []string{"read"}); !okAuth {
 			return
 		}
-	} else if !s.checkItemRBACR68(r, rawIndex, []string{"manage"}) {
+	} else if !s.checkItemRBACR68(r, rawIndex, []string{"read"}) {
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("action [indices:data/read/search] is unauthorized for [%s]", rawIndex))
 		return
@@ -519,7 +519,7 @@ func (s *Server) serveMVTRound63(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(targets) > 0 {
 		var okAuth bool
-		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"manage"})
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawIndex, targets, []string{"read"})
 		if !okAuth {
 			return
 		}
@@ -558,7 +558,11 @@ func (s *Server) serveMVTRound63(w http.ResponseWriter, r *http.Request) {
 			httpReq: r,
 			isES8:   s.isES8Mode(r),
 		})
-		resp, _, errType, _ := s.executeSearchRequest(mvtCtx, strings.Join(targets, ","), &sReq)
+		resp, errSt, errType, errReason := s.executeSearchRequest(mvtCtx, strings.Join(targets, ","), &sReq)
+		if errSt == http.StatusUnauthorized || errSt == http.StatusForbidden {
+			writeESError(w, errSt, errType, errReason)
+			return
+		}
 		if errType == "" {
 			rawHits := extractSearchResponseHitItems(resp)
 			minPx := -bufferPx

@@ -101,13 +101,13 @@ func TestRound87Cov_Painless_BitSetAndBigDecimal(t *testing.T) {
 	}
 	_ = overBD.toEngineeringString()
 
-	// BigInteger equality both sides in painlessValuesEqualDepthR78.
+	// BigInteger equality both sides in painlessValuesEqualDepthWithBudgetR88.
 	biA := newPainlessBigInteger(big.NewInt(42))
 	biB := newPainlessBigInteger(big.NewInt(42))
-	if !painlessValuesEqualDepthR78(biA, int64(42), 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(biA, int64(42), nil, nil, nil, 0, nil) {
 		t.Fatal("expected BigInteger == int64")
 	}
-	if !painlessValuesEqualDepthR78(int64(42), biB, 0) {
+	if !painlessValuesEqualDepthWithBudgetR88(int64(42), biB, nil, nil, nil, 0, nil) {
 		t.Fatal("expected int64 == BigInteger")
 	}
 
@@ -1063,11 +1063,11 @@ func TestRound87Cov_Painless_Wave3_Precision(t *testing.T) {
 	_ = findMatchingRegexSlash(`/abc\/def`, 0)
 	_ = findMatchingRegexSlash(`/abc\`, 0)
 
-	// eval.go:6378-6386 painlessValuesEqualDepthR78 with large BigInteger vs string.
+	// eval.go:6378-6386 painlessValuesEqualDepthWithBudgetR88 with large BigInteger vs string.
 	bigVal := new(big.Int).Lsh(big.NewInt(1), 100)
 	biBig := newPainlessBigInteger(bigVal)
-	_ = painlessValuesEqualDepthR78(biBig, bigVal.String(), 0)
-	_ = painlessValuesEqualDepthR78(bigVal.String(), biBig, 0)
+	_ = painlessValuesEqualDepthWithBudgetR88(biBig, bigVal.String(), nil, nil, nil, 0, nil)
+	_ = painlessValuesEqualDepthWithBudgetR88(bigVal.String(), biBig, nil, nil, nil, 0, nil)
 
 	// eval.go:10268 Base64.encode oversized raw bytes.
 	hugeStr := strings.Repeat("a", MaxPainlessStringBytes+1)
