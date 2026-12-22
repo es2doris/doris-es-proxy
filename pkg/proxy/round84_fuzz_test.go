@@ -29,6 +29,8 @@ func FuzzRound84_SecurityRBACDLSFLSRuntimeShadowing(f *testing.F) {
 	f.Add("secret_field", "public_*", "secret_*", "doc['secret_field'].value", "<logs-{now/d}>")
 	f.Add("a.b.c", "*", "a.b", "params.x + doc.a.b", "logs-2026.01,metrics-{now/M}")
 	f.Add("", "pub*", "", "1 + 1", "")
+	f.Add("secret^field", "public_*", "secret_*", "doc['secret^field'].value", "")
+	f.Add("^lead", "*", "x", "1", "")
 	f.Fuzz(func(t *testing.T, field, grantPat, exceptPat, scriptSrc, dateMath string) {
 		if len(field) > 64 || len(grantPat) > 64 || len(exceptPat) > 64 || len(scriptSrc) > 256 || len(dateMath) > 128 {
 			return

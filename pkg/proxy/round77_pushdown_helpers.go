@@ -36,7 +36,31 @@ func runtimeFieldNameMatchesPatternR77(pattern string, rtNames map[string]struct
 	if pat == "" {
 		return false
 	}
+	// Check exact runtime field names (and .keyword suffix) before stripping boost syntax
+	// so literal caret names like "secret^field" or "^lead" still match.
+	if _, exact := rtNames[pat]; exact {
+		return true
+	}
+	if rawBase := strings.TrimSuffix(pat, ".keyword"); rawBase != pat {
+		if _, exact := rtNames[rawBase]; exact {
+			return true
+		}
+	}
+	if lastCaret := strings.LastIndexByte(pat, '^'); lastCaret > 0 {
+		noBoost := pat[:lastCaret]
+		if _, exact := rtNames[noBoost]; exact {
+			return true
+		}
+		if nbBase := strings.TrimSuffix(noBoost, ".keyword"); nbBase != noBoost {
+			if _, exact := rtNames[nbBase]; exact {
+				return true
+			}
+		}
+	}
 	pat = strings.SplitN(pat, "^", 2)[0]
+	if pat == "" {
+		return false
+	}
 	patBase := strings.TrimSuffix(pat, ".keyword")
 	if pat == "*" {
 		return len(rtNames) > 0
