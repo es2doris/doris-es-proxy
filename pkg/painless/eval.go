@@ -12243,14 +12243,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 	if err := dec.Decode(&parsed); err == nil && strings.TrimSpace(numStr[dec.InputOffset():]) == "" {
 		if jn, ok := parsed.(json.Number); ok {
 			if numSuffix == 'f' || numSuffix == 'F' {
-				if fv, err := jn.Float64(); err == nil {
+				if fv, err := jn.Float64(); err == nil && !math.IsInf(float64(float32(fv)), 0) {
 					return float64(float32(fv)), nil
 				}
+				return nil, fmt.Errorf("floating point number too large: %s", rhs)
 			}
 			if numSuffix == 'd' || numSuffix == 'D' {
 				if fv, err := jn.Float64(); err == nil {
 					return fv, nil
 				}
+				return nil, fmt.Errorf("floating point number too large: %s", rhs)
 			}
 			if iv, err := jn.Int64(); err == nil {
 				return iv, nil
@@ -12258,6 +12260,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			if fv, err := jn.Float64(); err == nil {
 				return fv, nil
 			}
+			return nil, fmt.Errorf("numeric literal out of range: %s", rhs)
 		}
 		return parsed, nil
 	}
