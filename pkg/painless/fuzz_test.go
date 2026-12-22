@@ -18,6 +18,7 @@
 package painless
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 )
@@ -52,6 +53,7 @@ func FuzzPainlessEval(f *testing.F) {
 		{`{"vec":[0,111,-13,14,-124]}`, `ctx._source.h = hamming('006ff30e84', 'vec')`},
 		{`{"vec":"006ff30e84"}`, `ctx._source.h = hamming([0,111,-13,14,-124], 'vec')`},
 		{`{"score_base":3.5,"active":true}`, `return doc['score_base'].value * _score > 1.0 && ctx._source.active == true;`},
+		{`{"a":1}`, `ctx._source.00=1e700`},
 	}
 	for _, s := range seeds {
 		f.Add(s.doc, s.script)
@@ -66,9 +68,14 @@ func FuzzPainlessEval(f *testing.F) {
 		}
 		out, opRes, err := ApplyUpdateWithResult(json.RawMessage(rawDoc), req, len(rawDoc) > 0)
 		if err == nil && opRes != "deleted" && opRes != "noop" && len(out) > 0 {
+			if !json.Valid(out) {
+				t.Fatalf("ApplyUpdateWithResult returned invalid JSON %q for script %q", string(out), scriptSrc)
+			}
 			var parsed map[string]any
-			if uErr := json.Unmarshal(out, &parsed); uErr != nil {
-				t.Fatalf("ApplyUpdateWithResult returned invalid JSON %q for script %q: %v", string(out), scriptSrc, uErr)
+			dec := json.NewDecoder(bytes.NewReader(out))
+			dec.UseNumber()
+			if uErr := dec.Decode(&parsed); uErr != nil {
+				t.Fatalf("ApplyUpdateWithResult returned non-object JSON %q for script %q: %v", string(out), scriptSrc, uErr)
 			}
 		}
 		_, _ = ParseGeoShapeDocValues(rawDoc)

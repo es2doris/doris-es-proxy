@@ -18,6 +18,7 @@
 package painless
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -206,6 +207,54 @@ func TestRound89_QuadraticOpsChargeBudget(t *testing.T) {
 			}
 			if budget.steps < tc.minSteps {
 				t.Fatalf("%s charged only %d steps, expected >= %d", tc.name, budget.steps, tc.minSteps)
+			}
+		})
+	}
+}
+
+func TestRound89Painless_NumericLiteralOverflowRejected(t *testing.T) {
+	t.Parallel()
+
+	rejectCases := []struct {
+		name   string
+		script string
+	}{
+		{"bare_pos_exp", `ctx._source.00=1e700`},
+		{"bare_neg_exp", `ctx._source.x=-1e700`},
+		{"double_suffix_overflow", `ctx._source.x=1e400d`},
+		{"float_suffix_overflow", `ctx._source.x=1e50f`},
+		{"huge_int_320_nines", `ctx._source.x=` + strings.Repeat("9", 320)},
+	}
+	for _, tc := range rejectCases {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := &UpdateRequest{Script: &ScriptSpec{Source: tc.script}}
+			if _, _, err := ApplyUpdateWithResult(json.RawMessage(`{"a":1}`), req, true); err == nil {
+				t.Fatalf("expected error for out-of-range numeric literal in %q, got nil", tc.script)
+			}
+		})
+	}
+
+	acceptCases := []struct {
+		name   string
+		script string
+	}{
+		{"max_double_exp", `ctx._source.x=1e308`},
+		{"float_suffix", `ctx._source.x=1.5f`},
+		{"long_suffix", `ctx._source.x=42L`},
+		{"double_suffix", `ctx._source.x=3.14d`},
+	}
+	for _, tc := range acceptCases {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := &UpdateRequest{Script: &ScriptSpec{Source: tc.script}}
+			out, _, err := ApplyUpdateWithResult(json.RawMessage(`{"a":1}`), req, true)
+			if err != nil {
+				t.Fatalf("expected %q to succeed, got error: %v", tc.script, err)
+			}
+			var parsed map[string]any
+			if uErr := json.Unmarshal(out, &parsed); uErr != nil {
+				t.Fatalf("invalid JSON %q for %q: %v", string(out), tc.script, uErr)
 			}
 		})
 	}
