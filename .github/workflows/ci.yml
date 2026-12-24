@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.8%)
+      - name: Merged coverage gate (>= 97.9%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.8) { printf "Coverage %.1f%% is below 97.8%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.9) { printf "Coverage %.1f%% is below 97.9%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -311,6 +311,19 @@ jobs:
           fi
           if helm template test-bad-tls deploy/helm/doris-es-proxy --set tls.enabled=true --set tls.certFile="" --set tls.keyFile=/etc/tls/key.pem >/dev/null 2>&1; then
             echo "ERROR: expected helm template to reject tls.enabled=true with empty tls.certFile"
+            exit 1
+          fi
+          NP_IPV6_OUT="$(helm template test-np-ipv6 deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set 'doris.httpEndpoint=https://[2001:db8::1]\,http://fe-be:8040\,http://fe-sql:9030')"
+          printf '%s\n' "$NP_IPV6_OUT" | grep -q -- 'port: 443'
+          if printf '%s\n' "$NP_IPV6_OUT" | grep -q -- 'port: 0$'; then
+            echo "ERROR: expected IPv6 httpEndpoint without explicit port not to emit port: 0"
+            exit 1
+          fi
+          test "$(printf '%s\n' "$NP_IPV6_OUT" | grep -c -- 'port: 8040$')" -eq 1
+          test "$(printf '%s\n' "$NP_IPV6_OUT" | grep -c -- 'port: 9030$')" -eq 1
+          CSI_TLS_OUT="$(helm template test-csi-tls deploy/helm/doris-es-proxy --set tls.enabled=true --set tls.certFile=/etc/doris-es-proxy/tls-csi/tls.crt --set tls.keyFile=/etc/doris-es-proxy/tls-csi/tls.key)"
+          if printf '%s\n' "$CSI_TLS_OUT" | grep -q -- 'name: tls-certs'; then
+            echo "ERROR: expected custom /etc/doris-es-proxy/tls-csi path not to mount default tls-certs Secret"
             exit 1
           fi
 

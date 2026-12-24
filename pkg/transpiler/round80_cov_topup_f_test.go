@@ -470,7 +470,7 @@ func TestRound80TopF_SurgicalUncoveredTranspilerBlocks(t *testing.T) {
 	_ = CompileAggregateMetricExistsExprR63(schema.FieldBinding{})
 	_, _ = CoerceMurmur3TermValueR63(uint64(42))
 	_ = trNest.fieldBelongsToNestedPathR63("items.k", "items")
-	_ = resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []map[string]string{}}, schema.FieldBinding{})
+	_, _ = resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: []map[string]string{}}, schema.FieldBinding{})
 
 	// Nested KNN with fulltext match filter & query
 	scNestKNN := schema.CompileIndexSchema("es_compat", "r80_topf_nknn", &esast.MappingSpec{

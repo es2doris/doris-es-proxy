@@ -3533,31 +3533,41 @@ func validateMovingFnBucketsR61Search(buckets []map[string]any, subName string, 
 	pathStr := maSpec.EffectivePath()
 	insertZeros := strings.EqualFold(maSpec.GapPolicy, "insert_zeros")
 	win := maSpec.EffectiveWindow()
-	var history []float64
-	for _, b := range buckets {
+	shift := 0
+	if maSpec.Shift != nil {
+		shift = *maSpec.Shift
+	}
+	values := make([]float64, 0, len(buckets))
+	valIdx := make([]int, len(buckets))
+	for bi, b := range buckets {
 		curr, ok := extractBucketMetricByPath(b, pathStr)
 		if !ok {
 			if insertZeros {
 				curr = 0
 			} else {
+				valIdx[bi] = -1
 				continue
 			}
 		}
-		history = append(history, curr)
-		endIdx := len(history) - 2
-		if maSpec.Shift != nil {
-			endIdx = len(history) - 2 + *maSpec.Shift
+		valIdx[bi] = len(values)
+		values = append(values, curr)
+	}
+	for bi, b := range buckets {
+		pos := valIdx[bi]
+		if pos < 0 {
+			continue
+		}
+		hi := pos + shift
+		if hi > len(values) {
+			hi = len(values)
+		}
+		lo := pos + shift - win
+		if lo < 0 {
+			lo = 0
 		}
 		var slice []float64
-		if endIdx >= 0 {
-			if endIdx >= len(history) {
-				endIdx = len(history) - 1
-			}
-			start := 0
-			if endIdx+1 > win {
-				start = endIdx + 1 - win
-			}
-			slice = history[start : endIdx+1]
+		if lo < hi {
+			slice = values[lo:hi]
 		}
 		valAny, err := evalMovingFnWindowR61Search(slice, maSpec)
 		if err != nil {

@@ -983,11 +983,6 @@ func parseStrictOffsetDateTimeStringPainless(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func parseDateTimeWithFormatterStrictPainless(s string, fmtVal any) (time.Time, bool) {
-	tm, ok, _ := parseDateTimeWithFormatterStrictBudgetedR90(s, fmtVal, nil)
-	return tm, ok
-}
-
 func parseDateTimeWithFormatterStrictBudgetedR90(s string, fmtVal any, budget *evalBudget) (time.Time, bool, error) {
 	if s == "" {
 		return time.Time{}, false, nil
@@ -1642,6 +1637,9 @@ func tryBuildLambdaPredicateArgPainless(rawArg string, capturedParams map[string
 			if pm != nil {
 				if b, ok := pm["__eval_budget"]; ok {
 					scope["__eval_budget"] = b
+					if eb, okEB := b.(*evalBudget); okEB && eb != nil {
+						registerScopeMapR91(eb, scope)
+					}
 				}
 			}
 			scope[pName] = val

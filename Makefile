@@ -52,7 +52,7 @@ fuzz:
 		done; \
 	done
 
-COVERAGE_MIN ?= 97.8
+COVERAGE_MIN ?= 97.9
 
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \
@@ -69,7 +69,7 @@ helm-lint:
 	helm lint --strict deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null
 
 test-e2e:
-	DORIS_E2E_DSN="$(DORIS_E2E_DSN)" DORIS_E2E_HTTP="$(DORIS_E2E_HTTP)" go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -v ./e2e -run TestLiveApacheDoris_E2E
+	DORIS_E2E_DSN="$(DORIS_E2E_DSN)" DORIS_E2E_HTTP="$(DORIS_E2E_HTTP)" go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -v ./e2e -run '^TestLiveApacheDoris_'
 
 conformance-fetch:
 	bash scripts/fetch-conformance-specs.sh

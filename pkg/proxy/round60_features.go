@@ -1239,6 +1239,7 @@ func preprocessBulkNDJSONRound60(raw []byte) ([]byte, []bulkActionMetaInfoRound6
 		lines = lines[:len(lines)-1]
 	}
 	var outBuf bytes.Buffer
+	outBuf.Grow(len(raw))
 	var metaInfos []bulkActionMetaInfoRound60
 
 	lineIdx := 0
@@ -1250,28 +1251,20 @@ func preprocessBulkNDJSONRound60(raw []byte) ([]byte, []bulkActionMetaInfoRound6
 			lineIdx++
 			continue
 		}
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.UseNumber()
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, nil, http.StatusBadRequest, "illegal_argument_exception",
-				fmt.Sprintf("Malformed action/metadata line [%d], %v", lineNum, err)
-		}
-		if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		if trimmed[0] != '{' {
 			return nil, nil, http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("Malformed action/metadata line [%d], expected START_OBJECT", lineNum)
 		}
-		if !dec.More() {
-			return nil, nil, http.StatusBadRequest, "illegal_argument_exception",
-				fmt.Sprintf("Malformed action/metadata line [%d], expected FIELD_NAME but found [END_OBJECT]", lineNum)
-		}
-
 		decFull := json.NewDecoder(bytes.NewReader(trimmed))
 		decFull.UseNumber()
 		var actionObj map[string]any
 		if err := decFull.Decode(&actionObj); err != nil {
 			return nil, nil, http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("Malformed action/metadata line [%d], %v", lineNum, err)
+		}
+		if len(actionObj) == 0 {
+			return nil, nil, http.StatusBadRequest, "illegal_argument_exception",
+				fmt.Sprintf("Malformed action/metadata line [%d], expected FIELD_NAME but found [END_OBJECT]", lineNum)
 		}
 		if len(actionObj) != 1 {
 			return nil, nil, http.StatusBadRequest, "illegal_argument_exception",
@@ -3711,11 +3704,15 @@ func (s *Server) handleClusterStateRound60(w http.ResponseWriter, r *http.Reques
 	}
 
 	s.mu.RLock()
+	hasAuthState := s.hasAuthConfiguredLockedR69()
 	indicesMeta := make(map[string]any, len(s.indices))
 	routingIndices := make(map[string]any, len(s.indices))
 	var stateTargetList []string
 	for name, idx := range s.indices {
 		if allowedIndices != nil && !allowedIndices[name] {
+			continue
+		}
+		if hasAuthState && !s.checkItemRBACLockedR70(r, name, []string{"monitor", "view_index_metadata", "read", "manage"}) {
 			continue
 		}
 		stateTargetList = append(stateTargetList, name)
@@ -3725,7 +3722,16 @@ func (s *Server) handleClusterStateRound60(w http.ResponseWriter, r *http.Reques
 		}
 		mappings := map[string]any{}
 		if docMap := buildMappingResponseMapRound59(idx); len(docMap) > 0 {
-			mappings["_doc"] = docMap
+			if hasAuthState {
+				if flsMap := s.effectiveFLSRulesLockedR82(r, []string{name}, name); len(flsMap) > 0 {
+					if rule, hasFLS := flsMap[name]; hasFLS {
+						docMap = pruneMappingResponseByFLSR83(docMap, rule)
+					}
+				}
+			}
+			if len(docMap) > 0 {
+				mappings["_doc"] = docMap
+			}
 		}
 		var aliasList []string
 		for alias, targets := range s.aliases {

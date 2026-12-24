@@ -794,8 +794,38 @@ func isStrictCastRowExprCandidateR65Mem(inner string) bool {
 	return false
 }
 
+// dorisRE2ReplToGoR91 translates Doris RE2 replacement backreferences (\1..\9)
+// into Go regexp replacement syntax ($1..$9), escaping literal '$' as '$$'.
+func dorisRE2ReplToGoR91(repl string) string {
+	var b strings.Builder
+	b.Grow(len(repl) + 4)
+	for i := 0; i < len(repl); i++ {
+		c := repl[i]
+		if c == '$' {
+			b.WriteString("$$")
+			continue
+		}
+		if c == '\\' && i+1 < len(repl) {
+			next := repl[i+1]
+			if next >= '0' && next <= '9' {
+				b.WriteByte('$')
+				b.WriteByte(next)
+				i++
+				continue
+			}
+			if next == '\\' {
+				b.WriteByte('\\')
+				i++
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 func extractEnclosingArrayMapColForCastR65Mem(sqlStr string, castPos int) (string, string, bool) {
-	upperPfx := strings.ToUpper(sqlStr[:castPos])
+	upperPfx := asciiUpperSQLR89(sqlStr[:castPos])
 	bestStart := -1
 	bestLen := 0
 	for _, kw := range []string{"ARRAY_MAP(", "ARRAY_EXISTS(", "ARRAY_FILTER("} {
@@ -1216,7 +1246,7 @@ func evalColumnFuncR63MemMemoR85(row map[string]any, colExpr string, depth int, 
 	if len(colExpr) > 65536 {
 		return nil, false
 	}
-	upper := strings.ToUpper(colExpr)
+	upper := asciiUpperSQLR89(colExpr)
 
 	// 1. `TRY_CAST(expr AS TYPE)` & `CAST(expr AS DATETIMEV2(p))`
 	if strings.HasPrefix(upper, "TRY_CAST(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("TRY_CAST")) {
@@ -1357,7 +1387,8 @@ func evalColumnFuncR63MemMemoR85(row map[string]any, colExpr string, depth int, 
 			if err != nil {
 				return fmt.Sprintf("%v", sv), true
 			}
-			return re.ReplaceAllString(fmt.Sprintf("%v", sv), repl), true
+			goRepl := dorisRE2ReplToGoR91(repl)
+			return re.ReplaceAllString(fmt.Sprintf("%v", sv), goRepl), true
 		}
 		return nil, true
 	}
@@ -2131,7 +2162,7 @@ func hasNullScalarCallOperandMemoR64MemRowR85(row map[string]any, trimmed string
 			memo["sc:"+trimmed] = res
 		}
 	}()
-	upper := strings.ToUpper(trimmed)
+	upper := asciiUpperSQLR89(trimmed)
 	if strings.HasPrefix(upper, "CAST(COALESCE(") && (strings.HasSuffix(upper, ", FALSE) AS INT)") || strings.HasSuffix(upper, ", TRUE) AS INT)")) {
 		return false
 	}

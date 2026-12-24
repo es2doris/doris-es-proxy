@@ -27,7 +27,6 @@ import (
 	"maps"
 	"math"
 	"net"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -1190,6 +1189,16 @@ func (s *IndexSchema) RefreshMappingHash() string {
 		RoutingPath              []string
 		TimeSeriesStartTime      string
 		TimeSeriesEndTime        string
+		TableKeyModel            string
+		LayoutFinalized          bool
+		VectorANNActive          bool
+		VectorNormalizeCosine    bool
+		VectorANNMode            string
+		VectorANNNList           int
+		AllowUniqueKeyANN        bool
+		AutoPartitionInterval    string
+		AutoPartitionColumn      string
+		AutoPartitionDorisColumn string
 		IgnoreDynamicBeyondLimit bool
 		IsRuntimeEvalSchema      bool
 		NestedEvalRoot           string
@@ -1222,11 +1231,30 @@ func (s *IndexSchema) RefreshMappingHash() string {
 		RoutingPath:              s.RoutingPath,
 		TimeSeriesStartTime:      s.TimeSeriesStartTime,
 		TimeSeriesEndTime:        s.TimeSeriesEndTime,
+		TableKeyModel:            s.TableKeyModel,
+		LayoutFinalized:          s.LayoutFinalized,
+		VectorANNActive:          s.VectorANNActive,
+		VectorNormalizeCosine:    s.VectorNormalizeCosine,
+		VectorANNMode:            s.VectorANNMode,
+		VectorANNNList:           s.VectorANNNList,
+		AllowUniqueKeyANN:        s.AllowUniqueKeyANN,
+		AutoPartitionInterval:    s.AutoPartitionInterval,
+		AutoPartitionColumn:      s.AutoPartitionColumn,
+		AutoPartitionDorisColumn: s.AutoPartitionDorisColumn,
 		IgnoreDynamicBeyondLimit: s.IgnoreDynamicBeyondLimit,
 		IsRuntimeEvalSchema:      s.IsRuntimeEvalSchema,
 		NestedEvalRoot:           s.NestedEvalRoot,
 		AnalysisConfig:           s.AnalysisConfig,
 	})
+
+	annCols := make([]string, 0, len(s.VectorANNColumns))
+	for k := range s.VectorANNColumns {
+		annCols = append(annCols, k)
+	}
+	sort.Strings(annCols)
+	for _, k := range annCols {
+		writeCanonicalValue("vector_ann_col:"+k, s.VectorANNColumns[k])
+	}
 
 	nestedKeys := make([]string, 0, len(s.NestedRoots))
 	for k := range s.NestedRoots {
@@ -4239,11 +4267,6 @@ func (s *IndexSchema) ExpandFieldPattern(patternWithBoost string) []BoostedField
 	if s == nil || !strings.ContainsAny(pattern, "*?") {
 		return []BoostedField{{Field: pattern, Boost: boost}}
 	}
-	reStr := "^" + strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*"), `\?`, ".") + "$"
-	re, err := saferegex.Compile(reStr)
-	if err != nil {
-		return nil
-	}
 	var matched []BoostedField
 	matchedSet := make(map[string]bool)
 	for k, b := range s.Fields {
@@ -4259,13 +4282,13 @@ func (s *IndexSchema) ExpandFieldPattern(patternWithBoost string) []BoostedField
 		if b.ESType == "alias" && b.ColumnName == "" && b.Kind != StorageDynamicVariant {
 			continue
 		}
-		if re.MatchString(k) {
+		if matchGlobWildcard(pattern, k) {
 			matchedSet[k] = true
 		}
 		if b.ESType == "search_as_you_type" && (strings.Contains(pattern, "_2gram") || strings.Contains(pattern, "_3gram") || strings.Contains(pattern, "_4gram") || strings.Contains(pattern, "_index_prefix") || strings.HasPrefix(pattern, k+".")) {
 			for _, sub := range b.SearchAsYouTypeSubfields() {
 				cand := k + sub
-				if re.MatchString(cand) {
+				if matchGlobWildcard(pattern, cand) {
 					matchedSet[cand] = true
 				}
 			}

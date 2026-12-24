@@ -86,31 +86,31 @@ func TestRound79AggHelpersDirectCoverageR79(t *testing.T) {
 		t.Fatalf("unexpected negative int float64 keyword format: %q", got)
 	}
 
-	// resolveSimpleTermsOrderSQLR79
+	// resolveSimpleTermsOrderR90
 	kwB := schema.FieldBinding{ESType: "keyword"}
 	numB := schema.FieldBinding{ESType: "long"}
-	if got := resolveSimpleTermsOrderSQLR79(nil, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
+	if got, _ := resolveSimpleTermsOrderR90(nil, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
 		t.Fatalf("unexpected default order for nil spec: %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"_key": "desc"}}, numB); !strings.Contains(got, "TRY_CAST(`_bucket_key` AS BIGINT) DESC") {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: map[string]any{"_key": "desc"}}, numB); !strings.Contains(got, "TRY_CAST(`_bucket_key` AS BIGINT) DESC") {
 		t.Fatalf("expected numeric TRY_CAST BIGINT key order, got %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"_key": "asc"}}, schema.FieldBinding{ESType: "unsigned_long"}); !strings.Contains(got, "TRY_CAST(`_bucket_key` AS LARGEINT) ASC") {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: map[string]any{"_key": "asc"}}, schema.FieldBinding{ESType: "unsigned_long"}); !strings.Contains(got, "TRY_CAST(`_bucket_key` AS LARGEINT) ASC") {
 		t.Fatalf("expected unsigned_long TRY_CAST LARGEINT key order, got %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []map[string]any{{"_count": "asc"}}}, kwB); got != "`_doc_count` ASC, `_bucket_key` ASC" {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: []map[string]any{{"_count": "asc"}}}, kwB); got != "`_doc_count` ASC, `_bucket_key` ASC" {
 		t.Fatalf("unexpected []map order: %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []any{map[string]any{"_term": "desc"}}}, kwB); got != "`_bucket_key` DESC" {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: []any{map[string]any{"_term": "desc"}}}, kwB); got != "`_bucket_key` DESC" {
 		t.Fatalf("unexpected []any _term order: %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []any{"bad"}}, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: []any{"bad"}}, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
 		t.Fatalf("expected default order for malformed []any element, got %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"_count": "sideways"}}, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: map[string]any{"_count": "sideways"}}, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
 		t.Fatalf("expected default order for invalid direction, got %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"subagg": "desc"}}, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: map[string]any{"subagg": "desc"}}, kwB); got != "`_doc_count` DESC, `_bucket_key` ASC" {
 		t.Fatalf("expected default order for unknown key, got %q", got)
 	}
 

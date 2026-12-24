@@ -1064,11 +1064,18 @@ func buildESQLSortPushdownR72(clauseStr string, summary esqlIndexFieldSummaryRou
 			case "ASC":
 				desc = false
 			case "NULLS":
-				if i+1 < len(toks) {
-					i++
-					hasNulls = true
-					nullsFirst = strings.EqualFold(toks[i], "FIRST")
+				if i+1 >= len(toks) {
+					return nil, false
 				}
+				i++
+				if strings.EqualFold(toks[i], "FIRST") {
+					nullsFirst = true
+				} else if strings.EqualFold(toks[i], "LAST") {
+					nullsFirst = false
+				} else {
+					return nil, false
+				}
+				hasNulls = true
 			default:
 				return nil, false
 			}

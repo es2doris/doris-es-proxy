@@ -381,7 +381,7 @@ func TestRound82_TemporalAndChronoEdgeCases(t *testing.T) {
 	if loc, ok := loadStrictZoneLocationPainless("+03:00"); !ok || loc == nil {
 		t.Fatal("expected +03:00 to load")
 	}
-	if _, ok := parseDateTimeWithFormatterStrictPainless("2020-05-01T10:00:00Z", "ISO_INSTANT"); !ok {
+	if _, ok, _ := parseDateTimeWithFormatterStrictBudgetedR90("2020-05-01T10:00:00Z", "ISO_INSTANT", nil); !ok {
 		t.Fatal("expected ISO_INSTANT parse to succeed")
 	}
 	if _, ok := parseISO8601DurationStrictPainless("PT1.999999999999999999999S"); ok {

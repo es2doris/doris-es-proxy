@@ -4393,6 +4393,7 @@ type evalBudget struct {
 	stickyErr         error
 	metadataMap       map[string]any
 	emitContext       string
+	scopeMaps         map[uintptr]bool
 }
 
 func latchCtxMetaOnBudget(budget *evalBudget, path []string, val any) {
@@ -4456,6 +4457,37 @@ func rejectInternalParamsKeyR87(k, op string) error {
 
 func isSameMapR87(a, b map[string]any) bool {
 	return a != nil && b != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
+}
+
+func registerScopeMapR91(budget *evalBudget, m map[string]any) {
+	if budget == nil || m == nil {
+		return
+	}
+	if budget.scopeMaps == nil {
+		budget.scopeMaps = make(map[uintptr]bool)
+	}
+	budget.scopeMaps[reflect.ValueOf(m).Pointer()] = true
+}
+
+func isProtectedParamsMapR91(m, params map[string]any, budget *evalBudget) bool {
+	if m == nil {
+		return false
+	}
+	if isSameMapR87(m, params) {
+		return true
+	}
+	if budget == nil && params != nil {
+		budget, _ = params["__eval_budget"].(*evalBudget)
+	}
+	if budget != nil && budget.scopeMaps != nil && budget.scopeMaps[reflect.ValueOf(m).Pointer()] {
+		return true
+	}
+	for _, sentinel := range []string{"__eval_budget", "__explicit_params_keys", "__script_locals", "__loop_declared"} {
+		if _, ok := m[sentinel]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func rawSourceFromSourceMapPainless(sourceMap map[string]any) (map[string]any, bool) {
@@ -4625,10 +4657,12 @@ func getOrInitEvalBudget(params map[string]any) *evalBudget {
 			if b.nowMillis == 0 {
 				b.nowMillis = newEvalBudget(params).nowMillis
 			}
+			registerScopeMapR91(b, params)
 			return b
 		}
 		b := newEvalBudget(params)
 		params["__eval_budget"] = b
+		registerScopeMapR91(b, params)
 		return b
 	}
 	return newEvalBudget(nil)
@@ -4660,6 +4694,7 @@ func Eval(sourceMap map[string]any, scriptSource string, params map[string]any) 
 	ctxOp := ""
 	budget := newEvalBudget(evalParams)
 	evalParams["__eval_budget"] = budget
+	registerScopeMapR91(budget, evalParams)
 	stmts := splitTopLevelStatements(cleaned)
 	err := execBlock(sourceMap, cleaned, evalParams, &ctxOp, budget)
 	if budget.hasCtxOp {
@@ -4891,6 +4926,7 @@ func EvalPainlessWithOp(sourceMap map[string]any, scriptSource string, params ma
 	ctxOp := ""
 	budget := newEvalBudget(evalParams)
 	evalParams["__eval_budget"] = budget
+	registerScopeMapR91(budget, evalParams)
 	cleaned := stripPainlessComments(scriptSource)
 	err := execBlock(sourceMap, cleaned, evalParams, &ctxOp, budget)
 	if errors.Is(err, errPainlessReturn) {
@@ -6569,7 +6605,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					return nil, err
 				}
 			} else if len(path) >= 2 {
-				if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isSameMapR87(tm, params) {
+				if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isProtectedParamsMapR91(tm, params, nil) {
 					if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[len(path)-1]), "modify"); err != nil {
 						return nil, err
 					}
@@ -8216,7 +8252,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								if err := checkMutableAtPathPainless(budget, params, parentPath); err != nil {
 									return nil, err
 								}
-								if tm, ok := resolveParamPath(params, parentPath).(map[string]any); ok && isSameMapR87(tm, params) && kVal != nil {
+								if tm, ok := resolveParamPath(params, parentPath).(map[string]any); ok && isProtectedParamsMapR91(tm, params, budget) && kVal != nil {
 									if err := rejectInternalParamsKeyR87(FormatValueSafe(kVal), "remove"); err != nil {
 										return nil, err
 									}
@@ -8231,7 +8267,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return nil, err
 					}
 					if m, ok := preRecVal.(map[string]any); ok && m != nil {
-						if isSameMapR87(m, params) && kVal != nil {
+						if isProtectedParamsMapR91(m, params, budget) && kVal != nil {
 							if err := rejectInternalParamsKeyR87(FormatValueSafe(kVal), "remove"); err != nil {
 								return nil, err
 							}
@@ -8287,7 +8323,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							if err := checkMutableAtPathPainless(budget, params, parentPath); err != nil {
 								return nil, err
 							}
-							if tm, ok := resolveParamPath(params, parentPath).(map[string]any); ok && isSameMapR87(tm, params) && argVal != nil {
+							if tm, ok := resolveParamPath(params, parentPath).(map[string]any); ok && isProtectedParamsMapR91(tm, params, budget) && argVal != nil {
 								if err := rejectInternalParamsKeyR87(FormatValueSafe(argVal), "remove"); err != nil {
 									return nil, err
 								}
@@ -8306,7 +8342,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				switch tv := preRecVal.(type) {
 				case map[string]any:
-					if isSameMapR87(tv, params) && argVal != nil {
+					if isProtectedParamsMapR91(tv, params, budget) && argVal != nil {
 						if err := rejectInternalParamsKeyR87(FormatValueSafe(argVal), "remove"); err != nil {
 							return nil, err
 						}
@@ -8853,7 +8889,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								return nil, err
 							}
 							if isSubMap {
-								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && isSameMapR87(tm, params) {
+								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && isProtectedParamsMapR91(tm, params, budget) {
 									for k := range subMap {
 										if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
 											return nil, err
@@ -8872,7 +8908,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				if isSubMap {
 					if m, ok := preRecVal.(map[string]any); ok && m != nil {
-						if isSameMapR87(m, params) {
+						if isProtectedParamsMapR91(m, params, budget) {
 							for k := range subMap {
 								if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
 									return nil, err
@@ -8952,7 +8988,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								fullKeyPath := append(targetPath, encKey)
 								var prev any
 								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && tm != nil {
-									if isSameMapR87(tm, params) {
+									if isProtectedParamsMapR91(tm, params, budget) {
 										if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 											return nil, err
 										}
@@ -8972,7 +9008,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return nil, err
 					}
 					if m, ok := preRecVal.(map[string]any); ok && m != nil {
-						if isSameMapR87(m, params) {
+						if isProtectedParamsMapR91(m, params, budget) {
 							if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 								return nil, err
 							}
@@ -9063,7 +9099,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								fullKeyPath := append(targetPath, encKey)
 								var prev any
 								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && tm != nil {
-									if isSameMapR87(tm, params) {
+									if isProtectedParamsMapR91(tm, params, budget) {
 										if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 											return nil, err
 										}
@@ -9089,7 +9125,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return nil, err
 					}
 					if m, ok := preRecVal.(map[string]any); ok {
-						if isSameMapR87(m, params) {
+						if isProtectedParamsMapR91(m, params, budget) {
 							if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 								return nil, err
 							}
@@ -9847,7 +9883,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, err
 						}
 					}
-					return evalLocalDateDatesUntilPainless(recVal, endVal, stepVal)
+					return evalLocalDateDatesUntilPainless(recVal, endVal, stepVal, getOrInitEvalBudget(params))
 				}
 				return []any{}, nil
 			case ".between(":
@@ -10524,7 +10560,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, err
 						}
 						parentKey := encodePainlessMapKeyRound57(m["key"])
-						if isSameMapR87(pm, params) {
+						if isProtectedParamsMapR91(pm, params, budget) {
 							if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
 								return nil, err
 							}
@@ -12092,9 +12128,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 	case "DateTimeFormatter.ISO_LOCAL_TIME", "DateTimeFormatter.ISO_TIME":
 		return "15:04:05.999999999", nil
 	case "DateTimeFormatter.ISO_LOCAL_DATE_TIME":
-		return "2006-01-02T15:04:05", nil
+		return "2006-01-02T15:04:05.999999999", nil
 	case "DateTimeFormatter.ISO_OFFSET_TIME":
-		return "15:04:05Z07:00", nil
+		return "15:04:05.999999999Z07:00", nil
 	case "DateTimeFormatter.ISO_OFFSET_DATE_TIME", "DateTimeFormatter.ISO_ZONED_DATE_TIME", "DateTimeFormatter.ISO_INSTANT", "DateTimeFormatter.ISO_DATE_TIME":
 		return time.RFC3339Nano, nil
 	case "ZoneOffset.UTC":
@@ -14397,6 +14433,7 @@ func removeIfCondFromSlice(sourceMap, root map[string]any, arrPath []string, par
 	loopDeclared := make(map[string]bool)
 	itemParams["__loop_declared"] = loopDeclared
 	itemParams["__eval_budget"] = budget
+	registerScopeMapR91(budget, itemParams)
 	filtered := make([]any, 0, len(existing))
 	var iterErr error
 	for _, item := range existing {
@@ -14849,6 +14886,7 @@ func sortPainlessSliceInPlace(arr []any, cmpExpr string, sourceMap, params map[s
 				}
 				loopDeclared := make(map[string]bool)
 				cmpParams["__loop_declared"] = loopDeclared
+				registerScopeMapR91(getOrInitEvalBudget(params), cmpParams)
 				var sortErr error
 				sort.SliceStable(arr, func(i, j int) bool {
 					if sortErr != nil {
@@ -14987,6 +15025,7 @@ func evalPainlessLambdaBody(body string, sourceMap, params map[string]any, depth
 		}
 		loopDeclared := make(map[string]bool)
 		lambdaParams["__loop_declared"] = loopDeclared
+		registerScopeMapR91(budget, lambdaParams)
 		ctxOp := ""
 		err := execBlock(sourceMap, inner, lambdaParams, &ctxOp, budget)
 		if err != nil && !errors.Is(err, errPainlessReturn) {
@@ -16885,6 +16924,24 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				if modBI.val.Sign() <= 0 {
 					return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigInteger: modulus not positive"}
 				}
+				const maxPainlessModPowBitsR81 = 4096
+				if bi.val.BitLen() > maxPainlessModPowBitsR81 || modBI.val.BitLen() > maxPainlessModPowBitsR81 {
+					return nil, &painlessExceptionError{
+						exType:  "IllegalArgumentException",
+						message: fmt.Sprintf("BigInteger.modInverse operand exceeds maximum %d bits", maxPainlessModPowBitsR81),
+					}
+				}
+				if params != nil {
+					if budget, okB := params["__eval_budget"].(*evalBudget); okB && budget != nil {
+						maxBits := max(bi.val.BitLen(), modBI.val.BitLen())
+						chargeSteps := 1 + maxBits/64
+						for c := 0; c < chargeSteps; c++ {
+							if bErr := budget.step(); bErr != nil {
+								return nil, bErr
+							}
+						}
+					}
+				}
 				if modBI.val.Cmp(big.NewInt(1)) == 0 {
 					return newPainlessBigInteger(big.NewInt(0)), nil
 				}
@@ -16902,6 +16959,24 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if other, okO := parsePainlessBigInteger(a0); okO {
 				aAbs := new(big.Int).Abs(bi.val)
 				bAbs := new(big.Int).Abs(other.val)
+				const maxPainlessModPowBitsR81 = 4096
+				if aAbs.BitLen() > maxPainlessModPowBitsR81 || bAbs.BitLen() > maxPainlessModPowBitsR81 {
+					return nil, &painlessExceptionError{
+						exType:  "IllegalArgumentException",
+						message: fmt.Sprintf("BigInteger.gcd operand exceeds maximum %d bits", maxPainlessModPowBitsR81),
+					}
+				}
+				if params != nil {
+					if budget, okB := params["__eval_budget"].(*evalBudget); okB && budget != nil {
+						maxBits := max(aAbs.BitLen(), bAbs.BitLen())
+						chargeSteps := 1 + maxBits/64
+						for c := 0; c < chargeSteps; c++ {
+							if bErr := budget.step(); bErr != nil {
+								return nil, bErr
+							}
+						}
+					}
+				}
 				if aAbs.Sign() == 0 {
 					return newPainlessBigInteger(bAbs), nil
 				}

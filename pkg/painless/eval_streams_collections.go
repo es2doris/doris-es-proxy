@@ -436,6 +436,7 @@ func execPainlessForEachWithRec(recExpr, argExpr string, preRecVal any, hasPreRe
 		}
 	}
 	loopParams["__loop_declared"] = loopDeclared
+	registerScopeMapR91(budget, loopParams)
 	var loopErr error
 
 	switch tv := recVal.(type) {
@@ -654,7 +655,7 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			return nil, err
 		}
 		keyStr := encodePainlessMapKeyRound57(kVal)
-		if isSameMapR87(m, params) {
+		if isProtectedParamsMapR91(m, params, nil) {
 			if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
 				return nil, err
 			}
@@ -721,7 +722,7 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			return nil, err
 		}
 		keyStr := encodePainlessMapKeyRound57(kVal)
-		if isSameMapR87(m, params) {
+		if isProtectedParamsMapR91(m, params, nil) {
 			if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
 				return nil, err
 			}
@@ -820,7 +821,7 @@ func evalPainlessMapComputeWithRec(mName, recExpr, argExpr string, preRecVal any
 			}
 		}
 		keyStr := encodePainlessMapKeyRound57(kVal)
-		if isSameMapR87(m, params) {
+		if isProtectedParamsMapR91(m, params, nil) {
 			if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
 				return nil, err
 			}

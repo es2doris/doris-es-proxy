@@ -2463,7 +2463,7 @@ func (s *Server) handleSQLTranslateRound57(w http.ResponseWriter, r *http.Reques
 		sizeVal = stmt.limit
 	}
 	hasFilter := false
-	schemaTarget := stmt.from
+	schemaTarget := ""
 	if len(authTargets) > 0 {
 		schemaTarget = strings.Join(authTargets, ",")
 	}
@@ -3210,12 +3210,6 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 
 		if (isGrouped || stmt.distinct) && groupedPush != nil {
 			for _, pb := range pushedBuckets {
-				if stmt.having != nil {
-					hv := evalSQLPushedAggExprR73(stmt.having, pb.rep, pb.metricVals)
-					if hb, okB := toSQLBool(hv); !okB || !hb {
-						continue
-					}
-				}
 				cells := make([]any, len(expandedItems))
 				rowWithAliases := make(map[string]any, len(pb.rep)+len(pb.metricVals)+len(expandedItems))
 				for k, v := range pb.rep {
@@ -3232,6 +3226,12 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 				for k, v := range pb.metricVals {
 					if _, exists := rowWithAliases[k]; !exists {
 						rowWithAliases[k] = v
+					}
+				}
+				if stmt.having != nil {
+					hv := evalSQLPushedAggExprR73(stmt.having, rowWithAliases, rowWithAliases)
+					if hb, okB := toSQLBool(hv); !okB || !hb {
+						continue
 					}
 				}
 				records = append(records, evalRecord{cells: cells, baseRow: rowWithAliases})
@@ -3277,12 +3277,6 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 			}
 			for _, bk := range order {
 				b := buckets[bk]
-				if stmt.having != nil {
-					hv := evalSQLExprOnRow(stmt.having, b.rep, b.rows)
-					if hb, okB := toSQLBool(hv); !okB || !hb {
-						continue
-					}
-				}
 				cells := make([]any, len(expandedItems))
 				rowWithAliases := make(map[string]any)
 				for k, v := range b.rep {
@@ -3295,6 +3289,12 @@ func (s *Server) handleSQLQueryRound57(w http.ResponseWriter, r *http.Request, b
 						rowWithAliases[it.alias] = val
 					}
 					rowWithAliases[it.expr.sqlExprLabel()] = val
+				}
+				if stmt.having != nil {
+					hv := evalSQLExprOnRow(stmt.having, rowWithAliases, b.rows)
+					if hb, okB := toSQLBool(hv); !okB || !hb {
+						continue
+					}
 				}
 				records = append(records, evalRecord{cells: cells, baseRow: rowWithAliases, grpRows: b.rows})
 			}

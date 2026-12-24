@@ -102,25 +102,25 @@ func TestRound89CovTopup_TemporalDiff(t *testing.T) {
 		}
 	})
 
-	t.Run("parseTimeWithPainlessLayoutR89_edges", func(t *testing.T) {
+	t.Run("parseTimeWithPainlessLayoutBudgetedR90_edges", func(t *testing.T) {
 		t.Parallel()
 		// Line 1455-1456 (!ok break) and line 1480-1482 (ParseInLocation with loc != nil)
-		if _, err := parseTimeWithPainlessLayoutR89("\x01DOY", "x", time.UTC); err == nil {
+		if _, err := parseTimeWithPainlessLayoutBudgetedR90("\x01DOY", "x", time.UTC, nil); err == nil {
 			t.Fatal("expected parse error for truncated DOY sentinel")
 		}
 		// Line 1463-1465 (no regex match)
-		if _, err := parseTimeWithPainlessLayoutR89(painlessDayOfYear1TokenR89+"-2006", "bad", nil); err == nil {
+		if _, err := parseTimeWithPainlessLayoutBudgetedR90(painlessDayOfYear1TokenR89+"-2006", "bad", nil, nil); err == nil {
 			t.Fatal("expected parse error for non-matching DOY value")
 		}
 		// Line 1468-1470 (out of range day-of-year)
-		if _, err := parseTimeWithPainlessLayoutR89(painlessDayOfYear1TokenR89+"-2006", "367-2024", nil); err == nil {
+		if _, err := parseTimeWithPainlessLayoutBudgetedR90(painlessDayOfYear1TokenR89+"-2006", "367-2024", nil, nil); err == nil {
 			t.Fatal("expected range error for day 367")
 		}
-		if _, err := parseTimeWithPainlessLayoutR89(painlessDayOfYear1TokenR89+"-2006", "0-2024", nil); err == nil {
+		if _, err := parseTimeWithPainlessLayoutBudgetedR90(painlessDayOfYear1TokenR89+"-2006", "0-2024", nil, nil); err == nil {
 			t.Fatal("expected range error for day 0")
 		}
 		// Line 1480-1482 (valid DOY parse with non-nil location)
-		tm, err := parseTimeWithPainlessLayoutR89(painlessDayOfYear1TokenR89+"-2006", "5-2024", time.UTC)
+		tm, err := parseTimeWithPainlessLayoutBudgetedR90(painlessDayOfYear1TokenR89+"-2006", "5-2024", time.UTC, nil)
 		if err != nil || tm.YearDay() != 5 {
 			t.Fatalf("expected day-of-year 5, got tm=%v err=%v", tm, err)
 		}

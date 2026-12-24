@@ -19,7 +19,7 @@
 set -euo pipefail
 
 CONTAINER_NAME="${1:-doris-fe-be}"
-LOG_FILE="${2:-/tmp/doris-es-proxy.log}"
+LOG_FILE="${2-/tmp/doris-es-proxy.log}"
 SCORECARD_JSON="${3:-}"
 
 docker logs "${CONTAINER_NAME}" --tail 200 || true

@@ -328,12 +328,12 @@ func TestRound81Cov_AggregationsBranches(t *testing.T) {
 		}
 	}
 
-	// resolveSimpleTermsOrderSQLR79 edge cases
+	// resolveSimpleTermsOrderR90 edge cases
 	bKW := sc.Fields["kw"]
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []map[string]any{}}, bKW); !strings.Contains(got, "`_doc_count` DESC") {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: []map[string]any{}}, bKW); !strings.Contains(got, "`_doc_count` DESC") {
 		t.Fatalf("expected default order for empty slice, got %q", got)
 	}
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]any{"_term": "desc"}}, bKW); !strings.Contains(got, "DESC") {
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: map[string]any{"_term": "desc"}}, bKW); !strings.Contains(got, "DESC") {
 		t.Fatalf("expected DESC for _term order, got %q", got)
 	}
 }
@@ -1455,7 +1455,7 @@ func TestRound81Cov_Wave7AllTranspilerClusters(t *testing.T) {
 			"ts": {TimeSeries: &esast.TimeSeriesAggSpec{Size: ptrIntR81(999999)}},
 		},
 	})
-	_ = resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []map[string]string{{"_unknown": "asc"}}}, schema.FieldBinding{})
+	_, _ = resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: []map[string]string{{"_unknown": "asc"}}}, schema.FieldBinding{})
 }
 
 func ptrIntR81(v int) *int             { return &v }

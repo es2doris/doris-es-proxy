@@ -660,8 +660,8 @@ func TestRound85Cov_TranspilerHelpersAndCustomScoring(t *testing.T) {
 			},
 		},
 	})
-	// Check resolveSimpleTermsOrderSQLR79 empty parts fallback.
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: map[string]string{"nonexistent": "asc"}}, sAgg.ResolveField("cat")); got == "" {
+	// Check resolveSimpleTermsOrderR90 empty parts fallback.
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: map[string]string{"nonexistent": "asc"}}, sAgg.ResolveField("cat")); got == "" {
 		t.Fatal("expected default order SQL")
 	}
 

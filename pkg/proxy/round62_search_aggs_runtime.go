@@ -254,6 +254,7 @@ func extractAndStripBulkExtendedMetaR62Search(rawBulk []byte) ([]byte, []bulkIte
 	}
 
 	var outBuf bytes.Buffer
+	outBuf.Grow(len(rawBulk))
 	var metas []bulkItemPreMetaR62Search
 	completedOps := 0
 

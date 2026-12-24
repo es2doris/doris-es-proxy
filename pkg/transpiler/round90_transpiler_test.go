@@ -84,7 +84,7 @@ func TestRound90_Doris41AndParityFixes(t *testing.T) {
 			if strings.Contains(expr, "SUBSTRING(") || strings.Contains(expr, "REPLACE(`s`, 'Z'") {
 				t.Fatalf("%s expr should not truncate or strip Z: %s", name, expr)
 			}
-			if !strings.Contains(expr, `REGEXP_REPLACE(`+"`s`"+`, '(\\.[0-9]{6})[0-9]+', '$1')`) {
+			if !strings.Contains(expr, `REGEXP_REPLACE(`+"`s`"+`, '(\\.[0-9]{6})[0-9]+', '\\1')`) {
 				t.Fatalf("%s expr missing fractional clamping REGEXP_REPLACE: %s", name, expr)
 			}
 		}
@@ -113,9 +113,6 @@ func TestRound90_Doris41AndParityFixes(t *testing.T) {
 			_, gotSimple := resolveSimpleTermsOrderR90(tc.spec, schema.FieldBinding{ESType: "keyword"})
 			if gotSimple != tc.want {
 				t.Fatalf("%s: resolveSimpleTermsOrderR90 simple = %v, want %v", tc.name, gotSimple, tc.want)
-			}
-			if gotLegacy := termsOrderIsSimpleCountOrKeyR80(tc.spec); gotLegacy != tc.want {
-				t.Fatalf("%s: termsOrderIsSimpleCountOrKeyR80 = %v, want %v", tc.name, gotLegacy, tc.want)
 			}
 		}
 

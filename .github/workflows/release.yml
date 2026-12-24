@@ -146,7 +146,11 @@ jobs:
             "${TAGS[@]}" \
             --push \
             .
-          DIGEST=$(jq -r '.["containerimage.digest"]' /tmp/image-metadata.json)
+          DIGEST=$(jq -er '.["containerimage.digest"] // empty' /tmp/image-metadata.json)
+          if [ -z "${DIGEST}" ] || [ "${DIGEST}" = "null" ]; then
+            echo "ERROR: containerimage.digest missing from /tmp/image-metadata.json" >&2
+            exit 1
+          fi
           {
             echo "image=${IMAGE}"
             echo "digest=${DIGEST}"

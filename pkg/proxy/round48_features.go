@@ -4041,6 +4041,13 @@ func (s *Server) handleCatSegments(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	rawIndex := strings.TrimSpace(r.PathValue("index"))
+	if rawIndex != "" && s.hasAuthConfiguredR68() && !strings.ContainsAny(rawIndex, "*?,") && rawIndex != "_all" {
+		if !s.checkItemRBACR68(r, rawIndex, []string{"read", "view_index_metadata", "monitor", "manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:monitor/segments/get] is unauthorized for index [%s]", rawIndex))
+			return
+		}
+	}
 	if rawIndex != "" {
 		if closedIdx := s.findClosedTargetIndex(r, rawIndex); closedIdx != "" && !isTruthyBoolQueryParam(r, "ignore_unavailable") {
 			writeESError(w, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", closedIdx))

@@ -3935,7 +3935,7 @@ func (s *Server) handleSimulateIndexIngestRound57(w http.ResponseWriter, r *http
 		var allProcResults []map[string]any
 		var ingestMeta map[string]any
 		if cp := securityPrincipalFromRequestR67(r); cp != nil {
-			ingestMeta = map[string]any{"_security_principal": cp.username}
+			ingestMeta = map[string]any{"_security_principal": cp}
 		}
 		var docErr error
 		dropped := false
@@ -3980,6 +3980,10 @@ func (s *Server) handleSimulateIndexIngestRound57(w http.ResponseWriter, r *http
 				allProcResults = append(allProcResults, trace...)
 				curPipe = ""
 				if outIdx != "" && outIdx != prevDocIdx {
+					if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, outIdx, []string{"write", "index", "manage"}) {
+						docErr = fmt.Errorf("security_exception: action [indices:data/write/index] is unauthorized for rerouted index [%s]", outIdx)
+						break
+					}
 					docIndex = outIdx
 					var nextDefPipe string
 					baseMapping, nextDefPipe, finalPipe = resolveIndexIngestConfig(docIndex)

@@ -115,7 +115,7 @@ func TestRound90_DateTimeFormatterBoundsAndBudget(t *testing.T) {
 		t.Parallel()
 		manyDOY := strings.Repeat(painlessDayOfYear1TokenR89+"-", maxDOYTokensPerLayoutR90+1) + "2006"
 		val := strings.Repeat("1-", maxDOYTokensPerLayoutR90+1) + "2024"
-		if _, err := parseTimeWithPainlessLayoutR89(manyDOY, val, time.UTC); err == nil {
+		if _, err := parseTimeWithPainlessLayoutBudgetedR90(manyDOY, val, time.UTC, nil); err == nil {
 			t.Fatal("expected > 4 DOY tokens to be rejected")
 		}
 	})

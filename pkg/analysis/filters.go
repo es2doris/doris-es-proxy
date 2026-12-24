@@ -700,7 +700,7 @@ func buildTokenFilter(displayName string, typeName string, def map[string]any, i
 				if ignoreCase {
 					flags = "CASE_INSENSITIVE"
 				}
-				re, err := compileJavaRegex("^(?:"+pat+")$", flags)
+				re, err := compileJavaRegex(pat, flags)
 				if err != nil {
 					return nil, err
 				}

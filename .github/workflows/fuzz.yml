@@ -65,21 +65,35 @@ jobs:
           - pkg: ./pkg/painless
             filter: "^Fuzz"
             shard: 1
-            total_shards: 2
+            total_shards: 3
           - pkg: ./pkg/painless
             filter: "^Fuzz"
             shard: 2
-            total_shards: 2
+            total_shards: 3
+          - pkg: ./pkg/painless
+            filter: "^Fuzz"
+            shard: 3
+            total_shards: 3
           - pkg: ./pkg/schema
             filter: "^Fuzz"
             shard: 1
-            total_shards: 2
+            total_shards: 3
           - pkg: ./pkg/schema
             filter: "^Fuzz"
             shard: 2
+            total_shards: 3
+          - pkg: ./pkg/schema
+            filter: "^Fuzz"
+            shard: 3
+            total_shards: 3
+          - pkg: ./pkg/esast
+            filter: "^Fuzz"
+            shard: 1
             total_shards: 2
           - pkg: ./pkg/esast
             filter: "^Fuzz"
+            shard: 2
+            total_shards: 2
           - pkg: ./pkg/transpiler
             filter: "^Fuzz"
             shard: 1

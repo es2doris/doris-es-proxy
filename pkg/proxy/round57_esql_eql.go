@@ -562,11 +562,14 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			if el == nil {
 				continue
 			}
-			k := fmt.Sprintf("%T:%v", el, el)
+			k := canonicalGroupKeyR84(el)
 			if !seen[k] {
 				seen[k] = true
 				out = append(out, el)
 			}
+		}
+		if len(out) == 0 {
+			return nil, true
 		}
 		if len(out) == 1 {
 			return out[0], true
@@ -577,10 +580,22 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(args) == 0 || args[0] == nil {
 			return nil, true
 		}
-		vals := append([]any(nil), toESQLMultiValueSlice(args[0])...)
 		desc := false
-		if len(args) >= 2 && args[1] != nil {
+		if len(args) >= 2 {
+			if args[1] == nil {
+				return nil, true
+			}
 			desc = strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", args[1])), "DESC")
+		}
+		rawVals := toESQLMultiValueSlice(args[0])
+		vals := make([]any, 0, len(rawVals))
+		for _, el := range rawVals {
+			if el != nil {
+				vals = append(vals, el)
+			}
+		}
+		if len(vals) == 0 {
+			return nil, true
 		}
 		sort.SliceStable(vals, func(i, j int) bool {
 			cmp := compareESQLValues(vals[i], vals[j])

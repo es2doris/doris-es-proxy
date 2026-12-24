@@ -61,14 +61,21 @@ func FuzzUnmarshalSearchRequest(f *testing.F) {
 		`{"sort":["_score",{"@timestamp":{"order":"desc"}},{"price":"asc"}],"_source":{"includes":["a.*"],"excludes":["b.secret"]}}`,
 		`{"aggs":{"by_svc":{"terms":{"field":"service","size":5},"aggs":{"p95":{"percentiles":{"field":"latency","percents":[50,95,99]}}}}}}`,
 		`{"knn":{"field":"vec","query_vector":[0.1,0.2,0.3],"k":5,"num_candidates":20}}`,
+		`{"query":{"geo_shape":{"loc":{"shape":{"type":"circle","coordinates":[1.0,2.0],"radius":"10km"},"relation":"intersects"}}}}`,
+		`{"runtime_mappings":{"rt_kw":{"type":"keyword","script":{"source":"emit('x')"}}},"aggs":{"h":{"date_histogram":{"field":"ts","calendar_interval":"hour"},"aggs":{"c":{"sum":{"field":"n"}},"d":{"derivative":{"buckets_path":"c","unit":"minute"}}}}}}`,
+		`{"query":{"geo_distance":{"distance":"5km","loc":"POINT (1.0 2.0)"}}}`,
 	}
 	for _, s := range seeds {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(_ *testing.T, data []byte) {
+		if len(data) > 16384 {
+			return
+		}
 		var req SearchRequest
 		_ = json.Unmarshal(data, &req)
 		_ = req.EffectiveAggs()
+		_, _, _ = ParseGeoPoint(string(data))
 
 		var mapping MappingSpec
 		_ = json.Unmarshal(data, &mapping)

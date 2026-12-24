@@ -4718,6 +4718,7 @@ func EvalEmitContext(src string, contextType string, doc map[string]any, source 
 	budget := newEvalBudget(evalParams)
 	budget.emitContext = contextType
 	evalParams["__eval_budget"] = budget
+	registerScopeMapR91(budget, evalParams)
 
 	ctxOp := ""
 	cleaned := stripPainlessComments(src)
