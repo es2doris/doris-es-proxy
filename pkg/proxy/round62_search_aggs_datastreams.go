@@ -1358,6 +1358,11 @@ func (s *Server) handleModifyDataStreamR62Search(w http.ResponseWriter, r *http.
 					writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: data_stream is required;")
 					return
 				}
+				if !s.checkItemRBACLockedR70(r, dsName, []string{"manage"}) {
+					s.mu.Unlock()
+					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:admin/data_stream/modify] is unauthorized for data stream [%s]", dsName))
+					return
+				}
 				if s.dataStreams[dsName] == nil {
 					s.mu.Unlock()
 					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "data_stream ["+dsName+"] missing")

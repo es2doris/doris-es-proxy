@@ -393,7 +393,7 @@ func TestRound88CovTranspiler_TargetedHelpers(t *testing.T) {
 		spec := &esast.TermsAggSpec{
 			Order: []map[string]any{{}},
 		}
-		got := resolveSimpleTermsOrderSQLR79(spec, schema.FieldBinding{ESType: "keyword"})
+		got, _ := resolveSimpleTermsOrderR90(spec, schema.FieldBinding{ESType: "keyword"})
 		if !strings.Contains(got, "_doc_count") {
 			t.Fatalf("expected default order SQL containing _doc_count, got %q", got)
 		}

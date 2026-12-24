@@ -613,19 +613,23 @@ func previewMLDatafeed(s *Server, r *http.Request, dfID string, body map[string]
 	targetIdx := strings.Join(indices, ",")
 
 	if r != nil {
-		candidateTargets := s.resolveTargetIndices(targetIdx)
-		if len(candidateTargets) == 0 {
-			for _, pat := range indices {
-				if !strings.ContainsAny(pat, "*?") && pat != "_all" {
-					candidateTargets = append(candidateTargets, s.resolveIndexName(pat))
-				}
-			}
-		}
-		if len(candidateTargets) > 0 {
+		if candidateTargets := s.resolveTargetIndices(targetIdx); len(candidateTargets) > 0 {
 			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, targetIdx, candidateTargets, []string{"read"}); rbacSt != 0 {
 				return nil, rbacSt, rbacET, rbacER
 			}
-		} else {
+		}
+		if s.hasAuthConfiguredR68() {
+			for _, pat := range indices {
+				if !strings.ContainsAny(pat, "*?") && pat != "_all" {
+					if !s.checkItemRBACR68(r, s.resolveIndexName(pat), []string{"read"}) {
+						caller, _ := s.requestPrincipalIdentityR67(r)
+						return nil, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [indices:data/read/search] is unauthorized for user [%s] on indices [%s]", caller, pat)
+					}
+				}
+			}
+		}
+		if len(s.resolveTargetIndices(targetIdx)) == 0 {
 			var denied bool
 			if p := securityPrincipalFromRequestR67(r); p != nil {
 				denied = !s.checkItemRBACR68(r, targetIdx, []string{"read"})

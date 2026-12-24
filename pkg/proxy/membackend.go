@@ -3737,7 +3737,7 @@ func evalWhereExprMemoR85(row map[string]any, expr string, depth int, memo *memE
 		}
 	}
 
-	if strings.HasPrefix(strings.ToLower(expr), "array_size(") && strings.HasSuffix(expr, ") > 0") {
+	if strings.HasPrefix(asciiLowerSQLR90(expr), "array_size(") && strings.HasSuffix(expr, ") > 0") {
 		colExpr := strings.TrimSpace(expr[len("array_size(") : len(expr)-len(") > 0")])
 		return len(toStringSlice(resolveColumnValue(row, colExpr))) > 0
 	}
@@ -5306,7 +5306,7 @@ func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, me
 			return res
 		}
 	}
-	if strings.HasPrefix(strings.ToLower(colExpr), "array_size(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("array_size")) {
+	if strings.HasPrefix(asciiLowerSQLR90(colExpr), "array_size(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("array_size")) {
 		inner := colExpr[len("array_size(") : len(colExpr)-1]
 		val := resolveColumnValueMemoR85(row, inner, depth+1, memo)
 		if val == nil {
@@ -6739,12 +6739,12 @@ func toStringSlice(v any) []string {
 
 func memArrayMapCastType(expr string) (bool, string) {
 	trimmed := strings.TrimSpace(expr)
-	upper := strings.ToUpper(trimmed)
+	upper := asciiUpperSQLR89(trimmed)
 	if strings.HasPrefix(upper, "ARRAY_REMOVE(") && strings.HasSuffix(trimmed, ")") && hasMatchingOuterParens(trimmed, len("ARRAY_REMOVE")) {
 		args := splitTopLevelArgs(trimmed[len("ARRAY_REMOVE(") : len(trimmed)-1])
 		if len(args) >= 1 {
 			trimmed = strings.TrimSpace(args[0])
-			upper = strings.ToUpper(trimmed)
+			upper = asciiUpperSQLR89(trimmed)
 		}
 	}
 	if !strings.HasPrefix(upper, "ARRAY_MAP(") || !strings.HasSuffix(trimmed, ")") || !hasMatchingOuterParens(trimmed, len("ARRAY_MAP")) {
@@ -6761,7 +6761,7 @@ func memArrayMapCastType(expr string) (bool, string) {
 	}
 	body := strings.TrimSpace(lambdaArg[arrowIdx+2:])
 	for step := 0; step < 4; step++ {
-		ub := strings.ToUpper(body)
+		ub := asciiUpperSQLR89(body)
 		if strings.HasPrefix(ub, "IF(") && strings.HasSuffix(body, ")") && hasMatchingOuterParens(body, 2) {
 			ifArgs := splitTopLevelArgs(body[3 : len(body)-1])
 			if len(ifArgs) >= 2 {
@@ -6771,7 +6771,7 @@ func memArrayMapCastType(expr string) (bool, string) {
 		}
 		break
 	}
-	ub := strings.ToUpper(body)
+	ub := asciiUpperSQLR89(body)
 	if strings.HasPrefix(ub, "ST_DISTANCE_SPHERE(") {
 		return true, "DOUBLE"
 	}

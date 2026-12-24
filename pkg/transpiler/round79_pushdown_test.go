@@ -93,7 +93,7 @@ func TestRound79_TermsOrderHaving_And_CompositeDescTypedAfterPushdown(t *testing
 			}
 		}
 	}`)
-	if !strings.Contains(termsNumOrder.AggsSQL, "ORDER BY `_doc_count` ASC, TRY_CAST(`_bucket_key` AS BIGINT) DESC, `_bucket_key` DESC LIMIT") {
+	if !strings.Contains(termsNumOrder.AggsSQL, "ORDER BY `_doc_count` ASC, TRY_CAST(`_bucket_key` AS BIGINT) DESC NULLS LAST, `_bucket_key` DESC LIMIT") {
 		t.Fatalf("unexpected numeric terms order SQL:\n%s", termsNumOrder.AggsSQL)
 	}
 

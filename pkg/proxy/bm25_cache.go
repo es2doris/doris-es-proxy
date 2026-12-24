@@ -831,7 +831,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		(req.PostFilter == nil || !queryUsesFulltextBM25ScoringR78(req.PostFilter))) {
 		return
 	}
-	if req.MinScore == nil && len(req.Rescore) == 0 && !req.Explain && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) {
+	if req.MinScore == nil && len(req.Rescore) == 0 && !req.Explain && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) && !scriptFieldsUseScoreR91(req.ScriptFields) {
 		if opts.UseDoris4SearchFunc && (len(req.Sort) != 0 || !opts.ImplicitTimestampSort) && transpiler.QueryCanUseNativeDorisScoreForSchemaR88(req, idxSchema) {
 			s.RecordBM25ScanMetric("skipped_doris_score")
 			return
@@ -1142,6 +1142,15 @@ func scriptAnyUsesScoreR90(raw any) bool {
 	return false
 }
 
+func scriptFieldsUseScoreR91(sfs map[string]any) bool {
+	for _, raw := range sfs {
+		if m, ok := raw.(map[string]any); ok && scriptAnyUsesScoreR90(m["script"]) {
+			return true
+		}
+	}
+	return false
+}
+
 func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 	for _, spec := range aggs {
 		if spec.Sampler != nil || spec.DiversifiedSampler != nil {
@@ -1149,13 +1158,18 @@ func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 		}
 		if spec.TopHits != nil {
 			trackScores := spec.TopHits.TrackScores != nil && *spec.TopHits.TrackScores
-			if trackScores || len(spec.TopHits.Sort) == 0 || sortSpecsUseScore(spec.TopHits.Sort) {
+			if trackScores || len(spec.TopHits.Sort) == 0 || sortSpecsUseScore(spec.TopHits.Sort) || scriptFieldsUseScoreR91(spec.TopHits.ScriptFields) {
 				return true
 			}
 		}
 		if spec.TopMetrics != nil {
 			if len(spec.TopMetrics.Sort) == 0 || sortSpecsUseScore(spec.TopMetrics.Sort) {
 				return true
+			}
+			for _, ss := range spec.TopMetrics.Sort {
+				if scriptAnyUsesScoreR90(ss.Entry.Script) {
+					return true
+				}
 			}
 		}
 		if spec.BucketSort != nil && len(spec.BucketSort.Sort) > 0 && sortSpecsUseScore(spec.BucketSort.Sort) {
@@ -1183,6 +1197,8 @@ func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 			(spec.Cardinality != nil && scriptAnyUsesScoreR90(spec.Cardinality.Script)) ||
 			(spec.Histogram != nil && scriptAnyUsesScoreR90(spec.Histogram.Script)) ||
 			(spec.DateHistogram != nil && scriptAnyUsesScoreR90(spec.DateHistogram.Script)) ||
+			(spec.AutoDateHistogram != nil && scriptAnyUsesScoreR90(spec.AutoDateHistogram.Script)) ||
+			(spec.VariableWidthHistogram != nil && scriptAnyUsesScoreR90(spec.VariableWidthHistogram.Script)) ||
 			(spec.Range != nil && scriptAnyUsesScoreR90(spec.Range.Script)) ||
 			(spec.DateRange != nil && scriptAnyUsesScoreR90(spec.DateRange.Script)) ||
 			(spec.IPRange != nil && scriptAnyUsesScoreR90(spec.IPRange.Script)) ||
@@ -1194,6 +1210,13 @@ func aggsNeedBM25ScoreR81(aggs map[string]esast.AggSpec) bool {
 		if spec.MultiTerms != nil {
 			for _, mt := range spec.MultiTerms.Terms {
 				if scriptAnyUsesScoreR90(mt.Script) {
+					return true
+				}
+			}
+		}
+		if spec.Composite != nil {
+			for _, src := range spec.Composite.Sources {
+				if aggsNeedBM25ScoreR81(src) {
 					return true
 				}
 			}

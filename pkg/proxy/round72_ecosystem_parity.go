@@ -668,8 +668,12 @@ func (s *Server) executeLinearRetrieverSearchR72(
 		subReq.Suggest = nil
 		subReq.Profile = false
 		subReq.Source = nil
+		perSubSize := subFetchSize
+		if minW := minExplicitRRFRankWindowR70(subRet); minW > 0 && perSubSize > minW {
+			perSubSize = minW
+		}
 		subReq.From = &zero
-		subReq.Size = &subFetchSize
+		subReq.Size = &perSubSize
 
 		subCtx := withSubSearchMetaR73(ctx)
 		subResp, st, eType, eReason := s.executeSearchRequest(subCtx, rawIndexPattern, subReq)
@@ -2314,7 +2318,7 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 	if trimmed == "" {
 		return "", fmt.Errorf("PPL fillnull requires arguments")
 	}
-	upper := strings.ToUpper(trimmed)
+	upper := asciiUpperSQLR89(trimmed)
 	formatFillLit := func(v string) string {
 		tv := strings.TrimSpace(v)
 		if tv == "" {

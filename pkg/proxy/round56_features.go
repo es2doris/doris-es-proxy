@@ -4960,18 +4960,40 @@ func evalESQLFunc(name string, args []any) any {
 		if len(args) == 0 || args[0] == nil {
 			return nil
 		}
+		prec := int64(0)
+		if len(args) >= 2 {
+			if args[1] == nil {
+				return nil
+			}
+			p, okP := toInt64(args[1])
+			if !okP {
+				return nil
+			}
+			prec = p
+		}
+		if iv, wasInt := esqlAsInt64Exact(args[0]); wasInt {
+			if prec >= 0 {
+				return iv
+			}
+			if prec <= -19 {
+				return int64(0)
+			}
+		}
 		fv, ok := toFloat64(args[0])
-		if !ok {
+		if !ok || math.IsNaN(fv) || math.IsInf(fv, 0) {
 			return nil
 		}
-		prec := int64(0)
-		if len(args) >= 2 && args[1] != nil {
-			if p, okP := toInt64(args[1]); okP {
-				prec = p
-			}
+		if prec > 308 {
+			return fv
+		}
+		if prec < -308 {
+			return 0.0
 		}
 		pow := math.Pow(10, float64(prec))
 		res := math.Round(fv*pow) / pow
+		if math.IsNaN(res) || math.IsInf(res, 0) {
+			return nil
+		}
 		if _, wasInt := esqlAsInt64Exact(args[0]); wasInt && prec <= 0 {
 			return int64(res)
 		}
@@ -6499,11 +6521,22 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 					case "ASC":
 						sc.desc = false
 					case "NULLS":
-						if i+1 < len(toks) {
-							i++
-							hasNulls = true
-							sc.nullsFirst = strings.EqualFold(toks[i], "FIRST")
+						if i+1 >= len(toks) {
+							writeESError(w, http.StatusBadRequest, "verification_exception",
+								"Found 1 problem\nline 1:1: expected FIRST or LAST after NULLS")
+							return
 						}
+						i++
+						if strings.EqualFold(toks[i], "FIRST") {
+							sc.nullsFirst = true
+						} else if strings.EqualFold(toks[i], "LAST") {
+							sc.nullsFirst = false
+						} else {
+							writeESError(w, http.StatusBadRequest, "verification_exception",
+								fmt.Sprintf("Found 1 problem\nline 1:1: expected FIRST or LAST after NULLS, got [%s]", toks[i]))
+							return
+						}
+						hasNulls = true
 					}
 				}
 				if !hasNulls {

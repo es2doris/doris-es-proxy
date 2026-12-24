@@ -1167,7 +1167,7 @@ func TestRound84Cov_Wave3(t *testing.T) {
 		_ = true
 	}
 	// round56.go:993 parseStrictDateWithOptionalZone
-	if _, ok := parseDateTimeWithFormatterStrictPainless("2024-05-10 12:00:00[UTC]", "yyyy-MM-dd HH:mm:ss"); !ok {
+	if _, ok, _ := parseDateTimeWithFormatterStrictBudgetedR90("2024-05-10 12:00:00[UTC]", "yyyy-MM-dd HH:mm:ss", nil); !ok {
 		_ = ok
 	}
 }

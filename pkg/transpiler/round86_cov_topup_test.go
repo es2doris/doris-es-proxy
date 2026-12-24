@@ -618,8 +618,8 @@ func TestRound86TranspilerDeepEdgeBranches(t *testing.T) {
 		Order: "asc",
 	}})
 
-	// transpiler_aggs.go: resolveSimpleTermsOrderSQLR79.
-	if ord := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Field: "tag"}, s.Fields["tag"]); ord == "" {
+	// transpiler_aggs.go: resolveSimpleTermsOrderR90.
+	if ord, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Field: "tag"}, s.Fields["tag"]); ord == "" {
 		t.Fatal("expected non-empty simple terms order SQL")
 	}
 

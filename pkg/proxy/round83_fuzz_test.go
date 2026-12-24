@@ -18,6 +18,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -110,10 +111,23 @@ func FuzzRound83_IngestEnrichRerouteAndFLSRedaction(f *testing.F) {
 			},
 		}
 		rule := flsRuleR68{hasGrant: true, grants: []string{grantPat}, excepts: []string{exceptPat}}
-		_ = pruneMappingResponseByFLSR83(m, rule)
+		origSnap, _ := json.Marshal(m)
+		pruned := pruneMappingResponseByFLSR83(m, rule)
+		afterSnap, _ := json.Marshal(m)
+		if string(origSnap) != string(afterSnap) {
+			t.Fatalf("pruneMappingResponseByFLSR83 mutated input map")
+		}
+		if props, ok := pruned["properties"].(map[string]any); ok {
+			for k := range props {
+				if k != "nested" && !flsRuleAllowsFieldR74(k, rule) {
+					t.Fatalf("pruneMappingResponseByFLSR83 retained disallowed field %q (grants=%q excepts=%q)", k, grantPat, exceptPat)
+				}
+			}
+		}
 		_ = flsRuleAllowsFieldR74(fieldName, rule)
 
 		s := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+		defer func() { _ = s.Close(context.Background()) }()
 		pipe := map[string]any{
 			"processors": []any{
 				map[string]any{

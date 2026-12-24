@@ -472,13 +472,13 @@ func resolveDateTimeFormatterLayoutPainless(fmtVal any) string {
 	case "ISO_LOCAL_DATE", "ISO_DATE", "DateTimeFormatter.ISO_LOCAL_DATE", "DateTimeFormatter.ISO_DATE":
 		return "2006-01-02"
 	case "ISO_LOCAL_TIME", "ISO_TIME", "DateTimeFormatter.ISO_LOCAL_TIME", "DateTimeFormatter.ISO_TIME":
-		return "15:04:05"
+		return "15:04:05.999999999"
 	case "ISO_OFFSET_TIME", "DateTimeFormatter.ISO_OFFSET_TIME":
-		return "15:04:05Z07:00"
+		return "15:04:05.999999999Z07:00"
 	case "BASIC_ISO_DATE", "DateTimeFormatter.BASIC_ISO_DATE":
 		return "20060102"
 	case "ISO_LOCAL_DATE_TIME", "DateTimeFormatter.ISO_LOCAL_DATE_TIME":
-		return "2006-01-02T15:04:05"
+		return "2006-01-02T15:04:05.999999999"
 	case "ISO_OFFSET_DATE_TIME", "ISO_ZONED_DATE_TIME", "ISO_INSTANT", "ISO_DATE_TIME",
 		"DateTimeFormatter.ISO_OFFSET_DATE_TIME", "DateTimeFormatter.ISO_ZONED_DATE_TIME",
 		"DateTimeFormatter.ISO_INSTANT", "DateTimeFormatter.ISO_DATE_TIME":
@@ -1304,7 +1304,7 @@ func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
 	return 0, nil
 }
 
-func evalLocalDateDatesUntilPainless(recVal, endVal, stepVal any) ([]any, error) {
+func evalLocalDateDatesUntilPainless(recVal, endVal, stepVal any, budget *evalBudget) ([]any, error) {
 	t1, ok1 := parsePainlessDateTime(recVal)
 	t2, ok2 := parsePainlessDateTime(endVal)
 	if !ok1 || !ok2 {
@@ -1316,10 +1316,27 @@ func evalLocalDateDatesUntilPainless(recVal, endVal, stepVal any) ([]any, error)
 		return nil, fmt.Errorf("IllegalArgumentException: %s < %s", d2.Format("2006-01-02"), d1.Format("2006-01-02"))
 	}
 	const maxDates = 10000
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+	}
 	if stepVal == nil {
 		out := []any{}
 		for cur := d1; cur.Before(d2) && len(out) < maxDates; cur = cur.AddDate(0, 0, 1) {
-			out = append(out, cur.Format("2006-01-02"))
+			if budget != nil {
+				if err := budget.step(); err != nil {
+					return nil, err
+				}
+			}
+			ds := cur.Format("2006-01-02")
+			if err := recordAllocatedElementsRound61(budget, 1); err != nil {
+				return nil, err
+			}
+			if err := chargeBoundedStringAllocationR84(budget, len(ds), "LocalDate.datesUntil"); err != nil {
+				return nil, err
+			}
+			out = append(out, ds)
 		}
 		return out, nil
 	}
@@ -1342,7 +1359,19 @@ func evalLocalDateDatesUntilPainless(recVal, endVal, stepVal any) ([]any, error)
 		if !cur.Before(d2) {
 			break
 		}
-		out = append(out, cur.Format("2006-01-02"))
+		if budget != nil {
+			if err := budget.step(); err != nil {
+				return nil, err
+			}
+		}
+		ds := cur.Format("2006-01-02")
+		if err := recordAllocatedElementsRound61(budget, 1); err != nil {
+			return nil, err
+		}
+		if err := chargeBoundedStringAllocationR84(budget, len(ds), "LocalDate.datesUntil"); err != nil {
+			return nil, err
+		}
+		out = append(out, ds)
 	}
 	return out, nil
 }
@@ -1460,10 +1489,6 @@ func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
 }
 
 const maxDOYTokensPerLayoutR90 = 4
-
-func parseTimeWithPainlessLayoutR89(layout, value string, loc *time.Location) (time.Time, error) {
-	return parseTimeWithPainlessLayoutBudgetedR90(layout, value, loc, nil)
-}
 
 func parseTimeWithPainlessLayoutBudgetedR90(layout, value string, loc *time.Location, budget *evalBudget) (time.Time, error) {
 	if budget != nil {

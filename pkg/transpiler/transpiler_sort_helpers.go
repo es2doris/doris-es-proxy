@@ -2052,6 +2052,7 @@ func (t *Transpiler) compileOrderByWithAfter(sorts []esast.SortSpec, after []any
 			}
 			t.checkFieldDocValues(resolvedField, b)
 			rawSortType := s.Entry.Type
+			effDT := effectiveDorisScalarType(b)
 			effType := effectiveSortESType(b, rawSortType, s.Entry.NumericType)
 			sampleVal, missingSQL := t.resolveSortMissing(s, b)
 			if sampleVal == nil && effType != "" {
@@ -2059,7 +2060,7 @@ func (t *Transpiler) compileOrderByWithAfter(sorts []esast.SortSpec, after []any
 			}
 			if afterIdx < len(after) && after[afterIdx] != nil {
 				sampleVal = after[afterIdx]
-				if effType == "boolean" || b.DorisType == schema.DorisBoolean {
+				if effType == "boolean" || effDT == schema.DorisBoolean {
 					if bv, ok := normalizeBooleanQueryValue(sampleVal); ok {
 						sampleVal = bv
 					}
@@ -2084,7 +2085,7 @@ func (t *Transpiler) compileOrderByWithAfter(sorts []esast.SortSpec, after []any
 						}
 					}
 				} else if strVal, ok := sampleVal.(string); ok {
-					if effType == "date" || (effType == "" && b.DorisType == schema.DorisBigInt) {
+					if effType == "date" || (effType == "" && effDT == schema.DorisBigInt) {
 						effFormat := s.Entry.Format
 						if effFormat == "" {
 							effFormat = b.Format
@@ -2092,13 +2093,17 @@ func (t *Transpiler) compileOrderByWithAfter(sorts []esast.SortSpec, after []any
 						if ms, ok := schema.ParseESDateWithFormatToEpochMillis(strVal, effFormat, time.Now().UTC()); ok {
 							sampleVal = ms
 						}
-					} else if b.DorisType == schema.DorisBigInt || b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisInt {
+					} else if effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt {
 						if iv, err := strconv.ParseInt(strings.TrimSpace(strVal), 10, 64); err == nil {
 							sampleVal = iv
 						} else if b.ESType == "unsigned_long" {
 							if uv, errU := strconv.ParseUint(strings.TrimSpace(strVal), 10, 64); errU == nil {
 								sampleVal = uv
 							}
+						}
+					} else if effDT == schema.DorisDouble {
+						if fv, err := strconv.ParseFloat(strings.TrimSpace(strVal), 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+							sampleVal = fv
 						}
 					}
 				} else if nv, ok := sampleVal.(json.Number); ok {

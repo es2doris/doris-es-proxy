@@ -685,7 +685,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			} else if len(fullPath) > 1 {
 				targetMap, _ = resolveParamPath(params, fullPath[:len(fullPath)-1]).(map[string]any)
 			}
-			isParamsTarget := isSameMapR87(targetMap, params)
+			isParamsTarget := isProtectedParamsMapR91(targetMap, params, budget)
 			if isParamsTarget {
 				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[len(fullPath)-1]), "modify"); err != nil {
 					return nil, err
@@ -701,7 +701,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 							return nil, err
 						}
 						parentKey := encodePainlessMapKeyRound57(entryMap["key"])
-						if isSameMapR87(pm, params) {
+						if isProtectedParamsMapR91(pm, params, budget) {
 							if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
 								return nil, err
 							}
@@ -1692,7 +1692,7 @@ func evalUserFuncCallRound59(fnName, argStr string, args []string, sourceMap, pa
 	if params != nil {
 		if ep, ok := params["__explicit_params_keys"].(map[string]bool); ok {
 			for k, v := range ep {
-				if v {
+				if v && !isInternalPainlessMapKey(nil, k) {
 					preCallEp[k] = true
 					fnEp[k] = true
 					if pv, exists := params[k]; exists {
@@ -1718,6 +1718,7 @@ func evalUserFuncCallRound59(fnName, argStr string, args []string, sourceMap, pa
 	fnParams["__reassigned_vars"] = reassignedVars
 	fnParams["__eval_budget"] = budget
 	fnParams["__in_user_func"] = true
+	registerScopeMapR91(budget, fnParams)
 
 	paramNamesSet := make(map[string]bool, len(fn.paramNames))
 	callerVarBindings := make(map[string]string, len(fn.paramNames))
@@ -1792,7 +1793,7 @@ func evalUserFuncCallRound59(fnName, argStr string, args []string, sourceMap, pa
 		if ep, ok := fnParams["__explicit_params_keys"].(map[string]bool); ok {
 			callerEp, _ := params["__explicit_params_keys"].(map[string]bool)
 			for k := range ep {
-				if paramNamesSet[k] {
+				if paramNamesSet[k] || isInternalPainlessMapKey(nil, k) {
 					continue
 				}
 				if v, exists := fnParams[k]; exists {
@@ -1803,7 +1804,7 @@ func evalUserFuncCallRound59(fnName, argStr string, args []string, sourceMap, pa
 				}
 			}
 			for k := range preCallEp {
-				if !ep[k] && !paramNamesSet[k] {
+				if !ep[k] && !paramNamesSet[k] && !isInternalPainlessMapKey(nil, k) {
 					delete(params, k)
 					unmarkExplicitParamsKey(params, k)
 				}
@@ -1906,6 +1907,14 @@ func evalArraysCopyOfRound59(arrVal any, newLen int, budget *evalBudget) ([]any,
 	if newLen > MaxPainlessSliceItems {
 		return nil, fmt.Errorf("painless array size %d exceeds maximum (%d)", newLen, MaxPainlessSliceItems)
 	}
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+	}
+	if err := recordAllocatedElementsRound61(budget, newLen); err != nil {
+		return nil, err
+	}
 	out := make([]any, newLen, max(1, newLen))
 	copy(out, arr)
 	srcArrType, isTagged := getTypedArraySliceRound59(budget, arr)
@@ -1943,6 +1952,14 @@ func evalArraysCopyOfRangeRound59(arrVal any, fromIdx, toIdx int, budget *evalBu
 	newLen := toIdx - fromIdx
 	if newLen > MaxPainlessSliceItems {
 		return nil, fmt.Errorf("painless array size %d exceeds maximum (%d)", newLen, MaxPainlessSliceItems)
+	}
+	if budget != nil {
+		if err := budget.step(); err != nil {
+			return nil, err
+		}
+	}
+	if err := recordAllocatedElementsRound61(budget, newLen); err != nil {
+		return nil, err
 	}
 	out := make([]any, newLen, max(1, newLen))
 	copied := 0
@@ -2852,6 +2869,7 @@ func execStreamIterForEachRound59(
 		}
 	}
 	loopParams["__loop_declared"] = loopDeclared
+	registerScopeMapR91(budget, loopParams)
 	var loopErr error
 	for {
 		item, ok, err := iter()

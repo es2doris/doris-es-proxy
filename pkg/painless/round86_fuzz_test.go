@@ -43,18 +43,39 @@ func FuzzRound86_DAGBudgetStringAmplificationAndSplitCaps(f *testing.F) {
 		for i := int64(0); i < depth; i++ {
 			dag = []any{dag, dag}
 		}
-		_ = ValidateAcyclicValue(dag)
-		_, _ = CloneValueCycleSafe(dag)
+		vErr := ValidateAcyclicValue(dag)
+		_, cErr := CloneValueCycleSafe(dag)
+		// For deep binary DAGs exceeding walk node cap, both must reject with an error.
+		if depth >= 18 && (vErr == nil || cErr == nil) {
+			t.Fatalf("expected walk-budget error for DAG depth %d: vErr=%v cErr=%v", depth, vErr, cErr)
+		}
 
 		if len(delim) == 0 {
-			_, _ = javaSplitEmptyPatternBoundedR86(input, 0, nil)
+			parts, sErr := javaSplitEmptyPatternBoundedR86(input, 0, nil)
+			if sErr == nil && len(parts) > MaxPainlessSliceItems {
+				t.Fatalf("javaSplitEmptyPatternBoundedR86 exceeded MaxPainlessSliceItems: %d", len(parts))
+			}
 		}
-		_, _ = Eval(nil, `return Encoding.encodeHex(params.s);`, map[string]any{"s": input})
-		_, _ = Eval(nil, `return Pattern.quote(params.s);`, map[string]any{"s": input})
-		_, _ = Eval(nil, `return Matcher.quoteReplacement(params.s);`, map[string]any{"s": input})
+		if hexRes, err := Eval(nil, `return Encoding.encodeHex(params.s);`, map[string]any{"s": input}); err == nil {
+			if hs, ok := hexRes.(string); ok && len(hs) != 2*len(input) {
+				t.Fatalf("Encoding.encodeHex length mismatch: got %d want %d", len(hs), 2*len(input))
+			}
+		}
+		if pqRes, err := Eval(nil, `return Pattern.quote(params.s);`, map[string]any{"s": input}); err == nil {
+			if ps, ok := pqRes.(string); ok && len(ps) > MaxPainlessStringBytes {
+				t.Fatalf("Pattern.quote exceeded MaxPainlessStringBytes: %d", len(ps))
+			}
+		}
+		if mqRes, err := Eval(nil, `return Matcher.quoteReplacement(params.s);`, map[string]any{"s": input}); err == nil {
+			if ms, ok := mqRes.(string); ok && len(ms) > MaxPainlessStringBytes {
+				t.Fatalf("Matcher.quoteReplacement exceeded MaxPainlessStringBytes: %d", len(ms))
+			}
+		}
 		_ = math.IsNaN(math.Ldexp(1.0, int(scale)))
 		_, _ = parseISO8601DurationPainless("PT1." + numStr + "S")
-		_, _ = safePainlessSprintfR77(input, []any{numStr, depth})
+		if out, err := safePainlessSprintfR77(input, []any{numStr, depth}); err == nil && len(out) > MaxPainlessStringBytes {
+			t.Fatalf("safePainlessSprintfR77 exceeded MaxPainlessStringBytes: %d", len(out))
+		}
 		_ = parseZoneLocationPainless(input)
 	})
 }

@@ -1510,6 +1510,7 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 				}
 				ctorScope[k] = v
 			}
+			registerScopeMapR91(getOrInitEvalBudget(params), ctorScope)
 			ctorScope["this"] = uo
 			ctorScope["__current_class"] = cls
 			if matchedCtor != nil {
@@ -1545,6 +1546,7 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 					}
 					ctorScope[k] = v
 				}
+				registerScopeMapR91(getOrInitEvalBudget(params), ctorScope)
 				ctorScope["this"] = uo
 				ctorScope["__current_class"] = cls
 				if matchedCtor != nil {
@@ -1607,6 +1609,7 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 		}
 		ctorScope["__method_params"] = methodParams
 		ctorScope["__script_locals"] = make(map[string]bool)
+		registerScopeMapR91(budget, ctorScope)
 		ctxOp := ""
 		if err := execBlock(sourceMap, body, ctorScope, &ctxOp, budget); err != nil && !errors.Is(err, errPainlessReturn) {
 			return err
@@ -1701,6 +1704,7 @@ func evalUserClassMethodWithArgsPainless(uo *painlessUserObject, targetCls *pain
 	}
 	mScope["__method_params"] = methodParams
 	mScope["__script_locals"] = make(map[string]bool)
+	registerScopeMapR91(budget, mScope)
 	ctxOp := ""
 	err := execBlock(sourceMap, fn.body, mScope, &ctxOp, budget)
 	if err != nil && !errors.Is(err, errPainlessReturn) {

@@ -1667,6 +1667,15 @@ func geomIntersectsSimpleBoxR64(g parsedGeomR64, topLat, leftLon, botLat, rightL
 			}
 		}
 		return false
+	case geomCircleR64:
+		env := parsedGeomR64{
+			kind:     geomEnvelopeR64,
+			topLat:   topLat,
+			leftLon:  leftLon,
+			botLat:   botLat,
+			rightLon: rightLon,
+		}
+		return circleIntersectsGeomR90(g, env, true)
 	}
 	return false
 }
@@ -1728,6 +1737,22 @@ func circleContainsGeomR90(circle, inner parsedGeomR64, isGeo bool) bool {
 	return true
 }
 
+func pointToSegmentDist2DR91(py, px, ay, ax, by, bx float64) float64 {
+	dx := bx - ax
+	dy := by - ay
+	denom := dx*dx + dy*dy
+	if denom == 0 {
+		return math.Hypot(px-ax, py-ay)
+	}
+	t := ((px-ax)*dx + (py-ay)*dy) / denom
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
+}
+
 func circleIntersectsGeomR90(circle, other parsedGeomR64, isGeo bool) bool {
 	if other.kind == geomCircleR64 {
 		var d float64
@@ -1749,13 +1774,43 @@ func circleIntersectsGeomR90(circle, other parsedGeomR64, isGeo bool) bool {
 			return true
 		}
 	}
-	if other.kind == geomEnvelopeR64 {
+	switch other.kind {
+	case geomEnvelopeR64:
 		clLat := math.Max(other.botLat, math.Min(circle.pt[0], other.topLat))
 		clLon := math.Max(other.leftLon, math.Min(circle.pt[1], other.rightLon))
 		return circleContainsPointR90(circle, [2]float64{clLat, clLon}, false)
-	}
-	if other.kind == geomPolygonR64 && pointInPolygonR64(circle.pt[0], circle.pt[1], other.outer, other.holes) {
-		return true
+	case geomLineR64:
+		for i := 0; i < len(other.line)-1; i++ {
+			a, b := other.line[i], other.line[i+1]
+			if pointToSegmentDist2DR91(circle.pt[0], circle.pt[1], a[0], a[1], b[0], b[1]) <= circle.radiusMeters {
+				return true
+			}
+		}
+	case geomPolygonR64:
+		if pointInPolygonR64(circle.pt[0], circle.pt[1], other.outer, other.holes) {
+			return true
+		}
+		checkRing := func(ring [][2]float64) bool {
+			n := len(ring)
+			if n < 2 {
+				return false
+			}
+			for i := 0; i < n; i++ {
+				a, b := ring[i], ring[(i+1)%n]
+				if pointToSegmentDist2DR91(circle.pt[0], circle.pt[1], a[0], a[1], b[0], b[1]) <= circle.radiusMeters {
+					return true
+				}
+			}
+			return false
+		}
+		if checkRing(other.outer) {
+			return true
+		}
+		for _, hole := range other.holes {
+			if checkRing(hole) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -1855,6 +1910,9 @@ func geomIntersectsQueryShapeR64(docGeom, queryGeom parsedGeomR64) bool {
 }
 
 func minDistanceMetersFromGeomR64(g parsedGeomR64, qLat, qLon float64) float64 {
+	if g.kind == geomCircleR64 {
+		return math.Max(0, haversineDistanceMeters(g.pt[0], g.pt[1], qLat, qLon)-g.radiusMeters)
+	}
 	if geomIntersectsSimpleBoxR64(g, qLat+1e-9, qLon-1e-9, qLat-1e-9, qLon+1e-9) {
 		return 0
 	}
@@ -3150,8 +3208,26 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 			return geomBoxContainsGeomR64(inner, container.topLat, container.leftLon, container.botLat, container.rightLon)
 		case geomPolygonR64:
 			if inner.kind == geomCircleR64 {
-				return pointInPolygonR64(inner.pt[0], inner.pt[1], container.outer, container.holes) &&
-					!circleIntersectsGeomR90(inner, parsedGeomR64{kind: geomLineR64, line: append(append([][2]float64(nil), container.outer...), container.outer[0])}, isGeo)
+				if !pointInPolygonR64(inner.pt[0], inner.pt[1], container.outer, container.holes) {
+					return false
+				}
+				if len(container.outer) >= 2 && circleIntersectsGeomR90(inner, parsedGeomR64{kind: geomLineR64, line: append(append([][2]float64(nil), container.outer...), container.outer[0])}, isGeo) {
+					return false
+				}
+				for _, hole := range container.holes {
+					if len(hole) >= 2 {
+						closedHole := append(append([][2]float64(nil), hole...), hole[0])
+						if circleIntersectsGeomR90(inner, parsedGeomR64{kind: geomLineR64, line: closedHole}, isGeo) {
+							return false
+						}
+					}
+					for _, hv := range hole {
+						if circleContainsPointR90(inner, hv, isGeo) {
+							return false
+						}
+					}
+				}
+				return true
 			}
 			vs := inner.vertices()
 			if len(vs) == 0 {
@@ -3160,6 +3236,54 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 			for _, v := range vs {
 				if !pointInPolygonR64(v[0], v[1], container.outer, container.holes) {
 					return false
+				}
+			}
+			ringEdgesCross := func(a, b [2]float64, ring [][2]float64) bool {
+				n := len(ring)
+				for i := 0; i < n; i++ {
+					p1, p2 := ring[i], ring[(i+1)%n]
+					if segmentsIntersect2DR64(a[1], a[0], b[1], b[0], p1[1], p1[0], p2[1], p2[0]) {
+						return true
+					}
+				}
+				return false
+			}
+			var innerEdges [][2][2]float64
+			switch inner.kind {
+			case geomLineR64:
+				for i := 0; i < len(inner.line)-1; i++ {
+					innerEdges = append(innerEdges, [2][2]float64{inner.line[i], inner.line[i+1]})
+				}
+			case geomPolygonR64:
+				for i := 0; i < len(inner.outer); i++ {
+					innerEdges = append(innerEdges, [2][2]float64{inner.outer[i], inner.outer[(i+1)%len(inner.outer)]})
+				}
+			case geomEnvelopeR64:
+				ev := inner.vertices()
+				for i := 0; i < len(ev); i++ {
+					innerEdges = append(innerEdges, [2][2]float64{ev[i], ev[(i+1)%len(ev)]})
+				}
+			}
+			for _, e := range innerEdges {
+				if ringEdgesCross(e[0], e[1], container.outer) {
+					return false
+				}
+				for _, hole := range container.holes {
+					if ringEdgesCross(e[0], e[1], hole) {
+						return false
+					}
+				}
+			}
+			if inner.kind == geomPolygonR64 || inner.kind == geomEnvelopeR64 {
+				for _, hole := range container.holes {
+					for _, hv := range hole {
+						if inner.kind == geomPolygonR64 && pointInPolygonR64(hv[0], hv[1], inner.outer, inner.holes) {
+							return false
+						}
+						if inner.kind == geomEnvelopeR64 && hv[0] >= inner.botLat && hv[0] <= inner.topLat && hv[1] >= inner.leftLon && hv[1] <= inner.rightLon {
+							return false
+						}
+					}
 				}
 			}
 			return true

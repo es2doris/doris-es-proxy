@@ -176,10 +176,11 @@ func (t *Transpiler) compileSearchAfterPredicate(sorts []esast.SortSpec, after [
 			return scriptExpr, val, missingSQL != "", missSample
 		default:
 			_, b := t.resolveSortFieldAndBinding(field, effectiveSorts[idx].Entry.Nested)
+			effDT := effectiveDorisScalarType(b)
 			rawSortType := effectiveSorts[idx].Entry.Type
 			effType := effectiveSortESType(b, rawSortType, effectiveSorts[idx].Entry.NumericType)
 			missSample, missingSQL := t.resolveSortMissing(effectiveSorts[idx], b)
-			if effType == "boolean" || b.DorisType == schema.DorisBoolean {
+			if effType == "boolean" || effDT == schema.DorisBoolean {
 				if bv, ok := normalizeBooleanQueryValue(val); ok {
 					val = bv
 				}
@@ -217,9 +218,9 @@ func (t *Transpiler) compileSearchAfterPredicate(sorts []esast.SortSpec, after [
 					}
 				}
 			} else if strVal, ok := val.(string); ok {
-				if b.EffectiveLowercase(true) && effType != "date" && effType != "date_nanos" && b.DorisType != schema.DorisBigInt && b.DorisType != schema.DorisLargeInt && b.DorisType != schema.DorisInt && b.DorisType != schema.DorisDouble {
+				if b.EffectiveLowercase(true) && effType != "date" && effType != "date_nanos" && effDT != schema.DorisBigInt && effDT != schema.DorisLargeInt && effDT != schema.DorisInt && effDT != schema.DorisDouble {
 					val = strings.ToLower(strVal)
-				} else if effType == "date" || (effType == "" && b.DorisType == schema.DorisBigInt) {
+				} else if effType == "date" || (effType == "" && effDT == schema.DorisBigInt) {
 					effFormat := effectiveSorts[idx].Entry.Format
 					if effFormat == "" {
 						effFormat = b.Format
@@ -227,7 +228,7 @@ func (t *Transpiler) compileSearchAfterPredicate(sorts []esast.SortSpec, after [
 					if ms, ok := schema.ParseESDateWithFormatToEpochMillis(strVal, effFormat, time.Now().UTC()); ok {
 						val = ms
 					}
-				} else if b.DorisType == schema.DorisBigInt || b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisInt {
+				} else if effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt {
 					if iv, err := strconv.ParseInt(strings.TrimSpace(strVal), 10, 64); err == nil {
 						val = iv
 					} else if b.ESType == "unsigned_long" {
@@ -235,7 +236,7 @@ func (t *Transpiler) compileSearchAfterPredicate(sorts []esast.SortSpec, after [
 							val = uv
 						}
 					}
-				} else if b.DorisType == schema.DorisDouble {
+				} else if effDT == schema.DorisDouble {
 					if fv, err := strconv.ParseFloat(strings.TrimSpace(strVal), 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
 						val = fv
 					}

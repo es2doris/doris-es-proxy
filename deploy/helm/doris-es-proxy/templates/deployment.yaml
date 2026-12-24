@@ -71,7 +71,7 @@ spec:
           {{- $dorisHTTP := .Values.doris.httpEndpoint | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") .Values.doris.feHost (int .Values.doris.httpPort)) }}
           args:
             - "--listen=:{{ .Values.service.targetPort | default 9200 }}"
-            - "--doris-http={{ $dorisHTTP }}"
+            - {{ printf "--doris-http=%s" $dorisHTTP | quote }}
             - {{ printf "--doris-db=%s" .Values.doris.database | quote }}
             - {{ printf "--doris-user=%s" .Values.doris.user | quote }}
             {{- if .Values.shutdownTimeout }}
@@ -112,10 +112,10 @@ spec:
             - "--doris-auto-partition-interval={{ .Values.doris.autoPartitionInterval }}"
             {{- end }}
             {{- if .Values.doris.autoPartitionColumn }}
-            - "--doris-auto-partition-column={{ .Values.doris.autoPartitionColumn }}"
+            - {{ printf "--doris-auto-partition-column=%s" .Values.doris.autoPartitionColumn | quote }}
             {{- end }}
             {{- if .Values.doris.esVersion }}
-            - "--es-version={{ .Values.doris.esVersion }}"
+            - {{ printf "--es-version=%s" .Values.doris.esVersion | quote }}
             {{- end }}
             {{- if .Values.doris.esDistribution }}
             - "--es-distribution={{ .Values.doris.esDistribution }}"
@@ -288,7 +288,7 @@ spec:
               exec:
                 command: ["/doris-es-proxy", "sleep", "{{ int .Values.lifecycle.preStopSleepSeconds }}s"]
           {{- end }}
-          {{- $mountDefaultTLS := and .Values.tls.enabled (or (ne (.Values.tls.existingSecret | default "") "") (hasPrefix "/etc/doris-es-proxy/tls" (.Values.tls.certFile | default "")) (hasPrefix "/etc/doris-es-proxy/tls" (.Values.tls.keyFile | default ""))) }}
+          {{- $mountDefaultTLS := and .Values.tls.enabled (or (ne (.Values.tls.existingSecret | default "") "") (hasPrefix "/etc/doris-es-proxy/tls/" (.Values.tls.certFile | default "")) (hasPrefix "/etc/doris-es-proxy/tls/" (.Values.tls.keyFile | default ""))) }}
           {{- if or $mountDefaultTLS .Values.extraVolumeMounts }}
           volumeMounts:
             {{- if $mountDefaultTLS }}

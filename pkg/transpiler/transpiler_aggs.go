@@ -185,7 +185,7 @@ func (t *Transpiler) appendAggBranches(
 				size = capSz
 			}
 			useSemiJoin := !spec.IsSignificantTerms() && !t.Opts.MultiIndex && simpleOrder && !hasChildPipeline &&
-				termsSpec.MissingOrder == "" && termsSpec.ValueType == ""
+				termsSpec.MissingOrder == "" && termsSpec.ValueType == "" && !termsSpec.MissingBucket
 			semiJoinLimit := size
 			effTermsSize := termsSpec.Size
 			if effTermsSize <= 0 {
@@ -2031,8 +2031,11 @@ func (t *Transpiler) appendAggBranches(
 					}
 					fromSource, rWhere, countExpr = compileHistogramRangeBucketSQLR65("`base_matched`", hArrExpr, "`_ht`", "`_helem`", hVal, fromLit, toLit)
 				} else if isArray {
+					isLargeIntArr := b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray)
 					elemExpr := "TRY_CAST(_x AS DOUBLE)"
-					if b.ESType == "date_nanos" {
+					if b.ESType == "unsigned_long" || isLargeIntArr {
+						elemExpr = "TRY_CAST(_x AS LARGEINT)"
+					} else if b.ESType == "date_nanos" {
 						elemExpr = "(TRY_CAST(_x AS DOUBLE) / 1000000.0)"
 					}
 					if rngSpec.Script != nil {
@@ -2047,13 +2050,13 @@ func (t *Transpiler) appendAggBranches(
 					if rng.To != nil {
 						elemConds = append(elemConds, fmt.Sprintf("%s < %s", elemExpr, quoteValue(t.coerceRangeAggBoundWithNow(effRField, rngSpec, rng.To, now))))
 					}
-					arrExpr := fmt.Sprintf("`%s`", arrCol)
+					arrExpr := typedEmptyArrayIfNullR91(b, fmt.Sprintf("`%s`", arrCol))
 					if rngSpec.Missing != nil {
 						if mu, okU := t.resolveUnsignedLongRangeAggMissingExact(effRField, rngSpec); okU {
-							missArrLit := fmt.Sprintf("CAST([CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", strconv.FormatUint(mu, 10))
+							missArrLit := typedRangeMissingArraySQLR91(b, false, strconv.FormatUint(mu, 10), true)
 							arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, missArrLit, arrCol)
 						} else if mf, ok := t.resolveRangeAggMissingFloat(effRField, rngSpec, now); ok {
-							missArrLit := fmt.Sprintf("[%s]", strconv.FormatFloat(mf, 'f', -1, 64))
+							missArrLit := typedRangeMissingArraySQLR91(b, false, strconv.FormatFloat(mf, 'f', -1, 64), false)
 							arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, missArrLit, arrCol)
 						}
 					}
@@ -2163,6 +2166,7 @@ func (t *Transpiler) appendAggBranches(
 			var sortExprs []string
 			var sortDescs []bool
 			var sortNumerics []bool
+			var sortMeta []compositeAfterSourceMetaR91
 			var sortComparables []bool
 			var notNullConds []string
 			var srcNames []string
@@ -2210,7 +2214,7 @@ func (t *Transpiler) appendAggBranches(
 						effDT := effectiveDorisScalarType(b)
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.Terms.Order)
 						isNumOrDate := effDT == schema.DorisBigInt || effDT == schema.DorisLargeInt || effDT == schema.DorisInt || effDT == schema.DorisDouble || effDT == schema.DorisDateTimeV2 || b.ESType == "date" || b.ESType == "date_nanos"
-						isNonPushable := b.ESType == "ip" || b.ESType == "version" || b.ESType == "unsigned_long" || effDT == schema.DorisLargeInt || srcSpec.Terms.Script != nil || srcSpec.Terms.MissingOrder != ""
+						isNonPushable := b.ESType == "ip" || b.ESType == "version" || b.ESType == "unsigned_long" || effDT == schema.DorisLargeInt || srcSpec.Terms.Script != nil || srcSpec.Terms.MissingOrder != "" || strings.TrimSpace(srcSpec.Terms.ValueType) != ""
 						if isNonPushable || srcSpec.Terms.Missing != nil || srcSpec.Terms.MissingBucket {
 							hasHistogramSrc = true
 						}
@@ -2248,11 +2252,16 @@ func (t *Transpiler) appendAggBranches(
 						} else {
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
+						effFmt := srcSpec.Terms.Format
+						if effFmt == "" {
+							effFmt = b.Format
+						}
 						colExprs = append(colExprs, expr)
 						sortExprs = append(sortExprs, sortExpr)
 						sortDescs = append(sortDescs, isDesc)
 						sortNumerics = append(sortNumerics, isNumOrDate && !isNonPushable)
 						sortComparables = append(sortComparables, !isNonPushable && !hasMiss)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{esType: b.ESType, format: effFmt})
 						srcNames = append(srcNames, sk)
 					case srcSpec.DateHistogram != nil:
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.DateHistogram.Order)
@@ -2296,11 +2305,16 @@ func (t *Transpiler) appendAggBranches(
 						} else {
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
+						effDHFmt := srcSpec.DateHistogram.Format
+						if effDHFmt == "" {
+							effDHFmt = dhB.Format
+						}
 						colExprs = append(colExprs, expr)
 						sortExprs = append(sortExprs, sortExpr)
 						sortDescs = append(sortDescs, isDesc)
 						sortNumerics = append(sortNumerics, true)
 						sortComparables = append(sortComparables, srcSpec.DateHistogram.Script == nil && !hasMiss)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{esType: "date", format: effDHFmt, timeZone: srcSpec.DateHistogram.TimeZone})
 						srcNames = append(srcNames, sk)
 					case srcSpec.Histogram != nil:
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.Histogram.Order)
@@ -2355,6 +2369,7 @@ func (t *Transpiler) appendAggBranches(
 						sortDescs = append(sortDescs, isDesc)
 						sortNumerics = append(sortNumerics, true)
 						sortComparables = append(sortComparables, srcSpec.Histogram.Script == nil && !hasMiss)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{})
 						srcNames = append(srcNames, sk)
 					case srcSpec.GeotileGrid != nil:
 						hasHistogramSrc = true
@@ -2375,6 +2390,7 @@ func (t *Transpiler) appendAggBranches(
 						sortDescs = append(sortDescs, isDesc)
 						sortNumerics = append(sortNumerics, false)
 						sortComparables = append(sortComparables, false)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{})
 						srcNames = append(srcNames, sk)
 					}
 				}
@@ -2430,9 +2446,10 @@ func (t *Transpiler) appendAggBranches(
 						}
 						afterCursor := strings.Join(afterParts, "\x1f")
 						wCond = fmt.Sprintf("(%s) AND (%s > %s)", wCond, bucketKeyExpr, quoteStr(afterCursor))
-					} else if tuplePred, okTuple := buildCompositeTypedTupleAfterSQLR79(srcNames, sortExprs, sortNumerics, sortDescs, spec.Composite.After); okTuple {
+					} else if tuplePred, okTuple := buildCompositeTypedTupleAfterSQLR79(srcNames, sortExprs, sortNumerics, sortDescs, spec.Composite.After, sortMeta); okTuple {
 						wCond = fmt.Sprintf("(%s) AND (%s)", wCond, tuplePred)
 					} else {
+						hasHistogramSrc = true
 						size = t.maxAggBuckets()
 					}
 				}
@@ -2646,6 +2663,9 @@ func (t *Transpiler) appendAggBranches(
 				havingClause = fmt.Sprintf(" HAVING %s >= %d", mtCountExpr, *spec.MultiTerms.MinDocCount)
 			}
 			orderBySQL, needsPostSort := compileMultiTermsOrderByR65(spec.MultiTerms.Order)
+			if t.multiTermsNeedsPostSortR91(spec.MultiTerms.Terms, nil) {
+				needsPostSort = true
+			}
 			effSize := size
 			if (needsPostSort || t.Opts.MultiIndex) && t.maxAggBuckets() > effSize {
 				effSize = t.maxAggBuckets()
@@ -4325,8 +4345,11 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 					subFrom, rWhere, subCountExpr = compileHistogramRangeBucketSQLR65(fromClause, hArrExpr, subTableAlias, subElemAlias, hVal, fromLit, toLit)
 				} else if isArray || isNestedMultiVal {
+					isLargeIntArr := !isNestedMultiVal && b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray)
 					elemExpr := "TRY_CAST(_x AS DOUBLE)"
-					if b.ESType == "date_nanos" {
+					if b.ESType == "unsigned_long" || isLargeIntArr {
+						elemExpr = "TRY_CAST(_x AS LARGEINT)"
+					} else if b.ESType == "date_nanos" {
 						elemExpr = "(TRY_CAST(_x AS DOUBLE) / 1000000.0)"
 					}
 					if rngSpec.Script != nil {
@@ -4341,23 +4364,29 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					if rng.To != nil {
 						elemConds = append(elemConds, fmt.Sprintf("%s < %s", elemExpr, quoteValue(t.coerceRangeAggBoundWithNow(effRField, rngSpec, rng.To, now))))
 					}
-					arrExpr := fmt.Sprintf("`%s`", arrCol)
+					var arrExpr string
 					if isNestedMultiVal {
 						rawCol := t.sqlColumnRef(effRField, true, nctx)
-						arrExpr = fmt.Sprintf("TRY_CAST(%s AS ARRAY<STRING>)", rawCol)
+						arrExpr = fmt.Sprintf("IFNULL(TRY_CAST(%s AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>))", rawCol)
 						if rngSpec.Missing != nil {
 							if mu, okU := t.resolveUnsignedLongRangeAggMissingExact(effRField, rngSpec); okU {
-								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR array_size(TRY_CAST(%s AS ARRAY<STRING>)) = 0 THEN [%s] ELSE TRY_CAST(%s AS ARRAY<STRING>) END", rawCol, rawCol, quoteStr(strconv.FormatUint(mu, 10)), rawCol)
+								missArrLit := typedRangeMissingArraySQLR91(b, true, strconv.FormatUint(mu, 10), true)
+								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR array_size(TRY_CAST(%s AS ARRAY<STRING>)) = 0 THEN %s ELSE TRY_CAST(%s AS ARRAY<STRING>) END", rawCol, rawCol, missArrLit, rawCol)
 							} else if mf, ok := t.resolveRangeAggMissingFloat(effRField, rngSpec, now); ok {
-								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR array_size(TRY_CAST(%s AS ARRAY<STRING>)) = 0 THEN [%s] ELSE TRY_CAST(%s AS ARRAY<STRING>) END", rawCol, rawCol, strconv.FormatFloat(mf, 'f', -1, 64), rawCol)
+								missArrLit := typedRangeMissingArraySQLR91(b, true, strconv.FormatFloat(mf, 'f', -1, 64), false)
+								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR array_size(TRY_CAST(%s AS ARRAY<STRING>)) = 0 THEN %s ELSE TRY_CAST(%s AS ARRAY<STRING>) END", rawCol, rawCol, missArrLit, rawCol)
 							}
 						}
-					} else if rngSpec.Missing != nil {
-						if mu, okU := t.resolveUnsignedLongRangeAggMissingExact(effRField, rngSpec); okU {
-							missArrLit := fmt.Sprintf("CAST([CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", strconv.FormatUint(mu, 10))
-							arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, missArrLit, arrCol)
-						} else if mf, ok := t.resolveRangeAggMissingFloat(effRField, rngSpec, now); ok {
-							arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN [%s] ELSE `%s` END", arrCol, arrCol, strconv.FormatFloat(mf, 'f', -1, 64), arrCol)
+					} else {
+						arrExpr = typedEmptyArrayIfNullR91(b, fmt.Sprintf("`%s`", arrCol))
+						if rngSpec.Missing != nil {
+							if mu, okU := t.resolveUnsignedLongRangeAggMissingExact(effRField, rngSpec); okU {
+								missArrLit := typedRangeMissingArraySQLR91(b, false, strconv.FormatUint(mu, 10), true)
+								arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, missArrLit, arrCol)
+							} else if mf, ok := t.resolveRangeAggMissingFloat(effRField, rngSpec, now); ok {
+								missArrLit := typedRangeMissingArraySQLR91(b, false, strconv.FormatFloat(mf, 'f', -1, 64), false)
+								arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, missArrLit, arrCol)
+							}
 						}
 					}
 					if len(elemConds) == 0 {
@@ -4594,6 +4623,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			var sortExprs []string
 			var sortNumerics []bool
 			var sortDescs []bool
+			var sortMeta []compositeAfterSourceMetaR91
 			hasHistogramSrc := false
 			needsTypedOrDescOrder := false
 			var notNullConds []string
@@ -4638,7 +4668,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 						_, b := t.resolveFieldInNestedCtx(effField, true, nctx)
 						effDT := effectiveDorisScalarType(b)
-						isNonPushable := b.ESType == "ip" || b.ESType == "version" || b.ESType == "unsigned_long" || effDT == schema.DorisLargeInt || srcSpec.Terms.Script != nil || srcSpec.Terms.MissingOrder != ""
+						isNonPushable := b.ESType == "ip" || b.ESType == "version" || b.ESType == "unsigned_long" || effDT == schema.DorisLargeInt || srcSpec.Terms.Script != nil || srcSpec.Terms.MissingOrder != "" || strings.TrimSpace(srcSpec.Terms.ValueType) != ""
 						hasMiss := srcSpec.Terms.Missing != nil || srcSpec.Terms.MissingBucket
 						if isNonPushable || hasMiss {
 							hasHistogramSrc = true
@@ -4668,6 +4698,10 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						} else {
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
+						effFmt := srcSpec.Terms.Format
+						if effFmt == "" {
+							effFmt = b.Format
+						}
 						colExprs = append(colExprs, expr)
 						srcNames = append(srcNames, sk)
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.Terms.Order)
@@ -4676,20 +4710,17 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 							needsTypedOrDescOrder = true
 						}
 						if isNum {
-							if strings.HasPrefix(col, "`_scomp_el_") {
-								if effDT == schema.DorisBigInt || effDT == schema.DorisInt || effDT == schema.DorisDateTimeV2 || b.ESType == "date" || b.ESType == "date_nanos" {
-									sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS BIGINT)", col))
-								} else {
-									sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", col))
-								}
+							if effDT == schema.DorisBigInt || effDT == schema.DorisInt || effDT == schema.DorisDateTimeV2 || b.ESType == "date" || b.ESType == "date_nanos" {
+								sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS BIGINT)", expr))
 							} else {
-								sortExprs = append(sortExprs, t.sqlNumericColumnRef(effField, nctx))
+								sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr))
 							}
 						} else {
 							sortExprs = append(sortExprs, expr)
 						}
 						sortNumerics = append(sortNumerics, isNum)
 						sortDescs = append(sortDescs, isDesc)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{esType: b.ESType, format: effFmt})
 					case srcSpec.DateHistogram != nil:
 						hasMiss := srcSpec.DateHistogram.Missing != nil || srcSpec.DateHistogram.MissingBucket
 						if srcSpec.DateHistogram.Script != nil || hasMiss || srcSpec.DateHistogram.MissingOrder != "" {
@@ -4730,12 +4761,17 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						} else {
 							notNullConds = append(notNullConds, fmt.Sprintf("%s IS NOT NULL", col))
 						}
+						effDHFmt := srcSpec.DateHistogram.Format
+						if effDHFmt == "" {
+							effDHFmt = dhB.Format
+						}
 						colExprs = append(colExprs, expr)
 						srcNames = append(srcNames, sk)
 						isDesc := compositeSourceOrderIsDescR79(srcSpec.DateHistogram.Order)
 						sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS BIGINT)", expr))
 						sortNumerics = append(sortNumerics, true)
 						sortDescs = append(sortDescs, isDesc)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{esType: "date", format: effDHFmt, timeZone: srcSpec.DateHistogram.TimeZone})
 						needsTypedOrDescOrder = true
 					case srcSpec.Histogram != nil:
 						interval := srcSpec.Histogram.Interval
@@ -4788,6 +4824,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						sortExprs = append(sortExprs, fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", expr))
 						sortNumerics = append(sortNumerics, true)
 						sortDescs = append(sortDescs, isDesc)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{})
 					case srcSpec.GeotileGrid != nil:
 						hasHistogramSrc = true
 						prec := 7
@@ -4810,6 +4847,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						sortExprs = append(sortExprs, expr)
 						sortNumerics = append(sortNumerics, false)
 						sortDescs = append(sortDescs, isDesc)
+						sortMeta = append(sortMeta, compositeAfterSourceMetaR91{})
 					}
 				}
 			}
@@ -4846,8 +4884,10 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 				}
 				if !hasHistogramSrc && !hasPartialNullAfter && len(subSpec.Composite.After) > 0 {
-					if tuplePred, okTuple := buildCompositeTypedTupleAfterSQLR79(srcNames, sortExprs, sortNumerics, sortDescs, subSpec.Composite.After); okTuple {
+					if tuplePred, okTuple := buildCompositeTypedTupleAfterSQLR79(srcNames, sortExprs, sortNumerics, sortDescs, subSpec.Composite.After, sortMeta); okTuple {
 						subWhere = fmt.Sprintf("(%s) AND (%s)", subWhere, tuplePred)
+					} else {
+						hasHistogramSrc = true
 					}
 				}
 				compCountExpr := "COUNT(*)"
@@ -5225,11 +5265,11 @@ func resolveSimpleTermsOrderR90(termsSpec *esast.TermsAggSpec, b schema.FieldBin
 		}
 		switch strings.ToLower(strings.TrimSpace(b.ESType)) {
 		case "unsigned_long":
-			return "TRY_CAST(`_bucket_key` AS LARGEINT) " + dir + ", `_bucket_key` " + dir
+			return "TRY_CAST(`_bucket_key` AS LARGEINT) " + dir + " NULLS LAST, `_bucket_key` " + dir
 		case "byte", "short", "integer", "long", "date", "date_nanos":
-			return "TRY_CAST(`_bucket_key` AS BIGINT) " + dir + ", `_bucket_key` " + dir
+			return "TRY_CAST(`_bucket_key` AS BIGINT) " + dir + " NULLS LAST, `_bucket_key` " + dir
 		default:
-			return "TRY_CAST(`_bucket_key` AS DOUBLE) " + dir + ", `_bucket_key` " + dir
+			return "TRY_CAST(`_bucket_key` AS DOUBLE) " + dir + " NULLS LAST, `_bucket_key` " + dir
 		}
 	}
 	defaultOrder := "`_doc_count` DESC, " + keyOrderForDir("ASC")
@@ -5298,11 +5338,6 @@ func resolveSimpleTermsOrderR90(termsSpec *esast.TermsAggSpec, b schema.FieldBin
 	return strings.Join(parts, ", "), true
 }
 
-func resolveSimpleTermsOrderSQLR79(termsSpec *esast.TermsAggSpec, b schema.FieldBinding) string {
-	sql, _ := resolveSimpleTermsOrderR90(termsSpec, b)
-	return sql
-}
-
 func extractSimpleTermsFilterValuesR79(tie *esast.TermsIncludeExclude, b schema.FieldBinding, fieldPath string) ([]string, bool) {
 	if tie == nil || len(tie.Values) == 0 {
 		return nil, false
@@ -5345,11 +5380,6 @@ func (t *Transpiler) effectiveTermsMinDocCountSQLR80(termsSpec *esast.TermsAggSp
 		return *termsSpec.MinDocCount
 	}
 	return 1
-}
-
-func termsOrderIsSimpleCountOrKeyR80(termsSpec *esast.TermsAggSpec) bool {
-	_, isSimple := resolveSimpleTermsOrderR90(termsSpec, schema.FieldBinding{})
-	return isSimple
 }
 
 func specHasChildBucketPipelineAggR80(subAggs map[string]esast.AggSpec) bool {
@@ -5447,7 +5477,75 @@ func formatCompositeAfterKeywordValR79(av any) string {
 	return fmt.Sprintf("%v", av)
 }
 
-func formatCompositeAfterNumericLiteralR79(av any) (string, bool) {
+type compositeAfterSourceMetaR91 struct {
+	esType   string
+	format   string
+	timeZone string
+}
+
+func isCompositeAfterUTCOrEmptyTZR91(tz string) bool {
+	trimmed := strings.TrimSpace(tz)
+	if trimmed == "" || strings.EqualFold(trimmed, "Z") || strings.EqualFold(trimmed, "UTC") {
+		return true
+	}
+	if _, offMs, _, err := esast.ParseESTimeZone(trimmed); err == nil {
+		return offMs == 0
+	}
+	return false
+}
+
+func typedEmptyArrayIfNullR91(b schema.FieldBinding, arrExpr string) string {
+	if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
+		return fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<LARGEINT>))", arrExpr)
+	}
+	if b.DorisType == schema.DorisFloatArray {
+		return fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<FLOAT>))", arrExpr)
+	}
+	return fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<STRING>))", arrExpr)
+}
+
+func typedRangeMissingArraySQLR91(b schema.FieldBinding, isNestedMultiVal bool, valStr string, isUnsignedExact bool) string {
+	if !isNestedMultiVal && b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
+		if isUnsignedExact {
+			return fmt.Sprintf("CAST([CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", valStr)
+		}
+		return fmt.Sprintf("CAST([TRY_CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", valStr)
+	}
+	if !isNestedMultiVal && b.DorisType == schema.DorisFloatArray {
+		return fmt.Sprintf("CAST([CAST(%s AS FLOAT)] AS ARRAY<FLOAT>)", valStr)
+	}
+	return fmt.Sprintf("CAST([%s] AS ARRAY<STRING>)", quoteStr(valStr))
+}
+
+func (t *Transpiler) multiTermsNeedsPostSortR91(mtTerms []esast.MultiTermTermSpec, nctx *nestedCtx) bool {
+	if len(mtTerms) > 1 {
+		return true
+	}
+	for _, mt := range mtTerms {
+		vt := strings.ToLower(strings.TrimSpace(mt.ValueType))
+		if vt != "" && vt != "string" && vt != "keyword" && vt != "text" && vt != "boolean" {
+			return true
+		}
+		_, b := t.resolveFieldInNestedCtx(mt.Field, true, nctx)
+		switch strings.ToLower(strings.TrimSpace(b.ESType)) {
+		case "byte", "short", "integer", "long", "unsigned_long",
+			"float", "half_float", "scaled_float", "double",
+			"date", "date_nanos", "ip", "version":
+			return true
+		}
+		switch effectiveDorisScalarType(b) {
+		case schema.DorisInt, schema.DorisBigInt, schema.DorisLargeInt, schema.DorisDouble:
+			return true
+		}
+	}
+	return false
+}
+
+func formatCompositeAfterNumericLiteralR79(av any, metas ...compositeAfterSourceMetaR91) (string, bool) {
+	var meta compositeAfterSourceMetaR91
+	if len(metas) > 0 {
+		meta = metas[0]
+	}
 	switch tv := av.(type) {
 	case json.Number:
 		if f, err := tv.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
@@ -5474,7 +5572,16 @@ func formatCompositeAfterNumericLiteralR79(av any) (string, bool) {
 		if f, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			return strconv.FormatFloat(f, 'f', -1, 64), true
 		}
-		if ms, ok := schema.ParseESDateWithFormatToEpochMillis(trimmed, "", time.Now().UTC()); ok {
+		if !isCompositeAfterUTCOrEmptyTZR91(meta.timeZone) {
+			return "", false
+		}
+		if strings.EqualFold(meta.esType, "date_nanos") {
+			if ns, ok := schema.ParseESDateWithFormatToEpochNanos(trimmed, meta.format, time.Now().UTC()); ok {
+				return strconv.FormatInt(ns, 10), true
+			}
+			return "", false
+		}
+		if ms, ok := schema.ParseESDateWithFormatToEpochMillis(trimmed, meta.format, time.Now().UTC()); ok {
 			return strconv.FormatInt(ms, 10), true
 		}
 	}
@@ -5487,9 +5594,14 @@ func buildCompositeTypedTupleAfterSQLR79(
 	sortNumerics []bool,
 	sortDescs []bool,
 	after map[string]any,
+	sortMetas ...[]compositeAfterSourceMetaR91,
 ) (string, bool) {
 	if len(srcNames) == 0 || len(srcNames) != len(sortExprs) {
 		return "", false
+	}
+	var metas []compositeAfterSourceMetaR91
+	if len(sortMetas) > 0 {
+		metas = sortMetas[0]
 	}
 	lits := make([]string, len(srcNames))
 	for i, sn := range srcNames {
@@ -5498,7 +5610,11 @@ func buildCompositeTypedTupleAfterSQLR79(
 			return "", false
 		}
 		if sortNumerics[i] {
-			lit, ok := formatCompositeAfterNumericLiteralR79(av)
+			var meta compositeAfterSourceMetaR91
+			if i < len(metas) {
+				meta = metas[i]
+			}
+			lit, ok := formatCompositeAfterNumericLiteralR79(av, meta)
 			if !ok {
 				return "", false
 			}

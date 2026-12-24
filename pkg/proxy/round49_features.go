@@ -2139,6 +2139,47 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 			writeESError(w, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: index is missing;")
 			return
 		}
+		targetIdx, _ := reqMap["renamed_index"].(string)
+		targetIdx = strings.TrimSpace(targetIdx)
+		if targetIdx == "" {
+			targetIdx = srcIdx
+		}
+		if reason, ok := validateESIndexName(targetIdx); !ok {
+			writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", reason)
+			return
+		}
+		if s.hasAuthConfiguredR68() {
+			if !s.checkItemRBACR68(r, srcIdx, []string{"read", "manage"}) ||
+				(isRestrictedSecurityIndexR69(srcIdx) && !s.checkItemRBACR68(r, srcIdx, []string{"manage"})) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for source index [%s]", srcIdx))
+				return
+			}
+			if s.callerHasDLSOrFLSOnIndexR69(r, srcIdx) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/snapshot/restore] is forbidden for source index [%s] with DLS/FLS", srcIdx))
+				return
+			}
+			if !s.checkItemRBACR68(r, targetIdx, []string{"create_index", "manage"}) ||
+				(isRestrictedSecurityIndexR69(targetIdx) && !s.checkItemRBACR68(r, targetIdx, []string{"manage"})) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for target index [%s]", targetIdx))
+				return
+			}
+			if incAliases, _ := reqMap["include_aliases"].(bool); incAliases && rawSnapRef != nil {
+				if allA, okA := rawSnapRef["__aliases"].(map[string]any); okA {
+					if idxA, okIA := allA[srcIdx].(map[string]any); okIA {
+						for aliasName := range idxA {
+							if !s.checkItemRBACR68(r, aliasName, []string{"manage"}) {
+								writeESError(w, http.StatusForbidden, "security_exception",
+									fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", aliasName))
+								return
+							}
+						}
+					}
+				}
+			}
+		}
 		if len(snapIndices) > 0 {
 			inSnap := false
 			for _, si := range snapIndices {
@@ -2150,27 +2191,6 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 			if !inSnap {
 				writeESError(w, http.StatusNotFound, "snapshot_restore_exception",
 					fmt.Sprintf("[%s:%s] index [%s] wasn't fully snapshotted", repo, snap, srcIdx))
-				return
-			}
-		}
-		targetIdx, _ := reqMap["renamed_index"].(string)
-		targetIdx = strings.TrimSpace(targetIdx)
-		if targetIdx == "" {
-			targetIdx = srcIdx
-		}
-		if reason, ok := validateESIndexName(targetIdx); !ok {
-			writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", reason)
-			return
-		}
-		if s.hasAuthConfiguredR68() {
-			if !s.checkItemRBACR68(r, srcIdx, []string{"read", "manage"}) {
-				writeESError(w, http.StatusForbidden, "security_exception",
-					fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for source index [%s]", srcIdx))
-				return
-			}
-			if !s.checkItemRBACR68(r, targetIdx, []string{"create_index", "manage"}) {
-				writeESError(w, http.StatusForbidden, "security_exception",
-					fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for target index [%s]", targetIdx))
 				return
 			}
 		}
@@ -2318,26 +2338,54 @@ func (s *Server) handleSnapshotItemAction(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
+		if s.hasAuthConfiguredR68() {
+			incAliases := true
+			if ia, hasIA := reqMap["include_aliases"].(bool); hasIA {
+				incAliases = ia
+			}
+			for _, srcIdx := range sourceIndices {
+				tgtIdx := srcIdx
+				if renameRe != nil {
+					tgtIdx = renameRe.ReplaceAllString(srcIdx, renameReplacement)
+				}
+				if !s.checkItemRBACR68(r, srcIdx, []string{"read", "manage"}) ||
+					(isRestrictedSecurityIndexR69(srcIdx) && !s.checkItemRBACR68(r, srcIdx, []string{"manage"})) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for source index [%s]", srcIdx))
+					return
+				}
+				if s.callerHasDLSOrFLSOnIndexR69(r, srcIdx) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/snapshot/restore] is forbidden for source index [%s] with DLS/FLS", srcIdx))
+					return
+				}
+				if !s.checkItemRBACR68(r, tgtIdx, []string{"create_index", "manage"}) ||
+					(isRestrictedSecurityIndexR69(tgtIdx) && !s.checkItemRBACR68(r, tgtIdx, []string{"manage"})) {
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for target index [%s]", tgtIdx))
+					return
+				}
+				if incAliases && rawSnapRef != nil {
+					if allA, okA := rawSnapRef["__aliases"].(map[string]any); okA {
+						if idxA, okIA := allA[srcIdx].(map[string]any); okIA {
+							for aliasName := range idxA {
+								if !s.checkItemRBACR68(r, aliasName, []string{"manage"}) {
+									writeESError(w, http.StatusForbidden, "security_exception",
+										fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", aliasName))
+									return
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 		pairs, errSt, errType, errReason := s.preValidateAndResolveRestoreTargetsRound59(
 			r.Context(), repo, snap, sourceIndices, renameRe, renameReplacement,
 		)
 		if errSt != 0 {
 			writeESError(w, errSt, errType, errReason)
 			return
-		}
-		if s.hasAuthConfiguredR68() {
-			for _, pair := range pairs {
-				if !s.checkItemRBACR68(r, pair.srcIdx, []string{"read", "manage"}) {
-					writeESError(w, http.StatusForbidden, "security_exception",
-						fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for source index [%s]", pair.srcIdx))
-					return
-				}
-				if !s.checkItemRBACR68(r, pair.targetIdx, []string{"create_index", "manage"}) {
-					writeESError(w, http.StatusForbidden, "security_exception",
-						fmt.Sprintf("action [indices:admin/snapshot/restore] is unauthorized for target index [%s]", pair.targetIdx))
-					return
-				}
-			}
 		}
 		restoredIndices := make([]string, 0, len(pairs))
 		for _, pair := range pairs {

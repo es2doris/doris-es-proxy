@@ -1397,6 +1397,30 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
+	if s.hasAuthConfiguredR68() && target != "*" && target != "_all" && !strings.ContainsAny(target, "*?") {
+		if !s.checkItemRBACR68(r, target, []string{"manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [cluster:admin/opendistro/ism/policy/add] is unauthorized for index [%s]", target))
+			return
+		}
+	}
+	s.mu.RLock()
+	var targets []string
+	for idxName := range s.indices {
+		if target == "*" || target == "_all" || matchMultiWildcardWithExclusions(target, idxName) {
+			targets = append(targets, idxName)
+		}
+	}
+	sort.Strings(targets)
+	s.mu.RUnlock()
+	if s.hasAuthConfiguredR68() && len(targets) > 0 {
+		authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, target, targets, []string{"manage"})
+		if rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+		targets = authTargets
+	}
 	s.mu.Lock()
 	if isAdd {
 		if _, exists := s.ismPolicies[policyID]; !exists {
@@ -1408,13 +1432,6 @@ func (s *Server) handleISMAddRemoveR71(w http.ResponseWriter, r *http.Request, s
 	if s.ismManagedIndices == nil {
 		s.ismManagedIndices = make(map[string]map[string]any)
 	}
-	var targets []string
-	for idxName := range s.indices {
-		if target == "*" || target == "_all" || matchMultiWildcardWithExclusions(target, idxName) {
-			targets = append(targets, idxName)
-		}
-	}
-	sort.Strings(targets)
 	updated := 0
 	var persisted map[string]map[string]any
 	var removed []string

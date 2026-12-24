@@ -4445,6 +4445,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	var items []map[string]any
 	hasErrors := false
 	pendingSeqPersist := make(map[string]int64)
+	bulkRBACCache := make(map[[3]string]bool)
+	bulkDLSCache := make(map[[3]string]*esast.Query)
 
 	for opIdx, op := range ops {
 		docType := ""
@@ -4569,7 +4571,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if !s.checkItemRBACR68(r, op.Index, bulkItemPrivsR68(op.Action)) && (targetIndex == op.Index || !s.checkItemRBACR68(r, targetIndex, bulkItemPrivsR68(op.Action))) {
+		rbacKey := [3]string{op.Index, targetIndex, op.Action}
+		rbacOK, rbacCached := bulkRBACCache[rbacKey]
+		if !rbacCached {
+			privs := bulkItemPrivsR68(op.Action)
+			rbacOK = s.checkItemRBACR68(r, op.Index, privs) || (targetIndex != op.Index && s.checkItemRBACR68(r, targetIndex, privs))
+			bulkRBACCache[rbacKey] = rbacOK
+		}
+		if !rbacOK {
 			appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", targetIndex))
 			continue
 		}
@@ -4816,14 +4825,18 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		if op.Index != "" {
 			opReq = r.WithContext(withRequestedTargetCtxR71(r.Context(), op.Index))
 		}
-		var opDLSFilter *esast.Query
-		switch op.Action {
-		case "delete":
-			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"delete", "write", "manage", "all", "read"})[targetIndex]
-		case "update":
-			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create_doc", "manage", "all", "read"})[targetIndex]
-		case "index", "create":
-			opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"})[targetIndex]
+		dlsKey := [3]string{op.Index, targetIndex, op.Action}
+		opDLSFilter, dlsCached := bulkDLSCache[dlsKey]
+		if !dlsCached {
+			switch op.Action {
+			case "delete":
+				opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"delete", "write", "manage", "all", "read"})[targetIndex]
+			case "update":
+				opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create_doc", "manage", "all", "read"})[targetIndex]
+			case "index", "create":
+				opDLSFilter = s.applyDynamicDLSFiltersWithPrivsR72(opReq, []string{targetIndex}, nil, []string{"write", "index", "create", "create_doc", "auto_configure", "create_index", "manage", "all", "read"})[targetIndex]
+			}
+			bulkDLSCache[dlsKey] = opDLSFilter
 		}
 		docFoundForOCC := wasExistingBeforeOp &&
 			(opAliasFilter == nil || s.docMatchesAliasFilter(r.Context(), targetIndex, op.ID, existingBeforeOp.Source, opAliasFilter)) &&

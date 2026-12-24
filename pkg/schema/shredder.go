@@ -1812,7 +1812,7 @@ func parseAndFormatGeoPointValue(val any) (formatted string, lat, lon float64, o
 		if str == "" {
 			return "", 0, 0, false
 		}
-		if strings.HasPrefix(strings.ToUpper(str), "POINT") {
+		if len(str) >= 5 && strings.EqualFold(str[:5], "POINT") {
 			openIdx := strings.IndexByte(str, '(')
 			closeIdx := strings.LastIndexByte(str, ')')
 			if openIdx > 0 && closeIdx > openIdx && strings.TrimSpace(str[closeIdx+1:]) == "" {

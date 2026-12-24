@@ -67,13 +67,17 @@ func TestShredDocument_Preserves64BitIntegerPrecisionAndDottedNestedProps(t *tes
 func FuzzShredDocument(f *testing.F) {
 	f.Add([]byte(`{"name":"orders","deleted":false,"updatedAt":"2026-01-02T15:04:05Z","tags":[{"tagFQN":"PII.Sensitive"}]}`))
 	f.Add([]byte(`{"name":"users","updatedAt":"now-7d/d","snowflakeId":9007199254740993}`))
+	f.Add([]byte(`{"loc":"POINT Z (-73.98 40.75 12.5)","u64_arr":[18446744073709551615,0],"name":"geo"}`))
+	f.Add([]byte(`{"loc":"POINT ZM (1.0 2.0 3.0 4.0)","loc2":"ſoint (1 2)","name":"unicode"}`))
 
 	mappingJSON := []byte(`{
 		"properties": {
 			"name": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
 			"deleted": {"type": "boolean"},
 			"updatedAt": {"type": "date"},
-			"snowflakeId": {"type": "long"}
+			"snowflakeId": {"type": "long"},
+			"loc": {"type": "geo_point"},
+			"u64_arr": {"type": "unsigned_long"}
 		}
 	}`)
 	var spec esast.MappingSpec
@@ -81,6 +85,9 @@ func FuzzShredDocument(f *testing.F) {
 	idxSchema := CompileIndexSchema("es_compat", "table_search_index", &spec)
 
 	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > 8192 {
+			return
+		}
 		_, _ = ShredDocument(idxSchema, "fuzz-id", 1, false, raw)
 	})
 }

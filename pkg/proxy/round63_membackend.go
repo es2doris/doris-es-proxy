@@ -141,7 +141,138 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	if hasLateralViewAfterJoinR66Mem(sqlStr) {
 		return fmt.Errorf("errCode = 2, detailMessage = Syntax error: LATERAL VIEW cannot follow JOIN in Doris 4.1.3 Nereids")
 	}
+	// Doris 4.1.3 `score()` TopN pushdown requires exactly one ordering expression.
+	if hasMultiExprOrderByWithDorisScoreR91Mem(sqlStr) {
+		return fmt.Errorf("errCode = 2, detailMessage = TopN must have exactly one ordering expression for score() push down optimization")
+	}
 	return nil
+}
+
+func hasMultiExprOrderByWithDorisScoreR91Mem(sqlStr string) bool {
+	if !reNereidsScoreCallR65.MatchString(sqlStr) {
+		return false
+	}
+	upper := asciiUpperSQLR89(sqlStr)
+	inSingle, inDouble, inBacktick := false, false, false
+	depth := 0
+	orderByStart := -1
+	for i := 0; i < len(upper); i++ {
+		c := upper[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(upper) {
+				i++
+				continue
+			}
+			if c == '\'' {
+				if i+1 < len(upper) && upper[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(upper) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && strings.HasPrefix(upper[i:], "ORDER BY") &&
+				(i == 0 || !isIdentByteR63Mem(upper[i-1])) &&
+				(i+8 >= len(upper) || !isIdentByteR63Mem(upper[i+8])) {
+				orderByStart = i + 8
+			}
+		}
+	}
+	if orderByStart < 0 {
+		return false
+	}
+	clause := upper[orderByStart:]
+	inSingle, inDouble, inBacktick = false, false, false
+	depth = 0
+	for i := 0; i < len(clause); i++ {
+		c := clause[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(clause) {
+				i++
+				continue
+			}
+			if c == '\'' {
+				if i+1 < len(clause) && clause[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(clause) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				return true
+			}
+		default:
+			if depth == 0 && strings.HasPrefix(clause[i:], "LIMIT") &&
+				(i == 0 || !isIdentByteR63Mem(clause[i-1])) &&
+				(i+5 >= len(clause) || !isIdentByteR63Mem(clause[i+5])) {
+				return false
+			}
+		}
+	}
+	return false
 }
 
 func containsSQLArrowOutsideLiteralsR66Mem(s string) bool {
@@ -794,8 +925,38 @@ func isStrictCastRowExprCandidateR65Mem(inner string) bool {
 	return false
 }
 
+// dorisRE2ReplToGoR91 translates Doris RE2 replacement backreferences (\1..\9)
+// into Go regexp replacement syntax ($1..$9), escaping literal '$' as '$$'.
+func dorisRE2ReplToGoR91(repl string) string {
+	var b strings.Builder
+	b.Grow(len(repl) + 4)
+	for i := 0; i < len(repl); i++ {
+		c := repl[i]
+		if c == '$' {
+			b.WriteString("$$")
+			continue
+		}
+		if c == '\\' && i+1 < len(repl) {
+			next := repl[i+1]
+			if next >= '0' && next <= '9' {
+				b.WriteByte('$')
+				b.WriteByte(next)
+				i++
+				continue
+			}
+			if next == '\\' {
+				b.WriteByte('\\')
+				i++
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 func extractEnclosingArrayMapColForCastR65Mem(sqlStr string, castPos int) (string, string, bool) {
-	upperPfx := strings.ToUpper(sqlStr[:castPos])
+	upperPfx := asciiUpperSQLR89(sqlStr[:castPos])
 	bestStart := -1
 	bestLen := 0
 	for _, kw := range []string{"ARRAY_MAP(", "ARRAY_EXISTS(", "ARRAY_FILTER("} {
@@ -1216,7 +1377,7 @@ func evalColumnFuncR63MemMemoR85(row map[string]any, colExpr string, depth int, 
 	if len(colExpr) > 65536 {
 		return nil, false
 	}
-	upper := strings.ToUpper(colExpr)
+	upper := asciiUpperSQLR89(colExpr)
 
 	// 1. `TRY_CAST(expr AS TYPE)` & `CAST(expr AS DATETIMEV2(p))`
 	if strings.HasPrefix(upper, "TRY_CAST(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("TRY_CAST")) {
@@ -1357,7 +1518,8 @@ func evalColumnFuncR63MemMemoR85(row map[string]any, colExpr string, depth int, 
 			if err != nil {
 				return fmt.Sprintf("%v", sv), true
 			}
-			return re.ReplaceAllString(fmt.Sprintf("%v", sv), repl), true
+			goRepl := dorisRE2ReplToGoR91(repl)
+			return re.ReplaceAllString(fmt.Sprintf("%v", sv), goRepl), true
 		}
 		return nil, true
 	}
@@ -2131,7 +2293,7 @@ func hasNullScalarCallOperandMemoR64MemRowR85(row map[string]any, trimmed string
 			memo["sc:"+trimmed] = res
 		}
 	}()
-	upper := strings.ToUpper(trimmed)
+	upper := asciiUpperSQLR89(trimmed)
 	if strings.HasPrefix(upper, "CAST(COALESCE(") && (strings.HasSuffix(upper, ", FALSE) AS INT)") || strings.HasSuffix(upper, ", TRUE) AS INT)")) {
 		return false
 	}

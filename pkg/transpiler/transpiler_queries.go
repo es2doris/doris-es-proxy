@@ -4219,15 +4219,10 @@ func (t *Transpiler) extractNestedPrefilterWithLambda(nestedPath string, q *esas
 				}
 				if b.ESType == "ip" {
 					rawStr := fmt.Sprintf("%v", entry.Value)
-					if startNum, endNum, isCIDR := parseCIDRBounds(rawStr); isCIDR {
+					if startHex, endHex, isCIDR := parseCanonicalIPCIDRHexBounds(rawStr); isCIDR {
 						if !inLambda {
-							parts = append(parts, fmt.Sprintf("array_exists(_x -> IPV4_STRING_TO_NUM_OR_NULL(_x) >= %d AND IPV4_STRING_TO_NUM_OR_NULL(_x) <= %d, `%s`)", startNum, endNum, arrCol))
-						}
-						continue
-					}
-					if startHex, endHex, isV6CIDR := parseIPv6CIDRHexBounds(rawStr); isV6CIDR {
-						if !inLambda {
-							parts = append(parts, fmt.Sprintf("array_exists(_x -> HEX(IPV6_STRING_TO_NUM_OR_NULL(_x)) >= %s AND HEX(IPV6_STRING_TO_NUM_OR_NULL(_x)) <= %s, `%s`)", quoteStr(startHex), quoteStr(endHex), arrCol))
+							hexElem := sqlCanonicalIPHexExpr("_x")
+							parts = append(parts, fmt.Sprintf("array_exists(_x -> %s >= %s AND %s <= %s, `%s`)", hexElem, quoteStr(startHex), hexElem, quoteStr(endHex), arrCol))
 						}
 						continue
 					}

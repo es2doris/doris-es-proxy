@@ -771,7 +771,11 @@ func GeneratePromoteVariantFieldDDL(s *IndexSchema, esFieldPath string, esType s
 	}
 	if (DefaultMultiValuedPaths[cleanPath] && !strings.EqualFold(esType, "text") && !strings.EqualFold(esType, "match_only_text")) || strings.EqualFold(esType, "array") {
 		binding.Kind = StoragePromotedArray
-		binding.DorisType = DorisString
+		if binding.ESType == "unsigned_long" || binding.DorisType == DorisLargeInt || binding.DorisType == DorisLargeIntArray {
+			binding.DorisType = DorisLargeIntArray
+		} else {
+			binding.DorisType = DorisString
+		}
 	}
 	dbIdent := EscapeDorisBacktickIdent(s.DorisDB)
 	tblIdent := EscapeDorisBacktickIdent(s.DorisTable)

@@ -695,8 +695,12 @@ func (s *Server) handleClusterHealthR61Admin(w http.ResponseWriter, r *http.Requ
 
 			resolved, _ := s.resolveTargetIndicesWithOptions(rawIndex, ewHidden)
 			s.mu.RLock()
+			hasAuthHealth := s.hasAuthConfiguredLockedR69()
 			for _, name := range resolved {
 				if _, ok := s.indices[name]; !ok {
+					continue
+				}
+				if hasAuthHealth && !s.checkItemRBACLockedR70(r, name, []string{"monitor", "view_index_metadata", "read", "manage"}) {
 					continue
 				}
 				if !concreteMap[name] {
@@ -718,7 +722,11 @@ func (s *Server) handleClusterHealthR61Admin(w http.ResponseWriter, r *http.Requ
 	} else {
 		if !ewNone {
 			s.mu.RLock()
+			hasAuthHealth := s.hasAuthConfiguredLockedR69()
 			for name := range s.indices {
+				if hasAuthHealth && !s.checkItemRBACLockedR70(r, name, []string{"monitor", "view_index_metadata", "read", "manage"}) {
+					continue
+				}
 				isClosed := s.closedIndices[name]
 				if rawEW != "" {
 					if (isClosed && !ewClosed) || (!isClosed && !ewOpen) {

@@ -140,7 +140,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if b, ok := v.(bool); ok {
 				return b, true, nil
 			}
-			return strings.EqualFold(strings.TrimSpace(FormatValueSafe(v)), "true"), true, nil
+			return strings.EqualFold(FormatValueSafe(v), "true"), true, nil
 		}
 		return false, true, nil
 	case "Integer.toString", "Long.toString", "Short.toString", "Byte.toString":
@@ -2618,29 +2618,15 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		return painlessPeriod{}, true, nil
 	case "Period.between":
 		if len(args) >= 2 {
-			v1, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			v2, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
-			t1, ok1 := parsePainlessDateTime(v1)
-			t2, ok2 := parsePainlessDateTime(v2)
-			if ok1 && ok2 {
-				d1 := time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.UTC)
-				d2 := time.Date(t2.Year(), t2.Month(), t2.Day(), 0, 0, 0, 0, time.UTC)
-				totalMonths := (d2.Year()-d1.Year())*12 + int(d2.Month()-d1.Month())
-				days := d2.Day() - d1.Day()
-				if totalMonths > 0 && days < 0 {
-					totalMonths--
-					calcDate := addMonthsClampedPainless(d1, totalMonths)
-					days = int(d2.Sub(calcDate) / (24 * time.Hour))
-				} else if totalMonths < 0 && days > 0 {
-					totalMonths++
-					days -= daysInMonthPainless(d2.Year(), d2.Month())
-				}
-				return painlessPeriod{
-					years:  totalMonths / 12,
-					months: totalMonths % 12,
-					days:   days,
-				}, true, nil
+			v1, err1 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err1 != nil {
+				return painlessPeriod{}, true, err1
 			}
+			v2, err2 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+			if err2 != nil {
+				return painlessPeriod{}, true, err2
+			}
+			return evalLocalDateUntilPeriodPainless(v1, v2), true, nil
 		}
 		return painlessPeriod{}, true, nil
 	case "Period.parse":
@@ -2972,9 +2958,9 @@ func evalComparatorObjectPairPainless(pc *painlessComparator, a, b any, sourceMa
 		if a == nil && b == nil {
 			c = 0
 		} else if a == nil {
-			return -1, nil
+			c = -1
 		} else if b == nil {
-			return 1, nil
+			c = 1
 		} else if pc.inner != nil {
 			var err error
 			c, err = evalComparatorObjectPairPainless(pc.inner, a, b, sourceMap, params, depth+1)
@@ -2986,9 +2972,9 @@ func evalComparatorObjectPairPainless(pc *painlessComparator, a, b any, sourceMa
 		if a == nil && b == nil {
 			c = 0
 		} else if a == nil {
-			return 1, nil
+			c = 1
 		} else if b == nil {
-			return -1, nil
+			c = -1
 		} else if pc.inner != nil {
 			var err error
 			c, err = evalComparatorObjectPairPainless(pc.inner, a, b, sourceMap, params, depth+1)

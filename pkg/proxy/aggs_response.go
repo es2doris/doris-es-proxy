@@ -340,23 +340,10 @@ func buildAggsMapIndexedWithSchemaR72(
 					subFull := fullKey + "." + k
 					hasNestedPrefix := false
 					hasRNPrefix := false
-					if subIdx != nil {
-						if len(subIdx.exact[subFull]["_nested_doc_count"]) > 0 || len(subIdx.children[subFull]["_nested_doc_count"]) > 0 {
-							hasNestedPrefix = true
-						} else if len(subIdx.exact[subFull]["_reverse_nested"]) > 0 || len(subIdx.children[subFull]["_reverse_nested"]) > 0 {
-							hasRNPrefix = true
-						}
-					} else {
-						for _, sr := range bucketsByAgg[subFull] {
-							if sr.BucketKey == "_nested_doc_count" || strings.HasPrefix(sr.BucketKey, "_nested_doc_count\x1f") {
-								hasNestedPrefix = true
-								break
-							}
-							if sr.BucketKey == "_reverse_nested" || strings.HasPrefix(sr.BucketKey, "_reverse_nested\x1f") {
-								hasRNPrefix = true
-								break
-							}
-						}
+					if len(subIdx.exact[subFull]["_nested_doc_count"]) > 0 || len(subIdx.children[subFull]["_nested_doc_count"]) > 0 {
+						hasNestedPrefix = true
+					} else if len(subIdx.exact[subFull]["_reverse_nested"]) > 0 || len(subIdx.children[subFull]["_reverse_nested"]) > 0 {
+						hasRNPrefix = true
 					}
 					if hasNestedPrefix {
 						if groupedNestedSub == nil {
@@ -3081,36 +3068,48 @@ func evaluateChildPipelineAggsWithoutBucketSort(buckets []map[string]any, subAgg
 				pathStr := maSpec.EffectivePath()
 				insertZeros := strings.EqualFold(maSpec.GapPolicy, "insert_zeros")
 				win := maSpec.EffectiveWindow()
-				var history []float64
-				for _, b := range buckets {
+				shift := 1
+				if maSpec.Shift != nil {
+					shift = *maSpec.Shift
+				} else if isMovingFn {
+					shift = 0
+				}
+				// Pass 1: collect non-gap values so shift >= 2 can inspect lookahead buckets.
+				values := make([]float64, 0, len(buckets))
+				valIdx := make([]int, len(buckets))
+				for bi, b := range buckets {
 					curr, ok := extractBucketMetricByPath(b, pathStr)
 					if !ok {
 						if insertZeros {
 							curr = 0
 						} else {
+							valIdx[bi] = -1
 							if isMovingFn {
 								b[subName] = map[string]any{"value": nil}
 							}
 							continue
 						}
 					}
-					history = append(history, curr)
-					endIdx := len(history) - 1
-					if maSpec.Shift != nil {
-						endIdx = len(history) - 2 + *maSpec.Shift
-					} else if isMovingFn {
-						endIdx = len(history) - 2
+					valIdx[bi] = len(values)
+					values = append(values, curr)
+				}
+				// Pass 2: compute shifted window [lo:hi) with right-edge shrinkage.
+				for bi, b := range buckets {
+					pos := valIdx[bi]
+					if pos < 0 {
+						continue
+					}
+					hi := pos + shift
+					if hi > len(values) {
+						hi = len(values)
+					}
+					lo := pos + shift - win
+					if lo < 0 {
+						lo = 0
 					}
 					var slice []float64
-					if endIdx >= 0 {
-						if endIdx >= len(history) {
-							endIdx = len(history) - 1
-						}
-						start := 0
-						if endIdx+1 > win {
-							start = endIdx + 1 - win
-						}
-						slice = history[start : endIdx+1]
+					if lo < hi {
+						slice = values[lo:hi]
 					}
 					if isMovingFn {
 						if valAny, errFn := evalMovingFnWindowR61Search(slice, maSpec); errFn == nil && valAny != nil {
@@ -6221,10 +6220,7 @@ func attachSubAggsToBucketIndexedWithSchemaR72(
 		case subSpec.ScriptedMetric != nil:
 			var smVal any
 			foundSM := false
-			smCandidates := subRows
-			if subIdx != nil {
-				smCandidates = subIdx.scriptedRows(subFullKey, parentBucketKey)
-			}
+			smCandidates := subIdx.scriptedRows(subFullKey, parentBucketKey)
 			for _, r := range smCandidates {
 				if lb, rv, _, ok := parseScriptedMetricBucketKey(r.BucketKey); ok && lb == parentBucketKey {
 					smVal = rv
@@ -6240,20 +6236,10 @@ func attachSubAggsToBucketIndexedWithSchemaR72(
 			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			for _, statKey := range []string{"_stats_count", "_stats_min", "_stats_max", "_stats_avg", "_stats_sum", "_stats_sum_sq", "_stats_std"} {
 				statAggKey := subFullKey + "." + statKey
-				if subIdx != nil {
-					for _, r := range subIdx.exactRows(statAggKey, parentBucketKey) {
-						cp := r
-						cp.BucketKey = statKey
-						matchingRows = append(matchingRows, cp)
-					}
-					continue
-				}
-				for _, r := range bucketsByAgg[statAggKey] {
-					if r.BucketKey == parentBucketKey {
-						cp := r
-						cp.BucketKey = statKey
-						matchingRows = append(matchingRows, cp)
-					}
+				for _, r := range subIdx.exactRows(statAggKey, parentBucketKey) {
+					cp := r
+					cp.BucketKey = statKey
+					matchingRows = append(matchingRows, cp)
 				}
 			}
 			bucketMap[subName] = buildStatsAggObject(matchingRows, subSpec.ExtendedStats)
@@ -6270,22 +6256,11 @@ func attachSubAggsToBucketIndexedWithSchemaR72(
 				}
 				foundPct := seenPct[pctKey]
 				pctAggKey := subFullKey + "." + pctKey
-				if subIdx != nil {
-					for _, r := range subIdx.exactRows(pctAggKey, parentBucketKey) {
-						cp := r
-						cp.BucketKey = pctKey
-						matchingRows = append(matchingRows, cp)
-						foundPct = true
-					}
-				} else {
-					for _, r := range bucketsByAgg[pctAggKey] {
-						if r.BucketKey == parentBucketKey {
-							cp := r
-							cp.BucketKey = pctKey
-							matchingRows = append(matchingRows, cp)
-							foundPct = true
-						}
-					}
+				for _, r := range subIdx.exactRows(pctAggKey, parentBucketKey) {
+					cp := r
+					cp.BucketKey = pctKey
+					matchingRows = append(matchingRows, cp)
+					foundPct = true
 				}
 				if !foundPct {
 					matchingRows = append(matchingRows, AggRow{BucketKey: pctKey, Value: 0, Weight: -1})
@@ -6384,22 +6359,11 @@ func attachSubAggsToBucketIndexedWithSchemaR72(
 				}
 				foundVal := seenVal[valKey]
 				valAggKey := subFullKey + "." + valKey
-				if subIdx != nil {
-					for _, r := range subIdx.exactRows(valAggKey, parentBucketKey) {
-						cp := r
-						cp.BucketKey = valKey
-						matchingRows = append(matchingRows, cp)
-						foundVal = true
-					}
-				} else {
-					for _, r := range bucketsByAgg[valAggKey] {
-						if r.BucketKey == parentBucketKey {
-							cp := r
-							cp.BucketKey = valKey
-							matchingRows = append(matchingRows, cp)
-							foundVal = true
-						}
-					}
+				for _, r := range subIdx.exactRows(valAggKey, parentBucketKey) {
+					cp := r
+					cp.BucketKey = valKey
+					matchingRows = append(matchingRows, cp)
+					foundVal = true
 				}
 				if !foundVal {
 					matchingRows = append(matchingRows, AggRow{BucketKey: valKey, Value: 0, Weight: -1})
@@ -6434,40 +6398,16 @@ func attachSubAggsToBucketIndexedWithSchemaR72(
 			matchingRows := collectSubAggChildRowsR72(subRows, subFullKey, parentBucketKey, subIdx)
 			for _, statKey := range []string{"_stats_count", "_stats_min", "_stats_max", "_stats_avg", "_stats_entropy", "_sstats_count", "_sstats_min", "_sstats_max", "_sstats_avg", "_sstats_entropy", "_sstats_total_chars"} {
 				statAggKey := subFullKey + "." + statKey
-				if subIdx != nil {
-					for _, r := range subIdx.exactRows(statAggKey, parentBucketKey) {
-						cp := r
-						cp.BucketKey = statKey
-						matchingRows = append(matchingRows, cp)
-					}
-					continue
-				}
-				for _, r := range bucketsByAgg[statAggKey] {
-					if r.BucketKey == parentBucketKey {
-						cp := r
-						cp.BucketKey = statKey
-						matchingRows = append(matchingRows, cp)
-					}
+				for _, r := range subIdx.exactRows(statAggKey, parentBucketKey) {
+					cp := r
+					cp.BucketKey = statKey
+					matchingRows = append(matchingRows, cp)
 				}
 			}
 			charCounts := make(map[string]int64)
-			if subIdx != nil {
-				for _, distEnt := range subIdx.sstatsDist[subFullKey] {
-					for _, r := range distEnt.byParent[parentBucketKey] {
-						charCounts[distEnt.char] = r.effectiveCount()
-					}
-				}
-			} else {
-				distPrefix := subFullKey + "._sstats_dist:"
-				for k, rs := range bucketsByAgg {
-					if strings.HasPrefix(k, distPrefix) {
-						ch := strings.TrimPrefix(k, distPrefix)
-						for _, r := range rs {
-							if r.BucketKey == parentBucketKey {
-								charCounts[ch] = r.effectiveCount()
-							}
-						}
-					}
+			for _, distEnt := range subIdx.sstatsDist[subFullKey] {
+				for _, r := range distEnt.byParent[parentBucketKey] {
+					charCounts[distEnt.char] = r.effectiveCount()
 				}
 			}
 			var cntVal int64

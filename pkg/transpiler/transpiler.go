@@ -1113,9 +1113,12 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		} else {
 			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
 			flatTotalHitsExpr := totalHitsExpr
+			hitsOrderBy := orderBy
 			if useDorisScore {
-				// Doris 4.1 Nereids rejects `COUNT(*) OVER()` in the same SELECT block as native `score()`.
+				// Doris 4.1 Nereids rejects `COUNT(*) OVER()` in the same SELECT block as native `score()`,
+				// and its `score()` TopN pushdown requires exactly one ordering expression (`ORDER BY `_score` DESC`).
 				flatTotalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
+				hitsOrderBy = "`_score` DESC"
 			}
 			scoreSelect := fmt.Sprintf("CAST(%s AS DOUBLE) AS `_score`", scoreExpr)
 			if scoreExpr == "score()" {
@@ -1134,7 +1137,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				escapedDB,
 				escapedTable,
 				whereClause,
-				orderBy,
+				hitsOrderBy,
 				size,
 				from,
 			)
@@ -1238,7 +1241,7 @@ func isScorePrimarySortR81(effSorts []esast.SortSpec) bool {
 	if len(effSorts) == 0 {
 		return true
 	}
-	return effSorts[0].Entry.Field == "_score" && !strings.EqualFold(effSorts[0].Entry.Order, "asc")
+	return len(effSorts) == 1 && effSorts[0].Entry.Field == "_score" && !strings.EqualFold(effSorts[0].Entry.Order, "asc")
 }
 
 func (t *Transpiler) collectWindowSelectColsR80(exprs ...string) string {
@@ -1478,6 +1481,28 @@ func isDorisNativeScoreFieldWithRTR89(idxSchema *schema.IndexSchema, runtimeMapp
 	return true
 }
 
+func isNativePhraseScoreFieldR91(idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty, rawField, explicitAnalyzer string, queryVal any, isPrefix bool) bool {
+	if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, rawField, explicitAnalyzer, queryVal) {
+		return false
+	}
+	field := strings.TrimSpace(strings.SplitN(rawField, "^", 2)[0])
+	if field == "_all_text" {
+		return !strings.EqualFold(strings.TrimSpace(explicitAnalyzer), "english")
+	}
+	if idxSchema == nil {
+		return false
+	}
+	b := idxSchema.ResolveEffectiveField(field, strings.HasSuffix(field, ".keyword"))
+	if isPrefix && b.ESType == "search_as_you_type" {
+		return false
+	}
+	effAn := strings.TrimSpace(explicitAnalyzer)
+	if effAn == "" {
+		effAn = effectiveFieldSearchAnalyzer(b)
+	}
+	return !strings.EqualFold(effAn, "english")
+}
+
 func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty) bool {
 	if q == nil {
 		return true
@@ -1488,12 +1513,12 @@ func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *
 		}
 	}
 	for field, p := range q.MatchPhrase {
-		if (p.Slop == 0 && strings.Contains(p.Query, "~")) || !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, field, p.Analyzer, p.Query) {
+		if strings.Contains(p.Query, "~") || !isNativePhraseScoreFieldR91(idxSchema, runtimeMappings, field, p.Analyzer, p.Query, false) {
 			return false
 		}
 	}
 	for field, p := range q.MatchPhrasePrefix {
-		if p.Slop > 0 || (p.Slop == 0 && strings.Contains(p.Query, "~")) || !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, field, p.Analyzer, p.Query) {
+		if p.Slop > 0 || strings.Contains(p.Query, "~") || !isNativePhraseScoreFieldR91(idxSchema, runtimeMappings, field, p.Analyzer, p.Query, true) {
 			return false
 		}
 	}
@@ -1508,11 +1533,18 @@ func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *
 		}
 	}
 	if q.MultiMatch != nil {
-		if hasNonZeroFuzzinessR88(q.MultiMatch.Fuzziness) || len(q.MultiMatch.Fields) == 0 {
+		mmType := strings.ToLower(strings.TrimSpace(q.MultiMatch.Type))
+		mmIsPhrase := mmType == "phrase" || mmType == "phrase_prefix"
+		mmQueryStr := fmt.Sprintf("%v", q.MultiMatch.Query)
+		if hasNonZeroFuzzinessR88(q.MultiMatch.Fuzziness) || len(q.MultiMatch.Fields) == 0 || q.MultiMatch.Slop > 0 || (q.MultiMatch.Query != nil && strings.Contains(mmQueryStr, "~")) {
 			return false
 		}
 		for _, f := range q.MultiMatch.Fields {
-			if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, f, q.MultiMatch.Analyzer, q.MultiMatch.Query) {
+			if mmIsPhrase {
+				if !isNativePhraseScoreFieldR91(idxSchema, runtimeMappings, f, q.MultiMatch.Analyzer, q.MultiMatch.Query, mmType == "phrase_prefix") {
+					return false
+				}
+			} else if !isDorisNativeScoreFieldWithRTR89(idxSchema, runtimeMappings, f, q.MultiMatch.Analyzer, q.MultiMatch.Query) {
 				return false
 			}
 		}

@@ -1143,11 +1143,11 @@ func TestRound77Cov_BigDecimalBoundsFieldValSortStrictDurationAndBrackets(t *tes
 		t.Fatal("expected prefScale out of bounds in divideAndRemainder")
 	}
 
-	// 2. parseDateTimeWithFormatterStrictPainless & parseISO8601DurationStrictPainless
-	if _, ok := parseDateTimeWithFormatterStrictPainless("", "2006-01-02"); ok {
+	// 2. parseDateTimeWithFormatterStrictBudgetedR90 & parseISO8601DurationStrictPainless
+	if _, ok, _ := parseDateTimeWithFormatterStrictBudgetedR90("", "2006-01-02", nil); ok {
 		t.Fatal("expected false for empty date")
 	}
-	if _, ok := parseDateTimeWithFormatterStrictPainless("2025-01-02T03:04:05", "yyyy-MM-dd'T'HH:mm:ss@@UTC"); !ok {
+	if _, ok, _ := parseDateTimeWithFormatterStrictBudgetedR90("2025-01-02T03:04:05", "yyyy-MM-dd'T'HH:mm:ss@@UTC", nil); !ok {
 		t.Fatal("expected true with timezone formatter")
 	}
 	for _, badDur := range []string{"PT1TT2S", "P+-1D", "P1.5D", "PT1H2", "PT"} {

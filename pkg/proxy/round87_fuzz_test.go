@@ -66,7 +66,11 @@ func FuzzRound87_IngestSplitJoinAppendAndRBACOracles(f *testing.F) {
 			},
 		}
 		srv.mu.RLock()
-		_ = srv.intersectRoleDescriptorsWithOwnerLockedR68(reqRD, ownerRM)
+		inter := srv.intersectRoleDescriptorsWithOwnerLockedR68(reqRD, ownerRM)
+		if len(inter) > 0 && srv.roleDescriptorsExceedRoleMapsLockedR69(map[string]any{"_inter": map[string]any{"indices": inter}}, ownerRM) {
+			srv.mu.RUnlock()
+			t.Fatalf("intersectRoleDescriptorsWithOwnerLockedR68 exceeded owner role maps for pattern=%q priv=%q", pattern, priv)
+		}
 		_ = srv.roleDescriptorsExceedRoleMapsLockedR69(reqRD, ownerRM)
 		srv.mu.RUnlock()
 	})

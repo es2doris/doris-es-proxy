@@ -2060,6 +2060,10 @@ func (s *Server) executeSearchRequest(
 		errReason           string
 		errPayload          map[string]any
 	}
+	var rawHistBounds map[string]transpiler.RawHistParamStrings
+	if searchScope != nil && len(searchScope.rawBody) > 0 && len(req.EffectiveAggs()) > 0 && bytes.Contains(searchScope.rawBody, []byte("histogram")) {
+		rawHistBounds = extractRawHistBoundsFromBodyR65(searchScope.rawBody)
+	}
 	runTarget := func(targetCtx context.Context, indexName string) (out targetSearchResR68) {
 		out.indexName = indexName
 		errRes := func(st int, et, er string, payload map[string]any) targetSearchResR68 {
@@ -2307,8 +2311,8 @@ func (s *Server) executeSearchRequest(
 		}
 		trOpts := s.effectiveTranspileOptsForIndexR62Search(httpReq, indexName, sqlSchema, req.RuntimeMappings)
 		trOpts.CallerSize = size
-		if searchScope != nil && len(searchScope.rawBody) > 0 {
-			trOpts.RawHistBounds = extractRawHistBoundsFromBodyR65(searchScope.rawBody)
+		if len(rawHistBounds) > 0 {
+			trOpts.RawHistBounds = rawHistBounds
 		}
 		if subReqPtr != nil && subReqPtr.Size != nil && *subReqPtr.Size > maxWin {
 			if sqlSchema != nil && sqlSchema.MaxResultWindow > 0 {
@@ -2320,7 +2324,7 @@ func (s *Server) executeSearchRequest(
 				trOpts.MaxResultWindow = *subReqPtr.Size
 			}
 		}
-		s.populateCorpusBM25StatsIfNeededR66(ctx, sqlSchema, subReqPtr, &trOpts)
+		s.populateCorpusBM25StatsIfNeededR66(targetCtx, sqlSchema, subReqPtr, &trOpts)
 		trOpts.MultiIndex = len(targets) > 1
 		_, hasFLS := flsRules[indexName]
 		if subReqPtr != nil && subReqPtr.Source != nil && subReqPtr.Source.Disabled &&
@@ -2479,6 +2483,7 @@ func (s *Server) executeSearchRequest(
 					defer func() {
 						if rec := recover(); rec != nil {
 							saCountErr = fmt.Errorf("sa_count worker panic: %v", rec)
+							qCancel()
 						}
 						wg.Done()
 					}()
@@ -2594,7 +2599,7 @@ func (s *Server) executeSearchRequest(
 			cntReq.Size = &zero
 			cntReq.SearchAfter = nil
 			if cntPlan, err := tr.BuildSearchPlan(&cntReq); err == nil && cntPlan.AggsSQL != "" {
-				if cntRows, err := s.backend.QueryAggs(ctx, cntPlan.AggsSQL); err == nil {
+				if cntRows, err := s.backend.QueryAggs(targetCtx, cntPlan.AggsSQL); err == nil {
 					for _, cr := range cntRows {
 						if cr.AggName == "__meta_total" {
 							idxTotal = cr.effectiveCount()
@@ -2754,7 +2759,7 @@ func (s *Server) executeSearchRequest(
 					aggSubReq.AliasFilter = &esast.Query{Ids: &esast.IdsQuery{Values: globalIDs}}
 				}
 				if aggPlan, aErr := tr.BuildSearchPlan(&aggSubReq); aErr == nil && aggPlan.AggsSQL != "" {
-					if reAggRows, rErr := s.backend.QueryAggs(ctx, aggPlan.AggsSQL); rErr == nil {
+					if reAggRows, rErr := s.backend.QueryAggs(targetCtx, aggPlan.AggsSQL); rErr == nil {
 						aggRows = applyRuntimeScriptAggsOnlyWithGlobal(matchedQueryHits, globalHits, reAggRows, idxTotal, evalReq, idxSchema)
 					}
 				}

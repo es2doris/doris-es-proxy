@@ -538,8 +538,8 @@ func TestRound82Cov_Round60to72AndLuceneHelpers(t *testing.T) {
 	_ = parseLuceneTokenSliceWithFlags([]string{"+", "foo"}, "body", nil, "OR", "OR", 0, false, allSimpleQueryFlags())
 	_ = engTr.isDoris4SearchableField("rt_text")
 
-	// transpiler_aggs.go: resolveSimpleTermsOrderSQLR79 with empty order.
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{}, schema.FieldBinding{}); got == "" {
+	// transpiler_aggs.go: resolveSimpleTermsOrderR90 with empty order.
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{}, schema.FieldBinding{}); got == "" {
 		t.Fatalf("expected non-empty default order SQL")
 	}
 

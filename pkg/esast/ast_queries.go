@@ -3867,8 +3867,7 @@ func ParseGeoPoint(raw any) (lat, lon float64, err error) {
 		if s == "" {
 			return 0, 0, fmt.Errorf("parsing_exception: geo_point string cannot be empty")
 		}
-		upper := strings.ToUpper(s)
-		if strings.HasPrefix(upper, "POINT") {
+		if len(s) >= 5 && strings.EqualFold(s[:5], "POINT") {
 			rest := strings.TrimSpace(s[5:])
 			if !strings.HasPrefix(rest, "(") || !strings.HasSuffix(rest, ")") {
 				return 0, 0, fmt.Errorf("parsing_exception: invalid WKT POINT [%s]", v)

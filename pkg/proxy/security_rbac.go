@@ -4303,12 +4303,28 @@ func (s *Server) applyDynamicDLSFiltersWithPrivsR72(r *http.Request, targets []s
 		}
 	}
 	if needsScripts && len(s.scripts) > 0 {
-		scriptSources = make(map[string]any, len(s.scripts))
-		for id, sc := range s.scripts {
-			if sc != nil {
-				if src, has := sc["source"]; has {
-					scriptSources[id] = deepCloneAnyR68(src)
+		var rawJoined strings.Builder
+		for _, snap := range snaps {
+			if snap.hasUnrestricted {
+				continue
+			}
+			for _, rq := range snap.rawQueries {
+				if rb, err := json.Marshal(rq); err == nil {
+					rawJoined.Write(rb)
+					rawJoined.WriteByte('\n')
 				}
+			}
+		}
+		rawStr := rawJoined.String()
+		for id, sc := range s.scripts {
+			if sc == nil || !strings.Contains(rawStr, id) {
+				continue
+			}
+			if src, has := sc["source"]; has {
+				if scriptSources == nil {
+					scriptSources = make(map[string]any)
+				}
+				scriptSources[id] = deepCloneAnyR68(src)
 			}
 		}
 	}

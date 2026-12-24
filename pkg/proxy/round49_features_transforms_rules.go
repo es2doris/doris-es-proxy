@@ -2965,6 +2965,12 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 		}
 		if len(out) == 0 && target != "" && target != "_all" && target != "*" {
 			rbacRead := []string{"read", "view_index_metadata", "manage"}
+			if !strings.ContainsAny(target, "*?") && !s.checkItemRBACLockedR70(r, target, rbacRead) {
+				s.mu.RUnlock()
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:data/read/search] is unauthorized for index [%s]", target))
+				return
+			}
 			if _, idxExists := s.indices[target]; idxExists {
 				if s.checkItemRBACLockedR70(r, target, rbacRead) {
 					out[target] = map[string]any{"rollup_jobs": []any{}}

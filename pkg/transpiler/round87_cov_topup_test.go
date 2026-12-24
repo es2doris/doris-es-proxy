@@ -452,8 +452,8 @@ func TestRound87Cov_Round63AndSortHelpers(t *testing.T) {
 	// collectWindowSelectColsR80 skipping meta cols
 	_ = tr.collectWindowSelectColsR80("`_source`", "`_id`", "`f_title`")
 
-	// resolveSimpleTermsOrderSQLR79 with no valid order entries
-	if got := resolveSimpleTermsOrderSQLR79(&esast.TermsAggSpec{Order: []any{map[string]any{}}}, schema.FieldBinding{}); got == "" {
+	// resolveSimpleTermsOrderR90 with no valid order entries
+	if got, _ := resolveSimpleTermsOrderR90(&esast.TermsAggSpec{Order: []any{map[string]any{}}}, schema.FieldBinding{}); got == "" {
 		t.Fatal("expected default terms order SQL")
 	}
 }

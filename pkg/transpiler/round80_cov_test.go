@@ -66,7 +66,7 @@ func TestRound80Cov_TranspilerHelpersAndBranches(t *testing.T) {
 		t.Fatalf("expected AND across negated >4096 NOT IN chunks")
 	}
 
-	// termsOrderIsSimpleCountOrKeyR80 variants
+	// resolveSimpleTermsOrderR90 simplicity variants
 	for _, tc := range []struct {
 		spec *esast.TermsAggSpec
 		want bool
@@ -79,8 +79,8 @@ func TestRound80Cov_TranspilerHelpersAndBranches(t *testing.T) {
 		{&esast.TermsAggSpec{Order: []any{"bad"}}, false},
 		{&esast.TermsAggSpec{Order: "invalid"}, false},
 	} {
-		if got := termsOrderIsSimpleCountOrKeyR80(tc.spec); got != tc.want {
-			t.Fatalf("termsOrderIsSimpleCountOrKeyR80(%+v) = %v, want %v", tc.spec, got, tc.want)
+		if _, got := resolveSimpleTermsOrderR90(tc.spec, schema.FieldBinding{}); got != tc.want {
+			t.Fatalf("resolveSimpleTermsOrderR90(%+v) simple = %v, want %v", tc.spec, got, tc.want)
 		}
 	}
 

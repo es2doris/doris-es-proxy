@@ -525,6 +525,7 @@ func execWhileStatement(sourceMap map[string]any, stmt string, params map[string
 	}
 	loopDeclared := make(map[string]bool)
 	loopParams["__loop_declared"] = loopDeclared
+	registerScopeMapR91(budget, loopParams)
 	var loopErr error
 	for {
 		if err := budget.step(); err != nil {
@@ -596,6 +597,7 @@ func execDoWhileStatement(sourceMap map[string]any, stmt string, params map[stri
 	}
 	loopDeclared := make(map[string]bool)
 	loopParams["__loop_declared"] = loopDeclared
+	registerScopeMapR91(budget, loopParams)
 	var loopErr error
 	for {
 		if err := budget.step(); err != nil {
@@ -855,6 +857,7 @@ func execForStatement(sourceMap map[string]any, stmt string, params map[string]a
 		}
 		loopDeclared := make(map[string]bool)
 		loopParams["__loop_declared"] = loopDeclared
+		registerScopeMapR91(budget, loopParams)
 		initVars := make(map[string]bool)
 		if initStmt := strings.TrimSpace(clauses[0]); initStmt != "" {
 			var initTypePrefix string
@@ -1037,6 +1040,7 @@ func execForStatement(sourceMap map[string]any, stmt string, params map[string]a
 		delete(loopParams, "__var_type_"+varName)
 	}
 	loopParams["__loop_declared"] = loopDeclared
+	registerScopeMapR91(budget, loopParams)
 	var loopErr error
 	for _, item := range snapshot {
 		if err := budget.step(); err != nil {
@@ -1314,7 +1318,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					return err
 				}
 			} else if len(path) >= 2 {
-				if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isSameMapR87(tm, params) {
+				if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isProtectedParamsMapR91(tm, params, budget) {
 					if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[len(path)-1]), "modify"); err != nil {
 						return err
 					}
@@ -2027,7 +2031,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					return err
 				}
 				targetMap, targetIsMap := targetVal.(map[string]any)
-				guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+				guardsRootParams := isRootParams || (targetIsMap && isProtectedParamsMapR91(targetMap, params, budget))
 				if guardsRootParams {
 					for k := range subMap {
 						if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
@@ -2087,7 +2091,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					}
 					keyStr := FormatValueSafe(kVal)
 					targetMap, targetIsMap := targetVal.(map[string]any)
-					guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+					guardsRootParams := isRootParams || (targetIsMap && isProtectedParamsMapR91(targetMap, params, budget))
 					if guardsRootParams {
 						if err := rejectInternalParamsKeyR87(keyStr, "modify"); err != nil {
 							return err
@@ -2153,7 +2157,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 						return err
 					}
 					targetMap, targetIsMap := targetVal.(map[string]any)
-					guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+					guardsRootParams := isRootParams || (targetIsMap && isProtectedParamsMapR91(targetMap, params, budget))
 					if guardsRootParams && kVal != nil {
 						if err := rejectInternalParamsKeyR87(FormatValueSafe(kVal), "remove"); err != nil {
 							return err
@@ -2174,7 +2178,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					return err
 				}
 				targetMap, targetIsMap := targetVal.(map[string]any)
-				guardsRootParams := isRootParams || (targetIsMap && isSameMapR87(targetMap, params))
+				guardsRootParams := isRootParams || (targetIsMap && isProtectedParamsMapR91(targetMap, params, budget))
 				if guardsRootParams && argVal != nil {
 					if err := rejectInternalParamsKeyR87(FormatValueSafe(argVal), "remove"); err != nil {
 						return err
@@ -2219,11 +2223,15 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				if err := checkMutableContainerPainless(budget, targetVal); err != nil {
 					return err
 				}
-				if tm, ok := targetVal.(map[string]any); isRootParams || (ok && isSameMapR87(tm, params)) {
-					for k := range params {
-						if !isInternalPainlessMapKey(params, k) {
-							delete(params, k)
-							unmarkExplicitParamsKey(params, k)
+				if tm, ok := targetVal.(map[string]any); isRootParams || (ok && isProtectedParamsMapR91(tm, params, budget)) {
+					clearTarget := params
+					if !isRootParams && tm != nil {
+						clearTarget = tm
+					}
+					for k := range clearTarget {
+						if !isInternalPainlessMapKey(clearTarget, k) {
+							delete(clearTarget, k)
+							unmarkExplicitParamsKey(clearTarget, k)
 						}
 					}
 				} else {
@@ -2269,7 +2277,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 						return err
 					}
 					parentKey := encodePainlessMapKeyRound57(m["key"])
-					if isSameMapR87(pm, params) {
+					if isProtectedParamsMapR91(pm, params, budget) {
 						if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
 							return err
 						}
@@ -2426,7 +2434,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				return err
 			}
 		} else if len(path) >= 2 {
-			if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isSameMapR87(tm, params) {
+			if tm, ok := resolveParamPath(params, path[:len(path)-1]).(map[string]any); ok && isProtectedParamsMapR91(tm, params, budget) {
 				if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[len(path)-1]), "modify"); err != nil {
 					return err
 				}
@@ -2542,7 +2550,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 							return err
 						}
 						parentKey := encodePainlessMapKeyRound57(entryMap["key"])
-						if isSameMapR87(pm, params) {
+						if isProtectedParamsMapR91(pm, params, budget) {
 							if err := rejectInternalParamsKeyR87(parentKey, "modify"); err != nil {
 								return err
 							}
@@ -2563,7 +2571,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 			} else if len(fullPath) > 1 {
 				targetMap, _ = resolveParamPath(params, fullPath[:len(fullPath)-1]).(map[string]any)
 			}
-			isParamsTarget := isSameMapR87(targetMap, params)
+			isParamsTarget := isProtectedParamsMapR91(targetMap, params, budget)
 			if isParamsTarget {
 				if err := rejectInternalParamsKeyR87(decodeBracketSeg(fullPath[len(fullPath)-1]), "modify"); err != nil {
 					return err
