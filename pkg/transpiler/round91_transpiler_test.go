@@ -319,3 +319,63 @@ func TestRound91_NativeDorisScoreGatingAlignment(t *testing.T) {
 		}
 	}
 }
+
+func TestRound91_Doris41ScoreTopNSingleOrderExpr(t *testing.T) {
+	t.Parallel()
+
+	sc := schema.CompileIndexSchema("es_db", "r91_topn", &esast.MappingSpec{
+		Properties: map[string]esast.FieldProperty{
+			"title": {Type: "text"},
+			"price": {Type: "double"},
+		},
+	})
+	tr := NewTranspiler(sc, TranspilerOptions{
+		ES8Compat:           true,
+		UseDoris4SearchFunc: true,
+	})
+	size := 5
+	matchQ := &esast.Query{Match: map[string]esast.MatchEntry{"title": {Query: "doris"}}}
+
+	// Default sort and explicit sole [{"_score":"desc"}] emit single-expression ORDER BY `_score` DESC.
+	for _, tc := range []struct {
+		name string
+		sort esast.SortSlice
+	}{
+		{"default_sort", nil},
+		{"sole_score_desc", esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_score", Order: "desc"}}}},
+	} {
+		p, err := tr.BuildSearchPlan(&esast.SearchRequest{Size: &size, Query: matchQ, Sort: tc.sort})
+		if err != nil {
+			t.Fatalf("%s: BuildSearchPlan failed: %v", tc.name, err)
+		}
+		if !strings.Contains(p.HitsSQL, "score() AS `_score`") {
+			t.Fatalf("%s: expected score() AS `_score`, got:\n%s", tc.name, p.HitsSQL)
+		}
+		if !strings.Contains(p.HitsSQL, "ORDER BY `_score` DESC LIMIT 5") {
+			t.Fatalf("%s: expected single-expression ORDER BY `_score` DESC LIMIT 5, got:\n%s", tc.name, p.HitsSQL)
+		}
+		if strings.Contains(p.HitsSQL, "ORDER BY `_score` DESC, `_id` ASC") {
+			t.Fatalf("%s: unexpected tie-breaker with score(), got:\n%s", tc.name, p.HitsSQL)
+		}
+	}
+
+	// Multi-sort falls back cleanly (no native score(), preserves multi-column ORDER BY).
+	for _, tc := range []struct {
+		name string
+		sort esast.SortSlice
+	}{
+		{"score_and_id", esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_score", Order: "desc"}}, {Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}}},
+		{"score_and_price", esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_score", Order: "desc"}}, {Entry: esast.SortFieldSpec{Field: "price", Order: "asc"}}}},
+	} {
+		p, err := tr.BuildSearchPlan(&esast.SearchRequest{Size: &size, Query: matchQ, Sort: tc.sort})
+		if err != nil {
+			t.Fatalf("%s: BuildSearchPlan failed: %v", tc.name, err)
+		}
+		if strings.Contains(p.HitsSQL, "score()") {
+			t.Fatalf("%s: expected fallback without score(), got:\n%s", tc.name, p.HitsSQL)
+		}
+		if !strings.Contains(p.HitsSQL, ", ") {
+			t.Fatalf("%s: expected multi-column ORDER BY preserved, got:\n%s", tc.name, p.HitsSQL)
+		}
+	}
+}

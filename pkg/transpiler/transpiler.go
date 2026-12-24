@@ -1113,9 +1113,12 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 		} else {
 			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
 			flatTotalHitsExpr := totalHitsExpr
+			hitsOrderBy := orderBy
 			if useDorisScore {
-				// Doris 4.1 Nereids rejects `COUNT(*) OVER()` in the same SELECT block as native `score()`.
+				// Doris 4.1 Nereids rejects `COUNT(*) OVER()` in the same SELECT block as native `score()`,
+				// and its `score()` TopN pushdown requires exactly one ordering expression (`ORDER BY `_score` DESC`).
 				flatTotalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
+				hitsOrderBy = "`_score` DESC"
 			}
 			scoreSelect := fmt.Sprintf("CAST(%s AS DOUBLE) AS `_score`", scoreExpr)
 			if scoreExpr == "score()" {
@@ -1134,7 +1137,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 				escapedDB,
 				escapedTable,
 				whereClause,
-				orderBy,
+				hitsOrderBy,
 				size,
 				from,
 			)
@@ -1238,7 +1241,7 @@ func isScorePrimarySortR81(effSorts []esast.SortSpec) bool {
 	if len(effSorts) == 0 {
 		return true
 	}
-	return effSorts[0].Entry.Field == "_score" && !strings.EqualFold(effSorts[0].Entry.Order, "asc")
+	return len(effSorts) == 1 && effSorts[0].Entry.Field == "_score" && !strings.EqualFold(effSorts[0].Entry.Order, "asc")
 }
 
 func (t *Transpiler) collectWindowSelectColsR80(exprs ...string) string {

@@ -18,6 +18,7 @@
 package proxy
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
@@ -55,5 +56,24 @@ func TestRound91Doris41_RE2BackrefAndBM25ScoreWalk(t *testing.T) {
 	}
 	if !aggsNeedBM25ScoreR81(adhAgg) {
 		t.Fatal("expected auto_date_histogram _score script to trigger BM25 stats")
+	}
+}
+
+func TestRound91Doris41_ScoreTopNOrderByGuard(t *testing.T) {
+	t.Parallel()
+
+	bad := "SELECT `_id`, `_version`, `_source`, score() AS `_score`, CAST(-1 AS BIGINT) AS `_total_hits` FROM `db`.`t` WHERE `__DORIS_DELETE_SIGN__` = 0 ORDER BY `_score` DESC, `_id` ASC LIMIT 1 OFFSET 0"
+	if err := checkStrictNereidsSQLTypesR63Mem(bad); err == nil || !strings.Contains(err.Error(), "TopN must have exactly one ordering expression for score() push down optimization") {
+		t.Fatalf("expected Doris 4.1.3 score() TopN error, got: %v", err)
+	}
+
+	good := "SELECT `_id`, `_version`, `_source`, score() AS `_score`, CAST(-1 AS BIGINT) AS `_total_hits` FROM `db`.`t` WHERE `__DORIS_DELETE_SIGN__` = 0 ORDER BY `_score` DESC LIMIT 1 OFFSET 0"
+	if err := checkStrictNereidsSQLTypesR63Mem(good); err != nil {
+		t.Fatalf("expected single-expression score() ORDER BY to pass, got: %v", err)
+	}
+
+	nonScore := "SELECT `_id`, `_version`, `_source`, CAST(1.0 AS DOUBLE) AS `_score`, COUNT(*) OVER() AS `_total_hits` FROM `db`.`t` WHERE `__DORIS_DELETE_SIGN__` = 0 ORDER BY `_score` DESC, `_id` ASC LIMIT 1 OFFSET 0"
+	if err := checkStrictNereidsSQLTypesR63Mem(nonScore); err != nil {
+		t.Fatalf("expected non-score() multi-column ORDER BY to pass, got: %v", err)
 	}
 }
