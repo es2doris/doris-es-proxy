@@ -279,8 +279,8 @@ jobs:
             exit 1
           fi
           INLINE_KEY_OVERRIDE_OUT="$(helm template test-inline-key-override deploy/helm/doris-es-proxy --set auth.apiKey=test-key-ci --set auth.existingSecretApiKeyKey=custom-api-key --set serviceMonitor.enabled=true)"
-          printf '%s\n' "$INLINE_KEY_OVERRIDE_OUT" | grep -q -- 'key: API_KEY'
-          if printf '%s\n' "$INLINE_KEY_OVERRIDE_OUT" | grep -q -- 'key: custom-api-key'; then
+          printf '%s\n' "$INLINE_KEY_OVERRIDE_OUT" | grep -q -- 'key: "API_KEY"'
+          if printf '%s\n' "$INLINE_KEY_OVERRIDE_OUT" | grep -q -- 'key: "custom-api-key"'; then
             echo "ERROR: inline auth must ignore auth.existingSecretApiKeyKey when auth.existingSecret is empty"
             exit 1
           fi
