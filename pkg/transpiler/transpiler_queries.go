@@ -106,7 +106,17 @@ func formatChunkedArraysOverlapR75(arrExpr string, quotedVals []string) string {
 	if len(quotedVals) == 0 {
 		return "FALSE"
 	}
+	useArrayFunc := false
+	for _, q := range quotedVals {
+		if strings.HasPrefix(q, "TRY_CAST(") || strings.HasPrefix(q, "CAST(") {
+			useArrayFunc = true
+			break
+		}
+	}
 	return formatChunkedPredicateR75(quotedVals, " OR ", func(chunk string) string {
+		if useArrayFunc {
+			return fmt.Sprintf("arrays_overlap(%s, ARRAY(%s))", arrExpr, chunk)
+		}
 		return fmt.Sprintf("arrays_overlap(%s, [%s])", arrExpr, chunk)
 	})
 }

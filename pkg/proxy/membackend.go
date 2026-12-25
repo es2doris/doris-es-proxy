@@ -3716,8 +3716,16 @@ func evalWhereExprMemoR85(row map[string]any, expr string, depth int, memo *memE
 			listArg := strings.TrimSpace(args[1])
 			targets := make(map[string]bool)
 			var targetVals []any
+			var listStr string
+			var isLitArr bool
 			if strings.HasPrefix(listArg, "[") && strings.HasSuffix(listArg, "]") {
-				listStr := strings.TrimSuffix(strings.TrimPrefix(listArg, "["), "]")
+				listStr = strings.TrimSuffix(strings.TrimPrefix(listArg, "["), "]")
+				isLitArr = true
+			} else if len(listArg) >= 7 && strings.EqualFold(listArg[:6], "ARRAY(") && strings.HasSuffix(listArg, ")") {
+				listStr = listArg[6 : len(listArg)-1]
+				isLitArr = true
+			}
+			if isLitArr {
 				for _, part := range splitTopLevelArgs(listStr) {
 					tv := parseSQLLiteralValue(strings.TrimSpace(part))
 					targets[fmt.Sprintf("%v", tv)] = true

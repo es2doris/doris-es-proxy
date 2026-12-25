@@ -84,8 +84,8 @@ func TestRound92_LargeIntArrayTermsPrefixWildcard(t *testing.T) {
 	tr := NewTranspiler(sc, TranspilerOptions{})
 
 	termsSQL := tr.compileTermsPredicateWithCI("u64", []any{"42", "18446744073709551615"}, true, nil)
-	if !strings.Contains(termsSQL, "arrays_overlap") {
-		t.Fatalf("expected arrays_overlap (skipping caseInsensitive) for LARGEINT array terms, got: %s", termsSQL)
+	if !strings.Contains(termsSQL, "arrays_overlap") || !strings.Contains(termsSQL, "ARRAY(TRY_CAST(") || strings.Contains(termsSQL, "[TRY_CAST(") {
+		t.Fatalf("expected arrays_overlap with ARRAY(TRY_CAST(...)) for LARGEINT array terms, got: %s", termsSQL)
 	}
 	if strings.Contains(termsSQL, "lower(") {
 		t.Fatalf("did not expect lower() on LARGEINT array terms, got: %s", termsSQL)
