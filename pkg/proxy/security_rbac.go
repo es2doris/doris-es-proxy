@@ -3712,7 +3712,7 @@ func (s *Server) checkItemRBACR68(r *http.Request, indexName string, neededPrivs
 	if s == nil {
 		return true
 	}
-	if r != nil && r.Context().Value(monitoringBulkAuthorizedCtxKeyR68{}) == true {
+	if r != nil && r.Context().Value(monitoringBulkAuthorizedCtxKeyR68{}) == true && strings.HasPrefix(indexName, ".monitoring-") {
 		return true
 	}
 	s.mu.RLock()
@@ -3729,7 +3729,7 @@ func (s *Server) checkItemRBACLockedR70(r *http.Request, indexName string, neede
 	if s == nil {
 		return true
 	}
-	if r != nil && r.Context().Value(monitoringBulkAuthorizedCtxKeyR68{}) == true {
+	if r != nil && r.Context().Value(monitoringBulkAuthorizedCtxKeyR68{}) == true && strings.HasPrefix(indexName, ".monitoring-") {
 		return true
 	}
 	p := securityPrincipalFromRequestR67(r)
@@ -4586,6 +4586,9 @@ func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 	}
 	if spec.SignificantText != nil {
 		add(spec.SignificantText.Field)
+		for _, sf := range spec.SignificantText.SourceFields {
+			add(sf)
+		}
 	}
 	if spec.DateHistogram != nil {
 		add(spec.DateHistogram.Field)
@@ -4675,7 +4678,29 @@ func aggSpecReferencedFieldsR69(spec esast.AggSpec) []string {
 			add(mv.Field)
 		}
 		for _, ss := range spec.TopMetrics.Sort {
-			add(ss.Entry.Field)
+			if ss.Entry.Field == "_geo_distance" {
+				if geoMap, ok := ss.Entry.Script.(map[string]any); ok {
+					for gk := range geoMap {
+						switch gk {
+						case "order", "unit", "mode", "distance_type", "ignore_unmapped", "validation_method", "missing":
+						default:
+							add(gk)
+						}
+					}
+				}
+			} else {
+				add(ss.Entry.Field)
+			}
+			if ss.Entry.Nested != nil {
+				add(ss.Entry.Nested.Path)
+				if ss.Entry.Nested.Filter != nil {
+					nfq := make(map[string]bool)
+					collectRollupQueryFieldsR65(ss.Entry.Nested.Filter, nfq)
+					for qf := range nfq {
+						add(qf)
+					}
+				}
+			}
 		}
 	}
 	if spec.Nested != nil {

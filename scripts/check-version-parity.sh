@@ -32,7 +32,7 @@ DOCKER_VER=$(printf '%s\n' "${DOCKER_VERS}" | head -n1)
 
 CHART_VER=$(sed -n 's/^version:[[:space:]]*//p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1 | tr -d '"'\''')
 CHART_APP_VER=$(sed -n 's/^appVersion:[[:space:]]*"\(.*\)"/\1/p' deploy/helm/doris-es-proxy/Chart.yaml | head -n1)
-VALUES_TAG=$(sed -n '/^image:/,/^[^[:space:]]/{s/^[[:space:]]*tag:[[:space:]]*"\(.*\)"/\1/p;}' deploy/helm/doris-es-proxy/values.yaml | head -n1)
+VALUES_TAG=$(sed -n '/^image:/,/^[^[:space:]]/{s/^[[:space:]]*tag:[[:space:]]*//p;}' deploy/helm/doris-es-proxy/values.yaml | head -n1 | tr -d '"'\''')
 K8S_TAG=$(sed -n 's/^[[:space:]]*image:[[:space:]]*.*:\([^[:space:]]*\)/\1/p' deploy/kubernetes/doris-es-proxy.yaml | head -n1)
 
 echo "expected=${EXPECTED_TAG} main=${MAIN_VER} Dockerfile=${DOCKER_VER} Chart.version=${CHART_VER} Chart.appVersion=${CHART_APP_VER} values.tag=${VALUES_TAG} k8s=${K8S_TAG}"

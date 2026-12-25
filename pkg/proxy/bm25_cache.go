@@ -1099,7 +1099,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		err      error
 	)
 	if s.bm25Cache != nil {
-		rawVal, callErr, _ := s.bm25Cache.sf.Do(cacheKey, func() (any, error) {
+		rawVal, callErr, _ := s.bm25Cache.sf.DoCtx(ctx, cacheKey, func() (any, error) {
 			if cStats, hit := s.bm25Cache.get(cacheKey, time.Now()); hit {
 				return cStats, nil
 			}

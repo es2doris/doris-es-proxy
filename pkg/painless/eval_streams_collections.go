@@ -3240,11 +3240,6 @@ func evalStreamIterateOrGeneratePainless(pfx, argStr string, steps []painlessStr
 			break
 		}
 	}
-	if maxItems < 0 {
-		maxItems = 0
-	} else if maxItems > MaxPainlessSliceItems {
-		maxItems = MaxPainlessSliceItems
-	}
 	budget := getOrInitEvalBudget(params)
 	if strings.HasSuffix(pfx, ".generate(") {
 		normSup := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(argStr), 0)

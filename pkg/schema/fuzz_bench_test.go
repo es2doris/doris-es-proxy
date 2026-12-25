@@ -69,6 +69,8 @@ func FuzzShredDocument(f *testing.F) {
 	f.Add([]byte(`{"name":"users","updatedAt":"now-7d/d","snowflakeId":9007199254740993}`))
 	f.Add([]byte(`{"loc":"POINT Z (-73.98 40.75 12.5)","u64_arr":[18446744073709551615,0],"name":"geo"}`))
 	f.Add([]byte(`{"loc":"POINT ZM (1.0 2.0 3.0 4.0)","loc2":"ſoint (1 2)","name":"unicode"}`))
+	f.Add([]byte(`{"src_u64":[18446744073709551615,42],"f32":3.4028235e+38,"snowflakeId":18446744073709551615}`))
+	f.Add([]byte(`{"src_u64":"9999999999999999999","dst_u64":{"u64":[7]},"loc":"point (1 2)"}`))
 
 	mappingJSON := []byte(`{
 		"properties": {
@@ -76,8 +78,11 @@ func FuzzShredDocument(f *testing.F) {
 			"deleted": {"type": "boolean"},
 			"updatedAt": {"type": "date"},
 			"snowflakeId": {"type": "long"},
+			"f32": {"type": "float"},
 			"loc": {"type": "geo_point"},
-			"u64_arr": {"type": "unsigned_long"}
+			"u64_arr": {"type": "unsigned_long"},
+			"src_u64": {"type": "keyword", "copy_to": ["dst_u64"]},
+			"dst_u64": {"type": "text", "fields": {"u64": {"type": "unsigned_long"}}}
 		}
 	}`)
 	var spec esast.MappingSpec

@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 97.9%)
+      - name: Merged coverage gate (>= 98.0%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 97.9) { printf "Coverage %.1f%% is below 97.9%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.0) { printf "Coverage %.1f%% is below 98.0%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -326,6 +326,25 @@ jobs:
             echo "ERROR: expected custom /etc/doris-es-proxy/tls-csi path not to mount default tls-certs Secret"
             exit 1
           fi
+          EMPTY_DUR_OUT="$(helm template test-empty-dur deploy/helm/doris-es-proxy --set catalogSync.interval="" --set doris.connMaxLifetime="")"
+          if printf '%s\n' "$EMPTY_DUR_OUT" | grep -qE -- '--(catalog-sync-interval|doris-conn-max-lifetime)='; then
+            echo "ERROR: expected empty catalogSync.interval / doris.connMaxLifetime flags to be omitted"
+            exit 1
+          fi
+          if helm template test-bad-ep-range deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set doris.httpEndpoint=http://fe1:99999 >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject out-of-range doris.httpEndpoint port 99999"
+            exit 1
+          fi
+          if helm template test-bad-ep-empty deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set doris.httpEndpoint=http://fe1: >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject empty port in doris.httpEndpoint"
+            exit 1
+          fi
+          if helm template test-bad-pdb deploy/helm/doris-es-proxy --set podDisruptionBudget.enabled=true --set podDisruptionBudget.minAvailable=null --set podDisruptionBudget.maxUnavailable=null >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject PDB with both minAvailable and maxUnavailable null"
+            exit 1
+          fi
+          QUOTED_KEY_OUT="$(helm template test-quoted-key deploy/helm/doris-es-proxy --set auth.existingSecret=my-sec --set auth.existingSecretAuthType=apikey --set-string auth.existingSecretApiKeyKey=true)"
+          printf '%s\n' "$QUOTED_KEY_OUT" | grep -q -- 'key: "true"'
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

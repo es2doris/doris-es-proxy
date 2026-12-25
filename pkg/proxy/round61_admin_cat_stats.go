@@ -4631,6 +4631,7 @@ func (s *Server) handleMonitoringBulkR65(w http.ResponseWriter, r *http.Request)
 	monCtx := context.WithValue(r.Context(), monitoringBulkAuthorizedCtxKeyR68{}, true)
 	bulkReq := r.Clone(monCtx)
 	bulkReq.URL.Path = "/_bulk"
+	bulkReq.URL.RawQuery = ""
 	bulkReq.Body = io.NopCloser(bytes.NewReader(bulkBuf.Bytes()))
 	bulkReq.ContentLength = int64(bulkBuf.Len())
 	s.handleBulk(w, bulkReq)

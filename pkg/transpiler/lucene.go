@@ -251,7 +251,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 			}
 		}
 		if !hasBoostedField {
-			if rewrittenRaw, ok := t.rewriteDoris4SearchQuery(raw); ok && t.Opts.UseDoris4SearchFunc && nctx == nil && qsq.MinimumShouldMatch == nil && defaultField != "__unmatched_wildcard__" && !strings.ContainsAny(raw, "[{><~/^\\") && !strings.Contains(compiled.WhereSQL, "`_doc`[") && !strings.Contains(compiled.WhereSQL, "array_exists(") && !strings.Contains(compiled.EffectiveSafeWhere(), "array_exists(") && !strings.Contains(compiled.WhereSQL, "array_contains(") && !strings.Contains(compiled.WhereSQL, " LIKE ") && !strings.Contains(compiled.WhereSQL, " REGEXP ") && !strings.Contains(compiled.WhereSQL, "`n__") && !strings.Contains(compiled.WhereSQL, " IS NOT NULL") && !strings.Contains(compiled.WhereSQL, " IS NULL") && !strings.Contains(compiled.WhereSQL, "array_size(") {
+			if rewrittenRaw, ok := t.rewriteDoris4SearchQuery(raw); ok && t.Opts.UseDoris4SearchFunc && nctx == nil && qsq.MinimumShouldMatch == nil && defaultField != "__unmatched_wildcard__" && !strings.ContainsAny(raw, "[{><~/^\\") && !strings.Contains(compiled.WhereSQL, "`_doc`[") && !strings.Contains(compiled.WhereSQL, "array_exists(") && !strings.Contains(compiled.EffectiveSafeWhere(), "array_exists(") && !strings.Contains(compiled.WhereSQL, "array_contains(") && !strings.Contains(compiled.WhereSQL, " LIKE ") && !strings.Contains(compiled.WhereSQL, " REGEXP ") && !strings.Contains(compiled.WhereSQL, "`n__") && !strings.Contains(compiled.WhereSQL, " IS NOT NULL") && !strings.Contains(compiled.WhereSQL, " IS NULL") && !strings.Contains(compiled.WhereSQL, "array_size(") && !t.hasQuotedEnglishAnalyzerField(raw, expandedFields, defaultField) {
 				if len(expandedFields) > 1 {
 					if canEmitMultiFieldDoris4SearchDisjunction(rewrittenRaw, defaultOp) {
 						var searchPreds []string
@@ -529,6 +529,38 @@ func canEmitMultiFieldDoris4SearchDisjunctionDepth(rewrittenRaw string, defaultO
 	return true
 }
 
+func (t *Transpiler) hasQuotedEnglishAnalyzerField(raw string, expandedFields []string, defaultField string) bool {
+	if t == nil || t.Schema == nil || !strings.Contains(raw, `"`) {
+		return false
+	}
+	isEnglish := func(fname string) bool {
+		if fname == "" || fname == "_all_text" {
+			return false
+		}
+		fb := t.Schema.ResolveEffectiveField(fname, strings.HasSuffix(fname, ".keyword"))
+		return strings.EqualFold(effectiveFieldSearchAnalyzer(fb), "english")
+	}
+	if len(expandedFields) > 1 {
+		for _, ef := range expandedFields {
+			if isEnglish(strings.Split(ef, "^")[0]) {
+				return true
+			}
+		}
+	} else if isEnglish(defaultField) {
+		return true
+	}
+	for _, tok := range tokenizeLucene(raw) {
+		rest := strings.TrimLeft(tok, "+-(")
+		rest = strings.TrimRight(rest, ")")
+		if idx := findLuceneFieldColon(rest); idx > 0 {
+			if isEnglish(unescapeLuceneToken(rest[:idx])) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (t *Transpiler) isDoris4SearchableField(fname string) bool {
 	if fname == "_all_text" {
 		return true
@@ -555,8 +587,31 @@ func (t *Transpiler) isDoris4SearchableField(fname string) bool {
 	default:
 		return false
 	}
+	ac := t.Schema.AnalysisConfig
+	isCustom := func(name string) bool {
+		if ac == nil || name == "" {
+			return false
+		}
+		if _, ok := ac.AnalyzerDefs[name]; ok {
+			return true
+		}
+		_, ok := ac.AnalyzerDefs[strings.ToLower(strings.TrimSpace(name))]
+		return ok
+	}
+	if b.Analyzer == "" && b.SearchAnalyzer == "" {
+		if isCustom("default") || isCustom("default_search") {
+			return false
+		}
+	}
 	for _, rawAn := range []string{b.Analyzer, b.SearchAnalyzer} {
-		if an := strings.ToLower(strings.TrimSpace(rawAn)); an != "" && an != "standard" && an != "english" && an != "default" {
+		an := strings.ToLower(strings.TrimSpace(rawAn))
+		if an == "default" && (isCustom("default") || isCustom("default_search")) {
+			return false
+		}
+		if isCustom(rawAn) {
+			return false
+		}
+		if an != "" && an != "standard" && an != "english" && an != "default" {
 			return false
 		}
 	}

@@ -33,8 +33,17 @@ func foldASCII(s string) (string, bool) {
 			b.WriteRune(r)
 			continue
 		}
-		if unicode.Is(unicode.Mn, r) {
-			// Combining diacritical marks stripped when folding to ASCII.
+		if unicode.Is(unicode.Mn, r) &&
+			((r >= 0x0300 && r <= 0x036F) ||
+				(r >= 0x1AB0 && r <= 0x1AFF) ||
+				(r >= 0x1DC0 && r <= 0x1DFF) ||
+				(r >= 0xFE20 && r <= 0xFE2F)) {
+			// Latin combining diacritical marks stripped when folding to ASCII.
+			changed = true
+			continue
+		}
+		if r >= 0xFF01 && r <= 0xFF5E {
+			b.WriteByte(byte(r - 0xFEE0))
 			changed = true
 			continue
 		}

@@ -1214,6 +1214,9 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		}
 		if op == "-" {
 			if iv, ok := esqlAsInt64Exact(v); ok {
+				if iv == math.MinInt64 {
+					return nil
+				}
 				return -iv
 			}
 			if fv, ok := toESQLNumber(v); ok {
@@ -1396,6 +1399,9 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 					return nil
 				}
 				if lInt && rInt && li%ri == 0 {
+					if li == math.MinInt64 && ri == -1 {
+						return nil
+					}
 					return li / ri
 				}
 				return lf / rf
@@ -1978,7 +1984,10 @@ func evalSQLCastValueR75(v any, targetType string) any {
 			return iv
 		}
 		if fv, ok := toESQLNumber(v); ok {
-			return int64(fv)
+			if iv, okI := floatToFiniteInt64R92(fv); okI {
+				return iv
+			}
+			return nil
 		}
 		if b, ok := v.(bool); ok {
 			if b {
@@ -1990,14 +1999,22 @@ func evalSQLCastValueR75(v any, targetType string) any {
 			return iv
 		}
 		if fv, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprintf("%v", v)), 64); err == nil {
-			return int64(fv)
+			if iv, okI := floatToFiniteInt64R92(fv); okI {
+				return iv
+			}
 		}
 		return nil
 	case "DOUBLE", "FLOAT", "REAL", "NUMERIC", "DECIMAL":
 		if fv, ok := toESQLNumber(v); ok {
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return nil
+			}
 			return fv
 		}
 		if fv, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprintf("%v", v)), 64); err == nil {
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return nil
+			}
 			return fv
 		}
 		return nil

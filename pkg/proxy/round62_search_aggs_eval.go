@@ -3353,11 +3353,24 @@ func emitRuntimeSignificantTextAggRowsR62Search(
 		}
 		rawCorpus := scope.srv.collectIndexedDocsWithIDsRound61(scope.ctx, idxSchema.IndexName, bgFilterQuery)
 		if len(rawCorpus) > 0 {
+			var bgFLSRules map[string]flsRuleR68
+			var bgFLSActive bool
+			if m := searchExecMetaFromCtxR61Search(scope.ctx); m != nil && m.httpReq != nil {
+				scope.srv.mu.RLock()
+				bgFLSRules = scope.srv.effectiveFLSRulesLockedR82(m.httpReq, []string{idxSchema.IndexName}, idxSchema.IndexName)
+				scope.srv.mu.RUnlock()
+				if r, okR := bgFLSRules[idxSchema.IndexName]; okR {
+					bgFLSActive = flsRuleIsActiveR78(r)
+				}
+			}
 			bgDocs = make([]runtimeMatchedDoc, 0, len(rawCorpus))
 			for _, d := range rawCorpus {
 				dm := deepCloneDocMap(d.Source)
 				if dm == nil {
 					dm = make(map[string]any)
+				}
+				if bgFLSActive {
+					dm = redactDocMapForFLSR70(dm, idxSchema.IndexName, []string{idxSchema.IndexName}, bgFLSRules)
 				}
 				dm["__meta_id"] = d.ID
 				bgDocs = append(bgDocs, runtimeMatchedDoc{

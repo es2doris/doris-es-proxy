@@ -103,9 +103,38 @@ func FuzzRound88_CompositeSubAggSortHybridPaginationAndCaseSlice(f *testing.F) {
 			{BucketKey: "a\x0010", DocCount: 3},
 		}
 		sortMemCompositeBucketsWithPrefixR87(rows, orderClause, true)
+		if len(rows) != 3 {
+			t.Fatalf("sortMemCompositeBucketsWithPrefixR87 changed slice len to %d", len(rows))
+		}
+		seen := map[string]int{}
+		for _, r := range rows {
+			seen[r.BucketKey]++
+		}
+		if seen["a\x001"] != 1 || seen["b\x002"] != 1 || seen["a\x0010"] != 1 {
+			t.Fatalf("sortMemCompositeBucketsWithPrefixR87 altered bucket multiset: %+v", rows)
+		}
 		_ = splitTopLevelBinaryMath(expr, '-')
 		_ = splitTopLevelBinaryMath(expr, '+')
-		_, _, _ = splitTopLevelMulDivModR86(expr)
+		if ops, parts, ok := splitTopLevelMulDivModR86(expr); ok {
+			if len(ops) == 0 || len(parts) != len(ops)+1 {
+				t.Fatalf("splitTopLevelMulDivModR86 invariant failed: ops=%v parts=%v", ops, parts)
+			}
+			for _, op := range ops {
+				if op != '*' && op != '/' && op != '%' {
+					t.Fatalf("unexpected operator %q in splitTopLevelMulDivModR86", op)
+				}
+			}
+			totalPartLen := 0
+			for _, p := range parts {
+				if p == "" {
+					t.Fatalf("empty part from splitTopLevelMulDivModR86 for %q", expr)
+				}
+				totalPartLen += len(p)
+			}
+			if totalPartLen >= len(expr) {
+				t.Fatalf("splitTopLevelMulDivModR86 parts len %d >= expr len %d", totalPartLen, len(expr))
+			}
+		}
 		_, _ = evalESQLFuncRound57("SUBSTRING", []any{"hello world", start, end})
 		_, _ = evalESQLFuncRound57("MV_SLICE", []any{[]any{"a", "b", "c"}, start, end})
 		_, _ = evalBucketOrHistogramR74([]any{start, end})

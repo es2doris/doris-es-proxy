@@ -590,6 +590,7 @@ func TestRound67TopUpSchema_CopyToMultiFieldsVariantAndNestedCopyTo(t *testing.T
 		b.Kind = StoragePromotedScalar
 		mfSch.Fields[fn] = b
 	}
+	mfSch.recomputePrecomputedSlices()
 	rowMF := map[string]any{"f__target__norm": "init"}
 	var ignoredMF []string
 	err := propagateCopyToCustomMultiFields(mfSch, rowMF, "target", []any{nil, "123456", "  ", "bad", "42", "ABC", "TOOLONG"}, getNow, func(s string) {
@@ -599,6 +600,7 @@ func TestRound67TopUpSchema_CopyToMultiFieldsVariantAndNestedCopyTo(t *testing.T
 		t.Fatalf("expected strict num_strict parse error in propagateCopyToCustomMultiFields")
 	}
 	delete(mfSch.Fields, "target.num_strict")
+	mfSch.recomputePrecomputedSlices()
 	rowMF2 := map[string]any{"f__target__norm": "init"}
 	if err := propagateCopyToCustomMultiFields(mfSch, rowMF2, "target", []any{nil, "123456", "  ", "bad", "42", "ABC", "TOOLONG"}, getNow, func(s string) {
 		ignoredMF = append(ignoredMF, s)

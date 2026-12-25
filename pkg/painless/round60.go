@@ -2335,8 +2335,7 @@ func parseGeoPointValRound60(v any) (*GeoPointVal, bool) {
 		if s == "" {
 			return nil, false
 		}
-		upper := strings.ToUpper(s)
-		if strings.HasPrefix(upper, "POINT") {
+		if len(s) >= 5 && strings.EqualFold(s[:5], "POINT") {
 			openP := strings.IndexByte(s, '(')
 			closeP := strings.LastIndexByte(s, ')')
 			if openP > 0 && closeP > openP {
@@ -5179,11 +5178,42 @@ func resolveIngestTargetMapRound60(firstArg any, firstExpr string, sourceMap map
 	return m, true
 }
 
+func guardProcessorsTargetPathR92(budget *evalBudget, target, params map[string]any, segs []string, op string) error {
+	if err := checkMutableContainerPainless(budget, target); err != nil {
+		return err
+	}
+	if err := checkMutableParentAtPathPainless(budget, target, segs); err != nil {
+		return err
+	}
+	var curr any = target
+	for i, seg := range segs {
+		decoded := decodeBracketSeg(seg)
+		if cm, ok := curr.(map[string]any); ok && cm != nil {
+			if err := checkMutableContainerPainless(budget, cm); err != nil {
+				return err
+			}
+			if isProtectedParamsMapR91(cm, params, budget) {
+				if err := rejectInternalParamsKeyR87(decoded, op); err != nil {
+					return err
+				}
+			}
+			if i == len(segs)-1 {
+				break
+			}
+			curr = cm[decoded]
+		} else {
+			break
+		}
+	}
+	return nil
+}
+
 func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs []any, sourceMap, params map[string]any) (any, error) {
 	arg0Expr := ""
 	if len(rawArgExprs) > 0 {
 		arg0Expr = rawArgExprs[0]
 	}
+	budget := getOrInitEvalBudget(params)
 	switch method {
 	case "bytes":
 		if len(evalArgs) >= 2 {
@@ -5195,6 +5225,9 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				}
 				sz, err := parseESByteSizeRound60(FormatValueSafe(raw))
 				if err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, sz)
@@ -5214,7 +5247,13 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				res := lowercaseValueOrSliceRound60(raw)
+				res, err := lowercaseValueOrSliceRound60(raw, budget)
+				if err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				setValueAtPath(target, fPath, res)
 				return res, nil
 			}
@@ -5222,7 +5261,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) == 0 || evalArgs[0] == nil {
 			return nil, nil
 		}
-		return lowercaseValueOrSliceRound60(evalArgs[0]), nil
+		return lowercaseValueOrSliceRound60(evalArgs[0], budget)
 
 	case "uppercase":
 		if len(evalArgs) >= 2 {
@@ -5232,7 +5271,13 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				res := uppercaseValueOrSliceRound60(raw)
+				res, err := uppercaseValueOrSliceRound60(raw, budget)
+				if err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				setValueAtPath(target, fPath, res)
 				return res, nil
 			}
@@ -5240,7 +5285,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) == 0 || evalArgs[0] == nil {
 			return nil, nil
 		}
-		return uppercaseValueOrSliceRound60(evalArgs[0]), nil
+		return uppercaseValueOrSliceRound60(evalArgs[0], budget)
 
 	case "trim":
 		if len(evalArgs) >= 2 {
@@ -5250,7 +5295,19 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				res := strings.TrimSpace(FormatValueSafe(raw))
+				rawStr := FormatValueSafe(raw)
+				if len(rawStr) > MaxPainlessStringBytes {
+					if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.trim"); err != nil {
+						return nil, err
+					}
+				}
+				res := strings.TrimSpace(rawStr)
+				if err := chargeBoundedStringAllocationR84(budget, len(res), "Processors.trim"); err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				setValueAtPath(target, fPath, res)
 				return res, nil
 			}
@@ -5258,11 +5315,20 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) == 0 || evalArgs[0] == nil {
 			return nil, nil
 		}
-		return strings.TrimSpace(FormatValueSafe(evalArgs[0])), nil
+		rawStr := FormatValueSafe(evalArgs[0])
+		if len(rawStr) > MaxPainlessStringBytes {
+			if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.trim"); err != nil {
+				return nil, err
+			}
+		}
+		res := strings.TrimSpace(rawStr)
+		if err := chargeBoundedStringAllocationR84(budget, len(res), "Processors.trim"); err != nil {
+			return nil, err
+		}
+		return res, nil
 
 	case "gsub":
 		// Mutating 4-arg `(ctx, field, pattern, replacement)` OR value 3-arg `(str, pattern, replacement)`
-		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 4 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
@@ -5276,6 +5342,9 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				}
 				res, err := replaceAllStringBoundedR84(re, FormatValueSafe(raw), FormatValueSafe(evalArgs[3]), budget)
 				if err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, res)
@@ -5306,6 +5375,9 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if err != nil {
 					return nil, err
 				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				setValueAtPath(target, fPath, parts)
 				return parts, nil
 			}
@@ -5326,8 +5398,11 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				joined, err := joinProcessorSliceBudgetedR88(raw, FormatValueSafe(evalArgs[2]), getOrInitEvalBudget(params))
+				joined, err := joinProcessorSliceBudgetedR88(raw, FormatValueSafe(evalArgs[2]), budget)
 				if err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, joined)
@@ -5338,7 +5413,7 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if evalArgs[0] == nil {
 				return nil, nil
 			}
-			return joinProcessorSliceBudgetedR88(evalArgs[0], FormatValueSafe(evalArgs[1]), getOrInitEvalBudget(params))
+			return joinProcessorSliceBudgetedR88(evalArgs[0], FormatValueSafe(evalArgs[1]), budget)
 		}
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.join requires (list, separator) or (ctx, field, separator)"}
 
@@ -5347,12 +5422,20 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				if fieldsSlice, isS := evalArgs[1].([]any); isS {
 					for _, f := range fieldsSlice {
-						deletePathInMapRound60(target, strings.Split(FormatValueSafe(f), "."))
+						segs := strings.Split(FormatValueSafe(f), ".")
+						if err := guardProcessorsTargetPathR92(budget, target, params, segs, "remove"); err != nil {
+							return nil, err
+						}
+						deletePathInMapRound60(target, segs)
 					}
 					return target, nil
 				}
 				for _, f := range evalArgs[1:] {
-					deletePathInMapRound60(target, strings.Split(FormatValueSafe(f), "."))
+					segs := strings.Split(FormatValueSafe(f), ".")
+					if err := guardProcessorsTargetPathR92(budget, target, params, segs, "remove"); err != nil {
+						return nil, err
+					}
+					deletePathInMapRound60(target, segs)
 				}
 				return target, nil
 			}
@@ -5364,6 +5447,12 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				srcSegs := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				dstSegs := strings.Split(FormatValueSafe(evalArgs[2]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, srcSegs, "remove"); err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, dstSegs, "modify"); err != nil {
+					return nil, err
+				}
 				if hasPathInMapRound60(target, srcSegs) {
 					val := resolveParamPath(target, srcSegs)
 					deletePathInMapRound60(target, srcSegs)
@@ -5375,13 +5464,15 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.rename requires (ctx, field, targetField)"}
 
 	case "append":
-		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
 				cur := resolveParamPath(target, fPath)
 				res, err := appendProcessorValuesBoundedR87(cur, evalArgs[2], budget)
 				if err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, res)
@@ -5394,7 +5485,6 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.append requires (ctx, field, value) or (list, value)"}
 
 	case "convert":
-		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
@@ -5408,8 +5498,14 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				}
 				if len(evalArgs) >= 4 && evalArgs[3] != nil {
 					dstPath := strings.Split(FormatValueSafe(evalArgs[3]), ".")
+					if err := guardProcessorsTargetPathR92(budget, target, params, dstPath, "modify"); err != nil {
+						return nil, err
+					}
 					setValueAtPath(target, dstPath, conv)
 				} else {
+					if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+						return nil, err
+					}
 					setValueAtPath(target, fPath, conv)
 				}
 				return conv, nil
@@ -5421,7 +5517,6 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: "Processors.convert requires (value, type) or (ctx, field, type)"}
 
 	case "json":
-		budget := getOrInitEvalBudget(params)
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
@@ -5434,8 +5529,22 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 					return nil, err
 				}
 				if len(evalArgs) >= 3 && evalArgs[2] != nil && FormatValueSafe(evalArgs[2]) != "" {
-					setValueAtPath(target, strings.Split(FormatValueSafe(evalArgs[2]), "."), parsed)
+					dstPath := strings.Split(FormatValueSafe(evalArgs[2]), ".")
+					if err := guardProcessorsTargetPathR92(budget, target, params, dstPath, "modify"); err != nil {
+						return nil, err
+					}
+					setValueAtPath(target, dstPath, parsed)
 				} else if pm, isM := parsed.(map[string]any); isM {
+					if err := checkMutableContainerPainless(budget, target); err != nil {
+						return nil, err
+					}
+					if isProtectedParamsMapR91(target, params, budget) {
+						for k := range pm {
+							if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
+								return nil, err
+							}
+						}
+					}
 					for k, v := range pm {
 						target[k] = v
 					}
@@ -5459,18 +5568,39 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				if raw == nil {
 					return nil, nil
 				}
-				dec, err := url.PathUnescape(strings.ReplaceAll(FormatValueSafe(raw), "+", " "))
+				rawStr := FormatValueSafe(raw)
+				if len(rawStr) > MaxPainlessStringBytes {
+					if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.urlDecode"); err != nil {
+						return nil, err
+					}
+				}
+				dec, err := url.PathUnescape(strings.ReplaceAll(rawStr, "+", " "))
 				if err != nil {
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
+				}
+				if err := chargeBoundedStringAllocationR84(budget, len(dec), "Processors.urlDecode"); err != nil {
+					return nil, err
+				}
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
 				}
 				setValueAtPath(target, fPath, dec)
 				return dec, nil
 			}
 		}
 		if len(evalArgs) >= 1 && evalArgs[0] != nil {
-			dec, err := url.PathUnescape(strings.ReplaceAll(FormatValueSafe(evalArgs[0]), "+", " "))
+			rawStr := FormatValueSafe(evalArgs[0])
+			if len(rawStr) > MaxPainlessStringBytes {
+				if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.urlDecode"); err != nil {
+					return nil, err
+				}
+			}
+			dec, err := url.PathUnescape(strings.ReplaceAll(rawStr, "+", " "))
 			if err != nil {
 				return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
+			}
+			if err := chargeBoundedStringAllocationR84(budget, len(dec), "Processors.urlDecode"); err != nil {
+				return nil, err
 			}
 			return dec, nil
 		}
@@ -5488,26 +5618,72 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 	return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Unknown Processors method [%s]", method)}
 }
 
-func lowercaseValueOrSliceRound60(v any) any {
+func lowercaseValueOrSliceRound60(v any, budget *evalBudget) (any, error) {
 	if s, ok := v.([]any); ok {
+		if err := chargeBoundedSliceAllocationR78(budget, len(s), "Processors.lowercase"); err != nil {
+			return nil, err
+		}
 		out := make([]any, len(s))
 		for i, el := range s {
-			out[i] = strings.ToLower(FormatValueSafe(el))
+			rawStr := FormatValueSafe(el)
+			if len(rawStr) > MaxPainlessStringBytes {
+				if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.lowercase"); err != nil {
+					return nil, err
+				}
+			}
+			low := strings.ToLower(rawStr)
+			if err := chargeBoundedStringAllocationR84(budget, len(low), "Processors.lowercase"); err != nil {
+				return nil, err
+			}
+			out[i] = low
 		}
-		return out
+		return out, nil
 	}
-	return strings.ToLower(FormatValueSafe(v))
+	rawStr := FormatValueSafe(v)
+	if len(rawStr) > MaxPainlessStringBytes {
+		if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.lowercase"); err != nil {
+			return nil, err
+		}
+	}
+	low := strings.ToLower(rawStr)
+	if err := chargeBoundedStringAllocationR84(budget, len(low), "Processors.lowercase"); err != nil {
+		return nil, err
+	}
+	return low, nil
 }
 
-func uppercaseValueOrSliceRound60(v any) any {
+func uppercaseValueOrSliceRound60(v any, budget *evalBudget) (any, error) {
 	if s, ok := v.([]any); ok {
+		if err := chargeBoundedSliceAllocationR78(budget, len(s), "Processors.uppercase"); err != nil {
+			return nil, err
+		}
 		out := make([]any, len(s))
 		for i, el := range s {
-			out[i] = strings.ToUpper(FormatValueSafe(el))
+			rawStr := FormatValueSafe(el)
+			if len(rawStr) > MaxPainlessStringBytes {
+				if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.uppercase"); err != nil {
+					return nil, err
+				}
+			}
+			up := strings.ToUpper(rawStr)
+			if err := chargeBoundedStringAllocationR84(budget, len(up), "Processors.uppercase"); err != nil {
+				return nil, err
+			}
+			out[i] = up
 		}
-		return out
+		return out, nil
 	}
-	return strings.ToUpper(FormatValueSafe(v))
+	rawStr := FormatValueSafe(v)
+	if len(rawStr) > MaxPainlessStringBytes {
+		if err := chargeBoundedStringAllocationR84(budget, len(rawStr), "Processors.uppercase"); err != nil {
+			return nil, err
+		}
+	}
+	up := strings.ToUpper(rawStr)
+	if err := chargeBoundedStringAllocationR84(budget, len(up), "Processors.uppercase"); err != nil {
+		return nil, err
+	}
+	return up, nil
 }
 
 func chargeBoundedStringAllocationR84(budget *evalBudget, byteLen int, kind string) error {

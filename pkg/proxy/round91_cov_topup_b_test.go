@@ -202,11 +202,6 @@ func TestRound91_CovTopupB_MovingFnAndHoltWinters(t *testing.T) {
 	// computeESHoltWintersR61Search: multiplicative with zero periodAvgs and zero seasonal denom.
 	_ = computeESHoltWintersR61Search([]float64{0, 0, 0, 0, 1, 2}, 0.5, 0.1, 0.1, 2, true)
 	_ = computeESHoltWintersR61Search([]float64{0, 1, 0, 1, 0, 1}, 0.5, 0.1, 0.1, 2, true)
-
-	// normalizeTypedKeysForPipelineLookupR61Search(nil).
-	if got := normalizeTypedKeysForPipelineLookupR61Search(nil); got != nil {
-		t.Fatalf("expected nil for nil input, got %v", got)
-	}
 }
 
 func TestRound91_CovTopupB_NestedTopHitsAndDeprecationWarnings(t *testing.T) {

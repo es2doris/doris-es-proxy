@@ -77,7 +77,12 @@ jobs:
           trap 'kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true' EXIT
           READY=0
           for _ in $(seq 1 30); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:9200/healthz || true)
+            if ! kill -0 "$PROXY_PID" 2>/dev/null; then
+              echo "doris-es-proxy exited prematurely:"
+              cat /tmp/doris-es-proxy.log || true
+              exit 1
+            fi
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:9200/readyz || true)
             if [ "$STATUS" = "200" ]; then
               READY=1
               break
@@ -85,7 +90,7 @@ jobs:
             sleep 1
           done
           if [ "$READY" -ne 1 ]; then
-            echo "doris-es-proxy failed to become ready on /healthz:"
+            echo "doris-es-proxy failed to become ready on /readyz:"
             cat /tmp/doris-es-proxy.log || true
             exit 1
           fi

@@ -2181,9 +2181,6 @@ func parseUnsignedLongString(s string, allowCoerce bool) (uint64, bool) {
 			if c < '0' || c > '9' {
 				return 0, false
 			}
-			if !allowCoerce && c != '0' {
-				return 0, false
-			}
 		}
 		intPart = strings.TrimPrefix(intPart, "+")
 		if intPart == "" {
@@ -2195,9 +2192,6 @@ func parseUnsignedLongString(s string, allowCoerce bool) (uint64, bool) {
 	if strings.ContainsAny(s, "eE") {
 		f, err := strconv.ParseFloat(s, 64)
 		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f >= 18446744073709551616.0 {
-			return 0, false
-		}
-		if !allowCoerce && math.Trunc(f) != f {
 			return 0, false
 		}
 		return uint64(f), true
@@ -2263,9 +2257,6 @@ func coerceScalarBindingForDorisWithSchema(idx *IndexSchema, val any, b FieldBin
 		}
 	}
 	if b.ESType == "murmur3" {
-		if val == nil {
-			return nil
-		}
 		switch v := val.(type) {
 		case string:
 			return ComputeESMurmur3Hash(v)
@@ -2384,9 +2375,6 @@ func coerceScalarBindingForDorisWithSchema(idx *IndexSchema, val any, b FieldBin
 			if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f >= 18446744073709551616.0 {
 				return nil
 			}
-			if !allowCoerce && math.Trunc(f) != f {
-				return nil
-			}
 			return uint64(f)
 		}
 		switch v := val.(type) {
@@ -2410,9 +2398,6 @@ func coerceScalarBindingForDorisWithSchema(idx *IndexSchema, val any, b FieldBin
 			}
 			return nil
 		case string:
-			if !allowCoerce {
-				return nil
-			}
 			if u, ok := parseUnsignedLongString(v, allowCoerce); ok {
 				return u
 			}
@@ -2515,9 +2500,6 @@ func coerceScalarBindingForDorisWithSchema(idx *IndexSchema, val any, b FieldBin
 			}
 			return int(parsed)
 		case string:
-			if !allowCoerce {
-				return nil
-			}
 			parsed, ok := parseSignedIntString(v)
 			if !ok {
 				return nil
@@ -4659,20 +4641,40 @@ func propagateCopyToCustomMultiFields(s *IndexSchema, row map[string]any, target
 	if s == nil || len(s.Fields) == 0 || len(srcVals) == 0 {
 		return nil
 	}
-	targetPrefix := targetField + "."
-	for subK, subB := range s.Fields {
-		if !strings.HasPrefix(subK, targetPrefix) || subK == targetField+".keyword" || subB.AliasTarget != "" {
-			continue
+	var candidates []FieldBinding
+	if s.hasPrecomputedFlags {
+		candidates = s.copyToCustomSubfields[targetField]
+	} else {
+		targetPrefix := targetField + "."
+		for subK, subB := range s.Fields {
+			if !strings.HasPrefix(subK, targetPrefix) || subK == targetField+".keyword" || subB.AliasTarget != "" {
+				continue
+			}
+			if strings.Join(subB.SourceJSONPath, ".") != targetField || subB.ColumnName == "" {
+				continue
+			}
+			if subB.ESFieldPath == "" {
+				subB.ESFieldPath = subK
+			}
+			candidates = append(candidates, subB)
 		}
-		if strings.Join(subB.SourceJSONPath, ".") != targetField || subB.ColumnName == "" {
-			continue
-		}
+	}
+	for _, subB := range candidates {
+		subK := subB.ESFieldPath
 		subB = s.withEffectiveDefaults(subB)
 		switch subB.Kind {
 		case StoragePromotedArray, StorageNestedSubfield:
+			isLargeIntArr := subB.Kind == StoragePromotedArray && (subB.DorisType == DorisLargeInt || subB.DorisType == DorisLargeIntArray)
 			var cur []string
-			if existing, ok := row[subB.ColumnName].([]string); ok {
-				cur = append(cur, existing...)
+			var curNums []json.Number
+			if isLargeIntArr {
+				if existing, ok := row[subB.ColumnName].([]json.Number); ok {
+					curNums = append(curNums, existing...)
+				}
+			} else {
+				if existing, ok := row[subB.ColumnName].([]string); ok {
+					cur = append(cur, existing...)
+				}
 			}
 			for _, rv := range srcVals {
 				if rv == nil {
@@ -4696,6 +4698,16 @@ func propagateCopyToCustomMultiFields(s *IndexSchema, row map[string]any, target
 						}
 						return fmt.Errorf("mapper_parsing_exception: failed to parse field [%s] of type [%s]", subK, subB.ESType)
 					}
+					if isLargeIntArr {
+						if subB.ESType == "unsigned_long" {
+							if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
+								curNums = append(curNums, json.Number(strconv.FormatUint(u, 10)))
+								continue
+							}
+						}
+						curNums = append(curNums, json.Number(formatCoercedArrayElement(coerced)))
+						continue
+					}
 					if subB.ESType == "unsigned_long" {
 						if u, okU := parseExactUint64(rv); okU && u > uint64(math.MaxInt64) {
 							cur = append(cur, strconv.FormatUint(u, 10))
@@ -4706,9 +4718,15 @@ func propagateCopyToCustomMultiFields(s *IndexSchema, row map[string]any, target
 				} else if subB.NormalizerName != "" || subB.LowercaseNormalizer {
 					sv = normalizeValueForBinding(sv, subB, s)
 				}
-				cur = append(cur, sv)
+				if isLargeIntArr {
+					curNums = append(curNums, json.Number(sv))
+				} else {
+					cur = append(cur, sv)
+				}
 			}
-			if len(cur) > 0 {
+			if isLargeIntArr && len(curNums) > 0 {
+				row[subB.ColumnName] = curNums
+			} else if len(cur) > 0 {
 				row[subB.ColumnName] = cur
 			}
 		case StoragePromotedScalar:
@@ -5066,10 +5084,6 @@ func replacePathSliceInMap(curr map[string]any, path []string, validLeafs []any)
 		return true
 	}
 	if len(path) == 1 {
-		if _, ok := curr[path[0]]; ok {
-			curr[path[0]] = validLeafs
-			return true
-		}
 		return false
 	}
 	next, exists := curr[path[0]]
@@ -5111,19 +5125,6 @@ func cleanMalformedNestedLeafInMap(curr map[string]any, path []string, b FieldBi
 		return false
 	}
 	if len(path) == 1 {
-		val, ok := curr[path[0]]
-		if !ok {
-			return false
-		}
-		cleaned, keep, changed := cleanMalformedNestedLeafValue(val, b, now)
-		if !keep {
-			delete(curr, path[0])
-			return true
-		}
-		if changed {
-			curr[path[0]] = cleaned
-			return true
-		}
 		return false
 	}
 	next, exists := curr[path[0]]
@@ -6556,12 +6557,6 @@ func replaceNullsAtPathInMap(curr map[string]any, path []string, nullVal any) bo
 		return false
 	}
 	if len(path) == 1 {
-		if v, ok := curr[path[0]]; ok {
-			if nv, mod := replaceNullsInLeafValue(v, nullVal); mod {
-				curr[path[0]] = nv
-				return true
-			}
-		}
 		return false
 	}
 	modified := false

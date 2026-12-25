@@ -91,10 +91,18 @@ func FuzzRound85_MustacheDelimitersAndIngestProcessors(f *testing.F) {
 			repl = repl[:64]
 		}
 		budget := 2048
-		_, _ = evalMustacheBlockBounded(tpl, map[string]any{"x": src, "items": []any{1, 2}}, nil, 0, &budget)
+		out, errM := evalMustacheBlockBounded(tpl, map[string]any{"x": src, "items": []any{1, 2}}, nil, 0, &budget)
+		if budget < 0 {
+			t.Fatalf("mustache budget went negative: %d", budget)
+		}
+		if errM == nil && len(out) > maxMustacheOutputBytes {
+			t.Fatalf("mustache output %d exceeded maxMustacheOutputBytes %d", len(out), maxMustacheOutputBytes)
+		}
 		re, err := painless.CompileBoundedRawRegex(pat)
 		if err == nil && re != nil {
-			_, _ = applyIngestGsubReplacement(re, src, repl)
+			if gsubOut, errG := applyIngestGsubReplacement(re, src, repl); errG == nil && len(gsubOut) > 10*1024*1024 {
+				t.Fatalf("ingest gsub output unexpectedly large: %d", len(gsubOut))
+			}
 		}
 	})
 }

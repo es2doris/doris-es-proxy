@@ -132,10 +132,14 @@ spec:
             {{- if .Values.doris.repositoriesURLAllowedURLs }}
             - {{ printf "--repositories-url-allowed-urls=%s" .Values.doris.repositoriesURLAllowedURLs | quote }}
             {{- end }}
+            {{- if .Values.catalogSync.interval }}
             - "--catalog-sync-interval={{ .Values.catalogSync.interval }}"
+            {{- end }}
             - "--doris-max-open-conns={{ int .Values.doris.maxOpenConns }}"
             - "--doris-max-idle-conns={{ int .Values.doris.maxIdleConns }}"
+            {{- if .Values.doris.connMaxLifetime }}
             - "--doris-conn-max-lifetime={{ .Values.doris.connMaxLifetime }}"
+            {{- end }}
             {{- if .Values.doris.streamLoadTimeout }}
             - "--doris-stream-load-timeout={{ .Values.doris.streamLoadTimeout }}"
             {{- end }}
@@ -186,8 +190,8 @@ spec:
             - name: DORIS_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.doris.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ if .Values.doris.existingSecret }}{{ .Values.doris.existingSecretPasswordKey | default "doris-password" }}{{ else }}DORIS_PASSWORD{{ end }}
+                  name: {{ .Values.doris.existingSecret | default (include "doris-es-proxy.fullname" .) | quote }}
+                  key: {{ (ternary (.Values.doris.existingSecretPasswordKey | default "doris-password") "DORIS_PASSWORD" (not (empty .Values.doris.existingSecret))) | quote }}
             {{- if and .Values.auth.existingSecret (or .Values.auth.basicAuthUser .Values.auth.basicAuthPass .Values.auth.apiKey) }}
             {{- fail "auth.existingSecret cannot be combined with inline auth.basicAuthUser, auth.basicAuthPass, or auth.apiKey" }}
             {{- end }}
@@ -215,16 +219,16 @@ spec:
             - name: BASIC_AUTH_USER
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER" }}{{ else }}BASIC_AUTH_USER{{ end }}
+                  name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) | quote }}
+                  key: {{ (ternary (.Values.auth.existingSecretBasicAuthUserKey | default "BASIC_AUTH_USER") "BASIC_AUTH_USER" (not (empty .Values.auth.existingSecret))) | quote }}
                   {{- if $authOptional }}
                   optional: true
                   {{- end }}
             - name: BASIC_AUTH_PASS
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS" }}{{ else }}BASIC_AUTH_PASS{{ end }}
+                  name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) | quote }}
+                  key: {{ (ternary (.Values.auth.existingSecretBasicAuthPassKey | default "BASIC_AUTH_PASS") "BASIC_AUTH_PASS" (not (empty .Values.auth.existingSecret))) | quote }}
                   {{- if $authOptional }}
                   optional: true
                   {{- end }}
@@ -233,8 +237,8 @@ spec:
             - name: API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) }}
-                  key: {{ if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretApiKeyKey | default "API_KEY" }}{{ else }}API_KEY{{ end }}
+                  name: {{ .Values.auth.existingSecret | default (include "doris-es-proxy.fullname" .) | quote }}
+                  key: {{ (ternary (.Values.auth.existingSecretApiKeyKey | default "API_KEY") "API_KEY" (not (empty .Values.auth.existingSecret))) | quote }}
                   {{- if $authOptional }}
                   optional: true
                   {{- end }}

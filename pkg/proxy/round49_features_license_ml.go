@@ -2712,7 +2712,7 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 			var unauthorizedConcrete string
 			for _, pat := range indices {
 				if hasAuth && !strings.ContainsAny(pat, "*?") && pat != "_all" {
-					if !s.checkItemRBACLockedR70(r, pat, []string{"read", "view_index_metadata", "manage"}) {
+					if !s.checkItemRBACLockedR70(r, pat, []string{"read", "manage"}) {
 						unauthorizedConcrete = pat
 						break
 					}
@@ -2735,7 +2735,7 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 			if hasAuth && len(matchedIndices) > 0 {
 				var authMatched []string
 				for _, mIdx := range matchedIndices {
-					if s.checkItemRBACLockedR70(r, mIdx, []string{"read", "view_index_metadata", "manage"}) {
+					if s.checkItemRBACLockedR70(r, mIdx, []string{"read", "manage"}) {
 						authMatched = append(authMatched, mIdx)
 					}
 				}
@@ -2863,6 +2863,19 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 			if !ok {
 				return
 			}
+			var updatedIndices []string
+			if rawIdx, hasIdx := body["indices"]; hasIdx {
+				updatedIndices = append(updatedIndices, toStringSlice(rawIdx)...)
+			}
+			if rawIdx, hasIdx := body["indexes"]; hasIdx {
+				updatedIndices = append(updatedIndices, toStringSlice(rawIdx)...)
+			}
+			if len(updatedIndices) > 0 {
+				if rbacSt, rbacET, rbacER := s.checkSourceAndDestRBACR81(r, strings.Join(updatedIndices, ","), "", "ml/datafeeds"); rbacSt != 0 {
+					writeESError(w, rbacSt, rbacET, rbacER)
+					return
+				}
+			}
 			s.mu.Lock()
 			df, exists := s.mlDatafeeds[dfID]
 			if !exists {
@@ -2876,6 +2889,13 @@ func (s *Server) handleMLDatafeeds(w http.ResponseWriter, r *http.Request, segs 
 				return
 			}
 			for k, v := range body {
+				if strings.HasPrefix(k, "_") {
+					continue
+				}
+				switch k {
+				case "state", "authorization", "create_time", "datafeed_id":
+					continue
+				}
 				if k == "indexes" {
 					df["indices"] = v
 					continue

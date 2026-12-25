@@ -1461,6 +1461,32 @@ func bigTenPowPainlessChecked(n int) (*big.Int, error) {
 	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil), nil
 }
 
+func chargeBigNumBudgetStepsR92(budget *evalBudget, magnitude int) error {
+	if budget == nil {
+		return nil
+	}
+	steps := 1 + magnitude/256
+	if steps < 1 {
+		steps = 1
+	}
+	for i := 0; i < steps; i++ {
+		if err := budget.step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func absInt64R92(x int64) int64 {
+	if x < 0 {
+		if x == math.MinInt64 {
+			return math.MaxInt64
+		}
+		return -x
+	}
+	return x
+}
+
 func bigTenPowPainless(n int) *big.Int {
 	if n <= 0 {
 		return big.NewInt(1)
@@ -1743,25 +1769,18 @@ func (bd *painlessBigDecimal) toEngineeringString() string {
 		return bd.toPlainString()
 	}
 	if absVal.Sign() == 0 {
-		switch {
-		case bd.scale == 0:
-			return "0"
-		case bd.scale > 0 && bd.scale <= 6:
-			return "0." + strings.Repeat("0", bd.scale)
+		rem := adjusted % 3
+		if rem < 0 {
+			rem += 3
+		}
+		exp := adjusted - rem
+		switch rem {
+		case 0:
+			return fmt.Sprintf("0E%+d", exp)
+		case 1:
+			return fmt.Sprintf("0.00E%+d", exp+3)
 		default:
-			rem := adjusted % 3
-			if rem < 0 {
-				rem += 3
-			}
-			exp := adjusted - rem
-			switch rem {
-			case 0:
-				return fmt.Sprintf("0E%+d", exp)
-			case 1:
-				return fmt.Sprintf("0.00E%+d", exp+3)
-			default:
-				return fmt.Sprintf("0.0E%+d", exp+3)
-			}
+			return fmt.Sprintf("0.0E%+d", exp+3)
 		}
 	}
 	rem := adjusted % 3
@@ -2709,7 +2728,7 @@ func (c *painlessComparator) cloneReversed() *painlessComparator {
 	}
 	if len(c.thenList) > 0 {
 		return &painlessComparator{
-			kind:     "nullsFirst",
+			kind:     "wrap",
 			inner:    c.clone(),
 			reversed: true,
 		}
@@ -4453,6 +4472,54 @@ func rejectInternalParamsKeyR87(k, op string) error {
 		}
 	}
 	return nil
+}
+
+func rejectInternalParamsModifyR92(rawPath, path []string) error {
+	seg := decodeBracketSeg(path[0])
+	if len(rawPath) == 2 && decodeBracketSeg(rawPath[0]) == "ctx" {
+		switch seg {
+		case "_ctx_op", "_ctx_id", "_ctx_index", "_ctx_routing", "_ctx_version":
+			return nil
+		}
+	}
+	return rejectInternalParamsKeyR87(seg, "modify")
+}
+
+func isBlockedBareInternalReadKeyR92(k string) bool {
+	switch k {
+	case "__eval_budget",
+		"__script_locals",
+		"__loop_declared",
+		"__explicit_params_keys",
+		"__user_funcs",
+		"__reassigned_vars",
+		"__out_of_scope_vars",
+		"__emitted_vals",
+		"__readonly_ctx_meta",
+		"__disallow_update_create_op",
+		"__forbid_metadata_routing",
+		"__allow_create_op",
+		"__internal_ingest_orig",
+		"__internal_ingest_rerouted",
+		"__internal_ingest_terminated",
+		"__strict_doc_fields",
+		"__strict_doc_mapping",
+		"__disabled_doc_values",
+		"__disabled_fields_api",
+		"__mutable_fields_api",
+		"__field_types",
+		"__field_formats",
+		"__fielddata_tokens",
+		"__flattened_fields",
+		"__constant_keyword_values",
+		"__vector_element_types",
+		"__doc_values",
+		"__fields",
+		"__parent_map",
+		"__backing_map":
+		return true
+	}
+	return false
 }
 
 func isSameMapR87(a, b map[string]any) bool {
@@ -6600,8 +6667,8 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					declType = findUserFieldDeclaredTypeRound57(uo.class, decodeBracketSeg(path[1]))
 				}
 			}
-			if len(rawPath) > 0 && decodeBracketSeg(rawPath[0]) == "params" && len(path) == 1 {
-				if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
+			if len(path) == 1 {
+				if err := rejectInternalParamsModifyR92(rawPath, path); err != nil {
 					return nil, err
 				}
 			} else if len(path) >= 2 {
@@ -7016,14 +7083,25 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					case ".plus()":
 						return newPainlessBigDecimal(bd.unscaled, bd.scale), nil
 					case ".toPlainString()":
-						return bd.toPlainStringChecked()
+						s, err := bd.toPlainStringChecked()
+						if err != nil {
+							return nil, err
+						}
+						if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(s), "BigDecimal.toPlainString"); err != nil {
+							return nil, err
+						}
+						return s, nil
 					case ".ulp()":
 						return newPainlessBigDecimal(big.NewInt(1), bd.scale), nil
 					case ".toEngineeringString()":
 						if err := checkBigDecimalBoundsPainless(bd); err != nil {
 							return nil, err
 						}
-						return bd.toEngineeringString(), nil
+						s := bd.toEngineeringString()
+						if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(s), "BigDecimal.toEngineeringString"); err != nil {
+							return nil, err
+						}
+						return s, nil
 					case ".toBigInteger()":
 						bi, err := bd.toBigIntChecked()
 						if err != nil {
@@ -7411,34 +7489,6 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				if f, ok := toFloat64(recVal); ok {
 					return int64(f), nil
-				}
-				if s, ok := recVal.(string); ok {
-					switch strings.ToUpper(strings.TrimSpace(s)) {
-					case "MONDAY", "JANUARY":
-						return int64(1), nil
-					case "TUESDAY", "FEBRUARY":
-						return int64(2), nil
-					case "WEDNESDAY", "MARCH":
-						return int64(3), nil
-					case "THURSDAY", "APRIL":
-						return int64(4), nil
-					case "FRIDAY", "MAY":
-						return int64(5), nil
-					case "SATURDAY", "JUNE":
-						return int64(6), nil
-					case "SUNDAY", "JULY":
-						return int64(7), nil
-					case "AUGUST":
-						return int64(8), nil
-					case "SEPTEMBER":
-						return int64(9), nil
-					case "OCTOBER":
-						return int64(10), nil
-					case "NOVEMBER":
-						return int64(11), nil
-					case "DECEMBER":
-						return int64(12), nil
-					}
 				}
 				return nil, nil
 			case ".sha1()", ".sha256()", ".md5()", ".sha384()", ".sha512()":
@@ -11896,7 +11946,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 		}
 		return resolveParamPath(params, paramPath), nil
 	}
-	if val, ok := params[decodeBracketSeg(rhs)]; ok {
+	if k := decodeBracketSeg(rhs); isBlockedBareInternalReadKeyR92(k) {
+		return nil, nil
+	} else if val, ok := params[k]; ok {
 		return val, nil
 	}
 	if uo, isThis := params["this"].(*painlessUserObject); isThis && uo != nil && uo.fields != nil {
@@ -11931,6 +11983,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					return sVal, nil
 				}
 			}
+		}
+		if isBlockedBareInternalReadKeyR92(firstSeg) {
+			return nil, nil
 		}
 		if _, ok := params[firstSeg]; ok {
 			return resolveParamPath(params, strings.Split(rhs, ".")), nil
@@ -16087,13 +16142,14 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			}
 			fromIdx, _ := toInt64Painless(fVal)
 			toIdx, _ := toInt64Painless(tVal)
-			if fromIdx < 0 || toIdx < fromIdx || int(toIdx) > len(s) {
+			runes := []rune(s)
+			if fromIdx < 0 || toIdx < fromIdx || toIdx > int64(len(runes)) {
 				return nil, &painlessExceptionError{
 					exType:  "IndexOutOfBoundsException",
-					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(s)),
+					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(runes)),
 				}
 			}
-			s = s[int(fromIdx):int(toIdx)]
+			s = string(runes[int(fromIdx):int(toIdx)])
 		}
 		if s == "" {
 			return []any{}, nil
@@ -16230,13 +16286,14 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			}
 			fromIdx, _ := toInt64Painless(fVal)
 			toIdx, _ := toInt64Painless(tVal)
-			if fromIdx < 0 || toIdx < fromIdx || int(toIdx) > len(s) {
+			runes := []rune(s)
+			if fromIdx < 0 || toIdx < fromIdx || toIdx > int64(len(runes)) {
 				return int64(0), &painlessExceptionError{
 					exType:  "IndexOutOfBoundsException",
-					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(s)),
+					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(runes)),
 				}
 			}
-			s = s[int(fromIdx):int(toIdx)]
+			s = string(runes[int(fromIdx):int(toIdx)])
 		}
 		maxLen := 8
 		if mName == ".fromHexDigitsToLong(" {
@@ -16386,6 +16443,10 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if err := checkBigDecimalBoundsPainless(other); err != nil {
 				return nil, err
 			}
+			budget := getOrInitEvalBudget(params)
+			if err := chargeBigNumBudgetStepsR92(budget, max(bd.unscaled.BitLen(), other.unscaled.BitLen())); err != nil {
+				return nil, err
+			}
 			if len(args) == 1 {
 				prefScale64 := int64(bd.scale) - int64(other.scale)
 				if prefScale64 > int64(maxBigDecimalScale) || prefScale64 < -int64(maxBigDecimalScale) {
@@ -16424,6 +16485,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 						message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", sc64, maxBigDecimalScale, maxBigDecimalScale),
 					}
 				}
+				if err := chargeBigNumBudgetStepsR92(budget, int(absInt64R92(sc64-int64(bd.scale)))); err != nil {
+					return nil, err
+				}
 				return bd.div(other, int(sc64), "HALF_UP")
 			}
 			if len(args) >= 3 {
@@ -16436,6 +16500,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 						exType:  "ArithmeticException",
 						message: fmt.Sprintf("BigDecimal scale %d exceeds bounds [-%d, %d]", sc64, maxBigDecimalScale, maxBigDecimalScale),
 					}
+				}
+				if err := chargeBigNumBudgetStepsR92(budget, int(absInt64R92(sc64-int64(bd.scale)))); err != nil {
+					return nil, err
 				}
 				a2, err2 := evalArg(2)
 				if err2 != nil {
@@ -16576,6 +16643,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 						message: fmt.Sprintf("BigDecimal pow result exceeds maximum bit length (%d)", maxBigIntBits),
 					}
 				}
+				if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), int(min(int64(maxBigIntBits), int64(bd.unscaled.BitLen())*n64))); err != nil {
+					return nil, err
+				}
 				resUnscaled = new(big.Int).Exp(bd.unscaled, big.NewInt(n64), nil)
 				if err := checkBigIntBitsPainless(resUnscaled); err != nil {
 					return nil, err
@@ -16617,6 +16687,10 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 					return nil, err1
 				}
 				mode = normalizeRoundingModePainless(a1)
+			}
+			scaleDelta := int(absInt64R92(sc64 - int64(bd.scale)))
+			if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), max(bd.unscaled.BitLen(), scaleDelta)); err != nil {
+				return nil, err
 			}
 			return bd.setScale(int(sc64), mode)
 		case ".min(":
@@ -16815,6 +16889,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 						}
 					}
 				}
+				if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), max(bi.val.BitLen(), other.val.BitLen())); err != nil {
+					return nil, err
+				}
 				res := new(big.Int).Mul(bi.val, other.val)
 				if err := checkBigIntBitsPainless(res); err != nil {
 					return nil, err
@@ -16830,6 +16907,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				if other.val.Sign() == 0 {
 					return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigInteger divide by zero"}
 				}
+				if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), max(bi.val.BitLen(), other.val.BitLen())); err != nil {
+					return nil, err
+				}
 				return newPainlessBigInteger(new(big.Int).Quo(bi.val, other.val)), nil
 			}
 		case ".remainder(":
@@ -16840,6 +16920,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if other, okO := parsePainlessBigInteger(a0); okO {
 				if other.val.Sign() == 0 {
 					return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigInteger divide by zero"}
+				}
+				if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), max(bi.val.BitLen(), other.val.BitLen())); err != nil {
+					return nil, err
 				}
 				return newPainlessBigInteger(new(big.Int).Rem(bi.val, other.val)), nil
 			}
@@ -16852,6 +16935,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				if other.val.Sign() == 0 {
 					return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigInteger divide by zero"}
 				}
+				if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), max(bi.val.BitLen(), other.val.BitLen())); err != nil {
+					return nil, err
+				}
 				q, r := new(big.Int).QuoRem(bi.val, other.val, new(big.Int))
 				return []any{newPainlessBigInteger(q), newPainlessBigInteger(r)}, nil
 			}
@@ -16863,6 +16949,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 			if other, okO := parsePainlessBigInteger(a0); okO {
 				if other.val.Sign() <= 0 {
 					return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigInteger: modulus not positive"}
+				}
+				if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), max(bi.val.BitLen(), other.val.BitLen())); err != nil {
+					return nil, err
 				}
 				return newPainlessBigInteger(new(big.Int).Mod(bi.val, other.val)), nil
 			}
@@ -17017,6 +17106,9 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 					exType:  "ArithmeticException",
 					message: fmt.Sprintf("BigInteger pow(%d) exceeds maximum bit length (%d)", exp, maxBigIntBits),
 				}
+			}
+			if err := chargeBigNumBudgetStepsR92(getOrInitEvalBudget(params), int(min(int64(maxBigIntBits), int64(bi.val.BitLen())*exp))); err != nil {
+				return nil, err
 			}
 			res := new(big.Int).Exp(bi.val, big.NewInt(exp), nil)
 			if err := checkBigIntBitsPainless(res); err != nil {
@@ -17262,8 +17354,13 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				return bi.val.ProbablyPrime(reps), nil
 			}
 		case ".toString(":
+			budget := getOrInitEvalBudget(params)
 			if strings.TrimSpace(argExpr) == "" {
-				return bi.val.String(), nil
+				s := bi.val.String()
+				if err := chargeBoundedStringAllocationR84(budget, len(s), "BigInteger.toString"); err != nil {
+					return nil, err
+				}
+				return s, nil
 			}
 			a0, err := evalArg(0)
 			if err != nil {
@@ -17274,7 +17371,11 @@ func evalNumericBitSetJoinerComparatorMethodPainless(mName string, recVal any, a
 				if radix < 2 || radix > 36 {
 					radix = 10
 				}
-				return bi.val.Text(radix), nil
+				s := bi.val.Text(radix)
+				if err := chargeBoundedStringAllocationR84(budget, len(s), "BigInteger.toString"); err != nil {
+					return nil, err
+				}
+				return s, nil
 			}
 		}
 	}

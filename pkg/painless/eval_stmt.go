@@ -1313,8 +1313,8 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					declType = findUserFieldDeclaredTypeRound57(uo.class, decodeBracketSeg(path[1]))
 				}
 			}
-			if len(rawPath) > 0 && decodeBracketSeg(rawPath[0]) == "params" && len(path) == 1 {
-				if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
+			if len(path) == 1 {
+				if err := rejectInternalParamsModifyR92(rawPath, path); err != nil {
 					return err
 				}
 			} else if len(path) >= 2 {
@@ -2429,8 +2429,8 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				declType = findUserFieldDeclaredTypeRound57(uo.class, decodeBracketSeg(path[1]))
 			}
 		}
-		if len(rawPath) > 0 && decodeBracketSeg(rawPath[0]) == "params" && len(path) == 1 {
-			if err := rejectInternalParamsKeyR87(decodeBracketSeg(path[0]), "modify"); err != nil {
+		if len(path) == 1 {
+			if err := rejectInternalParamsModifyR92(rawPath, path); err != nil {
 				return err
 			}
 		} else if len(path) >= 2 {
@@ -2617,6 +2617,13 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				wrapPath := append([]string{"_v"}, strings.Split(tailPath, ".")...)
 				if err := checkMutableParentAtPathPainless(budget, wrapRoot, wrapPath); err != nil {
 					return err
+				}
+				for i := 1; i < len(wrapPath); i++ {
+					if parentMap, _ := resolveParamPath(wrapRoot, wrapPath[:i]).(map[string]any); parentMap != nil && isProtectedParamsMapR91(parentMap, params, budget) {
+						if err := rejectInternalParamsKeyR87(decodeBracketSeg(wrapPath[i]), "modify"); err != nil {
+							return err
+						}
+					}
 				}
 				setValueAtPath(wrapRoot, wrapPath, rhsVal)
 				params["_last_expr_val"] = rhsVal

@@ -301,6 +301,7 @@ type IndexSchema struct {
 	histogramFieldKeys          []string
 	rangeFieldKeys              []string
 	extraCopyToKeys             []string
+	copyToCustomSubfields       map[string][]FieldBinding
 	enabledFalsePaths           [][]string
 	passthroughNodes            []passthroughNodeSpec
 	HasUnadoptedConstantKeyword bool
@@ -1100,6 +1101,7 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 	s.histogramFieldKeys = make([]string, 0)
 	s.rangeFieldKeys = make([]string, 0)
 	s.extraCopyToKeys = make([]string, 0)
+	s.copyToCustomSubfields = make(map[string][]FieldBinding)
 	s.enabledFalsePaths = make([][]string, 0)
 
 	hasUnadoptedCK := false
@@ -1120,6 +1122,16 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 				s.AliasFieldKeys = append(s.AliasFieldKeys, k)
 			}
 			continue
+		}
+		if b.ColumnName != "" && len(b.SourceJSONPath) > 0 {
+			parent := strings.Join(b.SourceJSONPath, ".")
+			if k != parent+".keyword" && strings.HasPrefix(k, parent+".") {
+				sb := b
+				if sb.ESFieldPath == "" {
+					sb.ESFieldPath = k
+				}
+				s.copyToCustomSubfields[parent] = append(s.copyToCustomSubfields[parent], sb)
+			}
 		}
 		if !orderedPaths[k] && !orderedPaths[b.ESFieldPath] && !b.EnabledFalse && len(b.CopyTo) > 0 {
 			s.extraCopyToKeys = append(s.extraCopyToKeys, k)
@@ -1623,7 +1635,7 @@ func isValidCartesianPointValue(val any) bool {
 		if str == "" {
 			return false
 		}
-		if strings.HasPrefix(strings.ToUpper(str), "POINT") {
+		if len(str) >= 5 && strings.EqualFold(str[:5], "POINT") {
 			openIdx := strings.IndexByte(str, '(')
 			closeIdx := strings.LastIndexByte(str, ')')
 			if openIdx > 0 && closeIdx > openIdx && strings.TrimSpace(str[closeIdx+1:]) == "" {

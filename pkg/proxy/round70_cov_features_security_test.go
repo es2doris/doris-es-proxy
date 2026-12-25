@@ -804,7 +804,7 @@ func TestRound70Cov_FeaturesSec_Round49SecurityAPI(t *testing.T) {
 		t.Fatalf("grant api_key via access_token failed: %d %s", st, raw)
 	}
 	st, _, _, raw = doR70FeatSecHTTP(t, h, http.MethodPost, "/_security/api_key/_grant",
-		fmt.Sprintf(`{"grant_type":"access_token","access_token":%q,"api_key":{"name":"r70_k_grant_svc"}}`, svcVal))
+		fmt.Sprintf(`{"grant_type":"access_token","access_token":%q,"api_key":{"name":"r70_k_grant_svc"}}`, svcVal), adminHdr)
 	if st != http.StatusOK {
 		t.Fatalf("grant api_key via service token failed: %d %s", st, raw)
 	}

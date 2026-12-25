@@ -145,7 +145,42 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	if hasMultiExprOrderByWithDorisScoreR91Mem(sqlStr) {
 		return fmt.Errorf("errCode = 2, detailMessage = TopN must have exactly one ordering expression for score() push down optimization")
 	}
+	// Doris 4.1.3 Nereids rejects IFNULL(CASE ... THEN ARRAY<STRING> ... END, CAST([] AS ARRAY<non-STRING>)).
+	if hasIfNullCaseArrayTypeMismatchR92Mem(sqlStr) {
+		return fmt.Errorf("errCode = 2, detailMessage = Unexpected exception: IFNULL array element type mismatch in Doris 4.1.3 Nereids")
+	}
 	return nil
+}
+
+func hasIfNullCaseArrayTypeMismatchR92Mem(sqlStr string) bool {
+	upper := asciiUpperSQLR89(sqlStr)
+	if !strings.Contains(upper, "IFNULL(") || !strings.Contains(upper, "CAST([] AS ARRAY<") {
+		return false
+	}
+	pos := 0
+	for {
+		idx := strings.Index(upper[pos:], "IFNULL(CASE ")
+		if idx < 0 {
+			break
+		}
+		start := pos + idx + len("IFNULL(")
+		endIdx := strings.Index(upper[start:], ", CAST([] AS ARRAY<")
+		if endIdx < 0 {
+			pos = start
+			continue
+		}
+		caseExpr := upper[start : start+endIdx]
+		rest := upper[start+endIdx+len(", CAST([] AS ARRAY<"):]
+		closeIdx := strings.IndexByte(rest, '>')
+		if closeIdx > 0 {
+			fbType := strings.TrimSpace(rest[:closeIdx])
+			if fbType != "STRING" && fbType != "VARCHAR" && strings.Contains(caseExpr, "THEN TRY_CAST(") && strings.Contains(caseExpr, "AS ARRAY<STRING>)") {
+				return true
+			}
+		}
+		pos = start + endIdx
+	}
+	return false
 }
 
 func hasMultiExprOrderByWithDorisScoreR91Mem(sqlStr string) bool {

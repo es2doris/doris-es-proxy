@@ -2460,7 +2460,9 @@ func (s *Server) executeSearchRequest(
 					}
 				}()
 			}
-			if plan.AggsSQL != "" {
+			hasQueryLevelFilterPre := req.Slice != nil || idxNeedsSpatial || queryHasRuntimeScript(req.Query) || queryHasRuntimeScript(aliasFilters[indexName]) || req.MinScore != nil || queryHasMinScore(req.Query) || queryHasMinScore(aliasFilters[indexName])
+			skipInitialAggs := needsRuntimeScriptEval && !hasRuntimeMappings && len(req.EffectiveAggs()) > 0 && hasQueryLevelFilterPre
+			if plan.AggsSQL != "" && !skipInitialAggs {
 				wg.Add(1)
 				go func() {
 					defer func() {
@@ -3917,12 +3919,13 @@ func (s *Server) executeSearchRequest(
 	if shardReqCacheEnabled && partialFailedShards == 0 {
 		if rawBytes, mErr := json.Marshal(resp); mErr == nil {
 			s.storeRawAndRecordShardRequestCacheMissWithGenR84(shardReqCacheKey, targets, rawBytes, allUnindexedFields, shardReqCacheStartGen)
+			if execMeta != nil && execMeta.allowRawCacheJSON && (req == nil || req.PIT == nil) {
+				execMeta.cachedRawJSON = rawBytes
+			}
 		}
-	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 {
-		if queryCacheDigest.Valid {
-			s.queryCache.PutWithMetaByDigest(queryCacheDigest, cacheTargets, resp, allUnindexedFields)
-		} else {
-			s.queryCache.PutWithMetaForAuth(cacheTargets, req, queryCacheAuthScope, resp, allUnindexedFields)
+	} else if !aliasHasNow && !bypassCache && partialFailedShards == 0 && queryCacheDigest.Valid {
+		if rawBytes := s.queryCache.PutWithMetaByDigest(queryCacheDigest, cacheTargets, resp, allUnindexedFields); len(rawBytes) > 0 && execMeta != nil && execMeta.allowRawCacheJSON && (req == nil || req.PIT == nil) {
+			execMeta.cachedRawJSON = rawBytes
 		}
 	}
 	return resp, http.StatusOK, "", ""
@@ -5605,12 +5608,10 @@ func (s *Server) evaluateSearchSuggest(
 			tokens := tokenizeWords(text)
 			entries := make([]map[string]any, 0, len(tokens))
 			searchOffset := 0
-			lowerText := strings.ToLower(text)
 			for _, tok := range tokens {
-				idx := strings.Index(lowerText[searchOffset:], tok)
 				tokOffset := searchOffset
-				if idx >= 0 {
-					tokOffset = searchOffset + idx
+				if idx := indexLowerFoldByteOffsetR92(text, searchOffset, tok); idx >= 0 {
+					tokOffset = idx
 					searchOffset = tokOffset + len(tok)
 				}
 				origFreq := vocabFreq[tok]
@@ -5661,7 +5662,7 @@ func (s *Server) evaluateSearchSuggest(
 				}
 				entries = append(entries, map[string]any{
 					"text":    tok,
-					"offset":  utf8.RuneCountInString(lowerText[:tokOffset]),
+					"offset":  utf8.RuneCountInString(text[:tokOffset]),
 					"length":  utf8.RuneCountInString(tok),
 					"options": opts,
 				})
@@ -6580,11 +6581,48 @@ func collectCollapseCandidateValues(h HitRow, field string, idxSchema *schema.In
 
 func sortSpecsUseScore(sorts []esast.SortSpec) bool {
 	for _, s := range sorts {
-		if s.Entry.Field == "_score" {
+		if s.Entry.Field == "_score" || scriptAnyUsesScoreR90(s.Entry.Script) {
 			return true
 		}
 	}
 	return false
+}
+
+// indexLowerFoldByteOffsetR92 finds the UTF-8 byte offset of lowercase token tok inside text[start:]
+// using per-rune Unicode case folding without shifting byte offsets on expanding runes (e.g. U+0130).
+func indexLowerFoldByteOffsetR92(text string, start int, tok string) int {
+	if tok == "" || start < 0 || start >= len(text) {
+		return -1
+	}
+	tokRunes := []rune(tok)
+	pos := start
+	for pos < len(text) {
+		r, sz := utf8.DecodeRuneInString(text[pos:])
+		if sz <= 0 {
+			break
+		}
+		if unicode.ToLower(r) == tokRunes[0] {
+			cur := pos + sz
+			matched := true
+			for i := 1; i < len(tokRunes); i++ {
+				if cur >= len(text) {
+					matched = false
+					break
+				}
+				nr, nsz := utf8.DecodeRuneInString(text[cur:])
+				if nsz <= 0 || unicode.ToLower(nr) != tokRunes[i] {
+					matched = false
+					break
+				}
+				cur += nsz
+			}
+			if matched {
+				return pos
+			}
+		}
+		pos += sz
+	}
+	return -1
 }
 
 func normalizeCollapseGroupKey(val any, field string, primarySchema, hitSchema *schema.IndexSchema) string {

@@ -720,36 +720,39 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			}
 			n, err := strconv.Atoi(s[:i])
 			if err != nil || n <= 0 {
-				return 1, strings.TrimSpace(s[i:])
+				return 0, strings.TrimSpace(s[i:])
 			}
 			return n, strings.TrimSpace(s[i:])
 		}
 		nMult, baseUnit := parseLeadingPosInt(unitStr)
+		if nMult <= 0 {
+			return nil, true
+		}
 		if baseUnit == "" {
 			baseUnit = unitStr
 		}
 		var tr time.Time
 		switch {
 		case baseUnit == "quarter" || baseUnit == "quarters" || baseUnit == "q":
-			totalQ := int64(t.Year())*4 + int64((int(t.Month())-1)/3)
+			totalQ := int64(t.Year()-1970)*4 + int64((int(t.Month())-1)/3)
 			if nMult > 1 {
 				totalQ = floorDivInt64(totalQ, int64(nMult)) * int64(nMult)
 			}
-			y := int(floorDivInt64(totalQ, 4))
-			qInYear := int(totalQ - int64(y)*4)
+			y := int(floorDivInt64(totalQ, 4)) + 1970
+			qInYear := int(totalQ - int64(y-1970)*4)
 			tr = time.Date(y, time.Month(qInYear*3+1), 1, 0, 0, 0, 0, time.UTC)
 		case strings.Contains(baseUnit, "year") || baseUnit == "y":
 			y := t.Year()
 			if nMult > 1 {
-				y = int(floorDivInt64(int64(y), int64(nMult)) * int64(nMult))
+				y = int(floorDivInt64(int64(y-1970), int64(nMult))*int64(nMult)) + 1970
 			}
 			tr = time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC)
 		case strings.Contains(baseUnit, "month") || rawUnit == "1M" || rawUnit == "M" || (strings.HasSuffix(rawUnit, "M") && !strings.Contains(unitStr, "ms")):
 			if nMult > 1 {
-				totalM := int64(t.Year())*12 + int64(t.Month()-1)
+				totalM := int64(t.Year()-1970)*12 + int64(t.Month()-1)
 				tm := floorDivInt64(totalM, int64(nMult)) * int64(nMult)
-				y := int(floorDivInt64(tm, 12))
-				mo := int(tm - int64(y)*12 + 1)
+				y := int(floorDivInt64(tm, 12)) + 1970
+				mo := int(tm - int64(y-1970)*12 + 1)
 				tr = time.Date(y, time.Month(mo), 1, 0, 0, 0, 0, time.UTC)
 			} else {
 				tr = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -761,6 +764,9 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			}
 			monday := t.AddDate(0, 0, -(wd - 1))
 			if nMult > 1 {
+				if int64(nMult) > math.MaxInt64/7 {
+					return nil, true
+				}
 				epochMon := time.Date(1969, 12, 29, 0, 0, 0, 0, time.UTC)
 				mondayUTC := time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, time.UTC)
 				days := floorDivInt64(mondayUTC.Unix()-epochMon.Unix(), 86400)
@@ -771,6 +777,9 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			}
 		case strings.Contains(baseUnit, "day") || baseUnit == "d":
 			if nMult > 1 {
+				if int64(nMult) > math.MaxInt64/86_400_000 {
+					return nil, true
+				}
 				durMS := int64(nMult) * 86_400_000
 				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
 			} else {
@@ -778,6 +787,9 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			}
 		case strings.Contains(baseUnit, "hour") || baseUnit == "h":
 			if nMult > 1 {
+				if int64(nMult) > math.MaxInt64/3_600_000 {
+					return nil, true
+				}
 				durMS := int64(nMult) * 3_600_000
 				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
 			} else {
@@ -785,6 +797,9 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			}
 		case strings.Contains(baseUnit, "minute") || baseUnit == "m":
 			if nMult > 1 {
+				if int64(nMult) > math.MaxInt64/60_000 {
+					return nil, true
+				}
 				durMS := int64(nMult) * 60_000
 				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
 			} else {

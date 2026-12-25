@@ -977,12 +977,55 @@ func detectDorisArrayFallbackType(lambdaPart, colPart string) string {
 		"ARRAY<INT>",
 		"ARRAY<STRING>",
 	}
+	// First prefer an exact trailing CAST(... AS ARRAY<T>) across all types before falling back to substring scans.
+	scanTarget := upper
+	if strings.HasPrefix(upper, "CASE ") {
+		// Only inspect THEN / ELSE result expressions — never WHEN predicates.
+		var resultParts []string
+		rem := upper
+		for {
+			thenIdx := strings.Index(rem, " THEN ")
+			if thenIdx < 0 {
+				if elseIdx := strings.Index(rem, " ELSE "); elseIdx >= 0 {
+					tail := rem[elseIdx+6:]
+					if endIdx := strings.LastIndex(tail, " END"); endIdx >= 0 {
+						tail = tail[:endIdx]
+					}
+					resultParts = append(resultParts, tail)
+				}
+				break
+			}
+			rem = rem[thenIdx+6:]
+			nextWhen := strings.Index(rem, " WHEN ")
+			nextElse := strings.Index(rem, " ELSE ")
+			nextEnd := strings.Index(rem, " END")
+			cut := len(rem)
+			for _, idx := range []int{nextWhen, nextElse, nextEnd} {
+				if idx >= 0 && idx < cut {
+					cut = idx
+				}
+			}
+			resultParts = append(resultParts, rem[:cut])
+			rem = rem[cut:]
+		}
+		if len(resultParts) > 0 {
+			scanTarget = strings.Join(resultParts, " ")
+		}
+	}
 	for _, arrType := range knownArrayTypes {
-		if strings.HasSuffix(upper, " AS "+arrType+")") || strings.Contains(upper, " AS "+arrType+")") {
+		if strings.HasSuffix(scanTarget, " AS "+arrType+")") {
 			return arrType
 		}
 	}
-	if strings.HasSuffix(upper, " AS ARRAY<VARCHAR>)") || strings.Contains(upper, " AS ARRAY<VARCHAR>)") {
+	if strings.HasSuffix(scanTarget, " AS ARRAY<VARCHAR>)") {
+		return "ARRAY<STRING>"
+	}
+	for _, arrType := range knownArrayTypes {
+		if strings.Contains(scanTarget, " AS "+arrType+")") {
+			return arrType
+		}
+	}
+	if strings.Contains(scanTarget, " AS ARRAY<VARCHAR>)") {
 		return "ARRAY<STRING>"
 	}
 	if strings.HasPrefix(upper, "ARRAY_MAP(") && strings.HasSuffix(upper, ")") {

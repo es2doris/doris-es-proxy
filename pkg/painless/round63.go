@@ -382,9 +382,6 @@ func coerceToBigIntegerRound63(v any, fieldName string) (*painlessBigInteger, er
 		bf := new(big.Float).SetFloat64(tv)
 		bi, _ := bf.Int(nil)
 		if bi != nil {
-			if err := checkBigIntBitsPainless(bi); err != nil {
-				return nil, err
-			}
 			return newPainlessBigInteger(bi), nil
 		}
 	case float32:
@@ -398,9 +395,6 @@ func coerceToBigIntegerRound63(v any, fieldName string) (*painlessBigInteger, er
 		bf := new(big.Float).SetFloat64(f64)
 		bi, _ := bf.Int(nil)
 		if bi != nil {
-			if err := checkBigIntBitsPainless(bi); err != nil {
-				return nil, err
-			}
 			return newPainlessBigInteger(bi), nil
 		}
 	}

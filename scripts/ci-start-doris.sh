@@ -29,7 +29,7 @@ run_mysql() {
   fi
 }
 
-if [ "$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)" -lt 2000000 ]; then
+if [ -r /proc/sys/vm/max_map_count ] && [ "$(cat /proc/sys/vm/max_map_count)" -lt 2000000 ]; then
   sudo sysctl -w vm.max_map_count=2000000
 fi
 docker run -d --name "${CONTAINER_NAME}" --network host "${IMAGE}"

@@ -685,7 +685,7 @@ func TestTranspiler_DeepEvalCorrectnessFixes(t *testing.T) {
 		"`f__host__keyword` = 'web-01'",
 		"`f__host__keyword` IN ('web-01', 'api-02')",
 		"`f__host__keyword` LIKE 'web-%'",
-		"array_exists(_x -> _x >= 'b' AND _x <= 'z', `f__tags`)",
+		"array_exists(_x -> _x >= 'b' AND _x <= 'z', IFNULL(`f__tags`, CAST([] AS ARRAY<STRING>)))",
 		"`f__created_at` >= 1700000000000",
 		"`f__host__keyword` > 'web-01'",
 	} {

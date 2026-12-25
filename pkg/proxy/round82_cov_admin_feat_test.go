@@ -1221,8 +1221,8 @@ func TestRound82Cov_AdminFeat_SecurityRBAC(t *testing.T) {
 	if s.callerHasDLSOrFLSOnIndexLockedR82(readUncreatedReq, "nomatch_idx") {
 		t.Fatalf("expected non-matching role no DLS/FLS")
 	}
-	if !s.checkItemRBACLockedR70(monReq, "idx", []string{"write"}) || !s.checkItemRBACLockedR70(supReq, "idx", []string{"write"}) {
-		t.Fatalf("expected true for monitoring & superuser checkItemRBACLockedR70")
+	if !s.checkItemRBACLockedR70(monReq, ".monitoring-es-7", []string{"write"}) || s.checkItemRBACLockedR70(monReq, "idx", []string{"write"}) || !s.checkItemRBACLockedR70(supReq, "idx", []string{"write"}) {
+		t.Fatalf("expected true for monitoring (.monitoring-* only) & superuser checkItemRBACLockedR70")
 	}
 	s.mu.RUnlock()
 

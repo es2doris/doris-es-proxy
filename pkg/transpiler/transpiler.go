@@ -1489,9 +1489,6 @@ func isNativePhraseScoreFieldR91(idxSchema *schema.IndexSchema, runtimeMappings 
 	if field == "_all_text" {
 		return !strings.EqualFold(strings.TrimSpace(explicitAnalyzer), "english")
 	}
-	if idxSchema == nil {
-		return false
-	}
 	b := idxSchema.ResolveEffectiveField(field, strings.HasSuffix(field, ".keyword"))
 	if isPrefix && b.ESType == "search_as_you_type" {
 		return false

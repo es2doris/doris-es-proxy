@@ -2556,23 +2556,6 @@ func (t *Transpiler) compileMatchPhraseField(
 		if len(filteredTokens) > 0 && len(filteredTokens) < len(strings.Fields(strings.TrimSpace(queryStr))) {
 			queryStr = strings.Join(filteredTokens, " ")
 		}
-		if strings.EqualFold(effectiveFieldSearchAnalyzer(b), "english") {
-			if engToks, okEng := analyzeTokensWithBuiltinGraphR63(queryStr, "english"); okEng && len(engToks) > 0 {
-				var terms []string
-				var posGaps []int
-				for i, tk := range engToks {
-					terms = append(terms, tk.Term)
-					if i > 0 {
-						gap := tk.Position - engToks[i-1].Position - 1
-						if gap < 0 {
-							gap = 0
-						}
-						posGaps = append(posGaps, gap)
-					}
-				}
-				return t.multiTokenExactPhraseWithStemSQLR66(field, b, terms, posGaps, slop, isPrefix, false, true, boost, scoring, nctx)
-			}
-		}
 	}
 	if isPrefix && !isExactKeywordField(field, b) {
 		effAn := t.effectiveQueryAnalyzerName(b, "")
@@ -3866,16 +3849,14 @@ func (t *Transpiler) compileNestedWithParent(nq *esast.NestedQuery, scoring bool
 		whereSQL = fmt.Sprintf("(%s AND %s)", prefilter, whereSQL)
 	}
 	scoreSQL := "1.0"
-	if strings.EqualFold(nq.ScoreMode, "none") {
+	if strings.EqualFold(strings.TrimSpace(nq.ScoreMode), "none") {
 		scoreSQL = "0.0"
 	} else if scoring {
 		outerBoost := 1.0
 		if nq.Boost != nil {
 			outerBoost = *nq.Boost
 		}
-		if strings.EqualFold(strings.TrimSpace(nq.ScoreMode), "none") {
-			scoreSQL = fmt.Sprintf("(CASE WHEN %s THEN %.4f ELSE 0.0 END)", whereSQL, outerBoost)
-		} else if inner.ScoreSQL != "" && inner.ScoreSQL != "1.0" && inner.ScoreSQL != "0.0" {
+		if inner.ScoreSQL != "" && inner.ScoreSQL != "1.0" && inner.ScoreSQL != "0.0" {
 			aggFn := "ARRAY_AVG"
 			switch strings.ToLower(strings.TrimSpace(nq.ScoreMode)) {
 			case "max":
@@ -5498,17 +5479,6 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 					extracted, rawLit, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
 			}
 			if effDT == schema.DorisDouble && !caseInsensitive && !effLower {
-				if nctx == nil && t.isAutoPartitionDateField(b) {
-					if dtStr, ms, ok := formatAutoPartitionDateLiteral(b, val); ok {
-						colIdent := "`" + schema.EscapeDorisBacktickIdent(b.ColumnName) + "`"
-						if ms == 0 && t.Schema != nil && !t.Schema.SourceDisabled() {
-							return fmt.Sprintf("(%s = %s AND %s)", colIdent, quoteStr(dtStr), t.sourceJSONExistsSQLR70(field, b))
-						}
-						return fmt.Sprintf("%s = %s", colIdent, quoteStr(dtStr))
-					}
-					return "FALSE"
-				}
-
 				col := t.sqlTypedColumnRef(field, val, true, nctx)
 				return fmt.Sprintf("%s = %s", col, lit)
 			}
@@ -5641,19 +5611,13 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 		return "FALSE"
 	}
 	if origField == "_ignored" && nctx == nil {
-		var qVals []string
+		qVals := make([]string, 0, len(vals))
 		for _, v := range vals {
-			if v == nil {
-				continue
-			}
 			s := fmt.Sprintf("%v", v)
 			if caseInsensitive {
 				s = strings.ToLower(s)
 			}
 			qVals = append(qVals, quoteStr(s))
-		}
-		if len(qVals) == 0 {
-			return "FALSE"
 		}
 		if caseInsensitive {
 			return formatChunkedArrayExistsLowerInR75("`_ignored`", qVals)
@@ -5662,19 +5626,13 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 	}
 	if nctx == nil {
 		if _, rtType, isRT := t.resolveScriptlessRuntimeField(origField); isRT && rtType == "keyword" {
-			var qVals []string
+			qVals := make([]string, 0, len(vals))
 			for _, v := range vals {
-				if v == nil {
-					continue
-				}
 				s := fmt.Sprintf("%v", v)
 				if caseInsensitive {
 					s = strings.ToLower(s)
 				}
 				qVals = append(qVals, quoteStr(s))
-			}
-			if len(qVals) == 0 {
-				return "FALSE"
 			}
 			arrExpr := sqlRuntimeSourceArrayExpr(origField)
 			if caseInsensitive {
@@ -5952,7 +5910,8 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 	}
 	if isArrayCol {
 		colName := b.EffectiveArrayColumn(true)
-		if caseInsensitive && !b.EffectiveLowercase(true) {
+		isLargeIntArr := b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray)
+		if !isLargeIntArr && caseInsensitive && !b.EffectiveLowercase(true) {
 			if isInLambdaCtxR67(nctx) {
 				var disjuncts []string
 				for _, nv := range normalizedVals {
@@ -6038,6 +5997,7 @@ func (t *Transpiler) compilePrefixSingleField(field, val string, caseInsensitive
 	likePat := quoteStr(escapeLikeLiteral(val) + "%")
 	if !t.isBoundToNestedCtx(field, b, nctx) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield) {
 		colName := b.EffectiveArrayColumn(true)
+		isLargeIntArr := b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray)
 		if isInLambdaCtxR67(nctx) {
 			jsonLeafPat := quoteStr("%" + escapeLikeLiteral(`"`+val) + "%")
 			if caseInsensitive {
@@ -6045,10 +6005,15 @@ func (t *Transpiler) compilePrefixSingleField(field, val string, caseInsensitive
 			}
 			return fmt.Sprintf("CAST(`%s` AS STRING) LIKE %s", colName, jsonLeafPat)
 		}
-		if caseInsensitive {
-			return fmt.Sprintf("array_exists(_x -> lower(_x) LIKE lower(%s), `%s`)", likePat, colName)
+		arrArg := typedArrayExistsArg(b, fmt.Sprintf("`%s`", colName))
+		elemVar := "_x"
+		if isLargeIntArr {
+			elemVar = "CAST(_x AS STRING)"
 		}
-		return fmt.Sprintf("array_exists(_x -> _x LIKE %s, `%s`)", likePat, colName)
+		if caseInsensitive {
+			return fmt.Sprintf("array_exists(_x -> lower(%s) LIKE lower(%s), %s)", elemVar, likePat, arrArg)
+		}
+		return fmt.Sprintf("array_exists(_x -> %s LIKE %s, %s)", elemVar, likePat, arrArg)
 	}
 	col := t.sqlColumnRef(field, true, nctx)
 	if b.ESType == "flattened" {
@@ -6174,6 +6139,7 @@ func (t *Transpiler) compileWildcardSingleField(field, val string, caseInsensiti
 	likePat := quoteStr(wildcardToLike(val))
 	if !t.isBoundToNestedCtx(field, b, nctx) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield) {
 		colName := b.EffectiveArrayColumn(true)
+		isLargeIntArr := b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray)
 		if isInLambdaCtxR67(nctx) {
 			jsonLeafPat := quoteStr(`%"` + wildcardToLike(val) + `"%`)
 			if caseInsensitive {
@@ -6181,10 +6147,15 @@ func (t *Transpiler) compileWildcardSingleField(field, val string, caseInsensiti
 			}
 			return fmt.Sprintf("CAST(`%s` AS STRING) LIKE %s", colName, jsonLeafPat)
 		}
-		if caseInsensitive {
-			return fmt.Sprintf("array_exists(_x -> lower(_x) LIKE lower(%s), `%s`)", likePat, colName)
+		arrArg := typedArrayExistsArg(b, fmt.Sprintf("`%s`", colName))
+		elemVar := "_x"
+		if isLargeIntArr {
+			elemVar = "CAST(_x AS STRING)"
 		}
-		return fmt.Sprintf("array_exists(_x -> _x LIKE %s, `%s`)", likePat, colName)
+		if caseInsensitive {
+			return fmt.Sprintf("array_exists(_x -> lower(%s) LIKE lower(%s), %s)", elemVar, likePat, arrArg)
+		}
+		return fmt.Sprintf("array_exists(_x -> %s LIKE %s, %s)", elemVar, likePat, arrArg)
 	}
 	col := t.sqlColumnRef(field, true, nctx)
 	if b.ESType == "flattened" {
@@ -6976,7 +6947,7 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 		if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 			return fmt.Sprintf("array_exists(_x -> %s, TRY_CAST(`%s` AS ARRAY<LARGEINT>))", strings.Join(elemParts, " AND "), b.EffectiveArrayColumn(true))
 		}
-		return fmt.Sprintf("array_exists(_x -> %s, `%s`)", strings.Join(elemParts, " AND "), b.EffectiveArrayColumn(true))
+		return fmt.Sprintf("array_exists(_x -> %s, %s)", strings.Join(elemParts, " AND "), typedEmptyArrayIfNullR91(b, fmt.Sprintf("`%s`", b.EffectiveArrayColumn(true))))
 	}
 
 	if nctx == nil {
