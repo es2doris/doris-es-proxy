@@ -456,7 +456,7 @@ func TestRound68TopAPI_SecurityAPIUncoveredBranches(t *testing.T) {
 	svcTokName := svcTokObj["name"].(string)
 	svcTokVal := svcTokObj["value"].(string)
 	if code, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodPost, "/_security/api_key/_grant",
-		fmt.Sprintf(`{"grant_type":"access_token","access_token":%q,"api_key":{"name":"g-svc"}}`, svcTokVal)); code != http.StatusOK {
+		fmt.Sprintf(`{"grant_type":"access_token","access_token":%q,"api_key":{"name":"g-svc"}}`, svcTokVal), elasticHdr); code != http.StatusOK {
 		t.Fatalf("api_key grant with service token failed: %d", code)
 	}
 	if code, _, _, _ := doR68TopAPIHTTP(t, h, http.MethodGet, "/_security/service/elastic", ``, elasticHdr); code != http.StatusOK {

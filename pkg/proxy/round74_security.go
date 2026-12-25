@@ -754,7 +754,17 @@ func redactSingleAggSpecForFLSR77(spec esast.AggSpec, rule flsRuleR68, depth int
 		}
 		cp.TopHits = &nth
 	}
-	denied := false
+	topMetricsSortDenied := false
+	if cp.TopMetrics != nil && len(cp.TopMetrics.Sort) > 0 && flsRuleIsActiveR78(rule) {
+		ntm := *cp.TopMetrics
+		filtered := filterSortSliceByFLSR78(ntm.Sort, rule)
+		if len(filtered) != len(ntm.Sort) {
+			topMetricsSortDenied = true
+		}
+		ntm.Sort = filtered
+		cp.TopMetrics = &ntm
+	}
+	denied := topMetricsSortDenied
 	for _, f := range aggSpecReferencedFieldsR69(cp) {
 		if f != "" && !flsRuleAllowsFieldR74(f, rule) {
 			denied = true
@@ -846,6 +856,13 @@ func aggSpecHasDirectDocScriptR77(spec esast.AggSpec) bool {
 	if spec.Rate != nil && spec.Rate.Script != nil {
 		return true
 	}
+	if spec.TopMetrics != nil {
+		for _, ss := range spec.TopMetrics.Sort {
+			if ss.Entry.Field == "_script" || (ss.Entry.Field != "_geo_distance" && ss.Entry.Script != nil) {
+				return true
+			}
+		}
+	}
 	return false
 }
 
@@ -883,6 +900,7 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 	if spec.SignificantText != nil {
 		ns := *spec.SignificantText
 		ns.Field = deniedField
+		ns.SourceFields = nil
 		ns.Script = nil
 		spec.SignificantText = &ns
 	}

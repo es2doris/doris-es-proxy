@@ -26,12 +26,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -908,7 +910,7 @@ func (c *StreamLoadClient) checkStreamLoadRedirect(req *http.Request, via []*htt
 			req.Header.Set("Authorization", auth)
 		}
 		for _, h := range []string{
-			"Expect", "format", "read_json_by_line", "strip_outer_array", "timezone",
+			"Expect", "format", "read_json_by_line", "strip_outer_array", "timezone", "timeout",
 			"hidden_columns", "function_column.sequence_col", "label",
 			"traceparent", "X-Request-ID", "X-Opaque-Id",
 		} {
@@ -1425,6 +1427,21 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 		req.Header.Set("read_json_by_line", "true")
 		req.Header.Set("strip_outer_array", "false")
 		req.Header.Set("timezone", "+00:00")
+		timeoutDur := c.cfg.Timeout
+		if deadline, hasDL := ctx.Deadline(); hasDL {
+			if rem := time.Until(deadline); rem > 0 && (timeoutDur <= 0 || rem < timeoutDur) {
+				timeoutDur = rem
+			}
+		}
+		if timeoutDur > 0 {
+			secs := int(math.Ceil(timeoutDur.Seconds()))
+			if secs < 1 {
+				secs = 1
+			} else if secs > 3600 {
+				secs = 3600
+			}
+			req.Header.Set("timeout", strconv.Itoa(secs))
+		}
 		if !isDuplicateModel {
 			req.Header.Set("hidden_columns", "__DORIS_DELETE_SIGN__")
 			req.Header.Set("function_column.sequence_col", "_version")

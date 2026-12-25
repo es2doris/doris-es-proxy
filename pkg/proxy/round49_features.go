@@ -4409,6 +4409,15 @@ func (s *Server) validateTransformConfigBodyR65(w http.ResponseWriter, r *http.R
 			for _, pat := range srcList {
 				for idxName, sc := range s.indices {
 					if sc != nil && sc.Fields != nil && (idxName == pat || matchMultiWildcardWithExclusions(pat, idxName)) {
+						if s.hasStaticAuthConfiguredR69() || s.hasDynamicSecurityLockedR67() {
+							if !s.checkItemRBACLockedR70(r, idxName, []string{"read"}) {
+								continue
+							}
+							flsRule := s.effectiveFLSRulesLockedR82(r, []string{idxName}, pat)[idxName]
+							if flsRuleIsActiveR78(flsRule) && !flsRuleAllowsFieldR74(ukField, flsRule) {
+								continue
+							}
+						}
 						if fm, okFM := sc.Fields[ukField]; okFM && strings.EqualFold(fm.ESType, "aggregate_metric_double") {
 							s.mu.RUnlock()
 							writeESError(w, http.StatusBadRequest, "illegal_argument_exception",

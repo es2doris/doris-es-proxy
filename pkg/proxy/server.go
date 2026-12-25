@@ -4353,7 +4353,7 @@ func (s *Server) handleCatAliases(w http.ResponseWriter, r *http.Request) {
 		catPrivs := []string{"monitor", "view_index_metadata", "read", "manage"}
 		okAliasAuth, _ := s.callerAuthorizedForTargetLockedR69(r, alias, catPrivs, true)
 		for _, idx := range targets {
-			if !okAliasAuth {
+			if !okAliasAuth || isRestrictedSecurityIndexR69(idx) {
 				if okIdxAuth, _ := s.callerAuthorizedForTargetLockedR69(r, idx, catPrivs, true); !okIdxAuth {
 					continue
 				}

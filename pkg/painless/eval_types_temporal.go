@@ -406,9 +406,9 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 				switch len(tok) {
 				case 1:
 					sb.WriteString("-07")
-				case 2:
+				case 2, 4:
 					sb.WriteString("-0700")
-				case 3, 4:
+				case 3:
 					sb.WriteString("-07:00")
 				default:
 					sb.WriteString("-07:00:00")

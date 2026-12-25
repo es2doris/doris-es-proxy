@@ -26,11 +26,14 @@ func FuzzRound91_WordDelimiterGraphBitmaskAndLuceneCaseSensitiveWildcard(f *test
 	f.Add("camelCase_v2.1", "foo.*", false, true)
 	f.Add("foo-bar_baz", "^[a-z]+", true, true)
 	f.Add("αβγ-ΔΕΖ", "βγ", false, false)
+	f.Add("Ｈｅｌｌｏ　Ｗｏｒｌｄ\u0301\u093c", "hello", true, false)
+	f.Add("café\u0301\u064e\u3099", "cafe", false, true)
 
 	f.Fuzz(func(_ *testing.T, input, pattern string, flagA, flagB bool) {
 		if len(input) > 256 || len(pattern) > 128 {
 			return
 		}
+		_, _ = foldASCII(input)
 		if wd, err := buildTokenFilter("wdg", "word_delimiter_graph", map[string]any{
 			"generate_word_parts":   flagA,
 			"generate_number_parts": flagB,

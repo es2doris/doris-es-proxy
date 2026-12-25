@@ -1351,7 +1351,7 @@ func parseEnrichGeoShapeRound59(raw any) (enrichGeoShapeRound59, bool) {
 				return parseEnrichGeoShapeRound59(decoded)
 			}
 		}
-		upper := strings.ToUpper(s)
+		upper := asciiUpperSQLR89(s)
 		switch {
 		case strings.HasPrefix(upper, "POINT"):
 			openIdx := strings.IndexByte(s, '(')

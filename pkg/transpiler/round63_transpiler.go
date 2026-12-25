@@ -1599,11 +1599,12 @@ func (t *Transpiler) evalGeoPointPredForFieldWithRelationR63(field, rel string, 
 			}
 			latX, lonX := buildSingleGeoScalarLatLonSQLR63("_x")
 			validX := fmt.Sprintf("(_x IS NOT NULL AND %s IS NOT NULL AND %s IS NOT NULL)", latX, lonX)
+			safeArrExpr := fmt.Sprintf("IFNULL(%s, CAST([] AS ARRAY<STRING>))", arrExpr)
 			if isWithin {
 				return fmt.Sprintf("(%s IS NOT NULL AND array_exists(_x -> %s, %s) AND NOT array_exists(_x -> %s AND NOT (%s), %s))",
-					arrExpr, validX, arrExpr, validX, buildCond(latX, lonX), arrExpr)
+					arrExpr, validX, safeArrExpr, validX, buildCond(latX, lonX), safeArrExpr)
 			}
-			return fmt.Sprintf("array_exists(_x -> %s AND (%s), %s)", validX, buildCond(latX, lonX), arrExpr)
+			return fmt.Sprintf("array_exists(_x -> %s AND (%s), %s)", validX, buildCond(latX, lonX), safeArrExpr)
 		}
 	}
 	if nctx != nil && nctx.elemVar != "" && ((b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath) || strings.HasPrefix(resolvedField, nctx.nestedPath+".")) {

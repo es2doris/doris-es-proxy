@@ -1558,26 +1558,31 @@ func buildStatsAggObject(rows []AggRow, extSpec *esast.MetricAggSpec) map[string
 		if !hasStd || hasSumSq {
 			stdVal = math.Sqrt(variancePop)
 		}
-		stdSampling := math.Sqrt(varianceSampling)
+		var varSampOut, stdSampOut, upperSampOut, lowerSampOut any
 		sigma := extSpec.EffectiveSigma()
 		upperPop := avgVal + sigma*stdVal
 		lowerPop := avgVal - sigma*stdVal
-		upperSamp := avgVal + sigma*stdSampling
-		lowerSamp := avgVal - sigma*stdSampling
+		if cntVal > 1 {
+			stdSampling := math.Sqrt(varianceSampling)
+			varSampOut = varianceSampling
+			stdSampOut = stdSampling
+			upperSampOut = avgVal + sigma*stdSampling
+			lowerSampOut = avgVal - sigma*stdSampling
+		}
 		statsMap["sum_of_squares"] = sumSqVal
 		statsMap["variance"] = variancePop
 		statsMap["variance_population"] = variancePop
-		statsMap["variance_sampling"] = varianceSampling
+		statsMap["variance_sampling"] = varSampOut
 		statsMap["std_deviation"] = stdVal
 		statsMap["std_deviation_population"] = stdVal
-		statsMap["std_deviation_sampling"] = stdSampling
+		statsMap["std_deviation_sampling"] = stdSampOut
 		statsMap["std_deviation_bounds"] = map[string]any{
 			"upper":            upperPop,
 			"lower":            lowerPop,
 			"upper_population": upperPop,
 			"lower_population": lowerPop,
-			"upper_sampling":   upperSamp,
-			"lower_sampling":   lowerSamp,
+			"upper_sampling":   upperSampOut,
+			"lower_sampling":   lowerSampOut,
 		}
 	}
 	return statsMap
@@ -3693,25 +3698,36 @@ func evaluateSiblingPipelineAggsWithStrict(strictConformance bool, aggs map[stri
 			}
 			var variancePop, varianceSampling float64
 			if cnt > 0 {
-				variancePop = math.Max(0, (sumSqVal/float64(cnt))-(avgVal*avgVal))
+				var sumDiffSq float64
+				for _, v := range vals {
+					d := v - avgVal
+					sumDiffSq += d * d
+				}
+				variancePop = math.Max(0, sumDiffSq/float64(cnt))
 				if cnt > 1 {
 					varianceSampling = variancePop * float64(cnt) / float64(cnt-1)
 				}
 			}
 			stdPop := math.Sqrt(variancePop)
-			stdSampling := math.Sqrt(varianceSampling)
 			sigma := pSpec.EffectiveSigma()
 			upperPop := avgVal + sigma*stdPop
 			lowerPop := avgVal - sigma*stdPop
-			upperSamp := avgVal + sigma*stdSampling
-			lowerSamp := avgVal - sigma*stdSampling
+			var varSampOut, stdSampOut, upperSampOut, lowerSampOut any
+			var stdSampling float64
+			if cnt > 1 {
+				stdSampling = math.Sqrt(varianceSampling)
+				varSampOut = varianceSampling
+				stdSampOut = stdSampling
+				upperSampOut = avgVal + sigma*stdSampling
+				lowerSampOut = avgVal - sigma*stdSampling
+			}
 			boundsObj := map[string]any{
 				"upper":            upperPop,
 				"lower":            lowerPop,
 				"upper_population": upperPop,
 				"lower_population": lowerPop,
-				"upper_sampling":   upperSamp,
-				"lower_sampling":   lowerSamp,
+				"upper_sampling":   upperSampOut,
+				"lower_sampling":   lowerSampOut,
 			}
 			extObj := map[string]any{
 				"count":                    int64(cnt),
@@ -3722,10 +3738,10 @@ func evaluateSiblingPipelineAggsWithStrict(strictConformance bool, aggs map[stri
 				"sum_of_squares":           sumSqVal,
 				"variance":                 variancePop,
 				"variance_population":      variancePop,
-				"variance_sampling":        varianceSampling,
+				"variance_sampling":        varSampOut,
 				"std_deviation":            stdPop,
 				"std_deviation_population": stdPop,
-				"std_deviation_sampling":   stdSampling,
+				"std_deviation_sampling":   stdSampOut,
 				"std_deviation_bounds":     boundsObj,
 			}
 			if pSpec.Format != "" {
@@ -3736,18 +3752,21 @@ func evaluateSiblingPipelineAggsWithStrict(strictConformance bool, aggs map[stri
 				extObj["sum_of_squares_as_string"] = formatPipelineMetricValue(sumSqVal, pSpec.Format)
 				extObj["variance_as_string"] = formatPipelineMetricValue(variancePop, pSpec.Format)
 				extObj["variance_population_as_string"] = formatPipelineMetricValue(variancePop, pSpec.Format)
-				extObj["variance_sampling_as_string"] = formatPipelineMetricValue(varianceSampling, pSpec.Format)
 				extObj["std_deviation_as_string"] = formatPipelineMetricValue(stdPop, pSpec.Format)
 				extObj["std_deviation_population_as_string"] = formatPipelineMetricValue(stdPop, pSpec.Format)
-				extObj["std_deviation_sampling_as_string"] = formatPipelineMetricValue(stdSampling, pSpec.Format)
-				extObj["std_deviation_bounds_as_string"] = map[string]any{
+				boundsStr := map[string]any{
 					"upper":            formatPipelineMetricValue(upperPop, pSpec.Format),
 					"lower":            formatPipelineMetricValue(lowerPop, pSpec.Format),
 					"upper_population": formatPipelineMetricValue(upperPop, pSpec.Format),
 					"lower_population": formatPipelineMetricValue(lowerPop, pSpec.Format),
-					"upper_sampling":   formatPipelineMetricValue(upperSamp, pSpec.Format),
-					"lower_sampling":   formatPipelineMetricValue(lowerSamp, pSpec.Format),
 				}
+				if cnt > 1 {
+					extObj["variance_sampling_as_string"] = formatPipelineMetricValue(varianceSampling, pSpec.Format)
+					extObj["std_deviation_sampling_as_string"] = formatPipelineMetricValue(stdSampling, pSpec.Format)
+					boundsStr["upper_sampling"] = formatPipelineMetricValue(avgVal+sigma*stdSampling, pSpec.Format)
+					boundsStr["lower_sampling"] = formatPipelineMetricValue(avgVal-sigma*stdSampling, pSpec.Format)
+				}
+				extObj["std_deviation_bounds_as_string"] = boundsStr
 			}
 			aggsOut[aggName] = extObj
 		case "percentiles":

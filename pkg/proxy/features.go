@@ -1943,9 +1943,23 @@ func (s *Server) handleCatShards(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Strings(names)
+	shardPrivs := []string{"monitor", "view_index_metadata", "read", "manage"}
+	if s.hasAuthConfiguredR68() && rawPat != "" && rawPat != "_all" {
+		for _, tok := range strings.Split(rawPat, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok != "" && !strings.HasPrefix(tok, "-") && !strings.ContainsAny(tok, "*?") {
+				if !s.checkItemRBACR68(r, s.resolveIndexName(tok), shardPrivs) {
+					caller, _ := s.requestPrincipalIdentityR67(r)
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [cluster:monitor/state] is unauthorized for user [%s] on indices [%s]", caller, tok))
+					return
+				}
+			}
+		}
+	}
 	if len(names) > 0 {
 		var okAuth bool
-		names, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, names, []string{"monitor", "view_index_metadata", "read", "manage"})
+		names, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, names, shardPrivs)
 		if !okAuth {
 			return
 		}
@@ -4222,16 +4236,11 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		var effScriptScoreMin, effFuncScoreMin *float64
+		var effScriptScoreMin *float64
 		if effQuery != nil && effQuery.ScriptScore != nil && effQuery.ScriptScore.MinScore != nil {
 			effScriptScoreMin = effQuery.ScriptScore.MinScore
 		} else if origQuery != nil && origQuery.ScriptScore != nil && origQuery.ScriptScore.MinScore != nil {
 			effScriptScoreMin = origQuery.ScriptScore.MinScore
-		}
-		if effQuery != nil && effQuery.FunctionScore != nil && effQuery.FunctionScore.MinScore != nil {
-			effFuncScoreMin = effQuery.FunctionScore.MinScore
-		} else if origQuery != nil && origQuery.FunctionScore != nil && origQuery.FunctionScore.MinScore != nil {
-			effFuncScoreMin = origQuery.FunctionScore.MinScore
 		}
 		if !matched {
 			desc = "no match on required clause (" + cq.WhereSQL + ")"
@@ -4250,11 +4259,6 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 			matched = false
 			scoreVal = 0.0
 			desc = fmt.Sprintf("score (< %.4f) is less than min_score", *effScriptScoreMin)
-			customExplainNode = nil
-		} else if effFuncScoreMin != nil && scoreVal < *effFuncScoreMin {
-			matched = false
-			scoreVal = 0.0
-			desc = fmt.Sprintf("score (< %.4f) is less than min_score", *effFuncScoreMin)
 			customExplainNode = nil
 		} else if f, tStr, okT := extractSingleTermOrMatchForExplainR61Search(origQuery); okT {
 			desc = formatTermWeightExplainDescriptionR61Search(f, tStr, 0)

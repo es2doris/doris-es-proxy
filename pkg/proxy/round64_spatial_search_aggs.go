@@ -1618,6 +1618,10 @@ func segmentIntersectsBox2DR64(ax, ay, bx, by, minX, minY, maxX, maxY float64) b
 }
 
 func geomIntersectsSimpleBoxR64(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64) bool {
+	return geomIntersectsSimpleBoxGeoR92(g, topLat, leftLon, botLat, rightLon, true)
+}
+
+func geomIntersectsSimpleBoxGeoR92(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64, isGeo bool) bool {
 	switch g.kind {
 	case geomPointR64:
 		return g.pt[0] >= botLat && g.pt[0] <= topLat && g.pt[1] >= leftLon && g.pt[1] <= rightLon
@@ -1675,17 +1679,34 @@ func geomIntersectsSimpleBoxR64(g parsedGeomR64, topLat, leftLon, botLat, rightL
 			botLat:   botLat,
 			rightLon: rightLon,
 		}
-		return circleIntersectsGeomR90(g, env, true)
+		return circleIntersectsGeomR90(g, env, isGeo)
 	}
 	return false
 }
 
 func geomIntersectsBoxR64(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64) bool {
+	return geomIntersectsBoxGeoR92(g, topLat, leftLon, botLat, rightLon, true)
+}
+
+func geomIntersectsBoxGeoR92(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64, isGeo bool) bool {
 	if leftLon <= rightLon {
-		return geomIntersectsSimpleBoxR64(g, topLat, leftLon, botLat, rightLon)
+		return geomIntersectsSimpleBoxGeoR92(g, topLat, leftLon, botLat, rightLon, isGeo)
 	}
-	return geomIntersectsSimpleBoxR64(g, topLat, leftLon, botLat, 180.0) ||
-		geomIntersectsSimpleBoxR64(g, topLat, -180.0, botLat, rightLon)
+	return geomIntersectsSimpleBoxGeoR92(g, topLat, leftLon, botLat, 180.0, isGeo) ||
+		geomIntersectsSimpleBoxGeoR92(g, topLat, -180.0, botLat, rightLon, isGeo)
+}
+
+func segmentsProperlyCross2DR92(ax, ay, bx, by, cx, cy, dx, dy float64) bool {
+	cross := func(ox, oy, px, py, qx, qy float64) float64 {
+		return (px-ox)*(qy-oy) - (py-oy)*(qx-ox)
+	}
+	const eps = 1e-12
+	o1 := cross(ax, ay, bx, by, cx, cy)
+	o2 := cross(ax, ay, bx, by, dx, dy)
+	o3 := cross(cx, cy, dx, dy, ax, ay)
+	o4 := cross(cx, cy, dx, dy, bx, by)
+	return ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+		((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
 }
 
 func geomBoxContainsGeomR64(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64) bool {
@@ -1958,6 +1979,14 @@ func minDistanceMetersFromGeomR64(g parsedGeomR64, qLat, qLon float64) float64 {
 		checkSeq(g.line, false)
 	case geomPolygonR64:
 		checkSeq(g.outer, true)
+		for _, hole := range g.holes {
+			for _, v := range hole {
+				if d := haversineDistanceMeters(qLat, qLon, v[0], v[1]); d < minD {
+					minD = d
+				}
+			}
+			checkSeq(hole, true)
+		}
 	case geomEnvelopeR64:
 		checkSeq(g.vertices(), true)
 	}
@@ -3110,7 +3139,7 @@ func evalDocGeoBoundingBoxQueryR64(idxSchema *schema.IndexSchema, doc map[string
 		return false
 	}
 	for _, sh := range shapes {
-		if geomIntersectsBoxR64(sh, gb.Top, gb.Left, gb.Bottom, gb.Right) {
+		if geomIntersectsBoxGeoR92(sh, gb.Top, gb.Left, gb.Bottom, gb.Right, isGeo) {
 			return true
 		}
 	}
@@ -3242,7 +3271,7 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 				n := len(ring)
 				for i := 0; i < n; i++ {
 					p1, p2 := ring[i], ring[(i+1)%n]
-					if segmentsIntersect2DR64(a[1], a[0], b[1], b[0], p1[1], p1[0], p2[1], p2[0]) {
+					if segmentsProperlyCross2DR92(a[1], a[0], b[1], b[0], p1[1], p1[0], p2[1], p2[0]) {
 						return true
 					}
 				}
@@ -3272,6 +3301,12 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 					if ringEdgesCross(e[0], e[1], hole) {
 						return false
 					}
+				}
+				// Verify edge midpoint stays inside container (rejects concave chords while permitting boundary touching).
+				midLat := 0.5 * (e[0][0] + e[1][0])
+				midLon := 0.5 * (e[0][1] + e[1][1])
+				if !pointInPolygonR64(midLat, midLon, container.outer, container.holes) {
+					return false
 				}
 			}
 			if inner.kind == geomPolygonR64 || inner.kind == geomEnvelopeR64 {

@@ -76,17 +76,17 @@ spec:
       {{- if $hasBasic }}
       basicAuth:
         username:
-          name: {{ $authSecretName }}
-          key: {{ $basicUserKey }}
+          name: {{ $authSecretName | quote }}
+          key: {{ $basicUserKey | quote }}
         password:
-          name: {{ $authSecretName }}
-          key: {{ $basicPassKey }}
+          name: {{ $authSecretName | quote }}
+          key: {{ $basicPassKey | quote }}
       {{- else if $hasApiKey }}
       authorization:
         type: ApiKey
         credentials:
-          name: {{ $authSecretName }}
-          key: {{ $apiKeyKey }}
+          name: {{ $authSecretName | quote }}
+          key: {{ $apiKeyKey | quote }}
       {{- else if .Values.auth.existingSecret }}
       {{- fail "serviceMonitor.enabled with auth.existingSecret requires auth.existingSecretAuthType (basic|apikey|both) or explicit key overrides" }}
       {{- end }}

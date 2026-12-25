@@ -18,6 +18,7 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -59,6 +60,7 @@ func FuzzRound82_RBACAllAndDataStreamRoutes(f *testing.F) {
 	f.Add("/idx-a/_ilm/retry", "POST")
 	f.Add("/_all/_downgrade", "POST")
 	s := NewServer("es_fuzz", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+	defer func() { _ = s.Close(context.Background()) }()
 	s.mu.Lock()
 	s.securityUsers["limited"] = map[string]any{
 		"username":          "limited",
@@ -90,6 +92,12 @@ func FuzzRound82_RBACAllAndDataStreamRoutes(f *testing.F) {
 		req.SetBasicAuth("limited", "FuzzPass1!")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		if rec.Code >= 500 {
+			t.Fatalf("unexpected HTTP %d on %s %s", rec.Code, method, path)
+		}
+		if (method == "PUT" || method == "DELETE") && (rec.Code == http.StatusOK || rec.Code == http.StatusCreated) {
+			t.Fatalf("limited read-only user unexpectedly succeeded (%d) on %s %s", rec.Code, method, path)
+		}
 	})
 }
 

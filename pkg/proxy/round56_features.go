@@ -1174,7 +1174,23 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 			"unsigned_long": "numerical",
 		}
 		rawExplainSrcIndices := splitMLCommaList(srcIdx)
-		for _, si := range rawExplainSrcIndices {
+		if s.hasAuthConfiguredR68() {
+			for _, si := range rawExplainSrcIndices {
+				if si != "" && !strings.ContainsAny(si, "*?") && si != "_all" && !strings.HasPrefix(si, "-") {
+					if !s.checkItemRBACR68(r, s.resolveIndexName(si), []string{"read", "view_index_metadata", "manage"}) {
+						caller, _ := s.requestPrincipalIdentityR67(r)
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [indices:data/read/search] is unauthorized for user [%s] on indices [%s]", caller, si))
+						return
+					}
+				}
+			}
+		}
+		authExplainIndices, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, srcIdx, rawExplainSrcIndices, []string{"read", "view_index_metadata", "manage"})
+		if !okAuth {
+			return
+		}
+		for _, si := range authExplainIndices {
 			s.mu.RLock()
 			_, exists := s.indices[si]
 			s.mu.RUnlock()
@@ -1182,10 +1198,6 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", si))
 				return
 			}
-		}
-		authExplainIndices, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, srcIdx, rawExplainSrcIndices, []string{"read", "view_index_metadata", "manage"})
-		if !okAuth {
-			return
 		}
 		flsByIdxExplain := s.effectiveFLSRulesForTargetsR73(r, authExplainIndices, srcIdx)
 		idxSel := map[string]any{}
@@ -1488,10 +1500,17 @@ func (s *Server) handleMLDataFrame(w http.ResponseWriter, r *http.Request, segs 
 				hasDepMapping := depVar == ""
 				nonDepIncluded := 0
 				totalMappedFields := 0
-				for _, si := range splitMLCommaList(srcIdx) {
+				srcListR92 := splitMLCommaList(srcIdx)
+				flsByIdxStart := s.effectiveFLSRulesLockedR82(r, srcListR92, srcIdx)
+				for _, si := range srcListR92 {
 					if idxS := s.indices[si]; idxS != nil {
+						flsRule := flsByIdxStart[si]
+						flsActive := flsRuleIsActiveR78(flsRule)
 						for fn, fb := range idxS.Fields {
 							if strings.HasPrefix(fn, "_") {
+								continue
+							}
+							if flsActive && !flsRuleAllowsFieldR74(fn, flsRule) {
 								continue
 							}
 							totalMappedFields++
@@ -3395,7 +3414,15 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 						writeESError(w, http.StatusBadRequest, "illegal_argument_exception", "invalid [expiration] duration ["+expStr+"]")
 						return true
 					}
-					keyObj["expiration"] = time.Now().UTC().UnixMilli() + durMS
+					newExp := time.Now().UTC().UnixMilli() + durMS
+					if callerP := securityPrincipalFromRequestR67(r); callerP != nil && strings.EqualFold(callerP.authType, "api_key") && callerP.apiKeyID != "" {
+						if parentKey := s.securityAPIKeys[callerP.apiKeyID]; parentKey != nil {
+							if parentExp, okPE := toInt64(parentKey["expiration"]); okPE && parentExp > 0 && newExp > parentExp {
+								newExp = parentExp
+							}
+						}
+					}
+					keyObj["expiration"] = newExp
 					updated = true
 				}
 				var persistedUpdated map[string]any
@@ -4878,14 +4905,19 @@ func evalESQLFunc(name string, args []any) any {
 		case int:
 			return int64(v)
 		case float64:
-			return int64(v)
+			if iv, ok := floatToFiniteInt64R92(v); ok {
+				return iv
+			}
+			return nil
 		default:
 			s := strings.TrimSpace(fmt.Sprintf("%v", v))
 			if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
 				return iv
 			}
 			if fv, err := strconv.ParseFloat(s, 64); err == nil {
-				return int64(fv)
+				if iv, ok := floatToFiniteInt64R92(fv); ok {
+					return iv
+				}
 			}
 			return nil
 		}
@@ -4900,9 +4932,15 @@ func evalESQLFunc(name string, args []any) any {
 			return 0.0
 		}
 		if fv, ok := toFloat64(args[0]); ok {
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return nil
+			}
 			return fv
 		}
 		if fv, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprintf("%v", args[0])), 64); err == nil {
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return nil
+			}
 			return fv
 		}
 		return nil
@@ -5003,6 +5041,9 @@ func evalESQLFunc(name string, args []any) any {
 			return nil
 		}
 		if iv, ok := esqlAsInt64Exact(args[0]); ok {
+			if iv == math.MinInt64 {
+				return nil
+			}
 			if iv < 0 {
 				return -iv
 			}
@@ -5018,6 +5059,13 @@ func evalESQLFunc(name string, args []any) any {
 		}
 	}
 	return nil
+}
+
+func floatToFiniteInt64R92(f float64) (int64, bool) {
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < -9223372036854775808.0 || f >= 9223372036854775808.0 {
+		return 0, false
+	}
+	return int64(f), true
 }
 
 func compareInt64Float64ExactR87(i int64, f float64) int {

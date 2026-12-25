@@ -2862,6 +2862,21 @@ func evalComparatorStaticPainless(fnName string, args []string, sourceMap, param
 	case "naturalOrder":
 		return &painlessComparator{kind: "natural"}, nil
 	case "reverseOrder":
+		if len(args) >= 1 {
+			arg0Raw := strings.TrimSpace(args[0])
+			if arg0Raw != "" && arg0Raw != "null" {
+				var subC *painlessComparator
+				if v0, err0 := evalRHSExprDepth(sourceMap, arg0Raw, params, depth+1); err0 == nil {
+					if pc, okSub := v0.(*painlessComparator); okSub {
+						subC = pc
+					}
+				}
+				if subC == nil {
+					subC = &painlessComparator{kind: "lambda", lambdaExpr: arg0Raw}
+				}
+				return subC.cloneReversed(), nil
+			}
+		}
 		return &painlessComparator{kind: "reverse"}, nil
 	case "nullsFirst", "nullsLast":
 		var inner *painlessComparator
@@ -2999,6 +3014,16 @@ func evalComparatorObjectPairPainless(pc *painlessComparator, a, b any, sourceMa
 			}
 		} else {
 			c = comparePainlessValues(ka, kb)
+		}
+	case "wrap":
+		if pc.inner != nil {
+			var err error
+			c, err = evalComparatorObjectPairPainless(pc.inner, a, b, sourceMap, params, depth+1)
+			if err != nil {
+				return 0, err
+			}
+		} else {
+			c = comparePainlessValues(a, b)
 		}
 	case "lambda":
 		var errL error

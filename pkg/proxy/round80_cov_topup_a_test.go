@@ -698,7 +698,7 @@ func TestRound80TopA_SecurityAPIAndRound56_57(t *testing.T) {
 		t.Fatalf("create service token failed: %d %v", st, tokDoc)
 	}
 	tokVal := tokDoc["token"].(map[string]any)["value"].(string)
-	st, _, _ = r80TopADoReq(t, h, http.MethodPost, "/_security/api_key/_grant", fmt.Sprintf(`{"grant_type":"access_token","access_token":%q,"api_key":{"name":"svc_k"}}`, tokVal), nil)
+	st, _, _ = r80TopADoReq(t, h, http.MethodPost, "/_security/api_key/_grant", fmt.Sprintf(`{"grant_type":"access_token","access_token":%q,"api_key":{"name":"svc_k"}}`, tokVal), admHdr)
 	if st != http.StatusOK {
 		t.Fatalf("grant api_key with service token failed: %d", st)
 	}

@@ -18,6 +18,7 @@
 package painless
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,14 +29,35 @@ func FuzzRound88_StringBuilderMatcherUTF8AndTemporal292Yr(f *testing.F) {
 	f.Add("P999999999D", "UTC", "yyyy-MM-dd'T'HH:mm:ss.n", int64(0), "")
 	f.Add("P1DT1HT2M", "-07:15:30", "ZZZZ", int64(24), "hello")
 
+	base := time.Unix(0, 0).UTC()
 	f.Fuzz(func(t *testing.T, isoDur, zoneStr, dtPat string, hours int64, txt string) {
 		if len(isoDur) > 64 || len(zoneStr) > 32 || len(dtPat) > 64 || len(txt) > 64 {
 			return
 		}
-		_, _ = parseISO8601DurationPainless(isoDur)
+		_, okDur := parseISO8601DurationPainless(isoDur)
+		normDur := strings.TrimSpace(strings.ToUpper(isoDur))
+		if okDur && (strings.Count(normDur, "T") > 1 || strings.HasSuffix(normDur, "T")) {
+			t.Fatalf("parseISO8601DurationPainless accepted malformed duration with duplicate/trailing T: %q", isoDur)
+		}
 		_ = parseZoneLocationPainless(zoneStr)
 		_ = translateJavaDateTimePatternToGo(dtPat)
-		_, _ = addChronoUnitToTimeRound62(time.Unix(0, 0).UTC(), hours, "HOURS")
-		_, _ = Eval(map[string]any{}, "Math.ulp(1.0f); Math.nextUp(0.0f); Math.abs(Integer.MIN_VALUE); def o = Optional.of(params.t); o.hashCode();", map[string]any{"t": txt})
+		resTime, errTime := addChronoUnitToTimeRound62(base, hours, "HOURS")
+		if errTime == nil && hours >= -1_000_000_000_000 && hours <= 1_000_000_000_000 {
+			switch {
+			case hours > 0 && !resTime.After(base):
+				t.Fatalf("addChronoUnitToTimeRound62 not monotonically increasing for hours=%d: %v <= %v", hours, resTime, base)
+			case hours < 0 && !resTime.Before(base):
+				t.Fatalf("addChronoUnitToTimeRound62 not monotonically decreasing for hours=%d: %v >= %v", hours, resTime, base)
+			case hours == 0 && !resTime.Equal(base):
+				t.Fatalf("addChronoUnitToTimeRound62 drifted for hours=0: %v != %v", resTime, base)
+			}
+		}
+		got, err := Eval(map[string]any{}, "Math.ulp(1.0f); Math.nextUp(0.0f); def o = Optional.of(params.t); o.hashCode(); return Math.abs(Integer.MIN_VALUE);", map[string]any{"t": txt})
+		if err != nil {
+			return
+		}
+		if iv, ok := toInt64Painless(got); ok && iv != -2147483648 {
+			t.Fatalf("Math.abs(Integer.MIN_VALUE) = %d, want -2147483648", iv)
+		}
 	})
 }

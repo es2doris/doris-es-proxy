@@ -117,14 +117,14 @@ func (s *Server) handleTransform(w http.ResponseWriter, r *http.Request) {
 			writeESError(w, http.StatusBadRequest, "parse_exception", "transform configuration body is required")
 			return
 		}
-		if _, okVal := s.validateTransformConfigBodyR65(w, r, body, true, false); !okVal {
-			return
-		}
 		if s.hasAuthConfiguredR68() {
 			if rbacSt, rbacET, rbacER := s.checkTransformConfigRBACR81(r, body); rbacSt != 0 {
 				writeESError(w, rbacSt, rbacET, rbacER)
 				return
 			}
+		}
+		if _, okVal := s.validateTransformConfigBodyR65(w, r, body, true, false); !okVal {
+			return
 		}
 		s.mu.Lock()
 		if s.transforms == nil {
@@ -740,6 +740,28 @@ func (s *Server) handleTransformPreview(w http.ResponseWriter, r *http.Request) 
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
 			"transform preview requires [source] and either [pivot] or [latest]")
 		return
+	}
+	if s.hasAuthConfiguredR68() {
+		if srcMap, okSrc := cfg["source"].(map[string]any); okSrc && srcMap != nil {
+			srcIdxs := extractTransformSourceIndices(srcMap)
+			rawPat := strings.Join(srcIdxs, ",")
+			resolvedSrc := s.resolveTargetIndices(rawPat)
+			for _, si := range srcIdxs {
+				if si != "" && !strings.ContainsAny(si, "*?") && si != "_all" && !strings.HasPrefix(si, "-") {
+					if !s.checkItemRBACR68(r, s.resolveIndexName(si), []string{"read"}) {
+						caller, _ := s.requestPrincipalIdentityR67(r)
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [indices:data/read/search] is unauthorized for user [%s] on indices [%s]", caller, si))
+						return
+					}
+				}
+			}
+			if len(resolvedSrc) > 0 {
+				if _, okAuth := s.filterAuthorizedTargetsForRequestR68(w, r, rawPat, resolvedSrc, []string{"read"}); !okAuth {
+					return
+				}
+			}
+		}
 	}
 	if _, okVal := s.validateTransformConfigBodyR65(w, r, cfg, false, true); !okVal {
 		return

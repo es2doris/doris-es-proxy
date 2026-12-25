@@ -434,6 +434,13 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 		if err := checkMutableParentAtPathPainless(budget, wrapRoot, wrapPath); err != nil {
 			return nil, err
 		}
+		for i := 1; i < len(wrapPath); i++ {
+			if parentMap, _ := resolveParamPath(wrapRoot, wrapPath[:i]).(map[string]any); parentMap != nil && isProtectedParamsMapR91(parentMap, params, budget) {
+				if err := rejectInternalParamsKeyR87(decodeBracketSeg(wrapPath[i]), "modify"); err != nil {
+					return nil, err
+				}
+			}
+		}
 		var curVal any
 		if op != "=" {
 			curVal = resolveParamPath(wrapRoot, wrapPath)

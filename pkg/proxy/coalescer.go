@@ -1849,7 +1849,8 @@ func (qc *QueryResultCache) GetRawByDigestWithMeta(dk QueryCacheDigestKeyR80) ([
 		return nil, nil, false
 	}
 	atomic.AddInt64(&qc.hits, 1)
-	return append([]byte(nil), entry.raw...), append([]string(nil), entry.unindexedFields...), true
+	// entry.raw is immutable once stored; callers must treat the returned slice as read-only.
+	return entry.raw, append([]string(nil), entry.unindexedFields...), true
 }
 
 // GetByDigestWithMeta looks up a decoded cached search response using a precomputed digest.
@@ -1909,18 +1910,19 @@ func (qc *QueryResultCache) PutWithMetaForAuthWithParams(targets []string, req *
 	qc.PutWithMetaByDigest(dk, targets, resp, unindexedFields)
 }
 
-// PutWithMetaByDigest stores `resp` using a precomputed digest when its epoch still matches.
-func (qc *QueryResultCache) PutWithMetaByDigest(dk QueryCacheDigestKeyR80, targets []string, resp map[string]any, unindexedFields []string) {
+// PutWithMetaByDigest stores `resp` using a precomputed digest when its epoch still matches,
+// returning the marshaled bytes when stored so callers can avoid double-marshaling.
+func (qc *QueryResultCache) PutWithMetaByDigest(dk QueryCacheDigestKeyR80, targets []string, resp map[string]any, unindexedFields []string) []byte {
 	if resp == nil || !dk.Valid || !qc.Enabled() {
-		return
+		return nil
 	}
 	if dk.Epoch != qc.currentSecurityEpoch() {
-		return
+		return nil
 	}
 	digest := dk.Digest
 	raw, err := json.Marshal(resp)
 	if err != nil || len(raw) > DefaultQueryCacheMaxEntryBytes {
-		return
+		return nil
 	}
 	unindexedCopy := append([]string(nil), unindexedFields...)
 	targetsCopy := append([]string(nil), targets...)
@@ -1928,7 +1930,7 @@ func (qc *QueryResultCache) PutWithMetaByDigest(dk QueryCacheDigestKeyR80, targe
 	qc.mu.Lock()
 	defer qc.mu.Unlock()
 	if qc.ttl <= 0 || qc.invalidationGen.Load() != dk.InvalidationGen {
-		return
+		return nil
 	}
 	now := time.Now()
 	if len(qc.entries) >= qc.maxEntries {
@@ -1950,6 +1952,7 @@ func (qc *QueryResultCache) PutWithMetaByDigest(dk QueryCacheDigestKeyR80, targe
 		targets:         targetsCopy,
 		expiresAt:       now.Add(qc.ttl),
 	}
+	return raw
 }
 
 func normalizeCacheJSONValue(v any) any {

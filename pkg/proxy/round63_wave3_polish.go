@@ -440,31 +440,57 @@ func extractAnnotatedTextAnnotationsWave3R63(input string) []string {
 	return out
 }
 
-func (s *Server) schemaNeedsWave3TokenEnrichmentR63(indexName string, idxSchema *schema.IndexSchema) bool {
+func (s *Server) resolveWave3TokenConfigR92(indexName string, idxSchema *schema.IndexSchema) (bool, *analysis.IndexAnalysisConfig, analysis.Options) {
 	if idxSchema == nil || idxSchema.SyntheticSource || len(idxSchema.Fields) == 0 {
-		return false
+		return false, nil, analysis.Options{}
 	}
+	hasAnn := false
+	hasText := false
 	for _, b := range idxSchema.Fields {
+		if b.ColumnName == "" || b.EnabledFalse || b.NotIndexed || b.AliasTarget != "" {
+			continue
+		}
 		if b.ESType == "annotated_text" || b.ESType == "annotated-text" {
-			return true
+			hasAnn = true
+			break
+		}
+		if b.ESType == "text" || b.ESType == "match_only_text" {
+			hasText = true
 		}
 	}
-	if s == nil || indexName == "" {
-		return false
+	if !hasAnn && !hasText {
+		return false, nil, analysis.Options{}
 	}
-	cfg, _ := s.buildIndexAnalysisConfigR62Admin(indexName)
+	var cfg *analysis.IndexAnalysisConfig
+	var opts analysis.Options
+	if idxSchema.AnalysisConfig != nil {
+		cfg = idxSchema.AnalysisConfig
+		if s != nil {
+			opts = s.analysisOptionsR62Admin()
+		}
+	} else if s != nil && indexName != "" {
+		cfg, opts = s.buildIndexAnalysisConfigR62Admin(indexName)
+	}
+	if hasAnn {
+		return true, cfg, opts
+	}
 	for _, b := range idxSchema.Fields {
-		if (b.ESType == "text" || b.ESType == "match_only_text") && !b.EnabledFalse && !b.NotIndexed && b.ColumnName != "" {
+		if (b.ESType == "text" || b.ESType == "match_only_text") && !b.EnabledFalse && !b.NotIndexed && b.ColumnName != "" && b.AliasTarget == "" {
 			effAn := b.Analyzer
 			if cfg != nil {
 				effAn = cfg.ResolveIndexAnalyzer(effAn)
 			}
 			if isCustomOrPluginIndexAnalyzerWave3R63(effAn, cfg) {
-				return true
+				return true, cfg, opts
 			}
 		}
 	}
-	return false
+	return false, nil, analysis.Options{}
+}
+
+func (s *Server) schemaNeedsWave3TokenEnrichmentR63(indexName string, idxSchema *schema.IndexSchema) bool {
+	needs, _, _ := s.resolveWave3TokenConfigR92(indexName, idxSchema)
+	return needs
 }
 
 func bytesHasTopLevelNonEmptyRoutingR86(raw []byte) bool {
@@ -534,7 +560,14 @@ func (s *Server) postProcessShreddedRowWave3R63(
 	if len(shredded) == 0 {
 		return shredded
 	}
-	needsTokens := len(rawSource) > 0 && s.schemaNeedsWave3TokenEnrichmentR63(indexName, idxSchema)
+	var (
+		needsTokens bool
+		tokCfg      *analysis.IndexAnalysisConfig
+		tokOpts     analysis.Options
+	)
+	if len(rawSource) > 0 {
+		needsTokens, tokCfg, tokOpts = s.resolveWave3TokenConfigR92(indexName, idxSchema)
+	}
 	if effRouting == "" && !needsTokens {
 		return shredded
 	}
@@ -559,11 +592,8 @@ func (s *Server) postProcessShreddedRowWave3R63(
 		srcDec := json.NewDecoder(bytes.NewReader(rawSource))
 		srcDec.UseNumber()
 		if srcDec.Decode(&srcDoc) == nil && srcDoc != nil {
-			var cfg *analysis.IndexAnalysisConfig
-			var opts analysis.Options
-			if s != nil {
-				cfg, opts = s.buildIndexAnalysisConfigR62Admin(indexName)
-			}
+			cfg := tokCfg
+			opts := tokOpts
 			if cfg == nil {
 				cfg = analysis.DefaultIndexAnalysisConfig()
 			}

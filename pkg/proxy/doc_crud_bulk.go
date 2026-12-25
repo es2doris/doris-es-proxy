@@ -1902,10 +1902,6 @@ func (s *Server) handleUpdateDoc(w http.ResponseWriter, r *http.Request) {
 		opResult = "noop"
 		mutatedSource = nil
 	}
-	if found && opResult == "created" {
-		writeESError(w, http.StatusConflict, "version_conflict_engine_exception", fmt.Sprintf("[%s]: version conflict, document already exists", docID))
-		return
-	}
 	if opResult != "deleted" && len(mutatedSource) > 0 && indexHasSemanticTextFieldsR69(roSchema) {
 		updDocMap := rawSemUpdDocR69
 		if updDocMap == nil && !found && len(updReq.Upsert) > 0 {
@@ -5069,10 +5065,6 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if !found && opRes == "deleted" {
 				opRes = "noop"
 				merged = nil
-			}
-			if found && opRes == "created" {
-				appendBulkErrItem(targetIndex, op.ID, http.StatusConflict, "version_conflict_engine_exception", fmt.Sprintf("[%s]: version conflict, document already exists", op.ID))
-				continue
 			}
 			if opRes != "deleted" && len(merged) > 0 && indexHasSemanticTextFieldsR69(roSchema) {
 				updDocMap := rawBulkSemUpdDocR69

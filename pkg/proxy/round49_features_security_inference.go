@@ -1704,7 +1704,7 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 						fmt.Sprintf("action [cluster:admin/xpack/security/api_key/create] is unauthorized for user [%s]", ownerUsername))
 					return
 				}
-				if isGrant && callerP == nil && !grantPrincipal.isServiceToken {
+				if isGrant && callerP == nil {
 					grantEffMaps, grantEffSuper := s.collectEffectiveRoleMapsLockedR67(grantPrincipal)
 					hasGrantPriv := grantEffSuper
 					if !hasGrantPriv {
@@ -5531,7 +5531,8 @@ func (s *Server) handleProfilingAPI(w http.ResponseWriter, r *http.Request, segs
 			strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", s.clusterTransientSettings["xpack.profiling.templates.enabled"])), "true")
 		hasProfilingTpl := s.templates["profiling-events"].Template != nil
 		s.mu.RUnlock()
-		if (templatesEnabled || isTruthyBoolQueryParam(r, "wait_for_resources_created")) && !hasProfilingTpl {
+		if (templatesEnabled || isTruthyBoolQueryParam(r, "wait_for_resources_created")) && !hasProfilingTpl &&
+			(!s.hasAuthConfiguredR68() || s.callerHasClusterPrivilegeR78(r, []string{"manage_index_templates", "manage", "all"})) {
 			prio := 500
 			s.mu.Lock()
 			if s.templates == nil {

@@ -1174,8 +1174,7 @@ func TestRound66CovBackends_UnitAggsSpatialSettingsHalfFloatAndShredderEdges(t *
 		rollupSpecs[k] = sp
 		rollupOut[k] = map[string]any{"value": 1.0}
 	}
-	typedRoll := applyTypedKeysToRollupAggsR65(rollupOut, rollupSpecs)
-	_ = normalizeTypedKeysValueR61Search(typedRoll)
+	_ = applyTypedKeysToRollupAggsR65(rollupOut, rollupSpecs)
 
 	// 2. resolveAggregateMetricDefaultRound61 & extractAggregateMetricScalarRound61
 	amdSch := schema.CompileIndexSchema("es", "amd", &esast.MappingSpec{
@@ -1905,16 +1904,4 @@ func TestRound66CovBackends_Batch9Cross853Helpers(t *testing.T) {
 	_, _ = extractTopHitsSourceMetricR63(map[string]any{"hits": map[string]any{"hits": []any{map[string]any{"sort": []any{3.5}, "_score": 1.5, "_source": map[string]any{"m": 9.0}}}}}, []string{"_score"})
 	_, _ = extractTopHitsSourceMetricR63(map[string]any{"hits": map[string]any{"hits": []any{map[string]any{"_source": map[string]any{"m": 9.0}}}}}, []string{"_source.m"})
 	_, _ = extractTopHitsSourceMetricR63(map[string]any{}, []string{"_score"})
-
-	_ = normalizeTypedKeysValueR61Search(map[string]any{
-		"hits":    map[string]any{"total": 1},
-		"buckets": []map[string]any{{"key": "a", "avg#x": map[string]any{"value": 1}}},
-	})
-	_ = normalizeTypedKeysValueR61Search(map[string]any{
-		"buckets": []any{map[string]any{"key": "a", "sum#y": map[string]any{"value": 2}}, "raw"},
-	})
-	_ = normalizeTypedKeysValueR61Search(map[string]any{
-		"buckets": map[string]any{"k#1": map[string]any{"avg#z": map[string]any{"value": 3}}, "k2": 1},
-	})
-	_ = normalizeTypedKeysValueR61Search(map[string]any{"buckets": 42})
 }

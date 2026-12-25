@@ -566,6 +566,7 @@ var (
 	reCollapsedHitsSQL    = regexp.MustCompile(`(?s)^SELECT ` + "`_id`, `_version`, (?:`_source`|'' AS `_source`), `_score`, `_total_hits` FROM \\(SELECT .+?, ROW_NUMBER\\(\\) OVER \\(PARTITION BY (.+?) ORDER BY .+?\\) AS `_collapse_rn` FROM \\(SELECT .+?, (?:CAST\\((.+) AS DOUBLE\\)|score\\(\\)) AS `_score`, (COUNT\\(\\*\\) OVER\\(\\)|CAST\\(-1 AS BIGINT\\)) AS `_total_hits` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (.+)\\) `_scored`\\) `_collapsed` WHERE (?:\\()?`_collapse_rn` = 1(?: OR .+? IS NULL)?(?:\\) AND \\((.+)\\))? ORDER BY (.+) LIMIT (\\d+) OFFSET (\\d+)$")
 	reCollapseMaxScoreSQL = regexp.MustCompile(`(?s)^SELECT CAST\(MAX\(` + "`_score`" + `\) AS DOUBLE\) AS ` + "`_overall_max_score`" + ` FROM \(SELECT (?:CAST\((.+?) AS DOUBLE\)|score\(\)) AS ` + "`_score`" + ` FROM ` + "`[^`]+`\\.`([^`]+)`" + ` WHERE ` + "`__DORIS_DELETE_SIGN__`" + ` = 0 AND (.+?)\) ` + "`_scored`" + `$`)
 	reCTEBase             = regexp.MustCompile(`(?s)^WITH ` + "`base_matched` AS \\(SELECT \\* FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0(?: AND \\((.+?)\\))?\\)\n(.+)$")
+	reDirectMetaTotalR92  = regexp.MustCompile(`(?s)^SELECT '__meta_total' AS ` + "`_agg_name`, '_count' AS `_bucket_key`, CAST\\(COUNT\\(\\*\\) AS DOUBLE\\) AS `_doc_count` FROM `[^`]+`\\.`([^`]+)` WHERE `__DORIS_DELETE_SIGN__` = 0(?: AND \\((.+)\\))?$")
 )
 
 func parseOrderSpec(spec string) (colExpr string, desc bool, nullsFirst bool) {
@@ -885,13 +886,19 @@ func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, e
 		return nil, err
 	}
 
-	sub := reCTEBase.FindStringSubmatch(sqlStr)
-	if sub == nil {
+	var tableName, baseWhere string
+	var unionBranches []string
+	if sub := reCTEBase.FindStringSubmatch(sqlStr); sub != nil {
+		tableName = sub[1]
+		baseWhere = sub[2]
+		unionBranches = strings.Split(sub[3], "\nUNION ALL\n")
+	} else if sub := reDirectMetaTotalR92.FindStringSubmatch(sqlStr); sub != nil {
+		tableName = sub[1]
+		baseWhere = sub[2]
+		unionBranches = []string{"SELECT '__meta_total' AS `_agg_name`, '_count' AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` FROM `base_matched`"}
+	} else {
 		return nil, fmt.Errorf("unrecognized AggsSQL format: %s", sqlStr)
 	}
-	tableName := sub[1]
-	baseWhere := sub[2]
-	unionBranches := strings.Split(sub[3], "\nUNION ALL\n")
 
 	tbl := m.tables[tableName]
 	tableRows := m.tableRowsR70(tableName)
@@ -3709,8 +3716,16 @@ func evalWhereExprMemoR85(row map[string]any, expr string, depth int, memo *memE
 			listArg := strings.TrimSpace(args[1])
 			targets := make(map[string]bool)
 			var targetVals []any
+			var listStr string
+			var isLitArr bool
 			if strings.HasPrefix(listArg, "[") && strings.HasSuffix(listArg, "]") {
-				listStr := strings.TrimSuffix(strings.TrimPrefix(listArg, "["), "]")
+				listStr = strings.TrimSuffix(strings.TrimPrefix(listArg, "["), "]")
+				isLitArr = true
+			} else if len(listArg) >= 7 && strings.EqualFold(listArg[:6], "ARRAY(") && strings.HasSuffix(listArg, ")") {
+				listStr = listArg[6 : len(listArg)-1]
+				isLitArr = true
+			}
+			if isLitArr {
 				for _, part := range splitTopLevelArgs(listStr) {
 					tv := parseSQLLiteralValue(strings.TrimSpace(part))
 					targets[fmt.Sprintf("%v", tv)] = true
@@ -4328,7 +4343,11 @@ func splitTopLevelMulDivModR86(expr string) ([]byte, []string, bool) {
 	if len(ops) == 0 {
 		return nil, nil, false
 	}
-	terms = append(terms, strings.TrimSpace(expr[start:]))
+	last := strings.TrimSpace(expr[start:])
+	if last == "" {
+		return nil, nil, false
+	}
+	terms = append(terms, last)
 	return ops, terms, true
 }
 
@@ -5504,7 +5523,7 @@ func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, me
 		}
 		return nil
 	}
-	upColExpr := strings.ToUpper(colExpr)
+	upColExpr := asciiUpperSQLR89(colExpr)
 	if (strings.HasPrefix(upColExpr, "COSINE_DISTANCE(") ||
 		strings.HasPrefix(upColExpr, "L2_DISTANCE(") ||
 		strings.HasPrefix(upColExpr, "INNER_PRODUCT(") ||

@@ -655,23 +655,6 @@ func TestR61Search_F15_F16_ExactQuantilesPipelineMovingFnAndNestedTopHits(t *tes
 	}
 
 	// 4. `normalizeTypedKeysForPipelineLookupR61Search`
-	typedIn := map[string]any{
-		"sterms#by_tag": map[string]any{
-			"buckets": map[string]any{
-				"c#lang": map[string]any{
-					"doc_count": int64(4),
-					"avg#a":     map[string]any{"value": 12.5},
-				},
-			},
-		},
-	}
-	normTyped := normalizeTypedKeysForPipelineLookupR61Search(typedIn)
-	byTag := normTyped["by_tag"].(map[string]any)
-	cLangBucket := byTag["buckets"].(map[string]any)["c#lang"].(map[string]any)
-	if cLangBucket["a"].(map[string]any)["value"] != 12.5 {
-		t.Fatalf("expected typed prefix stripped on agg names while preserving bucket key c#lang: %+v", normTyped)
-	}
-
 	// 5. `evaluateNestedTopHitsAggR61Search`
 	nestedSchema := mustCompileSchemaR61Search(t, "orders", `{
 		"properties": {

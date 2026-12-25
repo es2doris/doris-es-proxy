@@ -3939,10 +3939,24 @@ func (s *Server) handleCatRecovery(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	rawRecoveryIdx := strings.TrimSpace(r.PathValue("index"))
+	recoveryPrivs := []string{"read", "view_index_metadata", "monitor", "manage"}
+	if s.hasAuthConfiguredR68() && rawRecoveryIdx != "" && rawRecoveryIdx != "_all" {
+		for _, tok := range strings.Split(rawRecoveryIdx, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok != "" && !strings.HasPrefix(tok, "-") && !strings.ContainsAny(tok, "*?") {
+				if !s.checkItemRBACR68(r, s.resolveIndexName(tok), recoveryPrivs) {
+					caller, _ := s.requestPrincipalIdentityR67(r)
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:monitor/recovery] is unauthorized for user [%s] on indices [%s]", caller, tok))
+					return
+				}
+			}
+		}
+	}
 	targets := s.resolveTargetIndices(rawRecoveryIdx)
 	if len(targets) > 0 {
 		var okAuth bool
-		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawRecoveryIdx, targets, []string{"read", "view_index_metadata", "monitor", "manage"})
+		targets, okAuth = s.filterAuthorizedTargetsForRequestR68(w, r, rawRecoveryIdx, targets, recoveryPrivs)
 		if !okAuth {
 			return
 		}

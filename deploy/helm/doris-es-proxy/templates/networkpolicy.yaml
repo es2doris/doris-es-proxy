@@ -52,27 +52,40 @@ spec:
         - protocol: TCP
           port: 53
     - ports:
+        {{- $seenPorts := dict }}
+        {{- $mysqlPort := int .Values.doris.mysqlPort }}
+        {{- $_ := set $seenPorts (printf "%d" $mysqlPort) true }}
         - protocol: TCP
-          port: {{ .Values.doris.mysqlPort }}
+          port: {{ $mysqlPort }}
+        {{- if not .Values.doris.httpEndpoint }}
+        {{- $httpPort := int .Values.doris.httpPort }}
+        {{- $httpPortKey := printf "%d" $httpPort }}
+        {{- if not (hasKey $seenPorts $httpPortKey) }}
+        {{- $_ := set $seenPorts $httpPortKey true }}
         - protocol: TCP
-          port: {{ .Values.doris.httpPort }}
-        {{- if .Values.doris.httpEndpoint }}
-        {{- $bePort := int (.Values.doris.beHttpPort | default 8040) }}
-        {{- $seenPorts := dict (printf "%d" (int .Values.doris.mysqlPort)) true (printf "%d" (int .Values.doris.httpPort)) true (printf "%d" $bePort) true }}
+          port: {{ $httpPort }}
+        {{- end }}
+        {{- else }}
         {{- range splitList "," .Values.doris.httpEndpoint }}
         {{- $epRaw := trim . }}
         {{- if $epRaw }}
         {{- $epHostPort := urlParse $epRaw }}
+        {{- $epScheme := lower ($epHostPort.scheme | default "") }}
+        {{- if or (and (ne $epScheme "http") (ne $epScheme "https")) (empty $epHostPort.host) }}
+        {{- fail (printf "doris.httpEndpoint entry %q must include http:// or https:// scheme and non-empty host" $epRaw) }}
+        {{- end }}
+        {{- if hasSuffix ":" $epHostPort.host }}
+        {{- fail (printf "doris.httpEndpoint entry %q has empty port after ':'" $epRaw) }}
+        {{- end }}
         {{- $epPort := "" }}
         {{- if and (contains ":" $epHostPort.host) (not (hasSuffix "]" $epHostPort.host)) }}
         {{- $epParts := splitList ":" $epHostPort.host }}
         {{- $epPort = last $epParts }}
-        {{- else if eq (lower $epHostPort.scheme) "https" }}
+        {{- else if eq $epScheme "https" }}
         {{- $epPort = "443" }}
-        {{- else if eq (lower $epHostPort.scheme) "http" }}
+        {{- else }}
         {{- $epPort = "80" }}
         {{- end }}
-        {{- if $epPort }}
         {{- $epPortNum := int $epPort }}
         {{- if or (not (regexMatch "^[0-9]+$" $epPort)) (lt $epPortNum 1) (gt $epPortNum 65535) }}
         {{- fail (printf "doris.httpEndpoint entry %q has invalid port %q (expected 1..65535)" $epRaw $epPort) }}
@@ -86,12 +99,21 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
+        {{- $bePort := int (.Values.doris.beHttpPort | default 8040) }}
+        {{- $bePortKey := printf "%d" $bePort }}
+        {{- if not (hasKey $seenPorts $bePortKey) }}
+        {{- $_ := set $seenPorts $bePortKey true }}
+        - protocol: TCP
+          port: {{ $bePort }}
         {{- end }}
-        - protocol: TCP
-          port: {{ .Values.doris.beHttpPort | default 8040 }}
         {{- if .Values.shadow.esURL }}
+        {{- $shadowPort := int (.Values.shadow.port | default 9200) }}
+        {{- $shadowPortKey := printf "%d" $shadowPort }}
+        {{- if not (hasKey $seenPorts $shadowPortKey) }}
+        {{- $_ := set $seenPorts $shadowPortKey true }}
         - protocol: TCP
-          port: {{ .Values.shadow.port | default 9200 }}
+          port: {{ $shadowPort }}
+        {{- end }}
         {{- end }}
     {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}

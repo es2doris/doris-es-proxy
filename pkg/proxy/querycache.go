@@ -661,7 +661,7 @@ func (s *Server) lookupAndRecordShardRequestCacheRawR77(key string, targets []st
 		}
 	}
 	st.mu.RUnlock()
-	if needTouch || len(missingHits) > 0 {
+	if len(missingHits) > 0 {
 		st.mu.Lock()
 		if needTouch {
 			if _, still := st.entries[key]; still {
@@ -675,6 +675,11 @@ func (s *Server) lookupAndRecordShardRequestCacheRawR77(key string, targets []st
 				st.hitsByIdx[t] = c
 			}
 			c.Add(1)
+		}
+		st.mu.Unlock()
+	} else if needTouch && st.mu.TryLock() {
+		if _, still := st.entries[key]; still {
+			st.touchOrderLocked(key)
 		}
 		st.mu.Unlock()
 	}

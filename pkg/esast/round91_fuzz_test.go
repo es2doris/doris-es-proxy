@@ -28,6 +28,8 @@ func FuzzRound91_GeoShapeCirclePipelineAggUnitAndRuntimeMappings(f *testing.F) {
 	f.Add(`{"runtime_mappings":{"rt_kw":{"type":"keyword","script":{"source":"emit('a')"}}},"query":{"term":{"rt_kw":"a"}}}`)
 	f.Add(`{"query":{"geo_distance":{"distance":"1km","loc":"POINT Z (-73.98 40.75 10)"}}}`)
 	f.Add(`{"query":{"geo_distance":{"distance":"1km","loc":"ſoint (1 2)"}}}`)
+	f.Add(`{"query":{"geo_distance":{"distance":"2km","loc":"point (10 20)"}}}`)
+	f.Add(`{"aggs":{"r":{"range":{"field":"x","ranges":[{"to":10},{"from":10}]}}},"runtime_mappings":{"rt_geo":{"type":"geo_point"}}}`)
 
 	f.Fuzz(func(_ *testing.T, raw string) {
 		if len(raw) > 8192 {
@@ -37,5 +39,9 @@ func FuzzRound91_GeoShapeCirclePipelineAggUnitAndRuntimeMappings(f *testing.F) {
 		_ = json.Unmarshal([]byte(raw), &req)
 		_ = req.EffectiveAggs()
 		_, _, _ = ParseGeoPoint(raw)
+		if req.Query != nil && req.Query.GeoDistance != nil {
+			_, _, _ = ParseGeoPoint(req.Query.GeoDistance.Field)
+			_, _, _ = ParseGeoDistanceMeters(req.Query.GeoDistance.Distance)
+		}
 	})
 }

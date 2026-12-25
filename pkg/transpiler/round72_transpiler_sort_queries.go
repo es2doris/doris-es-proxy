@@ -2497,6 +2497,9 @@ func (t *Transpiler) compileGeoShape(gs *esast.GeoShapeQuery, scoring bool, nctx
 		}
 		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
 	}
+	prevInGG := t.inGeoGridQuery
+	t.inGeoGridQuery = true
+	defer func() { t.inGeoGridQuery = prevInGG }()
 	boost := 1.0
 	if gs.Boost != nil {
 		boost = *gs.Boost

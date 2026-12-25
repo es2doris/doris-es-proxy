@@ -31,6 +31,14 @@ import (
 )
 
 func (t *Transpiler) buildAggsCTESQL(baseWhere, userWhere, aliasWhere, postFilterSQL string, aggs map[string]esast.AggSpec) string {
+	if len(aggs) == 0 && (postFilterSQL == "" || postFilterSQL == "TRUE") {
+		return fmt.Sprintf(
+			"SELECT '__meta_total' AS `_agg_name`, '_count' AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` FROM `%s`.`%s` WHERE `__DORIS_DELETE_SIGN__` = 0 AND (%s)",
+			schema.EscapeDorisBacktickIdent(t.Schema.DorisDB),
+			schema.EscapeDorisBacktickIdent(t.Schema.DorisTable),
+			baseWhere,
+		)
+	}
 	if !hasGlobalOrJoinAgg(aggs) {
 		var branches []string
 		metaWhere := ""

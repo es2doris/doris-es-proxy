@@ -1919,7 +1919,7 @@ func parseSortGeoPointLatLon(v any) (lat, lon float64, ok bool) {
 		}
 	case string:
 		str := strings.TrimSpace(tv)
-		if strings.HasPrefix(strings.ToUpper(str), "POINT") {
+		if len(str) >= 5 && strings.EqualFold(str[:5], "POINT") {
 			openIdx := strings.IndexByte(str, '(')
 			closeIdx := strings.LastIndexByte(str, ')')
 			if openIdx > 0 && closeIdx > openIdx {

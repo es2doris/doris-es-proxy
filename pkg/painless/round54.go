@@ -1158,12 +1158,6 @@ func evalTemporalRangePainless(recVal any, cf painlessChronoField) (*painlessVal
 			}
 		}
 	case "DAY_OF_YEAR":
-		if yr, ok := recVal.(painlessYear); ok {
-			if yr.isLeap() {
-				return newFixedValueRangePainless(1, 366), nil
-			}
-			return newFixedValueRangePainless(1, 365), nil
-		}
 		if s, ok := recVal.(string); ok {
 			if tm, okT := parsePainlessDateTime(s); okT {
 				if isLeapYearPainless(tm.Year()) {

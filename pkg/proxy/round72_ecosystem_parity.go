@@ -1709,6 +1709,19 @@ func (s *Server) handleOpenSearchISMActionR72(w http.ResponseWriter, r *http.Req
 		writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", "invalid index target")
 		return
 	}
+	if s.hasAuthConfiguredR68() && target != "_all" && target != "*" {
+		for _, tok := range strings.Split(target, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok != "" && !strings.HasPrefix(tok, "-") && !strings.ContainsAny(tok, "*?") {
+				if !s.checkItemRBACR68(r, s.resolveIndexName(tok), []string{"manage"}) {
+					caller, _ := s.requestPrincipalIdentityR67(r)
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [indices:admin/ism/%s] is unauthorized for user [%s] on indices [%s]", action, caller, tok))
+					return
+				}
+			}
+		}
+	}
 	var body map[string]any
 	if r.ContentLength != 0 {
 		var ok bool
@@ -2324,14 +2337,14 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 		if tv == "" {
 			return `""`
 		}
-		if (strings.HasPrefix(tv, `"`) && strings.HasSuffix(tv, `"`)) ||
-			(strings.HasPrefix(tv, `'`) && strings.HasSuffix(tv, `'`)) {
+		if len(tv) >= 2 && ((strings.HasPrefix(tv, `"`) && strings.HasSuffix(tv, `"`)) ||
+			(strings.HasPrefix(tv, `'`) && strings.HasSuffix(tv, `'`))) {
 			return tv
 		}
 		if strings.EqualFold(tv, "true") || strings.EqualFold(tv, "false") || strings.EqualFold(tv, "null") {
 			return tv
 		}
-		if _, err := strconv.ParseFloat(tv, 64); err == nil {
+		if fv, err := strconv.ParseFloat(tv, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
 			return tv
 		}
 		return `"` + strings.ReplaceAll(tv, `"`, `\"`) + `"`

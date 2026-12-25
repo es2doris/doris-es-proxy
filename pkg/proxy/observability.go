@@ -96,6 +96,29 @@ func (g *sfGroupR67) Do(key string, fn func() (any, error)) (v any, err error, s
 	return c.val, c.err, false
 }
 
+// DoCtx executes fn once per key while allowing waiting callers to unblock on ctx.Done().
+func (g *sfGroupR67) DoCtx(ctx context.Context, key string, fn func() (any, error)) (v any, err error, shared bool) {
+	if ctx == nil || ctx.Done() == nil {
+		return g.Do(key, fn)
+	}
+	type sfRes struct {
+		v      any
+		err    error
+		shared bool
+	}
+	ch := make(chan sfRes, 1)
+	go func() {
+		rv, re, sh := g.Do(key, fn)
+		ch <- sfRes{v: rv, err: re, shared: sh}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err(), false
+	case r := <-ch:
+		return r.v, r.err, r.shared
+	}
+}
+
 type promHistogramR67 struct {
 	buckets []float64
 	counts  []atomic.Uint64 // len(buckets) + 1 (+Inf)
