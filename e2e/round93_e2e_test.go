@@ -121,7 +121,7 @@ func TestLiveApacheDoris_Round93_NereidsArrayConstructorsAndPromotedFloats_E2E(t
 	if code, raw := doReq(http.MethodPut, "/r93_arr", mapping); code != http.StatusOK {
 		t.Fatalf("PUT /r93_arr failed: %d %s", code, raw)
 	}
-	if code, raw := doReq(http.MethodPut, "/r93_arr/_doc/1?refresh=true", `{"uid":42,"ratios":[1.5,1000000.5],"tag":"alpha","loc":{"lat":40.7,"lon":-74.0}}`); code != http.StatusCreated {
+	if code, raw := doReq(http.MethodPut, "/r93_arr/_doc/1?refresh=true", `{"uid":42,"ratios":[1.5,1000000.5],"tag":"alpha","rt_tag":"alpha","loc":{"lat":40.7,"lon":-74.0}}`); code != http.StatusCreated {
 		t.Fatalf("PUT doc 1 failed: %d %s", code, raw)
 	}
 	if code, raw := doReq(http.MethodPut, "/r93_arr/_doc/2?refresh=true", `{"ratios":[2.5],"tag":"beta"}`); code != http.StatusCreated {
