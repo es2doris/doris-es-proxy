@@ -38,7 +38,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-func setupLiveR94Proxy(t *testing.T) (*httptest.Server, *proxy.Server, func(string, string, string) (int, string)) {
+func setupLiveR94Proxy(t *testing.T) (*httptest.Server, *proxy.Server, *sql.DB, string, func(string, string, string) (int, string)) {
 	t.Helper()
 	dsn := os.Getenv("DORIS_E2E_DSN")
 	httpEP := os.Getenv("DORIS_E2E_HTTP")
@@ -68,6 +68,7 @@ func setupLiveR94Proxy(t *testing.T) (*httptest.Server, *proxy.Server, func(stri
 		Timeout:        30 * time.Second,
 	})
 	backend := proxy.NewDorisSQLBackend(db, slClient)
+	backend.SetLogSQL(true)
 	srv := proxy.NewServer(dbName, backend, transpiler.TranspilerOptions{
 		ES8Compat:           true,
 		UseDoris4SearchFunc: true,
@@ -102,11 +103,11 @@ func setupLiveR94Proxy(t *testing.T) (*httptest.Server, *proxy.Server, func(stri
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	return ts, srv, doReq
+	return ts, srv, db, dbName, doReq
 }
 
 func TestLiveApacheDoris_Round94_CTELambdaAndIPRangeAggs_E2E(t *testing.T) {
-	_, _, doReq := setupLiveR94Proxy(t)
+	_, _, _, _, doReq := setupLiveR94Proxy(t)
 
 	mapping := `{
 		"mappings": {
@@ -156,7 +157,7 @@ func TestLiveApacheDoris_Round94_CTELambdaAndIPRangeAggs_E2E(t *testing.T) {
 }
 
 func TestLiveApacheDoris_Round94_NestedMultiValRangeSubAggAndUnitSepTerms_E2E(t *testing.T) {
-	_, _, doReq := setupLiveR94Proxy(t)
+	_, _, db, dbName, doReq := setupLiveR94Proxy(t)
 
 	mapping := `{
 		"mappings": {
@@ -192,6 +193,28 @@ func TestLiveApacheDoris_Round94_NestedMultiValRangeSubAggAndUnitSepTerms_E2E(t 
 	// Terms query containing \x1f unit-separator character must compile and match accurately.
 	unitSepQuery := `{"query":{"terms":{"tags":["a\u001fb","missing"]}}}`
 	if code, raw := doReq(http.MethodPost, "/r94_nested/_search", unitSepQuery); code != http.StatusOK || !strings.Contains(raw, `"value":1`) {
+		var createTbl string
+		if err := db.QueryRowContext(context.Background(), "SHOW CREATE TABLE `"+dbName+"`.`r94_nested`").Scan(&createTbl, &createTbl); err != nil {
+			t.Logf("diag SHOW CREATE TABLE error: %v", err)
+		} else {
+			t.Logf("diag SHOW CREATE TABLE:\n%s", createTbl)
+		}
+		rows, qErr := db.QueryContext(context.Background(), "SELECT `_id`, `f__arr__tags`, HEX(ELEMENT_AT(`f__arr__tags`, 1)), HEX(CONCAT('a', CHAR(31), 'b')), arrays_overlap(`f__arr__tags`, ARRAY(CONCAT('a', CHAR(31), 'b'), 'missing')), array_contains(`f__arr__tags`, CONCAT('a', CHAR(31), 'b')) FROM `"+dbName+"`.`r94_nested` ORDER BY `_id`")
+		if qErr != nil {
+			t.Logf("diag SELECT error: %v", qErr)
+		} else {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var id string
+				var arr, hexEl, hexLit sql.NullString
+				var ov, ct sql.NullBool
+				if scanErr := rows.Scan(&id, &arr, &hexEl, &hexLit, &ov, &ct); scanErr != nil {
+					t.Logf("diag scan error: %v", scanErr)
+					continue
+				}
+				t.Logf("diag row id=%s arr=%q hexEl=%s hexLit=%s overlap=%v contains=%v", id, arr.String, hexEl.String, hexLit.String, ov, ct)
+			}
+		}
 		t.Fatalf("unit-sep terms query failed: %d %s", code, raw)
 	}
 }

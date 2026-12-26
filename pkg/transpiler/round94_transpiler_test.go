@@ -127,12 +127,16 @@ func TestRound94_IPRangeExplodeAndNestedMultiValSubAggs(t *testing.T) {
 
 func TestRound94_ArrayConstructorsWithUnitSeparator(t *testing.T) {
 	t.Parallel()
-	// Doris P1-1: unit separator 0x1f / \x1f / \x1F must use ARRAY(...) constructor.
+	// Doris P1-1: unit separator 0x1f / \x1f / \x1F must use array_contains (no non-constant [...] or ARRAY(CONCAT(...)) in arrays_overlap).
 	for _, elem := range []string{"'a\x1fb'", `'a\x1fb'`, `'a\x1Fb'`} {
 		got := formatChunkedArraysOverlapR75("`f__tags`", []string{elem})
-		if !strings.Contains(got, "ARRAY(") {
-			t.Fatalf("formatChunkedArraysOverlapR75(%q) = %q, expected ARRAY(...)", elem, got)
+		if !strings.Contains(got, "array_contains(") || strings.Contains(got, "[") {
+			t.Fatalf("formatChunkedArraysOverlapR75(%q) = %q, expected array_contains(...) without '['", elem, got)
 		}
+	}
+	mixed := formatChunkedArraysOverlapR75("`f__tags`", []string{"'a\x1fb'", "'missing'"})
+	if !strings.Contains(mixed, "array_contains(`f__tags`, 'a\x1fb')") || !strings.Contains(mixed, "arrays_overlap(`f__tags`, ['missing'])") {
+		t.Fatalf("unexpected mixed unit-sep formatChunkedArraysOverlapR75: %q", mixed)
 	}
 	b := schema.FieldBinding{Kind: schema.StoragePromotedArray, DorisType: schema.DorisString}
 	for _, val := range []string{"a\x1fb", `a\x1fb`, `a\x1Fb`} {

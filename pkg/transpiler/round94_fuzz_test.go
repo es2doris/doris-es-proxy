@@ -41,8 +41,8 @@ func FuzzRound94_ArrayConstructorsRangeExplodeAndWhitespacePhrase(f *testing.F) 
 		if overlap == "" {
 			t.Fatal("formatChunkedArraysOverlapR75 returned empty SQL")
 		}
-		if needsArray && !strings.Contains(overlap, "ARRAY(") {
-			t.Fatalf("expected ARRAY(...) for unit-separator value %q, got %q", val, overlap)
+		if needsArray && (!strings.Contains(overlap, "array_contains(") || strings.Contains(overlap, "arrays_overlap(")) {
+			t.Fatalf("expected array_contains(...) for unit-separator value %q, got %q", val, overlap)
 		}
 		missSQL := typedRangeMissingArraySQLR91(bStrArr, false, val, false)
 		if !strings.HasSuffix(missSQL, "AS ARRAY<STRING>)") {

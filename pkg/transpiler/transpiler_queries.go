@@ -106,20 +106,34 @@ func formatChunkedArraysOverlapR75(arrExpr string, quotedVals []string) string {
 	if len(quotedVals) == 0 {
 		return "FALSE"
 	}
+	var unitSepVals, normalVals []string
 	useArrayFunc := false
 	for _, q := range quotedVals {
-		if strings.HasPrefix(q, "TRY_CAST(") || strings.HasPrefix(q, "CAST(") ||
-			strings.Contains(q, "\x1f") || strings.Contains(q, `\x1f`) || strings.Contains(q, `\x1F`) {
+		if strings.Contains(q, "\x1f") || strings.Contains(q, `\x1f`) || strings.Contains(q, `\x1F`) {
+			unitSepVals = append(unitSepVals, q)
+			continue
+		}
+		if strings.HasPrefix(q, "TRY_CAST(") || strings.HasPrefix(q, "CAST(") {
 			useArrayFunc = true
-			break
 		}
+		normalVals = append(normalVals, q)
 	}
-	return formatChunkedPredicateR75(quotedVals, " OR ", func(chunk string) string {
-		if useArrayFunc {
-			return fmt.Sprintf("arrays_overlap(%s, ARRAY(%s))", arrExpr, chunk)
-		}
-		return fmt.Sprintf("arrays_overlap(%s, [%s])", arrExpr, chunk)
-	})
+	var preds []string
+	for _, q := range unitSepVals {
+		preds = append(preds, fmt.Sprintf("array_contains(%s, %s)", arrExpr, q))
+	}
+	if len(normalVals) > 0 {
+		preds = append(preds, formatChunkedPredicateR75(normalVals, " OR ", func(chunk string) string {
+			if useArrayFunc {
+				return fmt.Sprintf("arrays_overlap(%s, ARRAY(%s))", arrExpr, chunk)
+			}
+			return fmt.Sprintf("arrays_overlap(%s, [%s])", arrExpr, chunk)
+		}))
+	}
+	if len(preds) == 1 {
+		return preds[0]
+	}
+	return "(" + strings.Join(preds, " OR ") + ")"
 }
 
 func formatChunkedArrayExistsLowerInR75(arrExpr string, quotedVals []string) string {
