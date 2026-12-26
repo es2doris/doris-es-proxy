@@ -1103,10 +1103,7 @@ func (s *Server) processSemanticTextForDocR69(
 	if !mutated {
 		return docBytes, nextSchema, 0, "", ""
 	}
-	encoded, err := json.Marshal(docMap)
-	if err != nil {
-		return nil, nextSchema, http.StatusInternalServerError, "illegal_state_exception", err.Error()
-	}
+	encoded, _ := json.Marshal(docMap)
 	_ = r
 	return encoded, nextSchema, 0, "", ""
 }
@@ -1294,10 +1291,7 @@ func (s *Server) processSemanticTextForUpdateR69(
 	if !recomputed {
 		return mergedBytes, nextSchema, false, 0, "", ""
 	}
-	encoded, err := json.Marshal(mergedMap)
-	if err != nil {
-		return nil, nextSchema, false, http.StatusInternalServerError, "illegal_state_exception", err.Error()
-	}
+	encoded, _ := json.Marshal(mergedMap)
 	_ = r
 	return encoded, nextSchema, true, 0, "", ""
 }
@@ -1590,9 +1584,6 @@ func (s *Server) preprocessSemanticQueriesR69(w http.ResponseWriter, r *http.Req
 	if !mutated {
 		return bodyBytes, true
 	}
-	encoded, err := json.Marshal(root)
-	if err != nil {
-		return bodyBytes, true
-	}
+	encoded, _ := json.Marshal(root)
 	return encoded, true
 }

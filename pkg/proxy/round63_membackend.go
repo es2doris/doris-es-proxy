@@ -149,7 +149,124 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	if hasIfNullCaseArrayTypeMismatchR92Mem(sqlStr) {
 		return fmt.Errorf("errCode = 2, detailMessage = Unexpected exception: IFNULL array element type mismatch in Doris 4.1.3 Nereids")
 	}
+	// Doris 4.1.3 Nereids ANTLR parser rejects non-constant expressions inside `[...]` array literals.
+	if hasNonConstantBracketArrayLiteralR93Mem(sqlStr) {
+		return fmt.Errorf("errCode = 2, detailMessage = no viable alternative at input '[': non-constant expression in array literal")
+	}
 	return nil
+}
+
+func hasNonConstantBracketArrayLiteralR93Mem(sqlStr string) bool {
+	if strings.IndexByte(sqlStr, '[') < 0 {
+		return false
+	}
+	inSingle, inDouble, inBacktick := false, false, false
+	for i := 0; i < len(sqlStr); i++ {
+		c := sqlStr[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(sqlStr) {
+				i++
+			} else if c == '\'' {
+				if i+1 < len(sqlStr) && sqlStr[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(sqlStr) {
+				i++
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '[':
+			// Skip subscripting like `_doc['field']` or `col[1]`.
+			prev := i - 1
+			for prev >= 0 && (sqlStr[prev] == ' ' || sqlStr[prev] == '\t' || sqlStr[prev] == '\n' || sqlStr[prev] == '\r') {
+				prev--
+			}
+			if prev >= 0 && (sqlStr[prev] == '`' || sqlStr[prev] == ')' || sqlStr[prev] == ']' || isIdentByteR63Mem(sqlStr[prev])) {
+				// Keywords/conjunctions followed by `[...]` start an array literal, not a subscript.
+				wordEnd := prev + 1
+				wordStart := wordEnd
+				for wordStart > 0 && isIdentByteR63Mem(sqlStr[wordStart-1]) {
+					wordStart--
+				}
+				kw := asciiUpperSQLR89(sqlStr[wordStart:wordEnd])
+				if kw != "THEN" && kw != "ELSE" && kw != "IN" && kw != "AS" && kw != "SELECT" && kw != "AND" && kw != "OR" && kw != "WHEN" && kw != "CAST" && kw != "ARRAY" {
+					continue
+				}
+			}
+			depth := 1
+			subInSingle, subInDouble, subInBacktick := false, false, false
+			hasNonConst := false
+			for j := i + 1; j < len(sqlStr) && depth > 0; j++ {
+				sc := sqlStr[j]
+				if subInSingle {
+					if sc == '\\' && j+1 < len(sqlStr) {
+						j++
+					} else if sc == '\'' {
+						if j+1 < len(sqlStr) && sqlStr[j+1] == '\'' {
+							j++
+						} else {
+							subInSingle = false
+						}
+					}
+					continue
+				}
+				if subInDouble {
+					if sc == '\\' && j+1 < len(sqlStr) {
+						j++
+					} else if sc == '"' {
+						subInDouble = false
+					}
+					continue
+				}
+				if subInBacktick {
+					if sc == '`' {
+						subInBacktick = false
+					}
+					continue
+				}
+				switch sc {
+				case '\'':
+					subInSingle = true
+				case '"':
+					subInDouble = true
+				case '`':
+					hasNonConst = true
+					subInBacktick = true
+				case '(':
+					hasNonConst = true
+				case '[':
+					depth++
+				case ']':
+					depth--
+				}
+			}
+			if depth == 0 && hasNonConst {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasIfNullCaseArrayTypeMismatchR92Mem(sqlStr string) bool {

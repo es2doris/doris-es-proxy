@@ -397,7 +397,9 @@ func dedupAndCapBM25ReqsR67(reqs []transpiler.BM25QueryRequirement, capTerms int
 
 	for _, r := range reqs {
 		col := strings.TrimSpace(r.ColExpr)
-		if col == "" || len(r.Terms) == 0 {
+		if col == "" || len(r.Terms) == 0 ||
+			strings.Contains(col, "(_el,") || strings.Contains(col, "(_nel,") ||
+			strings.Contains(col, "(_el2,") || col == "_el" || col == "_nel" || col == "_el2" {
 			continue
 		}
 		k := reqGroupKey{colExpr: col, caseSensitive: r.CaseSensitive}
@@ -827,12 +829,11 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 	now := time.Now()
 
 	if req == nil || ((req.Query == nil || !queryUsesFulltextBM25ScoringR78(req.Query)) &&
-		len(req.Rescore) == 0 &&
-		(req.PostFilter == nil || !queryUsesFulltextBM25ScoringR78(req.PostFilter))) {
+		len(req.Rescore) == 0) {
 		return
 	}
 	if req.MinScore == nil && len(req.Rescore) == 0 && !req.Explain && !aggsNeedBM25ScoreR81(req.EffectiveAggs()) && !scriptFieldsUseScoreR91(req.ScriptFields) {
-		if opts.UseDoris4SearchFunc && (len(req.Sort) != 0 || !opts.ImplicitTimestampSort) && transpiler.QueryCanUseNativeDorisScoreForSchemaR88(req, idxSchema) {
+		if opts.UseDoris4SearchFunc && (len(req.Sort) != 0 || !opts.ImplicitTimestampSort) && transpiler.QueryCanUseNativeDorisScoreForSchemaWithRTR93(req, idxSchema, opts.RuntimeMappings) {
 			s.RecordBM25ScanMetric("skipped_doris_score")
 			return
 		}
@@ -930,7 +931,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 			var totalRows int64
 			var cntErr error
 			if s.bm25Cache != nil {
-				rawCnt, rawErr, _ := s.bm25Cache.sf.Do("precount:"+tableFilterKey, func() (any, error) {
+				rawCnt, rawErr, _ := s.bm25Cache.sf.DoCtx(fetchCtx, "precount:"+tableFilterKey, func() (any, error) {
 					if totalOver, over := s.bm25Cache.getOverRowCap(tableFilterKey, time.Now()); over {
 						return totalOver, nil
 					}

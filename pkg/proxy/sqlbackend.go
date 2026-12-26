@@ -3473,7 +3473,7 @@ func (b *DorisSQLBackend) ShowDataTelemetry(ctx context.Context, dbName string) 
 		return nil, err
 	}
 
-	val, err, _ := b.showDataSF.Do("show_data:"+cacheKey, func() (any, error) {
+	val, err, _ := b.showDataSF.DoCtx(ctx, "show_data:"+cacheKey, func() (any, error) {
 		sfCtx, sfCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer sfCancel()
 		b.showDataMu.RLock()

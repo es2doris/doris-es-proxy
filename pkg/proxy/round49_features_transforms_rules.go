@@ -3253,19 +3253,26 @@ func (s *Server) handleRollup(w http.ResponseWriter, r *http.Request, segs []str
 				return
 			}
 		}
-		// Validate referenced numeric/date fields when matching source indices have explicit mappings.
+		// Validate referenced numeric/date fields when matching authorized source indices have explicit mappings.
 		var matchedExplicitSchemas []*schema.IndexSchema
+		var matchedExplicitFLS []flsRuleR68
+		authRequired := s.hasAuthConfiguredLockedR69()
 		for idxN, sc := range s.indices {
 			if matchMultiWildcardWithExclusions(idxPat, idxN) && sc != nil && len(sc.Fields) > 0 {
+				if authRequired && !s.checkItemRBACLockedR70(r, idxN, []string{"read", "manage", "all"}) {
+					continue
+				}
 				matchedExplicitSchemas = append(matchedExplicitSchemas, sc)
+				flsMap := s.effectiveFLSRulesLockedR82(r, []string{idxN}, idxPat)
+				matchedExplicitFLS = append(matchedExplicitFLS, flsMap[idxN])
 			}
 		}
 		if len(matchedExplicitSchemas) > 0 {
 			for _, rf := range referencedFields {
 				foundField := false
-				for _, sc := range matchedExplicitSchemas {
+				for i, sc := range matchedExplicitSchemas {
 					if sc != nil && sc.Fields != nil {
-						if _, okRF := sc.Fields[rf]; okRF {
+						if _, okRF := sc.Fields[rf]; okRF && flsRuleAllowsFieldR74(rf, matchedExplicitFLS[i]) {
 							foundField = true
 							break
 						}
@@ -3660,6 +3667,15 @@ func (s *Server) handleSearchableSnapshots(w http.ResponseWriter, r *http.Reques
 		} else {
 			targets = s.resolveTargetIndices("")
 		}
+		if s.hasAuthConfiguredR68() {
+			var rbacSt int
+			var rbacET, rbacER string
+			targets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(r, indexName, targets, []string{"manage"})
+			if rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+		}
 		if len(filterSnapshotTargets(targets)) == 0 {
 			writeESError(w, http.StatusNotFound, "resource_not_found_exception", "No searchable snapshots indices found")
 			return
@@ -3922,6 +3938,15 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
+			if reason, ok := validateESIndexName(indexName); !ok {
+				writeESError(w, http.StatusBadRequest, "invalid_index_name_exception", reason)
+				return
+			}
+			if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, indexName, []string{"create_index", "manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/ccr/follow] is unauthorized for index [%s]", indexName))
+				return
+			}
 			bodyBytes, ok := readRequestBody(w, r)
 			if !ok {
 				return
@@ -4020,6 +4045,14 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 					}
 				}
 			} else {
+				s.mu.RUnlock()
+				if s.hasAuthConfiguredR68() {
+					if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, indexName, []string{indexName}, []string{"read", "monitor", "view_index_metadata", "manage", "all"}); rbacSt != 0 {
+						writeESError(w, rbacSt, rbacET, rbacER)
+						return
+					}
+				}
+				s.mu.RLock()
 				info, exists := s.ccrFollowers[indexName]
 				if !exists {
 					s.mu.RUnlock()
@@ -4038,6 +4071,11 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
+			if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, indexName, []string{"manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/ccr/pause_follow] is unauthorized for index [%s]", indexName))
+				return
+			}
 			s.mu.Lock()
 			info, exists := s.ccrFollowers[indexName]
 			if !exists {
@@ -4053,6 +4091,11 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 		case "resume_follow":
 			if r.Method != http.MethodPost {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+				return
+			}
+			if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, indexName, []string{"manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/ccr/resume_follow] is unauthorized for index [%s]", indexName))
 				return
 			}
 			bodyBytes, ok := readRequestBody(w, r)
@@ -4087,6 +4130,11 @@ func (s *Server) handleCCR(w http.ResponseWriter, r *http.Request, segs []string
 		case "unfollow":
 			if r.Method != http.MethodPost {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
+				return
+			}
+			if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, indexName, []string{"manage"}) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/ccr/unfollow] is unauthorized for index [%s]", indexName))
 				return
 			}
 			s.mu.Lock()

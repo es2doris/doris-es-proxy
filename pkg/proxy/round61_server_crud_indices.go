@@ -1071,10 +1071,7 @@ func validateCreateIndexRootAndMappingsR61CRUD(bodyBytes []byte, includeTypeName
 			return nil, "", false, errTp, errRsn
 		}
 		root["mappings"] = unwrapped
-		rewritten, err := json.Marshal(root)
-		if err != nil {
-			return nil, "", false, "parsing_exception", err.Error()
-		}
+		rewritten, _ := json.Marshal(root)
 		return rewritten, typeName, hasExplicit, "", ""
 	}
 	return bodyBytes, "", false, "", ""

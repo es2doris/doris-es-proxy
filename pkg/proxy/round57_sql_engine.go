@@ -1387,13 +1387,14 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 			if !lok || !rok {
 				return nil
 			}
+			var fRes float64
 			switch e.op {
 			case "+":
-				return lf + rf
+				fRes = lf + rf
 			case "-":
-				return lf - rf
+				fRes = lf - rf
 			case "*":
-				return lf * rf
+				fRes = lf * rf
 			case "/":
 				if rf == 0 {
 					return nil
@@ -1404,13 +1405,19 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 					}
 					return li / ri
 				}
-				return lf / rf
+				fRes = lf / rf
 			case "%":
 				if rf == 0 {
 					return nil
 				}
-				return math.Mod(lf, rf)
+				fRes = math.Mod(lf, rf)
+			default:
+				return nil
 			}
+			if math.IsNaN(fRes) || math.IsInf(fRes, 0) {
+				return nil
+			}
+			return fRes
 		}
 	case *sqlFuncExpr:
 		fn := strings.ToUpper(e.name)
@@ -1787,7 +1794,13 @@ func evalBucketOrHistogramR74(args []any) (any, bool) {
 		if bi, okB := esqlAsInt64Exact(args[1]); okB && bi > 0 {
 			q := ai / bi
 			if (ai^bi) < 0 && ai%bi != 0 {
+				if q == math.MinInt64 {
+					return nil, true
+				}
 				q--
+			}
+			if q < math.MinInt64/bi {
+				return nil, true
 			}
 			return q * bi, true
 		}

@@ -113,63 +113,67 @@ jobs:
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 1
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 2
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 3
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 4
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 5
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 6
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 7
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 8
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 9
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 10
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 11
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 12
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 13
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 14
-            total_shards: 15
+            total_shards: 16
           - pkg: ./pkg/proxy
             filter: "^Fuzz"
             shard: 15
-            total_shards: 15
+            total_shards: 16
+          - pkg: ./pkg/proxy
+            filter: "^Fuzz"
+            shard: 16
+            total_shards: 16
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,12 +186,15 @@ jobs:
           go-version: stable
 
       - name: Run mutation fuzz targets
+        id: run_fuzz
         env:
           FUZZTIME: ${{ inputs.fuzztime || '10s' }}
           CONFORMANCE_CACHE_DIR: /nonexistent
           SHARD: ${{ matrix.shard || '' }}
           TOTAL_SHARDS: ${{ matrix.total_shards || '' }}
         run: |
+          PKG_SLUG=$(printf '%s' '${{ matrix.pkg }}' | sed 's|^\./||; s|/|_|g')
+          echo "pkg_slug=${PKG_SLUG}" >> "$GITHUB_OUTPUT"
           LIST_OUT=$(go test -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -list='${{ matrix.filter }}' "${{ matrix.pkg }}")
           TARGETS=$(printf '%s\n' "$LIST_OUT" | grep '^Fuzz' | LC_ALL=C sort || true)
           if [ -n "$SHARD" ] && [ -n "$TOTAL_SHARDS" ]; then
@@ -207,10 +214,10 @@ jobs:
           done
 
       - name: Upload fuzz crashers on failure
-        if: failure()
+        if: failure() && steps.run_fuzz.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-crashers-${{ github.run_id }}-${{ matrix.shard || 'all' }}
+          name: fuzz-crashers-${{ github.run_id }}-${{ steps.run_fuzz.outputs.pkg_slug || strategy.job-index }}-${{ matrix.shard || 'all' }}
           path: "**/testdata/fuzz/**"
           if-no-files-found: ignore
           retention-days: 14

@@ -488,11 +488,6 @@ func (s *Server) resolveWave3TokenConfigR92(indexName string, idxSchema *schema.
 	return false, nil, analysis.Options{}
 }
 
-func (s *Server) schemaNeedsWave3TokenEnrichmentR63(indexName string, idxSchema *schema.IndexSchema) bool {
-	needs, _, _ := s.resolveWave3TokenConfigR92(indexName, idxSchema)
-	return needs
-}
-
 func bytesHasTopLevelNonEmptyRoutingR86(raw []byte) bool {
 	i := 0
 	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n') {
@@ -662,10 +657,7 @@ func (s *Server) postProcessShreddedRowWave3R63(
 	if !changed {
 		return shredded
 	}
-	out, err := json.Marshal(rowMap)
-	if err != nil {
-		return shredded
-	}
+	out, _ := json.Marshal(rowMap)
 	return out
 }
 

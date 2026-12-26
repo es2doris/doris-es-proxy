@@ -5515,12 +5515,12 @@ func typedEmptyArrayIfNullR91(b schema.FieldBinding, arrExpr string) string {
 func typedRangeMissingArraySQLR91(b schema.FieldBinding, isNestedMultiVal bool, valStr string, isUnsignedExact bool) string {
 	if !isNestedMultiVal && b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 		if isUnsignedExact {
-			return fmt.Sprintf("CAST([CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", valStr)
+			return fmt.Sprintf("CAST(ARRAY(CAST(%s AS LARGEINT)) AS ARRAY<LARGEINT>)", valStr)
 		}
-		return fmt.Sprintf("CAST([TRY_CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", valStr)
+		return fmt.Sprintf("CAST(ARRAY(TRY_CAST(%s AS LARGEINT)) AS ARRAY<LARGEINT>)", valStr)
 	}
 	if !isNestedMultiVal && b.DorisType == schema.DorisFloatArray {
-		return fmt.Sprintf("CAST([CAST(%s AS FLOAT)] AS ARRAY<FLOAT>)", valStr)
+		return fmt.Sprintf("CAST(ARRAY(CAST(%s AS FLOAT)) AS ARRAY<FLOAT>)", valStr)
 	}
 	return fmt.Sprintf("CAST([%s] AS ARRAY<STRING>)", quoteStr(valStr))
 }

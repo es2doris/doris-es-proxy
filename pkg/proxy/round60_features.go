@@ -1131,10 +1131,7 @@ func normalizeMGetBodyRound60(raw []byte) ([]byte, int, string, string) {
 	if !hasDocs && !hasIDs {
 		return nil, http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: no documents to get;"
 	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return raw, 0, "", ""
-	}
+	out, _ := json.Marshal(m)
 	return out, 0, "", ""
 }
 
@@ -1154,10 +1151,7 @@ func normalizeMLTDocIDsInRawJSONRound60(raw []byte) []byte {
 	if !modified {
 		return raw
 	}
-	out, err := json.Marshal(root)
-	if err != nil {
-		return raw
-	}
+	out, _ := json.Marshal(root)
 	return out
 }
 
@@ -1349,10 +1343,7 @@ func preprocessBulkNDJSONRound60(raw []byte) ([]byte, []bulkActionMetaInfoRound6
 			}
 		}
 
-		rewrittenMeta, err := json.Marshal(map[string]any{actName: metaMap})
-		if err != nil {
-			return nil, nil, http.StatusBadRequest, "illegal_argument_exception", err.Error()
-		}
+		rewrittenMeta, _ := json.Marshal(map[string]any{actName: metaMap})
 
 		lineIdx++
 		if actName != "delete" {
@@ -1465,10 +1456,7 @@ func normalizeTemplateBodyIndexPatternsRound60(raw []byte) []byte {
 	if !changed {
 		return raw
 	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return raw
-	}
+	out, _ := json.Marshal(m)
 	return out
 }
 
@@ -1504,10 +1492,7 @@ func normalizeAliasActionsBodyRound60(raw []byte) []byte {
 	if !changed {
 		return raw
 	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return raw
-	}
+	out, _ := json.Marshal(m)
 	return out
 }
 
@@ -3633,6 +3618,12 @@ func (s *Server) handleClusterStateRound60(w http.ResponseWriter, r *http.Reques
 				}
 				if strings.ContainsAny(part, "*?") || part == "_all" {
 					continue
+				}
+				if s.hasAuthConfiguredLockedR69() && !s.checkItemRBACLockedR70(r, part, []string{"monitor", "view_index_metadata", "read", "manage", "all"}) {
+					s.mu.RUnlock()
+					writeESError(w, http.StatusForbidden, "security_exception",
+						fmt.Sprintf("action [cluster:monitor/state] is unauthorized for index [%s]", part))
+					return
 				}
 				_, isIdx := s.indices[part]
 				alTargets, isAl := s.aliases[part]

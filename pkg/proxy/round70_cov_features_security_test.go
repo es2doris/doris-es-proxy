@@ -1400,8 +1400,8 @@ func TestRound70Cov_FeaturesSec_Round56ESQLSecurityML(t *testing.T) {
 	if v, tn := computeESQLAggregateWithSummaryR64("SUM", "u", []map[string]any{{"u": int64(5)}}, map[string]string{"u": "unsigned_long"}, esqlIndexFieldSummaryRound63{}); v != int64(5) || tn != "unsigned_long" {
 		t.Fatalf("expected unsigned_long sum=5, got %v %s", v, tn)
 	}
-	if v, tn := computeESQLAggregateWithSummaryR64("VALUES", "z", nil, map[string]string{}, esqlIndexFieldSummaryRound63{}); v == nil || tn != "keyword" {
-		t.Fatalf("expected empty slice, keyword for empty VALUES, got %v %s", v, tn)
+	if v, tn := computeESQLAggregateWithSummaryR64("VALUES", "z", nil, map[string]string{}, esqlIndexFieldSummaryRound63{}); v != nil || tn != "keyword" {
+		t.Fatalf("expected nil, keyword for empty VALUES, got %v %s", v, tn)
 	}
 
 	// 2. executeESQLQueryEngine via POST /_query

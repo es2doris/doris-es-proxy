@@ -4820,16 +4820,11 @@ func buildVariantDocPayloadInternal(trimmed []byte, parsedDoc map[string]any, pr
 		if normMod && normDoc != nil {
 			parsedDoc = normDoc
 			modified = true
-		} else if prunedDynamic && normDoc != nil {
-			parsedDoc = normDoc
 		}
 		if !modified {
 			return json.RawMessage(trimmed), nil
 		}
-		b, err := json.Marshal(parsedDoc)
-		if err != nil {
-			return json.RawMessage(trimmed), nil
-		}
+		b, _ := json.Marshal(parsedDoc)
 		return json.RawMessage(b), nil
 	}
 	var docMap map[string]any
@@ -4858,10 +4853,7 @@ func buildVariantDocPayloadInternal(trimmed []byte, parsedDoc map[string]any, pr
 	if !modified {
 		return json.RawMessage(trimmed), nil
 	}
-	b, err := json.Marshal(docMap)
-	if err != nil {
-		return json.RawMessage(trimmed), nil
-	}
+	b, _ := json.Marshal(docMap)
 	return json.RawMessage(b), nil
 }
 
@@ -5690,10 +5682,7 @@ func FilterSourceBytesIncludesExcludes(raw []byte, includes, excludes []string) 
 	if filtered == nil {
 		filtered = map[string]any{}
 	}
-	out, err := json.Marshal(filtered)
-	if err != nil {
-		return raw
-	}
+	out, _ := json.Marshal(filtered)
 	return out
 }
 

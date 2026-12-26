@@ -2157,6 +2157,24 @@ func (bd *painlessBigDecimal) divideAndRemainder(other *painlessBigDecimal) (*pa
 			unscaled: qScaled,
 			scale:    prefScale,
 		}
+	} else if prefScale < 0 {
+		// Strip up to -prefScale trailing base-10 zeros per BigDecimal.divideAndRemainder preferred scale.
+		remZeros := -prefScale
+		ten := big.NewInt(10)
+		qWork := new(big.Int).Set(qInt)
+		r := new(big.Int)
+		qTmp := new(big.Int)
+		scale := 0
+		for remZeros > 0 && qWork.Sign() != 0 {
+			qTmp.QuoRem(qWork, ten, r)
+			if r.Sign() != 0 {
+				break
+			}
+			qWork.Set(qTmp)
+			scale--
+			remZeros--
+		}
+		qBD = &painlessBigDecimal{unscaled: qWork, scale: scale}
 	}
 	rBD := &painlessBigDecimal{unscaled: rInt, scale: maxSc}
 	return qBD, rBD, nil
@@ -4944,7 +4962,14 @@ func EvalNumber(sourceMap map[string]any, scriptSource string, params map[string
 
 // EvalFilter evaluates a boolean Painless filter script (`script` query or `bucket_selector`).
 func EvalFilter(sourceMap map[string]any, scriptSource string, params map[string]any) (bool, error) {
-	val, err := Eval(sourceMap, scriptSource, params)
+	var filterParams map[string]any
+	if params != nil {
+		filterParams = make(map[string]any, len(params))
+		for k, v := range params {
+			filterParams[k] = v
+		}
+	}
+	val, err := Eval(sourceMap, scriptSource, filterParams)
 	if err != nil {
 		return false, err
 	}
@@ -10852,6 +10877,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							if fromIdx < 0 {
 								fromIdx = 0
 							}
+							if needle == "" {
+								if fromIdx > len(runes) {
+									return int64(len(runes)), nil
+								}
+								return int64(fromIdx), nil
+							}
 							if fromIdx > len(runes) {
 								return int64(-1), nil
 							}
@@ -10898,11 +10929,24 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								return int64(-1), nil
 							}
 							fromIdx := len(runes)
-							if ff, ok := toFloat64(fromVal); ok {
-								fromIdx = int(ff)
-							}
-							if fromIdx < 0 {
-								return int64(-1), nil
+							if iv, ok := toInt64Painless(fromVal); ok {
+								if iv < 0 {
+									return int64(-1), nil
+								}
+								if iv >= int64(len(runes)) {
+									fromIdx = len(runes)
+								} else {
+									fromIdx = int(iv)
+								}
+							} else if ff, ok := toFloat64(fromVal); ok {
+								if math.IsNaN(ff) || ff < 0 {
+									return int64(-1), nil
+								}
+								if math.IsInf(ff, 1) || ff >= float64(len(runes)) {
+									fromIdx = len(runes)
+								} else {
+									fromIdx = int(ff)
+								}
 							}
 							subRunes := []rune(needle)
 							maxEnd := fromIdx + len(subRunes)

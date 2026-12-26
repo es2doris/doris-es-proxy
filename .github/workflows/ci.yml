@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 98.0%)
+      - name: Merged coverage gate (>= 98.1%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.0) { printf "Coverage %.1f%% is below 98.0%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.1) { printf "Coverage %.1f%% is below 98.1%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -345,6 +345,24 @@ jobs:
           fi
           QUOTED_KEY_OUT="$(helm template test-quoted-key deploy/helm/doris-es-proxy --set auth.existingSecret=my-sec --set auth.existingSecretAuthType=apikey --set-string auth.existingSecretApiKeyKey=true)"
           printf '%s\n' "$QUOTED_KEY_OUT" | grep -q -- 'key: "true"'
+          if helm template test-half-basic deploy/helm/doris-es-proxy --set auth.basicAuthUser=elastic >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject auth.basicAuthUser without auth.basicAuthPass"
+            exit 1
+          fi
+          if helm template test-empty-hpa deploy/helm/doris-es-proxy --set autoscaling.enabled=true --set autoscaling.targetCPUUtilizationPercentage=null --set autoscaling.targetMemoryUtilizationPercentage=null >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject HPA with both CPU and memory metrics null"
+            exit 1
+          fi
+          for bad_ep in ',,,' 'http://:8030' 'http://2001:db8::1' 'ftp://fe1:8030'; do
+            if helm template test-bad-ep deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set "doris.httpEndpoint=$bad_ep" >/dev/null 2>&1; then
+              echo "ERROR: expected helm template to reject invalid doris.httpEndpoint=$bad_ep"
+              exit 1
+            fi
+          done
+          PDB_PCT_OUT="$(helm template test-pdb-pct deploy/helm/doris-es-proxy --set podDisruptionBudget.enabled=true --set podDisruptionBudget.minAvailable=50%)"
+          printf '%s\n' "$PDB_PCT_OUT" | grep -q -- 'minAvailable: "50%"'
+          TLS_QUOTED_OUT="$(helm template test-tls-quoted deploy/helm/doris-es-proxy --set tls.enabled=true --set-string tls.existingSecret=true)"
+          printf '%s\n' "$TLS_QUOTED_OUT" | grep -q -- 'secretName: "true"'
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

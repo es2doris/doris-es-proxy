@@ -840,7 +840,7 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					}
 					off, _ := toInt64Painless(offVal)
 					cnt, _ := toInt64Painless(cntVal)
-					if off < 0 || cnt < 0 || int(off+cnt) > len(chars) {
+					if off < 0 || cnt < 0 || off > int64(len(chars)) || cnt > int64(len(chars))-off {
 						return "", true, &painlessExceptionError{
 							exType:  "IndexOutOfBoundsException",
 							message: fmt.Sprintf("offset %d, count %d, length %d", off, cnt, len(chars)),
@@ -2365,9 +2365,9 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err := validateJavaDateTimePatternRound58(pat); err != nil {
 				return "", true, err
 			}
-			return translateJavaDateTimePatternToGo(pat), true, nil
+			return painlessDateTimeFormatter{layout: translateJavaDateTimePatternToGo(pat)}, true, nil
 		}
-		return time.RFC3339Nano, true, nil
+		return painlessDateTimeFormatter{layout: time.RFC3339Nano}, true, nil
 	case "ZoneId.of", "ZoneOffset.of":
 		if len(args) >= 1 {
 			v, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)

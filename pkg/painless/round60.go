@@ -552,6 +552,13 @@ func formatValueCycleWalkRound60(v any, seen map[cycleNodeKeyRound60]bool, javaM
 			return budget.takeString("null")
 		}
 		return budget.takeString(tv.String())
+	case painlessDateTimeFormatter:
+		return budget.takeString(tv.String())
+	case *painlessDateTimeFormatter:
+		if tv == nil {
+			return budget.takeString("null")
+		}
+		return budget.takeString(tv.String())
 	case []float64:
 		var sb strings.Builder
 		budget.takeBytes(2)
@@ -892,9 +899,6 @@ func computeJavaHashCodeCycleSafeRound60(v any, seen map[cycleNodeKeyRound60]boo
 		if track {
 			if seen[key] {
 				return 0
-			}
-			if seen == nil {
-				seen = make(map[cycleNodeKeyRound60]bool)
 			}
 			seen[key] = true
 			defer delete(seen, key)
@@ -3812,6 +3816,9 @@ func (pl *PainlessLambda) InvokeWithArgExprs(args []any, argExprs []string, sour
 			message: fmt.Sprintf("Lambda expected %d argument(s), got %d", len(pl.ParamNames), len(args)),
 		}
 	}
+	if err := checkLambdaParamNamesR89(pl.ParamNames); err != nil {
+		return nil, err
+	}
 	budget := getOrInitEvalBudget(callerParams)
 	if callerParams == nil && baseParams != nil {
 		budget = getOrInitEvalBudget(baseParams)
@@ -3821,6 +3828,7 @@ func (pl *PainlessLambda) InvokeWithArgExprs(args []any, argExprs []string, sour
 		scope[k] = v
 	}
 	scope["__eval_budget"] = budget
+	registerScopeMapR91(budget, scope)
 	delete(scope, "_return_val")
 	delete(scope, "_last_expr_val")
 	paramSet := make(map[string]bool, len(pl.ParamNames))
@@ -4017,6 +4025,9 @@ func tryParseTopLevelLambdaOrMethodRefRound60(sourceMap map[string]any, rhs stri
 		pTypes = []string{"def"}
 		pNames = []string{header}
 	} else {
+		return nil, false
+	}
+	if err := checkLambdaParamNamesR89(pNames); err != nil {
 		return nil, false
 	}
 

@@ -2275,9 +2275,6 @@ func (s *Server) handleMLTrainedModelSubRoute(w http.ResponseWriter, r *http.Req
 					}
 				}
 			}
-			if s.mlModelAliases == nil {
-				s.mlModelAliases = make(map[string]string)
-			}
 			if _, existed := s.mlModelAliases[alias]; !existed && len(s.mlModelAliases) >= maxAdminStoreEntriesR67 {
 				aliasKeys := make([]string, 0, len(s.mlModelAliases))
 				for k := range s.mlModelAliases {
@@ -4830,25 +4827,31 @@ func evalESQLArith(op string, a, b any) any {
 	if !okA || !okB {
 		return nil
 	}
+	var fRes float64
 	switch op {
 	case "+":
-		return af + bf
+		fRes = af + bf
 	case "-":
-		return af - bf
+		fRes = af - bf
 	case "*":
-		return af * bf
+		fRes = af * bf
 	case "/":
 		if bf == 0 {
 			return nil
 		}
-		return af / bf
+		fRes = af / bf
 	case "%":
 		if bf == 0 {
 			return nil
 		}
-		return math.Mod(af, bf)
+		fRes = math.Mod(af, bf)
+	default:
+		return nil
 	}
-	return nil
+	if math.IsNaN(fRes) || math.IsInf(fRes, 0) {
+		return nil
+	}
+	return fRes
 }
 
 func evalESQLFunc(name string, args []any) any {
@@ -5021,6 +5024,9 @@ func evalESQLFunc(name string, args []any) any {
 		if !ok || math.IsNaN(fv) || math.IsInf(fv, 0) {
 			return nil
 		}
+		if prec >= 0 && math.Trunc(fv) == fv {
+			return fv
+		}
 		if prec > 308 {
 			return fv
 		}
@@ -5033,7 +5039,11 @@ func evalESQLFunc(name string, args []any) any {
 			return nil
 		}
 		if _, wasInt := esqlAsInt64Exact(args[0]); wasInt && prec <= 0 {
-			return int64(res)
+			iv, okI := floatToFiniteInt64R92(res)
+			if !okI {
+				return nil
+			}
+			return iv
 		}
 		return res
 	case "ABS":
@@ -5483,17 +5493,13 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		cnt := int64(0)
 		for _, r := range grpRows {
 			v := evalESQLExpr(arg, r)
-			switch sv := v.(type) {
-			case nil:
-			case []any:
-				for _, el := range sv {
+			if arr, okA := esqlToSliceAnyR85(v); okA {
+				for _, el := range arr {
 					if el != nil {
 						cnt++
 					}
 				}
-			case []string:
-				cnt += int64(len(sv))
-			default:
+			} else if v != nil {
 				cnt++
 			}
 		}
@@ -5508,18 +5514,12 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		for _, r := range grpRows {
 			v := evalESQLExpr(arg, r)
-			switch sv := v.(type) {
-			case nil:
-			case []any:
-				for _, el := range sv {
+			if arr, okA := esqlToSliceAnyR85(v); okA {
+				for _, el := range arr {
 					addDistinct(el)
 				}
-			case []string:
-				for _, el := range sv {
-					addDistinct(el)
-				}
-			default:
-				addDistinct(sv)
+			} else {
+				addDistinct(v)
 			}
 		}
 		return int64(len(seen)), "long"
@@ -5620,13 +5620,13 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 
 	case "VALUES":
 		seen := make(map[string]bool)
-		vals := []any{}
+		var vals []any
 		elemType := "keyword"
 		addVal := func(val any) {
 			if val == nil {
 				return
 			}
-			k := fmt.Sprintf("%T:%v", val, val)
+			k := canonicalGroupKeyR84(val)
 			if !seen[k] {
 				seen[k] = true
 				vals = append(vals, val)
@@ -5635,19 +5635,16 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		for _, r := range grpRows {
 			v := evalESQLExpr(arg, r)
-			switch sv := v.(type) {
-			case nil:
-			case []any:
-				for _, el := range sv {
+			if arr, okA := esqlToSliceAnyR85(v); okA {
+				for _, el := range arr {
 					addVal(el)
 				}
-			case []string:
-				for _, el := range sv {
-					addVal(el)
-				}
-			default:
-				addVal(sv)
+			} else {
+				addVal(v)
 			}
+		}
+		if len(vals) == 0 {
+			return nil, elemType
 		}
 		return vals, elemType
 
@@ -5655,18 +5652,14 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		var nums []float64
 		for _, r := range grpRows {
 			v := evalESQLExpr(arg, r)
-			switch tv := v.(type) {
-			case nil:
-			case []any:
-				for _, el := range tv {
+			if arr, okA := esqlToSliceAnyR85(v); okA {
+				for _, el := range arr {
 					if fv, ok := toFloat64(el); ok {
 						nums = append(nums, fv)
 					}
 				}
-			default:
-				if fv, ok := toFloat64(tv); ok {
-					nums = append(nums, fv)
-				}
+			} else if fv, ok := toFloat64(v); ok {
+				nums = append(nums, fv)
 			}
 		}
 		if len(nums) == 0 {

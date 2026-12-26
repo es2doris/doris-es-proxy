@@ -1710,6 +1710,9 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 			arrowIdx := findNextUnquotedSubstr(fnExpr, "->", 0)
 			if arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
+				if err := checkLambdaParamNamesR89(pNames); err != nil {
+					return nil, true, err
+				}
 				if len(pNames) >= 2 {
 					p1, p2 := pNames[0], pNames[1]
 					body := fnExpr[arrowIdx+2:]
@@ -1972,6 +1975,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			}
 			if arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(fnExpr[:arrowIdx])
+				if err := checkLambdaParamNamesR89(pNames); err != nil {
+					return nil, err
+				}
 				if len(pNames) > 0 {
 					pName := pNames[0]
 					body := fnExpr[arrowIdx+2:]
@@ -2056,7 +2062,13 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			vArrow := findNextUnquotedSubstr(vFn, "->", 0)
 			if kArrow > 0 && vArrow > 0 {
 				kp := parsePainlessLambdaHeader(kFn[:kArrow])
+				if err := checkLambdaParamNamesR89(kp); err != nil {
+					return nil, err
+				}
 				vp := parsePainlessLambdaHeader(vFn[:vArrow])
+				if err := checkLambdaParamNamesR89(vp); err != nil {
+					return nil, err
+				}
 				if len(kp) > 0 && len(vp) > 0 {
 					for _, it := range items {
 						prevK, hadK := params[kp[0]]
@@ -2098,6 +2110,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 							mFn := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(mapArgs[2]), 2)
 							if mArrow := findNextUnquotedSubstr(mFn, "->", 0); mArrow > 0 {
 								mp := parsePainlessLambdaHeader(mFn[:mArrow])
+								if err := checkLambdaParamNamesR89(mp); err != nil {
+									return nil, err
+								}
 								if len(mp) >= 2 {
 									prev1, had1 := params[mp[0]]
 									prev2, had2 := params[mp[1]]
@@ -2150,6 +2165,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			}
 			if cArrow > 0 {
 				cp := parsePainlessLambdaHeader(cFn[:cArrow])
+				if err := checkLambdaParamNamesR89(cp); err != nil {
+					return nil, err
+				}
 				if len(cp) > 0 {
 					pName := cp[0]
 					prev, hadPrev := params[pName]
@@ -2223,6 +2241,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			pFn := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(partArgs[0]), 1)
 			if pArrow := findNextUnquotedSubstr(pFn, "->", 0); pArrow > 0 {
 				pp := parsePainlessLambdaHeader(pFn[:pArrow])
+				if err := checkLambdaParamNamesR89(pp); err != nil {
+					return nil, err
+				}
 				if len(pp) > 0 {
 					pName := pp[0]
 					prev, hadPrev := params[pName]
@@ -2289,6 +2310,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			finExpr := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(catArgs[1]), 1)
 			if arrowIdx := findNextUnquotedSubstr(finExpr, "->", 0); arrowIdx > 0 {
 				pNames := parsePainlessLambdaHeader(finExpr[:arrowIdx])
+				if err := checkLambdaParamNamesR89(pNames); err != nil {
+					return nil, err
+				}
 				if len(pNames) > 0 {
 					pName := pNames[0]
 					prev, hadPrev := params[pName]
@@ -2339,6 +2363,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			mapExpr = normalizeMethodReferenceToLambdaPainless(mapExpr, 1)
 			if mArrow := findNextUnquotedSubstr(mapExpr, "->", 0); mArrow > 0 {
 				mp := parsePainlessLambdaHeader(mapExpr[:mArrow])
+				if err := checkLambdaParamNamesR89(mp); err != nil {
+					return nil, err
+				}
 				if len(mp) > 0 {
 					pName := mp[0]
 					prev, hadPrev := params[pName]
@@ -2368,6 +2395,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 		opExpr = normalizeMethodReferenceToLambdaPainless(opExpr, 2)
 		if oArrow := findNextUnquotedSubstr(opExpr, "->", 0); oArrow > 0 {
 			opNames := parsePainlessLambdaHeader(opExpr[:oArrow])
+			if err := checkLambdaParamNamesR89(opNames); err != nil {
+				return nil, err
+			}
 			if len(opNames) >= 2 {
 				p1, p2 := opNames[0], opNames[1]
 				body := opExpr[oArrow+2:]
@@ -2423,6 +2453,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			mapped := make([]any, 0, len(items))
 			if mArrow := findNextUnquotedSubstr(mFn, "->", 0); mArrow > 0 {
 				mp := parsePainlessLambdaHeader(mFn[:mArrow])
+				if err := checkLambdaParamNamesR89(mp); err != nil {
+					return nil, err
+				}
 				if len(mp) > 0 {
 					pName := mp[0]
 					prev, hadPrev := params[pName]
@@ -2458,6 +2491,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			filtered := make([]any, 0, len(items))
 			if pArrow := findNextUnquotedSubstr(pFn, "->", 0); pArrow > 0 {
 				pp := parsePainlessLambdaHeader(pFn[:pArrow])
+				if err := checkLambdaParamNamesR89(pp); err != nil {
+					return nil, err
+				}
 				if len(pp) > 0 {
 					pName := pp[0]
 					prev, hadPrev := params[pName]
@@ -2495,6 +2531,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			var flattened []any
 			if mArrow := findNextUnquotedSubstr(mFn, "->", 0); mArrow > 0 {
 				mp := parsePainlessLambdaHeader(mFn[:mArrow])
+				if err := checkLambdaParamNamesR89(mp); err != nil {
+					return nil, err
+				}
 				if len(mp) > 0 {
 					pName := mp[0]
 					body := strings.TrimSpace(mFn[mArrow+2:])
@@ -2574,6 +2613,9 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 			mFn := normalizeMethodReferenceToLambdaPainless(strings.TrimSpace(tArgs[2]), 2)
 			if mArrow := findNextUnquotedSubstr(mFn, "->", 0); mArrow > 0 {
 				mp := parsePainlessLambdaHeader(mFn[:mArrow])
+				if err := checkLambdaParamNamesR89(mp); err != nil {
+					return nil, err
+				}
 				if len(mp) >= 2 {
 					prev1, had1 := params[mp[0]]
 					prev2, had2 := params[mp[1]]
@@ -3281,6 +3323,9 @@ func evalStreamIterateOrGeneratePainless(pfx, argStr string, steps []painlessStr
 		return []any{seedVal}, nil
 	}
 	nextParams := parsePainlessLambdaHeader(nextExpr[:nextArrow])
+	if err := checkLambdaParamNamesR89(nextParams); err != nil {
+		return nil, err
+	}
 	if len(nextParams) == 0 {
 		return []any{seedVal}, nil
 	}
@@ -3291,6 +3336,9 @@ func evalStreamIterateOrGeneratePainless(pfx, argStr string, steps []painlessStr
 	if hasNextExpr != "" {
 		if hnArrow := findNextUnquotedSubstr(hasNextExpr, "->", 0); hnArrow > 0 {
 			if hnp := parsePainlessLambdaHeader(hasNextExpr[:hnArrow]); len(hnp) > 0 {
+				if err := checkLambdaParamNamesR89(hnp); err != nil {
+					return nil, err
+				}
 				hasNextParam = hnp[0]
 				hasNextBody = hasNextExpr[hnArrow+2:]
 			}

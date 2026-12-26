@@ -242,10 +242,35 @@ func InspectAutoDimsAndDynamicVectors(
 	}
 
 	var autoFields []FieldBinding
-	for _, k := range sortedFieldKeys(idxSchema.Fields) {
-		b := idxSchema.withEffectiveDefaults(idxSchema.Fields[k])
-		if b.AutoDims && b.VectorDims == 0 && (b.ESType == "dense_vector" || b.ESType == "knn_vector") {
-			autoFields = append(autoFields, b)
+	if len(idxSchema.OrderedFields) > 0 {
+		for _, fb := range idxSchema.OrderedFields {
+			b := idxSchema.withEffectiveDefaults(fb)
+			if b.AutoDims && b.VectorDims == 0 && (b.ESType == "dense_vector" || b.ESType == "knn_vector") {
+				autoFields = append(autoFields, b)
+			}
+		}
+	} else {
+		for _, k := range sortedFieldKeys(idxSchema.Fields) {
+			b := idxSchema.withEffectiveDefaults(idxSchema.Fields[k])
+			if b.AutoDims && b.VectorDims == 0 && (b.ESType == "dense_vector" || b.ESType == "knn_vector") {
+				autoFields = append(autoFields, b)
+			}
+		}
+	}
+
+	if len(autoFields) == 0 {
+		if !idxSchema.ES8Mode {
+			return nil, nil, nil
+		}
+		maybeHasDynVec := false
+		for _, raw := range rawDocs {
+			if len(raw) >= 256 && bytes.IndexByte(raw, '[') >= 0 && bytes.Count(raw, []byte{','}) >= 127 {
+				maybeHasDynVec = true
+				break
+			}
+		}
+		if !maybeHasDynVec {
+			return nil, nil, nil
 		}
 	}
 
@@ -253,7 +278,7 @@ func InspectAutoDimsAndDynamicVectors(
 	var dynTemplates []map[string]any
 	rootDynMode := "true"
 	rootSubobjects := true
-	if idxSchema.RawMapping != nil {
+	if idxSchema.ES8Mode && idxSchema.RawMapping != nil {
 		collectCopyToTargetsFromProps(idxSchema.RawMapping.Properties, "", copyToTargets)
 		dynTemplates = idxSchema.RawMapping.DynamicTemplates
 		rootDynMode = normalizeDynamicMode(idxSchema.RawMapping.Dynamic)

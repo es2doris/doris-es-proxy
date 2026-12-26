@@ -736,6 +736,9 @@ func execTryStatement(sourceMap map[string]any, stmt string, params map[string]a
 	if tryErr != nil && !isAbruptControlFlowPainless(tryErr) {
 		for _, clause := range catches {
 			if matchesCatchExceptionRound57(tryErr, clause.excTypes, budget) {
+				if err := rejectInternalParamsKeyR87(clause.varName, "bind catch variable"); err != nil {
+					return err
+				}
 				prevVal, hadPrev := params[clause.varName]
 				prevVarType, hadPrevVarType := params["__var_type_"+clause.varName]
 				prevUserCls, hadPrevUserCls := params["__user_var_class_"+clause.varName]
@@ -964,6 +967,9 @@ func execForStatement(sourceMap map[string]any, stmt string, params map[string]a
 				loopPrimType = candType
 			}
 		}
+	}
+	if err := rejectInternalParamsKeyR87(varName, "bind loop variable"); err != nil {
+		return err
 	}
 
 	var iterVal any

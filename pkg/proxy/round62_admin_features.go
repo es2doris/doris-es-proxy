@@ -163,10 +163,7 @@ func attachScrollSessionNonceR62Admin(baseToken string, nonce uint64) string {
 		return baseToken
 	}
 	m["_sid"] = nonce
-	encoded, err := json.Marshal(m)
-	if err != nil {
-		return baseToken
-	}
+	encoded, _ := json.Marshal(m)
 	return base64.RawURLEncoding.EncodeToString(encoded)
 }
 

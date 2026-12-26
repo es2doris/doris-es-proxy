@@ -102,9 +102,9 @@ func TestRound84Cov_TranspilerQueriesBranches(t *testing.T) {
 	if cp := tr.compileMatchPhraseField("body_eng", "running the tests quickly", 0, 1.5, false, true, nil); cp.WhereSQL == "" {
 		t.Fatal("expected english match_phrase SQL")
 	}
-	// 7. Prefix match_phrase with lowercase (L2596-2598, L2603-2605)
-	if cp := tr.compileMatchPhraseField("body_ws", "Hello Wor", 0, 1.0, true, true, nil); !strings.Contains(cp.WhereSQL, "MATCH_PHRASE_PREFIX") {
-		t.Fatalf("expected MATCH_PHRASE_PREFIX SQL, got %s", cp.WhereSQL)
+	// 7. Prefix match_phrase with whitespace analyzer avoids MATCH_PHRASE_PREFIX (Round 93 P1-4)
+	if cp := tr.compileMatchPhraseField("body_ws", "Hello Wor", 0, 1.0, true, true, nil); cp.UsesFulltextMatch || !strings.Contains(cp.WhereSQL, "REGEXP") || strings.Contains(cp.WhereSQL, "MATCH_PHRASE_PREFIX") {
+		t.Fatalf("expected case-sensitive REGEXP without MATCH_PHRASE_PREFIX for whitespace analyzer, got %+v", cp)
 	}
 	// 8. projectionSafeTextMatchSQL inside lambda for promoted array with whitespace analyzer (L2685-2687)
 	nLambda := &nestedCtx{nestedPath: "items", elemVar: "_el", inLambda: true}

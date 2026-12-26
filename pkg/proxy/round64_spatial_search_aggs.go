@@ -1626,6 +1626,9 @@ func geomIntersectsSimpleBoxGeoR92(g parsedGeomR64, topLat, leftLon, botLat, rig
 	case geomPointR64:
 		return g.pt[0] >= botLat && g.pt[0] <= topLat && g.pt[1] >= leftLon && g.pt[1] <= rightLon
 	case geomEnvelopeR64:
+		if isGeo && g.leftLon > g.rightLon {
+			return geoBoxIntersectsBoxR64(g.topLat, g.leftLon, g.botLat, g.rightLon, topLat, leftLon, botLat, rightLon)
+		}
 		return g.botLat <= topLat && g.topLat >= botLat && g.leftLon <= rightLon && g.rightLon >= leftLon
 	case geomLineR64:
 		if len(g.line) == 1 {
@@ -3322,6 +3325,51 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 				}
 			}
 			return true
+		case geomLineR64:
+			if len(container.line) == 0 {
+				return false
+			}
+			switch inner.kind {
+			case geomPointR64:
+				if len(container.line) == 1 {
+					return math.Abs(container.line[0][0]-inner.pt[0]) <= 1e-12 && math.Abs(container.line[0][1]-inner.pt[1]) <= 1e-12
+				}
+				for i := 0; i < len(container.line)-1; i++ {
+					if onSegment2DR64(inner.pt[1], inner.pt[0], container.line[i][1], container.line[i][0], container.line[i+1][1], container.line[i+1][0]) {
+						return true
+					}
+				}
+				return false
+			case geomLineR64:
+				if len(inner.line) == 0 {
+					return false
+				}
+				pointOnContainerLine := func(pt [2]float64) bool {
+					if len(container.line) == 1 {
+						return math.Abs(container.line[0][0]-pt[0]) <= 1e-12 && math.Abs(container.line[0][1]-pt[1]) <= 1e-12
+					}
+					for i := 0; i < len(container.line)-1; i++ {
+						if onSegment2DR64(pt[1], pt[0], container.line[i][1], container.line[i][0], container.line[i+1][1], container.line[i+1][0]) {
+							return true
+						}
+					}
+					return false
+				}
+				for _, pt := range inner.line {
+					if !pointOnContainerLine(pt) {
+						return false
+					}
+				}
+				for i := 0; i < len(inner.line)-1; i++ {
+					mid := [2]float64{0.5 * (inner.line[i][0] + inner.line[i+1][0]), 0.5 * (inner.line[i][1] + inner.line[i+1][1])}
+					if !pointOnContainerLine(mid) {
+						return false
+					}
+				}
+				return true
+			default:
+				return false
+			}
 		case geomCircleR64:
 			return circleContainsGeomR90(container, inner, isGeo)
 		case geomPointR64:

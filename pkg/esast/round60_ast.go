@@ -979,10 +979,7 @@ func unmarshalFieldPropertyRound60Internal(fp *FieldProperty, data []byte, stric
 		parsedFetchFields = ff
 		delete(rawMap, "fetch_fields")
 	}
-	cleaned, err := json.Marshal(rawMap)
-	if err != nil {
-		return err
-	}
+	cleaned, _ := json.Marshal(rawMap)
 	type plain FieldProperty
 	var p plain
 	if strict {

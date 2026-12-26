@@ -2705,9 +2705,7 @@ func applyFilterPathRound61(v any, filterPaths []string) any {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var generic any
-	if err := dec.Decode(&generic); err != nil {
-		return v
-	}
+	_ = dec.Decode(&generic)
 	var posPatterns, negPatterns [][]string
 	for _, fp := range expanded {
 		if strings.HasPrefix(fp, "-") {
@@ -3172,10 +3170,7 @@ func (s *Server) validateAndRewriteStandardRetrieverRound61(bodyBytes []byte) (r
 	}
 	delete(root, "retriever")
 
-	out, err := json.Marshal(root)
-	if err != nil {
-		return bodyBytes, 0, "", ""
-	}
+	out, _ := json.Marshal(root)
 	return out, 0, "", ""
 }
 

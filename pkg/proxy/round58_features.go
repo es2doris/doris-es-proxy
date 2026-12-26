@@ -922,12 +922,7 @@ func marshalTemplatePreservingEmptyMaps(tpl esast.IndexTemplateRequest) ([]byte,
 		return raw, nil
 	}
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return raw, nil
-	}
-	if m == nil {
-		m = make(map[string]any)
-	}
+	_ = json.Unmarshal(raw, &m)
 	if tpl.DataStream != nil {
 		m["data_stream"] = tpl.DataStream
 	}
@@ -2137,11 +2132,14 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 		okAlias, _ := s.callerAuthorizedForTargetLockedR69(r, alName, resolvePrivs, false)
 		var authTargets []string
 		for _, t := range aEntry["indices"].([]string) {
-			if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, t, resolvePrivs, false); okAuth || okAlias {
-				authTargets = append(authTargets, t)
+			if !okAlias || isRestrictedSecurityIndexR69(t) {
+				if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, t, resolvePrivs, false); !okAuth {
+					continue
+				}
 			}
+			authTargets = append(authTargets, t)
 		}
-		if okAlias || len(authTargets) > 0 {
+		if len(authTargets) > 0 || (okAlias && len(aEntry["indices"].([]string)) == 0) {
 			aEntry["indices"] = authTargets
 			filteredAliasesOut = append(filteredAliasesOut, aEntry)
 		}

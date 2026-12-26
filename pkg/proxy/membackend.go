@@ -8784,7 +8784,39 @@ func evalColumnFuncR62Mem(row map[string]any, colExpr string) (any, bool) {
 		return extractJSONPathFromStr(srcStr, segs), true
 	}
 
-	// 3. Single-element / dynamic array literal `[expr]`
+	// 3. Single-element / dynamic array literal `[expr]` or `ARRAY(expr, ...)` / `CAST(ARRAY(...) AS ARRAY<...>)`
+	if (strings.HasPrefix(colExpr, "CAST(ARRAY(") || strings.HasPrefix(colExpr, "TRY_CAST(ARRAY(")) && strings.HasSuffix(colExpr, ")") {
+		openIdx := strings.IndexByte(colExpr, '(')
+		if openIdx >= 0 && hasMatchingOuterParens(colExpr, openIdx) {
+			if asIdx := strings.LastIndex(colExpr, " AS ARRAY<"); asIdx > openIdx {
+				colExpr = strings.TrimSpace(colExpr[openIdx+1 : asIdx])
+			}
+		}
+	}
+	if len(colExpr) >= 7 && strings.EqualFold(colExpr[:6], "ARRAY(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, 5) {
+		inner := strings.TrimSpace(colExpr[6 : len(colExpr)-1])
+		if inner == "" {
+			return []any{}, true
+		}
+		args := splitTopLevelArgs(inner)
+		if len(args) == 1 {
+			v := resolveColumnValue(row, strings.TrimSpace(args[0]))
+			if v == nil {
+				return []any{nil}, true
+			}
+			switch v.(type) {
+			case []any, []string:
+				return toStringSlice(v), true
+			default:
+				return []string{fmt.Sprintf("%v", v)}, true
+			}
+		}
+		out := make([]any, 0, len(args))
+		for _, a := range args {
+			out = append(out, resolveColumnValue(row, strings.TrimSpace(a)))
+		}
+		return out, true
+	}
 	if strings.HasPrefix(colExpr, "[") && strings.HasSuffix(colExpr, "]") {
 		inner := strings.TrimSpace(colExpr[1 : len(colExpr)-1])
 		if inner == "" || strings.EqualFold(inner, "NULL") {

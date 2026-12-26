@@ -57,5 +57,8 @@ func FuzzRound80GeohashGeotileAndBBoxCells(f *testing.F) {
 		leftLon := math.Max(-180, lon-0.5)
 		rightLon := math.Min(180, lon+0.5)
 		_, _ = BBoxToCells(topLat, leftLon, botLat, rightLon, int(res%3))
+		// Round 93: also exercise degenerate point bbox and inverted bounds without panicking.
+		_, _ = BBoxToCells(lat, lon, lat, lon, int(res%3))
+		_, _ = BBoxToCells(botLat, rightLon, topLat, leftLon, int(res%3))
 	})
 }

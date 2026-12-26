@@ -1229,7 +1229,7 @@ func evalSingleMovingFunctionsBuiltinR61Search(fnName string, args []string, val
 		if err != nil {
 			return 0, err
 		}
-		if alpha < 0.0 || alpha > 1.0 {
+		if math.IsNaN(alpha) || alpha < 0.0 || alpha > 1.0 {
 			return 0, fmt.Errorf("illegal_argument_exception: alpha must be in [0.0, 1.0], got [%v]", alpha)
 		}
 		if len(values) == 0 {
@@ -1253,7 +1253,7 @@ func evalSingleMovingFunctionsBuiltinR61Search(fnName string, args []string, val
 		if err != nil {
 			return 0, err
 		}
-		if alpha < 0.0 || alpha > 1.0 || beta < 0.0 || beta > 1.0 {
+		if math.IsNaN(alpha) || alpha < 0.0 || alpha > 1.0 || math.IsNaN(beta) || beta < 0.0 || beta > 1.0 {
 			return 0, fmt.Errorf("illegal_argument_exception: alpha and beta must be in [0.0, 1.0]")
 		}
 		if len(values) == 0 {
@@ -1291,6 +1291,14 @@ func evalSingleMovingFunctionsBuiltinR61Search(fnName string, args []string, val
 		mult, err := resolveMovingFnBoolArgR61Search(args[5], params)
 		if err != nil {
 			return 0, err
+		}
+		if math.IsNaN(alpha) || alpha < 0.0 || alpha > 1.0 ||
+			math.IsNaN(beta) || beta < 0.0 || beta > 1.0 ||
+			math.IsNaN(gamma) || gamma < 0.0 || gamma > 1.0 {
+			return 0, fmt.Errorf("illegal_argument_exception: alpha, beta, and gamma must be in [0.0, 1.0]")
+		}
+		if math.IsNaN(periodF) || math.IsInf(periodF, 0) || periodF <= 0 {
+			return 0, fmt.Errorf("illegal_argument_exception: period must be > 0 in MovingFunctions.holtWinters")
 		}
 		period := int(periodF)
 		if period <= 0 {

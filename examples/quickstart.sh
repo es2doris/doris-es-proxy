@@ -43,8 +43,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if ! curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
-  if [[ "${ES_URL}" == https://* ]]; then
-    echo "ERROR: No running HTTPS server found at ${ES_URL}; auto-start only binds HTTP" >&2
+  if [[ "${ES_URL}" != http://* ]]; then
+    echo "ERROR: No running server found at ${ES_URL}; auto-start only binds HTTP (http://...)" >&2
     exit 1
   fi
   LISTEN_ADDR="${ES_URL#http://}"
@@ -57,6 +57,10 @@ if ! curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
   PROXY_PID=$!
   READY=0
   for _ in {1..60}; do
+    if ! kill -0 "${PROXY_PID}" 2>/dev/null; then
+      echo "ERROR: doris-es-proxy exited prematurely while starting at ${ES_URL}" >&2
+      exit 1
+    fi
     if curl -fsS "${ES_URL}/" >/dev/null 2>&1; then
       READY=1
       break

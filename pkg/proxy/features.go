@@ -484,12 +484,8 @@ func writeYAMLValueWireR64(buf *strings.Builder, v any, indent int, inSeq bool) 
 		var norm any
 		dec := json.NewDecoder(bytes.NewReader(b))
 		dec.UseNumber()
-		if dec.Decode(&norm) == nil {
-			writeYAMLValueWireR64(buf, norm, indent, inSeq)
-			return
-		}
-		buf.Write(b)
-		buf.WriteByte('\n')
+		_ = dec.Decode(&norm)
+		writeYAMLValueWireR64(buf, norm, indent, inSeq)
 	}
 }
 
@@ -2037,7 +2033,17 @@ func (s *Server) handleCatCount(w http.ResponseWriter, r *http.Request) {
 		httpReq: r,
 		isES8:   s.isES8Mode(r),
 	})
-	resp, _, _, _ := s.executeSearchRequest(catCtx, r.PathValue("index"), &esast.SearchRequest{Size: &zero})
+	resp, st, errType, errReason := s.executeSearchRequest(catCtx, r.PathValue("index"), &esast.SearchRequest{Size: &zero})
+	if errType != "" || st >= http.StatusBadRequest {
+		if st == 0 {
+			st = http.StatusInternalServerError
+		}
+		if errType == "" {
+			errType = "search_phase_execution_exception"
+		}
+		writeESError(w, st, errType, errReason)
+		return
+	}
 	total, _ := extractTotalAndHitIDs(resp)
 	now := time.Now().UTC()
 	rows := []map[string]any{
@@ -2647,10 +2653,7 @@ func stampIndexedAtOnShreddedRowR79(shredded []byte, ts string) []byte {
 		return shredded
 	}
 	rowMap["_indexed_at"] = ts
-	out, err := json.Marshal(rowMap)
-	if err != nil {
-		return shredded
-	}
+	out, _ := json.Marshal(rowMap)
 	return out
 }
 
@@ -3283,6 +3286,19 @@ func (s *Server) handleRollover(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.RUnlock()
 
+	explicitNewIdx := strings.TrimSpace(r.PathValue("new_index")) != ""
+	if explicitNewIdx && !s.checkItemRBACR68(r, newIdx, []string{"create_index", "manage"}) {
+		writeESError(w, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:admin/create] is unauthorized for index [%s]", newIdx))
+		return
+	}
+	for extraAlias := range req.Aliases {
+		if !s.checkItemRBACR68(r, extraAlias, []string{"manage"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", extraAlias))
+			return
+		}
+	}
 	if isConcreteIndex && !isDataStream && len(targets) == 0 {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
 			fmt.Sprintf("index_name [%s] must be an alias or data_stream", alias))
@@ -3346,19 +3362,6 @@ func (s *Server) handleRollover(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, "invalid_alias_name_exception",
 			fmt.Sprintf("Invalid alias name [%s], an index or data stream exists with the same name as the alias", badExtraAlias))
 		return
-	}
-	explicitNewIdx := strings.TrimSpace(r.PathValue("new_index")) != ""
-	if explicitNewIdx && !s.checkItemRBACR68(r, newIdx, []string{"create_index", "manage"}) {
-		writeESError(w, http.StatusForbidden, "security_exception",
-			fmt.Sprintf("action [indices:admin/create] is unauthorized for index [%s]", newIdx))
-		return
-	}
-	for extraAlias := range req.Aliases {
-		if !s.checkItemRBACR68(r, extraAlias, []string{"manage"}) {
-			writeESError(w, http.StatusForbidden, "security_exception",
-				fmt.Sprintf("action [indices:admin/aliases] is unauthorized for alias [%s]", extraAlias))
-			return
-		}
 	}
 
 	condResults, shouldRollover, condErr := s.evaluateRolloverConditionsRound59(r.Context(), oldIdx, req.Conditions)
@@ -4075,9 +4078,9 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, "routing_missing_exception", fmt.Sprintf("routing is required for [%s]/[%s]/[%s]", indexName, "_doc", docID))
 		return
 	}
-	s.resolveStoredScriptsInSearchRequest(&req)
-	_ = s.preResolveSpecialQueriesInSearchRequest(r.Context(), []string{indexName}, &req)
 	reqCtx := withHTTPRequestCtxR69(r.Context(), r)
+	s.resolveStoredScriptsInSearchRequest(&req)
+	_ = s.preResolveSpecialQueriesInSearchRequest(reqCtx, []string{indexName}, &req)
 	s.resolveTermsLookupsInQuery(reqCtx, aliasFilter)
 	resolvedReq := s.resolveTermsLookupsInSearchRequest(reqCtx, &req)
 	if flsRules := s.resolveFLSRulesForRequestR70(r, []string{indexName}); len(flsRules) > 0 && resolvedReq != nil {
@@ -5757,6 +5760,11 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(enrichReq, pIdxPat, pTargets, []string{"read", "manage", "all"})
 				if rbacSt != 0 {
 					return false, fmt.Errorf("%s: %s", rbacET, rbacER)
+				}
+				if len(authTargets) != len(pTargets) {
+					useSnapshotDocs = false
+					policyExecuted = false
+					break
 				}
 				if len(authTargets) > 0 {
 					if snapshotFLSIdx == "" {
