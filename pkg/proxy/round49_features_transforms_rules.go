@@ -2448,10 +2448,7 @@ func (s *Server) expandRuleQuerySpec(ruleSpec map[string]any) map[string]any {
 }
 
 func isValidRuleQuerySpecMap(ruleSpec map[string]any) bool {
-	b, err := json.Marshal(ruleSpec)
-	if err != nil {
-		return false
-	}
+	b, _ := json.Marshal(ruleSpec)
 	var rq esast.RuleQuerySpec
 	return json.Unmarshal(b, &rq) == nil
 }
@@ -2535,10 +2532,7 @@ func (s *Server) rewriteSearchBodyQueryRules(bodyBytes []byte) []byte {
 	if !changed {
 		return bodyBytes
 	}
-	out, err := json.Marshal(root)
-	if err != nil {
-		return bodyBytes
-	}
+	out, _ := json.Marshal(root)
 	return out
 }
 

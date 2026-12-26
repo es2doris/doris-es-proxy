@@ -873,10 +873,7 @@ func reconstructHitSyntheticSourceR61Search(rawSrc json.RawMessage, idxSchema *s
 		injectMissingConstantKeywordsInSyntheticMapR61Search(recon, rawDoc, idxSchema)
 		canonicalizeSyntheticIPsInMapR61Search(recon, idxSchema)
 	}
-	encoded, err := json.Marshal(recon)
-	if err != nil {
-		return rawSrc
-	}
+	encoded, _ := json.Marshal(recon)
 	return json.RawMessage(encoded)
 }
 

@@ -3879,11 +3879,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				allowedOrig = s.checkItemRBACR68(r, resolvedWriteIdx, bulkItemPrivsR68(op.Action))
 			}
 			if !allowedOrig {
-				errTarget := resolvedWriteIdx
-				if errTarget == "" {
-					errTarget = origOpIndex
-				}
-				reason := fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", errTarget)
+				reason := fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", origOpIndex)
 				opErrStatus[idx] = http.StatusForbidden
 				opErrType[idx] = "security_exception"
 				opErrReason[idx] = reason
@@ -4435,7 +4431,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			if dt := batchDocTypeByIdx[tIdx]; dt != "" {
 				rBatch = withLegacyDocType(r, dt)
 			}
-			_, _ = s.ensureWritableIndexSchemaWithDocsErrR61CRUD(r.Context(), rBatch, tIdx, bSamples)
+			if evolved, evErr := s.ensureWritableIndexSchemaWithDocsErrR61CRUD(r.Context(), rBatch, tIdx, bSamples); evErr == nil && evolved != nil {
+				preEvolvedBatchSchemas[tIdx] = evolved
+			}
 		}
 	}
 	var items []map[string]any
@@ -5353,7 +5351,8 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		var idxSchema *schema.IndexSchema
 		if preEvolvedSchema != nil {
 			idxSchema = preEvolvedSchema
-		} else if !deleted && len(sourceToShred) > 0 && (op.Action == "index" || op.Action == "create") && docType == "" &&
+		} else if !deleted && len(sourceToShred) > 0 && (op.Action == "index" || op.Action == "create") &&
+			(docType == "" || (!batchDocTypeConflict[targetIndex] && docType == batchDocTypeByIdx[targetIndex])) &&
 			!indexHasSemanticTextFieldsR69(roSchema) &&
 			(opIdx >= len(extBulkMetas) || len(extBulkMetas[opIdx].dynamicTemplates) == 0) &&
 			preEvolvedBatchSchemas[targetIndex] != nil {

@@ -40,6 +40,7 @@ type wave3ServerPolishStateR63 struct {
 	mu                     sync.RWMutex
 	dynamicTextFieldsByIdx map[string]map[string]bool
 	dynamicFloatFieldsIdx  map[string]map[string]bool
+	copyToSourcesCacheR94  sync.Map // map[*schema.IndexSchema]map[string][]string
 }
 
 var (
@@ -545,6 +546,42 @@ func bytesHasTopLevelNonEmptyRoutingR86(raw []byte) bool {
 	return false
 }
 
+func buildCopyToSourceMapR94(props map[string]esast.FieldProperty, prefix string, out map[string][]string) {
+	for name, prop := range props {
+		full := name
+		if prefix != "" {
+			full = prefix + "." + name
+		}
+		for _, ct := range prop.CopyToSlice() {
+			target := strings.TrimSuffix(ct, ".keyword")
+			out[ct] = append(out[ct], full)
+			if target != ct {
+				out[target] = append(out[target], full)
+			}
+		}
+		if len(prop.Properties) > 0 {
+			buildCopyToSourceMapR94(prop.Properties, full, out)
+		}
+	}
+}
+
+func (s *Server) getCachedCopyToSourcePathsR94(idxSchema *schema.IndexSchema, fPath string) []string {
+	if idxSchema == nil || idxSchema.RawMapping == nil {
+		return nil
+	}
+	st := s.getOrCreateWave3PolishStateR63()
+	if st == nil {
+		return collectCopyToSourcePaths(idxSchema.RawMapping.Properties, "", fPath)
+	}
+	if cached, ok := st.copyToSourcesCacheR94.Load(idxSchema); ok {
+		return cached.(map[string][]string)[fPath]
+	}
+	m := make(map[string][]string)
+	buildCopyToSourceMapR94(idxSchema.RawMapping.Properties, "", m)
+	st.copyToSourcesCacheR94.Store(idxSchema, m)
+	return m[fPath]
+}
+
 func (s *Server) postProcessShreddedRowWave3R63(
 	indexName string,
 	idxSchema *schema.IndexSchema,
@@ -614,7 +651,7 @@ func (s *Server) postProcessShreddedRowWave3R63(
 				}
 				vals := collectStringValuesAtPath(srcDoc, segs)
 				if idxSchema.RawMapping != nil {
-					for _, ctSrc := range collectCopyToSourcePaths(idxSchema.RawMapping.Properties, "", fPath) {
+					for _, ctSrc := range s.getCachedCopyToSourcePathsR94(idxSchema, fPath) {
 						vals = append(vals, collectStringValuesAtPath(srcDoc, strings.Split(ctSrc, "."))...)
 					}
 				}

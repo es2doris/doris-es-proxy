@@ -2079,7 +2079,6 @@ func convertSinosphericNumber(s string) string {
 	var total int64
 	var section int64
 	var current int64
-	hasUnit := false
 	posDigitSeq := int64(0)
 	onlyDigits := true
 
@@ -2097,7 +2096,6 @@ func convertSinosphericNumber(s string) string {
 		}
 		onlyDigits = false
 		if u, ok := sinosphericSmallUnits[r]; ok {
-			hasUnit = true
 			if current == 0 {
 				current = 1
 			}
@@ -2106,7 +2104,6 @@ func convertSinosphericNumber(s string) string {
 			continue
 		}
 		if lu, ok := sinosphericLargeUnits[r]; ok {
-			hasUnit = true
 			section += current
 			if section == 0 {
 				section = 1
@@ -2122,10 +2119,7 @@ func convertSinosphericNumber(s string) string {
 	if onlyDigits {
 		return strconv.FormatInt(posDigitSeq, 10)
 	}
-	if hasUnit {
-		return strconv.FormatInt(total+section+current, 10)
-	}
-	return s
+	return strconv.FormatInt(total+section+current, 10)
 }
 
 // ============================================================================

@@ -357,10 +357,7 @@ func builtinAPMDataStreamTemplateForTargetLockedR69(s *Server, target string) (s
 			if !exists || len(compRaw) == 0 {
 				continue
 			}
-			rawBytes, err := json.Marshal(compRaw)
-			if err != nil {
-				continue
-			}
+			rawBytes, _ := json.Marshal(compRaw)
 			var compTpl esast.IndexTemplateRequest
 			if err := json.Unmarshal(rawBytes, &compTpl); err != nil {
 				continue

@@ -131,6 +131,7 @@ func FuzzRound81MLRestParityParsers(f *testing.F) {
 func FuzzRound81BulkNDJSONAndAggsResponse(f *testing.F) {
 	f.Add("{\"index\":{\"_index\":\"r81_fb\",\"_id\":\"1\"}}\n{\"k\":\"v\",\"n\":1}\n", `{"by_k":{"terms":{"field":"k"}},"s":{"stats":{"field":"n"}}}`, "k", int64(2))
 	f.Add("{\"create\":{\"_index\":\"r81_fb\"}}\n{\"a\":1}\n{\"delete\":{\"_index\":\"r81_fb\",\"_id\":\"1\"}}\n", `{"h":{"auto_date_histogram":{"field":"@timestamp","buckets":4}}}`, "@timestamp", int64(1))
+	f.Add("{\"index\":{\"_index\":\"r81_fb\",\"_id\":\"2\"}}\n{\"k\":\"a\\u001fb\",\"n\":3}\n", `{"r":{"range":{"field":"n","ranges":[{"to":5},{"from":5}]}}}`, "a\x1fb", int64(3))
 
 	sc := schema.CompileIndexSchema("es_db", "r81_fb", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{
@@ -159,6 +160,7 @@ func FuzzRound81BulkNDJSONAndAggsResponse(f *testing.F) {
 			rows := map[string][]AggRow{
 				"by_k": {{AggName: "by_k", BucketKey: bucketKey, DocCount: docCnt, Value: float64(docCnt)}},
 				"s":    {{AggName: "s", BucketKey: "_stats_count", DocCount: docCnt, Value: float64(docCnt)}},
+				"r":    {{AggName: "r", BucketKey: "*-5.0", DocCount: docCnt, Value: float64(docCnt)}},
 			}
 			_ = buildAggsMapWithSchema("r81_fb", "", eff, rows, docCnt, nil, sc)
 		}
@@ -169,6 +171,8 @@ func FuzzRound81DorisBackendParsersAndTimeoutHint(f *testing.F) {
 	f.Add("WITH `c` AS (SELECT * FROM `t`) (SELECT `_id`, `_version`, `_source`, `_routing` FROM `c`) UNION ALL (SELECT `_id`, `_version`, `_source` FROM `c`)", "Error 1105 (HY000): [E-7412] Invalid type for variant column", true, true)
 	f.Add("SELECT `_id`, `_version`, '' AS `_source`, CAST(1.0 AS DOUBLE) AS `_score` FROM `es_db`.`tbl`", "Unknown column '__DORIS_DELETE_SIGN__' in 'field list'", false, true)
 	f.Add("SELECT `_id` FROM `es_db`.`tbl`", "SELECT `_id`", true, false)
+	f.Add("WITH `base_matched` AS (SELECT `_id`, `tags` FROM `es_db`.`tbl` WHERE `a` > 1)\n(SELECT `_id` FROM `base_matched` WHERE array_exists(_x -> _x = 'a', `tags`)) UNION ALL (SELECT `_id` FROM `base_matched`)", "", true, false)
+	f.Add("SELECT `_id` FROM `es_db`.`tbl` WHERE 'array_exists(_x -> _x)' = 'x'", "", false, true)
 	f.Add("ⱥFROM `a`.`b`", "", true, true)
 	f.Add("WITH `c` AS (SELECT 'ﬀ') SELECT `_id` FROM `es_db`.`tbl`", "", true, true)
 
@@ -181,6 +185,17 @@ func FuzzRound81DorisBackendParsersAndTimeoutHint(f *testing.F) {
 		_ = injectDorisQueryTimeoutHintR80(ctx, sqlStr)
 		_, _ = injectHitsSelectColumns(sqlStr, incRaw, incRouting)
 		_, _, _ = extractDorisFromDBAndTableR73(sqlStr)
+		inlined := inlineBaseMatchedCTEIfLambdaR94(sqlStr)
+		const ctePrefix = "WITH `base_matched` AS ("
+		if strings.HasPrefix(sqlStr, ctePrefix) {
+			if nl := strings.IndexByte(sqlStr, '\n'); nl > len(ctePrefix) && strings.HasSuffix(sqlStr[:nl], ")") {
+				body := sqlStr[nl+1:]
+				if hasLambdaArrowOutsideLiteralsR94(body) && strings.Count(body, "FROM `base_matched`") >= 2 && strings.HasPrefix(inlined, ctePrefix) {
+					t.Fatalf("CTE lambda not inlined: in=%q out=%q", sqlStr, inlined)
+				}
+			}
+		}
+		_ = CheckStrictNereidsNormalizedSQLR94(inlined)
 		e := errors.New(errMsg)
 		_ = isMissingColumnSQLError(e)
 		_ = isMissingDeleteSignSQLErrorR68(e)

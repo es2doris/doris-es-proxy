@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 98.1%)
+      - name: Merged coverage gate (>= 98.2%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.1) { printf "Coverage %.1f%% is below 98.1%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.2) { printf "Coverage %.1f%% is below 98.2%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -363,6 +363,18 @@ jobs:
           printf '%s\n' "$PDB_PCT_OUT" | grep -q -- 'minAvailable: "50%"'
           TLS_QUOTED_OUT="$(helm template test-tls-quoted deploy/helm/doris-es-proxy --set tls.enabled=true --set-string tls.existingSecret=true)"
           printf '%s\n' "$TLS_QUOTED_OUT" | grep -q -- 'secretName: "true"'
+          if helm template test-octal-port deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set doris.httpEndpoint=http://fe1:0100 >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject leading-zero port http://fe1:0100"
+            exit 1
+          fi
+          QUOTED_NAMES_OUT="$(helm template test-quoted-names deploy/helm/doris-es-proxy --set-string fullnameOverride=true --set-string nameOverride=1234)"
+          printf '%s\n' "$QUOTED_NAMES_OUT" | grep -q -- 'name: "true"'
+          printf '%s\n' "$QUOTED_NAMES_OUT" | grep -q -- 'app.kubernetes.io/name: "1234"'
+          IPV6_FE_OUT="$(helm template test-ipv6-fe deploy/helm/doris-es-proxy --set doris.feHost=2001:db8::1)"
+          printf '%s\n' "$IPV6_FE_OUT" | grep -q -- 'http://\[2001:db8::1\]:8030'
+          printf '%s\n' "$IPV6_FE_OUT" | grep -q -- 'tcp(\[2001:db8::1\]:9030)'
+          SHADOW_NP_OUT="$(helm template test-shadow-np deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set shadow.esURL=https://legacy-es:9243)"
+          printf '%s\n' "$SHADOW_NP_OUT" | grep -q -- 'port: 9243'
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

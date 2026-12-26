@@ -19,6 +19,7 @@
 set -euo pipefail
 
 ES_URL="${ES_URL:-http://127.0.0.1:19200}"
+ES_URL="${ES_URL%/}"
 PROXY_PID=""
 
 cleanup() {

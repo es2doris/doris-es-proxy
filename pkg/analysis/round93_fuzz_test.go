@@ -19,6 +19,7 @@ package analysis
 
 import (
 	"testing"
+	"unicode/utf8"
 )
 
 func FuzzRound93_FoldASCIICombiningMarksAndFullwidthNormalizers(f *testing.F) {
@@ -32,12 +33,37 @@ func FuzzRound93_FoldASCIICombiningMarksAndFullwidthNormalizers(f *testing.F) {
 		if len(input) > 512 {
 			return
 		}
-		_, _ = foldASCII(input)
-		_ = foldDecimalDigit(input)
-		_ = foldCJKWidth(input)
-		_, _ = NormalizeTerm(input, "lowercase", nil, Options{})
-		_, _ = NormalizeTerm(input, "asciifolding", nil, Options{})
-		_ = trimUnescapedSpace(input)
-		_, _ = parseMappingRules([]string{input})
+		validIn := utf8.ValidString(input)
+		folded, changed := foldASCII(input)
+		if !changed && folded != input {
+			t.Fatalf("foldASCII reported unchanged but modified %q -> %q", input, folded)
+		}
+		if validIn && !utf8.ValidString(folded) {
+			t.Fatalf("foldASCII produced invalid UTF-8 for %q", input)
+		}
+		digits := foldDecimalDigit(input)
+		if validIn && !utf8.ValidString(digits) {
+			t.Fatalf("foldDecimalDigit produced invalid UTF-8 for %q", input)
+		}
+		cjk := foldCJKWidth(input)
+		if validIn && !utf8.ValidString(cjk) {
+			t.Fatalf("foldCJKWidth produced invalid UTF-8 for %q", input)
+		}
+		if cjk2 := foldCJKWidth(cjk); cjk2 != cjk {
+			t.Fatalf("foldCJKWidth not idempotent: %q -> %q -> %q", input, cjk, cjk2)
+		}
+		if low, err := NormalizeTerm(input, "lowercase", nil, Options{}); err == nil && validIn && !utf8.ValidString(low) {
+			t.Fatalf("NormalizeTerm(lowercase) produced invalid UTF-8 for %q", input)
+		}
+		if af, err := NormalizeTerm(input, "asciifolding", nil, Options{}); err == nil && validIn && !utf8.ValidString(af) {
+			t.Fatalf("NormalizeTerm(asciifolding) produced invalid UTF-8 for %q", input)
+		}
+		trimmed := trimUnescapedSpace(input)
+		if len(trimmed) > len(input) {
+			t.Fatalf("trimUnescapedSpace grew string from %d to %d bytes", len(input), len(trimmed))
+		}
+		if rules, err := parseMappingRules([]string{input}); err == nil && len(rules) > 1 {
+			t.Fatalf("parseMappingRules returned %d rules for single line %q", len(rules), input)
+		}
 	})
 }

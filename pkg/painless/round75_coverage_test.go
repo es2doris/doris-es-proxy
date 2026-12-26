@@ -493,7 +493,7 @@ func TestRound75_EvalStaticCallPainlessAndBigNum(t *testing.T) {
 		}
 		int m = Integer.min(9, 4);
 		String sv = String.valueOf([true, false]);
-		String sj = String.join(',', null);
+		String sj = String.join(',', []);
 		String b64 = Encoding.decodeBase64('aGVsbG8-PndvcmxkPw');
 		BigInteger bi = BigInteger.valueOf('12345');
 		def rne = Objects.requireNonNullElse();

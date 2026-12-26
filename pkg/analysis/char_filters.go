@@ -981,9 +981,6 @@ func expandJavaReplacement(src string, loc []int, repl string, maxOutBytes int) 
 		if r == '\\' && i+sz < len(repl) {
 			nr, nsz := utf8.DecodeRuneInString(repl[i+sz:])
 			nLen := utf8.RuneLen(nr)
-			if nLen < 0 {
-				nLen = nsz
-			}
 			if out.Len()+nLen > maxOutBytes {
 				return "", errReplacementTooLarge
 			}
@@ -1015,9 +1012,6 @@ func expandJavaReplacement(src string, loc []int, repl string, maxOutBytes int) 
 			}
 		}
 		rLen := utf8.RuneLen(r)
-		if rLen < 0 {
-			rLen = sz
-		}
 		if out.Len()+rLen > maxOutBytes {
 			return "", errReplacementTooLarge
 		}

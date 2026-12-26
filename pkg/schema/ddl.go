@@ -797,9 +797,6 @@ func GeneratePromoteVariantFieldDDL(s *IndexSchema, esFieldPath string, esType s
 				DorisType:   DorisVarchar,
 				ESType:      "keyword",
 			}
-			if kwBinding.Kind == StoragePromotedArray {
-				kwBinding.DorisType = DorisString
-			}
 			kwColDef, kwIdxDef := buildColumnAndIndexDDL(kwBinding)
 			if kwColDef != "" {
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE `%s`.`%s` ADD COLUMN %s;", dbIdent, tblIdent, kwColDef))

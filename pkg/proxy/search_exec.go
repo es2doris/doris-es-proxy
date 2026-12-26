@@ -191,7 +191,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		restoreRandomSamplerProbOneR63(req.EffectiveAggs())
-		if !s.isES8Mode(r) {
+		if !s.isES8Mode(r) && bytes.Contains(bodyBytes, []byte("indices_boost")) {
 			var rawTop map[string]json.RawMessage
 			if json.Unmarshal(bodyBytes, &rawTop) == nil {
 				if ib, hasIB := rawTop["indices_boost"]; hasIB {
@@ -671,7 +671,7 @@ func (s *Server) handleDorisExplain(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		restoreRandomSamplerProbOneR63(req.EffectiveAggs())
-		if !s.isES8Mode(r) {
+		if !s.isES8Mode(r) && bytes.Contains(bodyBytes, []byte("indices_boost")) {
 			var rawTop map[string]json.RawMessage
 			if json.Unmarshal(bodyBytes, &rawTop) == nil {
 				if ib, hasIB := rawTop["indices_boost"]; hasIB {
@@ -3560,6 +3560,10 @@ func (s *Server) executeSearchRequest(
 		return nil
 	}
 	if req != nil && req.Highlight != nil && len(allHits) > 0 {
+		hlGlobalLim := 1000000
+		if req.Highlight.MaxAnalyzedOffset != nil && *req.Highlight.MaxAnalyzedOffset > 0 && *req.Highlight.MaxAnalyzedOffset < hlGlobalLim {
+			hlGlobalLim = *req.Highlight.MaxAnalyzedOffset
+		}
 		for _, h := range allHits {
 			hIdx := h.Index
 			if hIdx == "" {
@@ -3568,6 +3572,17 @@ func (s *Server) executeSearchRequest(
 			hSchema := schemasByIndex[hIdx]
 			if hSchema == nil {
 				hSchema = primarySchema
+			}
+			idxMaxOffset := -1
+			if v, hasLim := parseMaxAnalyzedOffsetFromSettingsMapR61Search(customSettingsByIdx[hIdx]); hasLim {
+				idxMaxOffset = v
+			}
+			effLim := hlGlobalLim
+			if idxMaxOffset > 0 && idxMaxOffset < effLim {
+				effLim = idxMaxOffset
+			}
+			if (hSchema == nil || !hSchema.SyntheticSource) && idxMaxOffset < 0 && len(h.EffectiveSource()) <= effLim {
+				continue
 			}
 			var docMap map[string]any
 			if len(h.EffectiveSource()) > 0 {
@@ -3579,22 +3594,20 @@ func (s *Server) executeSearchRequest(
 				docMap = map[string]any{}
 			}
 			docMap["__meta_id"] = h.ID
-			idxMaxOffset := -1
-			if v, hasLim := parseMaxAnalyzedOffsetFromSettingsMapR61Search(customSettingsByIdx[hIdx]); hasLim {
-				idxMaxOffset = v
-			}
 			if _, hlSt, hlType, hlReason := checkHighlightDocMaxAnalyzedOffsetR61Search(docMap, req, hSchema, idxMaxOffset); hlSt != 0 {
 				return nil, hlSt, "search_phase_execution_exception", "all_shards_failed|" + hlType + "|" + hlReason
 			}
 		}
 	}
+	var precomputedFields []map[string][]any
 	if req != nil && (len(req.Fields) > 0 || len(req.DocvalueFields) > 0) {
 		if len(allHits) == 0 {
 			if _, fSt, fType, fReason := extractUnifiedFieldsR61Search(HitRow{Index: primaryIndex, SearchScope: searchScope}, primaryIndex, req, primarySchema, nil); fSt != 0 {
 				return nil, fSt, "search_phase_execution_exception", "all_shards_failed|" + fType + "|" + fReason
 			}
 		} else {
-			for _, h := range allHits {
+			precomputedFields = make([]map[string][]any, len(allHits))
+			for i, h := range allHits {
 				hIdx := h.Index
 				if hIdx == "" {
 					hIdx = primaryIndex
@@ -3603,9 +3616,11 @@ func (s *Server) executeSearchRequest(
 				if hSchema == nil {
 					hSchema = primarySchema
 				}
-				if _, fSt, fType, fReason := extractUnifiedFieldsR61Search(h, hIdx, req, hSchema, nil); fSt != 0 {
+				fm, fSt, fType, fReason := extractUnifiedFieldsR61Search(h, hIdx, req, hSchema, nil)
+				if fSt != 0 {
 					return nil, fSt, "search_phase_execution_exception", "all_shards_failed|" + fType + "|" + fReason
 				}
+				precomputedFields[i] = fm
 			}
 		}
 	}
@@ -3715,7 +3730,14 @@ func (s *Server) executeSearchRequest(
 	if searchScope != nil {
 		searchScope.schemasByIndex = schemasByIndex
 	}
-	resp, bucketBudgetErr := buildESResponseWithSchemasAndBudgetR67(primaryIndex, primarySchema, schemasByIndex, effReqForMulti, allHits, allAggRows, tookMs, docLookup, s.effectiveSearchMaxBucketsRound60())
+	respReq := effReqForMulti
+	if precomputedFields != nil && effReqForMulti != nil {
+		cpReq := *effReqForMulti
+		cpReq.Fields = nil
+		cpReq.DocvalueFields = nil
+		respReq = &cpReq
+	}
+	resp, bucketBudgetErr := buildESResponseWithSchemasAndBudgetR67(primaryIndex, primarySchema, schemasByIndex, respReq, allHits, allAggRows, tookMs, docLookup, s.effectiveSearchMaxBucketsRound60())
 	if bucketBudgetErr != nil {
 		return nil, http.StatusBadRequest, "search_phase_execution_exception", bucketBudgetErr.Error()
 	}
@@ -3793,6 +3815,19 @@ func (s *Server) executeSearchRequest(
 				hSchema := schemasByIndex[hIdx]
 				if hSchema == nil {
 					hSchema = primarySchema
+				}
+				if i < len(precomputedFields) && len(precomputedFields[i]) > 0 {
+					hasStoredNone := effReqForMulti != nil && effReqForMulti.HasStoredFieldsNone()
+					if !hasStoredNone {
+						fm, _ := hm["fields"].(map[string][]any)
+						if fm == nil {
+							fm = make(map[string][]any, len(precomputedFields[i]))
+						}
+						for k, v := range precomputedFields[i] {
+							fm[k] = v
+						}
+						hm["fields"] = fm
+					}
 				}
 				if sfHit := precomputedScriptFields[i]; len(sfHit) > 0 {
 					fm, _ := hm["fields"].(map[string]any)

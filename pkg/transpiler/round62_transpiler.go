@@ -187,9 +187,6 @@ func FormatIPPrefixBucketKey(rawIP string, prefixLen int, isIPv6, appendPrefixLe
 		return "", false
 	}
 	ip16 := ip.To16()
-	if ip16 == nil {
-		return "", false
-	}
 	var b16 [16]byte
 	copy(b16[:], ip16)
 
@@ -238,9 +235,6 @@ func CanonicalIPPrefixSortHex(bucketKey string) string {
 		return bucketKey
 	}
 	ip16 := ip.To16()
-	if ip16 == nil {
-		return bucketKey
-	}
 	return strings.ToUpper(hex.EncodeToString(ip16))
 }
 

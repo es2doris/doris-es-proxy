@@ -2456,9 +2456,6 @@ func ipAddrTo16BytesR62Search(raw string) ([16]byte, bool) {
 		return out, false
 	}
 	ip16 := ip.To16()
-	if ip16 == nil {
-		return out, false
-	}
 	copy(out[:], ip16)
 	return out, true
 }

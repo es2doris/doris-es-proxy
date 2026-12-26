@@ -1370,11 +1370,20 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 			if lInt && rInt && e.op != "/" {
 				switch e.op {
 				case "+":
-					return li + ri
+					if res, ok := checkedAddInt64R94(li, ri); ok {
+						return res
+					}
+					return nil
 				case "-":
-					return li - ri
+					if res, ok := checkedSubInt64R94(li, ri); ok {
+						return res
+					}
+					return nil
 				case "*":
-					return li * ri
+					if res, ok := checkedMulInt64R94(li, ri); ok {
+						return res
+					}
+					return nil
 				case "%":
 					if ri == 0 {
 						return nil
@@ -1472,7 +1481,13 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 				}
 				if iv, ok := esqlAsInt64Exact(v); ok {
 					hasVal = true
-					sumI += iv
+					if allInt {
+						if next, okAdd := checkedAddInt64R94(sumI, iv); okAdd {
+							sumI = next
+						} else {
+							allInt = false
+						}
+					}
 					sumF += float64(iv)
 				} else if fv, ok := toESQLNumber(v); ok {
 					hasVal = true
@@ -1654,7 +1669,10 @@ func evalSQLScalarFunc(fn string, args []any) any {
 		} else if start == 0 {
 			idx = 0
 		} else {
-			if start <= -int64(len(runes)) {
+			if start < -int64(len(runes)) {
+				return ""
+			}
+			if start == -int64(len(runes)) {
 				idx = 0
 			} else {
 				idx = len(runes) + int(start)
@@ -1739,7 +1757,11 @@ func evalSQLScalarFunc(fn string, args []any) any {
 		}
 		if lf, ok1 := toESQLNumber(args[0]); ok1 {
 			if rf, ok2 := toESQLNumber(args[1]); ok2 && rf != 0 {
-				return math.Mod(lf, rf)
+				res := math.Mod(lf, rf)
+				if math.IsNaN(res) || math.IsInf(res, 0) {
+					return nil
+				}
+				return res
 			}
 		}
 		return nil

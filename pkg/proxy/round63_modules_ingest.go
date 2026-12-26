@@ -3376,7 +3376,7 @@ func (s *Server) resolveAuthorizedTermsEnumTargetsAndFiltersR66(r *http.Request,
 		var authFilteredAliases []string
 		hasUnfilteredAuthAlias := false
 		for alName, alTargets := range s.aliases {
-			if !aliasMatchesRaw(alName) {
+			if isRestrictedSecurityIndexR69(tgt) || !aliasMatchesRaw(alName) {
 				continue
 			}
 			pointsToTgt := false
@@ -3740,43 +3740,35 @@ func roleSliceAllowsTermsEnumR64(roleObjs []map[string]any, schemas map[string]*
 				if !matchedIdx {
 					continue
 				}
+				if isRestrictedSecurityIndexR69(idxName) {
+					allowRestricted, _ := ent["allow_restricted_indices"].(bool)
+					if !allowRestricted {
+						continue
+					}
+				}
 				// Verify FLS permits fieldName
 				if rawFS, hasFS := ent["field_security"]; hasFS && rawFS != nil {
 					fs, okFS := rawFS.(map[string]any)
 					if !okFS {
 						continue
 					}
+					var grPats, exPats []string
 					if rawEx, hasEx := fs["except"]; hasEx && rawEx != nil {
-						exPats, okEx := extractTermsEnumRoleStringSliceR65(rawEx)
+						parsedEx, okEx := extractTermsEnumRoleStringSliceR65(rawEx)
 						if !okEx {
 							continue
 						}
-						excluded := false
-						for _, pat := range exPats {
-							if matchWildcardPattern(pat, fieldName) {
-								excluded = true
-								break
-							}
-						}
-						if excluded {
-							continue
-						}
+						exPats = parsedEx
 					}
 					if rawGr, hasGr := fs["grant"]; hasGr && rawGr != nil {
-						grPats, okGr := extractTermsEnumRoleStringSliceR65(rawGr)
-						if !okGr || len(grPats) == 0 {
+						parsedGr, okGr := extractTermsEnumRoleStringSliceR65(rawGr)
+						if !okGr || len(parsedGr) == 0 {
 							continue
 						}
-						granted := false
-						for _, pat := range grPats {
-							if matchWildcardPattern(pat, fieldName) {
-								granted = true
-								break
-							}
-						}
-						if !granted {
-							continue
-						}
+						grPats = parsedGr
+					}
+					if !fieldAllowedByFLSRulesR67(fieldName, grPats, exPats) {
+						continue
 					}
 				}
 				// Verify DLS does not filter individual documents

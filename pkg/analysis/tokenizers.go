@@ -850,26 +850,13 @@ func tokenizePathHierarchy(cs charStream, startPos int, delim, repl rune, revers
 		if cs.runes[0] == delim {
 			i = 1
 		}
-		lastEmittedEnd := -1
 		for ; i <= n; i++ {
 			if i == n || cs.runes[i] == delim {
 				if i > 0 {
 					if err := emitSpan(0, i); err != nil {
 						return nil, err
 					}
-					lastEmittedEnd = i
 				}
-			}
-		}
-		if n > 1 && cs.runes[n-1] == delim && lastEmittedEnd != n {
-			if err := emitSpan(0, n); err != nil {
-				return nil, err
-			}
-			lastEmittedEnd = n
-		}
-		if lastEmittedEnd < 0 {
-			if err := emitSpan(0, n); err != nil {
-				return nil, err
 			}
 		}
 		return out, nil

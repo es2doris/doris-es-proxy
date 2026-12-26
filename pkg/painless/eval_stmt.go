@@ -2311,10 +2311,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 		if err != nil {
 			return err
 		}
-		nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, "ctx._source."+m[1], rhsExpr, "", params)
-		if err != nil {
-			return err
-		}
+		nextVal := evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, "ctx._source."+m[1], rhsExpr, params)
 		setValueAtPath(sourceMap, lhsPath, nextVal)
 		syncSourceAliasToLocalVars(sourceMap, params, m[1])
 		params["_last_expr_val"] = nextVal
@@ -2379,10 +2376,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					if err != nil {
 						return err
 					}
-					nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, "", params)
-					if err != nil {
-						return err
-					}
+					nextVal := evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, params)
 					setValueAtPath(sourceMap, targetPath, nextVal)
 					syncSourceAliasToLocalVars(sourceMap, params, strings.Join(targetPath, "."))
 					params["_last_expr_val"] = nextVal
@@ -2406,10 +2400,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				if err != nil {
 					return err
 				}
-				nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, "", params)
-				if err != nil {
-					return err
-				}
+				nextVal := evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, params)
 				if err := umv.setField(prop, nextVal); err != nil {
 					return err
 				}

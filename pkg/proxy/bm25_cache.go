@@ -386,7 +386,6 @@ func dedupAndCapBM25ReqsR67(reqs []transpiler.BM25QueryRequirement, capTerms int
 	}
 	type mergedGroup struct {
 		field         string
-		altFields     []string
 		colExpr       string
 		caseSensitive bool
 		terms         []string
@@ -413,8 +412,6 @@ func dedupAndCapBM25ReqsR67(reqs []transpiler.BM25QueryRequirement, capTerms int
 			}
 			groups[k] = mg
 			order = append(order, k)
-		} else if r.Field != "" && r.Field != mg.field {
-			mg.altFields = append(mg.altFields, r.Field)
 		}
 		for _, tk := range r.Terms {
 			if tk == "" {
@@ -875,7 +872,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		}
 		if cachedStats, hit := s.bm25Cache.get(cacheKey, now); hit {
 			s.RecordBM25ScanMetric("cache_hit")
-			mergeBM25StatsIntoOptsR67(opts, reqs, cachedStats)
+			mergeBM25StatsIntoOptsR67(opts, rawReqs, cachedStats)
 			return
 		}
 	}

@@ -151,20 +151,13 @@ func parseIPv6CIDRHexBounds(s string) (string, string, bool) {
 		return "", "", false
 	}
 	ip16 := ipNet.IP.To16()
-	if len(ip16) != 16 {
-		return "", "", false
-	}
 	var mask16 [16]byte
-	switch len(ipNet.Mask) {
-	case 16:
-		copy(mask16[:], ipNet.Mask)
-	case 4:
+	copy(mask16[:], ipNet.Mask)
+	if len(ipNet.Mask) == 4 {
 		for i := 0; i < 12; i++ {
 			mask16[i] = 0xff
 		}
 		copy(mask16[12:], ipNet.Mask)
-	default:
-		return "", "", false
 	}
 	var start16, end16 [16]byte
 	for i := 0; i < 16; i++ {

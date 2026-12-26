@@ -1625,7 +1625,7 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		return
 	}
 	pplQuery, _ := body["query"].(string)
-	esqlQuery, _, err := translateOpenSearchPPLToESQLWithOffsetR88(pplQuery)
+	esqlQuery, perGroupMeta, err := translateOpenSearchPPLToESQLWithMetaR94(pplQuery)
 	if err != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 		return
@@ -1660,6 +1660,52 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 	vals, _ := esqlResp["values"].([]any)
 	if vals == nil {
 		vals = []any{}
+	}
+	if perGroupMeta.limit > 0 && len(perGroupMeta.byCols) > 0 && len(vals) > 0 {
+		colIdx := make(map[string]int, len(cols))
+		for i, c := range cols {
+			if cm, ok := c.(map[string]any); ok {
+				if nm, okN := cm["name"].(string); okN {
+					colIdx[nm] = i
+				}
+			}
+		}
+		var idxs []int
+		allFound := true
+		for _, bc := range perGroupMeta.byCols {
+			idx, ok := colIdx[bc]
+			if !ok {
+				allFound = false
+				break
+			}
+			idxs = append(idxs, idx)
+		}
+		if allFound && len(idxs) > 0 {
+			groupCounts := make(map[string]int)
+			sliced := make([]any, 0, len(vals))
+			for _, rowAny := range vals {
+				row, ok := rowAny.([]any)
+				if !ok {
+					continue
+				}
+				var kb strings.Builder
+				for j, idx := range idxs {
+					if j > 0 {
+						kb.WriteByte(0)
+					}
+					if idx < len(row) {
+						kb.WriteString(canonicalGroupKeyR84(row[idx]))
+					}
+				}
+				gk := kb.String()
+				if groupCounts[gk] >= perGroupMeta.limit {
+					continue
+				}
+				groupCounts[gk]++
+				sliced = append(sliced, rowAny)
+			}
+			vals = sliced
+		}
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 		"schema":   cols,
@@ -2425,43 +2471,104 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 	return "", fmt.Errorf("unsupported PPL fillnull syntax [%s]", trimmed)
 }
 
-func translatePPLTopRareStageR74(rest string, isTop bool) ([]string, error) {
+type pplPerGroupLimitR94 struct {
+	limit  int
+	byCols []string
+}
+
+func translateOpenSearchPPLToESQLWithMetaR94(ppl string) (string, pplPerGroupLimitR94, error) {
+	esqlQuery, _, err := translateOpenSearchPPLToESQLWithOffsetR88(ppl)
+	if err != nil {
+		return "", pplPerGroupLimitR94{}, err
+	}
+	// Detect `top/rare [N] <fields> by <group_fields>` and strip the trailing global LIMIT for per-group slicing.
+	stages := splitESQLTopLevel(strings.TrimSpace(ppl), '|')
+	var meta pplPerGroupLimitR94
+	for _, rawSt := range stages {
+		st := strings.TrimSpace(rawSt)
+		upper := asciiUpperSQLR89(st)
+		if strings.HasPrefix(upper, "TOP ") || strings.HasPrefix(upper, "RARE ") {
+			isTop := strings.HasPrefix(upper, "TOP ")
+			rest := strings.TrimSpace(st[4:])
+			if !isTop {
+				rest = strings.TrimSpace(st[5:])
+			}
+			_, byCols, lim, errTR := parsePPLTopRareFieldsR94(rest)
+			if errTR == nil && len(byCols) > 0 && lim > 0 {
+				meta = pplPerGroupLimitR94{limit: lim, byCols: byCols}
+			}
+		}
+	}
+	if meta.limit > 0 && len(meta.byCols) > 0 {
+		outStages := splitESQLTopLevel(esqlQuery, '|')
+		for i := len(outStages) - 1; i >= 0; i-- {
+			if strings.HasPrefix(asciiUpperSQLR89(strings.TrimSpace(outStages[i])), "LIMIT ") {
+				outStages = append(outStages[:i], outStages[i+1:]...)
+				break
+			}
+		}
+		esqlQuery = strings.Join(outStages, " | ")
+	}
+	return esqlQuery, meta, nil
+}
+
+func parsePPLTopRareFieldsR94(rest string) (targetFields, byCols []string, limitN int, err error) {
 	trimmed := strings.TrimSpace(rest)
 	if trimmed == "" {
-		return nil, fmt.Errorf("PPL top/rare command requires at least one field")
+		return nil, nil, 0, fmt.Errorf("PPL top/rare command requires at least one field")
 	}
-	limitN := 10
+	limitN = 10
 	toks := strings.Fields(trimmed)
 	if len(toks) > 0 {
-		if n, err := strconv.Atoi(toks[0]); err == nil && n > 0 {
+		if n, errA := strconv.Atoi(toks[0]); errA == nil {
+			if n <= 0 {
+				return nil, nil, 0, fmt.Errorf("invalid PPL top/rare limit [%d]", n)
+			}
 			limitN = n
 			trimmed = strings.TrimSpace(trimmed[len(toks[0]):])
 		}
 	}
 	if trimmed == "" {
-		return nil, fmt.Errorf("PPL top/rare command requires at least one field")
+		return nil, nil, 0, fmt.Errorf("PPL top/rare command requires at least one field")
 	}
 	fieldPart, byPart := splitESQLStatsByClause(trimmed)
-	var byFields []string
-	addParts := func(s string) {
+	addParts := func(s string, dst *[]string) {
 		for _, seg := range splitESQLTopLevel(s, ',') {
 			for _, f := range strings.Fields(strings.TrimSpace(seg)) {
 				if clean := strings.TrimSpace(strings.Trim(f, ",")); clean != "" {
-					byFields = append(byFields, clean)
+					*dst = append(*dst, clean)
 				}
 			}
 		}
 	}
-	addParts(fieldPart)
+	addParts(fieldPart, &targetFields)
 	if strings.TrimSpace(byPart) != "" {
-		addParts(byPart)
+		addParts(byPart, &byCols)
 	}
-	if len(byFields) == 0 {
-		return nil, fmt.Errorf("PPL top/rare command requires at least one field")
+	if len(targetFields) == 0 && len(byCols) == 0 {
+		return nil, nil, 0, fmt.Errorf("PPL top/rare command requires at least one field")
 	}
+	return targetFields, byCols, limitN, nil
+}
+
+func translatePPLTopRareStageR74(rest string, isTop bool) ([]string, error) {
+	targetFields, byCols, limitN, err := parsePPLTopRareFieldsR94(rest)
+	if err != nil {
+		return nil, err
+	}
+	byFields := make([]string, 0, len(targetFields)+len(byCols))
+	byFields = append(byFields, targetFields...)
+	byFields = append(byFields, byCols...)
 	dir := "DESC"
 	if !isTop {
 		dir = "ASC"
+	}
+	if len(byCols) > 0 {
+		return []string{
+			"STATS count = COUNT(*) BY " + strings.Join(byFields, ", "),
+			"SORT " + strings.Join(byCols, ", ") + ", count " + dir,
+			fmt.Sprintf("LIMIT %d", limitN),
+		}, nil
 	}
 	return []string{
 		"STATS count = COUNT(*) BY " + strings.Join(byFields, ", "),

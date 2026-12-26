@@ -2378,7 +2378,7 @@ func (s *Server) callerAuthorizedForTargetLockedR69(r *http.Request, target stri
 		return false, false
 	}
 	for _, rm := range roleMaps {
-		if allowClusterMonitor && roleHasClusterPrivilegeR67(rm, []string{"manage"}) {
+		if allowClusterMonitor && !isRestrictedSecurityIndexR69(target) && roleHasClusterPrivilegeR67(rm, []string{"manage"}) {
 			return true, false
 		}
 		if _, ok := s.roleIndexEntriesMatchingTargetLockedR69(rm, target, neededPrivs); ok {
@@ -2543,6 +2543,8 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	segs := rawSegs
 	if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security" {
 		segs = append([]string{"_security"}, segs[2:]...)
+	} else if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "watcher" {
+		segs = append([]string{"_watcher"}, segs[2:]...)
 	}
 	if r.Method == http.MethodGet && p.username != "" &&
 		len(segs) == 3 && segs[0] == "_security" && segs[1] == "user" && segs[2] == p.username {
@@ -3622,7 +3624,7 @@ func (s *Server) filterAuthorizedTargetsStatusR68(r *http.Request, rawTarget str
 		s.mu.RUnlock()
 		return targets, 0, "", ""
 	}
-	if len(roleMaps) == 0 && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors && len(p.roles) > 0 {
+	if len(roleMaps) == 0 && !s.hasDynamicSecurityLockedR67() && len(s.securityRoles) == 0 && len(p.roleDescriptors) == 0 && !p.hasRoleDescriptors && len(p.roles) > 0 {
 		s.mu.RUnlock()
 		return targets, 0, "", ""
 	}
@@ -3669,9 +3671,13 @@ func (s *Server) filterAuthorizedTargetsStatusR68(r *http.Request, rawTarget str
 		if tgtOK {
 			allowed = append(allowed, tgt)
 		} else if !isWildcard {
+			displayTgt := tgt
+			if trimmedRaw != "" {
+				displayTgt = trimmedRaw
+			}
 			s.mu.RUnlock()
 			return nil, http.StatusForbidden, "security_exception",
-				fmt.Sprintf("action [indices:%s] is unauthorized for user [%s] on index [%s]", r.Method, p.username, tgt)
+				fmt.Sprintf("action [indices:%s] is unauthorized for user [%s] on index [%s]", r.Method, p.username, displayTgt)
 		}
 	}
 	if len(allowed) == 0 && !isWildcard {
@@ -3820,10 +3826,7 @@ func (s *Server) applyFLSToRawDocBytesR68(r *http.Request, indexName string, raw
 		return raw
 	}
 	redacted := filterMapByFLSR67(doc, "", rule.grants, rule.excepts)
-	out, err := json.Marshal(redacted)
-	if err != nil {
-		return raw
-	}
+	out, _ := json.Marshal(redacted)
 	return out
 }
 
@@ -4003,11 +4006,21 @@ func redactAggsTreeWithFLSRulesR68(aggsMap map[string]any, targets []string, rul
 		switch buckets := node["buckets"].(type) {
 		case []map[string]any:
 			for _, b := range buckets {
+				if hasFallbackRule {
+					if km, okKM := b["key"].(map[string]any); okKM {
+						b["key"] = filterMapByFLSR67(km, "", fallbackRule.grants, fallbackRule.excepts)
+					}
+				}
 				redactAggsTreeWithFLSRulesR68(b, targets, rulesByIdx)
 			}
 		case []any:
 			for _, item := range buckets {
 				if b, okB := item.(map[string]any); okB {
+					if hasFallbackRule {
+						if km, okKM := b["key"].(map[string]any); okKM {
+							b["key"] = filterMapByFLSR67(km, "", fallbackRule.grants, fallbackRule.excepts)
+						}
+					}
 					redactAggsTreeWithFLSRulesR68(b, targets, rulesByIdx)
 				}
 			}
@@ -4931,6 +4944,8 @@ func isAnonymousTokenExchangeSegsR75(method string, segs []string) bool {
 	}
 	if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "security" {
 		segs = append([]string{"_security"}, segs[2:]...)
+	} else if len(segs) >= 2 && segs[0] == "_xpack" && segs[1] == "watcher" {
+		segs = append([]string{"_watcher"}, segs[2:]...)
 	}
 	if len(segs) != 3 || segs[0] != "_security" {
 		return false

@@ -115,10 +115,13 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	if hasMatchInSelectProjectionR65Mem(sqlStr) {
 		return fmt.Errorf("errCode = 2, detailMessage = Unexpected exception: MATCH predicate is not allowed in SELECT projection list in Doris 4.1.3 Nereids")
 	}
-	// Reject `MATCH_*` and `score()` inside `FROM base_matched` consumers.
+	// Reject `MATCH_*`, `SEARCH()`, and `score()` inside `FROM base_matched` consumers.
 	for _, seg := range extractFromBaseMatchedSegmentsR65Mem(sqlStr) {
 		if reNereidsMatchFuncR65.MatchString(seg) {
 			return fmt.Errorf("errCode = 2, detailMessage = Unexpected exception: MATCH predicate cannot reference CTE base_matched in Doris 4.1.3 Nereids")
+		}
+		if strings.Contains(strings.ToUpper(seg), "SEARCH(") {
+			return fmt.Errorf("errCode = 2, detailMessage = Unexpected exception: SEARCH() predicate cannot reference CTE base_matched in Doris 4.1.3 Nereids")
 		}
 		if reNereidsScoreCallR65.MatchString(seg) {
 			return fmt.Errorf("errCode = 2, detailMessage = Unexpected exception: score() cannot reference CTE base_matched in Doris 4.1.3 Nereids")
@@ -152,6 +155,21 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	// Doris 4.1.3 Nereids ANTLR parser rejects non-constant expressions inside `[...]` array literals.
 	if hasNonConstantBracketArrayLiteralR93Mem(sqlStr) {
 		return fmt.Errorf("errCode = 2, detailMessage = no viable alternative at input '[': non-constant expression in array literal")
+	}
+	return nil
+}
+
+// CheckStrictNereidsNormalizedSQLR94 verifies post-normalization SQL sent to Apache Doris 4.1.3
+// has no multi-consumer CTE lambda references and no non-constant bracket array literals introduced
+// by rewriteDorisUnitSepLiterals (e.g. [CONCAT(..., CHAR(31), ...)]).
+func CheckStrictNereidsNormalizedSQLR94(normalizedSQL string) error {
+	for _, seg := range extractFromBaseMatchedSegmentsR65Mem(normalizedSQL) {
+		if hasLambdaArrowOutsideLiteralsR94(seg) {
+			return fmt.Errorf("errCode = 2, detailMessage = Required producerslot doesn't exist: lambda inside multi-consumer CTE base_matched")
+		}
+	}
+	if hasNonConstantBracketArrayLiteralR93Mem(normalizedSQL) {
+		return fmt.Errorf("errCode = 2, detailMessage = no viable alternative at input '[': non-constant expression in normalized array literal")
 	}
 	return nil
 }

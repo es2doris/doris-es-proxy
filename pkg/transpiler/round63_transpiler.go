@@ -157,15 +157,10 @@ func BuildIPv6PrefixMaskWhereSQL(colExpr, cidr string) (string, bool) {
 		return "", false
 	}
 	ip16 := ipNet.IP.To16()
-	if len(ip16) != 16 {
-		return "", false
-	}
 	ones, bits := ipNet.Mask.Size()
 	if bits == 32 {
 		// IPv4 CIDR mapped into last 32 bits of canonical 16-byte representation (`00000000000000000000FFFF...`).
 		ones += 96
-	} else if bits != 128 {
-		return "", false
 	}
 	hex32 := sqlCanonicalIPHexExpr(colExpr)
 	conds := []string{fmt.Sprintf("%s IS NOT NULL", hex32)}
@@ -807,11 +802,7 @@ func parseUnsignedLongArbitraryRatR63(v any) (rat *big.Rat, isAboveInf bool, ok 
 		if math.IsInf(nv, 1) {
 			return nil, true, true
 		}
-		r := new(big.Rat).SetFloat64(nv)
-		if r == nil {
-			return nil, false, false
-		}
-		return r, false, true
+		return new(big.Rat).SetFloat64(nv), false, true
 	case json.Number:
 		return parseUnsignedLongStringRatR63(nv.String())
 	case string:

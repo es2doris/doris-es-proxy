@@ -24,7 +24,21 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"unicode/utf16"
 )
+
+func stringUTF16UnitsToInt64SliceBoundedR94(s string, params map[string]any) ([]any, error) {
+	units := utf16.Encode([]rune(s))
+	budget := getOrInitEvalBudget(params)
+	if err := chargeBoundedSliceAllocationR78(budget, len(units), "IntStream"); err != nil {
+		return nil, err
+	}
+	out := make([]any, len(units))
+	for i, u := range units {
+		out[i] = int64(u)
+	}
+	return out, nil
+}
 
 func painlessTruthyBoolR78(v any) bool {
 	b, ok := v.(bool)
@@ -1018,7 +1032,16 @@ func evalStreamPipelinePainless(sourceMap map[string]any, rhs string, params map
 					return nil, true, lErr
 				}
 			}
-		case ".chars()", ".codePoints()":
+		case ".chars()":
+			streamKind = "IntStream"
+			if recVal != nil {
+				var rErr error
+				srcStream, rErr = stringUTF16UnitsToInt64SliceBoundedR94(FormatValueSafe(recVal), params)
+				if rErr != nil {
+					return nil, true, rErr
+				}
+			}
+		case ".codePoints()":
 			streamKind = "IntStream"
 			if recVal != nil {
 				var rErr error
@@ -2556,6 +2579,38 @@ func evalStreamCollectorPainless(collectorExpr string, items []any, sourceMap, p
 							}
 						} else if mv == painlessEmptyOptional {
 							// Empty Optional.stream() produces no elements
+						} else if rs, isRS := mv.(*painlessRangeStream); isRS {
+							if rs != nil {
+								if remaining := MaxPainlessSliceItems - len(flattened); remaining > 0 {
+									iter, _ := streamSourceToIterRound59(rs, getOrInitEvalBudget(params))
+									drained, dErr := drainStreamIterBoundedRound59(iter, remaining)
+									if dErr != nil {
+										if hadPrev {
+											params[pName] = prev
+										} else {
+											delete(params, pName)
+										}
+										return nil, dErr
+									}
+									flattened = append(flattened, drained...)
+								}
+							}
+						} else if cs, isCS := mv.(*painlessConcatStream); isCS {
+							if cs != nil {
+								if remaining := MaxPainlessSliceItems - len(flattened); remaining > 0 {
+									iter, _ := streamSourceToIterRound59(cs, getOrInitEvalBudget(params))
+									drained, dErr := drainStreamIterBoundedRound59(iter, remaining)
+									if dErr != nil {
+										if hadPrev {
+											params[pName] = prev
+										} else {
+											delete(params, pName)
+										}
+										return nil, dErr
+									}
+									flattened = append(flattened, drained...)
+								}
+							}
 						} else if subArr, ok := mv.([]any); ok {
 							for _, el := range subArr {
 								if len(flattened) >= MaxPainlessSliceItems {
@@ -2752,31 +2807,55 @@ func evalCollectionZeroArgMethodPainless(mSuffix, recExpr string, recVal any, so
 			k := keys[len(keys)-1]
 			return map[string]any{"key": k, "value": tv[k], "__parent_map": tv}, nil
 		case ".pollFirstEntry()":
-			if err := checkMutableContainerPainless(getOrInitEvalBudget(params), tv); err != nil {
+			budget := getOrInitEvalBudget(params)
+			if err := checkMutableContainerPainless(budget, tv); err != nil {
 				return nil, err
 			}
 			if len(keys) == 0 {
 				return nil, nil
 			}
 			k := keys[0]
+			bm, hasBM := tv["__backing_map"].(map[string]any)
+			if hasBM && bm != nil {
+				if err := checkMutableContainerPainless(budget, bm); err != nil {
+					return nil, err
+				}
+				if isProtectedParamsMapR91(bm, params, budget) {
+					if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
+						return nil, err
+					}
+				}
+			}
 			v := tv[k]
 			delete(tv, k)
-			if bm, ok := tv["__backing_map"].(map[string]any); ok && bm != nil {
+			if hasBM && bm != nil {
 				delete(bm, k)
 			}
 			syncMutatedMapExprPainless(recExpr, sourceMap, params)
 			return map[string]any{"key": k, "value": v}, nil
 		case ".pollLastEntry()":
-			if err := checkMutableContainerPainless(getOrInitEvalBudget(params), tv); err != nil {
+			budget := getOrInitEvalBudget(params)
+			if err := checkMutableContainerPainless(budget, tv); err != nil {
 				return nil, err
 			}
 			if len(keys) == 0 {
 				return nil, nil
 			}
 			k := keys[len(keys)-1]
+			bm, hasBM := tv["__backing_map"].(map[string]any)
+			if hasBM && bm != nil {
+				if err := checkMutableContainerPainless(budget, bm); err != nil {
+					return nil, err
+				}
+				if isProtectedParamsMapR91(bm, params, budget) {
+					if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
+						return nil, err
+					}
+				}
+			}
 			v := tv[k]
 			delete(tv, k)
-			if bm, ok := tv["__backing_map"].(map[string]any); ok && bm != nil {
+			if hasBM && bm != nil {
 				delete(bm, k)
 			}
 			syncMutatedMapExprPainless(recExpr, sourceMap, params)

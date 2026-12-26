@@ -167,9 +167,6 @@ func CompareSemverStringsES(a, b string) int {
 	segsA := strings.Split(coreA, ".")
 	segsB := strings.Split(coreB, ".")
 	isValidDigitsCore := func(segs []string) bool {
-		if len(segs) == 0 {
-			return false
-		}
 		for _, sg := range segs {
 			if sg == "" {
 				return false

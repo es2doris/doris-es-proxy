@@ -1063,6 +1063,11 @@ func evalCompoundAssignRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr,
 	return nextVal, nil
 }
 
+func evalCompoundAssignUntypedRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr string, params map[string]any) any {
+	val, _ := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhsExpr, rhsExpr, "", params)
+	return val
+}
+
 func snapshotBlockVarMetaRound57(params map[string]any) map[string]any {
 	if params == nil {
 		return nil
@@ -2228,6 +2233,7 @@ func initDeclaredClassFieldsRound57Painless(uo *painlessUserObject, cls *painles
 	}
 	localScope["this"] = uo
 	localScope["__current_class"] = cls
+	registerScopeMapR91(getOrInitEvalBudget(params), localScope)
 	for _, f := range cls.fields {
 		if f.initExpr == "" {
 			continue

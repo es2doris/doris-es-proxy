@@ -418,10 +418,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			}
 			finalVal := rhsVal
 			if op != "=" {
-				finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, "", params)
-				if err != nil {
-					return nil, err
-				}
+				finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, params)
 			}
 			if err := umv.setField(prop, finalVal); err != nil {
 				return nil, err
@@ -451,10 +448,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 		}
 		finalVal := rhsVal
 		if op != "=" {
-			finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, "", params)
-			if err != nil {
-				return nil, err
-			}
+			finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, params)
 		}
 		setValueAtPath(wrapRoot, wrapPath, finalVal)
 		return finalVal, nil
@@ -483,10 +477,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 		}
 		finalVal := rhsVal
 		if op != "=" {
-			finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, "", params)
-			if err != nil {
-				return nil, err
-			}
+			finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, params)
 		}
 		opStr := ""
 		if finalVal != nil {
@@ -520,10 +511,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			}
 			finalVal := rhsVal
 			if op != "=" {
-				finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, "", params)
-				if err != nil {
-					return nil, err
-				}
+				finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, params)
 			}
 			setValueAtPath(sourceMap, lhsPath, finalVal)
 			syncSourceAliasToLocalVars(sourceMap, params, relPath)
@@ -547,10 +535,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			}
 			finalVal := rhsVal
 			if op != "=" {
-				finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, "", params)
-				if err != nil {
-					return nil, err
-				}
+				finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, params)
 			}
 			setValueAtPath(sourceMap, lhsPath, finalVal)
 			syncSourceAliasToLocalVars(sourceMap, params, relPath)
@@ -612,10 +597,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 					}
 					finalVal := rhsVal
 					if op != "=" {
-						finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, "", params)
-						if err != nil {
-							return nil, err
-						}
+						finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, params)
 					}
 					uCls.setStaticField(propPath[0], finalVal)
 					return finalVal, nil
@@ -640,10 +622,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 				}
 				finalVal := rhsVal
 				if op != "=" {
-					finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, "", params)
-					if err != nil {
-						return nil, err
-					}
+					finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, params)
 				}
 				if err := umv.setField(prop, finalVal); err != nil {
 					return nil, err
@@ -2966,10 +2945,7 @@ func tryDecodeUnicodeEscapeRound59(s string, uIdx int) (decoded string, newIdx i
 		!isHexDigitBytePainless(s[uIdx+4]) {
 		return "", uIdx, false
 	}
-	parsedHi, err := strconv.ParseUint(s[uIdx+1:uIdx+5], 16, 16)
-	if err != nil {
-		return "", uIdx, false
-	}
+	parsedHi, _ := strconv.ParseUint(s[uIdx+1:uIdx+5], 16, 16)
 	hi := uint16(parsedHi)
 	endIdx := uIdx + 4
 	if hi >= 0xD800 && hi <= 0xDBFF && endIdx+6 < len(s) && s[endIdx+1] == '\\' && s[endIdx+2] == 'u' &&

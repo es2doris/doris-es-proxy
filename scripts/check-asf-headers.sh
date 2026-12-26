@@ -30,7 +30,8 @@ fi
 missing=0
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
-  if ! head -n 10 "$f" | grep -q "Apache License, Version 2.0"; then
+  header="$(head -n 10 "$f")"
+  if [[ "$header" != *"Apache License, Version 2.0"* ]]; then
     echo "Missing ASF-2.0 header: $f"
     missing=1
   fi

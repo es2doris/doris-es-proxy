@@ -18,6 +18,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -52,8 +53,25 @@ func FuzzRound93_CopyToCustomSubfieldsLargeIntArrayAndShredder(f *testing.F) {
 		scCopy := sc.CloneIndexSchema()
 		scCopy.ES8Mode = es8
 		raw := []byte(rawDoc)
-		_, _, _ = InspectAutoDimsAndDynamicVectors(scCopy, [][]byte{raw})
-		_, _ = ShredDocumentWithOptions(scCopy, "1", 1, false, raw, time.Unix(0, 0).UTC(), "")
-		_ = FilterSourceBytesIncludesExcludes(raw, []string{"src", "meta.*"}, []string{"skip"})
+		baseFieldCount := len(scCopy.Fields)
+		if _, _, err := InspectAutoDimsAndDynamicVectors(scCopy, [][]byte{raw}); err == nil && len(scCopy.Fields) < baseFieldCount {
+			t.Fatalf("InspectAutoDimsAndDynamicVectors shrank schema fields from %d to %d", baseFieldCount, len(scCopy.Fields))
+		}
+		if rowBytes, err := ShredDocumentWithOptions(scCopy, "1", 1, false, raw, time.Unix(0, 0).UTC(), ""); err == nil {
+			if len(rowBytes) == 0 || !json.Valid(rowBytes) {
+				t.Fatalf("ShredDocumentWithOptions returned invalid JSON row: %q", string(rowBytes))
+			}
+			var decoded map[string]any
+			if jErr := json.Unmarshal(rowBytes, &decoded); jErr != nil {
+				t.Fatalf("ShredDocumentWithOptions row unmarshal failed: %v", jErr)
+			}
+			if id, ok := decoded["_id"]; !ok || id != "1" {
+				t.Fatalf("ShredDocumentWithOptions expected _id=1, got %#v", id)
+			}
+		}
+		filtered := FilterSourceBytesIncludesExcludes(raw, []string{"src", "meta.*"}, []string{"skip"})
+		if len(raw) > 0 && json.Valid(raw) && len(filtered) > 0 && !json.Valid(filtered) {
+			t.Fatalf("FilterSourceBytesIncludesExcludes produced invalid JSON %q from valid %q", string(filtered), rawDoc)
+		}
 	})
 }

@@ -828,8 +828,8 @@ func (s *Server) recordFailureStoreDocumentR62Search(
 		failPipe := executedPipelines[len(executedPipelines)-1]
 		s.mu.RLock()
 		pipeDef := s.pipelines[failPipe]
-		s.mu.RUnlock()
 		resolvedProcType, resolvedProcTag = extractFailingProcessorTypeAndTagR62Search(pipeDef, errType)
+		s.mu.RUnlock()
 		if resolvedProcType == "fail" && errType == "ingest_processor_exception" {
 			errType = "fail_processor_exception"
 		}

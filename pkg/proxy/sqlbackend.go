@@ -547,7 +547,88 @@ func normalizeDorisSQL(q string) string {
 		q = stripDorisDeleteSignOutsideLiteralsR69(q)
 	}
 	q = rewriteDorisUnitSepLiterals(q)
-	return rewriteDorisArrayExists(q)
+	q = rewriteDorisArrayExists(q)
+	return inlineBaseMatchedCTEIfLambdaR94(q)
+}
+
+// inlineBaseMatchedCTEIfLambdaR94 eliminates Doris 4.1.3 Nereids LogicalCTEConsumer producer-slot
+// crashes (`Required producerslot for :_x#... doesn't exist`) when a multi-consumer WITH `base_matched`
+// CTE contains a lambda expression (`->`) outside quotes/backticks in any consumer branch.
+func inlineBaseMatchedCTEIfLambdaR94(q string) string {
+	const prefix = "WITH `base_matched` AS ("
+	if !strings.HasPrefix(q, prefix) {
+		return q
+	}
+	nl := strings.IndexByte(q, '\n')
+	if nl <= len(prefix) {
+		return q
+	}
+	header := q[:nl]
+	if !strings.HasSuffix(header, ")") {
+		return q
+	}
+	innerSelect := header[len(prefix) : len(header)-1]
+	body := q[nl+1:]
+	if !hasLambdaArrowOutsideLiteralsR94(body) {
+		return q
+	}
+	const fromTok = "FROM `base_matched`"
+	if strings.Count(body, fromTok) < 2 {
+		return q
+	}
+	inlinedFrom := "FROM (" + innerSelect + ") `base_matched`"
+	return strings.ReplaceAll(body, fromTok, inlinedFrom)
+}
+
+func hasLambdaArrowOutsideLiteralsR94(s string) bool {
+	if !strings.Contains(s, "->") {
+		return false
+	}
+	inSingle, inDouble, inBacktick := false, false, false
+	for i := 0; i < len(s)-1; i++ {
+		c := s[i]
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		if inSingle {
+			switch c {
+			case '\\':
+				i++
+			case '\'':
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '`':
+			inBacktick = true
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '-':
+			if s[i+1] == '>' {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func stripDorisDeleteSignOutsideLiteralsR69(q string) string {

@@ -1069,7 +1069,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			)
 		} else if saPred != "" && saPred != "TRUE" && !strings.Contains(saPred, "`_score`") {
 			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL, saPred)
-			flatTotalHitsExpr := totalHitsExpr
+			flatTotalHitsExpr = totalHitsExpr
 			if req.ShouldTrackTotalHits() {
 				flatTotalHitsExpr = "CAST(-1 AS BIGINT) AS `_total_hits`"
 			}

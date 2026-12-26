@@ -518,10 +518,7 @@ func batchContainsDocID(b *coalesceBatch, docID string) bool {
 		return b.pendingDocIDs[docID] > 0
 	}
 	// Legacy fallback only when a synthetic batch bypassed Submit.
-	idNeedle, err := json.Marshal(docID)
-	if err != nil {
-		return true
-	}
+	idNeedle, _ := json.Marshal(docID)
 	for _, sub := range b.submissions {
 		if sub == nil || sub.canceled || !bytes.Contains(sub.data, idNeedle) {
 			continue
@@ -1737,52 +1734,6 @@ func formatResponseShapingQueryParamsForCacheR67(q url.Values) string {
 		}
 	}
 	return sb.String()
-}
-
-func buildQueryCacheKeyWithAuthAndParams(
-	targets []string,
-	req *esast.SearchRequest,
-	authScope string,
-	securityEpoch uint64,
-	urlParams url.Values,
-) (string, bool) {
-	if req == nil || req.PIT != nil {
-		return "", false
-	}
-	reqBytes, err := json.Marshal(req)
-	if err != nil {
-		return "", false
-	}
-	var afSuffix string
-	checkBytes := reqBytes
-	if req.AliasFilter != nil {
-		afBytes, err := json.Marshal(req.AliasFilter)
-		if err != nil {
-			return "", false
-		}
-		afSuffix = "\x00af:" + string(afBytes)
-		checkBytes = append(append([]byte(nil), reqBytes...), afBytes...)
-	}
-	if containsNowDateMath(req, checkBytes) {
-		return "", false
-	}
-	var rtSuffix string
-	if strings.TrimSpace(req.Routing) != "" {
-		rtSuffix = "\x00rt:" + strings.TrimSpace(req.Routing)
-	}
-	var authSuffix string
-	if authScope != "" {
-		authSuffix = "\x00auth:" + authScope
-	}
-	var epochSuffix string
-	if securityEpoch > 0 {
-		epochSuffix = fmt.Sprintf("\x00se:%d", securityEpoch)
-	}
-	var qpSuffix string
-	if qp := formatResponseShapingQueryParamsForCacheR67(urlParams); qp != "" {
-		qpSuffix = "\x00qp:" + qp
-	}
-	return strings.Join(targets, ",") + "\x00" + string(reqBytes) + afSuffix + rtSuffix + authSuffix + epochSuffix + qpSuffix, true
 }
 
 // Get looks up a cached search response for `(targets, req)` and returns a fresh unmarshaled copy.

@@ -205,10 +205,11 @@ func (s *Server) handleIngestPipeline(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = s.syncCatalogFromBackend(r.Context())
 		s.mu.RLock()
-		defer s.mu.RUnlock()
 		if id == "" || id == "*" || id == "_all" {
 			if r.Method == http.MethodHead {
-				if len(s.pipelines) == 0 {
+				hasAny := len(s.pipelines) > 0
+				s.mu.RUnlock()
+				if !hasAny {
 					w.WriteHeader(http.StatusNotFound)
 				} else {
 					w.WriteHeader(http.StatusOK)
@@ -217,8 +218,9 @@ func (s *Server) handleIngestPipeline(w http.ResponseWriter, r *http.Request) {
 			}
 			out := make(map[string]any, len(s.pipelines))
 			for k, v := range s.pipelines {
-				out[k] = projectPipe(v)
+				out[k] = deepCloneAnyR68(projectPipe(v))
 			}
+			s.mu.RUnlock()
 			writeJSONWithRequest(w, r, http.StatusOK, out)
 			return
 		}
@@ -231,20 +233,21 @@ func (s *Server) handleIngestPipeline(w http.ResponseWriter, r *http.Request) {
 			}
 			if pat == "*" || pat == "_all" {
 				for k, v := range s.pipelines {
-					out[k] = projectPipe(v)
+					out[k] = deepCloneAnyR68(projectPipe(v))
 				}
 				continue
 			}
 			if strings.Contains(pat, "*") {
 				for k, v := range s.pipelines {
 					if matchWildcardPattern(pat, k) {
-						out[k] = projectPipe(v)
+						out[k] = deepCloneAnyR68(projectPipe(v))
 					}
 				}
 				continue
 			}
 			p, ok := s.pipelines[pat]
 			if !ok {
+				s.mu.RUnlock()
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)
 					return
@@ -252,8 +255,9 @@ func (s *Server) handleIngestPipeline(w http.ResponseWriter, r *http.Request) {
 				writeESError(w, http.StatusNotFound, "resource_not_found_exception", "pipeline ["+pat+"] is missing")
 				return
 			}
-			out[pat] = projectPipe(p)
+			out[pat] = deepCloneAnyR68(projectPipe(p))
 		}
+		s.mu.RUnlock()
 		if len(out) == 0 {
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusNotFound)
