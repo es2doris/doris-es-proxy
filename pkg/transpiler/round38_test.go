@@ -163,8 +163,8 @@ func TestRound38_F9_F10_NestedRangeAggMultiLevelSortAndScaledFloatSearchAfter(t 
 	if err != nil {
 		t.Fatalf("BuildSearchPlan failed: %v", err)
 	}
-	if !strings.Contains(plan.AggsSQL, "array_exists") {
-		t.Fatalf("expected nested range/date_range sub-aggs to use array_exists, got: %s", plan.AggsSQL)
+	if !strings.Contains(plan.AggsSQL, "LATERAL VIEW EXPLODE(") || !strings.Contains(plan.AggsSQL, "COUNT(DISTINCT `_id`)") {
+		t.Fatalf("expected nested range/date_range sub-aggs to use LATERAL VIEW EXPLODE + COUNT(DISTINCT `_id`), got: %s", plan.AggsSQL)
 	}
 	if !strings.Contains(plan.HitsSQL, `$."qty"`) || !strings.Contains(plan.HitsSQL, `$."weight"`) {
 		t.Fatalf("expected multi-level nested sort filter conditions in HitsSQL, got: %s", plan.HitsSQL)

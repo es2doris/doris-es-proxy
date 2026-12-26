@@ -75,6 +75,30 @@ func TestRound93_Doris41ArrayConstructorSyntax(t *testing.T) {
 	if !strings.Contains(geoPred, "THEN ARRAY(`f__loc`)") || strings.Contains(geoPred, "THEN [`f__loc`]") {
 		t.Fatalf("evalGeoPointPredForFieldWithRelationR63 must emit ARRAY(`f__loc`): %s", geoPred)
 	}
+
+	// Live Doris 4.1.3 regression: range agg on StoragePromotedArray must use LATERAL VIEW EXPLODE + COUNT(DISTINCT `_id`)
+	// instead of array_exists(_x -> ...) over WITH base_matched (avoids Nereids LogicalCTEConsumer producer-slot error).
+	scRange := schema.CompileIndexSchema("es_db", "r93_rng", &esast.MappingSpec{
+		Properties: map[string]esast.FieldProperty{
+			"uid":      {Type: "unsigned_long", CopyTo: []string{"all_uids"}},
+			"all_uids": {Type: "unsigned_long"},
+		},
+	})
+	trRange := NewTranspiler(scRange, TranspilerOptions{ES8Compat: true, UseDoris4SearchFunc: true})
+	var rngReq esast.SearchRequest
+	if err := json.Unmarshal([]byte(`{"size":0,"aggs":{"u":{"range":{"field":"all_uids","missing":0,"ranges":[{"to":10},{"from":10}]}}}}`), &rngReq); err != nil {
+		t.Fatalf("unmarshal range req: %v", err)
+	}
+	rngPlan, err := trRange.BuildSearchPlan(&rngReq)
+	if err != nil {
+		t.Fatalf("BuildSearchPlan range agg failed: %v", err)
+	}
+	if strings.Contains(rngPlan.AggsSQL, "array_exists(") {
+		t.Fatalf("range agg on StoragePromotedArray must not emit array_exists over base_matched: %s", rngPlan.AggsSQL)
+	}
+	if !strings.Contains(rngPlan.AggsSQL, "LATERAL VIEW EXPLODE(") || !strings.Contains(rngPlan.AggsSQL, "COUNT(DISTINCT `_id`)") {
+		t.Fatalf("range agg on StoragePromotedArray must emit LATERAL VIEW EXPLODE + COUNT(DISTINCT `_id`): %s", rngPlan.AggsSQL)
+	}
 }
 
 func TestRound93_NestedBM25ReqSkipsLambdaVars(t *testing.T) {
