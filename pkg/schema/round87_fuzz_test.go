@@ -54,7 +54,12 @@ func FuzzRound87_PromoteDDLAndFlattenedIgnoreAbove(f *testing.F) {
 			},
 		})
 		_ = GenerateAlterTableDDLWithOptions(oldSc, newSc, DorisDDLOptions{})
-		_, _ = ShredDocumentWithOptions(oldSc, "1", 1, false, []byte(`{"flat":{"nested":{"k":"`+escapeSimpleJSON(val)+`"}}}`), time.Unix(0, 0).UTC(), routing)
+		docBytes := []byte(`{"flat":{"nested":{"k":"` + escapeSimpleJSON(val) + `"}}}`)
+		_, _ = ShredDocumentWithOptions(oldSc, "1", 1, false, docBytes, time.Unix(0, 0).UTC(), routing)
+		// Round 93: exercise OrderedFields scan and ES8Mode dynamic vector prefilter.
+		_, _, _ = InspectAutoDimsAndDynamicVectors(oldSc, [][]byte{docBytes})
+		newSc.ES8Mode = true
+		_, _, _ = InspectAutoDimsAndDynamicVectors(newSc, [][]byte{docBytes})
 	})
 }
 

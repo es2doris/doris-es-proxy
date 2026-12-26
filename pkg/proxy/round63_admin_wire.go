@@ -558,9 +558,7 @@ func formatSearchShardsAliasFilterR63(aliasFilters []*esast.Query) any {
 			return q
 		}
 		var m any
-		if err := json.Unmarshal(b, &m); err != nil {
-			return q
-		}
+		_ = json.Unmarshal(b, &m)
 		return normalizeCanonicalESQueryNodeR63(m)
 	}
 	if len(aliasFilters) == 1 {

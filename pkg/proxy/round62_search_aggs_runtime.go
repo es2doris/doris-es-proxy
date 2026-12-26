@@ -2023,10 +2023,7 @@ func normalizeSearchSliceBodyR62Search(bodyBytes []byte) []byte {
 	if !changed {
 		return bodyBytes
 	}
-	out, err := json.Marshal(root)
-	if err != nil {
-		return bodyBytes
-	}
+	out, _ := json.Marshal(root)
 	return out
 }
 

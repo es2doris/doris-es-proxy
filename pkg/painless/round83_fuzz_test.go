@@ -34,7 +34,28 @@ func FuzzRound83_EvalFilterAndEmitContextCyclicValues(f *testing.F) {
 			val = val[:128]
 		}
 		doc := map[string]any{"f": val}
-		_, _ = EvalFilter(doc, src, map[string]any{"p": val})
-		_, _ = EvalEmitContext(src, "keyword", doc, map[string]any{"p": val}, nil, nil)
+		params := map[string]any{"p": val}
+		_, _ = EvalFilter(doc, src, params)
+		assertParamsUnmutatedR93(t, params, val)
+		emitted, _ := EvalEmitContext(src, "keyword", doc, doc, params, nil)
+		assertParamsUnmutatedR93(t, params, val)
+		if len(emitted) > MaxPainlessSliceItems {
+			t.Fatalf("emitted len %d exceeds MaxPainlessSliceItems %d", len(emitted), MaxPainlessSliceItems)
+		}
+		if err := ValidateAcyclicValue(emitted); err != nil {
+			t.Fatalf("emitted value is not acyclic: %v", err)
+		}
 	})
+}
+
+func assertParamsUnmutatedR93(t *testing.T, params map[string]any, want string) {
+	t.Helper()
+	if len(params) != 1 || params["p"] != want {
+		t.Fatalf("params mutated: got %#v, want map[p:%q]", params, want)
+	}
+	for k := range params {
+		if len(k) >= 2 && k[:2] == "__" {
+			t.Fatalf("leaked internal key %q in caller params", k)
+		}
+	}
 }

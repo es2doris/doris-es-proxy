@@ -1932,7 +1932,7 @@ func sqlRuntimeSourceTypedExpr(field, effType string) string {
 func sqlRuntimeSourceArrayExpr(field string) string {
 	rawStr := sqlRuntimeSourceStringExpr(field)
 	isArrayCond := sqlRuntimeSourceJSONTypeIsArrayExpr(field)
-	return fmt.Sprintf("CASE WHEN %s IS NULL THEN NULL WHEN %s THEN TRY_CAST(%s AS ARRAY<STRING>) ELSE [%s] END",
+	return fmt.Sprintf("CASE WHEN %s IS NULL THEN NULL WHEN %s THEN TRY_CAST(%s AS ARRAY<STRING>) ELSE ARRAY(%s) END",
 		rawStr, isArrayCond, rawStr, rawStr)
 }
 

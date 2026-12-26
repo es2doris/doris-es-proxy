@@ -57,7 +57,8 @@ spec:
         {{- $_ := set $seenPorts (printf "%d" $mysqlPort) true }}
         - protocol: TCP
           port: {{ $mysqlPort }}
-        {{- if not .Values.doris.httpEndpoint }}
+        {{- $httpEndpoint := trim (.Values.doris.httpEndpoint | default "") }}
+        {{- if not $httpEndpoint }}
         {{- $httpPort := int .Values.doris.httpPort }}
         {{- $httpPortKey := printf "%d" $httpPort }}
         {{- if not (hasKey $seenPorts $httpPortKey) }}
@@ -66,13 +67,18 @@ spec:
           port: {{ $httpPort }}
         {{- end }}
         {{- else }}
-        {{- range splitList "," .Values.doris.httpEndpoint }}
+        {{- $validEndpoints := 0 }}
+        {{- range splitList "," $httpEndpoint }}
         {{- $epRaw := trim . }}
         {{- if $epRaw }}
+        {{- $validEndpoints = add $validEndpoints 1 }}
         {{- $epHostPort := urlParse $epRaw }}
         {{- $epScheme := lower ($epHostPort.scheme | default "") }}
-        {{- if or (and (ne $epScheme "http") (ne $epScheme "https")) (empty $epHostPort.host) }}
+        {{- if or (and (ne $epScheme "http") (ne $epScheme "https")) (empty $epHostPort.host) (hasPrefix ":" $epHostPort.host) (hasPrefix "[]:" $epHostPort.host) (eq $epHostPort.host "[]") }}
         {{- fail (printf "doris.httpEndpoint entry %q must include http:// or https:// scheme and non-empty host" $epRaw) }}
+        {{- end }}
+        {{- if and (not (hasPrefix "[" $epHostPort.host)) (gt (len (splitList ":" $epHostPort.host)) 2) }}
+        {{- fail (printf "doris.httpEndpoint entry %q contains unbracketed IPv6 literal" $epRaw) }}
         {{- end }}
         {{- if hasSuffix ":" $epHostPort.host }}
         {{- fail (printf "doris.httpEndpoint entry %q has empty port after ':'" $epRaw) }}
@@ -97,6 +103,9 @@ spec:
           port: {{ $epPortNum }}
         {{- end }}
         {{- end }}
+        {{- end }}
+        {{- if eq $validEndpoints 0 }}
+        {{- fail (printf "doris.httpEndpoint %q must contain at least one valid endpoint" .Values.doris.httpEndpoint) }}
         {{- end }}
         {{- end }}
         {{- $bePort := int (.Values.doris.beHttpPort | default 8040) }}

@@ -55,7 +55,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- if or .Values.serviceAccount.create .Values.serviceAccount.name }}
-      serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . }}
+      serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . | quote }}
       {{- end }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken | default false }}
       {{- if .Values.priorityClassName }}
@@ -68,7 +68,7 @@ spec:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- $dorisHTTP := .Values.doris.httpEndpoint | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") .Values.doris.feHost (int .Values.doris.httpPort)) }}
+          {{- $dorisHTTP := (trim (.Values.doris.httpEndpoint | default "")) | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") .Values.doris.feHost (int .Values.doris.httpPort)) }}
           args:
             - "--listen=:{{ .Values.service.targetPort | default 9200 }}"
             - {{ printf "--doris-http=%s" $dorisHTTP | quote }}
@@ -182,7 +182,7 @@ spec:
             {{- end }}
           env:
             - name: DORIS_DSN
-              {{- $dsnParams := trimPrefix "&" (trimPrefix "?" (.Values.doris.dsnParams | default "")) }}
+              {{- $dsnParams := trimPrefix "&" (trimPrefix "?" (trim (.Values.doris.dsnParams | default ""))) }}
               value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" .Values.doris.feHost (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" $dsnParams) "" (ne $dsnParams "")) | quote }}{{ end }}
             {{- if and .Values.doris.existingSecret .Values.doris.password }}
             {{- fail "doris.existingSecret cannot be combined with inline doris.password" }}
@@ -313,7 +313,7 @@ spec:
         {{- if $mountDefaultTLS }}
         - name: tls-certs
           secret:
-            secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" .)) }}
+            secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" .)) | quote }}
             defaultMode: 288 # 0440
         {{- end }}
         {{- with .Values.extraVolumes }}

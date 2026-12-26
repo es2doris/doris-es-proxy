@@ -1542,7 +1542,17 @@ func compileWordNetSynonyms(lines []string, expand, lenient bool, analyzePhrase 
 	for _, id := range synsetOrder {
 		ws := synsets[id]
 		if len(ws) >= 2 {
-			solrEquiv = append(solrEquiv, strings.Join(ws, ", "))
+			escaped := make([]string, len(ws))
+			for i, w := range ws {
+				ew := strings.ReplaceAll(w, `\`, `\\`)
+				ew = strings.ReplaceAll(ew, `,`, `\,`)
+				ew = strings.ReplaceAll(ew, `=>`, `\=>`)
+				if i == 0 && strings.HasPrefix(ew, "#") {
+					ew = `\` + ew
+				}
+				escaped[i] = ew
+			}
+			solrEquiv = append(solrEquiv, strings.Join(escaped, ", "))
 		}
 	}
 	return compileSynonymEntries(solrEquiv, "solr", expand, lenient, analyzePhrase)

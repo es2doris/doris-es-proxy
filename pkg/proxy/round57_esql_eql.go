@@ -764,7 +764,7 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			}
 			monday := t.AddDate(0, 0, -(wd - 1))
 			if nMult > 1 {
-				if int64(nMult) > math.MaxInt64/7 {
+				if int64(nMult) > 1_000_000_000 {
 					return nil, true
 				}
 				epochMon := time.Date(1969, 12, 29, 0, 0, 0, 0, time.UTC)
@@ -813,6 +813,9 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
 		case baseUnit == "second" || baseUnit == "seconds" || baseUnit == "sec" || baseUnit == "secs" || baseUnit == "s":
 			if nMult > 1 {
+				if int64(nMult) > math.MaxInt64/1_000 {
+					return nil, true
+				}
 				durMS := int64(nMult) * 1_000
 				tr = time.UnixMilli(floorDivInt64(t.UnixMilli(), durMS) * durMS).UTC()
 			} else {
@@ -839,6 +842,15 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		return nil, true
 
 	case "DATE_FORMAT":
+		if len(args) == 1 {
+			if args[0] == nil {
+				return nil, true
+			}
+			if t, ok := parseESQLDateTime(args[0]); ok {
+				return t.UTC().Format("2006-01-02T15:04:05.000Z"), true
+			}
+			return nil, true
+		}
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
 			return nil, true
 		}

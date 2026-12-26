@@ -30,7 +30,24 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/saferegex"
 )
 
+// painlessDateTimeFormatter holds an already-translated Go time layout and
+// optional time zone so subsequent format/parse calls never re-translate it.
+type painlessDateTimeFormatter struct {
+	layout string
+	zone   *time.Location
+}
+
+func (f painlessDateTimeFormatter) String() string {
+	return f.layout
+}
+
 func isGoDateTimeLayoutPainless(v any, expr string) bool {
+	if _, ok := v.(painlessDateTimeFormatter); ok {
+		return true
+	}
+	if f, ok := v.(*painlessDateTimeFormatter); ok && f != nil {
+		return true
+	}
 	s, ok := v.(string)
 	if !ok {
 		return false
@@ -464,6 +481,12 @@ func resolveDateTimeFormatterLayoutPainless(fmtVal any) string {
 	if fmtVal == nil {
 		return time.RFC3339Nano
 	}
+	if f, ok := fmtVal.(painlessDateTimeFormatter); ok {
+		return f.layout
+	}
+	if f, ok := fmtVal.(*painlessDateTimeFormatter); ok && f != nil {
+		return f.layout
+	}
 	s := strings.TrimSpace(FormatValueSafe(fmtVal))
 	if idx := strings.Index(s, "@@"); idx >= 0 {
 		s = strings.TrimSpace(s[:idx])
@@ -825,22 +848,37 @@ func addMonthsClampedPainless(tm time.Time, months int) time.Time {
 	return time.Date(targetYear, m, day, tm.Hour(), tm.Minute(), tm.Second(), tm.Nanosecond(), tm.Location())
 }
 
-func attachZoneToFormatterPainless(fmtVal, zVal any) string {
-	base := "ISO_ZONED_DATE_TIME"
-	if fmtVal != nil {
-		base = strings.TrimSpace(FormatValueSafe(fmtVal))
-		if idx := strings.Index(base, "@@"); idx >= 0 {
-			base = strings.TrimSpace(base[:idx])
+func attachZoneToFormatterPainless(fmtVal, zVal any) painlessDateTimeFormatter {
+	var layout string
+	switch fv := fmtVal.(type) {
+	case painlessDateTimeFormatter:
+		layout = fv.layout
+	case *painlessDateTimeFormatter:
+		if fv != nil {
+			layout = fv.layout
+		} else {
+			layout = time.RFC3339Nano
+		}
+	default:
+		if fmtVal == nil {
+			layout = time.RFC3339Nano
+		} else {
+			layout = resolveDateTimeFormatterLayoutPainless(fmtVal)
 		}
 	}
-	zStr := "UTC"
-	if zVal != nil {
-		zStr = strings.TrimSpace(FormatValueSafe(zVal))
+	return painlessDateTimeFormatter{
+		layout: layout,
+		zone:   parseZoneLocationPainless(zVal),
 	}
-	return base + "@@" + zStr
 }
 
 func splitFormatterAndZonePainless(fmtVal any) (string, *time.Location) {
+	if f, ok := fmtVal.(painlessDateTimeFormatter); ok {
+		return f.layout, f.zone
+	}
+	if f, ok := fmtVal.(*painlessDateTimeFormatter); ok && f != nil {
+		return f.layout, f.zone
+	}
 	layout := resolveDateTimeFormatterLayoutPainless(fmtVal)
 	if fmtVal == nil {
 		return layout, nil

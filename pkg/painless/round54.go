@@ -1509,6 +1509,9 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 			ctorScope["__current_class"] = cls
 			if matchedCtor != nil {
 				for i, pName := range matchedCtor.paramNames {
+					if err := rejectInternalParamsKeyR87(pName, "bind parameter"); err != nil {
+						return err
+					}
 					if i < len(argVals) {
 						ctorScope[pName] = argVals[i]
 					}
@@ -1545,6 +1548,9 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 				ctorScope["__current_class"] = cls
 				if matchedCtor != nil {
 					for i, pName := range matchedCtor.paramNames {
+						if err := rejectInternalParamsKeyR87(pName, "bind parameter"); err != nil {
+							return err
+						}
 						if i < len(argVals) {
 							ctorScope[pName] = argVals[i]
 						}
@@ -1596,6 +1602,9 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 		ctorScope["__current_class"] = cls
 		methodParams := make(map[string]bool, len(matchedCtor.paramNames))
 		for i, pName := range matchedCtor.paramNames {
+			if err := rejectInternalParamsKeyR87(pName, "bind parameter"); err != nil {
+				return err
+			}
 			if i < len(argVals) {
 				ctorScope[pName] = argVals[i]
 			}
@@ -1691,6 +1700,9 @@ func evalUserClassMethodWithArgsPainless(uo *painlessUserObject, targetCls *pain
 	mScope["__current_class"] = ownerCls
 	methodParams := make(map[string]bool, len(fn.paramNames))
 	for i, pName := range fn.paramNames {
+		if err := rejectInternalParamsKeyR87(pName, "bind parameter"); err != nil {
+			return nil, err
+		}
 		if i < len(argVals) {
 			mScope[pName] = argVals[i]
 		}

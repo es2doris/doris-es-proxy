@@ -1177,6 +1177,7 @@ func TestRound82TopupA_PureHelpersExtra(t *testing.T) {
 
 	// handleCCR auto_follow create initializes nil map (L4006-4008) and follow initializes nil map (L3770-3772)
 	srv.mu.Lock()
+	srv.securityAPIKeys = nil
 	srv.ccrAutoFollow = nil
 	srv.ccrFollowers = nil
 	srv.mu.Unlock()

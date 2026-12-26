@@ -29,6 +29,7 @@ func FuzzRound86_PatternReplaceCharFilterFlags(f *testing.F) {
 	f.Add("([a-z]+)-([0-9]+)", "CASE_INSENSITIVE", "unmatched-token")
 	f.Add("bar", "CASE_INSENSITIVE", "foobarbaz")
 	f.Add("^run", "", "running")
+	f.Add(`\ foo\ `, "", `bar\\ `)
 
 	f.Fuzz(func(t *testing.T, pattern, flags, input string) {
 		if len(pattern) > 128 || len(flags) > 64 || len(input) > 256 {
@@ -44,5 +45,17 @@ func FuzzRound86_PatternReplaceCharFilterFlags(f *testing.F) {
 		}, false, filterBuildContext{}); err == nil && km != nil {
 			_, _ = km.apply([]Token{{Term: input}}, newTokenStreamBudget(1024))
 		}
+		// Round 93: exercise unescaped-whitespace trimming in parseMappingRules and WordNet escaping.
+		_, _ = parseMappingRules([]string{pattern + " => " + input})
+		_ = trimUnescapedSpace(pattern)
+		_, _ = compileWordNetSynonyms([]string{
+			`s(100000001,1,'` + pattern + `',n,1,0).`,
+			`s(100000001,2,'` + input + `',n,1,0).`,
+		}, true, true, func(s string) ([]string, error) {
+			if s == "" {
+				return nil, nil
+			}
+			return []string{s}, nil
+		})
 	})
 }

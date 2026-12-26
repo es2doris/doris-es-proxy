@@ -2588,6 +2588,7 @@ func (t *Transpiler) compileMatchPhraseField(
 			}
 			if nctx != nil || b.NotIndexed || b.ESType == "search_as_you_type" || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant ||
 				((b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text") ||
+				strings.EqualFold(effAn, "whitespace") ||
 				((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(toks)) ||
 				strings.Contains(queryStr, "~") {
 				cp.UsesFulltextMatch = false
@@ -2626,6 +2627,22 @@ func (t *Transpiler) compileMatchPhraseField(
 	}
 	effAn := effectiveFieldSearchAnalyzer(b)
 	pToks := TokenizeByAnalyzer(queryStr, effAn)
+	if strings.EqualFold(effAn, "whitespace") {
+		if len(pToks) == 0 {
+			pToks = strings.Fields(queryStr)
+		}
+		if len(pToks) > 0 {
+			cp := t.multiTokenExactPhraseSQL(field, b, pToks, slop, isPrefix, true, boost, scoring, nctx)
+			cp.UsesFulltextMatch = false
+			if scoring && !isPrefix {
+				if bm25Sc, ok := t.compileBM25PhraseScoreR63(origPhraseField, field, b, pToks, true, boost, cp.SafeWhereSQL, nctx); ok {
+					cp.ScoreSQL = bm25Sc
+				}
+			}
+			return cp
+		}
+		return CompiledQuery{WhereSQL: scorePred, SafeWhereSQL: scorePred, ScoreSQL: score, UsesFulltextMatch: false}
+	}
 	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant ||
 		((b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text") ||
 		((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(pToks)) ||
@@ -5093,6 +5110,26 @@ func (t *Transpiler) compileTermsSetTermPredicate(field string, val any, nctx *n
 	return fmt.Sprintf("(%s OR %s)", basePred, arrExpr)
 }
 
+func formatArrayElemLiteralR93(b schema.FieldBinding, val any) string {
+	if effectiveDorisScalarType(b) == schema.DorisDouble {
+		switch v := val.(type) {
+		case json.Number:
+			if fv, err := v.Float64(); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+				return quoteStr(strconv.FormatFloat(fv, 'f', -1, 64))
+			}
+		case float64:
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				return quoteStr(strconv.FormatFloat(v, 'f', -1, 64))
+			}
+		case int64:
+			return quoteStr(strconv.FormatFloat(float64(v), 'f', -1, 64))
+		case int:
+			return quoteStr(strconv.FormatFloat(float64(v), 'f', -1, 64))
+		}
+	}
+	return quoteStr(fmt.Sprintf("%v", val))
+}
+
 func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive bool, nctx *nestedCtx) string {
 	if strings.ContainsAny(field, "*?") && t.Schema != nil {
 		exp := t.expandFieldPatternForContext(field, nctx)
@@ -5449,7 +5486,7 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 				}
 				return fmt.Sprintf("array_exists(_x -> lower(_x) = lower(%s), `%s`)", quoteStr(fmt.Sprintf("%v", val)), colName)
 			}
-			return fmt.Sprintf("array_contains(`%s`, %s)", colName, quoteStr(fmt.Sprintf("%v", val)))
+			return fmt.Sprintf("array_contains(`%s`, %s)", colName, formatArrayElemLiteralR93(b, val))
 		}
 	case schema.StorageNestedSubfield:
 		if nctx != nil && nctx.nestedPath == b.NestedPath {
@@ -5505,7 +5542,7 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 				}
 				return fmt.Sprintf("array_exists(_x -> lower(_x) = lower(%s), `%s`)", quoteStr(fmt.Sprintf("%v", val)), arrCol)
 			}
-			return fmt.Sprintf("array_contains(`%s`, %s)", arrCol, quoteStr(fmt.Sprintf("%v", val)))
+			return fmt.Sprintf("array_contains(`%s`, %s)", arrCol, formatArrayElemLiteralR93(b, val))
 		}
 	}
 
@@ -5888,7 +5925,7 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 			if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 				quoted = append(quoted, fmt.Sprintf("TRY_CAST(%s AS LARGEINT)", quoteValue(v)))
 			} else {
-				quoted = append(quoted, quoteStr(fmt.Sprintf("%v", v)))
+				quoted = append(quoted, formatArrayElemLiteralR93(b, v))
 			}
 		} else {
 			quoted = append(quoted, quoteValue(v))

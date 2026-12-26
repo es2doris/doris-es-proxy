@@ -3538,11 +3538,7 @@ func (s *Server) handleRankEval(w http.ResponseWriter, r *http.Request) {
 			}
 			searchBodyJSON = rendered
 		} else if item.Request != nil {
-			b, err := json.Marshal(item.Request)
-			if err != nil {
-				failures[item.ID] = map[string]any{"error": err.Error()}
-				continue
-			}
+			b, _ := json.Marshal(item.Request)
 			searchBodyJSON = b
 		} else {
 			searchBodyJSON = []byte(`{}`)

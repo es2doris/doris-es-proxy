@@ -417,6 +417,16 @@ func (t *Transpiler) bm25TextColExprR63(resolvedField string, b schema.FieldBind
 	return t.sqlColumnRef(resolvedField, false, nctx)
 }
 
+func (t *Transpiler) bm25ReqColExprR93(resolvedField string, b schema.FieldBinding, nctx *nestedCtx) (string, bool) {
+	if nctx != nil && nctx.elemVar != "" && t.isBoundToNestedCtx(resolvedField, b, nctx) {
+		if arrCol := b.EffectiveArrayColumn(false); arrCol != "" {
+			return fmt.Sprintf("ARRAY_JOIN(`%s`, ' ')", arrCol), true
+		}
+		return "", false
+	}
+	return t.bm25TextColExprR63(resolvedField, b, nctx), true
+}
+
 func formatBM25BoostR63(boost float64) string {
 	if boost == 0 || math.Abs(boost) >= 1e-3 {
 		return fmt.Sprintf("%.4f", boost)
@@ -598,7 +608,9 @@ func (t *Transpiler) compileBM25SingleTermScoreR63(
 		return "", false
 	}
 	colExpr := t.bm25TextColExprR63(resolvedField, b, nctx)
-	t.recordBM25RequirementR66(resolvedField, colExpr, caseSensitive, []string{tok})
+	if reqColExpr, ok := t.bm25ReqColExprR93(resolvedField, b, nctx); ok {
+		t.recordBM25RequirementR66(resolvedField, reqColExpr, caseSensitive, []string{tok})
+	}
 	if t.Opts.CorpusBM25Stats != nil {
 		return t.buildBM25ClauseWithStatsR66(origField, resolvedField, colExpr, " "+tok+" ", caseSensitive, k1, bParam, boost, safePred), true
 	}
@@ -622,7 +634,9 @@ func (t *Transpiler) compileBM25MultiTokenMatchScoreR63(
 		return "0.0", true
 	}
 	colExpr := t.bm25TextColExprR63(resolvedField, b, nctx)
-	t.recordBM25RequirementR66(resolvedField, colExpr, caseSensitive, tokens)
+	if reqColExpr, ok := t.bm25ReqColExprR93(resolvedField, b, nctx); ok {
+		t.recordBM25RequirementR66(resolvedField, reqColExpr, caseSensitive, tokens)
+	}
 	if boost == 0 {
 		return fmt.Sprintf("(CASE WHEN %s THEN 0.0000 ELSE 0.0 END)", overallSafePred), true
 	}
@@ -674,7 +688,9 @@ func (t *Transpiler) compileBM25PhraseScoreR63(
 		return "", false
 	}
 	colExpr := t.bm25TextColExprR63(resolvedField, b, nctx)
-	t.recordBM25RequirementR66(resolvedField, colExpr, caseSensitive, cleaned)
+	if reqColExpr, ok := t.bm25ReqColExprR93(resolvedField, b, nctx); ok {
+		t.recordBM25RequirementR66(resolvedField, reqColExpr, caseSensitive, cleaned)
+	}
 	pat := " " + strings.Join(cleaned, "  ") + " "
 	if t.Opts.CorpusBM25Stats != nil {
 		return t.buildBM25ClauseWithStatsR66(origField, resolvedField, colExpr, pat, caseSensitive, k1, bParam, boost, safePred), true
@@ -1339,7 +1355,7 @@ func (t *Transpiler) buildCountedTermsSourceArrayExprR63(effField string, b sche
 	col := t.sqlColumnRef(effField, true, nil)
 	isArrayCond := sqlRuntimeSourceJSONTypeIsArrayExpr(effField)
 	rawStr := sqlRuntimeSourceStringExpr(effField)
-	return fmt.Sprintf("CASE WHEN %s THEN TRY_CAST(%s AS ARRAY<STRING>) WHEN %s IS NOT NULL THEN [CAST(%s AS STRING)] ELSE NULL END",
+	return fmt.Sprintf("CASE WHEN %s THEN TRY_CAST(%s AS ARRAY<STRING>) WHEN %s IS NOT NULL THEN ARRAY(CAST(%s AS STRING)) ELSE NULL END",
 		isArrayCond, rawStr, col, col), false
 }
 
@@ -1569,7 +1585,7 @@ func sqlRuntimeGeoArrayExprR63(field string) string {
 	rawStr := sqlRuntimeSourceStringExpr(field)
 	isArrayCond := sqlRuntimeSourceJSONTypeIsArrayExpr(field)
 	return fmt.Sprintf(
-		"CASE WHEN %s IS NULL THEN NULL WHEN %s AND TRY_CAST(%s AS ARRAY<DOUBLE>) IS NULL THEN TRY_CAST(%s AS ARRAY<STRING>) ELSE [%s] END",
+		"CASE WHEN %s IS NULL THEN NULL WHEN %s AND TRY_CAST(%s AS ARRAY<DOUBLE>) IS NULL THEN TRY_CAST(%s AS ARRAY<STRING>) ELSE ARRAY(%s) END",
 		rawStr, isArrayCond, rawStr, rawStr, rawStr,
 	)
 }
@@ -1595,7 +1611,7 @@ func (t *Transpiler) evalGeoPointPredForFieldWithRelationR63(field, rel string, 
 			if b.Kind == schema.StoragePromotedArray && b.EffectiveArrayColumn(true) != "" {
 				arrExpr = fmt.Sprintf("COALESCE(`%s`, %s)", b.EffectiveArrayColumn(true), arrExpr)
 			} else if b.Kind == schema.StoragePromotedScalar && b.ColumnName != "" {
-				arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NOT NULL THEN [`%s`] ELSE %s END", b.ColumnName, b.ColumnName, arrExpr)
+				arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NOT NULL THEN ARRAY(`%s`) ELSE %s END", b.ColumnName, b.ColumnName, arrExpr)
 			}
 			latX, lonX := buildSingleGeoScalarLatLonSQLR63("_x")
 			validX := fmt.Sprintf("(_x IS NOT NULL AND %s IS NOT NULL AND %s IS NOT NULL)", latX, lonX)

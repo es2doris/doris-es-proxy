@@ -2423,13 +2423,17 @@ func (s *Server) executeSearchRequest(
 		}
 		needsParallelCount := len(req.SearchAfter) > 0 || strings.Contains(plan.HitsSQL, "CAST(-1 AS BIGINT) AS `_total_hits`")
 		if needsParallelCount && plan.HitsSQL != "" && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings && !needsRuntimeScriptEval {
-			zeroCnt := 0
-			cntReq := *subReqPtr
-			cntReq.From = &zeroCnt
-			cntReq.Size = &zeroCnt
-			cntReq.SearchAfter = nil
-			if cntPlan, cErr := tr.BuildSearchPlan(&cntReq); cErr == nil && cntPlan.AggsSQL != "" {
-				saCountSQL = cntPlan.AggsSQL
+			if plan.TotalCountSQL != "" {
+				saCountSQL = plan.TotalCountSQL
+			} else {
+				zeroCnt := 0
+				cntReq := *subReqPtr
+				cntReq.From = &zeroCnt
+				cntReq.Size = &zeroCnt
+				cntReq.SearchAfter = nil
+				if cntPlan, cErr := tr.BuildSearchPlan(&cntReq); cErr == nil && cntPlan.AggsSQL != "" {
+					saCountSQL = cntPlan.AggsSQL
+				}
 			}
 		}
 		if plan.HitsSQL != "" && (plan.AggsSQL != "" || rowsBackend != nil || saCountSQL != "") {
@@ -6768,10 +6772,7 @@ func buildNestedInnerHitsForHitWithOpts(h HitRow, hitIdx string, hitSchema *sche
 	var matched []matchedNestedElem
 	for _, c := range cands {
 		singleDoc := buildSingleNestedElementDoc(pathSegs, c.obj)
-		singleBytes, err := json.Marshal(singleDoc)
-		if err != nil {
-			continue
-		}
+		singleBytes, _ := json.Marshal(singleDoc)
 		shreddedBytes, err := schema.ShredDocument(evalSchema, h.ID, 1, false, singleBytes)
 		if err != nil {
 			continue
@@ -6779,9 +6780,7 @@ func buildNestedInnerHitsForHitWithOpts(h HitRow, hitIdx string, hitSchema *sche
 		var row map[string]any
 		rDec := json.NewDecoder(bytes.NewReader(shreddedBytes))
 		rDec.UseNumber()
-		if err := rDec.Decode(&row); err != nil {
-			continue
-		}
+		_ = rDec.Decode(&row)
 		singleDoc["__meta_id"] = h.ID
 		row["_doc"] = singleDoc
 		if !evalWhereExpr(row, cq.WhereSQL) {

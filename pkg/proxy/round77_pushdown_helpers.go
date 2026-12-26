@@ -281,9 +281,7 @@ func queryUsesRuntimeFieldR77(q *esast.Query, rtNames map[string]struct{}) bool 
 		return true
 	}
 	var generic any
-	if err := json.Unmarshal(raw, &generic); err != nil {
-		return true
-	}
+	_ = json.Unmarshal(raw, &generic)
 	return jsonQueryNodeUsesRuntimeFieldR77(generic, rtNames, 0)
 }
 

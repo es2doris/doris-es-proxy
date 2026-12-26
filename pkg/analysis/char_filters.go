@@ -332,8 +332,8 @@ func parseMappingRules(rules []string) ([]mappingPair, error) {
 		if idx < 0 {
 			return nil, newIllegalArgError(fmt.Sprintf("Invalid mapping rule [%s]", raw))
 		}
-		lhs := unescapeMappingStr(strings.TrimSpace(raw[:idx]))
-		rhs := unescapeMappingStr(strings.TrimSpace(raw[idx+2:]))
+		lhs := unescapeMappingStr(trimUnescapedSpace(raw[:idx]))
+		rhs := unescapeMappingStr(trimUnescapedSpace(raw[idx+2:]))
 		if lhs == "" {
 			return nil, newIllegalArgError(fmt.Sprintf("Empty source in mapping rule [%s]", raw))
 		}
@@ -347,6 +347,36 @@ func parseMappingRules(rules []string) ([]mappingPair, error) {
 		return len(pairs[i].src) > len(pairs[j].src)
 	})
 	return pairs, nil
+}
+
+func trimUnescapedSpace(s string) string {
+	start := 0
+	for start < len(s) {
+		r, sz := utf8.DecodeRuneInString(s[start:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		start += sz
+	}
+	if start >= len(s) {
+		return ""
+	}
+	sub := s[start:]
+	lastEnd := 0
+	for i := 0; i < len(sub); {
+		r, sz := utf8.DecodeRuneInString(sub[i:])
+		if r == '\\' && i+sz < len(sub) {
+			_, nsz := utf8.DecodeRuneInString(sub[i+sz:])
+			i += sz + nsz
+			lastEnd = i
+			continue
+		}
+		if !unicode.IsSpace(r) {
+			lastEnd = i + sz
+		}
+		i += sz
+	}
+	return sub[:lastEnd]
 }
 
 func unescapeMappingStr(s string) string {

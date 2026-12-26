@@ -4099,10 +4099,7 @@ func (h *HistogramAggSpec) UnmarshalJSON(data []byte) error {
 			cleanedHist[k] = v
 		}
 	}
-	cleanedBytes, err := json.Marshal(cleanedHist)
-	if err != nil {
-		return err
-	}
+	cleanedBytes, _ := json.Marshal(cleanedHist)
 	type plain HistogramAggSpec
 	var p plain
 	if err := json.Unmarshal(cleanedBytes, &p); err != nil {

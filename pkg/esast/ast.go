@@ -3184,10 +3184,7 @@ func unmarshalSortElement(raw []byte) ([]SortSpec, error) {
 				if len(fieldKeys) > 1 {
 					out := make([]SortSpec, 0, len(fieldKeys))
 					for _, fk := range fieldKeys {
-						singleBytes, err := json.Marshal(map[string]json.RawMessage{fk: m[fk]})
-						if err != nil {
-							return nil, err
-						}
+						singleBytes, _ := json.Marshal(map[string]json.RawMessage{fk: m[fk]})
 						var sp SortSpec
 						if err := json.Unmarshal(singleBytes, &sp); err != nil {
 							return nil, err

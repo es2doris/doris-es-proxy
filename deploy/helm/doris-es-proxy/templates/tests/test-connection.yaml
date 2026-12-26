@@ -32,10 +32,8 @@ metadata:
 spec:
   restartPolicy: Never
   activeDeadlineSeconds: 60
-  {{- if .Values.serviceAccount.create }}
-  serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . }}
-  {{- else if .Values.serviceAccount.name }}
-  serviceAccountName: {{ .Values.serviceAccount.name }}
+  {{- if or .Values.serviceAccount.create .Values.serviceAccount.name }}
+  serviceAccountName: {{ include "doris-es-proxy.serviceAccountName" . | quote }}
   {{- end }}
   automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken | default false }}
   {{- with .Values.imagePullSecrets }}

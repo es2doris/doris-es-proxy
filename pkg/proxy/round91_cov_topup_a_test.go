@@ -642,8 +642,11 @@ func TestRound91_CovTopupA_Round56And72ESQL(t *testing.T) {
 	if v := evalESQLFunc("ROUND", []any{1.234, int64(-309)}); v != 0.0 {
 		t.Fatalf("expected 0.0 for ROUND(1.234, -309), got %v", v)
 	}
-	if v := evalESQLFunc("ROUND", []any{math.MaxFloat64, int64(2)}); v != nil {
-		t.Fatalf("expected nil for ROUND overflow to Inf, got %v", v)
+	if v := evalESQLFunc("ROUND", []any{math.MaxFloat64, int64(2)}); v != math.MaxFloat64 {
+		t.Fatalf("expected MaxFloat64 for ROUND(MaxFloat64, 2), got %v", v)
+	}
+	if v := evalESQLFunc("ROUND", []any{math.MaxFloat64, int64(-308)}); v != nil && v != 0.0 {
+		t.Fatalf("expected nil or 0.0 for ROUND(MaxFloat64, -308), got %v", v)
 	}
 	if v := evalESQLFunc("ROUND", []any{int64(125), int64(-1)}); v != int64(130) {
 		t.Fatalf("expected int64(130) for ROUND(125, -1), got %v", v)

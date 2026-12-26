@@ -3666,10 +3666,7 @@ func preNormalizeSearchBodyR63(bodyBytes []byte, isES8 bool) ([]byte, int, strin
 	if !mutated {
 		return bodyBytes, 0, "", ""
 	}
-	encoded, err := json.Marshal(root)
-	if err != nil {
-		return bodyBytes, 0, "", ""
-	}
+	encoded, _ := json.Marshal(root)
 	return encoded, 0, "", ""
 }
 

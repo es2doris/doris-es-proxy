@@ -1184,14 +1184,14 @@ func TestRound67_SleepSubcommand(t *testing.T) {
 }
 
 func TestRound68_VersionAndNewServerFlagsValidation(t *testing.T) {
-	if version != "v0.48.0" {
-		t.Fatalf("expected version v0.48.0, got %q", version)
+	if version != "v0.49.0" {
+		t.Fatalf("expected version v0.49.0, got %q", version)
 	}
 	var verBuf bytes.Buffer
 	if err := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &verBuf, &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("version subcommand failed: %v", err)
 	}
-	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.48.0" {
+	if strings.TrimSpace(verBuf.String()) != "doris-es-proxy v0.49.0" {
 		t.Fatalf("unexpected version output: %q", verBuf.String())
 	}
 

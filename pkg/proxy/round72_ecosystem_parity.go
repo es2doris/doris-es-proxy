@@ -1478,7 +1478,6 @@ func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) 
 		return "", 0, fmt.Errorf("PPL query exceeds maximum pipeline stages (%d)", maxPPLStagesR74)
 	}
 	var outStages []string
-	pplOffset := 0
 	for idx, st := range stages {
 		st = strings.TrimSpace(st)
 		if st == "" {
@@ -1608,7 +1607,7 @@ func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) 
 	if len(outStages) == 0 {
 		return "", 0, fmt.Errorf("empty PPL query")
 	}
-	return strings.Join(outStages, " | "), pplOffset, nil
+	return strings.Join(outStages, " | "), 0, nil
 }
 
 func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Request, segs []string) {
@@ -1626,7 +1625,7 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		return
 	}
 	pplQuery, _ := body["query"].(string)
-	esqlQuery, pplOffset, err := translateOpenSearchPPLToESQLWithOffsetR88(pplQuery)
+	esqlQuery, _, err := translateOpenSearchPPLToESQLWithOffsetR88(pplQuery)
 	if err != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", err.Error())
 		return
@@ -1659,13 +1658,6 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		cols = []any{}
 	}
 	vals, _ := esqlResp["values"].([]any)
-	if pplOffset > 0 {
-		if pplOffset >= len(vals) {
-			vals = []any{}
-		} else {
-			vals = vals[pplOffset:]
-		}
-	}
 	if vals == nil {
 		vals = []any{}
 	}
@@ -1773,9 +1765,6 @@ func (s *Server) handleOpenSearchISMActionR72(w http.ResponseWriter, r *http.Req
 		targets = authTargets
 	}
 	s.mu.Lock()
-	if s.ismManagedIndices == nil {
-		s.ismManagedIndices = make(map[string]map[string]any)
-	}
 	updated := 0
 	var persisted map[string]map[string]any
 	for _, idxName := range targets {

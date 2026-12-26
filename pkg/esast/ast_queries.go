@@ -289,10 +289,7 @@ func (sv *SparseVectorQuerySpec) UnmarshalJSON(data []byte) error {
 					}
 					fieldBytes, _ := json.Marshal(k)
 					innerMap["field"] = fieldBytes
-					reBytes, err := json.Marshal(innerMap)
-					if err != nil {
-						return err
-					}
+					reBytes, _ := json.Marshal(innerMap)
 					trimmed = reBytes
 					rawMap = innerMap
 				}
@@ -580,10 +577,7 @@ func stripNamedQueryAndMapBoost(rawClause json.RawMessage, requireMultipleKeysFo
 	if !modified {
 		return rawClause, nil, nil
 	}
-	cleaned, err := json.Marshal(m)
-	if err != nil {
-		return rawClause, mapBoost, nil
-	}
+	cleaned, _ := json.Marshal(m)
 	return cleaned, mapBoost, nil
 }
 

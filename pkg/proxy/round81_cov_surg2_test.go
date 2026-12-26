@@ -1255,8 +1255,8 @@ func TestRound81S2_Round56_LifecycleGeoIPMLAndSecurity(t *testing.T) {
 	}
 	if v, tn := computeESQLAggregateWithSummaryR64("VALUES", "unknown_col", nil, map[string]string{}, esqlIndexFieldSummaryRound63{}); tn != "keyword" {
 		t.Fatalf("expected type keyword, got (%v, %s)", v, tn)
-	} else if vals, ok := v.([]any); !ok || len(vals) != 0 {
-		t.Fatalf("expected empty slice for VALUES on unknown_col, got %T %v", v, v)
+	} else if v != nil {
+		t.Fatalf("expected nil for VALUES on unknown_col, got %T %v", v, v)
 	}
 }
 

@@ -3353,9 +3353,13 @@ func (s *Server) checkDynamicRBACR67(w http.ResponseWriter, r *http.Request, p *
 	}
 	for _, tgt := range expandedNonAlias {
 		if !isTargetAuthorizedLocked(tgt) {
+			displayTarget := tgt
+			if hasWildcardOrAllTargetR82(rawTarget) || len(directTokens) > 0 {
+				displayTarget = rawTarget
+			}
 			s.mu.RUnlock()
 			writeESError(w, http.StatusForbidden, "security_exception",
-				fmt.Sprintf("action [indices:%s] is unauthorized for user [%s] on index [%s]", r.Method, p.username, tgt))
+				fmt.Sprintf("action [indices:%s] is unauthorized for user [%s] on index [%s]", r.Method, p.username, displayTarget))
 			return false
 		}
 	}
@@ -4793,7 +4797,7 @@ func zeroOutFLSDeniedAggNodeR69(node map[string]any) {
 			node["doc_count_error_upper_bound"] = 0
 		}
 	}
-	for _, mk := range []string{"value", "min", "max", "avg", "sum"} {
+	for _, mk := range []string{"value", "min", "max", "avg", "sum", "q1", "q2", "q3", "lower", "upper", "min_length", "max_length", "avg_length", "entropy", "sum_of_squares", "variance", "variance_population", "variance_sampling", "std_deviation", "std_deviation_population", "std_deviation_sampling"} {
 		if _, has := node[mk]; has {
 			node[mk] = nil
 		}
@@ -4801,8 +4805,17 @@ func zeroOutFLSDeniedAggNodeR69(node map[string]any) {
 	if _, has := node["count"]; has {
 		node["count"] = 0
 	}
+	if _, has := node["doc_count"]; has {
+		node["doc_count"] = 0
+	}
 	if _, has := node["values"]; has {
 		node["values"] = map[string]any{}
+	}
+	if _, has := node["distribution"]; has {
+		node["distribution"] = map[string]any{}
+	}
+	if _, has := node["fields"]; has {
+		node["fields"] = map[string]any{}
 	}
 	if _, has := node["top"]; has {
 		node["top"] = []any{}
@@ -4816,7 +4829,11 @@ func zeroOutFLSDeniedAggNodeR69(node map[string]any) {
 	delete(node, "avg_as_string")
 	delete(node, "sum_as_string")
 	delete(node, "bounds")
+	delete(node, "std_deviation_bounds")
 	delete(node, "location")
+	delete(node, "geometry")
+	delete(node, "properties")
+	delete(node, "type")
 	delete(node, "interval")
 }
 

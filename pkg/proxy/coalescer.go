@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 	"sync"
@@ -1808,24 +1809,67 @@ type QueryCacheDigestKeyR80 struct {
 	Valid           bool
 }
 
-// BuildKeyDigestForAuthWithParams precomputes the cache digest once for lookup + fill reuse.
+// BuildKeyDigestForAuthWithParams precomputes the cache digest once for lookup + fill reuse
+// by streaming key components directly into SHA-256 without allocating an intermediate full-key string.
 func (qc *QueryResultCache) BuildKeyDigestForAuthWithParams(
 	targets []string,
 	req *esast.SearchRequest,
 	authScope string,
 	urlParams url.Values,
 ) QueryCacheDigestKeyR80 {
-	if !qc.Enabled() {
+	if !qc.Enabled() || req == nil || req.PIT != nil {
 		return QueryCacheDigestKeyR80{}
 	}
 	epoch := qc.currentSecurityEpoch()
 	invGen := qc.invalidationGen.Load()
-	key, ok := buildQueryCacheKeyWithAuthAndParams(targets, req, authScope, epoch, urlParams)
-	if !ok {
+	reqBytes, err := json.Marshal(req)
+	if err != nil {
 		return QueryCacheDigestKeyR80{}
 	}
+	var afBytes []byte
+	checkBytes := reqBytes
+	if req.AliasFilter != nil {
+		afBytes, err = json.Marshal(req.AliasFilter)
+		if err != nil {
+			return QueryCacheDigestKeyR80{}
+		}
+		checkBytes = append(append([]byte(nil), reqBytes...), afBytes...)
+	}
+	if containsNowDateMath(req, checkBytes) {
+		return QueryCacheDigestKeyR80{}
+	}
+	h := sha256.New()
+	for i, tgt := range targets {
+		if i > 0 {
+			_, _ = h.Write([]byte{','})
+		}
+		_, _ = io.WriteString(h, tgt)
+	}
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(reqBytes)
+	if len(afBytes) > 0 {
+		_, _ = io.WriteString(h, "\x00af:")
+		_, _ = h.Write(afBytes)
+	}
+	if rt := strings.TrimSpace(req.Routing); rt != "" {
+		_, _ = io.WriteString(h, "\x00rt:")
+		_, _ = io.WriteString(h, rt)
+	}
+	if authScope != "" {
+		_, _ = io.WriteString(h, "\x00auth:")
+		_, _ = io.WriteString(h, authScope)
+	}
+	if epoch > 0 {
+		_, _ = fmt.Fprintf(h, "\x00se:%d", epoch)
+	}
+	if qp := formatResponseShapingQueryParamsForCacheR67(urlParams); qp != "" {
+		_, _ = io.WriteString(h, "\x00qp:")
+		_, _ = io.WriteString(h, qp)
+	}
+	var digest [32]byte
+	copy(digest[:], h.Sum(nil))
 	return QueryCacheDigestKeyR80{
-		Digest:          sha256.Sum256([]byte(key)),
+		Digest:          digest,
 		Epoch:           epoch,
 		InvalidationGen: invGen,
 		Valid:           true,

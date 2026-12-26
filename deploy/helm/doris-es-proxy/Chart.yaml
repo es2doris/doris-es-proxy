@@ -19,8 +19,8 @@ apiVersion: v2
 name: doris-es-proxy
 description: Stateless, wire-compatible Elasticsearch / OpenSearch REST & Query DSL proxy backed by Apache Doris
 type: application
-version: 0.48.0
-appVersion: "v0.48.0"
+version: 0.49.0
+appVersion: "v0.49.0"
 keywords:
   - apache-doris
   - elasticsearch

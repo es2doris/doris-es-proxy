@@ -734,7 +734,7 @@ func TestRound83TopupD_R63Wave3Polish(t *testing.T) {
 	var nilSrv *Server
 	nilSrv.cleanupWave3PolishStateR63()
 	nilSrv.clearWave3PolishIndexStateR63("idx")
-	if nilSrv.schemaNeedsWave3TokenEnrichmentR63("idx", &schema.IndexSchema{Fields: map[string]schema.FieldBinding{"a": {ESType: "text"}}}) {
+	if needs, _, _ := nilSrv.resolveWave3TokenConfigR92("idx", &schema.IndexSchema{Fields: map[string]schema.FieldBinding{"a": {ESType: "text"}}}); needs {
 		t.Fatal("expected false on nil server for non-annotated field")
 	}
 

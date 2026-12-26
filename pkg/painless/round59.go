@@ -1538,6 +1538,11 @@ func registerUserFuncRound59(budget *evalBudget, fn *painlessUserFunc) error {
 	if budget == nil || fn == nil {
 		return nil
 	}
+	for _, pName := range fn.paramNames {
+		if err := rejectInternalParamsKeyR87(pName, "bind parameter"); err != nil {
+			return err
+		}
+	}
 	arity := len(fn.paramNames)
 	if budget.userFuncOverloads == nil {
 		budget.userFuncOverloads = make(map[string]map[int]*painlessUserFunc)
@@ -1712,6 +1717,9 @@ func evalUserFuncCallRound59(fnName, argStr string, args []string, sourceMap, pa
 			"_source", "__raw_source", "_ingest", "doc",
 			"_ctx_id", "_ctx_index", "_ctx_routing", "_ctx_version", "_ctx_version_mutated",
 			"_ctx_op", "_ctx_now", "_now", "__readonly_ctx_meta",
+			"__disallow_update_create_op", "__forbid_metadata_routing", "__allow_create_op",
+			"__strict_doc_fields", "__strict_doc_mapping", "__disabled_doc_values",
+			"__disabled_fields_api", "__upsert_forbid_routing", "__upsert_insert_mode",
 		} {
 			if cv, exists := params[ctxKey]; exists {
 				fnParams[ctxKey] = cv
@@ -1730,6 +1738,9 @@ func evalUserFuncCallRound59(fnName, argStr string, args []string, sourceMap, pa
 	paramNamesSet := make(map[string]bool, len(fn.paramNames))
 	callerVarBindings := make(map[string]string, len(fn.paramNames))
 	for i, pName := range fn.paramNames {
+		if err := rejectInternalParamsKeyR87(pName, "bind parameter"); err != nil {
+			return nil, true, err
+		}
 		paramNamesSet[pName] = true
 		fnParams[pName] = argVals[i]
 		fnLocals[pName] = true
@@ -1818,6 +1829,9 @@ func evalUserFuncCallRound59(fnName, argStr string, args []string, sourceMap, pa
 			}
 		}
 		for _, metaKey := range []string{"_ctx_id", "_ctx_index", "_ctx_routing", "_ctx_version", "_ctx_version_mutated", "_ctx_op"} {
+			if paramNamesSet[metaKey] {
+				continue
+			}
 			if v, exists := fnParams[metaKey]; exists {
 				params[metaKey] = v
 			}

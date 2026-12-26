@@ -2746,15 +2746,16 @@ func floorAutoDateCandMillisR62Search(epochMs int64, cand autoDateIntervalR62Sea
 		dFloor := ((t.Day()-1)/cand.calDaysInMonth)*cand.calDaysInMonth + 1
 		return time.Date(t.Year(), t.Month(), dFloor, 0, 0, 0, 0, loc).UnixMilli()
 	}
-	if cand.fixedMs >= 86400000 && loc != time.UTC {
+	if cand.fixedMs <= 0 {
+		return epochMs
+	}
+	if loc != time.UTC {
 		_, offSec := time.UnixMilli(epochMs).In(loc).Zone()
 		offMs := int64(offSec) * 1000
 		shifted := epochMs + offMs
 		b := int64(math.Floor(float64(shifted)/float64(cand.fixedMs))) * cand.fixedMs
-		return b - offMs
-	}
-	if cand.fixedMs <= 0 {
-		return epochMs
+		wall := time.UnixMilli(b).UTC()
+		return time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), loc).UnixMilli()
 	}
 	return int64(math.Floor(float64(epochMs)/float64(cand.fixedMs))) * cand.fixedMs
 }
@@ -2782,6 +2783,11 @@ func stepAutoDateCandMillisR62Search(epochMs int64, cand autoDateIntervalR62Sear
 	}
 	if cand.fixedMs <= 0 {
 		return epochMs + 1000
+	}
+	if loc != time.UTC && cand.fixedMs >= 86400000 && cand.fixedMs%86400000 == 0 {
+		t := time.UnixMilli(epochMs).In(loc)
+		days := int(cand.fixedMs / 86400000)
+		return time.Date(t.Year(), t.Month(), t.Day()+days, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc).UnixMilli()
 	}
 	return epochMs + cand.fixedMs
 }

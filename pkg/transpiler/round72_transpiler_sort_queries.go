@@ -2665,8 +2665,12 @@ func (t *Transpiler) compileGeoShape(gs *esast.GeoShapeQuery, scoring bool, nctx
 					if top < bottom {
 						top, bottom = bottom, top
 					}
-					if rel == "CONTAINS" && b.ESType != "geo_shape" && (top != bottom || lon0 != lon1) {
-						return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+					if rel == "CONTAINS" && (top != bottom || lon0 != lon1) {
+						if b.ESType != "geo_shape" && b.ESType != "shape" {
+							return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+						}
+						w := t.compileExistsPredicate(gs.Field, nctx)
+						return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: scoreSQL}
 					}
 					if rel == "WITHIN" {
 						topStr := strconv.FormatFloat(top, 'f', -1, 64)
@@ -2748,8 +2752,7 @@ func (t *Transpiler) compileGeoShape(gs *esast.GeoShapeQuery, scoring bool, nctx
 		}
 	}
 
-	minLat, maxLat := 90.0, -90.0
-	minLon, maxLon := 180.0, -180.0
+	var minLat, maxLat, minLon, maxLon float64
 	hasCoords := false
 	var visitCoords func(v any)
 	visitCoords = func(v any) {
@@ -2758,7 +2761,12 @@ func (t *Transpiler) compileGeoShape(gs *esast.GeoShapeQuery, scoring bool, nctx
 			if len(arr) >= 2 {
 				if lon, ok1 := toFloat64ForGeo(arr[0]); ok1 {
 					if lat, ok2 := toFloat64ForGeo(arr[1]); ok2 {
-						hasCoords = true
+						if !hasCoords {
+							minLat, maxLat = lat, lat
+							minLon, maxLon = lon, lon
+							hasCoords = true
+							return
+						}
 						if lat < minLat {
 							minLat = lat
 						}
@@ -2783,7 +2791,11 @@ func (t *Transpiler) compileGeoShape(gs *esast.GeoShapeQuery, scoring bool, nctx
 	visitCoords(gs.Shape["coordinates"])
 	if hasCoords {
 		if rel == "CONTAINS" && (minLat != maxLat || minLon != maxLon) {
-			return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+			if b.ESType != "geo_shape" && b.ESType != "shape" {
+				return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+			}
+			w := t.compileExistsPredicate(gs.Field, nctx)
+			return CompiledQuery{WhereSQL: w, SafeWhereSQL: w, ScoreSQL: scoreSQL}
 		}
 		bp := t.compileGeoBoundingBox(&esast.GeoBoundingBoxQuery{
 			Field:  gs.Field,

@@ -4725,6 +4725,11 @@ func (s *Server) handleApplicationAPI(w http.ResponseWriter, r *http.Request, se
 				}
 			}
 			isCreateOnly := isTruthyBoolQueryParam(r, "create")
+			if isRestrictedSecurityIndexR69(appName) || (s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, appName, []string{"manage"})) {
+				writeESError(w, http.StatusForbidden, "security_exception",
+					fmt.Sprintf("action [indices:admin/search_application/put] is unauthorized for [%s]", appName))
+				return
+			}
 			s.mu.Lock()
 			if s.indices[appName] != nil || s.dataStreams[appName] != nil || (len(s.aliases[appName]) > 0 && s.searchApplications[appName] == nil) {
 				s.mu.Unlock()

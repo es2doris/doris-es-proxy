@@ -812,12 +812,6 @@ func (s *Server) handleSLMExecutePolicyRound57(w http.ResponseWriter, r *http.Re
 		includeGlobalState = false
 	}
 	s.mu.Lock()
-	if s.slmStats == nil {
-		s.slmStats = make(map[string]int64)
-	}
-	if s.slmPolicyStats == nil {
-		s.slmPolicyStats = make(map[string]map[string]int64)
-	}
 	if s.slmPolicyStats[policyID] == nil {
 		s.slmPolicyStats[policyID] = make(map[string]int64)
 	}

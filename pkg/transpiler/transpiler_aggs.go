@@ -2040,11 +2040,11 @@ func (t *Transpiler) appendAggBranches(
 					fromSource, rWhere, countExpr = compileHistogramRangeBucketSQLR65("`base_matched`", hArrExpr, "`_ht`", "`_helem`", hVal, fromLit, toLit)
 				} else if isArray {
 					isLargeIntArr := b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray)
-					elemExpr := "TRY_CAST(_x AS DOUBLE)"
+					elemExpr := "TRY_CAST(`_elem` AS DOUBLE)"
 					if b.ESType == "unsigned_long" || isLargeIntArr {
-						elemExpr = "TRY_CAST(_x AS LARGEINT)"
+						elemExpr = "TRY_CAST(`_elem` AS LARGEINT)"
 					} else if b.ESType == "date_nanos" {
-						elemExpr = "(TRY_CAST(_x AS DOUBLE) / 1000000.0)"
+						elemExpr = "(TRY_CAST(`_elem` AS DOUBLE) / 1000000.0)"
 					}
 					if rngSpec.Script != nil {
 						if scriptExpr, ok := t.compileMetricScriptExprWithOverride(rngSpec.Script, effRField, elemExpr, nil); ok {
@@ -2068,11 +2068,9 @@ func (t *Transpiler) appendAggBranches(
 							arrExpr = fmt.Sprintf("CASE WHEN `%s` IS NULL OR array_size(`%s`) = 0 THEN %s ELSE `%s` END", arrCol, arrCol, missArrLit, arrCol)
 						}
 					}
-					if len(elemConds) == 0 {
-						rWhere = fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) > 0)", arrExpr, arrExpr)
-					} else {
-						rWhere = fmt.Sprintf("array_exists(_x -> %s, %s)", strings.Join(elemConds, " AND "), arrExpr)
-					}
+					fromSource = appendLateralViewToFromClause(fromSource, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) `_t` AS `_elem`", arrExpr))
+					countExpr = "COUNT(DISTINCT `_id`)"
+					rWhere = strings.Join(append([]string{"`_elem` IS NOT NULL"}, elemConds...), " AND ")
 				} else {
 					col := t.sqlNumericColumnRef(effRField, nil)
 					if rngSpec.Missing != nil && effRField != "" {
@@ -2118,7 +2116,7 @@ func (t *Transpiler) appendAggBranches(
 				if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 					subFrom := fromSource
 					subWhere := rWhere
-					if isHistRange {
+					if isHistRange || isArray {
 						*subIdx++
 						dedupIdx := *subIdx
 						subFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, fromSource, rWhere, dedupIdx, dedupIdx, dedupIdx)
@@ -4353,12 +4351,15 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 					subFrom, rWhere, subCountExpr = compileHistogramRangeBucketSQLR65(fromClause, hArrExpr, subTableAlias, subElemAlias, hVal, fromLit, toLit)
 				} else if isArray || isNestedMultiVal {
+					*subIdx++
+					rTbl := fmt.Sprintf("`_rt_%d`", *subIdx)
+					rElem := fmt.Sprintf("`_relem_%d`", *subIdx)
 					isLargeIntArr := !isNestedMultiVal && b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray)
-					elemExpr := "TRY_CAST(_x AS DOUBLE)"
+					elemExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", rElem)
 					if b.ESType == "unsigned_long" || isLargeIntArr {
-						elemExpr = "TRY_CAST(_x AS LARGEINT)"
+						elemExpr = fmt.Sprintf("TRY_CAST(%s AS LARGEINT)", rElem)
 					} else if b.ESType == "date_nanos" {
-						elemExpr = "(TRY_CAST(_x AS DOUBLE) / 1000000.0)"
+						elemExpr = fmt.Sprintf("(TRY_CAST(%s AS DOUBLE) / 1000000.0)", rElem)
 					}
 					if rngSpec.Script != nil {
 						if scriptExpr, ok := t.compileMetricScriptExprWithOverride(rngSpec.Script, effRField, elemExpr, nil); ok {
@@ -4397,11 +4398,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 							}
 						}
 					}
-					if len(elemConds) == 0 {
-						rWhere = fmt.Sprintf("(%s IS NOT NULL AND array_size(%s) > 0)", arrExpr, arrExpr)
-					} else {
-						rWhere = fmt.Sprintf("array_exists(_x -> %s, %s)", strings.Join(elemConds, " AND "), arrExpr)
-					}
+					subFrom = appendLateralViewToFromClause(subFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", arrExpr, rTbl, rElem))
+					subCountExpr = "COUNT(DISTINCT `_id`)"
+					rWhere = strings.Join(append([]string{fmt.Sprintf("%s IS NOT NULL", rElem)}, elemConds...), " AND ")
 				} else {
 					col := t.sqlNumericColumnRef(effRField, nctx)
 					if rngSpec.Missing != nil && effRField != "" {
@@ -4446,7 +4445,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					nextKeyExpr := compKeyExpr
 					nextFrom := subFrom
 					nextWhere := subWhere
-					if isHistRange {
+					if isHistRange || isArray || isNestedMultiVal {
 						*subIdx++
 						dedupIdx := *subIdx
 						nextFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, compKeyExpr, dedupIdx, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
@@ -5515,12 +5514,12 @@ func typedEmptyArrayIfNullR91(b schema.FieldBinding, arrExpr string) string {
 func typedRangeMissingArraySQLR91(b schema.FieldBinding, isNestedMultiVal bool, valStr string, isUnsignedExact bool) string {
 	if !isNestedMultiVal && b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 		if isUnsignedExact {
-			return fmt.Sprintf("CAST([CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", valStr)
+			return fmt.Sprintf("CAST(ARRAY(CAST(%s AS LARGEINT)) AS ARRAY<LARGEINT>)", valStr)
 		}
-		return fmt.Sprintf("CAST([TRY_CAST(%s AS LARGEINT)] AS ARRAY<LARGEINT>)", valStr)
+		return fmt.Sprintf("CAST(ARRAY(TRY_CAST(%s AS LARGEINT)) AS ARRAY<LARGEINT>)", valStr)
 	}
 	if !isNestedMultiVal && b.DorisType == schema.DorisFloatArray {
-		return fmt.Sprintf("CAST([CAST(%s AS FLOAT)] AS ARRAY<FLOAT>)", valStr)
+		return fmt.Sprintf("CAST(ARRAY(CAST(%s AS FLOAT)) AS ARRAY<FLOAT>)", valStr)
 	}
 	return fmt.Sprintf("CAST([%s] AS ARRAY<STRING>)", quoteStr(valStr))
 }

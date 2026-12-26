@@ -175,8 +175,8 @@ func TestRound91_RangeAggPromotedArrayTypedSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSearchPlan: %v", err)
 	}
-	if !strings.Contains(plan.AggsSQL, "TRY_CAST(_x AS LARGEINT)") {
-		t.Fatalf("expected TRY_CAST(_x AS LARGEINT) for unsigned_long array range, got:\n%s", plan.AggsSQL)
+	if !strings.Contains(plan.AggsSQL, "TRY_CAST(`_elem` AS LARGEINT)") {
+		t.Fatalf("expected TRY_CAST(`_elem` AS LARGEINT) for unsigned_long array range, got:\n%s", plan.AggsSQL)
 	}
 	if !strings.Contains(plan.AggsSQL, "CAST(['5'] AS ARRAY<STRING>)") {
 		t.Fatalf("expected CAST(['5'] AS ARRAY<STRING>) for ARRAY<STRING> missing, got:\n%s", plan.AggsSQL)

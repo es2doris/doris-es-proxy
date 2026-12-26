@@ -110,10 +110,10 @@ func TestRound91_CovTopup_PriorityAggsHelpersAndComposite(t *testing.T) {
 
 	// transpiler_aggs.go L5512 & L5514-5516: typedRangeMissingArraySQLR91 branches.
 	largeIntArrB := schema.FieldBinding{Kind: schema.StoragePromotedArray, DorisType: schema.DorisLargeIntArray}
-	if got := typedRangeMissingArraySQLR91(largeIntArrB, false, "42", false); got != "CAST([TRY_CAST(42 AS LARGEINT)] AS ARRAY<LARGEINT>)" {
+	if got := typedRangeMissingArraySQLR91(largeIntArrB, false, "42", false); got != "CAST(ARRAY(TRY_CAST(42 AS LARGEINT)) AS ARRAY<LARGEINT>)" {
 		t.Fatalf("unexpected non-exact LARGEINT missing array SQL: %s", got)
 	}
-	if got := typedRangeMissingArraySQLR91(floatArrB, false, "1.5", false); got != "CAST([CAST(1.5 AS FLOAT)] AS ARRAY<FLOAT>)" {
+	if got := typedRangeMissingArraySQLR91(floatArrB, false, "1.5", false); got != "CAST(ARRAY(CAST(1.5 AS FLOAT)) AS ARRAY<FLOAT>)" {
 		t.Fatalf("unexpected FLOAT missing array SQL: %s", got)
 	}
 

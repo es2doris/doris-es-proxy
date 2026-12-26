@@ -75,6 +75,9 @@ type ExecutionPlan struct {
 	// CollapseMaxScoreSQL computes the pre-collapse `MAX(_score) AS _overall_max_score` without altering
 	// `HitsSQL`'s 5-column projection expected by backend row scanners.
 	CollapseMaxScoreSQL string
+	// TotalCountSQL computes the exact total matching row count when native Doris `score()` pushdown
+	// omits `COUNT(*) OVER()` from `HitsSQL` (`track_total_hits` enabled and no `AggsSQL` is generated).
+	TotalCountSQL string
 }
 
 // BM25FieldTermStats provides corpus-wide field statistics (`TotalDocs`, `AvgDL`, and per-term `TermDocFreq`)
@@ -987,6 +990,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	}
 
 	plan := &ExecutionPlan{}
+	var flatTotalHitsExpr string
 	if size > 0 {
 		scoreExpr := mainQ.ScoreSQL
 		useDorisScore := !t.activeHasKNN && !t.activeHasRescoreOrMinScore && len(req.KNN) == 0 && len(req.Rescore) == 0 && mainQ.UsesFulltextMatch &&
@@ -1112,7 +1116,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 			)
 		} else {
 			whereClause := fmt.Sprintf("`__DORIS_DELETE_SIGN__` = 0 AND (%s) AND (%s)", mainQ.WhereSQL, postFilterSQL)
-			flatTotalHitsExpr := totalHitsExpr
+			flatTotalHitsExpr = totalHitsExpr
 			hitsOrderBy := orderBy
 			if useDorisScore {
 				// Doris 4.1 Nereids rejects `COUNT(*) OVER()` in the same SELECT block as native `score()`,
@@ -1150,6 +1154,9 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	t.validateRound62AggTree(aggs, nil, nil)
 	if len(aggs) > 0 || size == 0 {
 		plan.AggsSQL = t.buildAggsCTESQL(mainQ.WhereSQL, userWhere, aliasWhere, postFilterSafeSQL, aggs)
+	}
+	if plan.AggsSQL == "" && req.ShouldTrackTotalHits() && flatTotalHitsExpr == "CAST(-1 AS BIGINT) AS `_total_hits`" {
+		plan.TotalCountSQL = t.buildAggsCTESQL(mainQ.WhereSQL, userWhere, aliasWhere, postFilterSafeSQL, nil)
 	}
 
 	if len(t.unindexedFields) > 0 {
@@ -1361,11 +1368,33 @@ func fieldEntryHasCaretBoostR85(fields []string) bool {
 	return false
 }
 
-func QueryCanUseNativeDorisScoreForSchemaR88(req *esast.SearchRequest, idxSchema *schema.IndexSchema) bool {
+// QueryCanUseNativeDorisScoreForSchemaWithRTR93 returns true when the request can use
+// Doris 4.1 native `score()` pushdown under `idxSchema` and the effective runtime mappings
+// (merging `runtimeMappings` with request-level `req.RuntimeMappings`, where request-level wins).
+func QueryCanUseNativeDorisScoreForSchemaWithRTR93(req *esast.SearchRequest, idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty) bool {
 	if idxSchema == nil || !QueryCanUseNativeDorisScoreR86(req) {
 		return false
 	}
-	return querySupportsNativeDorisScoreForSchemaWithRTR89(req.Query, idxSchema, req.RuntimeMappings)
+	effRT := runtimeMappings
+	if len(req.RuntimeMappings) > 0 {
+		if len(effRT) == 0 {
+			effRT = req.RuntimeMappings
+		} else {
+			merged := make(map[string]esast.FieldProperty, len(effRT)+len(req.RuntimeMappings))
+			for k, v := range effRT {
+				merged[k] = v
+			}
+			for k, v := range req.RuntimeMappings {
+				merged[k] = v
+			}
+			effRT = merged
+		}
+	}
+	return querySupportsNativeDorisScoreForSchemaWithRTR89(req.Query, idxSchema, effRT)
+}
+
+func QueryCanUseNativeDorisScoreForSchemaR88(req *esast.SearchRequest, idxSchema *schema.IndexSchema) bool {
+	return QueryCanUseNativeDorisScoreForSchemaWithRTR93(req, idxSchema, nil)
 }
 
 func hasNonZeroFuzzinessR88(f any) bool {

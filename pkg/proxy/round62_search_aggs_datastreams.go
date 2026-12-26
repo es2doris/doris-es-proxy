@@ -1617,19 +1617,20 @@ func (s *Server) handleRolloverR62Search(w http.ResponseWriter, r *http.Request)
 		if fsMap, okFS := curDS["failure_store"].(map[string]any); okFS {
 			fsIndices, _ = fsMap["indices"].([]any)
 		}
+		fsLen := len(fsIndices)
+		oldFS := "_none_"
+		if fsLen > 0 {
+			if m, okM := fsIndices[fsLen-1].(map[string]any); okM {
+				oldFS, _ = m["index_name"].(string)
+			}
+		}
 		curGen, _ := toInt64(curDS["generation"])
 		s.mu.RUnlock()
 
-		if len(fsIndices) == 0 && len(reqBody.Conditions) > 0 {
+		if fsLen == 0 && len(reqBody.Conditions) > 0 {
 			writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
 				"Rolling over/initializing an empty failure store is only supported without conditions.")
 			return
-		}
-		oldFS := "_none_"
-		if len(fsIndices) > 0 {
-			if m, okM := fsIndices[len(fsIndices)-1].(map[string]any); okM {
-				oldFS, _ = m["index_name"].(string)
-			}
 		}
 		if lazyFlag {
 			if len(reqBody.Conditions) > 0 {

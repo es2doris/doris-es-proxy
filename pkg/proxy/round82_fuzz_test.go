@@ -21,6 +21,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
@@ -120,7 +121,17 @@ func FuzzRound82_ESQLAndSQL3VL(f *testing.F) {
 		} else {
 			row["n"] = n
 		}
-		_ = evalESQLCond(expr, row)
+		r1 := evalESQLCond(expr, row)
+		r2 := evalESQLCond(expr, row)
+		if r1 != r2 {
+			t.Fatalf("non-deterministic evalESQLCond for %q: %v vs %v", expr, r1, r2)
+		}
+		if row["msg"] != msg {
+			t.Fatalf("evalESQLCond mutated row[msg] for %q", expr)
+		}
+		if !isNull && row["n"] != n {
+			t.Fatalf("evalESQLCond mutated row[n] for %q", expr)
+		}
 	})
 }
 
@@ -156,7 +167,23 @@ func FuzzRound82_PPLWhereAndInjectHitsWindow(f *testing.F) {
 		if len(sql) > 512 {
 			sql = sql[:512]
 		}
-		_ = rewritePPLWhereR73(ppl)
-		_, _ = injectHitsSelectColumns(sql, true, true)
+		p1 := rewritePPLWhereR73(ppl)
+		p2 := rewritePPLWhereR73(ppl)
+		if p1 != p2 {
+			t.Fatalf("non-deterministic rewritePPLWhereR73 for %q: %q vs %q", ppl, p1, p2)
+		}
+		if strings.Count(ppl, "'")%2 == 0 && strings.Count(p1, "'")%2 != 0 {
+			t.Fatalf("rewritePPLWhereR73 broke single-quote parity for %q -> %q", ppl, p1)
+		}
+		if out, ok := injectHitsSelectColumns(sql, true, true); ok {
+			if out == "" ||
+				(strings.Contains(sql, "`_id`") && !strings.Contains(out, "`_id`")) ||
+				(strings.Contains(sql, "`_score`") && !strings.Contains(out, "`_score`")) {
+				t.Fatalf("injectHitsSelectColumns dropped required columns for %q -> %q", sql, out)
+			}
+			if strings.Count(sql, "(") == strings.Count(sql, ")") && strings.Count(out, "(") != strings.Count(out, ")") {
+				t.Fatalf("injectHitsSelectColumns broke paren balance for %q -> %q", sql, out)
+			}
+		}
 	})
 }
