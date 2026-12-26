@@ -68,7 +68,6 @@ func setupLiveR94Proxy(t *testing.T) (*httptest.Server, *proxy.Server, *sql.DB, 
 		Timeout:        30 * time.Second,
 	})
 	backend := proxy.NewDorisSQLBackend(db, slClient)
-	backend.SetLogSQL(true)
 	srv := proxy.NewServer(dbName, backend, transpiler.TranspilerOptions{
 		ES8Compat:           true,
 		UseDoris4SearchFunc: true,
@@ -188,6 +187,13 @@ func TestLiveApacheDoris_Round94_NestedMultiValRangeSubAggAndUnitSepTerms_E2E(t 
 	nestedAgg := `{"size":0,"aggs":{"items":{"nested":{"path":"items"},"aggs":{"by_kind":{"terms":{"field":"items.kind"},"aggs":{"p":{"range":{"field":"items.prices","ranges":[{"to":20},{"from":20}]}}}}}}}}`
 	if code, raw := doReq(http.MethodPost, "/r94_nested/_search", nestedAgg); code != http.StatusOK || !strings.Contains(raw, `"paper"`) {
 		t.Fatalf("nested multi-val range sub-agg failed: %d %s", code, raw)
+	}
+
+	// Apache Doris 4.1.3 Stream Load Format:json strips the backslash from \u001f inside
+	// ARRAY<STRING> elements (storing "au001fb" instead of 0x1f), so seed the exact 0x1f
+	// byte directly via Doris SQL to verify unit-separator terms transpilation end-to-end.
+	if _, err := db.ExecContext(context.Background(), "UPDATE `"+dbName+"`.`r94_nested` SET `f__arr__tags` = ARRAY(CONCAT('a', CHAR(31), 'b'), 'c') WHERE `_id` = '1'"); err != nil {
+		t.Fatalf("seed literal 0x1f element via Doris SQL failed: %v", err)
 	}
 
 	// Terms query containing \x1f unit-separator character must compile and match accurately.
