@@ -166,3 +166,70 @@ func TestRound95_Doris41_StreamLoadTransientCodesAndEmptyExistingStatus(t *testi
 		t.Fatalf("expected retry + empty ExistingJobStatus poll to succeed, got %v", err)
 	}
 }
+
+func TestRound95_Doris41_NestedMultiValRangeSubAggDedup(t *testing.T) {
+	t.Parallel()
+	srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+	defer func() { _ = srv.Close(context.Background()) }()
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	mapping := `{
+		"mappings": {
+			"properties": {
+				"items": {
+					"type": "nested",
+					"properties": {
+						"kind": {"type": "keyword"},
+						"prices": {"type": "long"},
+						"alt_price": {"type": "long", "copy_to": "items.prices"},
+						"qty": {"type": "long"}
+					}
+				}
+			}
+		}
+	}`
+	if rec := do(http.MethodPut, "/r95_nmv", mapping); rec.Code != http.StatusOK {
+		t.Fatalf("PUT /r95_nmv failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodPut, "/r95_nmv/_doc/1?refresh=true", `{"items":[{"kind":"paper","prices":[5,10],"qty":3}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT doc 1 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	nestedAgg := `{"size":0,"aggs":{"items":{"nested":{"path":"items"},"aggs":{"p":{"range":{"field":"items.prices","ranges":[{"to":20},{"from":20}]},"aggs":{"qsum":{"sum":{"field":"items.qty"}},"by_kind":{"terms":{"field":"items.kind"}}}}}}}}`
+	rec := do(http.MethodPost, "/r95_nmv/_search", nestedAgg)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("nested multi-val range sub-agg failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("unmarshal nested agg: %v raw=%s", err, rec.Body.String())
+	}
+	aggs, _ := parsed["aggregations"].(map[string]any)
+	items, _ := aggs["items"].(map[string]any)
+	pAgg, _ := items["p"].(map[string]any)
+	buckets, _ := pAgg["buckets"].([]any)
+	if len(buckets) == 0 {
+		t.Fatalf("expected range buckets, raw=%s", rec.Body.String())
+	}
+	b0, _ := buckets[0].(map[string]any)
+	if dc, _ := b0["doc_count"].(float64); dc != 1 {
+		t.Fatalf("expected doc_count=1, got %v raw=%s", dc, rec.Body.String())
+	}
+	qsum, _ := b0["qsum"].(map[string]any)
+	if qv, _ := qsum["value"].(float64); qv != 3 {
+		t.Fatalf("expected sum(items.qty)=3 (no double-count), got %v raw=%s", qv, rec.Body.String())
+	}
+	byKind, _ := b0["by_kind"].(map[string]any)
+	kBuckets, _ := byKind["buckets"].([]any)
+	if len(kBuckets) != 1 {
+		t.Fatalf("expected 1 kind bucket, got %d raw=%s", len(kBuckets), rec.Body.String())
+	}
+	kb0, _ := kBuckets[0].(map[string]any)
+	if kdc, _ := kb0["doc_count"].(float64); kdc != 1 {
+		t.Fatalf("expected kind doc_count=1 (no double-count), got %v raw=%s", kdc, rec.Body.String())
+	}
+}

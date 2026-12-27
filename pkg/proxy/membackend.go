@@ -2810,7 +2810,7 @@ func sortRowsByOrderClause(rows []map[string]any, orderByClause string) {
 
 var (
 	reCaseWhenExplodeCol = regexp.MustCompile("^CASE WHEN `([^`]+)` IS NULL.+END$")
-	reDedupSelectInner   = regexp.MustCompile("^SELECT DISTINCT (?:`base_matched`\\.)?`_id` AS `_rn_id(?:_\\d+)?`, (.+?) AS `(_rn_bkey(?:_\\d+)?)` FROM (.+)$")
+	reDedupSelectInner   = regexp.MustCompile("^SELECT DISTINCT (?:`base_matched`\\.)?`_id` AS `_rn_id(?:_\\d+)?`, (.+?) AS `(_rn_bkey(?:_\\d+)?)`((?:,\\s*`[^`]+`)*) FROM (.+)$")
 	reDedupJoinTail      = regexp.MustCompile("^\\s*`_rn_dedup(?:_\\d+)?` ON `base_matched`\\.`_id` = `_rn_dedup(?:_\\d+)?`\\.`_rn_id(?:_\\d+)?`(.*)$")
 )
 
@@ -2963,9 +2963,14 @@ func combineJoinLateralTails(prefixLateral, afterJoinTail string) string {
 }
 
 func parseLeadingDedupJoin(fromClause string) (innerBucketExpr, bkeyAlias, innerFrom, innerWhere, tailFrom string, ok bool) {
+	innerBucketExpr, bkeyAlias, _, innerFrom, innerWhere, tailFrom, ok = parseLeadingDedupJoinWithExtraR95(fromClause)
+	return innerBucketExpr, bkeyAlias, innerFrom, innerWhere, tailFrom, ok
+}
+
+func parseLeadingDedupJoinWithExtraR95(fromClause string) (innerBucketExpr, bkeyAlias string, extraCols []string, innerFrom, innerWhere, tailFrom string, ok bool) {
 	trimmed, prefixLateral, openIdx, found := findLeadingBaseMatchedInnerJoin(fromClause)
 	if !found {
-		return "", "", "", "", "", false
+		return "", "", nil, "", "", "", false
 	}
 	depth := 0
 	inSingleQuote := false
@@ -2990,22 +2995,30 @@ func parseLeadingDedupJoin(fromClause string) (innerBucketExpr, bkeyAlias, inner
 		}
 	}
 	if closeIdx <= openIdx {
-		return "", "", "", "", "", false
+		return "", "", nil, "", "", "", false
 	}
 	subquery := trimmed[openIdx+1 : closeIdx]
 	afterParen := trimmed[closeIdx+1:]
 	tm := reDedupJoinTail.FindStringSubmatch(afterParen)
 	if tm == nil {
-		return "", "", "", "", "", false
+		return "", "", nil, "", "", "", false
 	}
 	tailFrom = combineJoinLateralTails(prefixLateral, tm[1])
 	sm := reDedupSelectInner.FindStringSubmatch(subquery)
 	if sm == nil {
-		return "", "", "", "", "", false
+		return "", "", nil, "", "", "", false
 	}
 	innerBucketExpr = sm[1]
 	bkeyAlias = sm[2]
-	fromAndWhere := sm[3]
+	if rawExtra := strings.TrimSpace(sm[3]); rawExtra != "" {
+		for _, tok := range strings.Split(rawExtra, ",") {
+			col := strings.Trim(strings.TrimSpace(tok), "`")
+			if col != "" {
+				extraCols = append(extraCols, col)
+			}
+		}
+	}
+	fromAndWhere := sm[4]
 	// Find top-level " WHERE " in fromAndWhere
 	wDepth := 0
 	wQuote := false
@@ -3039,12 +3052,12 @@ func parseLeadingDedupJoin(fromClause string) (innerBucketExpr, bkeyAlias, inner
 		innerFrom = strings.TrimSpace(fromAndWhere[:wherePos])
 		innerWhere = strings.TrimSpace(fromAndWhere[wherePos+7:])
 	}
-	return innerBucketExpr, bkeyAlias, innerFrom, innerWhere, tailFrom, true
+	return innerBucketExpr, bkeyAlias, extraCols, innerFrom, innerWhere, tailFrom, true
 }
 
 func expandFromClauseRows(baseRows []map[string]any, fromClause, whereClause string) []map[string]any {
 	currRows := baseRows
-	if innerBucketExpr, bkeyAlias, innerFrom, innerWhere, tailFrom, ok := parseLeadingDedupJoin(fromClause); ok {
+	if innerBucketExpr, bkeyAlias, extraCols, innerFrom, innerWhere, tailFrom, ok := parseLeadingDedupJoinWithExtraR95(fromClause); ok {
 		innerRows := expandFromClauseRows(baseRows, innerFrom, innerWhere)
 		baseByID := make(map[string]map[string]any, len(baseRows))
 		for _, r := range baseRows {
@@ -3059,14 +3072,20 @@ func expandFromClauseRows(baseRows []map[string]any, fromClause, whereClause str
 				continue
 			}
 			pairKey := idStr + "\x00" + bKey
+			for _, col := range extraCols {
+				pairKey += "\x00" + fmt.Sprintf("%v", r[col])
+			}
 			if seen[pairKey] {
 				continue
 			}
 			seen[pairKey] = true
 			if orig, ok := baseByID[idStr]; ok {
-				cp := make(map[string]any, len(orig)+2)
+				cp := make(map[string]any, len(orig)+2+len(extraCols))
 				for k, v := range orig {
 					cp[k] = v
+				}
+				for _, col := range extraCols {
+					cp[col] = r[col]
 				}
 				cp[bkeyAlias] = bKey
 				cp["_rn_bkey"] = bKey

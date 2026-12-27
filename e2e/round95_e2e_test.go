@@ -151,6 +151,7 @@ func TestLiveApacheDoris_Round95_SparseVectorFulltextFilterAndNestedMultiValSubA
 					"properties": {
 						"kind": {"type": "keyword"},
 						"prices": {"type": "long"},
+						"alt_price": {"type": "long", "copy_to": "items.prices"},
 						"qty": {"type": "long"}
 					}
 				}
