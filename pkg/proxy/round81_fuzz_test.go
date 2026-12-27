@@ -175,6 +175,7 @@ func FuzzRound81DorisBackendParsersAndTimeoutHint(f *testing.F) {
 	f.Add("SELECT `_id` FROM `es_db`.`tbl` WHERE 'array_exists(_x -> _x)' = 'x'", "", false, true)
 	f.Add("ⱥFROM `a`.`b`", "", true, true)
 	f.Add("WITH `c` AS (SELECT 'ﬀ') SELECT `_id` FROM `es_db`.`tbl`", "", true, true)
+	f.Add("WITH `base_matched` AS (\")\nFROM `base_matched`->FROM `base_matched`", "", true, false)
 
 	f.Fuzz(func(t *testing.T, sqlStr, errMsg string, incRaw, incRouting bool) {
 		if len(sqlStr) > 2048 || len(errMsg) > 512 {
@@ -188,10 +189,14 @@ func FuzzRound81DorisBackendParsersAndTimeoutHint(f *testing.F) {
 		inlined := inlineBaseMatchedCTEIfLambdaR94(sqlStr)
 		const ctePrefix = "WITH `base_matched` AS ("
 		if strings.HasPrefix(sqlStr, ctePrefix) {
-			if nl := strings.IndexByte(sqlStr, '\n'); nl > len(ctePrefix) && strings.HasSuffix(sqlStr[:nl], ")") {
+			if nl := strings.IndexByte(sqlStr, '\n'); nl > len(ctePrefix)+1 && strings.HasSuffix(sqlStr[:nl], ")") {
+				inner := sqlStr[len(ctePrefix) : nl-1]
 				body := sqlStr[nl+1:]
-				if hasLambdaArrowOutsideLiteralsR94(body) && strings.Count(body, "FROM `base_matched`") >= 2 && strings.HasPrefix(inlined, ctePrefix) {
-					t.Fatalf("CTE lambda not inlined: in=%q out=%q", sqlStr, inlined)
+				if !strings.ContainsAny(inner, "'\"`()") && !strings.HasPrefix(body, ctePrefix) && hasLambdaArrowOutsideLiteralsR94(body) {
+					_, fromCount := replaceFromBaseMatchedOutsideLiteralsR95(body, inner)
+					if fromCount >= 1 && strings.HasPrefix(inlined, ctePrefix) {
+						t.Fatalf("CTE lambda not inlined: in=%q out=%q", sqlStr, inlined)
+					}
 				}
 			}
 		}
