@@ -1662,9 +1662,9 @@ func TestRound68Top2_Painless_Round54To59Helpers(t *testing.T) {
 	_, _ = parseISO8601DurationStrictPainless("INVALID")
 
 	// 3. round57.go & round58.go & round59.go
-	_, _ = evalCompoundAssignRound57Painless(int64(10), int64(3), "-=", "a", "3", "int", map[string]any{})
-	_, _ = evalCompoundAssignRound57Painless(int64(10), int64(3), "*=", "a", "3", "int", map[string]any{})
-	_, _ = evalCompoundAssignRound57Painless(int64(10), int64(2), "/=", "a", "2", "int", map[string]any{})
+	_, _ = evalCompoundAssignRound57Painless(int64(10), int64(3), "-=", "a", "3", "int", nil, map[string]any{}, 0)
+	_, _ = evalCompoundAssignRound57Painless(int64(10), int64(3), "*=", "a", "3", "int", nil, map[string]any{}, 0)
+	_, _ = evalCompoundAssignRound57Painless(int64(10), int64(2), "/=", "a", "2", "int", nil, map[string]any{}, 0)
 	_, _, _ = evalMathExactOrFloorRound57Painless("Math.floorDiv", []string{"1"}, nil, nil, 0)
 	_, _, _ = evalMathExactOrFloorRound57Painless("Math.floorDiv", []string{"1", "0"}, nil, nil, 0)
 	_, _, _ = evalMathExactOrFloorRound57Painless("Math.addExact", []string{"1"}, nil, nil, 0)

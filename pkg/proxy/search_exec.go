@@ -3559,10 +3559,31 @@ func (s *Server) executeSearchRequest(
 		}
 		return nil
 	}
-	if req != nil && req.Highlight != nil && len(allHits) > 0 {
+	redactHitsForFLS := func(in []HitRow) []HitRow {
+		if len(flsRules) == 0 || len(in) == 0 {
+			return in
+		}
+		out := make([]HitRow, len(in))
+		for i, h := range in {
+			cp := h
+			hIdx := cp.Index
+			if hIdx == "" {
+				hIdx = primaryIndex
+			}
+			if len(cp.Source) > 0 {
+				cp.Source = s.applyFLSToRawDocBytesR68(dlsHTTPReq, hIdx, cp.Source)
+			}
+			if len(cp.RawSource) > 0 {
+				cp.RawSource = s.applyFLSToRawDocBytesR68(dlsHTTPReq, hIdx, cp.RawSource)
+			}
+			out[i] = cp
+		}
+		return out
+	}
+	if effReqForMulti != nil && effReqForMulti.Highlight != nil && len(allHits) > 0 {
 		hlGlobalLim := 1000000
-		if req.Highlight.MaxAnalyzedOffset != nil && *req.Highlight.MaxAnalyzedOffset > 0 && *req.Highlight.MaxAnalyzedOffset < hlGlobalLim {
-			hlGlobalLim = *req.Highlight.MaxAnalyzedOffset
+		if effReqForMulti.Highlight.MaxAnalyzedOffset != nil && *effReqForMulti.Highlight.MaxAnalyzedOffset > 0 && *effReqForMulti.Highlight.MaxAnalyzedOffset < hlGlobalLim {
+			hlGlobalLim = *effReqForMulti.Highlight.MaxAnalyzedOffset
 		}
 		for _, h := range allHits {
 			hIdx := h.Index
@@ -3593,34 +3614,12 @@ func (s *Server) executeSearchRequest(
 			if docMap == nil {
 				docMap = map[string]any{}
 			}
+			if len(flsRules) > 0 {
+				docMap = redactDocMapForFLSR70(docMap, hIdx, targets, flsRules)
+			}
 			docMap["__meta_id"] = h.ID
-			if _, hlSt, hlType, hlReason := checkHighlightDocMaxAnalyzedOffsetR61Search(docMap, req, hSchema, idxMaxOffset); hlSt != 0 {
+			if _, hlSt, hlType, hlReason := checkHighlightDocMaxAnalyzedOffsetR61Search(docMap, effReqForMulti, hSchema, idxMaxOffset); hlSt != 0 {
 				return nil, hlSt, "search_phase_execution_exception", "all_shards_failed|" + hlType + "|" + hlReason
-			}
-		}
-	}
-	var precomputedFields []map[string][]any
-	if req != nil && (len(req.Fields) > 0 || len(req.DocvalueFields) > 0) {
-		if len(allHits) == 0 {
-			if _, fSt, fType, fReason := extractUnifiedFieldsR61Search(HitRow{Index: primaryIndex, SearchScope: searchScope}, primaryIndex, req, primarySchema, nil); fSt != 0 {
-				return nil, fSt, "search_phase_execution_exception", "all_shards_failed|" + fType + "|" + fReason
-			}
-		} else {
-			precomputedFields = make([]map[string][]any, len(allHits))
-			for i, h := range allHits {
-				hIdx := h.Index
-				if hIdx == "" {
-					hIdx = primaryIndex
-				}
-				hSchema := schemasByIndex[hIdx]
-				if hSchema == nil {
-					hSchema = primarySchema
-				}
-				fm, fSt, fType, fReason := extractUnifiedFieldsR61Search(h, hIdx, req, hSchema, nil)
-				if fSt != 0 {
-					return nil, fSt, "search_phase_execution_exception", "all_shards_failed|" + fType + "|" + fReason
-				}
-				precomputedFields[i] = fm
 			}
 		}
 	}
@@ -3658,24 +3657,70 @@ func (s *Server) executeSearchRequest(
 			allHits[i].Source = reconstructHitSyntheticSourceR61Search(allHits[i].Source, hSchema)
 		}
 	}
+	computePrecomputedFields := func(targetHits []HitRow) ([]map[string][]any, int, string, string) {
+		if effReqForMulti == nil || (len(effReqForMulti.Fields) == 0 && len(effReqForMulti.DocvalueFields) == 0) {
+			return nil, 0, "", ""
+		}
+		if len(targetHits) == 0 {
+			if _, fSt, fType, fReason := extractUnifiedFieldsR61Search(HitRow{Index: primaryIndex, SearchScope: searchScope}, primaryIndex, effReqForMulti, primarySchema, nil); fSt != 0 {
+				return nil, fSt, "search_phase_execution_exception", "all_shards_failed|" + fType + "|" + fReason
+			}
+			return nil, 0, "", ""
+		}
+		out := make([]map[string][]any, len(targetHits))
+		for i, h := range targetHits {
+			hIdx := h.Index
+			if hIdx == "" {
+				hIdx = primaryIndex
+			}
+			hSchema := schemasByIndex[hIdx]
+			if hSchema == nil {
+				hSchema = primarySchema
+			}
+			hEval := h
+			if len(flsRules) > 0 {
+				if len(hEval.Source) > 0 {
+					hEval.Source = s.applyFLSToRawDocBytesR68(dlsHTTPReq, hIdx, hEval.Source)
+				}
+				if len(hEval.RawSource) > 0 {
+					hEval.RawSource = s.applyFLSToRawDocBytesR68(dlsHTTPReq, hIdx, hEval.RawSource)
+				}
+			}
+			fm, fSt, fType, fReason := extractUnifiedFieldsR61Search(hEval, hIdx, effReqForMulti, hSchema, nil)
+			if fSt != 0 {
+				return nil, fSt, "search_phase_execution_exception", "all_shards_failed|" + fType + "|" + fReason
+			}
+			out[i] = fm
+		}
+		return out, 0, "", ""
+	}
+	precomputedFields, pfSt, pfType, pfReason := computePrecomputedFields(allHits)
+	if pfSt != 0 {
+		return nil, pfSt, pfType, pfReason
+	}
 
-	if req != nil && len(req.EffectiveAggs()) > 0 {
+	effAggsForEval := effReqForMulti.EffectiveAggs()
+	flsRedactedFetchedHits := allFetchedHits
+	if len(flsRules) > 0 && effReqForMulti != nil && len(effAggsForEval) > 0 {
+		flsRedactedFetchedHits = redactHitsForFLS(allFetchedHits)
+	}
+	if effReqForMulti != nil && len(effAggsForEval) > 0 {
 		if len(targets) > 1 {
-			allAggRows = recomputeMultiIndexMatrixStatsRowsWave3R63(s, req.EffectiveAggs(), allFetchedHits, schemasByIndex, primarySchema, allAggRows)
-			allAggRows = recomputeMultiIndexSpatialAggsR64(req.EffectiveAggs(), allFetchedHits, schemasByIndex, primarySchema, allAggRows)
-			allAggRows = recomputeMultiIndexMultiTermsR65(req.EffectiveAggs(), allFetchedHits, schemasByIndex, primarySchema, allAggRows)
+			allAggRows = recomputeMultiIndexMatrixStatsRowsWave3R63(s, effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema, allAggRows)
+			allAggRows = recomputeMultiIndexSpatialAggsR64(effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema, allAggRows)
+			allAggRows = recomputeMultiIndexMultiTermsR65(effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema, allAggRows)
 		}
 		if hasIdxTermsZero {
-			allAggRows = injectZeroIndexTermsAggRowsR64("", req.EffectiveAggs(), targets, perIdxHasDocs, allAggRows)
+			allAggRows = injectZeroIndexTermsAggRowsR64("", effAggsForEval, targets, perIdxHasDocs, allAggRows)
 		}
-		if s.hasExplicitTargetESVersion() && req.Query != nil {
-			allAggRows = s.injectZeroFieldTermsAggRowsR65(ctx, req, targets, aliasFilters, allAggRows)
+		if s.hasExplicitTargetESVersion() && effReqForMulti.Query != nil {
+			allAggRows = s.injectZeroFieldTermsAggRowsR65(ctx, effReqForMulti, targets, aliasFilters, allAggRows)
 		}
-		if waErr := checkWeightedAvgMultiWeightOnDocsR63(req.EffectiveAggs(), allFetchedHits, schemasByIndex, primarySchema); waErr != nil {
+		if waErr := checkWeightedAvgMultiWeightOnDocsR63(effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema); waErr != nil {
 			eType, eReason := splitESExceptionErrorR61Search(waErr, "illegal_argument_exception")
 			return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 		}
-		if vtFailed, vtFailures := detectCrossIndexTermsValueTypeShardFailuresR63(targets, schemasByIndex, req.EffectiveAggs()); vtFailed > 0 {
+		if vtFailed, vtFailures := detectCrossIndexTermsValueTypeShardFailuresR63(targets, schemasByIndex, effAggsForEval); vtFailed > 0 {
 			partialFailedShards += vtFailed
 			partialShardFailures = append(partialShardFailures, vtFailures...)
 		}
@@ -3746,10 +3791,17 @@ func (s *Server) executeSearchRequest(
 			if _, qErr := stripAndApplyExactQuantilesR61Search(allAggRows, effReqForMulti.EffectiveAggs(), aggsOut, isES8); qErr != nil {
 				if strings.Contains(qErr.Error(), "Histogram recorded value cannot be negative") {
 					if recResp, recHits, recFail, recOK := s.tryRecoverHDRNegativeShardFailureWave3R63(
-						httpReq, targets, primaryIndex, primarySchema, schemasByIndex, req, allHits, allAggRows, tookMs, docLookup, isES8,
+						httpReq, targets, primaryIndex, primarySchema, schemasByIndex, effReqForMulti, allHits, allAggRows, tookMs, docLookup, isES8,
 					); recOK {
 						resp = recResp
 						allHits = recHits
+						if precomputedFields != nil {
+							if recPF, recSt, recType, recReason := computePrecomputedFields(allHits); recSt != 0 {
+								return nil, recSt, recType, recReason
+							} else {
+								precomputedFields = recPF
+							}
+						}
 						aggsOut, _ = resp["aggregations"].(map[string]any)
 						partialFailedShards++
 						partialShardFailures = append(partialShardFailures, recFail)
@@ -3762,11 +3814,11 @@ func (s *Server) executeSearchRequest(
 					return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 				}
 			}
-			applyNestedTopHitsInAggsTreeR61Search(effReqForMulti.Query, effReqForMulti.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
-			if aggsHaveCumulativeCardinalityR65(req.EffectiveAggs()) {
-				applyTrueCumulativeCardinalityWithHitsR65(req.EffectiveAggs(), aggsOut, allFetchedHits, primarySchema)
+			applyNestedTopHitsInAggsTreeR61Search(effReqForMulti.Query, effAggsForEval, aggsOut, flsRedactedFetchedHits, primarySchema)
+			if aggsHaveCumulativeCardinalityR65(effAggsForEval) {
+				applyTrueCumulativeCardinalityWithHitsR65(effAggsForEval, aggsOut, flsRedactedFetchedHits, primarySchema)
 			}
-			if pipeErr := reEvaluatePipelineAggsTreeR61Search(req.EffectiveAggs(), aggsOut); pipeErr != nil {
+			if pipeErr := reEvaluatePipelineAggsTreeR61Search(effAggsForEval, aggsOut); pipeErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(pipeErr, "script_exception")
 				return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 			}
@@ -3775,25 +3827,25 @@ func (s *Server) executeSearchRequest(
 					aggMap["interval"] = ivLabel
 				}
 			}
-			if mlPipeErr := validateMLPipelineRuntimeErrorsR71(req.EffectiveAggs(), aggsOut); mlPipeErr != nil {
+			if mlPipeErr := validateMLPipelineRuntimeErrorsR71(effAggsForEval, aggsOut); mlPipeErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(mlPipeErr, "illegal_argument_exception")
 				return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 			}
 			if !req.Profile {
-				stripFISProfileIfNotRequestedR71(req.EffectiveAggs(), aggsOut)
+				stripFISProfileIfNotRequestedR71(effAggsForEval, aggsOut)
 			}
-			if stErr := validateStatsDateFormattingOverflowR65(aggsOut, req.EffectiveAggs(), schemasByIndex, primarySchema, isES8); stErr != nil {
+			if stErr := validateStatsDateFormattingOverflowR65(aggsOut, effAggsForEval, schemasByIndex, primarySchema, isES8); stErr != nil {
 				eType, eReason := splitESExceptionErrorR61Search(stErr, "illegal_argument_exception")
 				return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 			}
 			if s.hasExplicitTargetESVersion() {
-				if pipeValErr := validateTopHitsAndPipelineScriptErrorsR65(req.EffectiveAggs(), allAggRows, aggsOut, docLookup); pipeValErr != nil {
+				if pipeValErr := validateTopHitsAndPipelineScriptErrorsR65(effAggsForEval, allAggRows, aggsOut, docLookup); pipeValErr != nil {
 					eType, eReason := splitESExceptionErrorR61Search(pipeValErr, "script_exception")
 					return nil, http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|" + eType + "|" + eReason
 				}
-				reEvaluatePercentilesBucketWithScopeR63(searchScope, req.EffectiveAggs(), aggsOut)
+				reEvaluatePercentilesBucketWithScopeR63(searchScope, effAggsForEval, aggsOut)
 				if isES8 {
-					reEvaluateES8NormalizeInAggsTreeR65(req.EffectiveAggs(), aggsOut)
+					reEvaluateES8NormalizeInAggsTreeR65(effAggsForEval, aggsOut)
 				}
 			}
 		}
@@ -3950,9 +4002,9 @@ func (s *Server) executeSearchRequest(
 		resp["suggest"] = sugOut
 	}
 	if req != nil && req.Profile {
-		prof := buildSearchProfilePayloadR61Search(primaryIndex, req, time.Since(start).Nanoseconds())
+		prof := buildSearchProfilePayloadR61Search(primaryIndex, effReqForMulti, time.Since(start).Nanoseconds())
 		aggsOutMap, _ := resp["aggregations"].(map[string]any)
-		resp["profile"] = enrichSearchProfilePayloadWithReqR62Search(s, httpReq, targets, prof, primarySchema, req, aggsOutMap, totalQueryHitsSum, allFetchedHits)
+		resp["profile"] = enrichSearchProfilePayloadWithReqR62Search(s, httpReq, targets, prof, primarySchema, effReqForMulti, aggsOutMap, totalQueryHitsSum, flsRedactedFetchedHits)
 	}
 	s.applyDynamicFLSOnResponseWithSortAndAggsR69(dlsHTTPReq, targets, resp, extractSearchSortFieldNamesR68(req), req.EffectiveAggs())
 	if shardReqCacheEnabled && partialFailedShards == 0 {
@@ -5826,7 +5878,7 @@ func buildESResponseWithSchemasAndBudgetR67(indexName string, idxSchema *schema.
 		}
 		if req != nil && req.Highlight != nil && len(req.Highlight.Fields) > 0 {
 			hlSrc := h.EffectiveSource()
-			if hitSchema != nil && hitSchema.RawMapping != nil && hasMappedPropertyScriptsR62Search(hitSchema.RawMapping.Properties) {
+			if hitSchema != nil && hitSchema.HasMappedPropertyScripts {
 				hlSrc = enrichSourceBytesWithMappedScriptsR62Search(hitSchema, hlSrc)
 			}
 			var hlSrv *Server
@@ -5837,7 +5889,7 @@ func buildESResponseWithSchemasAndBudgetR67(indexName string, idxSchema *schema.
 				hitMap["highlight"] = hl
 			}
 		}
-		if effSorts := transpiler.EffectiveSortsForRequest(req); len(effSorts) > 0 {
+		if len(effSorts) > 0 {
 			hitMap["sort"] = extractHitSortValues(h, effSorts, hitSchema)
 		}
 		if !hasStoredNone {

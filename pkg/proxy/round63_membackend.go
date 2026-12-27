@@ -160,8 +160,78 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 }
 
 // CheckStrictNereidsNormalizedSQLR94 verifies post-normalization SQL sent to Apache Doris 4.1.3
-// has no multi-consumer CTE lambda references and no non-constant bracket array literals introduced
-// by rewriteDorisUnitSepLiterals (e.g. [CONCAT(..., CHAR(31), ...)]).
+// has no multi-consumer CTE lambda references, no non-constant bracket array literals introduced
+// by rewriteDorisUnitSepLiterals (e.g. [CONCAT(..., CHAR(31), ...)]), and no non-literal MATCH_*
+// or SEARCH(...) CONCAT(...) arguments.
+var (
+	reNonLiteralMatchConcatR95  = regexp.MustCompile(`(?i)\bMATCH_(?:ANY|ALL|PHRASE|PHRASE_PREFIX|REGEXP|BOOL_PREFIX)\s+CONCAT\s*\(`)
+	reNonLiteralSearchConcatR95 = regexp.MustCompile(`(?i)\bSEARCH\s*\(\s*CONCAT\s*\(`)
+)
+
+func hasNonLiteralFulltextConcatOutsideLiteralsR95(sqlStr string) bool {
+	if !strings.Contains(strings.ToUpper(sqlStr), "CONCAT") {
+		return false
+	}
+	var stripped strings.Builder
+	stripped.Grow(len(sqlStr))
+	inSingle, inDouble, inBacktick := false, false, false
+	for i := 0; i < len(sqlStr); i++ {
+		c := sqlStr[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(sqlStr) {
+				i++
+			} else if c == '\'' {
+				if i+1 < len(sqlStr) && sqlStr[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			stripped.WriteByte(' ')
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(sqlStr) {
+				i++
+			} else if c == '"' {
+				if i+1 < len(sqlStr) && sqlStr[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			stripped.WriteByte(' ')
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				if i+1 < len(sqlStr) && sqlStr[i+1] == '`' {
+					i++
+				} else {
+					inBacktick = false
+				}
+			}
+			stripped.WriteByte(' ')
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+			stripped.WriteByte(' ')
+		case '"':
+			inDouble = true
+			stripped.WriteByte(' ')
+		case '`':
+			inBacktick = true
+			stripped.WriteByte(' ')
+		default:
+			stripped.WriteByte(c)
+		}
+	}
+	s := stripped.String()
+	return reNonLiteralMatchConcatR95.MatchString(s) || reNonLiteralSearchConcatR95.MatchString(s)
+}
+
 func CheckStrictNereidsNormalizedSQLR94(normalizedSQL string) error {
 	for _, seg := range extractFromBaseMatchedSegmentsR65Mem(normalizedSQL) {
 		if hasLambdaArrowOutsideLiteralsR94(seg) {
@@ -170,6 +240,9 @@ func CheckStrictNereidsNormalizedSQLR94(normalizedSQL string) error {
 	}
 	if hasNonConstantBracketArrayLiteralR93Mem(normalizedSQL) {
 		return fmt.Errorf("errCode = 2, detailMessage = no viable alternative at input '[': non-constant expression in normalized array literal")
+	}
+	if hasNonLiteralFulltextConcatOutsideLiteralsR95(normalizedSQL) {
+		return fmt.Errorf("errCode = 2, detailMessage = MATCH/SEARCH requires constant string literal, got CONCAT(...)")
 	}
 	return nil
 }

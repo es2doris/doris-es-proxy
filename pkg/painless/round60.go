@@ -5227,15 +5227,15 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
 				sz, err := parseESByteSizeRound60(FormatValueSafe(raw))
 				if err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, sz)
@@ -5251,15 +5251,15 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
 				res, err := lowercaseValueOrSliceRound60(raw, budget)
 				if err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, res)
@@ -5275,15 +5275,15 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
 				res, err := uppercaseValueOrSliceRound60(raw, budget)
 				if err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, res)
@@ -5299,6 +5299,9 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
@@ -5311,9 +5314,6 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				}
 				res := strings.TrimSpace(rawStr)
 				if err := chargeBoundedStringAllocationR84(budget, len(res), "Processors.trim"); err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, res)
@@ -5340,6 +5340,9 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 4 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
@@ -5350,9 +5353,6 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 				}
 				res, err := replaceAllStringBoundedR84(re, FormatValueSafe(raw), FormatValueSafe(evalArgs[3]), budget)
 				if err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, res)
@@ -5375,15 +5375,15 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
 				parts, err := splitProcessorRegexBoundedR84(FormatValueSafe(raw), FormatValueSafe(evalArgs[2]), params)
 				if err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, parts)
@@ -5402,15 +5402,15 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 3 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
 				}
 				joined, err := joinProcessorSliceBudgetedR88(raw, FormatValueSafe(evalArgs[2]), budget)
 				if err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, joined)
@@ -5572,6 +5572,9 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 		if len(evalArgs) >= 2 {
 			if target, ok := resolveIngestTargetMapRound60(evalArgs[0], arg0Expr, sourceMap); ok {
 				fPath := strings.Split(FormatValueSafe(evalArgs[1]), ".")
+				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
+					return nil, err
+				}
 				raw := resolveParamPath(target, fPath)
 				if raw == nil {
 					return nil, nil
@@ -5587,9 +5590,6 @@ func evalProcessorsStaticRound60(method string, rawArgExprs []string, evalArgs [
 					return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: err.Error()}
 				}
 				if err := chargeBoundedStringAllocationR84(budget, len(dec), "Processors.urlDecode"); err != nil {
-					return nil, err
-				}
-				if err := guardProcessorsTargetPathR92(budget, target, params, fPath, "modify"); err != nil {
 					return nil, err
 				}
 				setValueAtPath(target, fPath, dec)

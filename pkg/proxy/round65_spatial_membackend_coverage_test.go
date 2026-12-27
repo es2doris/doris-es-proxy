@@ -328,7 +328,7 @@ func TestRound65_F27_Spatial_ParsersPredicatesQueriesAndAggsCoverage(t *testing.
 	if geomIntersectsQueryShapeR64(insideHolePt, outerPoly) {
 		t.Fatalf("expected point inside hole NOT to intersect polygon")
 	}
-	if !geomBoxContainsGeomR64(insideOuterPt, 10, 0, 0, 10) {
+	if !geomBoxContainsGeomGeoR94(insideOuterPt, 10, 0, 0, 10, true) {
 		t.Fatalf("expected point contained in outer box")
 	}
 	if d := minDistanceMetersFromGeomR64(outerPoly, 12, 12); d <= 0 {
@@ -1140,7 +1140,7 @@ func TestRound65_F27_Spatial_DeepCoveragePart2(t *testing.T) {
 	if !geomIntersectsQueryShapeR64(lineGeom, polyWithHole) {
 		t.Fatalf("crossing line must intersect polygon")
 	}
-	if !geomBoxContainsGeomR64(parsedGeomR64{kind: geomEnvelopeR64, topLat: 9, leftLon: 1, botLat: 1, rightLon: 9}, 10, 0, 0, 10) {
+	if !geomBoxContainsGeomGeoR94(parsedGeomR64{kind: geomEnvelopeR64, topLat: 9, leftLon: 1, botLat: 1, rightLon: 9}, 10, 0, 0, 10, true) {
 		t.Fatalf("expected outer box contains inner envelope")
 	}
 	if d := minDistanceMetersFromGeomR64(lineGeom, 7.0, 9.0); d <= 0 {

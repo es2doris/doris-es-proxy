@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,7 +107,13 @@ func FuzzRound75PPLAndSearchPipeline(f *testing.F) {
 		if len(pplText) > 2048 || len(defaultModel) > 128 {
 			return
 		}
-		_, _, _ = translateOpenSearchPPLToESQLWithOffsetR88(pplText)
+		_, _, _ = translateOpenSearchPPLToESQLWithMetaR94(pplText)
+		if _, _, err := translateOpenSearchPPLToESQLWithMetaR94("source=logs | top 0 host"); err == nil {
+			t.Fatalf("expected top 0 to be rejected")
+		}
+		if _, _, err := translateOpenSearchPPLToESQLWithMetaR94("source=logs | rare 0 host"); err == nil {
+			t.Fatalf("expected rare 0 to be rejected")
+		}
 
 		reqBody := map[string]any{
 			"query": map[string]any{
@@ -125,8 +132,21 @@ func FuzzRound75PPLAndSearchPipeline(f *testing.F) {
 			map[string]any{"_id": "3", "_score": 0.7, "_source": map[string]any{"body": "third hit"}},
 		}
 		hitsWrapper := map[string]any{"hits": hitsList}
-		_ = rerankSearchHitScoresR75(map[string]any{"by_field": map[string]any{"target_field": "body"}}, reqBody, hitsWrapper, hitsList)
-		_ = truncateSearchHitsR75(map[string]any{"target_size": maxHits}, hitsWrapper, hitsList)
+		reranked := rerankSearchHitScoresR75(map[string]any{"by_field": map[string]any{"target_field": "body"}}, reqBody, hitsWrapper, hitsList)
+		if len(reranked) != len(hitsList) {
+			t.Fatalf("rerank changed hit count: got %d want %d", len(reranked), len(hitsList))
+		}
+		for _, h := range reranked {
+			if hm, ok := h.(map[string]any); ok {
+				if sc, okS := hm["_score"].(float64); okS && (math.IsNaN(sc) || math.IsInf(sc, 0)) {
+					t.Fatalf("rerank produced non-finite score: %v", sc)
+				}
+			}
+		}
+		truncated := truncateSearchHitsR75(map[string]any{"target_size": maxHits}, hitsWrapper, hitsList)
+		if maxHits >= 0 && len(truncated) > maxHits {
+			t.Fatalf("truncate exceeded target_size=%d: got %d", maxHits, len(truncated))
+		}
 
 		respMap := map[string]any{"hits": map[string]any{"hits": hitsList}}
 		procs := []any{

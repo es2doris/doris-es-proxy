@@ -630,6 +630,9 @@ func (m *MemoryBackend) QueryHits(ctx context.Context, sqlStr string) ([]HitRow,
 	if err := checkStrictNereidsSQLTypesR63Mem(sqlStr); err != nil {
 		return nil, err
 	}
+	if err := CheckStrictNereidsNormalizedSQLR94(NormalizeDorisSQL(sqlStr)); err != nil {
+		return nil, err
+	}
 
 	var scoreExpr, totalExpr, collapseCol, collapseSearchAfterWhere, tableName, mainWhere, postWhere, orderByClause string
 	var limit, offset int
@@ -827,6 +830,9 @@ func (m *MemoryBackend) QueryRows(ctx context.Context, sqlStr string) ([]map[str
 	if err := checkStrictNereidsSQLTypesR63Mem(sqlStr); err != nil {
 		return nil, err
 	}
+	if err := CheckStrictNereidsNormalizedSQLR94(NormalizeDorisSQL(sqlStr)); err != nil {
+		return nil, err
+	}
 
 	if sub := reCollapseMaxScoreSQL.FindStringSubmatch(strings.TrimSpace(sqlStr)); sub != nil {
 		scoreExpr := sub[1]
@@ -883,6 +889,9 @@ func (m *MemoryBackend) QueryAggs(_ context.Context, sqlStr string) ([]AggRow, e
 	defer m.mu.RUnlock()
 
 	if err := checkStrictNereidsSQLTypesR63Mem(sqlStr); err != nil {
+		return nil, err
+	}
+	if err := CheckStrictNereidsNormalizedSQLR94(NormalizeDorisSQL(sqlStr)); err != nil {
 		return nil, err
 	}
 

@@ -1289,12 +1289,12 @@ func (s *Server) handleEQLSearchAPI(w http.ResponseWriter, r *http.Request, segs
 
 func (s *Server) resolveMaintenanceTargetIndices(w http.ResponseWriter, rawIndex string) ([]string, bool) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	if rawIndex == "" || rawIndex == "_all" || rawIndex == "*" {
 		names := make([]string, 0, len(s.indices))
 		for idx := range s.indices {
 			names = append(names, idx)
 		}
+		s.mu.RUnlock()
 		sort.Strings(names)
 		return names, true
 	}
@@ -1342,10 +1342,12 @@ func (s *Server) resolveMaintenanceTargetIndices(w http.ResponseWriter, rawIndex
 				}
 			}
 		} else {
+			s.mu.RUnlock()
 			writeESError(w, http.StatusNotFound, "index_not_found_exception", fmt.Sprintf("no such index [%s]", pat))
 			return nil, false
 		}
 	}
+	s.mu.RUnlock()
 	sort.Strings(matched)
 	return matched, true
 }

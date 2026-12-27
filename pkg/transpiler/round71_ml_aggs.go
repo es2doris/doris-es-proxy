@@ -177,9 +177,13 @@ func (t *Transpiler) compileSparseVectorQueryR71(sv *esast.SparseVectorQuerySpec
 	if len(retrieveConds) > 1 {
 		whereSQL = "(" + strings.Join(retrieveConds, " OR ") + ")"
 	}
+	safeWhereSQL := whereSQL
+	usesFT := false
 	if sv.Filter != nil {
 		fc := t.CompileQuery(sv.Filter, false, nctx)
 		whereSQL = fmt.Sprintf("(%s AND (%s))", whereSQL, fc.WhereSQL)
+		safeWhereSQL = fmt.Sprintf("(%s AND (%s))", safeWhereSQL, fc.EffectiveSafeWhere())
+		usesFT = fc.UsesFulltextMatch
 	}
 	scoreSQL := "0.0"
 	if inScoring && len(effTerms) > 0 {
@@ -199,5 +203,5 @@ func (t *Transpiler) compileSparseVectorQueryR71(sv *esast.SparseVectorQuerySpec
 			}
 		}
 	}
-	return CompiledQuery{WhereSQL: whereSQL, SafeWhereSQL: whereSQL, ScoreSQL: scoreSQL}
+	return CompiledQuery{WhereSQL: whereSQL, SafeWhereSQL: safeWhereSQL, ScoreSQL: scoreSQL, UsesFulltextMatch: usesFT}
 }

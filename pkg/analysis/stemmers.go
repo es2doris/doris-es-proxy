@@ -166,6 +166,11 @@ func stemKStem(s string) string {
 	if len(s) <= 3 {
 		return s
 	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'a' || s[i] > 'z' {
+			return s
+		}
+	}
 	if irr, ok := kstemIrregulars[s]; ok {
 		return irr
 	}
@@ -780,10 +785,12 @@ func stemGalician(s string) string {
 	return foldRomanceAccents(string(rs))
 }
 
+var germanUmlautReplacer = strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "Ä", "a", "Ö", "o", "Ü", "u")
+
 // German Stemmer (german_stem) & Light German Stemmer (german analyzer)
 func stemGerman(s string) string {
 	w := strings.ReplaceAll(s, "ß", "ss")
-	w = strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "Ä", "a", "Ö", "o", "Ü", "u").Replace(w)
+	w = germanUmlautReplacer.Replace(w)
 	rs := []rune(w)
 	rs, _ = stripLongestSuffixInRegion(rs, 3, []string{"ern", "em", "er", "en", "es", "e", "s"})
 	return string(rs)

@@ -150,11 +150,11 @@ func TestRound88_UseDorisScoreAndSchemaAwareGating(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		if got := QueryCanUseNativeDorisScoreForSchemaR88(tc.req, sc); got != tc.want {
-			t.Errorf("%s: QueryCanUseNativeDorisScoreForSchemaR88 got %v, want %v", tc.name, got, tc.want)
+		if got := QueryCanUseNativeDorisScoreForSchemaWithRTR93(tc.req, sc, nil); got != tc.want {
+			t.Errorf("%s: QueryCanUseNativeDorisScoreForSchemaWithRTR93 got %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if QueryCanUseNativeDorisScoreForSchemaR88(&esast.SearchRequest{Query: &matchBody}, nil) {
+	if QueryCanUseNativeDorisScoreForSchemaWithRTR93(&esast.SearchRequest{Query: &matchBody}, nil, nil) {
 		t.Fatal("expected nil schema to return false")
 	}
 }

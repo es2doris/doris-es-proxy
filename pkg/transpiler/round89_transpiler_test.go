@@ -140,8 +140,8 @@ func TestRound89_NativeDorisScoreGates(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := QueryCanUseNativeDorisScoreForSchemaR88(tc.req, sc); got != tc.want {
-				t.Fatalf("QueryCanUseNativeDorisScoreForSchemaR88(%s) = %v, want %v", tc.name, got, tc.want)
+			if got := QueryCanUseNativeDorisScoreForSchemaWithRTR93(tc.req, sc, nil); got != tc.want {
+				t.Fatalf("QueryCanUseNativeDorisScoreForSchemaWithRTR93(%s) = %v, want %v", tc.name, got, tc.want)
 			}
 			localTr := NewTranspiler(sc, TranspilerOptions{UseDoris4SearchFunc: true})
 			plan, err := localTr.BuildSearchPlan(tc.req)

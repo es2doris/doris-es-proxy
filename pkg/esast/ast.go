@@ -2841,10 +2841,7 @@ func (hfs *HighlightFieldSpec) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	cleanedBytes, err := json.Marshal(cleanedMap)
-	if err != nil {
-		return err
-	}
+	cleanedBytes, _ := json.Marshal(cleanedMap)
 	type plain HighlightFieldSpec
 	var raw struct {
 		plain
@@ -2938,10 +2935,7 @@ func (h *HighlightSpec) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	delete(cleanedMap, "fields")
-	cleanedBytes, err := json.Marshal(cleanedMap)
-	if err != nil {
-		return err
-	}
+	cleanedBytes, _ := json.Marshal(cleanedMap)
 	type plain HighlightSpec
 	var raw struct {
 		plain

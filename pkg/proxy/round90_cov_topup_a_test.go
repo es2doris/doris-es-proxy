@@ -784,8 +784,8 @@ func TestRound90CovTopupA_EcosystemParityAndSecurityInference(t *testing.T) {
 		if _, err := translatePPLTopRareStageR74("   ", true); err == nil {
 			t.Fatal("expected error for empty PPL top")
 		}
-		if stages, err := translatePPLTopRareStageR74("5 host by region", false); err != nil || len(stages) != 3 {
-			t.Fatalf("expected 3 stages for rare with by clause, got %v err=%v", stages, err)
+		if stages, err := translatePPLTopRareStageR74("5 host by region", false); err != nil || len(stages) != 2 {
+			t.Fatalf("expected 2 stages for rare with by clause (no global LIMIT), got %v err=%v", stages, err)
 		}
 		if _, err := translatePPLTopRareStageR74("5 , ,", true); err == nil {
 			t.Fatal("expected error when no valid fields remain")

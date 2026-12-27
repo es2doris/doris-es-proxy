@@ -3163,10 +3163,7 @@ func (s *Server) handleSimulateIngestPipeline(w http.ResponseWriter, r *http.Req
 		} else {
 			srcMap["_ingest"] = map[string]any{"timestamp": docIngestTS}
 		}
-		rawSrc, err := json.Marshal(srcMap)
-		if err != nil {
-			rawSrc = []byte(`{}`)
-		}
+		rawSrc, _ := json.Marshal(srcMap)
 		initMeta := map[string]any{
 			"_subst_pipes":         substPipes,
 			"_inline_sim_pipeline": effIsInline,

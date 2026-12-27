@@ -801,10 +801,7 @@ func buildFSSnapshotCatalogPayloadLockedR64(bySnap map[string]map[string]any) ([
 		}
 		out[sName] = entry
 	}
-	payload, err := json.Marshal(out)
-	if err != nil {
-		return nil, false
-	}
+	payload, _ := json.Marshal(out)
 	return payload, true
 }
 

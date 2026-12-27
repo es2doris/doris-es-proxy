@@ -68,11 +68,16 @@ spec:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- $feHost := .Values.doris.feHost }}
+          {{- $httpEndpointTrimmed := trim (.Values.doris.httpEndpoint | default "") }}
+          {{- $dsnTrimmed := trim (.Values.doris.dsn | default "") }}
+          {{- $feHost := trim (.Values.doris.feHost | default "") }}
+          {{- if and (eq $feHost "") (or (eq $httpEndpointTrimmed "") (eq $dsnTrimmed "")) }}
+          {{- fail "doris.feHost must be non-empty when doris.httpEndpoint or doris.dsn is unset" }}
+          {{- end }}
           {{- if and (contains ":" $feHost) (not (hasPrefix "[" $feHost)) }}
           {{- $feHost = printf "[%s]" $feHost }}
           {{- end }}
-          {{- $dorisHTTP := (trim (.Values.doris.httpEndpoint | default "")) | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") $feHost (int .Values.doris.httpPort)) }}
+          {{- $dorisHTTP := $httpEndpointTrimmed | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") $feHost (int .Values.doris.httpPort)) }}
           args:
             - "--listen=:{{ .Values.service.targetPort | default 9200 }}"
             - {{ printf "--doris-http=%s" $dorisHTTP | quote }}
@@ -168,14 +173,15 @@ spec:
             - "--bulk-coalesce-ms={{ int .Values.doris.bulkCoalesceMs }}"
             - "--bulk-coalesce-bytes={{ int .Values.doris.bulkCoalesceBytes }}"
             {{- end }}
-            {{- if and .Values.doris.queryCacheTTL (ne .Values.doris.queryCacheTTL "0s") }}
+            {{- if and .Values.doris.queryCacheTTL (ne .Values.doris.queryCacheTTL "0s") (ne .Values.doris.queryCacheTTL "0") }}
             - "--query-cache-ttl={{ .Values.doris.queryCacheTTL }}"
             {{- end }}
             {{- if .Values.doris.logSQL }}
             - "--log-sql=true"
             {{- end }}
-            {{- if .Values.shadow.esURL }}
-            - {{ printf "--shadow-es-url=%s" .Values.shadow.esURL | quote }}
+            {{- $shadowESURL := trim (.Values.shadow.esURL | default "") }}
+            {{- if $shadowESURL }}
+            - {{ printf "--shadow-es-url=%s" $shadowESURL | quote }}
             {{- end }}
             {{- if .Values.tls.enabled }}
             {{- if or (not .Values.tls.certFile) (not .Values.tls.keyFile) }}
@@ -321,7 +327,7 @@ spec:
         {{- if $mountDefaultTLS }}
         - name: tls-certs
           secret:
-            secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" .)) | quote }}
+            secretName: {{ .Values.tls.existingSecret | default (printf "%s-tls" (include "doris-es-proxy.fullname" . | trunc 59 | trimSuffix "-")) | quote }}
             defaultMode: 288 # 0440
         {{- end }}
         {{- with .Values.extraVolumes }}

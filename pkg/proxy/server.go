@@ -5235,7 +5235,7 @@ func (s *Server) resolveValidatedReadTargets(w http.ResponseWriter, r *http.Requ
 	}
 	s.mu.RUnlock()
 
-	if len(validTargets) > 0 && s.hasAuthConfiguredR68() && (strings.ContainsAny(rawIndex, "*?") || rawIndex == "_all") {
+	if len(validTargets) > 0 && s.hasAuthConfiguredR68() && (rawIndex == "" || rawIndex == "_all" || strings.ContainsAny(rawIndex, "*?") || strings.HasPrefix(rawIndex, "-")) {
 		if p := securityPrincipalFromRequestR67(r); p != nil && !p.isStaticAdmin {
 			s.mu.RLock()
 			if !s.principalIsSuperuserLockedR67(p) {

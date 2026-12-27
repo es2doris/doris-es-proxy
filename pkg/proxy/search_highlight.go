@@ -18,6 +18,7 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -61,6 +62,36 @@ func buildHighlightMapWithSchema(raw json.RawMessage, req *esast.SearchRequest, 
 	return buildHighlightMapWithSchemaAndServerWave3R63(nil, idxName, raw, req, hitSchema)
 }
 
+func prepareHighlightDocInPlaceR95(doc map[string]any, idxSchema *schema.IndexSchema) {
+	if doc == nil || idxSchema == nil {
+		return
+	}
+	if idxSchema.SyntheticSource {
+		if rawBytes, err := json.Marshal(doc); err == nil {
+			reconBytes := reconstructHitSyntheticSourceR61Search(rawBytes, idxSchema)
+			var reconMap map[string]any
+			dec := json.NewDecoder(bytes.NewReader(reconBytes))
+			dec.UseNumber()
+			if dec.Decode(&reconMap) == nil && reconMap != nil {
+				for k := range doc {
+					if !strings.HasPrefix(k, "__") {
+						delete(doc, k)
+					}
+				}
+				for k, v := range reconMap {
+					doc[k] = v
+				}
+			}
+		}
+	}
+	for fn, b := range idxSchema.Fields {
+		if b.IgnoreAbove > 0 {
+			segs := effectiveSourceSegsR61Search(fn, b)
+			filterIgnoreAboveInPlace(doc, segs, b.IgnoreAbove)
+		}
+	}
+}
+
 func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string, raw json.RawMessage, req *esast.SearchRequest, hitSchema *schema.IndexSchema) map[string][]string {
 	if req == nil || req.Highlight == nil || len(req.Highlight.Fields) == 0 {
 		return nil
@@ -69,7 +100,7 @@ func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string,
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil
 	}
-	checkHighlightDocMaxAnalyzedOffsetR61Search(doc, req, hitSchema, -1)
+	prepareHighlightDocInPlaceR95(doc, hitSchema)
 	out := make(map[string][]string)
 	var allLeafPaths map[string][]string
 	fieldNames := make([]string, 0, len(req.Highlight.Fields))
@@ -320,7 +351,7 @@ func collectHighlightFieldStrings(doc map[string]any, field string, hitSchema *s
 		}
 	}
 	vals := collectStringValuesAtPath(doc, pathSegs)
-	if len(vals) == 0 && hitSchema != nil && hitSchema.RawMapping != nil && hasMappedPropertyScriptsR62Search(hitSchema.RawMapping.Properties) {
+	if len(vals) == 0 && hitSchema != nil && hitSchema.HasMappedPropertyScripts {
 		if calcMap := evalIndexTimeMappedFieldsForHitR62Search(hitSchema, doc); len(calcMap) > 0 {
 			for _, cv := range calcMap[cleanField] {
 				vals = append(vals, fmt.Sprintf("%v", cv))

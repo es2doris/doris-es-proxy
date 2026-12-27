@@ -7575,9 +7575,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if tv == nil {
 						return int64(0), nil
 					}
-					return int64(utf8.RuneCountInString(tv.buf)), nil
+					return int64(utf16LenPainless(tv.buf)), nil
 				case string:
-					return int64(utf8.RuneCountInString(tv)), nil
+					return int64(utf16LenPainless(tv)), nil
 				case []any:
 					return int64(len(tv)), nil
 				case map[string]any:
@@ -8937,6 +8937,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 											return nil, err
 										}
 									}
+									for k := range subMap {
+										markExplicitParamsKey(tm, k)
+									}
 								}
 								putAllAtPath(params, targetPath, subMap)
 								syncLocalVarAlias(sourceMap, params, rootVar)
@@ -8955,6 +8958,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								if err := rejectInternalParamsKeyR87(k, "modify"); err != nil {
 									return nil, err
 								}
+							}
+							for k := range subMap {
+								markExplicitParamsKey(m, k)
 							}
 						}
 						putAllAtPath(m, nil, subMap)
@@ -9034,6 +9040,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 										if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 											return nil, err
 										}
+										markExplicitParamsKey(tm, keyStr)
 									}
 									prev = tm[keyStr]
 									tm[keyStr] = vVal
@@ -9054,6 +9061,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 								return nil, err
 							}
+							markExplicitParamsKey(m, keyStr)
 						}
 						prev := m[keyStr]
 						m[keyStr] = vVal
@@ -9141,7 +9149,8 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								fullKeyPath := append(targetPath, encKey)
 								var prev any
 								if tm, ok := resolveParamPath(params, targetPath).(map[string]any); ok && tm != nil {
-									if isProtectedParamsMapR91(tm, params, budget) {
+									isParamsTM := isProtectedParamsMapR91(tm, params, budget)
+									if isParamsTM {
 										if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 											return nil, err
 										}
@@ -9150,6 +9159,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 									prev, hasPrev = tm[keyStr]
 									if !hasPrev || prev == nil {
 										tm[keyStr] = vVal
+										if isParamsTM {
+											markExplicitParamsKey(tm, keyStr)
+										}
 										syncLocalVarAlias(sourceMap, params, rootVar)
 									}
 								} else {
@@ -9167,7 +9179,8 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return nil, err
 					}
 					if m, ok := preRecVal.(map[string]any); ok {
-						if isProtectedParamsMapR91(m, params, budget) {
+						isParamsM := isProtectedParamsMapR91(m, params, budget)
+						if isParamsM {
 							if err := rejectInternalParamsKeyR87(rawKeyStr, "modify"); err != nil {
 								return nil, err
 							}
@@ -9175,6 +9188,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						prev, hasPrev := m[keyStr]
 						if !hasPrev || prev == nil {
 							m[keyStr] = vVal
+							if isParamsM {
+								markExplicitParamsKey(m, keyStr)
+							}
 						}
 						return prev, nil
 					}
@@ -9587,24 +9603,36 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if sb, isSB := recVal.(*painlessStringBuilder); isSB && sb != nil {
 					args := splitTopLevelCommaPainless(argExpr)
 					if len(args) >= 2 {
-						idxVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-						chVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						idxVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
+						chVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
 						if f, ok := toFloat64(idxVal); ok {
 							idx := int(f)
-							runes := []rune(sb.buf)
-							if idx >= 0 && idx < len(runes) {
-								var chRune rune
-								if cf, cOk := toFloat64(chVal); cOk && cf >= 0 && cf <= 0x10FFFF {
-									chRune = rune(int32(cf)) // #nosec G115 -- bounds-checked Unicode code point
-								} else if chVal != nil {
-									cr := []rune(FormatValueSafe(chVal))
-									if len(cr) > 0 {
-										chRune = cr[0]
-									}
+							u16 := utf16.Encode([]rune(sb.buf))
+							if idx < 0 || idx >= len(u16) {
+								return nil, &painlessExceptionError{
+									exType:  "IndexOutOfBoundsException",
+									message: fmt.Sprintf("index %d, length %d", idx, len(u16)),
 								}
-								runes[idx] = chRune
-								sb.buf = string(runes)
 							}
+							var chUnit uint16
+							if cf, cOk := toFloat64(chVal); cOk && cf >= 0 && cf <= 0xFFFF {
+								chUnit = uint16(cf) // #nosec G115 -- bounds-checked UTF-16 code unit
+							} else if cf, cOk := toFloat64(chVal); cOk && cf >= 0 && cf <= 0x10FFFF {
+								chUnit = uint16(int32(cf)) // #nosec G115 -- Java char narrowing conversion
+							} else if chVal != nil {
+								cr := utf16.Encode([]rune(FormatValueSafe(chVal)))
+								if len(cr) > 0 {
+									chUnit = cr[0]
+								}
+							}
+							u16[idx] = chUnit
+							sb.buf = string(utf16.Decode(u16))
 						}
 					}
 					return sb, nil
@@ -10828,10 +10856,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				switch tv := recVal.(type) {
 				case string:
-					runes := []rune(tv)
+					u16 := utf16.Encode([]rune(tv))
 					if len(args) >= 2 {
-						subVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-						fromVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						subVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
+						fromVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
 						if subVal != nil {
 							needle, okNeedle := resolveStringSearchNeedlePainless(subVal)
 							if !okNeedle {
@@ -10841,35 +10875,14 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							if ff, ok := toFloat64(fromVal); ok {
 								fromIdx = int(ff)
 							}
-							if fromIdx < 0 {
-								fromIdx = 0
-							}
-							if needle == "" {
-								if fromIdx > len(runes) {
-									return int64(len(runes)), nil
-								}
-								return int64(fromIdx), nil
-							}
-							if fromIdx > len(runes) {
-								return int64(-1), nil
-							}
-							tailStr := string(runes[fromIdx:])
-							byteIdx := strings.Index(tailStr, needle)
-							if byteIdx < 0 {
-								return int64(-1), nil
-							}
-							return int64(fromIdx + utf8.RuneCountInString(tailStr[:byteIdx])), nil
+							return int64(utf16IndexPainless(u16, utf16.Encode([]rune(needle)), fromIdx)), nil
 						}
 					} else if argVal != nil {
 						needle, okNeedle := resolveStringSearchNeedlePainless(argVal)
 						if !okNeedle {
 							return int64(-1), nil
 						}
-						byteIdx := strings.Index(tv, needle)
-						if byteIdx < 0 {
-							return int64(-1), nil
-						}
-						return int64(utf8.RuneCountInString(tv[:byteIdx])), nil
+						return int64(utf16IndexPainless(u16, utf16.Encode([]rune(needle)), 0)), nil
 					}
 				case []any:
 					for idx, item := range tv {
@@ -10886,22 +10899,28 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				}
 				switch tv := recVal.(type) {
 				case string:
-					runes := []rune(tv)
+					u16 := utf16.Encode([]rune(tv))
 					if len(args) >= 2 {
-						subVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-						fromVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						subVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
+						fromVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
 						if subVal != nil {
 							needle, okNeedle := resolveStringSearchNeedlePainless(subVal)
 							if !okNeedle {
 								return int64(-1), nil
 							}
-							fromIdx := len(runes)
+							fromIdx := len(u16)
 							if iv, ok := toInt64Painless(fromVal); ok {
 								if iv < 0 {
 									return int64(-1), nil
 								}
-								if iv >= int64(len(runes)) {
-									fromIdx = len(runes)
+								if iv >= int64(len(u16)) {
+									fromIdx = len(u16)
 								} else {
 									fromIdx = int(iv)
 								}
@@ -10909,34 +10928,20 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								if math.IsNaN(ff) || ff < 0 {
 									return int64(-1), nil
 								}
-								if math.IsInf(ff, 1) || ff >= float64(len(runes)) {
-									fromIdx = len(runes)
+								if math.IsInf(ff, 1) || ff >= float64(len(u16)) {
+									fromIdx = len(u16)
 								} else {
 									fromIdx = int(ff)
 								}
 							}
-							subRunes := []rune(needle)
-							maxEnd := fromIdx + len(subRunes)
-							if maxEnd > len(runes) {
-								maxEnd = len(runes)
-							}
-							headStr := string(runes[:maxEnd])
-							byteIdx := strings.LastIndex(headStr, string(subRunes))
-							if byteIdx < 0 {
-								return int64(-1), nil
-							}
-							return int64(utf8.RuneCountInString(headStr[:byteIdx])), nil
+							return int64(utf16LastIndexPainless(u16, utf16.Encode([]rune(needle)), fromIdx)), nil
 						}
 					} else if argVal != nil {
 						needle, okNeedle := resolveStringSearchNeedlePainless(argVal)
 						if !okNeedle {
 							return int64(-1), nil
 						}
-						byteIdx := strings.LastIndex(tv, needle)
-						if byteIdx < 0 {
-							return int64(-1), nil
-						}
-						return int64(utf8.RuneCountInString(tv[:byteIdx])), nil
+						return int64(utf16LastIndexPainless(u16, utf16.Encode([]rune(needle)), len(u16))), nil
 					}
 				case []any:
 					for idx := len(tv) - 1; idx >= 0; idx-- {
@@ -11624,9 +11629,10 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			}
 		}
 		ctxMap := map[string]any{
-			"_source": sourceMap,
-			"op":      "index",
-			"_now":    nowVal,
+			"_source":      sourceMap,
+			"op":           "index",
+			"_now":         nowVal,
+			"__is_ctx_map": true,
 		}
 		if v, ok := params["_ctx_op"]; ok {
 			ctxMap["op"] = v
@@ -12340,7 +12346,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 	}
 	if rhs == "ctx" && (params == nil || params["ctx"] == nil) && sourceMap != nil {
 		if isUpdateOrUBQCtxGuardActiveRound61(params) {
-			return map[string]any{"_source": sourceMap}, nil
+			return map[string]any{"_source": sourceMap, "__is_ctx_map": true}, nil
 		}
 		return sourceMap, nil
 	}
@@ -13811,6 +13817,17 @@ func resolveDocValuesSlice(sourceMap map[string]any, fieldPath string) []any {
 	return []any{val}
 }
 
+func isCtxMapPublicFieldR95(m map[string]any, k string) bool {
+	if isCtx, _ := m["__is_ctx_map"].(bool); !isCtx {
+		return false
+	}
+	switch k {
+	case "_source", "_id", "_index", "_routing", "_version", "_now", "op":
+		return true
+	}
+	return false
+}
+
 func resolveParamPath(params map[string]any, path []string) any {
 	var curr any = params
 	for i, rawSeg := range path {
@@ -13899,6 +13916,9 @@ func resolveParamPath(params map[string]any, path []string) any {
 				}
 			}
 		}
+		if (i > 0 && isInternalPainlessMapKey(m, seg) && !isCtxMapPublicFieldR95(m, seg)) || (i == 0 && isBlockedBareInternalReadKeyR92(seg)) {
+			return nil
+		}
 		val, exists := m[seg]
 		if !exists {
 			if i == len(path)-1 {
@@ -13914,9 +13934,17 @@ func resolveParamPath(params map[string]any, path []string) any {
 			} else if i < len(path)-1 {
 				decodedRest := make([]string, len(path)-i)
 				for j := i; j < len(path); j++ {
-					decodedRest[j-i] = decodeBracketSeg(path[j])
+					s := decodeBracketSeg(path[j])
+					decodedRest[j-i] = s
+					if isInternalPainlessMapKey(m, s) {
+						return nil
+					}
 				}
-				if flatVal, flatOk := m[strings.Join(decodedRest, ".")]; flatOk {
+				flatKey := strings.Join(decodedRest, ".")
+				if (i > 0 && isInternalPainlessMapKey(m, flatKey)) || (i == 0 && isBlockedBareInternalReadKeyR92(flatKey)) {
+					return nil
+				}
+				if flatVal, flatOk := m[flatKey]; flatOk {
 					return flatVal
 				}
 			}

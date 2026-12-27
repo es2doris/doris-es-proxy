@@ -235,11 +235,7 @@ func validateAndParseUpdateDocRound59(w http.ResponseWriter, r *http.Request, bo
 					}
 				}
 			case []any:
-				rawArr, err := json.Marshal(fv)
-				if err != nil {
-					writeESError(w, http.StatusBadRequest, "parse_exception", err.Error())
-					return nil, false
-				}
+				rawArr, _ := json.Marshal(fv)
 				var parsed []esast.FieldRequestSpec
 				if err := json.Unmarshal(rawArr, &parsed); err != nil {
 					writeESError(w, http.StatusBadRequest, "parse_exception", err.Error())
@@ -547,11 +543,7 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		subBodyBytes, err := json.Marshal(searchPayload)
-		if err != nil {
-			responses = append(responses, buildInlineESErrorItemRound59(http.StatusBadRequest, "parsing_exception", err.Error()))
-			continue
-		}
+		subBodyBytes, _ := json.Marshal(searchPayload)
 
 		qVals := url.Values{}
 		if r != nil && r.URL != nil {

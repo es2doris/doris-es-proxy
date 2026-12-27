@@ -309,8 +309,8 @@ func TestRound90CovTopup_Round56AndTemporalParsing(t *testing.T) {
 	if _, ok := parseISO8601PeriodPainless("P"); ok {
 		t.Fatal("expected bare P period to fail")
 	}
-	if pat, _, ok := buildPainlessDOYRegexR89("Monday " + painlessDayOfYear1TokenR89); !ok || !strings.Contains(pat, `[A-Za-z]+`) {
-		t.Fatalf("buildPainlessDOYRegexR89 Monday -> (%q, %v)", pat, ok)
+	if pat, _, kind, _, ok := buildPainlessSentinelRegexR94("Monday " + painlessDayOfYear1TokenR89); !ok || kind != "doy1" || !strings.Contains(pat, `[A-Za-z]+`) {
+		t.Fatalf("buildPainlessSentinelRegexR94 Monday -> (%q, %q, %v)", pat, kind, ok)
 	}
 	twoDOY := "2006-" + painlessDayOfYear1TokenR89 + "-" + painlessDayOfYear1TokenR89
 	almostExhausted := &evalBudget{steps: MaxPainlessSteps - 1}

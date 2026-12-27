@@ -1597,10 +1597,7 @@ func translateOpenSearchPPLToESQLWithOffsetR88(ppl string) (string, int, error) 
 				outStages = append(outStages, evalStage)
 			}
 		default:
-			cmdTok := st
-			if fields := strings.Fields(st); len(fields) > 0 {
-				cmdTok = fields[0]
-			}
+			cmdTok := strings.Fields(st)[0]
 			return "", 0, fmt.Errorf("unsupported PPL command [%s]", cmdTok)
 		}
 	}
@@ -1705,6 +1702,19 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 				sliced = append(sliced, rowAny)
 			}
 			vals = sliced
+		}
+	}
+	if perGroupMeta.hasPostHead {
+		off := int(perGroupMeta.postHeadOffset)
+		if off >= len(vals) {
+			vals = []any{}
+		} else {
+			if off > 0 {
+				vals = vals[off:]
+			}
+			if int64(len(vals)) > perGroupMeta.postHeadLimit {
+				vals = vals[:perGroupMeta.postHeadLimit]
+			}
 		}
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
@@ -2472,8 +2482,11 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 }
 
 type pplPerGroupLimitR94 struct {
-	limit  int
-	byCols []string
+	limit          int
+	byCols         []string
+	hasPostHead    bool
+	postHeadLimit  int64
+	postHeadOffset int64
 }
 
 func translateOpenSearchPPLToESQLWithMetaR94(ppl string) (string, pplPerGroupLimitR94, error) {
@@ -2481,10 +2494,14 @@ func translateOpenSearchPPLToESQLWithMetaR94(ppl string) (string, pplPerGroupLim
 	if err != nil {
 		return "", pplPerGroupLimitR94{}, err
 	}
-	// Detect `top/rare [N] <fields> by <group_fields>` and strip the trailing global LIMIT for per-group slicing.
+	// Detect grouped `top/rare [N] <fields> by <group_fields>` and any trailing `head` stage.
+	// translatePPLTopRareStageR74 omits global LIMIT when len(byCols) > 0; move any subsequent
+	// HEAD limit/offset into meta so per-group slicing runs strictly before post-group HEAD.
 	stages := splitESQLTopLevel(strings.TrimSpace(ppl), '|')
 	var meta pplPerGroupLimitR94
-	for _, rawSt := range stages {
+	topGroupIdx := -1
+	postHeadIdx := -1
+	for i, rawSt := range stages {
 		st := strings.TrimSpace(rawSt)
 		upper := asciiUpperSQLR89(st)
 		if strings.HasPrefix(upper, "TOP ") || strings.HasPrefix(upper, "RARE ") {
@@ -2496,10 +2513,34 @@ func translateOpenSearchPPLToESQLWithMetaR94(ppl string) (string, pplPerGroupLim
 			_, byCols, lim, errTR := parsePPLTopRareFieldsR94(rest)
 			if errTR == nil && len(byCols) > 0 && lim > 0 {
 				meta = pplPerGroupLimitR94{limit: lim, byCols: byCols}
+				topGroupIdx = i
+				postHeadIdx = -1
 			}
+		} else if topGroupIdx >= 0 && (upper == "HEAD" || strings.HasPrefix(upper, "HEAD ")) {
+			lim := int64(10)
+			off := int64(0)
+			if len(st) > 5 {
+				fields := strings.Fields(strings.TrimSpace(st[5:]))
+				if len(fields) == 1 {
+					if n, errN := strconv.ParseInt(fields[0], 10, 64); errN == nil && n >= 0 {
+						lim = n
+					}
+				} else if len(fields) == 3 && strings.EqualFold(fields[1], "FROM") {
+					if n, errN := strconv.ParseInt(fields[0], 10, 64); errN == nil && n >= 0 {
+						if o, errO := strconv.ParseInt(fields[2], 10, 64); errO == nil && o >= 0 {
+							lim = n
+							off = o
+						}
+					}
+				}
+			}
+			meta.hasPostHead = true
+			meta.postHeadLimit = lim
+			meta.postHeadOffset = off
+			postHeadIdx = i
 		}
 	}
-	if meta.limit > 0 && len(meta.byCols) > 0 {
+	if meta.hasPostHead && postHeadIdx > topGroupIdx {
 		outStages := splitESQLTopLevel(esqlQuery, '|')
 		for i := len(outStages) - 1; i >= 0; i-- {
 			if strings.HasPrefix(asciiUpperSQLR89(strings.TrimSpace(outStages[i])), "LIMIT ") {
@@ -2519,14 +2560,12 @@ func parsePPLTopRareFieldsR94(rest string) (targetFields, byCols []string, limit
 	}
 	limitN = 10
 	toks := strings.Fields(trimmed)
-	if len(toks) > 0 {
-		if n, errA := strconv.Atoi(toks[0]); errA == nil {
-			if n <= 0 {
-				return nil, nil, 0, fmt.Errorf("invalid PPL top/rare limit [%d]", n)
-			}
-			limitN = n
-			trimmed = strings.TrimSpace(trimmed[len(toks[0]):])
+	if n, errA := strconv.Atoi(toks[0]); errA == nil {
+		if n <= 0 {
+			return nil, nil, 0, fmt.Errorf("invalid PPL top/rare limit [%d]", n)
 		}
+		limitN = n
+		trimmed = strings.TrimSpace(trimmed[len(toks[0]):])
 	}
 	if trimmed == "" {
 		return nil, nil, 0, fmt.Errorf("PPL top/rare command requires at least one field")
@@ -2567,7 +2606,6 @@ func translatePPLTopRareStageR74(rest string, isTop bool) ([]string, error) {
 		return []string{
 			"STATS count = COUNT(*) BY " + strings.Join(byFields, ", "),
 			"SORT " + strings.Join(byCols, ", ") + ", count " + dir,
-			fmt.Sprintf("LIMIT %d", limitN),
 		}, nil
 	}
 	return []string{

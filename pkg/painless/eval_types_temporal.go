@@ -1588,6 +1588,9 @@ func buildPainlessSentinelRegexR94(layout string) (pat string, groupIdx int, kin
 		case strings.HasPrefix(layout[i:], "2006"):
 			rb.WriteString(`\d{4}`)
 			i += 4
+		case strings.HasPrefix(layout[i:], "999999999"):
+			rb.WriteString(`\d{1,9}`)
+			i += 9
 		case strings.HasPrefix(layout[i:], "002"):
 			rb.WriteString(`\d{3}`)
 			i += 3
@@ -1625,14 +1628,6 @@ func buildPainlessSentinelRegexR94(layout string) (pat string, groupIdx int, kin
 	}
 	rb.WriteByte('$')
 	return rb.String(), curGroup, kind, fracDigits, found
-}
-
-func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
-	pat, groupIdx, kind, _, ok := buildPainlessSentinelRegexR94(layout)
-	if !ok || (kind != "doy1" && kind != "doy2") {
-		return pat, 0, false
-	}
-	return pat, groupIdx, true
 }
 
 const maxDOYTokensPerLayoutR90 = 4

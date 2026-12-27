@@ -4722,15 +4722,19 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		isTSDBBulkOp := false
 		if (op.Action == "index" || op.Action == "create") && roSchema != nil && roSchema.IndexMode == "time_series" {
 			isTSDBBulkOp = true
-			var mErr error
-			rOp := r
-			if docType != "" {
-				rOp = withLegacyDocType(r, docType)
-			}
-			preEvolvedSchema, mErr = s.ensureWritableIndexSchemaWithDocsErrR61CRUD(r.Context(), rOp, targetIndex, []json.RawMessage{op.Source})
-			if mErr != nil {
-				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, mappingOrShredErrorTypeRound59(mErr), mErr.Error())
-				continue
+			if cachedSchema, hasCached := preEvolvedBatchSchemas[targetIndex]; hasCached && cachedSchema != nil {
+				preEvolvedSchema = cachedSchema
+			} else {
+				var mErr error
+				rOp := r
+				if docType != "" {
+					rOp = withLegacyDocType(r, docType)
+				}
+				preEvolvedSchema, mErr = s.ensureWritableIndexSchemaWithDocsErrR61CRUD(r.Context(), rOp, targetIndex, []json.RawMessage{op.Source})
+				if mErr != nil {
+					appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, mappingOrShredErrorTypeRound59(mErr), mErr.Error())
+					continue
+				}
 			}
 			explicitOpID := ""
 			if hadExplicitID[opIdx] {

@@ -1319,6 +1319,9 @@ func evalSingleMovingFunctionsBuiltinR61Search(fnName string, args []string, val
 
 func computeESHoltWintersR61Search(values []float64, alpha, beta, gamma float64, period int, mult bool) float64 {
 	// Matches Elasticsearch `MovingFunctions.singleHoltWinters` (`moving_fn.yml:425-454`):
+	if period <= 0 || len(values) < 2*period {
+		return math.NaN()
+	}
 	var sumTwoPeriods float64
 	for i := 0; i < 2*period; i++ {
 		sumTwoPeriods += values[i]

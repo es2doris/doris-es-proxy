@@ -1548,7 +1548,10 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
 					continue
 				}
-			case "RUNNING":
+			case "RUNNING", "PREPARE", "PRECOMMITTED", "LOADING", "", "UNKNOWN":
+				if (existingStatus == "" || existingStatus == "UNKNOWN") && attempt == 1 {
+					break
+				}
 				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
 				if pollState == "VISIBLE" && attempt > 1 {
 					if resp.Request != nil && resp.Request.URL != nil &&
@@ -1558,29 +1561,17 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 					return nil
 				}
 				if (pollState == "ABORTED" || pollState == "UNKNOWN") && attempt < maxAttempts {
-					batchLabel = buildStreamLoadBatchLabelR68(table)
-					lastErr = fmt.Errorf("doris stream load aborted after running label exists %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
-					continue
-				}
-				if pollState != "VISIBLE" && attempt < maxAttempts {
-					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
-					continue
-				}
-			case "PREPARE", "PRECOMMITTED", "LOADING":
-				pollState := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
-				if pollState == "VISIBLE" && attempt > 1 {
-					if resp.Request != nil && resp.Request.URL != nil &&
-						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
-						c.recordDiscoveredRedirectBE(streamLoadNormalizedBase(resp.Request.URL), feBaseSet)
+					if existingStatus == "" {
+						break
 					}
-					return nil
-				}
-				if (pollState == "ABORTED" || pollState == "UNKNOWN") && attempt < maxAttempts {
 					batchLabel = buildStreamLoadBatchLabelR68(table)
-					lastErr = fmt.Errorf("doris stream load aborted after prepare label exists %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
+					lastErr = fmt.Errorf("doris stream load aborted after label exists %q (poll=%s): %s", slResp.ExistingJobStatus, pollState, slResp.Message)
 					continue
 				}
 				if pollState != "VISIBLE" && attempt < maxAttempts {
+					if existingStatus == "" {
+						break
+					}
 					lastErr = fmt.Errorf("doris stream load label already exists with status %q: %s", slResp.ExistingJobStatus, slResp.Message)
 					continue
 				}
@@ -1767,9 +1758,16 @@ func isTransientStreamLoadError(status, msg string) bool {
 	combined := strings.ToUpper(status + " " + msg)
 	return strings.Contains(combined, "TOO_MANY_VERSIONS") ||
 		strings.Contains(combined, "-235") ||
+		strings.Contains(combined, "E-235") ||
+		strings.Contains(combined, "E-215") ||
 		strings.Contains(combined, "TOO MANY TABLET VERSIONS") ||
 		strings.Contains(combined, "MEM_LIMIT_EXCEEDED") ||
+		strings.Contains(combined, "MEMORY_LIMIT_EXCEEDED") ||
 		strings.Contains(combined, "MEMORY LIMIT EXCEEDED") ||
+		strings.Contains(combined, "WAIT_LOCK_TIMEOUT") ||
+		strings.Contains(combined, "LOCK_TIMEOUT") ||
+		strings.Contains(combined, "TOO_MANY_TASKS") ||
+		strings.Contains(combined, "OVERLOADED") ||
 		strings.Contains(combined, "SERVICE_UNAVAILABLE") ||
 		strings.Contains(combined, "SCHEMA_CHANGE") ||
 		strings.Contains(combined, "DOING SCHEMA CHANGE") ||
@@ -1781,6 +1779,8 @@ func isTransientStreamLoadError(status, msg string) bool {
 		strings.Contains(combined, "LOAD CHANNEL") ||
 		strings.Contains(combined, "IS NOT NORMAL") ||
 		strings.Contains(combined, "TXN_CONFLICT") ||
+		strings.Contains(combined, "TXN_NOT_EXISTS") ||
+		strings.Contains(combined, "TRANSACTION_NOT_EXISTS") ||
 		strings.Contains(combined, "TABLET_NOT_FOUND") ||
 		strings.Contains(combined, "TRY AGAIN")
 }
@@ -1896,10 +1896,16 @@ func sanitizeStreamLoadErrorURLR74(raw string) string {
 	if err != nil {
 		return sanitizeStreamLoadErrorDetail(trimmed)
 	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return sanitizeStreamLoadErrorDetail(trimmed)
+	}
+	if strings.EqualFold(u.Hostname(), "169.254.169.254") {
+		return ""
+	}
 	if u.User != nil {
 		u.User = nil
 	}
-	return u.String()
+	return sanitizeStreamLoadErrorDetail(u.String())
 }
 
 func (c *StreamLoadClient) fetchErrorURLDetail(ctx context.Context, errURL string) string {

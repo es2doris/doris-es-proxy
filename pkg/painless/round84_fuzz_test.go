@@ -51,6 +51,26 @@ func FuzzRound84_PainlessProcessorsBigDecimalTemporal(f *testing.F) {
 		doc := map[string]any{"f": s}
 		for _, src := range scripts {
 			_, _ = EvalFilter(doc, src, params)
+			if _, leaked := params["__eval_budget"]; leaked {
+				t.Fatalf("EvalFilter leaked __eval_budget into caller params for script %q", src)
+			}
+			if _, leaked := params["__emitted_vals"]; leaked {
+				t.Fatalf("EvalFilter leaked __emitted_vals into caller params for script %q", src)
+			}
+		}
+		// BigDecimal.compareTo reflexivity and antisymmetry.
+		bdA, errA := parsePainlessBigDecimalStringChecked(a)
+		if errA == nil && bdA != nil {
+			if cmp := bdA.cmp(bdA); cmp != 0 {
+				t.Fatalf("BigDecimal.compareTo(%q, %q) = %d, want 0", a, a, cmp)
+			}
+			if bdB, errB := parsePainlessBigDecimalStringChecked(b); errB == nil && bdB != nil {
+				cAB := bdA.cmp(bdB)
+				cBA := bdB.cmp(bdA)
+				if cAB != -cBA {
+					t.Fatalf("BigDecimal.compareTo antisymmetry violated for (%q, %q): cmp(a,b)=%d cmp(b,a)=%d", a, b, cAB, cBA)
+				}
+			}
 		}
 	})
 }

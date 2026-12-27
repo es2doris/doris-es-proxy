@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 98.2%)
+      - name: Merged coverage gate (>= 98.3%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.2) { printf "Coverage %.1f%% is below 98.2%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.3) { printf "Coverage %.1f%% is below 98.3%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -307,6 +307,30 @@ jobs:
           printf '%s\n' "$NP_MULTI_EP_OUT" | grep -q -- 'port: 443'
           if helm template test-bad-hpa deploy/helm/doris-es-proxy --set autoscaling.enabled=true --set autoscaling.minReplicas=4 --set autoscaling.maxReplicas=2 >/dev/null 2>&1; then
             echo "ERROR: expected helm template to reject autoscaling.maxReplicas < minReplicas"
+            exit 1
+          fi
+          for bad_shadow in "https://legacy-es:99999" "http://2001:db8::1" "http://legacy-es:0100" "ftp://legacy-es:9200"; do
+            if helm template test-bad-shadow deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set-string "shadow.esURL=${bad_shadow}" >/dev/null 2>&1; then
+              echo "ERROR: expected helm template to reject invalid shadow.esURL=${bad_shadow}"
+              exit 1
+            fi
+          done
+          SHADOW_IPV6_OUT="$(helm template test-shadow-ipv6 deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set-string 'shadow.esURL=https://[2001:db8::1]')"
+          printf '%s\n' "$SHADOW_IPV6_OUT" | grep -q -- 'port: 443'
+          if helm template test-empty-fehost deploy/helm/doris-es-proxy --set-string doris.feHost="" >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject empty doris.feHost when httpEndpoint/dsn unset"
+            exit 1
+          fi
+          LONG_NAME="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          LONG_OUT="$(helm template test-long deploy/helm/doris-es-proxy --set-string "fullnameOverride=${LONG_NAME}" --set tls.enabled=true --set tls.certFile=/etc/doris-es-proxy/tls/tls.crt --set tls.keyFile=/etc/doris-es-proxy/tls/tls.key)"
+          TEST_CONN_NAME="$(printf '%s\n' "$LONG_OUT" | awk '/-test-connection"/{print $2; exit}' | tr -d '"')"
+          TLS_SEC_NAME="$(printf '%s\n' "$LONG_OUT" | awk '/secretName:.*-tls"/{print $2; exit}' | tr -d '"')"
+          if [ -z "$TEST_CONN_NAME" ] || [ "${#TEST_CONN_NAME}" -gt 63 ]; then
+            echo "ERROR: test-connection pod name invalid or >63 chars: ${TEST_CONN_NAME} (${#TEST_CONN_NAME})"
+            exit 1
+          fi
+          if [ -z "$TLS_SEC_NAME" ] || [ "${#TLS_SEC_NAME}" -gt 63 ]; then
+            echo "ERROR: default tls secretName invalid or >63 chars: ${TLS_SEC_NAME} (${#TLS_SEC_NAME})"
             exit 1
           fi
           if helm template test-bad-tls deploy/helm/doris-es-proxy --set tls.enabled=true --set tls.certFile="" --set tls.keyFile=/etc/tls/key.pem >/dev/null 2>&1; then

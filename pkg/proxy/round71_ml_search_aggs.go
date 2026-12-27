@@ -1735,10 +1735,7 @@ func (s *Server) applyLTRRescoreWindowR71(
 		if fName == "" || rawQ == nil {
 			continue
 		}
-		qb, err := json.Marshal(rawQ)
-		if err != nil {
-			continue
-		}
+		qb, _ := json.Marshal(rawQ)
 		var q esast.Query
 		if err := json.Unmarshal(qb, &q); err != nil {
 			continue

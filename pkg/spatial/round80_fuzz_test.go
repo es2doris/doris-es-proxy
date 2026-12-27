@@ -44,12 +44,55 @@ func FuzzRound80GeohashGeotileAndBBoxCells(f *testing.F) {
 		r := int(res % 4)
 		cell, err := LatLonToCell(lat, lon, r)
 		if err == nil && IsValidCell(cell) {
-			_, _ = CellToLatLon(cell)
-			_ = CellToBoundary(cell)
-			_ = GridDisk(cell, 1)
-			_, _ = CellToParent(cell, 0)
+			clat, clon := CellToLatLon(cell)
+			if math.IsNaN(clat) || math.IsInf(clat, 0) || clat < -90.0001 || clat > 90.0001 ||
+				math.IsNaN(clon) || math.IsInf(clon, 0) || clon < -180.0001 || clon > 180.0001 {
+				t.Fatalf("CellToLatLon out of bounds for cell=%x: (%v, %v)", cell, clat, clon)
+			}
+			boundary := CellToBoundary(cell)
+			if len(boundary) < 5 {
+				t.Fatalf("CellToBoundary too short for cell=%x: len=%d", cell, len(boundary))
+			}
+			disk := GridDisk(cell, 1)
+			foundSelf := false
+			for _, d := range disk {
+				if !IsValidCell(d) {
+					t.Fatalf("GridDisk returned invalid cell %x from %x", d, cell)
+				}
+				if d == cell {
+					foundSelf = true
+				}
+			}
+			if !foundSelf {
+				t.Fatalf("GridDisk(%x, 1) did not contain origin cell: %v", cell, disk)
+			}
+			parent, perr := CellToParent(cell, 0)
+			if perr != nil {
+				t.Fatalf("CellToParent(%x, 0) unexpected err: %v", cell, perr)
+			}
+			if !IsValidCell(parent) {
+				t.Fatalf("CellToParent(%x, 0) returned invalid parent %x", cell, parent)
+			}
+			if r == 0 && parent != cell {
+				t.Fatalf("CellToParent(%x, 0) for res=0 = %x, want self", cell, parent)
+			}
 			if r < 3 {
-				_, _ = CellToChildren(cell, r+1)
+				children, cerr := CellToChildren(cell, r+1)
+				if cerr != nil {
+					t.Fatalf("CellToChildren(%x, %d) unexpected err: %v", cell, r+1, cerr)
+				}
+				if len(children) == 0 {
+					t.Fatalf("CellToChildren(%x, %d) returned empty slice", cell, r+1)
+				}
+				for _, ch := range children {
+					if !IsValidCell(ch) {
+						t.Fatalf("CellToChildren returned invalid child %x for parent %x", ch, cell)
+					}
+					cp, cperr := CellToParent(ch, r)
+					if cperr != nil || cp != cell {
+						t.Fatalf("child %x parent=%x (err=%v), want %x", ch, cp, cperr, cell)
+					}
+				}
 			}
 		}
 		topLat := math.Min(90, lat+0.5)

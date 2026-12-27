@@ -34,18 +34,47 @@ func FuzzRound84_ESASTQueryAggParsing(f *testing.F) {
 		data := []byte(raw)
 		var sr SearchRequest
 		if json.Unmarshal(data, &sr) == nil {
-			if out, err := json.Marshal(&sr); err == nil {
-				var sr2 SearchRequest
-				_ = json.Unmarshal(out, &sr2)
+			out, err := json.Marshal(&sr)
+			if err != nil {
+				t.Fatalf("SearchRequest Marshal failed after valid Unmarshal of %q: %v", raw, err)
 			}
+			if !json.Valid(out) {
+				t.Fatalf("SearchRequest Marshal produced invalid JSON %q", string(out))
+			}
+			var sr2 SearchRequest
+			_ = json.Unmarshal(out, &sr2)
 		}
 		var q Query
-		_ = json.Unmarshal(data, &q)
+		if json.Unmarshal(data, &q) == nil {
+			if out, err := json.Marshal(&q); err != nil {
+				t.Fatalf("Query Marshal failed after valid Unmarshal of %q: %v", raw, err)
+			} else if !json.Valid(out) {
+				t.Fatalf("Query Marshal produced invalid JSON %q", string(out))
+			}
+		}
 		var ag AggSpec
-		_ = json.Unmarshal(data, &ag)
+		if json.Unmarshal(data, &ag) == nil {
+			if out, err := json.Marshal(&ag); err != nil {
+				t.Fatalf("AggSpec Marshal failed after valid Unmarshal of %q: %v", raw, err)
+			} else if !json.Valid(out) {
+				t.Fatalf("AggSpec Marshal produced invalid JSON %q", string(out))
+			}
+		}
 		var rt RetrieverSpec
-		_ = json.Unmarshal(data, &rt)
+		if json.Unmarshal(data, &rt) == nil {
+			if out, err := json.Marshal(&rt); err != nil {
+				t.Fatalf("RetrieverSpec Marshal failed after valid Unmarshal of %q: %v", raw, err)
+			} else if !json.Valid(out) {
+				t.Fatalf("RetrieverSpec Marshal produced invalid JSON %q", string(out))
+			}
+		}
 		var s SortSlice
-		_ = json.Unmarshal(data, &s)
+		if json.Unmarshal(data, &s) == nil {
+			if out, err := json.Marshal(&s); err != nil {
+				t.Fatalf("SortSlice Marshal failed after valid Unmarshal of %q: %v", raw, err)
+			} else if !json.Valid(out) {
+				t.Fatalf("SortSlice Marshal produced invalid JSON %q", string(out))
+			}
+		}
 	})
 }
