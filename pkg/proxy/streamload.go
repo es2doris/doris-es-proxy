@@ -1893,19 +1893,19 @@ func sanitizeStreamLoadErrorURLR74(raw string) string {
 		return ""
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil {
-		return sanitizeStreamLoadErrorDetail(trimmed)
-	}
-	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
-		return sanitizeStreamLoadErrorDetail(trimmed)
+	if err != nil || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) || u.Host == "" {
+		return ""
 	}
 	if strings.EqualFold(u.Hostname(), "169.254.169.254") {
 		return ""
 	}
-	if u.User != nil {
-		u.User = nil
+	u.User = nil
+	u.Fragment = ""
+	san := sanitizeStreamLoadErrorDetail(u.String())
+	if strings.Contains(san, "@") || strings.Contains(strings.ToLower(san), "169.254.169.254") {
+		return ""
 	}
-	return sanitizeStreamLoadErrorDetail(u.String())
+	return san
 }
 
 func (c *StreamLoadClient) fetchErrorURLDetail(ctx context.Context, errURL string) string {
