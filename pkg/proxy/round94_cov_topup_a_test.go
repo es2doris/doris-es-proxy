@@ -193,8 +193,9 @@ func TestRound94CovTopupA_SQLBackendHelpers(t *testing.T) {
 		t.Fatalf("expected unchanged when header lacks closing paren, got %q", got)
 	}
 	singleRef := "WITH `base_matched` AS (SELECT 1)\nSELECT array_map(x -> x, arr) FROM `base_matched`"
-	if got := inlineBaseMatchedCTEIfLambdaR94(singleRef); got != singleRef {
-		t.Fatalf("expected unchanged when <2 FROM base_matched refs, got %q", got)
+	wantSingle := "SELECT array_map(x -> x, arr) FROM (SELECT 1) `base_matched`"
+	if got := inlineBaseMatchedCTEIfLambdaR94(singleRef); got != wantSingle {
+		t.Fatalf("expected single FROM base_matched lambda ref to inline to %q, got %q", wantSingle, got)
 	}
 
 	// hasLambdaArrowOutsideLiteralsR94 literal escaping paths.

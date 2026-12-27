@@ -115,22 +115,30 @@ spec:
         - protocol: TCP
           port: {{ $bePort }}
         {{- end }}
-        {{- if .Values.shadow.esURL }}
-        {{- $shadowRaw := trim .Values.shadow.esURL }}
+        {{- $shadowRaw := trim (.Values.shadow.esURL | default "") }}
+        {{- if $shadowRaw }}
         {{- $shadowParsed := urlParse $shadowRaw }}
         {{- $shadowScheme := lower ($shadowParsed.scheme | default "") }}
-        {{- $shadowPort := int (.Values.shadow.port | default 9200) }}
-        {{- if and (or (eq $shadowScheme "http") (eq $shadowScheme "https")) (not (empty $shadowParsed.host)) }}
+        {{- if or (and (ne $shadowScheme "http") (ne $shadowScheme "https")) (empty $shadowParsed.host) (hasPrefix ":" $shadowParsed.host) (hasPrefix "[]:" $shadowParsed.host) (eq $shadowParsed.host "[]") }}
+        {{- fail (printf "shadow.esURL %q must include http:// or https:// scheme and non-empty host" $shadowRaw) }}
+        {{- end }}
+        {{- if and (not (hasPrefix "[" $shadowParsed.host)) (gt (len (splitList ":" $shadowParsed.host)) 2) }}
+        {{- fail (printf "shadow.esURL %q contains unbracketed IPv6 literal" $shadowRaw) }}
+        {{- end }}
+        {{- if hasSuffix ":" $shadowParsed.host }}
+        {{- fail (printf "shadow.esURL %q has empty port after ':'" $shadowRaw) }}
+        {{- end }}
+        {{- $sPortStr := "" }}
         {{- if and (contains ":" $shadowParsed.host) (not (hasSuffix "]" $shadowParsed.host)) }}
-        {{- $sPortStr := last (splitList ":" $shadowParsed.host) }}
-        {{- if regexMatch "^[1-9][0-9]*$" $sPortStr }}
-        {{- $shadowPort = int $sPortStr }}
-        {{- end }}
+        {{- $sPortStr = last (splitList ":" $shadowParsed.host) }}
         {{- else if eq $shadowScheme "https" }}
-        {{- $shadowPort = 443 }}
+        {{- $sPortStr = "443" }}
         {{- else }}
-        {{- $shadowPort = 80 }}
+        {{- $sPortStr = "80" }}
         {{- end }}
+        {{- $shadowPort := int $sPortStr }}
+        {{- if or (not (regexMatch "^[1-9][0-9]*$" $sPortStr)) (lt $shadowPort 1) (gt $shadowPort 65535) }}
+        {{- fail (printf "shadow.esURL %q has invalid port %q (expected 1..65535)" $shadowRaw $sPortStr) }}
         {{- end }}
         {{- $shadowPortKey := printf "%d" $shadowPort }}
         {{- if not (hasKey $seenPorts $shadowPortKey) }}

@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // ============================================================================
@@ -2275,6 +2276,78 @@ func evalListSubListRound58(tv []any, args []string, sourceMap, params map[strin
 	return sub, nil
 }
 
+func utf16LenPainless(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+func utf16IndexPainless(haystack, needle []uint16, fromIdx int) int {
+	if fromIdx < 0 {
+		fromIdx = 0
+	}
+	if len(needle) == 0 {
+		if fromIdx > len(haystack) {
+			return len(haystack)
+		}
+		return fromIdx
+	}
+	if fromIdx > len(haystack)-len(needle) {
+		return -1
+	}
+	for i := fromIdx; i <= len(haystack)-len(needle); i++ {
+		match := true
+		for j := 0; j < len(needle); j++ {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+func utf16LastIndexPainless(haystack, needle []uint16, fromIdx int) int {
+	if fromIdx < 0 {
+		return -1
+	}
+	if len(needle) == 0 {
+		if fromIdx > len(haystack) {
+			return len(haystack)
+		}
+		return fromIdx
+	}
+	start := fromIdx
+	if maxStart := len(haystack) - len(needle); start > maxStart {
+		start = maxStart
+	}
+	if start < 0 {
+		return -1
+	}
+	for i := start; i >= 0; i-- {
+		match := true
+		for j := 0; j < len(needle); j++ {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 func evalStringSubstringRound58(s string, args []string, sourceMap, params map[string]any, depth int) (any, error) {
 	if len(args) == 0 {
 		return s, nil
@@ -2292,9 +2365,9 @@ func evalStringSubstringRound58(s string, args []string, sourceMap, params map[s
 	if !sOk {
 		return s, nil
 	}
-	runes := []rune(s)
+	u16 := utf16.Encode([]rune(s))
 	start := int(sf)
-	end := len(runes)
+	end := len(u16)
 	if len(args) >= 2 {
 		endVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
 		if err != nil {
@@ -2309,21 +2382,21 @@ func evalStringSubstringRound58(s string, args []string, sourceMap, params map[s
 		if eOk {
 			end = int(ef)
 		}
-		if start < 0 || end > len(runes) || start > end {
+		if start < 0 || end > len(u16) || start > end {
 			return nil, &painlessExceptionError{
 				exType:  "StringIndexOutOfBoundsException",
-				message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", start, end, len(runes)),
+				message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", start, end, len(u16)),
 			}
 		}
-		return string(runes[start:end]), nil
+		return string(utf16.Decode(u16[start:end])), nil
 	}
-	if start < 0 || start > len(runes) {
+	if start < 0 || start > len(u16) {
 		return nil, &painlessExceptionError{
 			exType:  "StringIndexOutOfBoundsException",
 			message: fmt.Sprintf("String index out of range: %d", start),
 		}
 	}
-	return string(runes[start:]), nil
+	return string(utf16.Decode(u16[start:])), nil
 }
 
 func evalStringCharAtOrCodePointRound58(s string, argVal any, asCodePoint bool) (any, error) {
@@ -2340,17 +2413,24 @@ func evalStringCharAtOrCodePointRound58(s string, argVal any, asCodePoint bool) 
 		return nil, &painlessExceptionError{exType: "IllegalArgumentException", message: fmt.Sprintf("Invalid index: %s", FormatValueSafe(argVal))}
 	}
 	idx := int(iv)
-	runes := []rune(s)
-	if idx < 0 || idx >= len(runes) {
+	u16 := utf16.Encode([]rune(s))
+	if idx < 0 || idx >= len(u16) {
 		return nil, &painlessExceptionError{
 			exType:  "StringIndexOutOfBoundsException",
 			message: fmt.Sprintf("String index out of range: %d", idx),
 		}
 	}
+	c1 := u16[idx]
 	if asCodePoint {
-		return int64(runes[idx]), nil
+		if c1 >= 0xD800 && c1 <= 0xDBFF && idx+1 < len(u16) {
+			c2 := u16[idx+1]
+			if c2 >= 0xDC00 && c2 <= 0xDFFF {
+				return int64(utf16.DecodeRune(rune(c1), rune(c2))), nil
+			}
+		}
+		return int64(c1), nil
 	}
-	return string(runes[idx]), nil
+	return string(utf16.Decode([]uint16{c1})), nil
 }
 
 func evalStringRepeatBudgetedR88(s string, argVal any, budget *evalBudget) (any, error) {

@@ -129,7 +129,7 @@ func TestRound70Cov_CheckDoctorBEHTTP(t *testing.T) {
 	badAddr := badSrv.Listener.Addr().(*net.TCPAddr)
 
 	// No valid alive nodes -> empty string.
-	if got := checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", []proxy.DorisBackendNodeTelemetry{
+	if got := checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", "", []proxy.DorisBackendNodeTelemetry{
 		{Host: "127.0.0.1", HttpPort: okAddr.Port, Alive: false},
 		{Host: "   ", HttpPort: okAddr.Port, Alive: true},
 		{Host: "127.0.0.1", HttpPort: 0, Alive: true},
@@ -143,7 +143,7 @@ func TestRound70Cov_CheckDoctorBEHTTP(t *testing.T) {
 		{Host: badAddr.IP.String(), HttpPort: badAddr.Port, Alive: true},
 		{Host: closedAddr.IP.String(), HttpPort: closedAddr.Port, Alive: true},
 	}
-	got := checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", nodes)
+	got := checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", "", nodes)
 	if got != "1/3 alive BE /api/health reachable" {
 		t.Fatalf("unexpected BE HTTP summary: %q", got)
 	}
@@ -156,7 +156,7 @@ func TestRound70Cov_CheckDoctorBEHTTP(t *testing.T) {
 	redAddr := redirectSrv.Listener.Addr().(*net.TCPAddr)
 
 	// HTTPS against plain HTTP server fails TLS handshake cleanly, hitting scheme="https" and err != nil branch.
-	gotHTTPS := checkDoctorBEHTTP(context.Background(), "https://127.0.0.1:8443", []proxy.DorisBackendNodeTelemetry{
+	gotHTTPS := checkDoctorBEHTTP(context.Background(), "https://127.0.0.1:8443", "", []proxy.DorisBackendNodeTelemetry{
 		{Host: okAddr.IP.String(), HttpPort: okAddr.Port, Alive: true},
 	})
 	if gotHTTPS != "0/1 alive BE /api/health reachable" {
@@ -164,7 +164,7 @@ func TestRound70Cov_CheckDoctorBEHTTP(t *testing.T) {
 	}
 
 	// Redirect (<400) counts as reachable without following redirects.
-	gotRedir := checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", []proxy.DorisBackendNodeTelemetry{
+	gotRedir := checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", "", []proxy.DorisBackendNodeTelemetry{
 		{Host: redAddr.IP.String(), HttpPort: redAddr.Port, Alive: true},
 	})
 	if gotRedir != "1/1 alive BE /api/health reachable" {
@@ -413,7 +413,7 @@ func TestRound70Cov_Helpers_And_Subcommands(t *testing.T) {
 
 func TestRound70Cov_Wave10_DoctorHTTP_UnreachableAndInvalidURL(t *testing.T) {
 	t.Parallel()
-	_ = checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", []proxy.DorisBackendNodeTelemetry{
+	_ = checkDoctorBEHTTP(context.Background(), "http://127.0.0.1:8030", "", []proxy.DorisBackendNodeTelemetry{
 		{Host: "bad host\x7f", HttpPort: 8040, Alive: true},
 	})
 	_, _ = checkDoctorFEHTTP(context.Background(), "http://bad host\x7f:8030", "", "")

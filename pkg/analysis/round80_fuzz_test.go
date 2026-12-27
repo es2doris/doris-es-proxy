@@ -19,6 +19,7 @@ package analysis
 
 import (
 	"testing"
+	"unicode/utf8"
 )
 
 func FuzzRound80HTMLStripMappingCharFiltersAndAnalyze(f *testing.F) {
@@ -30,20 +31,43 @@ func FuzzRound80HTMLStripMappingCharFiltersAndAnalyze(f *testing.F) {
 		if len(text) > 2048 || len(rule) > 512 || len(pattern) > 256 || len(repl) > 128 {
 			return
 		}
+		inputValidUTF8 := utf8.ValidString(text)
 		cs := newCharStream(text, 0)
 		stripped, err := applyHTMLStrip(cs, map[string]bool{"b": true})
 		if err == nil {
-			_ = stripped.String()
+			s := stripped.String()
+			if inputValidUTF8 && !utf8.ValidString(s) {
+				t.Fatalf("applyHTMLStrip produced invalid UTF-8 for valid input %q: %q", text, s)
+			}
 			for i := 0; i < len(stripped.runes) && i < 8; i++ {
-				_, _ = stripped.sliceOffsets(i, i+1)
+				so, eo := stripped.sliceOffsets(i, i+1)
+				if so < 0 || eo < so || eo > len(text) {
+					t.Fatalf("applyHTMLStrip offset out of bounds [%d,%d] for len=%d input=%q", so, eo, len(text), text)
+				}
 			}
 		}
 
 		if pairs, perr := parseMappingRules([]string{rule}); perr == nil {
-			_, _ = applyMappingCharFilter(cs, pairs)
+			if mapped, merr := applyMappingCharFilter(cs, pairs); merr == nil {
+				ms := mapped.String()
+				if inputValidUTF8 && !utf8.ValidString(ms) {
+					t.Fatalf("applyMappingCharFilter produced invalid UTF-8 for input=%q rule=%q", text, rule)
+				}
+				if len(mapped.runes) > 0 {
+					so, eo := mapped.sliceOffsets(0, len(mapped.runes))
+					if so < 0 || eo < so || eo > len(text) {
+						t.Fatalf("applyMappingCharFilter offset out of bounds [%d,%d] for len=%d", so, eo, len(text))
+					}
+				}
+			}
 		}
 		if re, rerr := compileJavaRegex(pattern, ""); rerr == nil {
-			_, _ = applyPatternReplaceCharFilter(cs, re, repl)
+			if replaced, perr := applyPatternReplaceCharFilter(cs, re, repl); perr == nil {
+				rs := replaced.String()
+				if inputValidUTF8 && !utf8.ValidString(rs) {
+					t.Fatalf("applyPatternReplaceCharFilter produced invalid UTF-8 for input=%q pattern=%q", text, pattern)
+				}
+			}
 		}
 
 		cfg, cerr := ParseIndexAnalysisConfig(map[string]any{
@@ -61,12 +85,23 @@ func FuzzRound80HTMLStripMappingCharFiltersAndAnalyze(f *testing.F) {
 			},
 		}, Options{})
 		if cerr == nil && cfg != nil {
-			_, _ = Analyze(AnalyzeRequest{
+			if resp, aerr := Analyze(AnalyzeRequest{
 				Text:     []string{text},
 				Analyzer: "custom_html",
 				Config:   cfg,
-			})
-			_, _ = NormalizeTerm(text, "lowercase", cfg, Options{})
+			}); aerr == nil && resp != nil {
+				for _, tok := range resp.Tokens {
+					if tok.StartOffset < 0 || tok.EndOffset < tok.StartOffset || tok.EndOffset > len(text) {
+						t.Fatalf("Analyze token offset out of bounds [%d,%d] for len=%d token=%q text=%q", tok.StartOffset, tok.EndOffset, len(text), tok.Token, text)
+					}
+					if inputValidUTF8 && !utf8.ValidString(tok.Token) {
+						t.Fatalf("Analyze token invalid UTF-8 %q for text=%q", tok.Token, text)
+					}
+				}
+			}
+			if norm, nerr := NormalizeTerm(text, "lowercase", cfg, Options{}); nerr == nil && inputValidUTF8 && !utf8.ValidString(norm) {
+				t.Fatalf("NormalizeTerm produced invalid UTF-8 %q for text=%q", norm, text)
+			}
 		}
 	})
 }

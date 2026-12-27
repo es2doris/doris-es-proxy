@@ -866,7 +866,7 @@ func (s *Server) populateCorpusBM25StatsWithCacheR67(
 		if mode == BM25ModeAuto {
 			if totalRows, over := s.bm25Cache.getOverRowCap(tableFilterKey, now); over {
 				s.RecordBM25ScanMetric("skipped_over_row_cap")
-				mergeBM25StatsIntoOptsR67(opts, reqs, buildApproxBM25StatsR67(reqs, totalRows))
+				mergeBM25StatsIntoOptsR67(opts, rawReqs, buildApproxBM25StatsR67(reqs, totalRows))
 				return
 			}
 		}

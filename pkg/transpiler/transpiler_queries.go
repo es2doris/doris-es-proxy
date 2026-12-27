@@ -2461,9 +2461,10 @@ func (t *Transpiler) compileMatchFieldWithAnalyzer(
 		}
 	}
 
-	// Inside nested `array_exists(_el -> ...)` lambdas or on untokenized array / dynamic variant / unindexed doc-values / non-text columns, use projection-safe matching.
+	// Inside nested `array_exists(_el -> ...)` lambdas or on untokenized array / dynamic variant / unindexed doc-values / non-text columns / unit-separator queries, use projection-safe matching.
 	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield ||
-		((b.Kind == schema.StorageDynamicVariant || b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text" && field != "*") {
+		((b.Kind == schema.StorageDynamicVariant || b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text" && field != "*") ||
+		containsUnitSepR95(queryStr) {
 		return CompiledQuery{WhereSQL: scorePred, SafeWhereSQL: scorePred, ScoreSQL: score, UsesFulltextMatch: false}
 	}
 
@@ -2605,7 +2606,8 @@ func (t *Transpiler) compileMatchPhraseField(
 				((b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text") ||
 				strings.EqualFold(effAn, "whitespace") ||
 				((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(toks)) ||
-				strings.Contains(queryStr, "~") {
+				strings.Contains(queryStr, "~") ||
+				containsUnitSepR95(queryStr) {
 				cp.UsesFulltextMatch = false
 				return cp
 			}
@@ -2661,7 +2663,8 @@ func (t *Transpiler) compileMatchPhraseField(
 	if nctx != nil || b.NotIndexed || b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield || b.Kind == schema.StorageDynamicVariant ||
 		((b.DorisType != schema.DorisString || !schema.IsTextLikeESType(b.ESType)) && field != "_all_text") ||
 		((effAn == "" || strings.EqualFold(effAn, "standard")) && hasInternalUnderscoreToken(pToks)) ||
-		strings.Contains(queryStr, "~") {
+		strings.Contains(queryStr, "~") ||
+		containsUnitSepR95(queryStr) {
 		return CompiledQuery{WhereSQL: scorePred, SafeWhereSQL: scorePred, ScoreSQL: score, UsesFulltextMatch: false}
 	}
 	col := t.sqlColumnRef(field, false, nil)

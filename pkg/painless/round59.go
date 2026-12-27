@@ -418,7 +418,10 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			}
 			finalVal := rhsVal
 			if op != "=" {
-				finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, params)
+				finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, "", sourceMap, params, depth+1)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if err := umv.setField(prop, finalVal); err != nil {
 				return nil, err
@@ -448,7 +451,10 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 		}
 		finalVal := rhsVal
 		if op != "=" {
-			finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, params)
+			finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsRaw, "", sourceMap, params, depth+1)
+			if err != nil {
+				return nil, err
+			}
 		}
 		setValueAtPath(wrapRoot, wrapPath, finalVal)
 		return finalVal, nil
@@ -477,7 +483,10 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 		}
 		finalVal := rhsVal
 		if op != "=" {
-			finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, params)
+			finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, "", sourceMap, params, depth+1)
+			if err != nil {
+				return nil, err
+			}
 		}
 		opStr := ""
 		if finalVal != nil {
@@ -511,7 +520,10 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			}
 			finalVal := rhsVal
 			if op != "=" {
-				finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, params)
+				finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, "", sourceMap, params, depth+1)
+				if err != nil {
+					return nil, err
+				}
 			}
 			setValueAtPath(sourceMap, lhsPath, finalVal)
 			syncSourceAliasToLocalVars(sourceMap, params, relPath)
@@ -535,7 +547,10 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 			}
 			finalVal := rhsVal
 			if op != "=" {
-				finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, params)
+				finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, "ctx._source."+relPath, rhsRaw, "", sourceMap, params, depth+1)
+				if err != nil {
+					return nil, err
+				}
 			}
 			setValueAtPath(sourceMap, lhsPath, finalVal)
 			syncSourceAliasToLocalVars(sourceMap, params, relPath)
@@ -576,7 +591,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 				ft := findUserFieldDeclaredTypeRound57(uo.class, propPath[0])
 				finalVal := rhsVal
 				if op != "=" {
-					finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, ft, params)
+					finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, ft, sourceMap, params, depth+1)
 					if err != nil {
 						return nil, err
 					}
@@ -597,7 +612,10 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 					}
 					finalVal := rhsVal
 					if op != "=" {
-						finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, params)
+						finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, "", sourceMap, params, depth+1)
+						if err != nil {
+							return nil, err
+						}
 					}
 					uCls.setStaticField(propPath[0], finalVal)
 					return finalVal, nil
@@ -622,7 +640,10 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 				}
 				finalVal := rhsVal
 				if op != "=" {
-					finalVal = evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, params)
+					finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, "", sourceMap, params, depth+1)
+					if err != nil {
+						return nil, err
+					}
 				}
 				if err := umv.setField(prop, finalVal); err != nil {
 					return nil, err
@@ -657,7 +678,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 		}
 		finalVal := rhsVal
 		if op != "=" {
-			finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, declType, params)
+			finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, expLHS, rhsRaw, declType, sourceMap, params, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -780,7 +801,7 @@ func evalAssignExprRound59Painless(sourceMap map[string]any, lhsRaw, op, rhsRaw 
 
 	var finalVal any
 	if op != "=" {
-		finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, varName, rhsRaw, declType, params)
+		finalVal, err = evalCompoundAssignRound57Painless(curVal, rhsVal, op, varName, rhsRaw, declType, sourceMap, params, depth+1)
 		if err != nil {
 			return nil, err
 		}

@@ -301,8 +301,8 @@ func TestRound93_TotalCountSQLAndNativeScoreWithRT(t *testing.T) {
 	}
 
 	// QueryCanUseNativeDorisScoreForSchemaWithRTR93 merges caller + request runtime mappings.
-	if !QueryCanUseNativeDorisScoreForSchemaR88(req, sc) {
-		t.Fatal("expected R88 delegate to allow native score for plain body match")
+	if !QueryCanUseNativeDorisScoreForSchemaWithRTR93(req, sc, nil) {
+		t.Fatal("expected nil runtime mappings to allow native score for plain body match")
 	}
 	if QueryCanUseNativeDorisScoreForSchemaWithRTR93(req, sc, map[string]esast.FieldProperty{"body": {Type: "keyword"}}) {
 		t.Fatal("expected caller runtime mapping shadowing 'body' to disable native score")

@@ -114,8 +114,27 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 			return
 		}
 		_ = isTransientStreamLoadError(statusStr, msgStr)
-		_ = sanitizeStreamLoadErrorDetail(msgStr)
-		_ = sanitizeStreamLoadErrorURLR74(errURL)
+		sanDetail := sanitizeStreamLoadErrorDetail(msgStr)
+		if len(sanDetail) > 4096 {
+			t.Fatalf("sanitizeStreamLoadErrorDetail exceeded cap: %d", len(sanDetail))
+		}
+		for i := 0; i < len(sanDetail); i++ {
+			if sanDetail[i] < 0x20 && sanDetail[i] != '\n' && sanDetail[i] != '\t' && sanDetail[i] != '\r' {
+				t.Fatalf("sanitizeStreamLoadErrorDetail leaked control byte 0x%02x", sanDetail[i])
+			}
+		}
+		sanURL := sanitizeStreamLoadErrorURLR74(errURL)
+		for i := 0; i < len(sanURL); i++ {
+			if sanURL[i] < 0x20 || sanURL[i] == 0x7f {
+				t.Fatalf("sanitizeStreamLoadErrorURLR74 leaked control byte 0x%02x", sanURL[i])
+			}
+		}
+		if strings.Contains(sanURL, "@") {
+			t.Fatalf("sanitizeStreamLoadErrorURLR74 leaked credentials: %q", sanURL)
+		}
+		if strings.Contains(strings.ToLower(sanURL), "169.254.169.254") {
+			t.Fatalf("sanitizeStreamLoadErrorURLR74 leaked metadata host: %q", sanURL)
+		}
 
 		codes := []int{http.StatusOK, http.StatusBadRequest, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable}
 		httpCode := codes[uint(codeRaw)%uint(len(codes))]

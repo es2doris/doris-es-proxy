@@ -3634,7 +3634,7 @@ func (s *Server) filterAuthorizedTargetsStatusR68(r *http.Request, rawTarget str
 			fmt.Sprintf("action [%s %s] is unauthorized for user [%s]", r.Method, r.URL.Path, p.username)
 	}
 	trimmedRaw := strings.TrimSpace(rawTarget)
-	isWildcard := trimmedRaw == "" || trimmedRaw == "_all" || trimmedRaw == "*" || strings.ContainsAny(trimmedRaw, "*?")
+	isWildcard := trimmedRaw == "" || trimmedRaw == "_all" || trimmedRaw == "*" || strings.ContainsAny(trimmedRaw, "*?") || strings.HasPrefix(trimmedRaw, "-")
 	aliasAuthorizedTargets := make(map[string]bool)
 	if trimmedRaw != "" && !isWildcard {
 		for _, tok := range strings.Split(trimmedRaw, ",") {
@@ -4850,10 +4850,116 @@ func zeroOutFLSDeniedAggNodeR69(node map[string]any) {
 	delete(node, "interval")
 }
 
+func aggSpecReferencedPipelineTargetsR95(spec esast.AggSpec) []string {
+	var paths []string
+	addPath := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		// Extract the leading sibling aggregation segment before '>' or '.'.
+		seg := raw
+		if idx := strings.IndexAny(seg, ">."); idx >= 0 {
+			seg = seg[:idx]
+		}
+		seg = strings.TrimSpace(seg)
+		if seg != "" && seg != "_bucket_metric" && seg != "_count" && seg != "_key" {
+			paths = append(paths, seg)
+		}
+	}
+	addAny := func(bp any) {
+		switch v := bp.(type) {
+		case string:
+			addPath(v)
+		case []string:
+			for _, s := range v {
+				addPath(s)
+			}
+		case []any:
+			for _, item := range v {
+				if s, ok := item.(string); ok {
+					addPath(s)
+				}
+			}
+		case map[string]string:
+			for _, s := range v {
+				addPath(s)
+			}
+		case map[string]any:
+			for _, item := range v {
+				if s, ok := item.(string); ok {
+					addPath(s)
+				}
+			}
+		}
+	}
+	if spec.CumulativeCardinality != nil {
+		addAny(spec.CumulativeCardinality.BucketsPath)
+	}
+	if spec.CumulativeSum != nil {
+		addAny(spec.CumulativeSum.BucketsPath)
+	}
+	if spec.Derivative != nil {
+		addAny(spec.Derivative.BucketsPath)
+	}
+	if spec.MovingAvg != nil {
+		addAny(spec.MovingAvg.BucketsPath)
+	}
+	if spec.MovingPercentiles != nil {
+		addPath(spec.MovingPercentiles.BucketsPath)
+	}
+	if spec.SerialDiff != nil {
+		addAny(spec.SerialDiff.BucketsPath)
+	}
+	if spec.Normalize != nil {
+		addAny(spec.Normalize.BucketsPath)
+	}
+	if spec.PercentilesBucket != nil {
+		addAny(spec.PercentilesBucket.BucketsPath)
+	}
+	if spec.SumBucket != nil {
+		addAny(spec.SumBucket.BucketsPath)
+	}
+	if spec.AvgBucket != nil {
+		addAny(spec.AvgBucket.BucketsPath)
+	}
+	if spec.MinBucket != nil {
+		addAny(spec.MinBucket.BucketsPath)
+	}
+	if spec.MaxBucket != nil {
+		addAny(spec.MaxBucket.BucketsPath)
+	}
+	if spec.StatsBucket != nil {
+		addAny(spec.StatsBucket.BucketsPath)
+	}
+	if spec.ExtendedStatsBucket != nil {
+		addAny(spec.ExtendedStatsBucket.BucketsPath)
+	}
+	if spec.BucketScript != nil {
+		addAny(spec.BucketScript.BucketsPath)
+	}
+	if spec.BucketSelector != nil {
+		addAny(spec.BucketSelector.BucketsPath)
+	}
+	if spec.BucketSort != nil {
+		for _, sf := range spec.BucketSort.Sort {
+			addPath(sf.Entry.Field)
+		}
+	}
+	if spec.Inference != nil {
+		addAny(spec.Inference.BucketsPath)
+	}
+	if spec.ChangePoint != nil {
+		addPath(spec.ChangePoint.BucketsPath)
+	}
+	return paths
+}
+
 func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.AggSpec, targets []string, rulesByIdx map[string]flsRuleR68) {
 	if len(aggsOut) == 0 || len(aggSpecs) == 0 || len(rulesByIdx) == 0 {
 		return
 	}
+	deniedNames := make(map[string]bool)
 	for name, spec := range aggSpecs {
 		node, ok := aggsOut[name].(map[string]any)
 		if !ok || node == nil {
@@ -4877,6 +4983,7 @@ func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.Ag
 			}
 		}
 		if denied {
+			deniedNames[name] = true
 			zeroOutFLSDeniedAggNodeR69(node)
 			continue
 		}
@@ -4901,6 +5008,30 @@ func redactAggsWithSpecsR69(aggsOut map[string]any, aggSpecs map[string]esast.Ag
 				}
 			}
 			redactAggsWithSpecsR69(node, subAggs, targets, rulesByIdx)
+		}
+	}
+	if len(deniedNames) == 0 {
+		return
+	}
+	// Fixed-point propagation: zero any sibling pipeline agg whose buckets_path references a denied agg.
+	for changed := true; changed; {
+		changed = false
+		for name, spec := range aggSpecs {
+			if deniedNames[name] {
+				continue
+			}
+			node, ok := aggsOut[name].(map[string]any)
+			if !ok || node == nil {
+				continue
+			}
+			for _, ref := range aggSpecReferencedPipelineTargetsR95(spec) {
+				if deniedNames[ref] {
+					deniedNames[name] = true
+					zeroOutFLSDeniedAggNodeR69(node)
+					changed = true
+					break
+				}
+			}
 		}
 	}
 }

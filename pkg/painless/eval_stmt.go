@@ -2311,7 +2311,10 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 		if err != nil {
 			return err
 		}
-		nextVal := evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, "ctx._source."+m[1], rhsExpr, params)
+		nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, "ctx._source."+m[1], rhsExpr, "", sourceMap, params, 0)
+		if err != nil {
+			return err
+		}
 		setValueAtPath(sourceMap, lhsPath, nextVal)
 		syncSourceAliasToLocalVars(sourceMap, params, m[1])
 		params["_last_expr_val"] = nextVal
@@ -2376,7 +2379,10 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 					if err != nil {
 						return err
 					}
-					nextVal := evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, params)
+					nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, "", sourceMap, params, 0)
+					if err != nil {
+						return err
+					}
 					setValueAtPath(sourceMap, targetPath, nextVal)
 					syncSourceAliasToLocalVars(sourceMap, params, strings.Join(targetPath, "."))
 					params["_last_expr_val"] = nextVal
@@ -2400,7 +2406,10 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 				if err != nil {
 					return err
 				}
-				nextVal := evalCompoundAssignUntypedRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, params)
+				nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, "", sourceMap, params, 0)
+				if err != nil {
+					return err
+				}
 				if err := umv.setField(prop, nextVal); err != nil {
 					return err
 				}
@@ -2443,7 +2452,7 @@ func execSimpleStmt(sourceMap map[string]any, stmt string, params map[string]any
 		if err != nil {
 			return err
 		}
-		nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, declType, params)
+		nextVal, err := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhs, rhsExpr, declType, sourceMap, params, 0)
 		if err != nil {
 			return err
 		}

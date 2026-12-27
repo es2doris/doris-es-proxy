@@ -670,13 +670,14 @@ func parseWKTBBoxCoordsR64(s string) (topLat, leftLon, botLat, rightLon float64,
 	if kind == "BBOX" {
 		// Elastic WKT BBOX(minLon, maxLon, maxLat, minLat), identical to ENVELOPE.
 		// Fall back to legacy (leftLon, topLat, rightLon, bottomLat) only when c[2] < c[3].
+		// Preserve longitude order so antimeridian-crossing envelopes (leftLon > rightLon) stay valid.
 		if c[2] < c[3] {
 			return c[1], c[0], c[3], c[2], true
 		}
-		return math.Max(c[2], c[3]), math.Min(c[0], c[1]), math.Min(c[2], c[3]), math.Max(c[0], c[1]), true
+		return math.Max(c[2], c[3]), c[0], math.Min(c[2], c[3]), c[1], true
 	}
-	// WKT ENVELOPE(minLon, maxLon, maxLat, minLat)
-	return math.Max(c[2], c[3]), math.Min(c[0], c[1]), math.Min(c[2], c[3]), math.Max(c[0], c[1]), true
+	// WKT ENVELOPE(minLon, maxLon, maxLat, minLat) — preserve longitude order for antimeridian wrap.
+	return math.Max(c[2], c[3]), c[0], math.Min(c[2], c[3]), c[1], true
 }
 
 func parseSingleWKTEnvelopeOrShapeToGeoJSONR64(s string, quantize bool) (any, bool) {
@@ -820,10 +821,11 @@ func (g parsedGeomR64) toWKT() string {
 		}
 		return "POLYGON (" + strings.Join(rings, ", ") + ")"
 	case geomEnvelopeR64:
+		// Elastic standard WKT BBOX(minLon, maxLon, maxLat, minLat).
 		return fmt.Sprintf("BBOX (%s, %s, %s, %s)",
 			formatJavaFloatOrCoordWKT(g.leftLon),
-			formatJavaFloatOrCoordWKT(g.topLat),
 			formatJavaFloatOrCoordWKT(g.rightLon),
+			formatJavaFloatOrCoordWKT(g.topLat),
 			formatJavaFloatOrCoordWKT(g.botLat),
 		)
 	default:
@@ -1648,9 +1650,28 @@ func geomIntersectsSimpleBoxGeoR92(g parsedGeomR64, topLat, leftLon, botLat, rig
 		if gBot > topLat || gTop < botLat || gLeft > rightLon || gRight < leftLon {
 			return false
 		}
-		// Any outer vertex inside box?
-		for _, pt := range g.outer {
-			if pt[0] >= botLat && pt[0] <= topLat && pt[1] >= leftLon && pt[1] <= rightLon {
+		// Any polygon edge (outer or hole) crosses box edge or hole vertex inside box?
+		checkRingBox := func(ring [][2]float64) bool {
+			for _, pt := range ring {
+				if pt[0] >= botLat && pt[0] <= topLat && pt[1] >= leftLon && pt[1] <= rightLon {
+					return true
+				}
+			}
+			n := len(ring)
+			for i := 0; i < n; i++ {
+				p1 := ring[i]
+				p2 := ring[(i+1)%n]
+				if segmentIntersectsBox2DR64(p1[1], p1[0], p2[1], p2[0], leftLon, botLat, rightLon, topLat) {
+					return true
+				}
+			}
+			return false
+		}
+		if checkRingBox(g.outer) {
+			return true
+		}
+		for _, hole := range g.holes {
+			if checkRingBox(hole) {
 				return true
 			}
 		}
@@ -1664,15 +1685,6 @@ func geomIntersectsSimpleBoxGeoR92(g parsedGeomR64, topLat, leftLon, botLat, rig
 		}
 		for _, bp := range boxPts {
 			if pointInPolygonR64(bp[0], bp[1], g.outer, g.holes) {
-				return true
-			}
-		}
-		// Any polygon edge crosses box edge?
-		n := len(g.outer)
-		for i := 0; i < n; i++ {
-			p1 := g.outer[i]
-			p2 := g.outer[(i+1)%n]
-			if segmentIntersectsBox2DR64(p1[1], p1[0], p2[1], p2[0], leftLon, botLat, rightLon, topLat) {
 				return true
 			}
 		}
@@ -1715,8 +1727,58 @@ func segmentsProperlyCross2DR92(ax, ay, bx, by, cx, cy, dx, dy float64) bool {
 		((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
 }
 
-func geomBoxContainsGeomR64(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64) bool {
-	return geomBoxContainsGeomGeoR94(g, topLat, leftLon, botLat, rightLon, true)
+func ringInteriorPointR95(ring [][2]float64) (float64, float64, bool) {
+	// Strip closing duplicate vertex if present.
+	pts := ring
+	if len(pts) >= 2 && math.Abs(pts[0][0]-pts[len(pts)-1][0]) <= 1e-12 && math.Abs(pts[0][1]-pts[len(pts)-1][1]) <= 1e-12 {
+		pts = pts[:len(pts)-1]
+	}
+	n := len(pts)
+	if n < 3 {
+		return 0, 0, false
+	}
+	// Compute signed area orientation (in lon=x, lat=y).
+	var signedArea2 float64
+	for i := 0; i < n; i++ {
+		a, b := pts[i], pts[(i+1)%n]
+		signedArea2 += a[1]*b[0] - b[1]*a[0]
+	}
+	if math.Abs(signedArea2) <= 1e-15 {
+		return 0, 0, false
+	}
+	// Try centroid of any valid ear triangle (guaranteed strictly inside even for concave rings).
+	sign := 1.0
+	if signedArea2 < 0 {
+		sign = -1.0
+	}
+	for i := 0; i < n; i++ {
+		prev := pts[(i+n-1)%n]
+		curr := pts[i]
+		next := pts[(i+1)%n]
+		cross := ((curr[1]-prev[1])*(next[0]-prev[0]) - (curr[0]-prev[0])*(next[1]-prev[1])) * sign
+		if cross <= 1e-15 {
+			continue
+		}
+		cx := (prev[0] + curr[0] + next[0]) / 3.0
+		cy := (prev[1] + curr[1] + next[1]) / 3.0
+		if pointStrictlyInRingR64(cx, cy, ring) {
+			return cx, cy, true
+		}
+	}
+	// Fallback: signed-area centroid if strictly inside.
+	var cxAcc, cyAcc float64
+	for i := 0; i < n; i++ {
+		a, b := pts[i], pts[(i+1)%n]
+		f := a[1]*b[0] - b[1]*a[0]
+		cxAcc += (a[0] + b[0]) * f
+		cyAcc += (a[1] + b[1]) * f
+	}
+	cLat := cxAcc / (3.0 * signedArea2)
+	cLon := cyAcc / (3.0 * signedArea2)
+	if pointStrictlyInRingR64(cLat, cLon, ring) {
+		return cLat, cLon, true
+	}
+	return 0, 0, false
 }
 
 func geomBoxContainsGeomGeoR94(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64, isGeo bool) bool {
@@ -3370,14 +3432,28 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 				}
 			}
 			if inner.kind == geomPolygonR64 || inner.kind == geomEnvelopeR64 {
+				ptStrictlyInInner := func(lat, lon float64) bool {
+					if inner.kind == geomEnvelopeR64 {
+						return lat > inner.botLat && lat < inner.topLat && lon > inner.leftLon && lon < inner.rightLon
+					}
+					if !pointStrictlyInRingR64(lat, lon, inner.outer) {
+						return false
+					}
+					for _, ih := range inner.holes {
+						if pointInRingR64(lat, lon, ih) {
+							return false
+						}
+					}
+					return true
+				}
 				for _, hole := range container.holes {
 					for _, hv := range hole {
-						if inner.kind == geomPolygonR64 && pointInPolygonR64(hv[0], hv[1], inner.outer, inner.holes) {
+						if ptStrictlyInInner(hv[0], hv[1]) {
 							return false
 						}
-						if inner.kind == geomEnvelopeR64 && hv[0] >= inner.botLat && hv[0] <= inner.topLat && hv[1] >= inner.leftLon && hv[1] <= inner.rightLon {
-							return false
-						}
+					}
+					if hLat, hLon, okI := ringInteriorPointR95(hole); okI && ptStrictlyInInner(hLat, hLon) {
+						return false
 					}
 				}
 			}

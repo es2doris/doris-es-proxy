@@ -729,6 +729,7 @@ type nestedCtx struct {
 	nestedPath string
 	elemVar    string
 	inLambda   bool
+	parent     *nestedCtx
 }
 
 func isInLambdaCtxR67(nctx *nestedCtx) bool {
@@ -1391,10 +1392,6 @@ func QueryCanUseNativeDorisScoreForSchemaWithRTR93(req *esast.SearchRequest, idx
 		}
 	}
 	return querySupportsNativeDorisScoreForSchemaWithRTR89(req.Query, idxSchema, effRT)
-}
-
-func QueryCanUseNativeDorisScoreForSchemaR88(req *esast.SearchRequest, idxSchema *schema.IndexSchema) bool {
-	return QueryCanUseNativeDorisScoreForSchemaWithRTR93(req, idxSchema, nil)
 }
 
 func hasNonZeroFuzzinessR88(f any) bool {

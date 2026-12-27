@@ -479,10 +479,7 @@ func findNamedDynamicTemplatePropR62Search(sc *schema.IndexSchema, tplName strin
 		if !hasMap || rawMapping == nil {
 			return esast.FieldProperty{Type: "keyword"}, true
 		}
-		b, err := json.Marshal(rawMapping)
-		if err != nil {
-			return esast.FieldProperty{}, false
-		}
+		b, _ := json.Marshal(rawMapping)
 		var fp esast.FieldProperty
 		if err := json.Unmarshal(b, &fp); err != nil {
 			return esast.FieldProperty{}, false
@@ -984,8 +981,6 @@ func (s *Server) handleGetIndexR62Search(w http.ResponseWriter, r *http.Request,
 	}
 
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	resp := make(map[string]any, len(targets))
 	for _, indexName := range targets {
 		idx, okIdx := s.indices[indexName]
@@ -1034,6 +1029,7 @@ func (s *Server) handleGetIndexR62Search(w http.ResponseWriter, r *http.Request,
 		}
 		resp[indexName] = entry
 	}
+	s.mu.RUnlock()
 	writeJSONWithRequest(w, r, http.StatusOK, resp)
 }
 

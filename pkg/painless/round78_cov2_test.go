@@ -760,7 +760,7 @@ func TestRound78TopupD_Round57To60HelpersAndEdgePaths(t *testing.T) {
 	if v := evalNumberNarrowMethodRound57Painless(".shortValue()", int64(32769)); v != int64(-32767) {
 		t.Fatalf("shortValue wrap got %v", v)
 	}
-	if _, err := evalCompoundAssignRound57Painless(int64(math.MinInt64), int64(-1), "/=", "a", "b", "long", nil); err != nil {
+	if _, err := evalCompoundAssignRound57Painless(int64(math.MinInt64), int64(-1), "/=", "a", "b", "long", nil, nil, 0); err != nil {
 		t.Fatalf("MinInt64 /= -1 err=%v", err)
 	}
 	if snap := snapshotBlockVarMetaRound57(nil); snap != nil {
@@ -1321,7 +1321,7 @@ func TestRound78TopupD_Final35PushPainless(t *testing.T) {
 		t.Fatal("expected false for UnknownType cast")
 	}
 	_ = evalNumberNarrowMethodRound57Painless(".shortValue()", &painlessBigDecimal{unscaled: big.NewInt(12), scale: 0})
-	if v, err := evalCompoundAssignRound57Painless(int64(math.MinInt64), int64(-1), "%=", "a", "b", "long", nil); err != nil || v != int64(0) {
+	if v, err := evalCompoundAssignRound57Painless(int64(math.MinInt64), int64(-1), "%=", "a", "b", "long", nil, nil, 0); err != nil || v != int64(0) {
 		t.Fatalf("MinInt64 %%= -1 got %v %v", v, err)
 	}
 	for _, fn := range []string{"Math.multiplyExact", "Math.incrementExact", "Math.decrementExact", "Math.toIntExact"} {

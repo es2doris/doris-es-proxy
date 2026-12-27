@@ -51,7 +51,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.50.0"
+var version = "v0.51.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -1185,6 +1185,7 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 	dorisUser := fs.String("doris-user", envOrDefault("DORIS_USER", "root"), "Apache Doris username")
 	dorisPassword := fs.String("doris-password", envOrDefault("DORIS_PASSWORD", ""), "Apache Doris password")
 	dorisDB := fs.String("doris-db", envOrDefault("DORIS_DB", "es_compat"), "Target Apache Doris database name")
+	dorisBEScheme := fs.String("doris-be-scheme", envOrDefault("DORIS_BE_SCHEME", ""), "Optional Apache Doris BE HTTP scheme override (http or https; env: DORIS_BE_SCHEME)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1265,7 +1266,7 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 						failures = append(failures, fmt.Sprintf("no alive Doris backends (0/%d alive)", len(nodes)))
 					} else {
 						_, _ = fmt.Fprintf(stdout, "OK (%d/%d alive)\n", aliveBEs, len(nodes))
-						if beHTTPMsg := checkDoctorBEHTTP(ctx, *dorisHTTP, nodes); beHTTPMsg != "" {
+						if beHTTPMsg := checkDoctorBEHTTP(ctx, *dorisHTTP, *dorisBEScheme, nodes); beHTTPMsg != "" {
 							_, _ = fmt.Fprintf(stdout, "     BE HTTP check: %s\n", beHTTPMsg)
 						}
 					}
@@ -1433,12 +1434,19 @@ func checkDoctorFEHTTP(ctx context.Context, rawEndpoints, defaultUser, defaultPa
 	return lastStatus, nil
 }
 
-func checkDoctorBEHTTP(ctx context.Context, feEndpoints string, nodes []proxy.DorisBackendNodeTelemetry) string {
+func checkDoctorBEHTTP(ctx context.Context, feEndpoints, beSchemeOverride string, nodes []proxy.DorisBackendNodeTelemetry) string {
 	scheme := "http"
-	for _, ep := range splitCommaTrimmedCLI(feEndpoints) {
-		if u, err := url.Parse(ep); err == nil && strings.EqualFold(u.Scheme, "https") {
-			scheme = "https"
-			break
+	switch strings.ToLower(strings.TrimSpace(beSchemeOverride)) {
+	case "http":
+		scheme = "http"
+	case "https":
+		scheme = "https"
+	default:
+		for _, ep := range splitCommaTrimmedCLI(feEndpoints) {
+			if u, err := url.Parse(ep); err == nil && strings.EqualFold(u.Scheme, "https") {
+				scheme = "https"
+				break
+			}
 		}
 	}
 	client := &http.Client{

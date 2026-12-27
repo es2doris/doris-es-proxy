@@ -56,7 +56,7 @@ func TestRound89CovTopup_TemporalDiff(t *testing.T) {
 		}
 	})
 
-	t.Run("buildPainlessDOYRegexR89_all_tokens", func(t *testing.T) {
+	t.Run("buildPainlessSentinelRegexR94_all_tokens", func(t *testing.T) {
 		t.Parallel()
 		// Covers DOY1 first & second, DOY2 second, all offset formats, dates, times, names, MST, digits, default.
 		layout1 := strings.Join([]string{
@@ -89,16 +89,16 @@ func TestRound89CovTopup_TemporalDiff(t *testing.T) {
 			"0",
 			"-",
 		}, " ")
-		pat1, grp1, ok1 := buildPainlessDOYRegexR89(layout1)
-		if !ok1 || grp1 != 1 || !strings.Contains(pat1, `(\d{1,3})`) {
-			t.Fatalf("unexpected DOY1 regex result: ok=%v grp=%d pat=%q", ok1, grp1, pat1)
+		pat1, grp1, kind1, _, ok1 := buildPainlessSentinelRegexR94(layout1)
+		if !ok1 || kind1 != "doy1" || grp1 != 1 || !strings.Contains(pat1, `(\d{1,3})`) {
+			t.Fatalf("unexpected DOY1 regex result: ok=%v kind=%q grp=%d pat=%q", ok1, kind1, grp1, pat1)
 		}
 
 		// Start with DOY2 so the capturing-group branch (line 1373) executes too.
 		layout2 := painlessDayOfYear2TokenR89 + "-" + painlessDayOfYear2TokenR89 + "-2006"
-		pat2, grp2, ok2 := buildPainlessDOYRegexR89(layout2)
-		if !ok2 || grp2 != 1 || !strings.Contains(pat2, `(\d{2,3})`) {
-			t.Fatalf("unexpected DOY2 regex result: ok=%v grp=%d pat=%q", ok2, grp2, pat2)
+		pat2, grp2, kind2, _, ok2 := buildPainlessSentinelRegexR94(layout2)
+		if !ok2 || kind2 != "doy2" || grp2 != 1 || !strings.Contains(pat2, `(\d{2,3})`) {
+			t.Fatalf("unexpected DOY2 regex result: ok=%v kind=%q grp=%d pat=%q", ok2, kind2, grp2, pat2)
 		}
 	})
 

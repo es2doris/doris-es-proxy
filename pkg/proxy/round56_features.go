@@ -3389,7 +3389,8 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					if !callerEffSuper {
 						if ownerStr, _ := keyObj["username"].(string); ownerStr != "" && callerP.username != ownerStr {
 							s.mu.Unlock()
-							writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:admin/xpack/security/cross_cluster/api_key/update] is unauthorized for user [%s]", callerP.username))
+							// Return uniform 404 to prevent 403/404 existence oracle for other users' cross-cluster API keys.
+							writeESError(w, http.StatusNotFound, "resource_not_found_exception", "cross_cluster api_key ["+keyID+"] not found")
 							return true
 						}
 					}
@@ -5119,7 +5120,11 @@ func evalESQLFunc(name string, args []any) any {
 			return iv
 		}
 		if fv, ok := toFloat64(args[0]); ok {
-			return math.Abs(fv)
+			res := math.Abs(fv)
+			if math.IsNaN(res) || math.IsInf(res, 0) {
+				return nil
+			}
+			return res
 		}
 		return nil
 	default:
@@ -5128,6 +5133,20 @@ func evalESQLFunc(name string, args []any) any {
 		}
 	}
 	return nil
+}
+
+func buildCompositeGroupKeyR95(vals []any) string {
+	var kb strings.Builder
+	for i, v := range vals {
+		if i > 0 {
+			kb.WriteByte('\x1f')
+		}
+		seg := canonicalGroupKeyR84(v)
+		kb.WriteString(strconv.Itoa(len(seg)))
+		kb.WriteByte(':')
+		kb.WriteString(seg)
+	}
+	return kb.String()
 }
 
 func floatToFiniteInt64R92(f float64) (int64, bool) {
@@ -5594,7 +5613,13 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 			}
 			if iv, ok := esqlAsInt64Exact(val); ok {
 				hasVal = true
-				sumInt += iv
+				if allInt {
+					if next, okAdd := checkedAddInt64R94(sumInt, iv); okAdd {
+						sumInt = next
+					} else {
+						allInt = false
+					}
+				}
 				sumFlt += float64(iv)
 			} else if fv, ok := toFloat64(val); ok {
 				hasVal = true
@@ -5617,6 +5642,9 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		}
 		if allInt {
 			return sumInt, "long"
+		}
+		if math.IsNaN(sumFlt) || math.IsInf(sumFlt, 0) {
+			return nil, "double"
 		}
 		return sumFlt, "double"
 
@@ -5645,7 +5673,11 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 		if cnt == 0 {
 			return nil, "double"
 		}
-		return sum / float64(cnt), "double"
+		avg := sum / float64(cnt)
+		if math.IsNaN(avg) || math.IsInf(avg, 0) {
+			return nil, "double"
+		}
+		return avg, "double"
 
 	case "MIN", "MAX":
 		var best any
@@ -5735,10 +5767,17 @@ func computeESQLAggregate(fn, arg string, grpRows []map[string]any) (any, string
 			m2 += d * d
 		}
 		variance := m2 / float64(len(nums))
+		if math.IsNaN(variance) || math.IsInf(variance, 0) {
+			return nil, "double"
+		}
 		if fn == "VARIANCE" {
 			return variance, "double"
 		}
-		return math.Sqrt(variance), "double"
+		sd := math.Sqrt(variance)
+		if math.IsNaN(sd) || math.IsInf(sd, 0) {
+			return nil, "double"
+		}
+		return sd, "double"
 
 	case "MEDIAN", "PERCENTILE", "MEDIAN_ABSOLUTE_DEVIATION":
 		if v, t, ok := computeESQLMedianOrPercentile(fn, arg, grpRows); ok {
@@ -6297,11 +6336,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 				for _, row := range rows {
 					tuples := expandESQLGroupTuplesR64(row, gExprs, fromSummary.ambiguousError)
 					for _, gVals := range tuples {
-						var kb strings.Builder
-						for _, gv := range gVals {
-							_, _ = fmt.Fprintf(&kb, "%T:%v|", gv, gv)
-						}
-						key := kb.String()
+						key := buildCompositeGroupKeyR95(gVals)
 						b, exists := buckets[key]
 						if !exists {
 							b = &grpBucket{gVals: gVals}
@@ -6560,7 +6595,7 @@ func (s *Server) executeESQLQueryEngine(w http.ResponseWriter, r *http.Request, 
 					}
 					continue
 				}
-				k := canonicalGroupKeyR84(vals)
+				k := buildCompositeGroupKeyR95(vals)
 				if consecutive {
 					if hasPrev && k == prevKey {
 						if prevCount < keepN {

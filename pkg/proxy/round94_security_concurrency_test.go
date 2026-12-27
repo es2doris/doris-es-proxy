@@ -222,9 +222,9 @@ func TestRound94_Security_CrossClusterAPIKeyOwnershipAndRESTReject(t *testing.T)
 		t.Fatalf("missing CC api_key id/encoded: %s", recCC.Body.String())
 	}
 
-	// (b) Non-superuser manage_security caller must get 403 updating another user's CC API key.
-	if rec := do("sec_only_u", http.MethodPut, "/_security/cross_cluster/api_key/"+ccID, `{"access":{"search":[{"names":["*"]}]}}`); rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for cross-owner CC api_key update, got %d %s", rec.Code, rec.Body.String())
+	// (b) Non-superuser manage_security caller must get uniform 404 updating another user's CC API key (no 403/404 oracle).
+	if rec := do("sec_only_u", http.MethodPut, "/_security/cross_cluster/api_key/"+ccID, `{"access":{"search":[{"names":["*"]}]}}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for cross-owner CC api_key update, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	// (c) Authenticating to a REST endpoint with a cross_cluster API key must return 401.

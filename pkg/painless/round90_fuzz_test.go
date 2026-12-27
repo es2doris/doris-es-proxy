@@ -82,8 +82,8 @@ func FuzzRound90_AcyclicAllowlistBoundedJSONDumpAndLambdaShadowing(f *testing.F)
 		_, _ = Eval(nil, `return new BigDecimal(params.d).movePointLeft(params.s).toString();`, params)
 		_, _ = Eval(nil, `return new BigDecimal(params.d).movePointRight(params.s).toString();`, params)
 
-		// 5. buildPainlessDOYRegexR89 + budgeted DOY parser (capped iterations + saferegex).
-		_, _, _ = buildPainlessDOYRegexR89(layout)
+		// 5. buildPainlessSentinelRegexR94 + budgeted sentinel parser (capped iterations + saferegex).
+		_, _, _, _, _ = buildPainlessSentinelRegexR94(layout)
 		_, _ = parseTimeWithPainlessLayoutBudgetedR90(layout, payload, time.UTC, newEvalBudget(nil))
 
 		// 6. HexFormat formatHex / parseHex.

@@ -552,32 +552,180 @@ func normalizeDorisSQL(q string) string {
 }
 
 // inlineBaseMatchedCTEIfLambdaR94 eliminates Doris 4.1.3 Nereids LogicalCTEConsumer producer-slot
-// crashes (`Required producerslot for :_x#... doesn't exist`) when a multi-consumer WITH `base_matched`
+// crashes (`Required producerslot for :_x#... doesn't exist`) when a WITH `base_matched`
 // CTE contains a lambda expression (`->`) outside quotes/backticks in any consumer branch.
 func inlineBaseMatchedCTEIfLambdaR94(q string) string {
 	const prefix = "WITH `base_matched` AS ("
 	if !strings.HasPrefix(q, prefix) {
 		return q
 	}
-	nl := strings.IndexByte(q, '\n')
-	if nl <= len(prefix) {
+	// Quote/backtick-aware balanced parenthesis scan so embedded newlines or `)\n` inside SQL string
+	// literals can never split the CTE header prematurely.
+	depth := 1
+	closeIdx := -1
+	inSingle, inDouble, inBacktick := false, false, false
+	for i := len(prefix); i < len(q); i++ {
+		c := q[i]
+		if inBacktick {
+			if c == '`' {
+				if i+1 < len(q) && q[i+1] == '`' {
+					i++
+				} else {
+					inBacktick = false
+				}
+			}
+			continue
+		}
+		if inSingle {
+			switch c {
+			case '\\':
+				i++
+			case '\'':
+				if i+1 < len(q) && q[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				if i+1 < len(q) && q[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		switch c {
+		case '`':
+			inBacktick = true
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				closeIdx = i
+			}
+		}
+		if closeIdx >= 0 {
+			break
+		}
+	}
+	if closeIdx <= len(prefix) {
 		return q
 	}
-	header := q[:nl]
-	if !strings.HasSuffix(header, ")") {
+	bodyStart := closeIdx + 1
+	for bodyStart < len(q) && (q[bodyStart] == ' ' || q[bodyStart] == '\t' || q[bodyStart] == '\r') {
+		bodyStart++
+	}
+	if bodyStart >= len(q) || q[bodyStart] != '\n' {
 		return q
 	}
-	innerSelect := header[len(prefix) : len(header)-1]
-	body := q[nl+1:]
+	innerSelect := q[len(prefix):closeIdx]
+	body := q[bodyStart+1:]
 	if !hasLambdaArrowOutsideLiteralsR94(body) {
 		return q
 	}
-	const fromTok = "FROM `base_matched`"
-	if strings.Count(body, fromTok) < 2 {
+	inlined, count := replaceFromBaseMatchedOutsideLiteralsR95(body, innerSelect)
+	if count < 1 {
 		return q
 	}
+	return inlined
+}
+
+func replaceFromBaseMatchedOutsideLiteralsR95(body, innerSelect string) (string, int) {
+	const fromTok = "FROM `base_matched`"
 	inlinedFrom := "FROM (" + innerSelect + ") `base_matched`"
-	return strings.ReplaceAll(body, fromTok, inlinedFrom)
+	var out strings.Builder
+	out.Grow(len(body) + len(innerSelect))
+	count := 0
+	inSingle, inDouble, inBacktick := false, false, false
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if inBacktick {
+			out.WriteByte(c)
+			if c == '`' {
+				if i+1 < len(body) && body[i+1] == '`' {
+					out.WriteByte(body[i+1])
+					i++
+				} else {
+					inBacktick = false
+				}
+			}
+			continue
+		}
+		if inSingle {
+			out.WriteByte(c)
+			switch c {
+			case '\\':
+				if i+1 < len(body) {
+					out.WriteByte(body[i+1])
+					i++
+				}
+			case '\'':
+				if i+1 < len(body) && body[i+1] == '\'' {
+					out.WriteByte(body[i+1])
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			out.WriteByte(c)
+			switch c {
+			case '\\':
+				if i+1 < len(body) {
+					out.WriteByte(body[i+1])
+					i++
+				}
+			case '"':
+				if i+1 < len(body) && body[i+1] == '"' {
+					out.WriteByte(body[i+1])
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(body[i:], fromTok) {
+			prevOK := i == 0 || !isSQLIdentCharR95(body[i-1])
+			after := i + len(fromTok)
+			nextOK := after == len(body) || !isSQLIdentCharR95(body[after])
+			if prevOK && nextOK {
+				out.WriteString(inlinedFrom)
+				i = after - 1
+				count++
+				continue
+			}
+		}
+		out.WriteByte(c)
+		switch c {
+		case '`':
+			inBacktick = true
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		}
+	}
+	return out.String(), count
+}
+
+func isSQLIdentCharR95(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '`'
 }
 
 func hasLambdaArrowOutsideLiteralsR94(s string) bool {
@@ -589,7 +737,11 @@ func hasLambdaArrowOutsideLiteralsR94(s string) bool {
 		c := s[i]
 		if inBacktick {
 			if c == '`' {
-				inBacktick = false
+				if i+1 < len(s) && s[i+1] == '`' {
+					i++
+				} else {
+					inBacktick = false
+				}
 			}
 			continue
 		}
@@ -611,7 +763,11 @@ func hasLambdaArrowOutsideLiteralsR94(s string) bool {
 			case '\\':
 				i++
 			case '"':
-				inDouble = false
+				if i+1 < len(s) && s[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
 			}
 			continue
 		}

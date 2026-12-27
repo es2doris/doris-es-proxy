@@ -4459,6 +4459,29 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						nextFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, compKeyExpr, dedupIdx, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
 						nextKeyExpr = fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
 						nextWhere = "1=1"
+					} else if isNestedMultiVal && nctx != nil && nctx.elemVar != "" {
+						*subIdx++
+						dedupIdx := *subIdx
+						var elemCols []string
+						seen := make(map[string]bool)
+						for cur := nctx; cur != nil; cur = cur.parent {
+							ev := strings.TrimSpace(cur.elemVar)
+							if ev == "" {
+								continue
+							}
+							col := "`" + strings.Trim(ev, "`") + "`"
+							if !seen[col] {
+								seen[col] = true
+								elemCols = append(elemCols, col)
+							}
+						}
+						selectExtra := ""
+						if len(elemCols) > 0 {
+							selectExtra = ", " + strings.Join(elemCols, ", ")
+						}
+						nextFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d`%s FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, compKeyExpr, dedupIdx, selectExtra, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
+						nextKeyExpr = fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
+						nextWhere = "1=1"
 					}
 					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, nextWhere, nctx, nestedSubs)
 				}
@@ -4589,7 +4612,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					parentBucketExpr,
 					subFrom,
 					subWhere,
-					&nestedCtx{nestedPath: subSpec.Nested.Path, elemVar: nelAlias},
+					&nestedCtx{nestedPath: subSpec.Nested.Path, elemVar: nelAlias, parent: nctx},
 					nestedSubs,
 				)
 			}

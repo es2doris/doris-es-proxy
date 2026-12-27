@@ -2406,7 +2406,7 @@ func emitSingleMatchedFieldIntoOutR61Search(
 					fromIndexTimeScript = true
 				}
 			}
-		} else if len(rawVals) == 0 && hasMappedPropertyScriptsR62Search(idxSchema.RawMapping.Properties) {
+		} else if len(rawVals) == 0 && idxSchema.HasMappedPropertyScripts {
 			if calcMap := evalIndexTimeMappedFieldsForHitR62Search(idxSchema, doc); len(calcMap) > 0 {
 				if cv, okC := calcMap[fieldName]; okC && len(cv) > 0 {
 					rawVals = cv

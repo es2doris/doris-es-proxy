@@ -979,7 +979,7 @@ func applyIncDecRound57Painless(curVal any, isInc bool, declType string) (nextVa
 	return applyArithmetic(curVal, int64(1), isInc), normalizeIncDecPrevVal(curVal)
 }
 
-func evalCompoundAssignRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr, declType string, params map[string]any) (any, error) {
+func evalCompoundAssignRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr, declType string, sourceMap, params map[string]any, depth int) (any, error) {
 	switch op {
 	case "&=", "|=", "^=", "<<=", ">>=", ">>>=":
 		raw := applyBitwiseAssignRound57(curVal, rhsVal, op, lhsExpr, rhsExpr, params)
@@ -1029,9 +1029,13 @@ func evalCompoundAssignRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr,
 			}
 		}
 		var raw any
+		var err error
 		switch op {
 		case "+=":
-			raw = applyArithmetic(curForOp, rhsVal, true)
+			raw, err = applyArithmeticWithBudgetR83(curForOp, rhsVal, true, sourceMap, params, depth)
+			if err != nil {
+				return nil, err
+			}
 		case "-=":
 			raw = applyArithmetic(curForOp, rhsVal, false)
 		case "*=":
@@ -1045,9 +1049,13 @@ func evalCompoundAssignRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr,
 	}
 
 	var nextVal any
+	var err error
 	switch op {
 	case "+=":
-		nextVal = applyArithmetic(curVal, rhsVal, true)
+		nextVal, err = applyArithmeticWithBudgetR83(curVal, rhsVal, true, sourceMap, params, depth)
+		if err != nil {
+			return nil, err
+		}
 	case "-=":
 		nextVal = applyArithmetic(curVal, rhsVal, false)
 	case "*=":
@@ -1061,11 +1069,6 @@ func evalCompoundAssignRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr,
 		nextVal = coerceTypedVarRound57Painless(declType, nextVal)
 	}
 	return nextVal, nil
-}
-
-func evalCompoundAssignUntypedRound57Painless(curVal, rhsVal any, op, lhsExpr, rhsExpr string, params map[string]any) any {
-	val, _ := evalCompoundAssignRound57Painless(curVal, rhsVal, op, lhsExpr, rhsExpr, "", params)
-	return val
 }
 
 func snapshotBlockVarMetaRound57(params map[string]any) map[string]any {

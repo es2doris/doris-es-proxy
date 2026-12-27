@@ -852,6 +852,7 @@ func (s *IndexSchema) CloneIndexSchema() *IndexSchema {
 		return nil
 	}
 	cp := *s
+	cp.copyToSourcesCache = &copyToSourcesCache{}
 	cp.Fields = make(map[string]FieldBinding, len(s.Fields))
 	for k, b := range s.Fields {
 		cp.Fields[k] = cloneFieldBindingValue(b)

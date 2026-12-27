@@ -58,6 +58,23 @@ func FuzzRound78TranspileSliceSearchAfterKNN(f *testing.F) {
 			VectorANNMode:    "hnsw",
 			AllowANNPushdown: true,
 		})
-		_, _ = tr.BuildSearchPlan(&req)
+		plan, err := tr.BuildSearchPlan(&req)
+		if err == nil && plan != nil {
+			for label, sql := range map[string]string{
+				"HitsSQL":       plan.HitsSQL,
+				"TotalCountSQL": plan.TotalCountSQL,
+				"AggsSQL":       plan.AggsSQL,
+			} {
+				if sql == "" {
+					continue
+				}
+				if !hasBalancedIdentifierBackticks(sql) {
+					t.Fatalf("unbalanced quotes/backticks in %s: %s", label, sql)
+				}
+				if !hasBalancedSQLParensR95(sql) {
+					t.Fatalf("unbalanced parens in %s: %s", label, sql)
+				}
+			}
+		}
 	})
 }

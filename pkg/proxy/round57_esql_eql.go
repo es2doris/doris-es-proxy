@@ -82,7 +82,10 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		} else if start == 0 {
 			idx = 0
 		} else {
-			if start <= -int64(len(runes)) {
+			if start < -int64(len(runes)) {
+				return "", true
+			}
+			if start == -int64(len(runes)) {
 				idx = 0
 			} else {
 				idx = len(runes) + int(start)
@@ -264,7 +267,11 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			return nil, true
 		}
 		if fv, ok := toESQLNumber(args[0]); ok && fv >= 0 {
-			return math.Sqrt(fv), true
+			res := math.Sqrt(fv)
+			if math.IsNaN(res) || math.IsInf(res, 0) {
+				return nil, true
+			}
+			return res, true
 		}
 		return nil, true
 
@@ -285,7 +292,11 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if !ok1 || !ok2 || rf == 0 {
 			return nil, true
 		}
-		return math.Mod(lf, rf), true
+		res := math.Mod(lf, rf)
+		if math.IsNaN(res) || math.IsInf(res, 0) {
+			return nil, true
+		}
+		return res, true
 
 	case "GREATEST":
 		var best any
@@ -500,7 +511,13 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		for _, el := range vals {
 			if iv, ok := esqlAsInt64Exact(el); ok {
 				hasVal = true
-				sumI += iv
+				if allInt {
+					if next, okAdd := checkedAddInt64R94(sumI, iv); okAdd {
+						sumI = next
+					} else {
+						allInt = false
+					}
+				}
 				sumF += float64(iv)
 			} else if fv, ok := toESQLNumber(el); ok {
 				hasVal = true
@@ -513,6 +530,9 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		}
 		if allInt {
 			return sumI, true
+		}
+		if math.IsNaN(sumF) || math.IsInf(sumF, 0) {
+			return nil, true
 		}
 		return sumF, true
 
@@ -1029,6 +1049,13 @@ func parseESQLDateTime(v any) (time.Time, bool) {
 		return time.UnixMilli(tv).UTC(), true
 	case int:
 		return time.UnixMilli(int64(tv)).UTC(), true
+	case json.Number:
+		if iv, err := tv.Int64(); err == nil {
+			return time.UnixMilli(iv).UTC(), true
+		}
+		if fv, err := tv.Float64(); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+			return time.UnixMilli(int64(fv)).UTC(), true
+		}
 	case float64:
 		if !math.IsNaN(tv) && !math.IsInf(tv, 0) {
 			return time.UnixMilli(int64(tv)).UTC(), true

@@ -880,6 +880,8 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 		nt := *spec.CountedTerms
 		nt.Field = deniedField
 		nt.Script = nil
+		nt.Missing = nil
+		nt.MissingBucket = false
 		spec.CountedTerms = &nt
 	}
 	if spec.MultiTerms != nil {
@@ -890,6 +892,7 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 	if spec.RareTerms != nil {
 		nr := *spec.RareTerms
 		nr.Field = deniedField
+		nr.Missing = nil
 		spec.RareTerms = &nr
 	}
 	if spec.SignificantTerms != nil {
@@ -919,23 +922,28 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 		nd := *spec.DateHistogram
 		nd.Field = deniedField
 		nd.Script = nil
+		nd.Missing = nil
 		spec.DateHistogram = &nd
 	}
 	if spec.AutoDateHistogram != nil {
 		na := *spec.AutoDateHistogram
 		na.Field = deniedField
+		na.Script = nil
 		na.Missing = nil
 		spec.AutoDateHistogram = &na
 	}
 	if spec.VariableWidthHistogram != nil {
 		nv := *spec.VariableWidthHistogram
 		nv.Field = deniedField
+		nv.Script = nil
+		nv.Missing = nil
 		spec.VariableWidthHistogram = &nv
 	}
 	if spec.Histogram != nil {
 		nh := *spec.Histogram
 		nh.Field = deniedField
 		nh.Script = nil
+		nh.Missing = nil
 		spec.Histogram = &nh
 	}
 	if spec.Range != nil {
@@ -955,6 +963,8 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 	if spec.IPRange != nil {
 		nr := *spec.IPRange
 		nr.Field = deniedField
+		nr.Script = nil
+		nr.Missing = nil
 		spec.IPRange = &nr
 	}
 	if spec.Composite != nil {

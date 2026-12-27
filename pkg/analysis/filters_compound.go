@@ -1066,19 +1066,19 @@ func applyDecompounder(tokens []Token, dict map[string]bool, minWord, minSub, ma
 		}
 		origOff = append(origOff, len(tok.Term))
 
-		lowerStr := strings.ToLower(tok.Term)
+		var lowerBuf strings.Builder
+		lowerBuf.Grow(len(tok.Term))
+		for _, r := range tok.Term {
+			lowerBuf.WriteRune(unicode.ToLower(r))
+		}
+		lowerStr := lowerBuf.String()
 		lowerOff := origOff
 		if lowerStr != tok.Term {
-			if utf8.RuneCountInString(lowerStr) == n {
-				lowerOff = make([]int, 0, n+1)
-				for idx := range lowerStr {
-					lowerOff = append(lowerOff, idx)
-				}
-				lowerOff = append(lowerOff, len(lowerStr))
-			} else {
-				lowerStr = tok.Term
-				lowerOff = origOff
+			lowerOff = make([]int, 0, n+1)
+			for idx := range lowerStr {
+				lowerOff = append(lowerOff, idx)
 			}
+			lowerOff = append(lowerOff, len(lowerStr))
 		}
 
 		tokSteps := 0

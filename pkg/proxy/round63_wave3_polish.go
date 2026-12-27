@@ -40,7 +40,6 @@ type wave3ServerPolishStateR63 struct {
 	mu                     sync.RWMutex
 	dynamicTextFieldsByIdx map[string]map[string]bool
 	dynamicFloatFieldsIdx  map[string]map[string]bool
-	copyToSourcesCacheR94  sync.Map // map[*schema.IndexSchema]map[string][]string
 }
 
 var (
@@ -546,40 +545,11 @@ func bytesHasTopLevelNonEmptyRoutingR86(raw []byte) bool {
 	return false
 }
 
-func buildCopyToSourceMapR94(props map[string]esast.FieldProperty, prefix string, out map[string][]string) {
-	for name, prop := range props {
-		full := name
-		if prefix != "" {
-			full = prefix + "." + name
-		}
-		for _, ct := range prop.CopyToSlice() {
-			target := strings.TrimSuffix(ct, ".keyword")
-			out[ct] = append(out[ct], full)
-			if target != ct {
-				out[target] = append(out[target], full)
-			}
-		}
-		if len(prop.Properties) > 0 {
-			buildCopyToSourceMapR94(prop.Properties, full, out)
-		}
-	}
-}
-
 func (s *Server) getCachedCopyToSourcePathsR94(idxSchema *schema.IndexSchema, fPath string) []string {
-	if idxSchema == nil || idxSchema.RawMapping == nil {
+	if idxSchema == nil {
 		return nil
 	}
-	st := s.getOrCreateWave3PolishStateR63()
-	if st == nil {
-		return collectCopyToSourcePaths(idxSchema.RawMapping.Properties, "", fPath)
-	}
-	if cached, ok := st.copyToSourcesCacheR94.Load(idxSchema); ok {
-		return cached.(map[string][]string)[fPath]
-	}
-	m := make(map[string][]string)
-	buildCopyToSourceMapR94(idxSchema.RawMapping.Properties, "", m)
-	st.copyToSourcesCacheR94.Store(idxSchema, m)
-	return m[fPath]
+	return idxSchema.CopyToSourcePaths(fPath)
 }
 
 func (s *Server) postProcessShreddedRowWave3R63(

@@ -95,7 +95,7 @@ func FuzzRound89_SearchParenQuotesNotDorisScoreAndPercentiles(f *testing.F) {
 				},
 			},
 		}
-		_ = QueryCanUseNativeDorisScoreForSchemaR88(req, sc)
+		_ = QueryCanUseNativeDorisScoreForSchemaWithRTR93(req, sc, nil)
 		plan, err := tr.BuildSearchPlan(req)
 		if err == nil && plan != nil {
 			if strings.TrimSpace(plan.HitsSQL) == "" && strings.TrimSpace(plan.AggsSQL) == "" {

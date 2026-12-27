@@ -1983,7 +1983,6 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 	}
 
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 
 	backingToDS := make(map[string]string)
 	for dsName, ds := range s.dataStreams {
@@ -2202,6 +2201,7 @@ func (s *Server) handleResolveIndexRound58(w http.ResponseWriter, r *http.Reques
 	if dsOut == nil {
 		dsOut = []map[string]any{}
 	}
+	s.mu.RUnlock()
 
 	if r != nil && r.Method == http.MethodHead {
 		ensureESCompatHeaders(w, r)
@@ -2378,7 +2378,7 @@ func (s *Server) buildIndexSettingsMapLocked(indexName string) map[string]any {
 	}
 	if cust, ok := s.indexCustomSettings[indexName]; ok {
 		for k, v := range cust {
-			shortFlat[k] = v
+			shortFlat[k] = deepCloneAnyR68(v)
 		}
 	}
 	if p := s.indexDefaultPipelines[indexName]; p != "" {

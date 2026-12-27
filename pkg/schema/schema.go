@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/analysis"
@@ -243,6 +244,11 @@ type NestedRootSpec struct {
 	PathParts  []string
 }
 
+type copyToSourcesCache struct {
+	once  sync.Once
+	paths map[string][]string
+}
+
 // IndexSchema holds the compiled schema registry for an Elasticsearch index.
 type IndexSchema struct {
 	IndexName                   string
@@ -306,7 +312,70 @@ type IndexSchema struct {
 	passthroughNodes            []passthroughNodeSpec
 	HasUnadoptedConstantKeyword bool
 	HasCopyTo                   bool
+	HasMappedPropertyScripts    bool
+	copyToSourcesCache          *copyToSourcesCache
 	hasPrecomputedFlags         bool
+}
+
+// CopyToSourcePaths returns all mapping source field paths whose copy_to targets
+// targetPath (matching either targetPath directly or targetPath+".keyword").
+func (s *IndexSchema) CopyToSourcePaths(targetPath string) []string {
+	if s == nil || s.RawMapping == nil {
+		return nil
+	}
+	var src map[string][]string
+	if s.copyToSourcesCache != nil {
+		s.copyToSourcesCache.once.Do(func() {
+			m := make(map[string][]string)
+			buildCopyToSourceMap(s.RawMapping.Properties, "", m)
+			s.copyToSourcesCache.paths = m
+		})
+		src = s.copyToSourcesCache.paths
+	} else {
+		src = make(map[string][]string)
+		buildCopyToSourceMap(s.RawMapping.Properties, "", src)
+	}
+	paths := src[targetPath]
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, len(paths))
+	copy(out, paths)
+	return out
+}
+
+func buildCopyToSourceMap(props map[string]esast.FieldProperty, prefix string, out map[string][]string) {
+	for name, prop := range props {
+		full := name
+		if prefix != "" {
+			full = prefix + "." + name
+		}
+		for _, ct := range prop.CopyToSlice() {
+			target := strings.TrimSuffix(ct, ".keyword")
+			out[ct] = append(out[ct], full)
+			if target != ct {
+				out[target] = append(out[target], full)
+			}
+		}
+		if len(prop.Properties) > 0 {
+			buildCopyToSourceMap(prop.Properties, full, out)
+		}
+	}
+}
+
+func hasMappedPropertyScripts(props map[string]esast.FieldProperty) bool {
+	for _, p := range props {
+		if p.Script != nil {
+			return true
+		}
+		if len(p.Fields) > 0 && hasMappedPropertyScripts(p.Fields) {
+			return true
+		}
+		if len(p.Properties) > 0 && hasMappedPropertyScripts(p.Properties) {
+			return true
+		}
+	}
+	return false
 }
 
 type passthroughNodeSpec struct {
@@ -1152,6 +1221,8 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 	}
 	s.HasUnadoptedConstantKeyword = hasUnadoptedCK
 	s.HasCopyTo = hasCopyTo
+	s.HasMappedPropertyScripts = s.RawMapping != nil && hasMappedPropertyScripts(s.RawMapping.Properties)
+	s.copyToSourcesCache = &copyToSourcesCache{}
 	s.hasPrecomputedFlags = true
 	s.RefreshMappingHash()
 }

@@ -239,6 +239,10 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 	compiled := t.CompileQuery(&parsedAST, scoring, nctx)
 	t.autoGenSynPhraseQuery = prevAutoGenSyn
 	t.inLenientQuery = prevLenient
+	if containsUnitSepR95(raw) && compiled.UsesFulltextMatch {
+		compiled.WhereSQL = compiled.EffectiveSafeWhere()
+		compiled.UsesFulltextMatch = false
+	}
 	if scoring && qsq.Boost != nil && *qsq.Boost != 1.0 && compiled.ScoreSQL != "" && compiled.ScoreSQL != "0.0" {
 		compiled.ScoreSQL = fmt.Sprintf("((%s) * %.4f)", compiled.ScoreSQL, *qsq.Boost)
 	}
@@ -250,7 +254,7 @@ func (t *Transpiler) compileQueryStringWithMode(qsq *esast.QueryStringQuery, sco
 				break
 			}
 		}
-		if !hasBoostedField {
+		if !hasBoostedField && !containsUnitSepR95(raw) {
 			if rewrittenRaw, ok := t.rewriteDoris4SearchQuery(raw); ok && t.Opts.UseDoris4SearchFunc && nctx == nil && qsq.MinimumShouldMatch == nil && defaultField != "__unmatched_wildcard__" && !strings.ContainsAny(raw, "[{><~/^\\") && !strings.Contains(compiled.WhereSQL, "`_doc`[") && !strings.Contains(compiled.WhereSQL, "array_exists(") && !strings.Contains(compiled.EffectiveSafeWhere(), "array_exists(") && !strings.Contains(compiled.WhereSQL, "array_contains(") && !strings.Contains(compiled.WhereSQL, " LIKE ") && !strings.Contains(compiled.WhereSQL, " REGEXP ") && !strings.Contains(compiled.WhereSQL, "`n__") && !strings.Contains(compiled.WhereSQL, " IS NOT NULL") && !strings.Contains(compiled.WhereSQL, " IS NULL") && !strings.Contains(compiled.WhereSQL, "array_size(") && !t.hasQuotedEnglishAnalyzerField(raw, expandedFields, defaultField) {
 				if len(expandedFields) > 1 {
 					if canEmitMultiFieldDoris4SearchDisjunction(rewrittenRaw, defaultOp) {
@@ -370,8 +374,15 @@ func hasBalancedSearchParensAndQuotes(raw string) bool {
 	return !inQuotes && len(hasContent) == 0
 }
 
+func containsUnitSepR95(s string) bool {
+	return strings.Contains(s, "\x1f") || strings.Contains(s, `\x1f`) || strings.Contains(s, `\x1F`)
+}
+
 func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (string, bool) {
 	if depth > esast.MaxQueryStringDepth {
+		return "", false
+	}
+	if containsUnitSepR95(raw) {
 		return "", false
 	}
 	if strings.Contains(raw, "_exists_:") || strings.Contains(raw, "&&") || strings.Contains(raw, "||") || strings.Contains(raw, "|") || strings.Contains(raw, "!") || strings.Contains(raw, `\`) {
