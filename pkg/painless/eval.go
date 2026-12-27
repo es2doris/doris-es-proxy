@@ -757,8 +757,6 @@ func evalWithChronoFieldPainless(recVal any, cf painlessChronoField, newVal int6
 			return newPainlessOffsetTime(secOfDay/3600, (secOfDay%3600)/60, secOfDay%60, int(newVal%1_000_000_000), off)
 		case "OFFSET_SECONDS":
 			off = int(newVal)
-		default:
-			return nil, &painlessExceptionError{exType: "UnsupportedTemporalTypeException", message: "Unsupported field: " + field}
 		}
 		return newPainlessOffsetTime(h, m, s, n, off)
 	}
@@ -787,8 +785,6 @@ func evalWithChronoFieldPainless(recVal any, cf painlessChronoField, newVal int6
 				return yr, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid value for Era: %d", newVal)}
 			}
 			return painlessYear{year: newY}, nil
-		default:
-			return yr, &painlessExceptionError{exType: "UnsupportedTemporalTypeException", message: "Unsupported field: " + field}
 		}
 	}
 	if md, ok := recVal.(painlessMonthDay); ok {
@@ -801,14 +797,9 @@ func evalWithChronoFieldPainless(recVal any, cf painlessChronoField, newVal int6
 				return md, &painlessExceptionError{exType: "DateTimeException", message: fmt.Sprintf("Invalid value for DayOfMonth: %d", newVal)}
 			}
 			return md.withDayOfMonth(int(newVal)), nil
-		default:
-			return md, &painlessExceptionError{exType: "UnsupportedTemporalTypeException", message: "Unsupported field: " + field}
 		}
 	}
-	tm, ok := parsePainlessDateTime(recVal)
-	if !ok {
-		return recVal, nil
-	}
+	tm, _ := parsePainlessDateTime(recVal)
 	y, m, d := tm.Year(), int(tm.Month()), tm.Day()
 	hr, min, sec, nano := tm.Hour(), tm.Minute(), tm.Second(), tm.Nanosecond()
 	loc := tm.Location()
@@ -1414,9 +1405,6 @@ func parsePainlessBigDecimalStringChecked(s string) (*painlessBigDecimal, error)
 	}
 	// Guard scale overflow before SetString on huge inputs.
 	var scale64 int64
-	if exp > 0 && fracLen < math.MinInt64+exp {
-		return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigDecimal scale overflow"}
-	}
 	if exp < 0 && fracLen > math.MaxInt64+exp {
 		return nil, &painlessExceptionError{exType: "ArithmeticException", message: "BigDecimal scale overflow"}
 	}
@@ -4504,40 +4492,19 @@ func rejectInternalParamsModifyR92(rawPath, path []string) error {
 }
 
 func isBlockedBareInternalReadKeyR92(k string) bool {
-	switch k {
-	case "__eval_budget",
-		"__script_locals",
-		"__loop_declared",
-		"__explicit_params_keys",
-		"__user_funcs",
-		"__reassigned_vars",
-		"__out_of_scope_vars",
-		"__emitted_vals",
-		"__readonly_ctx_meta",
-		"__disallow_update_create_op",
-		"__forbid_metadata_routing",
-		"__allow_create_op",
-		"__internal_ingest_orig",
-		"__internal_ingest_rerouted",
-		"__internal_ingest_terminated",
-		"__strict_doc_fields",
-		"__strict_doc_mapping",
-		"__disabled_doc_values",
-		"__disabled_fields_api",
-		"__mutable_fields_api",
-		"__field_types",
-		"__field_formats",
-		"__fielddata_tokens",
-		"__flattened_fields",
-		"__constant_keyword_values",
-		"__vector_element_types",
-		"__doc_values",
-		"__fields",
-		"__parent_map",
-		"__backing_map":
-		return true
+	if !strings.HasPrefix(k, "__") {
+		return false
 	}
-	return false
+	switch k {
+	case "__mr0", "__mr1",
+		"__MOVING_FN_NAN__", "__MOVING_FN_DEFERRED_ERR__",
+		"__ctor_res", "__stream_res":
+		return false
+	}
+	if strings.HasPrefix(k, "__painless_new_tmp_") || strings.HasPrefix(k, "__mref_arg_") {
+		return false
+	}
+	return true
 }
 
 func isSameMapR87(a, b map[string]any) bool {
@@ -11990,10 +11957,12 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 		}
 		return resolveParamPath(params, paramPath), nil
 	}
-	if k := decodeBracketSeg(rhs); isBlockedBareInternalReadKeyR92(k) {
-		return nil, nil
-	} else if val, ok := params[k]; ok {
-		return val, nil
+	if !strings.ContainsRune(rhs, '.') {
+		if k := decodeBracketSeg(rhs); isBlockedBareInternalReadKeyR92(k) {
+			return nil, nil
+		} else if val, ok := params[k]; ok {
+			return val, nil
+		}
 	}
 	if uo, isThis := params["this"].(*painlessUserObject); isThis && uo != nil && uo.fields != nil {
 		if fVal, hasF := uo.fields[rhs]; hasF {

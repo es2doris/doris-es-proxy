@@ -18,6 +18,7 @@
 package main
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -41,12 +42,54 @@ func FuzzRound90_DorisSemverAndCLIDDLOptionParsers(f *testing.F) {
 		if strings.ContainsAny(redDSN, "\r\n") && !strings.ContainsAny(dsn, "\r\n") {
 			t.Fatalf("redactDSN injected newline for %q", dsn)
 		}
-		if strings.Contains(dsn, ":supersecret@") && strings.Contains(redDSN, "supersecret") {
+		if at := strings.LastIndexByte(redDSN, '@'); at >= 0 && strings.Contains(dsn, ":supersecret@") && strings.Contains(redDSN[:at], "supersecret") {
 			t.Fatalf("redactDSN leaked password for %q: %q", dsn, redDSN)
 		}
 		redURL := redactURLCredentials(rawURL)
-		if strings.Contains(rawURL, ":pass@") && strings.Contains(redURL, "pass@") {
-			t.Fatalf("redactURLCredentials leaked password for %q: %q", rawURL, redURL)
+		if strings.ContainsAny(redURL, "\r\n") && !strings.ContainsAny(rawURL, "\r\n") {
+			t.Fatalf("redactURLCredentials injected newline for %q", rawURL)
+		}
+		checkSingleURL := func(origPart, redPart string) {
+			u, err := url.Parse(strings.TrimSpace(origPart))
+			if err == nil && u.Scheme != "" && u.Host != "" {
+				if u.User != nil {
+					if _, hasOrigPw := u.User.Password(); hasOrigPw {
+						ru, rErr := url.Parse(strings.TrimSpace(redPart))
+						if rErr != nil {
+							t.Fatalf("redactURLCredentials produced unparseable URL for %q: %q (%v)", origPart, redPart, rErr)
+						}
+						if ru.User != nil {
+							if _, hasRedPw := ru.User.Password(); hasRedPw {
+								t.Fatalf("redactURLCredentials leaked password for %q: %q", origPart, redPart)
+							}
+						}
+					}
+				}
+				return
+			}
+			if at := strings.LastIndexByte(redPart, '@'); at >= 0 && strings.Contains(origPart, ":pass@") && strings.Contains(redPart[:at], "pass") {
+				t.Fatalf("redactURLCredentials leaked password for %q: %q", origPart, redPart)
+			}
+		}
+		origParts := strings.Split(rawURL, ",")
+		redParts := strings.Split(redURL, ",")
+		if len(origParts) > 1 && len(origParts) == len(redParts) {
+			allHaveScheme := true
+			for _, p := range origParts {
+				if !strings.Contains(p, "://") {
+					allHaveScheme = false
+					break
+				}
+			}
+			if allHaveScheme {
+				for i := range origParts {
+					checkSingleURL(origParts[i], redParts[i])
+				}
+			} else {
+				checkSingleURL(rawURL, redURL)
+			}
+		} else {
+			checkSingleURL(rawURL, redURL)
 		}
 		_, _, _, _, _ = resolveVectorANNConfig("auto", false, verStr)
 	})

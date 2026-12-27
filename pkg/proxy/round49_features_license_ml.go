@@ -3479,7 +3479,7 @@ func (s *Server) handleMLTrainedModels(w http.ResponseWriter, r *http.Request, s
 			if includeDef {
 				if !decompressDef {
 					if cdef, ok := m["compressed_definition"]; ok && cdef != nil {
-						cfg["compressed_definition"] = cdef
+						cfg["compressed_definition"] = deepCloneAnyR68(cdef)
 					} else if def, ok := m["definition"]; ok && def != nil {
 						if defBytes, errM := json.Marshal(def); errM == nil {
 							cfg["compressed_definition"] = string(defBytes)
@@ -3488,9 +3488,9 @@ func (s *Server) handleMLTrainedModels(w http.ResponseWriter, r *http.Request, s
 					delete(cfg, "definition")
 				} else {
 					if def, ok := m["definition"]; ok {
-						cfg["definition"] = def
+						cfg["definition"] = deepCloneAnyR68(def)
 					} else if cdef, ok := m["compressed_definition"]; ok {
-						cfg["compressed_definition"] = cdef
+						cfg["compressed_definition"] = deepCloneAnyR68(cdef)
 					}
 				}
 			} else {

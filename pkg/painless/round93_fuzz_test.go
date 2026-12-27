@@ -35,15 +35,21 @@ func FuzzRound93_ProcessorsTargetPathPostCallWriteAndBigNumBudget(f *testing.F) 
 		budget := newEvalBudget(nil)
 		params := map[string]any{"__eval_budget": budget, "safe": val}
 		_, _ = evalProcessorsStaticRound60(method, []string{"params"}, []any{params, targetPath, val}, nil, params)
+		if params["__eval_budget"] != budget {
+			t.Fatalf("evalProcessorsStaticRound60 clobbered __eval_budget for method=%q targetPath=%q", method, targetPath)
+		}
 
 		// Post-call write must never panic or bypass internal key guards.
 		_, _ = Eval(map[string]any{}, `Map f() { return params; } f().`+sanitizeIdentR92(targetPath)+` = 1;`, map[string]any{"__eval_budget": newEvalBudget(nil)})
 
 		// String.valueOf / indexOf / lastIndexOf bounds & overflow safety.
-		_, _ = Eval(map[string]any{}, `return String.valueOf(['a', 'b', 'c'], params.off, params.cnt);`, map[string]any{
+		_, svErr := Eval(map[string]any{}, `return String.valueOf(['a', 'b', 'c'], params.off, params.cnt);`, map[string]any{
 			"off": off,
 			"cnt": cnt,
 		})
+		if (off < 0 || cnt < 0) && svErr == nil {
+			t.Fatalf("expected error from String.valueOf with negative off=%d cnt=%d", off, cnt)
+		}
 		_, _ = Eval(map[string]any{}, `return params.s.indexOf("", params.off) + params.s.lastIndexOf("", params.cnt);`, map[string]any{
 			"s":   val,
 			"off": off,
@@ -64,7 +70,10 @@ func FuzzRound93_ProcessorsTargetPathPostCallWriteAndBigNumBudget(f *testing.F) 
 		}
 		bdA := newPainlessBigDecimal(big.NewInt(123000), int(scale))
 		bdB := newPainlessBigDecimal(big.NewInt(1), 0)
-		_, _, _ = bdA.divideAndRemainder(bdB)
+		q, r, divErr := bdA.divideAndRemainder(bdB)
+		if divErr == nil && (q == nil || r == nil) {
+			t.Fatalf("divideAndRemainder returned nil quotient/remainder with nil error for scale=%d", scale)
+		}
 		bi := newPainlessBigInteger(new(big.Int).Lsh(big.NewInt(1), 256))
 		_, _ = Eval(map[string]any{}, `return params.bi.multiply(params.bi).toString(16);`, map[string]any{
 			"__eval_budget": newEvalBudget(nil),

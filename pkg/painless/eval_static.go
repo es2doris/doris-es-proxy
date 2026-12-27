@@ -95,6 +95,22 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		}
 		return toInt64Painless(v)
 	}
+	evalInt64OrFloatArg := func(idx int) (int64, bool) {
+		if idx >= len(args) {
+			return 0, false
+		}
+		v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[idx]), params, depth+1)
+		if err != nil || v == nil {
+			return 0, false
+		}
+		if iv, ok := toInt64Painless(v); ok {
+			return iv, true
+		}
+		if f, ok := toFloat64(v); ok {
+			return int64(f), true
+		}
+		return 0, false
+	}
 	evalRequiredInt64Arg := func(idx int) (int64, error) {
 		if idx >= len(args) {
 			return 0, &painlessExceptionError{exType: "IllegalArgumentException", message: "missing integer argument"}
@@ -871,14 +887,25 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			firstRaw := strings.TrimSpace(args[0])
 			if len(args) >= 2 && (strings.HasPrefix(firstRaw, "Locale.") || strings.Contains(firstRaw, "Locale.forLanguageTag(")) {
 				// Validate Locale expression side effects if any, then use second argument as format string.
-				_, _ = evalRHSExprDepth(sourceMap, firstRaw, params, depth+1)
+				if _, err := evalRHSExprDepth(sourceMap, firstRaw, params, depth+1); err != nil {
+					return "", true, err
+				}
 				fmtArgIdx = 1
 			}
-			fmtVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[fmtArgIdx]), params, depth+1)
+			fmtVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[fmtArgIdx]), params, depth+1)
+			if err != nil {
+				return "", true, err
+			}
+			if fmtVal == nil || fmtVal == painlessEmptyOptional {
+				return "", true, &painlessExceptionError{exType: "NullPointerException", message: "format"}
+			}
 			fmtStr := FormatValueSafe(fmtVal)
 			fmtArgs := make([]any, 0, len(args)-fmtArgIdx-1)
 			for _, a := range args[fmtArgIdx+1:] {
-				av, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(a), params, depth+1)
+				av, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(a), params, depth+1)
+				if err != nil {
+					return "", true, err
+				}
 				if jn, isJN := av.(json.Number); isJN {
 					if iv, err := jn.Int64(); err == nil {
 						av = iv
@@ -900,7 +927,13 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		return "", true, nil
 	case "String.join":
 		if len(args) >= 2 {
-			sepVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			sepVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return "", true, err
+			}
+			if sepVal == nil || sepVal == painlessEmptyOptional {
+				return "", true, &painlessExceptionError{exType: "NullPointerException", message: "delimiter"}
+			}
 			sepStr := FormatValueSafe(sepVal)
 			joinBounded := func(items []any) (string, error) {
 				parts := make([]string, len(items))
@@ -929,7 +962,14 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					docPath := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(colExpr, "doc?."), "doc."), ".values")
 					colVal = resolveDocValuesSlice(sourceMap, docPath)
 				} else {
-					colVal, _ = evalRHSExprDepth(sourceMap, colExpr, params, depth+1)
+					var err error
+					colVal, err = evalRHSExprDepth(sourceMap, colExpr, params, depth+1)
+					if err != nil {
+						return "", true, err
+					}
+				}
+				if colVal == nil || colVal == painlessEmptyOptional {
+					return "", true, &painlessExceptionError{exType: "NullPointerException", message: "elements"}
 				}
 				if tv, ok := colVal.([]any); ok {
 					res, jErr := joinBounded(tv)
@@ -939,21 +979,21 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 					res, jErr := joinBounded(fv.Values)
 					return res, true, jErr
 				}
-				if colVal != nil {
-					sOut := formatValueForStringPainless(colVal)
-					if len(sOut) > MaxPainlessStringBytes {
-						return "", true, fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
-					}
-					if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(sOut), "String.join"); err != nil {
-						return "", true, err
-					}
-					return sOut, true, nil
+				sOut := formatValueForStringPainless(colVal)
+				if len(sOut) > MaxPainlessStringBytes {
+					return "", true, fmt.Errorf("string join output exceeds max length (%d bytes)", MaxPainlessStringBytes)
 				}
-				return "", true, nil
+				if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(sOut), "String.join"); err != nil {
+					return "", true, err
+				}
+				return sOut, true, nil
 			}
 			items := make([]any, 0, len(args)-1)
 			for i := 1; i < len(args); i++ {
-				itemVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[i]), params, depth+1)
+				itemVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[i]), params, depth+1)
+				if err != nil {
+					return "", true, err
+				}
 				items = append(items, itemVal)
 			}
 			res, jErr := joinBounded(items)
@@ -1043,12 +1083,6 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				}
 			}
 			if dec, dErr := hex.DecodeString(s); dErr == nil {
-				if len(dec) > MaxPainlessStringBytes {
-					return "", true, &painlessExceptionError{
-						exType:  "IllegalArgumentException",
-						message: fmt.Sprintf("string length exceeds Painless maximum (%d bytes)", MaxPainlessStringBytes),
-					}
-				}
 				if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(dec), "Encoding.decodeHex"); err != nil {
 					return "", true, err
 				}
@@ -1134,14 +1168,6 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 				return "", true, err
 			}
 			out := strings.TrimSuffix(bw.buf.String(), "\n")
-			if len(out) > MaxPainlessStringBytes {
-				budget := getOrInitEvalBudget(params)
-				_ = chargeBoundedStringAllocationR84(budget, MaxPainlessStringBytes, "Json.dump")
-				return "", true, &painlessExceptionError{
-					exType:  "IllegalArgumentException",
-					message: fmt.Sprintf("Json.dump output exceeds max length (%d bytes)", MaxPainlessStringBytes),
-				}
-			}
 			if err := chargeBoundedStringAllocationR84(getOrInitEvalBudget(params), len(out), "Json.dump"); err != nil {
 				return "", true, err
 			}
@@ -2059,7 +2085,13 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return nil, true, err
 			}
-			if arr, ok := listVal.([]any); ok && len(arr) > 0 {
+			if listVal == nil || listVal == painlessEmptyOptional {
+				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "Collection is null"}
+			}
+			if arr, ok := listVal.([]any); ok {
+				if len(arr) == 0 {
+					return nil, true, &painlessExceptionError{exType: "NoSuchElementException", message: "Collection is empty"}
+				}
 				if len(args) >= 2 && strings.TrimSpace(args[1]) != "" {
 					cmpExpr := strings.TrimSpace(args[1])
 					best := arr[0]
@@ -2368,10 +2400,37 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			return painlessDateTimeFormatter{layout: translateJavaDateTimePatternToGo(pat)}, true, nil
 		}
 		return painlessDateTimeFormatter{layout: time.RFC3339Nano}, true, nil
-	case "ZoneId.of", "ZoneOffset.of":
+	case "ZoneId.of":
 		if len(args) >= 1 {
-			v, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-			return FormatValueSafe(v), true, nil
+			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return nil, true, err
+			}
+			if v == nil || v == painlessEmptyOptional {
+				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "zoneId"}
+			}
+			zid := strings.TrimSpace(FormatValueSafe(v))
+			if _, ok := loadStrictZoneLocationPainless(zid); !ok {
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: "Invalid ID for region-based ZoneId: " + zid}
+			}
+			return zid, true, nil
+		}
+		return "UTC", true, nil
+	case "ZoneOffset.of":
+		if len(args) >= 1 {
+			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+			if err != nil {
+				return nil, true, err
+			}
+			if v == nil || v == painlessEmptyOptional {
+				return nil, true, &painlessExceptionError{exType: "NullPointerException", message: "offsetId"}
+			}
+			offStr := strings.TrimSpace(FormatValueSafe(v))
+			sec, ok := parseZoneOffsetSecondsPainless(offStr)
+			if !ok || sec < -18*3600 || sec > 18*3600 {
+				return nil, true, &painlessExceptionError{exType: "DateTimeException", message: "Invalid ID for ZoneOffset: " + offStr}
+			}
+			return offStr, true, nil
 		}
 		return "UTC", true, nil
 	case "Instant.now":
@@ -2467,34 +2526,54 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 			if err != nil {
 				return "", true, err
 			}
-			if idx := parseDayOfWeekIndexPainless(v); idx > 0 {
-				return dayOfWeekNamePainless(idx), true, nil
+			if v == nil || v == painlessEmptyOptional {
+				return "", true, &painlessExceptionError{exType: "NullPointerException", message: "Name is null"}
+			}
+			s, ok := v.(string)
+			if !ok {
+				return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: "No enum constant java.time.DayOfWeek." + FormatValueSafe(v)}
+			}
+			switch s {
+			case "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY":
+				return s, true, nil
+			default:
+				return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: "No enum constant java.time.DayOfWeek." + s}
 			}
 		}
-		return "", true, nil
+		return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: "No enum constant java.time.DayOfWeek"}
 	case "Month.valueOf":
 		if len(args) >= 1 {
 			v, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
 			if err != nil {
 				return "", true, err
 			}
-			if idx := parseMonthIndexPainless(v); idx > 0 {
-				return monthNamePainless(idx), true, nil
+			if v == nil || v == painlessEmptyOptional {
+				return "", true, &painlessExceptionError{exType: "NullPointerException", message: "Name is null"}
+			}
+			s, ok := v.(string)
+			if !ok {
+				return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: "No enum constant java.time.Month." + FormatValueSafe(v)}
+			}
+			switch s {
+			case "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+				"JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER":
+				return s, true, nil
+			default:
+				return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: "No enum constant java.time.Month." + s}
 			}
 		}
-		return "", true, nil
+		return "", true, &painlessExceptionError{exType: "IllegalArgumentException", message: "No enum constant java.time.Month"}
 	case "Instant.ofEpochMilli":
-		if f, ok := evalNumArg(0); ok {
-			return time.UnixMilli(int64(f)).UTC().Format(time.RFC3339Nano), true, nil
+		if iv, ok := evalInt64OrFloatArg(0); ok {
+			return time.UnixMilli(iv).UTC().Format(time.RFC3339Nano), true, nil
 		}
 		return nil, true, nil
 	case "Instant.ofEpochSecond":
-		if f, ok := evalNumArg(0); ok {
-			sec := int64(f)
+		if sec, ok := evalInt64OrFloatArg(0); ok {
 			var nsec int64
 			if len(args) >= 2 {
-				if nf, ok2 := evalNumArg(1); ok2 {
-					nsec = int64(nf)
+				if nv, ok2 := evalInt64OrFloatArg(1); ok2 {
+					nsec = nv
 				}
 			}
 			return time.Unix(sec, nsec).UTC().Format(time.RFC3339Nano), true, nil
@@ -2514,8 +2593,8 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		}
 		return nil, true, nil
 	case "LocalDate.ofEpochDay":
-		if f, ok := evalNumArg(0); ok {
-			tm := time.Unix(int64(f)*86400, 0).UTC()
+		if days, ok := evalInt64OrFloatArg(0); ok {
+			tm := time.Unix(days*86400, 0).UTC()
 			return tm.Format("2006-01-02"), true, nil
 		}
 		return nil, true, nil
@@ -2550,39 +2629,39 @@ func evalStaticCallPainless(sourceMap map[string]any, rhs string, params map[str
 		}
 		return time.Duration(0), true, nil
 	case "Duration.ofDays":
-		if f, ok := evalNumArg(0); ok {
-			return time.Duration(int64(f)) * 24 * time.Hour, true, nil
+		if iv, ok := evalInt64OrFloatArg(0); ok {
+			return time.Duration(iv) * 24 * time.Hour, true, nil
 		}
 		return time.Duration(0), true, nil
 	case "Duration.ofHours":
-		if f, ok := evalNumArg(0); ok {
-			return time.Duration(int64(f)) * time.Hour, true, nil
+		if iv, ok := evalInt64OrFloatArg(0); ok {
+			return time.Duration(iv) * time.Hour, true, nil
 		}
 		return time.Duration(0), true, nil
 	case "Duration.ofMinutes":
-		if f, ok := evalNumArg(0); ok {
-			return time.Duration(int64(f)) * time.Minute, true, nil
+		if iv, ok := evalInt64OrFloatArg(0); ok {
+			return time.Duration(iv) * time.Minute, true, nil
 		}
 		return time.Duration(0), true, nil
 	case "Duration.ofSeconds":
-		if f, ok := evalNumArg(0); ok {
-			dur := time.Duration(int64(f)) * time.Second
+		if iv, ok := evalInt64OrFloatArg(0); ok {
+			dur := time.Duration(iv) * time.Second
 			if len(args) >= 2 {
-				if nf, ok2 := evalNumArg(1); ok2 {
-					dur += time.Duration(int64(nf)) * time.Nanosecond
+				if nv, ok2 := evalInt64OrFloatArg(1); ok2 {
+					dur += time.Duration(nv) * time.Nanosecond
 				}
 			}
 			return dur, true, nil
 		}
 		return time.Duration(0), true, nil
 	case "Duration.ofMillis":
-		if f, ok := evalNumArg(0); ok {
-			return time.Duration(int64(f)) * time.Millisecond, true, nil
+		if iv, ok := evalInt64OrFloatArg(0); ok {
+			return time.Duration(iv) * time.Millisecond, true, nil
 		}
 		return time.Duration(0), true, nil
 	case "Duration.ofNanos":
-		if f, ok := evalNumArg(0); ok {
-			return time.Duration(int64(f)) * time.Nanosecond, true, nil
+		if iv, ok := evalInt64OrFloatArg(0); ok {
+			return time.Duration(iv) * time.Nanosecond, true, nil
 		}
 		return time.Duration(0), true, nil
 	case "Duration.parse":

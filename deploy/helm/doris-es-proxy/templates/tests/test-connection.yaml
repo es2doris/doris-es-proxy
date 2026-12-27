@@ -22,7 +22,7 @@ kind: Pod
 metadata:
   name: "{{ include "doris-es-proxy.fullname" . }}-test-connection"
   labels:
-    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" | quote }}
     app.kubernetes.io/version: {{ .Chart.AppVersion | default .Chart.Version | quote }}
     app.kubernetes.io/managed-by: {{ .Release.Service }}
     app.kubernetes.io/component: helm-test

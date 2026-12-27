@@ -3384,6 +3384,16 @@ func (s *Server) handleSecurityRound56(w http.ResponseWriter, r *http.Request, s
 					writeESError(w, http.StatusNotFound, "resource_not_found_exception", "cross_cluster api_key ["+keyID+"] not found")
 					return true
 				}
+				if configured {
+					_, callerEffSuper := s.collectEffectiveRoleMapsLockedR67(callerP)
+					if !callerEffSuper {
+						if ownerStr, _ := keyObj["username"].(string); ownerStr != "" && callerP.username != ownerStr {
+							s.mu.Unlock()
+							writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [cluster:admin/xpack/security/cross_cluster/api_key/update] is unauthorized for user [%s]", callerP.username))
+							return true
+						}
+					}
+				}
 				updated := false
 				if acc, okA := body["access"].(map[string]any); okA && acc != nil {
 					normAcc, ccRoleDescs := normalizeCrossClusterAccessAndDescriptorsR68(acc)
@@ -4700,18 +4710,30 @@ func (p *esqlParser) parseMulDiv() any {
 }
 
 func (p *esqlParser) parseUnary() any {
-	if p.peek().kind == esqlTokOp && p.peek().str == "-" {
+	if p.peek().kind == esqlTokOp && (p.peek().str == "-" || p.peek().str == "+") {
 		if !p.enterDepth() {
 			p.leaveDepth()
 			return nil
 		}
 		defer p.leaveDepth()
-		p.next()
+		op := p.next().str
 		v := p.parseUnary()
 		if v == nil {
 			return nil
 		}
+		if op == "+" {
+			if _, ok := esqlAsInt64Exact(v); ok {
+				return v
+			}
+			if fv, ok := toFloat64(v); ok {
+				return fv
+			}
+			return nil
+		}
 		if iv, ok := esqlAsInt64Exact(v); ok {
+			if iv == math.MinInt64 {
+				return nil
+			}
 			return -iv
 		}
 		if fv, ok := toFloat64(v); ok {
@@ -4801,6 +4823,34 @@ func esqlAsInt64Exact(v any) (int64, bool) {
 	return 0, false
 }
 
+func checkedAddInt64R94(a, b int64) (int64, bool) {
+	if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+		return 0, false
+	}
+	return a + b, true
+}
+
+func checkedSubInt64R94(a, b int64) (int64, bool) {
+	if (b > 0 && a < math.MinInt64+b) || (b < 0 && a > math.MaxInt64+b) {
+		return 0, false
+	}
+	return a - b, true
+}
+
+func checkedMulInt64R94(a, b int64) (int64, bool) {
+	if a == 0 || b == 0 {
+		return 0, true
+	}
+	if a == -1 && b == math.MinInt64 || b == -1 && a == math.MinInt64 {
+		return 0, false
+	}
+	res := a * b
+	if res/b != a {
+		return 0, false
+	}
+	return res, true
+}
+
 func evalESQLArith(op string, a, b any) any {
 	if a == nil || b == nil {
 		return nil
@@ -4810,11 +4860,20 @@ func evalESQLArith(op string, a, b any) any {
 	if aIsInt && bIsInt && op != "/" {
 		switch op {
 		case "+":
-			return ai + bi
+			if res, ok := checkedAddInt64R94(ai, bi); ok {
+				return res
+			}
+			return nil
 		case "-":
-			return ai - bi
+			if res, ok := checkedSubInt64R94(ai, bi); ok {
+				return res
+			}
+			return nil
 		case "*":
-			return ai * bi
+			if res, ok := checkedMulInt64R94(ai, bi); ok {
+				return res
+			}
+			return nil
 		case "%":
 			if bi == 0 {
 				return nil

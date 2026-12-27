@@ -1479,6 +1479,18 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 	if uo == nil || cls == nil {
 		return nil
 	}
+	if depth > 64 {
+		return fmt.Errorf("painless constructor call exceeded maximum recursion depth (64)")
+	}
+	budget := getOrInitEvalBudget(params)
+	budget.depth++
+	defer func() { budget.depth-- }()
+	if budget.depth > MaxPainlessDepth {
+		return fmt.Errorf("painless constructor call exceeded maximum recursion depth (%d)", MaxPainlessDepth)
+	}
+	if err := budget.step(); err != nil {
+		return err
+	}
 	var matchedCtor *painlessUserFunc
 	for _, ctor := range cls.constructors {
 		if len(ctor.paramNames) == len(argVals) {
@@ -1504,7 +1516,7 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 				}
 				ctorScope[k] = v
 			}
-			registerScopeMapR91(getOrInitEvalBudget(params), ctorScope)
+			registerScopeMapR91(budget, ctorScope)
 			ctorScope["this"] = uo
 			ctorScope["__current_class"] = cls
 			if matchedCtor != nil {
@@ -1543,7 +1555,7 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 					}
 					ctorScope[k] = v
 				}
-				registerScopeMapR91(getOrInitEvalBudget(params), ctorScope)
+				registerScopeMapR91(budget, ctorScope)
 				ctorScope["this"] = uo
 				ctorScope["__current_class"] = cls
 				if matchedCtor != nil {
@@ -1590,7 +1602,6 @@ func runUserClassConstructorChainPainless(uo *painlessUserObject, cls *painlessU
 		}
 	}
 	if matchedCtor != nil && strings.TrimSpace(body) != "" {
-		budget := getOrInitEvalBudget(params)
 		ctorScope := make(map[string]any, len(params)+len(matchedCtor.paramNames)+4)
 		for k, v := range params {
 			if strings.HasPrefix(k, "__var_type_") || strings.HasPrefix(k, "__user_var_class_") {

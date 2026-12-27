@@ -1620,34 +1620,6 @@ func (c *StreamLoadClient) loadSingleNDJSONBatchWithOptions(
 				lastErr = fmt.Errorf("doris stream load aborted after publish timeout (status=%s, poll=%s): %s", slResp.Status, pollState, slResp.Message)
 				continue
 			}
-			if attempt < maxAttempts {
-				backoffPoll := c.pollLoadStateUntilVisible(ctx, feBases, safeDB, batchLabel)
-				if backoffPoll == "VISIBLE" {
-					if slResp.NumberFilteredRows > 0 {
-						detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
-						return fmt.Errorf("doris stream load filtered %d/%d rows: %s (error_url=%s detail=%s)",
-							slResp.NumberFilteredRows, slResp.NumberTotalRows, slResp.Message, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
-					}
-					if resp.Request != nil && resp.Request.URL != nil &&
-						c.validateStreamLoadTargetURL(resp.Request.URL) == nil {
-						resolvedBase := streamLoadNormalizedBase(resp.Request.URL)
-						c.recordDiscoveredRedirectBE(resolvedBase, feBaseSet)
-					}
-					return nil
-				}
-				if backoffPoll == "ABORTED" || backoffPoll == "UNKNOWN" {
-					batchLabel = buildStreamLoadBatchLabelR68(table)
-					lastErr = fmt.Errorf("doris stream load aborted after publish timeout (status=%s, poll=%s): %s", slResp.Status, backoffPoll, slResp.Message)
-					continue
-				}
-				detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
-				msg := slResp.Message
-				if msg == "" {
-					msg = string(bodyBytes)
-				}
-				return fmt.Errorf("doris stream load failed (HTTP %d, status=%s, sync_refresh=true): %s (error_url=%s detail=%s)",
-					resp.StatusCode, slResp.Status, msg, sanitizeStreamLoadErrorURLR74(slResp.ErrorURL), detail)
-			}
 			detail := c.fetchErrorURLDetail(ctx, slResp.ErrorURL)
 			msg := slResp.Message
 			if msg == "" {
@@ -1735,7 +1707,7 @@ func (c *StreamLoadClient) pollLoadStateUntilVisible(ctx context.Context, feBase
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
 			consecutive404++
-			if consecutive404 >= len(feBases) {
+			if consecutive404 >= max(2, len(feBases)) {
 				return ""
 			}
 			continue

@@ -1412,15 +1412,9 @@ func encodeBeiderMorse(txt, nameType, ruleType string, langSet []string) []strin
 			c := s[i]
 			switch c {
 			case 'w':
-				if slavicOrAsh {
-					sb.WriteByte('v')
-				} else {
-					sb.WriteByte('v')
-				}
+				sb.WriteByte('v')
 			case 'c':
 				if isPolish || (i+1 < n && (s[i+1] == 'e' || s[i+1] == 'i' || s[i+1] == 'y')) {
-					sb.WriteString("ts")
-				} else if isGerman && i+1 < n && (s[i+1] == 'e' || s[i+1] == 'i') {
 					sb.WriteString("ts")
 				} else {
 					sb.WriteByte('k')

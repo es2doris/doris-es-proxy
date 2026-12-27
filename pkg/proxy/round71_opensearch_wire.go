@@ -365,10 +365,7 @@ func applySearchPipelineRequestProcessorsR71(pl map[string]any, bodyBytes []byte
 			}
 		}
 	}
-	rewritten, err := json.Marshal(bodyMap)
-	if err != nil {
-		return bodyBytes
-	}
+	rewritten, _ := json.Marshal(bodyMap)
 	return rewritten
 }
 

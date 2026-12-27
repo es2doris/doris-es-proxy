@@ -1673,16 +1673,6 @@ func (s *Server) getRemoteReindexAllowPrivateIPsRound62() bool {
 	return cfg.allowPrivateIPs
 }
 
-func (s *Server) setRemoteReindexLookupNetIPForTestRound62(fn func(ctx context.Context, network, host string) ([]netip.Addr, error)) {
-	if s == nil {
-		return
-	}
-	cfg := s.getOrCreateRemoteReindexSecurityConfigRound62()
-	cfg.mu.Lock()
-	cfg.lookupNetIP = fn
-	cfg.mu.Unlock()
-}
-
 func (s *Server) getRemoteReindexLookupNetIPRound62() func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 	if s != nil {
 		if v, ok := serverRemoteReindexSecurityConfigRound62.Load(s); ok {

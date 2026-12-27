@@ -19,6 +19,7 @@ package transpiler
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
@@ -49,7 +50,13 @@ func FuzzRound87_DorisScorePushdownIPPrefixAndCompositeAgg(f *testing.F) {
 			PrefixLength: prefixLen,
 			IsIPv6:       isIPv6,
 		}
-		_, _, _ = buildIPPrefixBucketKeySQL("`f__ip`", spec)
+		keySQL, sortHexSQL, validCondSQL := buildIPPrefixBucketKeySQL("`f__ip`", spec)
+		if keySQL == "" || sortHexSQL == "" || validCondSQL == "" {
+			t.Fatalf("buildIPPrefixBucketKeySQL returned empty SQL: key=%q sort=%q valid=%q", keySQL, sortHexSQL, validCondSQL)
+		}
+		if !strings.Contains(validCondSQL, "IS NOT NULL") {
+			t.Fatalf("expected IS NOT NULL in validCondSQL, got %q", validCondSQL)
+		}
 
 		sc := schema.CompileIndexSchema("es_compat", "r87_fuzz", &esast.MappingSpec{
 			Properties: map[string]esast.FieldProperty{
@@ -60,10 +67,26 @@ func FuzzRound87_DorisScorePushdownIPPrefixAndCompositeAgg(f *testing.F) {
 		})
 		tr := NewTranspiler(sc, TranspilerOptions{ES8Compat: true})
 		if b, ok := sc.Fields["ts"]; ok {
-			_ = tr.autoPartitionEpochScaledSQLExpr("ts", b, 1)
+			expr := tr.autoPartitionEpochScaledSQLExpr("ts", b, 1)
+			if expr == "" {
+				t.Fatalf("autoPartitionEpochScaledSQLExpr returned empty string")
+			}
 		}
 		if len(reqJSON) > 0 && req.Aggs != nil {
-			_, _ = tr.BuildSearchPlan(&req)
+			if plan, err := tr.BuildSearchPlan(&req); err == nil && plan != nil {
+				if plan.AggsSQL != "" {
+					upper := strings.ToUpper(strings.TrimSpace(plan.AggsSQL))
+					if !strings.HasPrefix(upper, "SELECT") && !strings.HasPrefix(upper, "WITH ") {
+						t.Fatalf("unexpected AggsSQL prefix: %q", plan.AggsSQL)
+					}
+				}
+				if plan.HitsSQL != "" {
+					upper := strings.ToUpper(strings.TrimSpace(plan.HitsSQL))
+					if !strings.HasPrefix(upper, "SELECT") && !strings.HasPrefix(upper, "WITH ") {
+						t.Fatalf("unexpected HitsSQL prefix: %q", plan.HitsSQL)
+					}
+				}
+			}
 		}
 	})
 }

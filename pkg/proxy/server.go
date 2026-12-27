@@ -3762,7 +3762,7 @@ func (s *Server) handleIndexSettings(w http.ResponseWriter, r *http.Request) {
 			shortFlat["final_pipeline"] = finPipe
 		}
 		for k, v := range s.indexCustomSettings[indexName] {
-			shortFlat[k] = v
+			shortFlat[k] = deepCloneAnyR68(v)
 		}
 		if nameFilter != "" {
 			filtered := make(map[string]any)
@@ -5234,6 +5234,22 @@ func (s *Server) resolveValidatedReadTargets(w http.ResponseWriter, r *http.Requ
 		validTargets = append(validTargets, t)
 	}
 	s.mu.RUnlock()
+
+	if len(validTargets) > 0 && s.hasAuthConfiguredR68() && (strings.ContainsAny(rawIndex, "*?") || rawIndex == "_all") {
+		if p := securityPrincipalFromRequestR67(r); p != nil && !p.isStaticAdmin {
+			s.mu.RLock()
+			if !s.principalIsSuperuserLockedR67(p) {
+				filtered := make([]string, 0, len(validTargets))
+				for _, t := range validTargets {
+					if okAuth, _ := s.callerAuthorizedForTargetLockedR69(r, t, []string{"read", "view_index_metadata", "manage"}, false); okAuth {
+						filtered = append(filtered, t)
+					}
+				}
+				validTargets = filtered
+			}
+			s.mu.RUnlock()
+		}
+	}
 
 	if len(validTargets) == 0 && rawIndex != "" {
 		if !allowNoIndices || (!hasExplicitAllowNoIndices && !ignoreUnavailable && !strings.ContainsAny(rawIndex, "*?,") && !strings.HasPrefix(rawIndex, "-") && rawIndex != "_all") {
@@ -7133,10 +7149,7 @@ func filterSourceJSON(raw json.RawMessage, sf *esast.SourceFilter) json.RawMessa
 		return raw
 	}
 	filtered := filterMapByPaths(doc, "", sf.Includes, sf.Excludes)
-	out, err := json.Marshal(filtered)
-	if err != nil {
-		return raw
-	}
+	out, _ := json.Marshal(filtered)
 	return json.RawMessage(out)
 }
 

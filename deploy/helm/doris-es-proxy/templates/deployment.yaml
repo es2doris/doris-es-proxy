@@ -20,7 +20,7 @@ under the License.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "doris-es-proxy.fullname" . }}
+  name: {{ include "doris-es-proxy.fullname" . | quote }}
   labels:
     {{- include "doris-es-proxy.labels" . | nindent 4 }}
 spec:
@@ -68,7 +68,11 @@ spec:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- $dorisHTTP := (trim (.Values.doris.httpEndpoint | default "")) | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") .Values.doris.feHost (int .Values.doris.httpPort)) }}
+          {{- $feHost := .Values.doris.feHost }}
+          {{- if and (contains ":" $feHost) (not (hasPrefix "[" $feHost)) }}
+          {{- $feHost = printf "[%s]" $feHost }}
+          {{- end }}
+          {{- $dorisHTTP := (trim (.Values.doris.httpEndpoint | default "")) | default (printf "%s://%s:%d" (.Values.doris.httpScheme | default "http") $feHost (int .Values.doris.httpPort)) }}
           args:
             - "--listen=:{{ .Values.service.targetPort | default 9200 }}"
             - {{ printf "--doris-http=%s" $dorisHTTP | quote }}
@@ -183,7 +187,11 @@ spec:
           env:
             - name: DORIS_DSN
               {{- $dsnParams := trimPrefix "&" (trimPrefix "?" (trim (.Values.doris.dsnParams | default ""))) }}
-              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" .Values.doris.feHost (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" $dsnParams) "" (ne $dsnParams "")) | quote }}{{ end }}
+              {{- $feHostDSN := .Values.doris.feHost }}
+              {{- if and (contains ":" $feHostDSN) (not (hasPrefix "[" $feHostDSN)) }}
+              {{- $feHostDSN = printf "[%s]" $feHostDSN }}
+              {{- end }}
+              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" $feHostDSN (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" $dsnParams) "" (ne $dsnParams "")) | quote }}{{ end }}
             {{- if and .Values.doris.existingSecret .Values.doris.password }}
             {{- fail "doris.existingSecret cannot be combined with inline doris.password" }}
             {{- end }}

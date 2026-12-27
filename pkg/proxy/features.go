@@ -3787,7 +3787,7 @@ func (s *Server) handleTermsEnum(w http.ResponseWriter, r *http.Request) {
 		if len(preTargets) == 0 {
 			preTargets = []string{rawIndex}
 		}
-		preAllowed, _ := s.resolveAuthorizedTermsEnumTargetsAndFiltersR66(r, rawIndex, preTargets, nil, "")
+		preAllowed, _ := s.resolveAuthorizedTermsEnumTargetsAndFiltersR66(r, rawIndex, preTargets, nil, req.Field)
 		if len(preAllowed) == 0 {
 			writeJSONWithRequest(w, r, http.StatusOK, map[string]any{
 				"_shards":  map[string]any{"total": 0, "successful": 0, "failed": 0},
@@ -4011,6 +4011,20 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.syncCatalogFromBackend(r.Context())
 	rawIndex := strings.TrimSpace(r.PathValue("index"))
+	if strings.ContainsAny(rawIndex, "*?") || rawIndex == "_all" {
+		if s.hasAuthConfiguredR68() && !s.checkItemRBACR68(r, rawIndex, []string{"read"}) {
+			writeESError(w, http.StatusForbidden, "security_exception",
+				fmt.Sprintf("action [indices:data/read/explain] is unauthorized for index [%s]", rawIndex))
+			return
+		}
+		expanded := s.resolveTargetIndices(rawIndex)
+		if s.hasAuthConfiguredR68() {
+			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, rawIndex, expanded, []string{"read"}); rbacSt != 0 {
+				writeESError(w, rbacSt, rbacET, rbacER)
+				return
+			}
+		}
+	}
 	indexName, aliasFilter, readErr := s.resolveReadDocIndexWithFilter(rawIndex)
 	if readErr != nil {
 		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", readErr.Error())
@@ -4018,7 +4032,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.checkItemRBACR68(r, indexName, []string{"read"}) {
 		writeESError(w, http.StatusForbidden, "security_exception",
-			fmt.Sprintf("action [indices:data/read/explain] is unauthorized for index [%s]", indexName))
+			fmt.Sprintf("action [indices:data/read/explain] is unauthorized for index [%s]", rawIndex))
 		return
 	}
 	s.mu.RLock()

@@ -33,8 +33,16 @@ func FuzzRound85_GeogridAndH3HierarchyBounds(f *testing.F) {
 		if len(tile) > 64 {
 			tile = tile[:64]
 		}
-		_, _, _, _, _ = DecodeGeohashBBox(gh)
-		_, _, _, _, _, _, _, _ = DecodeGeotileBounds(tile)
+		if latMin, latMax, lonMin, lonMax, ok := DecodeGeohashBBox(gh); ok {
+			if latMin > latMax || lonMin > lonMax || latMin < -90.0-1e-9 || latMax > 90.0+1e-9 || lonMin < -180.0-1e-9 || lonMax > 180.0+1e-9 {
+				t.Fatalf("invalid geohash bbox for %q: lat=[%v,%v] lon=[%v,%v]", gh, latMin, latMax, lonMin, lonMax)
+			}
+		}
+		if topLat, leftLon, botLat, rightLon, zoom, x, y, ok := DecodeGeotileBounds(tile); ok {
+			if zoom < 0 || zoom > 29 || topLat < botLat || rightLon < leftLon || x < 0 || y < 0 {
+				t.Fatalf("invalid geotile bounds for %q: zoom=%d x=%d y=%d lat=[%v,%v] lon=[%v,%v]", tile, zoom, x, y, botLat, topLat, leftLon, rightLon)
+			}
+		}
 		if math.IsNaN(lat) || math.IsNaN(lon) || math.IsInf(lat, 0) || math.IsInf(lon, 0) {
 			return
 		}
@@ -46,16 +54,39 @@ func FuzzRound85_GeogridAndH3HierarchyBounds(f *testing.F) {
 		}
 		encoded := EncodeGeohash(lat, lon, res)
 		if encoded != "" {
-			_, _, _, _, _ = DecodeGeohashBBox(encoded)
+			if len(encoded) < 1 || len(encoded) > 12 {
+				t.Fatalf("EncodeGeohash precision out of [1,12]: got len %d for res=%d", len(encoded), res)
+			}
+			latMin, latMax, lonMin, lonMax, ok := DecodeGeohashBBox(encoded)
+			if !ok || latMin > latMax || lonMin > lonMax {
+				t.Fatalf("DecodeGeohashBBox failed on encoded geohash %q: ok=%v lat=[%v,%v] lon=[%v,%v]", encoded, ok, latMin, latMax, lonMin, lonMax)
+			}
 		}
 		if cell, err := StringToCell(gh); err == nil && IsValidCell(cell) {
 			_ = IsPentagon(cell)
-			_ = CellToBoundary(cell)
-			if r := Resolution(cell); r > 0 {
-				_, _ = CellToParent(cell, r-1)
+			if boundary := CellToBoundary(cell); len(boundary) < 3 {
+				t.Fatalf("CellToBoundary returned %d vertices for valid cell %s", len(boundary), gh)
 			}
-			if childDelta >= 1 && childDelta <= 2 && Resolution(cell)+childDelta <= 10 {
-				_, _ = CellToCenterChild(cell, Resolution(cell)+childDelta)
+			r := Resolution(cell)
+			if r > 0 {
+				parent, err := CellToParent(cell, r-1)
+				if err != nil {
+					t.Fatalf("CellToParent(%s, %d) failed: %v", gh, r-1, err)
+				}
+				if !IsValidCell(parent) || Resolution(parent) != r-1 {
+					t.Fatalf("invalid parent %#x (res=%d) for cell %s (res=%d)", parent, Resolution(parent), gh, r)
+				}
+			}
+			if childDelta >= 1 && childDelta <= 2 && r+childDelta <= 10 {
+				child, err := CellToCenterChild(cell, r+childDelta)
+				if err == nil {
+					if !IsValidCell(child) || Resolution(child) != r+childDelta {
+						t.Fatalf("invalid center child %#x (res=%d) for cell %s", child, Resolution(child), gh)
+					}
+					if back, pErr := CellToParent(child, r); pErr != nil || back != cell {
+						t.Fatalf("CellToParent(CellToCenterChild(%s)) = %#x (err=%v), want %#x", gh, back, pErr, cell)
+					}
+				}
 			}
 		}
 	})

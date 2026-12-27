@@ -106,19 +106,34 @@ func formatChunkedArraysOverlapR75(arrExpr string, quotedVals []string) string {
 	if len(quotedVals) == 0 {
 		return "FALSE"
 	}
+	var unitSepVals, normalVals []string
 	useArrayFunc := false
 	for _, q := range quotedVals {
+		if strings.Contains(q, "\x1f") || strings.Contains(q, `\x1f`) || strings.Contains(q, `\x1F`) {
+			unitSepVals = append(unitSepVals, q)
+			continue
+		}
 		if strings.HasPrefix(q, "TRY_CAST(") || strings.HasPrefix(q, "CAST(") {
 			useArrayFunc = true
-			break
 		}
+		normalVals = append(normalVals, q)
 	}
-	return formatChunkedPredicateR75(quotedVals, " OR ", func(chunk string) string {
-		if useArrayFunc {
-			return fmt.Sprintf("arrays_overlap(%s, ARRAY(%s))", arrExpr, chunk)
-		}
-		return fmt.Sprintf("arrays_overlap(%s, [%s])", arrExpr, chunk)
-	})
+	var preds []string
+	for _, q := range unitSepVals {
+		preds = append(preds, fmt.Sprintf("array_contains(%s, %s)", arrExpr, q))
+	}
+	if len(normalVals) > 0 {
+		preds = append(preds, formatChunkedPredicateR75(normalVals, " OR ", func(chunk string) string {
+			if useArrayFunc {
+				return fmt.Sprintf("arrays_overlap(%s, ARRAY(%s))", arrExpr, chunk)
+			}
+			return fmt.Sprintf("arrays_overlap(%s, [%s])", arrExpr, chunk)
+		}))
+	}
+	if len(preds) == 1 {
+		return preds[0]
+	}
+	return "(" + strings.Join(preds, " OR ") + ")"
 }
 
 func formatChunkedArrayExistsLowerInR75(arrExpr string, quotedVals []string) string {
@@ -6519,9 +6534,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 			if lte != nil {
 				elemParts = append(elemParts, fmt.Sprintf("%s <= %s", verElem, quoteStr(formatSemverBoundKey(fmt.Sprintf("%v", lte)))))
 			}
-			if len(elemParts) == 0 {
-				return "TRUE"
-			}
 			if isInLambdaCtxR67(nctx) {
 				return fmt.Sprintf("(%s IS NOT NULL AND %s)", elemTarget, strings.Join(elemParts, " AND "))
 			}
@@ -6545,9 +6557,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 		}
 		if lte != nil {
 			parts = append(parts, fmt.Sprintf("%s <= %s", verCol, quoteStr(formatSemverBoundKey(fmt.Sprintf("%v", lte)))))
-		}
-		if len(parts) == 0 {
-			return "TRUE"
 		}
 		return strings.Join(parts, " AND ")
 	}
@@ -6593,9 +6602,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 					elemParts = append(elemParts, fmt.Sprintf("%s <= %s", hexElem, quoteStr(h)))
 				}
 			}
-			if len(elemParts) == 0 {
-				return "TRUE"
-			}
 			if isInLambdaCtxR67(nctx) {
 				return strings.Join(elemParts, " AND ")
 			}
@@ -6627,9 +6633,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 			if h, ok := parseIPToUpperHex16(lte); ok {
 				parts = append(parts, fmt.Sprintf("%s <= %s", hexCol, quoteStr(h)))
 			}
-		}
-		if len(parts) == 0 {
-			return "TRUE"
 		}
 		return strings.Join(parts, " AND ")
 	}
@@ -6981,9 +6984,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 		if lte != nil {
 			elemParts = append(elemParts, fmt.Sprintf("%s <= %s", elemExpr, quoteValue(lte)))
 		}
-		if len(elemParts) == 0 {
-			return "TRUE"
-		}
 		if isInLambdaCtxR67(nctx) {
 			return strings.Join(elemParts, " AND ")
 		}
@@ -7019,9 +7019,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 			}
 			if lte != nil {
 				elemParts = append(elemParts, fmt.Sprintf("%s <= %s", elemExpr, quoteValue(lte)))
-			}
-			if len(elemParts) == 0 {
-				return "TRUE"
 			}
 			return fmt.Sprintf("array_exists(_x -> (%s) IS NOT NULL AND %s, %s)", elemExpr, strings.Join(elemParts, " AND "), arrExpr)
 		}
@@ -7063,9 +7060,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 			lteMs = &ms
 			parts = append(parts, fmt.Sprintf("%s <= %s", colIdent, quoteStr(dtStr)))
 		}
-		if len(parts) == 0 {
-			return "TRUE"
-		}
 		if epochZeroMatchesAutoPartRange(gtMs, gteMs, ltMs, lteMs) && t.Schema != nil && !t.Schema.SourceDisabled() {
 			parts = append(parts, t.autoPartitionDatePresenceSQL(field, b))
 		}
@@ -7086,9 +7080,6 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 	}
 	if lte != nil {
 		parts = append(parts, fmt.Sprintf("%s <= %s", col, quoteValue(lte)))
-	}
-	if len(parts) == 0 {
-		return "TRUE"
 	}
 	if b.ESType == "flattened" {
 		if _, isSubKey := t.flattenedFieldMode(field, b); isSubKey {

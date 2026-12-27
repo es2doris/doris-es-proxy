@@ -1065,9 +1065,6 @@ func applyDecompounder(tokens []Token, dict map[string]bool, minWord, minSub, ma
 			origOff = append(origOff, idx)
 		}
 		origOff = append(origOff, len(tok.Term))
-		if len(origOff) != n+1 {
-			continue
-		}
 
 		lowerStr := strings.ToLower(tok.Term)
 		lowerOff := origOff
@@ -1078,8 +1075,7 @@ func applyDecompounder(tokens []Token, dict map[string]bool, minWord, minSub, ma
 					lowerOff = append(lowerOff, idx)
 				}
 				lowerOff = append(lowerOff, len(lowerStr))
-			}
-			if len(lowerOff) != n+1 {
+			} else {
 				lowerStr = tok.Term
 				lowerOff = origOff
 			}

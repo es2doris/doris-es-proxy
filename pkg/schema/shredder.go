@@ -2118,15 +2118,8 @@ func validateDocumentLimits(obj map[string]any, depth, maxDepth, maxFieldNameLen
 		return fmt.Errorf("illegal_argument_exception: Limit of mapping depth [%d] has been exceeded", maxDepth)
 	}
 	for k, v := range obj {
-		if maxFieldNameLength > 0 {
-			if len(k) > maxFieldNameLength {
-				return fmt.Errorf("illegal_argument_exception: Field name [%s] is longer than the limit of [%d] characters", k, maxFieldNameLength)
-			}
-			for _, seg := range strings.Split(k, ".") {
-				if len(seg) > maxFieldNameLength {
-					return fmt.Errorf("illegal_argument_exception: Field name [%s] is longer than the limit of [%d] characters", seg, maxFieldNameLength)
-				}
-			}
+		if maxFieldNameLength > 0 && len(k) > maxFieldNameLength {
+			return fmt.Errorf("illegal_argument_exception: Field name [%s] is longer than the limit of [%d] characters", k, maxFieldNameLength)
 		}
 		effDepth, ok := countKeyDotDepthBounded(k, depth, maxDepth)
 		if !ok {
@@ -2714,11 +2707,8 @@ func coerceScalarForDoris(val any, dorisType DorisScalarType, lowercase bool, no
 			if i, err := v.Int64(); err == nil {
 				return i
 			}
-			if u, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
-				if u > uint64(math.MaxInt64) {
-					return int64(math.MaxInt64)
-				}
-				return int64(u)
+			if _, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+				return int64(math.MaxInt64)
 			}
 			if f, err := v.Float64(); err == nil {
 				return clamp64(f)
@@ -2729,11 +2719,8 @@ func coerceScalarForDoris(val any, dorisType DorisScalarType, lowercase bool, no
 			if i, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
 				return i
 			}
-			if u, err := strconv.ParseUint(trimmed, 10, 64); err == nil {
-				if u > uint64(math.MaxInt64) {
-					return int64(math.MaxInt64)
-				}
-				return int64(u)
+			if _, err := strconv.ParseUint(trimmed, 10, 64); err == nil {
+				return int64(math.MaxInt64)
 			}
 			if ms, ok := ParseESDateToEpochMillis(v, now); ok {
 				return ms
@@ -6601,9 +6588,6 @@ func CanonicalIPToUpperHex16(ipStr string) (string, bool) {
 		return fmt.Sprintf("00000000000000000000FFFF%02X%02X%02X%02X", ip4[0], ip4[1], ip4[2], ip4[3]), true
 	}
 	ip16 := ip.To16()
-	if len(ip16) != 16 {
-		return "", false
-	}
 	return strings.ToUpper(hex.EncodeToString(ip16)), true
 }
 
@@ -6619,9 +6603,6 @@ func IPToSortableFloat(ipStr string) (float64, bool) {
 		return float64(u), true
 	}
 	ip16 := ip.To16()
-	if ip16 == nil {
-		return 0, false
-	}
 	var val float64
 	for i := 0; i < 16; i++ {
 		val = val*256.0 + float64(ip16[i])

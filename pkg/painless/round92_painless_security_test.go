@@ -160,7 +160,7 @@ func TestRound92PostCallAndBareInternalKeyGuards(t *testing.T) {
 			"__disabled_doc_values", "__disabled_fields_api", "__mutable_fields_api",
 			"__field_types", "__field_formats", "__fielddata_tokens", "__flattened_fields",
 			"__constant_keyword_values", "__vector_element_types", "__doc_values",
-			"__fields", "__parent_map", "__backing_map",
+			"__fields", "__parent_map", "__backing_map", "__switch_yield_val",
 		} {
 			if !isBlockedBareInternalReadKeyR92(k) {
 				t.Errorf("expected %q to be blocked by isBlockedBareInternalReadKeyR92", k)
@@ -176,8 +176,8 @@ func TestRound92PostCallAndBareInternalKeyGuards(t *testing.T) {
 		}
 		// Non-sensitive engine temps and normal locals must NOT be blocked.
 		for _, allowed := range []string{
-			"x", "count", "__MOVING_FN_NAN__", "__MOVING_FN_DEFERRED_ERR__",
-			"__painless_new_tmp_0", "__mref_arg_0", "__ctor_res", "__stream_res", "__switch_yield_val",
+			"x", "count", "__mr0", "__mr1", "__MOVING_FN_NAN__", "__MOVING_FN_DEFERRED_ERR__",
+			"__painless_new_tmp_0", "__mref_arg_0", "__ctor_res", "__stream_res",
 		} {
 			if isBlockedBareInternalReadKeyR92(allowed) {
 				t.Errorf("expected %q NOT to be blocked by isBlockedBareInternalReadKeyR92", allowed)

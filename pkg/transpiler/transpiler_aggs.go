@@ -1970,7 +1970,7 @@ func (t *Transpiler) appendAggBranches(
 				if spec.IPRange != nil {
 					ipCol := t.sqlColumnRef(effRField, true, nil)
 					if isArray {
-						ipCol = "_x"
+						ipCol = "`_elem`"
 					}
 					hexCol := sqlCanonicalIPHexExpr(ipCol)
 					var conds []string
@@ -2013,11 +2013,9 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					if isArray {
-						if len(conds) == 0 {
-							rWhere = fmt.Sprintf("(`%s` IS NOT NULL AND array_size(`%s`) > 0)", arrCol, arrCol)
-						} else {
-							rWhere = fmt.Sprintf("array_exists(_x -> %s, `%s`)", strings.Join(conds, " AND "), arrCol)
-						}
+						fromSource = appendLateralViewToFromClause(fromSource, fmt.Sprintf("LATERAL VIEW EXPLODE(IFNULL(`%s`, CAST([] AS ARRAY<STRING>))) `_t` AS `_elem`", arrCol))
+						countExpr = "COUNT(DISTINCT `_id`)"
+						rWhere = strings.Join(append([]string{"`_elem` IS NOT NULL"}, conds...), " AND ")
 					} else {
 						rWhere = strings.Join(conds, " AND ")
 					}
@@ -4274,8 +4272,12 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				isHistRange := false
 				if subSpec.IPRange != nil {
 					ipCol := t.sqlColumnRef(effRField, true, nctx)
+					var rTbl, rElem string
 					if isArray || isNestedMultiVal {
-						ipCol = "_x"
+						*subIdx++
+						rTbl = fmt.Sprintf("`_rt_%d`", *subIdx)
+						rElem = fmt.Sprintf("`_relem_%d`", *subIdx)
+						ipCol = rElem
 					}
 					hexCol := sqlCanonicalIPHexExpr(ipCol)
 					var conds []string
@@ -4317,19 +4319,21 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 							}
 						}
 					}
-					if isNestedMultiVal {
-						rawCol := t.sqlColumnRef(effRField, true, nctx)
-						if len(conds) == 0 {
-							rWhere = fmt.Sprintf("%s IS NOT NULL", rawCol)
+					if isArray || isNestedMultiVal {
+						var arrExpr string
+						if isNestedMultiVal {
+							rawCol := t.sqlColumnRef(effRField, true, nctx)
+							arrExpr = fmt.Sprintf("IFNULL(TRY_CAST(%s AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>))", rawCol)
 						} else {
-							rWhere = fmt.Sprintf("array_exists(_x -> %s, TRY_CAST(%s AS ARRAY<STRING>))", strings.Join(conds, " AND "), rawCol)
+							arrExpr = fmt.Sprintf("IFNULL(`%s`, CAST([] AS ARRAY<STRING>))", arrCol)
 						}
-					} else if isArray {
-						if len(conds) == 0 {
-							rWhere = fmt.Sprintf("(`%s` IS NOT NULL AND array_size(`%s`) > 0)", arrCol, arrCol)
+						subFrom = appendLateralViewToFromClause(subFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", arrExpr, rTbl, rElem))
+						if nctx != nil && isNestedMultiVal && nctx.elemVar != "" {
+							subCountExpr = fmt.Sprintf("COUNT(DISTINCT CONCAT(LENGTH(`_id`), ':', `_id`, ':', COALESCE(json_extract_string(%s, '$._nested_id'), '')))", nctx.elemVar)
 						} else {
-							rWhere = fmt.Sprintf("array_exists(_x -> %s, `%s`)", strings.Join(conds, " AND "), arrCol)
+							subCountExpr = "COUNT(DISTINCT `_id`)"
 						}
+						rWhere = strings.Join(append([]string{fmt.Sprintf("%s IS NOT NULL", rElem)}, conds...), " AND ")
 					} else {
 						rWhere = strings.Join(conds, " AND ")
 					}
@@ -4399,7 +4403,11 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 					}
 					subFrom = appendLateralViewToFromClause(subFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", arrExpr, rTbl, rElem))
-					subCountExpr = "COUNT(DISTINCT `_id`)"
+					if nctx != nil && isNestedMultiVal && nctx.elemVar != "" {
+						subCountExpr = fmt.Sprintf("COUNT(DISTINCT CONCAT(LENGTH(`_id`), ':', `_id`, ':', COALESCE(json_extract_string(%s, '$._nested_id'), '')))", nctx.elemVar)
+					} else {
+						subCountExpr = "COUNT(DISTINCT `_id`)"
+					}
 					rWhere = strings.Join(append([]string{fmt.Sprintf("%s IS NOT NULL", rElem)}, elemConds...), " AND ")
 				} else {
 					col := t.sqlNumericColumnRef(effRField, nctx)
@@ -4445,7 +4453,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					nextKeyExpr := compKeyExpr
 					nextFrom := subFrom
 					nextWhere := subWhere
-					if isHistRange || isArray || isNestedMultiVal {
+					if (isHistRange || isArray) && nctx == nil {
 						*subIdx++
 						dedupIdx := *subIdx
 						nextFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, compKeyExpr, dedupIdx, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
@@ -5520,6 +5528,9 @@ func typedRangeMissingArraySQLR91(b schema.FieldBinding, isNestedMultiVal bool, 
 	}
 	if !isNestedMultiVal && b.DorisType == schema.DorisFloatArray {
 		return fmt.Sprintf("CAST(ARRAY(CAST(%s AS FLOAT)) AS ARRAY<FLOAT>)", valStr)
+	}
+	if strings.Contains(valStr, "\x1f") || strings.Contains(valStr, `\x1f`) || strings.Contains(valStr, `\x1F`) {
+		return fmt.Sprintf("CAST(ARRAY(%s) AS ARRAY<STRING>)", quoteStr(valStr))
 	}
 	return fmt.Sprintf("CAST([%s] AS ARRAY<STRING>)", quoteStr(valStr))
 }

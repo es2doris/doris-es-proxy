@@ -21,7 +21,7 @@ under the License.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "doris-es-proxy.fullname" . }}
+  name: {{ include "doris-es-proxy.fullname" . | quote }}
   labels:
     {{- include "doris-es-proxy.labels" . | nindent 4 }}
 spec:
@@ -93,7 +93,7 @@ spec:
         {{- $epPort = "80" }}
         {{- end }}
         {{- $epPortNum := int $epPort }}
-        {{- if or (not (regexMatch "^[0-9]+$" $epPort)) (lt $epPortNum 1) (gt $epPortNum 65535) }}
+        {{- if or (not (regexMatch "^[1-9][0-9]*$" $epPort)) (lt $epPortNum 1) (gt $epPortNum 65535) }}
         {{- fail (printf "doris.httpEndpoint entry %q has invalid port %q (expected 1..65535)" $epRaw $epPort) }}
         {{- end }}
         {{- $epPortKey := printf "%d" $epPortNum }}
@@ -116,7 +116,22 @@ spec:
           port: {{ $bePort }}
         {{- end }}
         {{- if .Values.shadow.esURL }}
+        {{- $shadowRaw := trim .Values.shadow.esURL }}
+        {{- $shadowParsed := urlParse $shadowRaw }}
+        {{- $shadowScheme := lower ($shadowParsed.scheme | default "") }}
         {{- $shadowPort := int (.Values.shadow.port | default 9200) }}
+        {{- if and (or (eq $shadowScheme "http") (eq $shadowScheme "https")) (not (empty $shadowParsed.host)) }}
+        {{- if and (contains ":" $shadowParsed.host) (not (hasSuffix "]" $shadowParsed.host)) }}
+        {{- $sPortStr := last (splitList ":" $shadowParsed.host) }}
+        {{- if regexMatch "^[1-9][0-9]*$" $sPortStr }}
+        {{- $shadowPort = int $sPortStr }}
+        {{- end }}
+        {{- else if eq $shadowScheme "https" }}
+        {{- $shadowPort = 443 }}
+        {{- else }}
+        {{- $shadowPort = 80 }}
+        {{- end }}
+        {{- end }}
         {{- $shadowPortKey := printf "%d" $shadowPort }}
         {{- if not (hasKey $seenPorts $shadowPortKey) }}
         {{- $_ := set $seenPorts $shadowPortKey true }}

@@ -5200,9 +5200,6 @@ func guardProcessorsTargetPathR92(budget *evalBudget, target, params map[string]
 	for i, seg := range segs {
 		decoded := decodeBracketSeg(seg)
 		if cm, ok := curr.(map[string]any); ok && cm != nil {
-			if err := checkMutableContainerPainless(budget, cm); err != nil {
-				return err
-			}
 			if isProtectedParamsMapR91(cm, params, budget) {
 				if err := rejectInternalParamsKeyR87(decoded, op); err != nil {
 					return err

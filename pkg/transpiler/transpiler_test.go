@@ -1914,9 +1914,9 @@ func TestRound32NestedDateQueriesMultiValuedIPsLuceneAndStringStats(t *testing.T
 	if !strings.Contains(plan1.HitsSQL, `$."name__keyword"`) {
 		t.Fatalf("expected $.name__keyword in HitsSQL for nested .keyword with null_value, got:\n%s", plan1.HitsSQL)
 	}
-	// Verify Fix 5: multi-valued nested IP uses array_exists with IPV4_STRING_TO_NUM_OR_NULL
-	if !strings.Contains(plan1.HitsSQL, "IPV4_STRING_TO_NUM_OR_NULL(_x)") || !strings.Contains(plan1.AggsSQL, "IPV4_STRING_TO_NUM_OR_NULL(_x)") {
-		t.Fatalf("expected IPV4_STRING_TO_NUM_OR_NULL(_x) for multi-valued nested IP in HitsSQL and AggsSQL, got:\nHits: %s\nAggs: %s", plan1.HitsSQL, plan1.AggsSQL)
+	// Verify Fix 5: multi-valued nested IP uses array_exists in HitsSQL and LATERAL VIEW EXPLODE in AggsSQL
+	if !strings.Contains(plan1.HitsSQL, "IPV4_STRING_TO_NUM_OR_NULL(_x)") || !strings.Contains(plan1.AggsSQL, "LATERAL VIEW EXPLODE(") || !strings.Contains(plan1.AggsSQL, "IPV4_STRING_TO_NUM_OR_NULL(`_relem_") {
+		t.Fatalf("expected IPV4_STRING_TO_NUM_OR_NULL(_x) in HitsSQL and LATERAL VIEW EXPLODE + IPV4_STRING_TO_NUM_OR_NULL(`_relem_...) in AggsSQL, got:\nHits: %s\nAggs: %s", plan1.HitsSQL, plan1.AggsSQL)
 	}
 	// Verify Fix 8: string_stats missing & script SQL pushdown
 	if !strings.Contains(plan1.AggsSQL, "'EMPTY'") || !strings.Contains(plan1.AggsSQL, "'_top'") {

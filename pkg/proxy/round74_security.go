@@ -872,6 +872,7 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 		nt := *spec.Terms
 		nt.Field = deniedField
 		nt.Script = nil
+		nt.Missing = nil
 		nt.MissingBucket = false
 		spec.Terms = &nt
 	}
@@ -923,6 +924,7 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 	if spec.AutoDateHistogram != nil {
 		na := *spec.AutoDateHistogram
 		na.Field = deniedField
+		na.Missing = nil
 		spec.AutoDateHistogram = &na
 	}
 	if spec.VariableWidthHistogram != nil {
@@ -939,11 +941,15 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 	if spec.Range != nil {
 		nr := *spec.Range
 		nr.Field = deniedField
+		nr.Script = nil
+		nr.Missing = nil
 		spec.Range = &nr
 	}
 	if spec.DateRange != nil {
 		nr := *spec.DateRange
 		nr.Field = deniedField
+		nr.Script = nil
+		nr.Missing = nil
 		spec.DateRange = &nr
 	}
 	if spec.IPRange != nil {
@@ -969,6 +975,7 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 	if spec.DiversifiedSampler != nil {
 		nds := *spec.DiversifiedSampler
 		nds.Field = deniedField
+		nds.Script = nil
 		spec.DiversifiedSampler = &nds
 	}
 	neutralMetric := func(m *esast.MetricAggSpec) *esast.MetricAggSpec {
@@ -1040,6 +1047,7 @@ func neutralizeAggSpecForFLSR77(spec esast.AggSpec) esast.AggSpec {
 	if spec.Rate != nil {
 		nr := *spec.Rate
 		nr.Field = deniedField
+		nr.Script = nil
 		spec.Rate = &nr
 	}
 	if spec.GeoBounds != nil {

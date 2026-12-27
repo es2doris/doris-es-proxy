@@ -373,7 +373,11 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("02")
 				}
 			case 'H':
-				sb.WriteString("15")
+				if len(tok) == 1 {
+					sb.WriteString(painlessHour24TokenR94)
+				} else {
+					sb.WriteString("15")
+				}
 			case 'h':
 				if len(tok) == 1 {
 					sb.WriteString("3")
@@ -393,7 +397,15 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("05")
 				}
 			case 'S':
-				sb.WriteString(strings.Repeat("0", len(tok)))
+				if sb.Len() > 0 && sb.String()[sb.Len()-1] == '.' {
+					sb.WriteString(strings.Repeat("0", len(tok)))
+				} else {
+					nFrac := len(tok)
+					if nFrac > 9 {
+						nFrac = 9
+					}
+					sb.WriteString(painlessFracSecTokenR94(nFrac))
+				}
 			case 'n', 'N':
 				if sb.Len() > 0 && sb.String()[sb.Len()-1] == '.' {
 					sb.WriteString("999999999")
@@ -431,7 +443,9 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("-07:00:00")
 				}
 			case 'Z':
-				if len(tok) >= 4 {
+				if len(tok) >= 5 {
+					sb.WriteString("Z07:00:00")
+				} else if len(tok) == 4 {
 					sb.WriteString("GMT-07:00")
 				} else {
 					sb.WriteString("-0700")
@@ -1273,16 +1287,34 @@ func evalTemporalBetweenUnitPainless(unitVal, v1, v2 any) (int64, error) {
 		}
 		return ds, dn
 	}
+	exactBigUnitDiff := func(mult, div int64) (int64, error) {
+		ds := new(big.Int).Sub(big.NewInt(t2.Unix()), big.NewInt(t1.Unix()))
+		dn := big.NewInt(int64(t2.Nanosecond() - t1.Nanosecond()))
+		if ds.Sign() > 0 && dn.Sign() < 0 {
+			ds.Sub(ds, big.NewInt(1))
+			dn.Add(dn, big.NewInt(1_000_000_000))
+		} else if ds.Sign() < 0 && dn.Sign() > 0 {
+			ds.Add(ds, big.NewInt(1))
+			dn.Sub(dn, big.NewInt(1_000_000_000))
+		}
+		total := new(big.Int).Mul(ds, big.NewInt(mult))
+		if div > 1 {
+			total.Add(total, new(big.Int).Quo(dn, big.NewInt(div)))
+		} else {
+			total.Add(total, dn)
+		}
+		if !total.IsInt64() {
+			return 0, &painlessExceptionError{exType: "ArithmeticException", message: "long overflow"}
+		}
+		return total.Int64(), nil
+	}
 	switch unit {
 	case "NANOS":
-		ds, dn := exactSecDiff()
-		return ds*1_000_000_000 + dn, nil
+		return exactBigUnitDiff(1_000_000_000, 1)
 	case "MICROS":
-		ds, dn := exactSecDiff()
-		return ds*1_000_000 + dn/1_000, nil
+		return exactBigUnitDiff(1_000_000, 1_000)
 	case "MILLIS":
-		ds, dn := exactSecDiff()
-		return ds*1_000 + dn/1_000_000, nil
+		return exactBigUnitDiff(1_000, 1_000_000)
 	case "SECONDS":
 		ds, _ := exactSecDiff()
 		return ds, nil
@@ -1414,36 +1446,93 @@ func evalLocalDateDatesUntilPainless(recVal, endVal, stepVal any, budget *evalBu
 	return out, nil
 }
 
-// Non-digit sentinels for Java day-of-year D (1..366 unpadded) and DD (2+ digit zero-padded),
-// which Go's time package lacks natively (Go only offers "002" and space-padded "__2").
+// Non-digit sentinels for Java day-of-year D (1..366 unpadded), DD (2+ digit zero-padded),
+// single H (0..23 unpadded), and un-dotted fractional S+ (1..9 digits),
+// which Go's time package lacks natively.
 const (
 	painlessDayOfYear1TokenR89 = "\x01DOYA\x01"
 	painlessDayOfYear2TokenR89 = "\x01DOYB\x01"
+	painlessHour24TokenR94     = "\x01HRA\x01"
+	painlessFracSecPrefixR94   = "\x01FRAC"
 )
+
+func painlessFracSecTokenR94(n int) string {
+	const digitLetters = "ABCDEFGHI"
+	if n < 1 {
+		n = 1
+	} else if n > len(digitLetters) {
+		n = len(digitLetters)
+	}
+	return painlessFracSecPrefixR94 + digitLetters[n-1:n] + "\x01"
+}
+
+func matchFracSecTokenR94(s string) (digits int, tokenLen int, ok bool) {
+	if len(s) >= len(painlessFracSecPrefixR94)+2 &&
+		strings.HasPrefix(s, painlessFracSecPrefixR94) &&
+		s[len(painlessFracSecPrefixR94)] >= 'A' &&
+		s[len(painlessFracSecPrefixR94)] <= 'I' &&
+		s[len(painlessFracSecPrefixR94)+1] == '\x01' {
+		return int(s[len(painlessFracSecPrefixR94)]-'A') + 1, len(painlessFracSecPrefixR94) + 2, true
+	}
+	return 0, 0, false
+}
+
+func hasPainlessSentinelTokenR94(s string) bool {
+	return strings.Contains(s, "\x01DOY") || strings.Contains(s, painlessHour24TokenR94) || strings.Contains(s, painlessFracSecPrefixR94)
+}
 
 func formatTimeWithPainlessLayoutR89(tm time.Time, layout string) string {
 	out := tm.Format(layout)
-	if !strings.Contains(out, "\x01DOY") {
+	if !hasPainlessSentinelTokenR94(out) {
 		return out
 	}
-	yd := tm.YearDay()
-	out = strings.ReplaceAll(out, painlessDayOfYear1TokenR89, strconv.Itoa(yd))
-	out = strings.ReplaceAll(out, painlessDayOfYear2TokenR89, fmt.Sprintf("%02d", yd))
+	if strings.Contains(out, "\x01DOY") {
+		yd := tm.YearDay()
+		out = strings.ReplaceAll(out, painlessDayOfYear1TokenR89, strconv.Itoa(yd))
+		out = strings.ReplaceAll(out, painlessDayOfYear2TokenR89, fmt.Sprintf("%02d", yd))
+	}
+	if strings.Contains(out, painlessHour24TokenR94) {
+		out = strings.ReplaceAll(out, painlessHour24TokenR94, strconv.Itoa(tm.Hour()))
+	}
+	if strings.Contains(out, painlessFracSecPrefixR94) {
+		ns := fmt.Sprintf("%09d", tm.Nanosecond())
+		for n := 1; n <= 9; n++ {
+			tok := painlessFracSecTokenR94(n)
+			if strings.Contains(out, tok) {
+				out = strings.ReplaceAll(out, tok, ns[:n])
+			}
+		}
+	}
 	return out
 }
 
-func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
+func buildPainlessSentinelRegexR94(layout string) (pat string, groupIdx int, kind string, fracDigits int, ok bool) {
 	var rb strings.Builder
 	rb.WriteByte('^')
-	groupIdx := 0
+	curGroupIdx := 0
 	found := false
 	curGroup := 0
 	for i := 0; i < len(layout); {
+		if nFrac, tokLen, isFrac := matchFracSecTokenR94(layout[i:]); isFrac {
+			curGroupIdx++
+			if !found {
+				curGroup = curGroupIdx
+				kind = "frac"
+				fracDigits = nFrac
+				found = true
+				fmt.Fprintf(&rb, `(\d{%d})`, nFrac)
+			} else {
+				fmt.Fprintf(&rb, `\d{%d}`, nFrac)
+			}
+			i += tokLen
+			continue
+		}
 		switch {
 		case strings.HasPrefix(layout[i:], painlessDayOfYear1TokenR89):
-			groupIdx++
+			curGroupIdx++
 			if !found {
-				curGroup = groupIdx
+				curGroup = curGroupIdx
+				kind = "doy1"
 				found = true
 				rb.WriteString(`(\d{1,3})`)
 			} else {
@@ -1451,15 +1540,27 @@ func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
 			}
 			i += len(painlessDayOfYear1TokenR89)
 		case strings.HasPrefix(layout[i:], painlessDayOfYear2TokenR89):
-			groupIdx++
+			curGroupIdx++
 			if !found {
-				curGroup = groupIdx
+				curGroup = curGroupIdx
+				kind = "doy2"
 				found = true
 				rb.WriteString(`(\d{2,3})`)
 			} else {
 				rb.WriteString(`\d{2,3}`)
 			}
 			i += len(painlessDayOfYear2TokenR89)
+		case strings.HasPrefix(layout[i:], painlessHour24TokenR94):
+			curGroupIdx++
+			if !found {
+				curGroup = curGroupIdx
+				kind = "hr1"
+				found = true
+				rb.WriteString(`(\d{1,2})`)
+			} else {
+				rb.WriteString(`\d{1,2}`)
+			}
+			i += len(painlessHour24TokenR94)
 		case strings.HasPrefix(layout[i:], "Z07:00:00"):
 			rb.WriteString(`(?:Z|[+-]\d{2}:\d{2}(?::\d{2})?)`)
 			i += len("Z07:00:00")
@@ -1523,7 +1624,15 @@ func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
 		}
 	}
 	rb.WriteByte('$')
-	return rb.String(), curGroup, found
+	return rb.String(), curGroup, kind, fracDigits, found
+}
+
+func buildPainlessDOYRegexR89(layout string) (string, int, bool) {
+	pat, groupIdx, kind, _, ok := buildPainlessSentinelRegexR94(layout)
+	if !ok || (kind != "doy1" && kind != "doy2") {
+		return pat, 0, false
+	}
+	return pat, groupIdx, true
 }
 
 const maxDOYTokensPerLayoutR90 = 4
@@ -1534,7 +1643,7 @@ func parseTimeWithPainlessLayoutBudgetedR90(layout, value string, loc *time.Loca
 			return time.Time{}, err
 		}
 	}
-	if !strings.Contains(layout, "\x01DOY") {
+	if !hasPainlessSentinelTokenR94(layout) {
 		if loc != nil {
 			return time.ParseInLocation(layout, value, loc)
 		}
@@ -1542,16 +1651,17 @@ func parseTimeWithPainlessLayoutBudgetedR90(layout, value string, loc *time.Loca
 	}
 	normLayout := layout
 	normVal := value
-	for iter := 0; strings.Contains(normLayout, "\x01DOY"); iter++ {
-		if iter >= maxDOYTokensPerLayoutR90 {
-			return time.Time{}, fmt.Errorf("layout contains too many day-of-year tokens (max %d)", maxDOYTokensPerLayoutR90)
+	doyCount := 0
+	for iter := 0; hasPainlessSentinelTokenR94(normLayout); iter++ {
+		if iter >= maxDOYTokensPerLayoutR90*2 {
+			return time.Time{}, fmt.Errorf("layout contains too many sentinel tokens (max %d)", maxDOYTokensPerLayoutR90*2)
 		}
 		if budget != nil && iter > 0 {
 			if err := budget.step(); err != nil {
 				return time.Time{}, err
 			}
 		}
-		pat, groupIdx, ok := buildPainlessDOYRegexR89(normLayout)
+		pat, groupIdx, kind, fracDigits, ok := buildPainlessSentinelRegexR94(normLayout)
 		if !ok {
 			break
 		}
@@ -1561,20 +1671,35 @@ func parseTimeWithPainlessLayoutBudgetedR90(layout, value string, loc *time.Loca
 		}
 		locs := re.FindStringSubmatchIndex(normVal)
 		if locs == nil || len(locs) < (groupIdx+1)*2 {
-			return time.Time{}, fmt.Errorf("cannot parse %q with day-of-year layout", value)
+			return time.Time{}, fmt.Errorf("cannot parse %q with sentinel layout", value)
 		}
 		sStart, sEnd := locs[groupIdx*2], locs[groupIdx*2+1]
-		yd, err := strconv.Atoi(normVal[sStart:sEnd])
-		if err != nil || yd < 1 || yd > 366 {
-			return time.Time{}, fmt.Errorf("day-of-year %q out of range", normVal[sStart:sEnd])
-		}
-		normVal = normVal[:sStart] + fmt.Sprintf("%03d", yd) + normVal[sEnd:]
-		idx1 := strings.Index(normLayout, painlessDayOfYear1TokenR89)
-		idx2 := strings.Index(normLayout, painlessDayOfYear2TokenR89)
-		if idx1 >= 0 && (idx2 < 0 || idx1 < idx2) {
-			normLayout = strings.Replace(normLayout, painlessDayOfYear1TokenR89, "002", 1)
-		} else {
-			normLayout = strings.Replace(normLayout, painlessDayOfYear2TokenR89, "002", 1)
+		switch kind {
+		case "doy1", "doy2":
+			doyCount++
+			if doyCount > maxDOYTokensPerLayoutR90 {
+				return time.Time{}, fmt.Errorf("layout contains too many day-of-year tokens (max %d)", maxDOYTokensPerLayoutR90)
+			}
+			yd, err := strconv.Atoi(normVal[sStart:sEnd])
+			if err != nil || yd < 1 || yd > 366 {
+				return time.Time{}, fmt.Errorf("day-of-year %q out of range", normVal[sStart:sEnd])
+			}
+			normVal = normVal[:sStart] + fmt.Sprintf("%03d", yd) + normVal[sEnd:]
+			if kind == "doy1" {
+				normLayout = strings.Replace(normLayout, painlessDayOfYear1TokenR89, "002", 1)
+			} else {
+				normLayout = strings.Replace(normLayout, painlessDayOfYear2TokenR89, "002", 1)
+			}
+		case "hr1":
+			hr, err := strconv.Atoi(normVal[sStart:sEnd])
+			if err != nil || hr < 0 || hr > 23 {
+				return time.Time{}, fmt.Errorf("hour-of-day %q out of range", normVal[sStart:sEnd])
+			}
+			normVal = normVal[:sStart] + fmt.Sprintf("%02d", hr) + normVal[sEnd:]
+			normLayout = strings.Replace(normLayout, painlessHour24TokenR94, "15", 1)
+		case "frac":
+			normVal = normVal[:sStart] + "." + normVal[sStart:sEnd] + normVal[sEnd:]
+			normLayout = strings.Replace(normLayout, painlessFracSecTokenR94(fracDigits), "."+strings.Repeat("0", fracDigits), 1)
 		}
 	}
 	if loc != nil {

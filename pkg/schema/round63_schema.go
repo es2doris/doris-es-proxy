@@ -1472,10 +1472,8 @@ func normalizeCleanFloat32AsFloat64(f float64) float64 {
 		return f
 	}
 	s := strconv.FormatFloat(float64(float32(f)), 'g', -1, 32)
-	if parsed, err := strconv.ParseFloat(s, 64); err == nil {
-		return parsed
-	}
-	return float64(float32(f))
+	parsed, _ := strconv.ParseFloat(s, 64)
+	return parsed
 }
 
 // --- F4: TSDB Multi-Value & `ip` / `unsigned_long` Dimensions, `routing_path`, and `logsdb` Index Sort Validation ---
