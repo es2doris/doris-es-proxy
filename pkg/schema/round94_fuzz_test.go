@@ -18,6 +18,7 @@
 package schema
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"testing"
@@ -31,6 +32,7 @@ func FuzzRound94_GeoLonNormUnsignedLongCoercionAndSyntheticSource(f *testing.F) 
 	f.Add(-(1e9 + 200.0), `{"big_long":18446744073709551615,"u_val":"0","msg":"world"}`)
 	f.Add(180.0, `{"big_long":"-42","msg":null}`)
 	f.Add(0.0, `{bad`)
+	f.Add(0.0, "{\"\":1E700}")
 
 	sc := CompileIndexSchema("es_db", "r94_fuzz_schema", &esast.MappingSpec{
 		Source: map[string]any{"mode": "synthetic"},
@@ -57,7 +59,9 @@ func FuzzRound94_GeoLonNormUnsignedLongCoercionAndSyntheticSource(f *testing.F) 
 				t.Fatalf("ShredDocumentWithOptions invalid JSON row: %q", string(rowBytes))
 			}
 			var row map[string]any
-			if jErr := json.Unmarshal(rowBytes, &row); jErr != nil {
+			dec := json.NewDecoder(bytes.NewReader(rowBytes))
+			dec.UseNumber()
+			if jErr := dec.Decode(&row); jErr != nil {
 				t.Fatalf("ShredDocumentWithOptions unmarshal failed: %v", jErr)
 			}
 			if row["_id"] != "1" {

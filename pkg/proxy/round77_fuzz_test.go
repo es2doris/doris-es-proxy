@@ -108,6 +108,10 @@ func FuzzRound77StreamLoadResponseAndClassify(f *testing.F) {
 	f.Add("Label Already Exists", "label exists", "PREPARE", "http://169.254.169.254/latest", http.StatusOK)
 	f.Add("Label Already Exists", "aborted", "ABORTED", "", http.StatusOK)
 	f.Add("Fail", "TOO_MANY_VERSIONS -235 TXN_NOT_EXISTS UNKNOWN", "VISIBLE", "<html><script>bad</script></html>", http.StatusInternalServerError)
+	f.Add("Fail", "bad url", "", "169.254.169.2540", http.StatusOK)
+	f.Add("Fail", "cred in query", "", "http://127.0.0.1:8040/api?x=a@b", http.StatusOK)
+	f.Add("Fail", "imds in path", "", "http://127.0.0.1:8040/api/169.254.169.254", http.StatusOK)
+	f.Add("Fail", "userinfo frag", "", "http://admin:pw@127.0.0.1:8040/api/_load_error/1#frag", http.StatusOK)
 
 	f.Fuzz(func(t *testing.T, statusStr, msgStr, existingStatus, errURL string, codeRaw int) {
 		if len(statusStr) > 256 || len(msgStr) > 512 || len(existingStatus) > 128 || len(errURL) > 512 {

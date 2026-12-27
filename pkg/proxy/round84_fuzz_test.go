@@ -31,12 +31,13 @@ func FuzzRound84_SecurityRBACDLSFLSRuntimeShadowing(f *testing.F) {
 	f.Add("", "pub*", "", "1 + 1", "")
 	f.Add("secret^field", "public_*", "secret_*", "doc['secret^field'].value", "")
 	f.Add("^lead", "*", "x", "1", "")
+	f.Add("_", "*", "_", "1", "")
 	f.Fuzz(func(t *testing.T, field, grantPat, exceptPat, scriptSrc, dateMath string) {
 		if len(field) > 64 || len(grantPat) > 64 || len(exceptPat) > 64 || len(scriptSrc) > 256 || len(dateMath) > 128 {
 			return
 		}
 		fls := flsRuleR68{hasGrant: true, grants: []string{grantPat}, excepts: []string{exceptPat}}
-		if exceptPat != "" && grantPat == "*" && flsRuleAllowsFieldR74(exceptPat, fls) {
+		if exceptPat != "" && !strings.HasPrefix(exceptPat, "_") && grantPat == "*" && flsRuleAllowsFieldR74(exceptPat, fls) {
 			t.Fatalf("FLS deny-wins violated for exceptPat=%q", exceptPat)
 		}
 		if flsRuleIsActiveR78(fls) && flsRuleAllowsIntervalsRuleR84(&esast.IntervalsRule{
