@@ -28,7 +28,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-test:
@@ -78,7 +78,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Merged coverage gate (>= 98.3%)
+      - name: Merged coverage gate (>= 98.4%)
         run: |
           rm -rf /tmp/covdata
           mkdir -p /tmp/covdata
@@ -98,7 +98,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           PCT=$(echo "$TOTAL_LINE" | awk '{gsub("%","",$3); print $3}')
-          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.3) { printf "Coverage %.1f%% is below 98.3%% threshold\n", pct; exit 1 } }'
+          awk -v pct="$PCT" 'BEGIN { if (pct + 0 < 98.4) { printf "Coverage %.1f%% is below 98.4%% threshold\n", pct; exit 1 } }'
 
   lint:
     name: Lint
@@ -399,6 +399,16 @@ jobs:
           printf '%s\n' "$IPV6_FE_OUT" | grep -q -- 'tcp(\[2001:db8::1\]:9030)'
           SHADOW_NP_OUT="$(helm template test-shadow-np deploy/helm/doris-es-proxy --set networkPolicy.enabled=true --set shadow.esURL=https://legacy-es:9243)"
           printf '%s\n' "$SHADOW_NP_OUT" | grep -q -- 'port: 9243'
+          TRIM_FE_OUT="$(helm template test-trim-fe deploy/helm/doris-es-proxy --set 'doris.feHost=  fe.internal  ')"
+          printf '%s\n' "$TRIM_FE_OUT" | grep -q -- 'tcp(fe.internal:9030)'
+          if helm template test-bad-ep-nonp deploy/helm/doris-es-proxy --set networkPolicy.enabled=false --set doris.httpEndpoint=ftp://fe1:8030 >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject invalid doris.httpEndpoint even when networkPolicy.enabled=false"
+            exit 1
+          fi
+          if helm template test-bad-shadow-nonp deploy/helm/doris-es-proxy --set networkPolicy.enabled=false --set shadow.esURL=http://legacy:99999 >/dev/null 2>&1; then
+            echo "ERROR: expected helm template to reject invalid shadow.esURL even when networkPolicy.enabled=false"
+            exit 1
+          fi
 
       - name: Build & verify distroless Docker image and deployment assets
         run: |

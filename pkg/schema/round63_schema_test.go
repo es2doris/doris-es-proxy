@@ -970,9 +970,13 @@ func TestRound63_AdditionalValidationSyntheticTSDBAndAlterCoverage(t *testing.T)
 	if e1 != nil || e2 != nil || t1 != t2 {
 		t.Fatalf("expected identical TSID for multi-value typed dimensions: %s (%v) vs %s (%v)", t1, e1, t2, e2)
 	}
-	dimMap, errDimMap := ExtractTSDBDimensionKeyMap(mvTypedIdx, mvt1)
-	if errDimMap != nil || len(dimMap) != 4 {
-		t.Fatalf("expected 4 entries in ExtractTSDBDimensionKeyMap, got %+v (%v)", dimMap, errDimMap)
+	dimsMvt, errDimMap := extractTSDBTypedDimensionsFromDoc(mvTypedIdx, mvt1)
+	seenDimNames := make(map[string]bool)
+	for _, d := range dimsMvt {
+		seenDimNames[d.name] = true
+	}
+	if errDimMap != nil || len(seenDimNames) != 4 {
+		t.Fatalf("expected 4 unique dim names in extractTSDBTypedDimensionsFromDoc, got %+v (%v)", dimsMvt, errDimMap)
 	}
 
 	// Sort field validation on doc_values:false and text

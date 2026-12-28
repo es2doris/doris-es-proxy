@@ -1614,14 +1614,14 @@ func TestRound75Cov_Pass5FinalPush(t *testing.T) {
 	ivLookup := func(field string) ([]string, string) {
 		return []string{"quick brown fox"}, "standard"
 	}
-	_, _, _ = EvaluateIntervalsRuleWithFieldLookup("title", &esast.IntervalsRule{
+	_, _, _ = EvaluateIntervalsRuleWithAnalysis("title", &esast.IntervalsRule{
 		AnyOf: &esast.IntervalsAnyOf{
 			Intervals: []esast.IntervalsRule{
 				{Match: &esast.IntervalsMatch{Query: "quick"}},
 				{Match: &esast.IntervalsMatch{Query: "fox"}},
 			},
 		},
-	}, ivLookup, nil)
+	}, ivLookup, nil, analysis.Options{}, nil)
 
 	// 7) FormatLuceneValidateExplanation on match_bool_prefix with multi-term synonym at last position & resolveDateHistogramBoundFloatPtr
 	var mbpWrap struct {

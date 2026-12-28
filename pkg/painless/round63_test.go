@@ -1433,7 +1433,7 @@ func TestRound63_DeepEngineAndWrapperCoverageSuite(t *testing.T) {
 		}
 	}
 
-	// 3. UpdateMetadataVal immutable setter errors + CheckUpsertRoutingGuardRound61 + ValidateUpdateCtxMutations + round60WrapperEquals
+	// 3. UpdateMetadataVal immutable setter errors + CheckUpsertRoutingGuardRound61 + round60WrapperEquals
 	umv := &UpdateMetadataVal{Params: map[string]any{"__is_update_doc": true, "__is_es8": true}}
 	for _, badProp := range []string{"id", "index", "routing", "version", "unknown_prop"} {
 		if err := umv.setField(badProp, "x"); err == nil {
@@ -1463,12 +1463,6 @@ func TestRound63_DeepEngineAndWrapperCoverageSuite(t *testing.T) {
 	}
 	if CheckUpsertRoutingGuardRound61(true, "r1", "", "r1", false) != nil {
 		t.Fatalf("expected valid routing guard")
-	}
-	if ValidateUpdateCtxMutations("1", map[string]any{"_id": "2"}) == nil {
-		t.Fatalf("expected ValidateUpdateCtxMutations _id error")
-	}
-	if ValidateUpdateCtxMutations("1", map[string]any{"_id": "1", "_source": map[string]any{"a": 1}, "op": "index"}) != nil {
-		t.Fatalf("expected ValidateUpdateCtxMutations valid")
 	}
 
 	// Symmetric round60WrapperEquals coverage across wrapper types

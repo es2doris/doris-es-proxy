@@ -121,7 +121,7 @@ func TestRound93_UserFuncRejectsInternalParamsAndPropagatesGuards(t *testing.T) 
 		if err == nil {
 			t.Fatal("expected __upsert_insert_mode / __forbid_metadata_routing to propagate into user function and block ctx.routing mutation")
 		}
-		// Also verify __disallow_update_create_op and __allow_create_op are copied via ValidateUpdateCtxMutations.
+		// Also verify __disallow_update_create_op and __allow_create_op are not directly readable from user functions.
 		fnCreate := &painlessUserFunc{
 			name:       "setOp",
 			paramNames: nil,

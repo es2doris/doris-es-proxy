@@ -244,9 +244,6 @@ func TestRound85Cov_TranspilerHelpersAndCustomScoring(t *testing.T) {
 	}
 
 	// Round63 helpers.
-	if _, ok := BuildIPv6PrefixMaskWhereSQL("col", "not-a-cidr"); ok {
-		t.Fatal("expected invalid CIDR rejected")
-	}
 	if _, _, _, _, ok := NormalizeUnsignedLongRangeBoundsExactR63(nil, nil, uint64(0), nil); ok {
 		t.Fatal("expected lt:0 unsigned_long range impossible")
 	}

@@ -1230,11 +1230,8 @@ func TestRound70Cov_Wave8_Round60_Round63_Helpers(t *testing.T) {
 	_ = json.Unmarshal([]byte(`{"collapse":{"field":"tag"},"sort":[{"qty":"asc"}]}`), &reqCollapse)
 	_ = tr.validateCollapseRequest(&reqCollapse)
 
-	// 2. round63_transpiler.go: TranslateBase64URLOrderR63, BuildIPv6PrefixMaskWhereSQL, hasTopLevelOrderByInUnionBranchR64, lookupRawFieldPropertyR63, resolveBM25FieldParamsR63, recordBM25RequirementR66, lookupBM25FieldStatsR66
+	// 2. round63_transpiler.go: TranslateBase64URLOrderR63, hasTopLevelOrderByInUnionBranchR64, lookupRawFieldPropertyR63, resolveBM25FieldParamsR63, recordBM25RequirementR66, lookupBM25FieldStatsR66
 	_ = TranslateBase64URLOrderR63("AZaz09-_!=")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("`f__ip`", "10.0.0.0/24")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("`f__ip`", "2001:db8::/32")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("`f__ip`", "bad-cidr")
 	_ = hasTopLevelOrderByInUnionBranchR64("   ")
 	_, _ = tr.lookupRawFieldPropertyR63("   ")
 	_, _, _ = tr.resolveBM25FieldParamsR63("_tsid", schema.FieldBinding{ESFieldPath: "_tsid"})

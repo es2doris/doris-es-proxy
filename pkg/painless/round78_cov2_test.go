@@ -717,7 +717,7 @@ func TestRound78TopupD_Round56Round61Round63Helpers(t *testing.T) {
 	if s := FormatJavaFloat64(1.5); s == "" {
 		t.Fatal("expected non-empty FormatJavaFloat64")
 	}
-	if _, handled, _ := evalGeoBoundingBoxMethodRound61(&GeoBoundingBoxVal{}, "unknown"); handled {
+	if _, handled := evalGeoBoundingBoxMethodRound61(&GeoBoundingBoxVal{}, "unknown"); handled {
 		t.Fatal("expected handled=false for unknown bbox method")
 	}
 	if _, ok := parseGeoCoordRingsRound61([]any{[]any{"bad"}}); ok {

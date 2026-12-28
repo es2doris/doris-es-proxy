@@ -1914,10 +1914,17 @@ func queryHasNestedScoring(q *esast.Query) bool {
 		}
 	}
 	if q.Boosting != nil {
-		return queryHasNestedScoring(&q.Boosting.Positive)
+		return queryHasNestedScoring(&q.Boosting.Positive) || queryHasNestedScoring(&q.Boosting.Negative)
 	}
-	if q.FunctionScore != nil && q.FunctionScore.Query != nil {
-		return queryHasNestedScoring(q.FunctionScore.Query)
+	if q.FunctionScore != nil {
+		if q.FunctionScore.Query != nil && queryHasNestedScoring(q.FunctionScore.Query) {
+			return true
+		}
+		for i := range q.FunctionScore.Functions {
+			if q.FunctionScore.Functions[i].Filter != nil && queryHasNestedScoring(q.FunctionScore.Functions[i].Filter) {
+				return true
+			}
+		}
 	}
 	if q.ScriptScore != nil && q.ScriptScore.Query != nil {
 		return queryHasNestedScoring(q.ScriptScore.Query)
@@ -2061,6 +2068,132 @@ func evalRandomScoreOnDoc(doc map[string]any, rs *esast.RandomScoreSpec) float64
 		h *= 1099511628211
 	}
 	return float64((h%999999)+1) / 1000000.0
+}
+
+func evalDecayFunctionOnDocR96(idxSchema *schema.IndexSchema, doc map[string]any, kind string, spec *esast.DecayFunctionSpec) (float64, bool) {
+	if spec == nil || spec.Field == "" {
+		return 0, false
+	}
+	decayVal := 0.5
+	if spec.Decay != nil && *spec.Decay > 0 && *spec.Decay < 1 {
+		decayVal = *spec.Decay
+	}
+	rawDocVal := getNestedOrArrayDocValRound63(doc, spec.Field)
+	if rawDocVal == nil {
+		return 0, false
+	}
+	// Numeric decay evaluation (supports numeric fields + origin/scale/offset as numbers or numeric strings).
+	originF, okO := toFloat64(spec.Origin)
+	scaleF, okS := toFloat64(spec.Scale)
+	if okO && okS && scaleF > 0 {
+		offsetF := 0.0
+		if spec.Offset != nil {
+			if ov, okOff := toFloat64(spec.Offset); okOff && ov > 0 {
+				offsetF = ov
+			}
+		}
+		var docNums []float64
+		if arr, isA := rawDocVal.([]any); isA {
+			for _, el := range arr {
+				if fv, okF := toFloat64(el); okF {
+					docNums = append(docNums, fv)
+				}
+			}
+		} else if fv, okF := toFloat64(rawDocVal); okF {
+			docNums = append(docNums, fv)
+		}
+		if len(docNums) == 0 {
+			return 0, false
+		}
+		computeSingle := func(x float64) float64 {
+			dist := math.Max(0, math.Abs(x-originF)-offsetF)
+			switch kind {
+			case "linear":
+				s := scaleF / (1.0 - decayVal)
+				return math.Max(0, (s-dist)/s)
+			case "exp":
+				lambda := math.Log(decayVal) / scaleF
+				return math.Exp(lambda * dist)
+			default: // gauss
+				sigmaSq := -(scaleF * scaleF) / (2.0 * math.Log(decayVal))
+				return math.Exp(-(dist * dist) / (2.0 * sigmaSq))
+			}
+		}
+		mode := strings.ToLower(strings.TrimSpace(spec.MultiValueMode))
+		if mode == "" {
+			mode = "min"
+		}
+		best := computeSingle(docNums[0])
+		if mode == "avg" {
+			sum := best
+			for _, x := range docNums[1:] {
+				sum += computeSingle(x)
+			}
+			return sum / float64(len(docNums)), true
+		}
+		if mode == "sum" {
+			sum := best
+			for _, x := range docNums[1:] {
+				sum += computeSingle(x)
+			}
+			return sum, true
+		}
+		for _, x := range docNums[1:] {
+			v := computeSingle(x)
+			if mode == "max" {
+				if v > best {
+					best = v
+				}
+			} else if v < best {
+				best = v
+			}
+		}
+		return best, true
+	}
+	// Geo-point decay evaluation (lat/lon + distance scale/offset).
+	oLat, oLon, okGeoO := parseGeoPointLatLon(spec.Origin)
+	scaleM, okGeoS := parseDistanceStringToMetersR61Search(fmt.Sprintf("%v", spec.Scale))
+	if okGeoO && okGeoS && scaleM > 0 {
+		offsetM := 0.0
+		if spec.Offset != nil {
+			if ov, okOff := parseDistanceStringToMetersR61Search(fmt.Sprintf("%v", spec.Offset)); okOff && ov > 0 {
+				offsetM = ov
+			}
+		}
+		pts := extractDocGeoPoints(runtimeMatchedDoc{doc: doc}, spec.Field)
+		if len(pts) == 0 {
+			return 0, false
+		}
+		computeGeo := func(pt [2]float64) float64 {
+			dist := math.Max(0, haversineDistanceMeters(pt[0], pt[1], oLat, oLon)-offsetM)
+			switch kind {
+			case "linear":
+				s := scaleM / (1.0 - decayVal)
+				return math.Max(0, (s-dist)/s)
+			case "exp":
+				lambda := math.Log(decayVal) / scaleM
+				return math.Exp(lambda * dist)
+			default: // gauss
+				sigmaSq := -(scaleM * scaleM) / (2.0 * math.Log(decayVal))
+				return math.Exp(-(dist * dist) / (2.0 * sigmaSq))
+			}
+		}
+		mode := strings.ToLower(strings.TrimSpace(spec.MultiValueMode))
+		best := computeGeo(pts[0])
+		for _, pt := range pts[1:] {
+			v := computeGeo(pt)
+			if mode == "max" {
+				if v > best {
+					best = v
+				}
+			} else if v < best {
+				best = v
+			}
+		}
+		return best, true
+	}
+	_ = idxSchema
+	return 0, false
 }
 
 func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query, baseScore float64) float64 {
@@ -2219,6 +2352,27 @@ func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[
 				fv *= *q.FunctionScore.Weight
 			}
 			fnScores = append(fnScores, fv)
+		} else if q.FunctionScore.Gauss != nil {
+			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "gauss", q.FunctionScore.Gauss); ok {
+				if q.FunctionScore.Weight != nil {
+					fv *= *q.FunctionScore.Weight
+				}
+				fnScores = append(fnScores, fv)
+			}
+		} else if q.FunctionScore.Exp != nil {
+			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "exp", q.FunctionScore.Exp); ok {
+				if q.FunctionScore.Weight != nil {
+					fv *= *q.FunctionScore.Weight
+				}
+				fnScores = append(fnScores, fv)
+			}
+		} else if q.FunctionScore.Linear != nil {
+			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "linear", q.FunctionScore.Linear); ok {
+				if q.FunctionScore.Weight != nil {
+					fv *= *q.FunctionScore.Weight
+				}
+				fnScores = append(fnScores, fv)
+			}
 		} else if q.FunctionScore.ScriptScore == nil && len(q.FunctionScore.Functions) == 0 && q.FunctionScore.Weight != nil {
 			fnScores = append(fnScores, *q.FunctionScore.Weight)
 		}
@@ -2249,6 +2403,21 @@ func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[
 			} else if fn.RandomScore != nil {
 				val = evalRandomScoreOnDoc(doc, fn.RandomScore)
 				hasVal = true
+			} else if fn.Gauss != nil {
+				if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "gauss", fn.Gauss); ok {
+					val = fv
+					hasVal = true
+				}
+			} else if fn.Exp != nil {
+				if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "exp", fn.Exp); ok {
+					val = fv
+					hasVal = true
+				}
+			} else if fn.Linear != nil {
+				if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "linear", fn.Linear); ok {
+					val = fv
+					hasVal = true
+				}
 			}
 			if fn.Weight != nil {
 				if hasVal {
@@ -5668,7 +5837,7 @@ func emitRuntimeCompositeAggRows(
 			var keys []string
 			seen := make(map[string]bool, len(tsList))
 			for _, ts := range tsList {
-				b := floorDateHistogramBucketMillisRound59(ts, dh)
+				b := floorDateHistogramBucketFixedTZAwareR66(ts, dh)
 				ks := strconv.FormatInt(b, 10)
 				if !seen[ks] {
 					seen[ks] = true
@@ -5679,7 +5848,7 @@ func emitRuntimeCompositeAggRows(
 		case src.GeotileGrid != nil:
 			gt := src.GeotileGrid
 			prec := 7
-			if gt.Precision != nil && *gt.Precision > 0 {
+			if gt.Precision != nil && *gt.Precision >= 0 {
 				prec = *gt.Precision
 			}
 			var bTopLat, bLeftLon, bBotLat, bRightLon float64

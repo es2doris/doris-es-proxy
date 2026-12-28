@@ -156,20 +156,25 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	if hasNonConstantBracketArrayLiteralR93Mem(sqlStr) {
 		return fmt.Errorf("errCode = 2, detailMessage = no viable alternative at input '[': non-constant expression in array literal")
 	}
+	// Doris 4.1.3 BE removed/does not expose `array_median(...)`; transpiler must emit ARRAY_SORT/ARRAY_FILTER/ELEMENT_AT.
+	if strings.Contains(asciiUpperSQLR89(sqlStr), "ARRAY_MEDIAN(") {
+		return fmt.Errorf("errCode = 2, detailMessage = Can not found function 'array_median' in Doris 4.1.3")
+	}
 	return nil
 }
 
 // CheckStrictNereidsNormalizedSQLR94 verifies post-normalization SQL sent to Apache Doris 4.1.3
 // has no multi-consumer CTE lambda references, no non-constant bracket array literals introduced
 // by rewriteDorisUnitSepLiterals (e.g. [CONCAT(..., CHAR(31), ...)]), and no non-literal MATCH_*
-// or SEARCH(...) CONCAT(...) arguments.
+// or SEARCH(...) CONCAT/CHAR(...) arguments.
 var (
-	reNonLiteralMatchConcatR95  = regexp.MustCompile(`(?i)\bMATCH_(?:ANY|ALL|PHRASE|PHRASE_PREFIX|REGEXP|BOOL_PREFIX)\s+CONCAT\s*\(`)
-	reNonLiteralSearchConcatR95 = regexp.MustCompile(`(?i)\bSEARCH\s*\(\s*CONCAT\s*\(`)
+	reNonLiteralMatchConcatR95  = regexp.MustCompile(`(?i)\bMATCH_(?:ANY|ALL|PHRASE|PHRASE_PREFIX|REGEXP|BOOL_PREFIX)\s+(?:CONCAT|CHAR)\s*\(`)
+	reNonLiteralSearchConcatR95 = regexp.MustCompile(`(?i)\bSEARCH\s*\(\s*(?:CONCAT|CHAR)\s*\(`)
 )
 
 func hasNonLiteralFulltextConcatOutsideLiteralsR95(sqlStr string) bool {
-	if !strings.Contains(strings.ToUpper(sqlStr), "CONCAT") {
+	upperSQL := asciiUpperSQLR89(sqlStr)
+	if !strings.Contains(upperSQL, "CONCAT") && !strings.Contains(upperSQL, "CHAR") {
 		return false
 	}
 	var stripped strings.Builder
@@ -232,6 +237,85 @@ func hasNonLiteralFulltextConcatOutsideLiteralsR95(sqlStr string) bool {
 	return reNonLiteralMatchConcatR95.MatchString(s) || reNonLiteralSearchConcatR95.MatchString(s)
 }
 
+func hasUnboundNelLateralViewBeforeInnerJoinR96(sqlStr string) bool {
+	upper := asciiUpperSQLR89(sqlStr)
+	if !strings.Contains(upper, "LATERAL VIEW EXPLODE") || !strings.Contains(upper, "_NEL") || !strings.Contains(upper, "INNER JOIN") {
+		return false
+	}
+	// Strip single/double-quoted string literals while keeping backticks and identifiers intact.
+	var stripped strings.Builder
+	stripped.Grow(len(sqlStr))
+	inSingle, inDouble := false, false
+	for i := 0; i < len(sqlStr); i++ {
+		c := sqlStr[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(sqlStr) {
+				i++
+			} else if c == '\'' {
+				if i+1 < len(sqlStr) && sqlStr[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			stripped.WriteByte(' ')
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(sqlStr) {
+				i++
+			} else if c == '"' {
+				if i+1 < len(sqlStr) && sqlStr[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			stripped.WriteByte(' ')
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+			stripped.WriteByte(' ')
+			continue
+		}
+		if c == '"' {
+			inDouble = true
+			stripped.WriteByte(' ')
+			continue
+		}
+		stripped.WriteByte(c)
+	}
+	s := stripped.String()
+	su := asciiUpperSQLR89(s)
+	// Walk every LATERAL VIEW EXPLODE(...) occurring before an INNER JOIN at the same level.
+	reLV := regexp.MustCompile(`(?is)\bLATERAL\s+VIEW\s+EXPLODE(?:_OUTER)?\s*\(([^)]*)\)\s*` + "`?[A-Za-z0-9_]+`?" + `\s+AS\s+` + "`?([A-Za-z0-9_]+)`?")
+	// Check segments delimited by INNER JOIN
+	searchPos := 0
+	for {
+		ijIdx := strings.Index(su[searchPos:], "INNER JOIN")
+		if ijIdx < 0 {
+			break
+		}
+		ijAbs := searchPos + ijIdx
+		lhs := s[searchPos:ijAbs]
+		// Track aliases produced by prior LATERAL VIEWs on this LHS segment.
+		producedNel := false
+		for _, m := range reLV.FindAllStringSubmatch(lhs, -1) {
+			arg := m[1]
+			alias := strings.ToLower(m[2])
+			if strings.Contains(strings.ToLower(arg), "`_nel`") && !producedNel {
+				return true
+			}
+			if alias == "_nel" {
+				producedNel = true
+			}
+		}
+		searchPos = ijAbs + len("INNER JOIN")
+	}
+	return false
+}
+
 func CheckStrictNereidsNormalizedSQLR94(normalizedSQL string) error {
 	for _, seg := range extractFromBaseMatchedSegmentsR65Mem(normalizedSQL) {
 		if hasLambdaArrowOutsideLiteralsR94(seg) {
@@ -242,7 +326,10 @@ func CheckStrictNereidsNormalizedSQLR94(normalizedSQL string) error {
 		return fmt.Errorf("errCode = 2, detailMessage = no viable alternative at input '[': non-constant expression in normalized array literal")
 	}
 	if hasNonLiteralFulltextConcatOutsideLiteralsR95(normalizedSQL) {
-		return fmt.Errorf("errCode = 2, detailMessage = MATCH/SEARCH requires constant string literal, got CONCAT(...)")
+		return fmt.Errorf("errCode = 2, detailMessage = MATCH/SEARCH requires constant string literal, got CONCAT/CHAR(...)")
+	}
+	if hasUnboundNelLateralViewBeforeInnerJoinR96(normalizedSQL) {
+		return fmt.Errorf("errCode = 2, detailMessage = Unknown column '_nel' in LATERAL VIEW EXPLODE before INNER JOIN")
 	}
 	return nil
 }

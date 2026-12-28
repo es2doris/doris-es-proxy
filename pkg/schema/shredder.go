@@ -2267,6 +2267,9 @@ func coerceScalarBindingForDorisWithSchema(idx *IndexSchema, val any, b FieldBin
 	if (effDorisType == DorisString || effDorisType == "") && b.ESType != "" {
 		effDorisType = mapESTypeToDoris(b.ESType)
 	}
+	if effDorisType == DorisLargeIntArray {
+		effDorisType = DorisLargeInt
+	}
 	if b.Coerce != nil && !*b.Coerce {
 		switch effDorisType {
 		case DorisBigInt, DorisLargeInt, DorisInt:
@@ -2646,7 +2649,7 @@ func coerceScalarForDoris(val any, dorisType DorisScalarType, lowercase bool, no
 		return nil
 	}
 	switch dorisType {
-	case DorisLargeInt:
+	case DorisLargeInt, DorisLargeIntArray:
 		switch v := val.(type) {
 		case uint64:
 			return v

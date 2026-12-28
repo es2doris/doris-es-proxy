@@ -1038,6 +1038,10 @@ func (s *Server) Close(ctx context.Context) error {
 	s.clearTSDBIndexTombstonesR63("*")
 	s.cleanupWave3PolishStateR63()
 	s.cleanupShardRequestCacheR63()
+	s.lastBackfillCutoffByTbl.Range(func(k, _ any) bool {
+		s.lastBackfillCutoffByTbl.Delete(k)
+		return true
+	})
 	return err
 }
 
@@ -5009,7 +5013,7 @@ func (s *Server) handleIndexTemplate(w http.ResponseWriter, r *http.Request) {
 			sort.Strings(matchedNames)
 			list := make([]map[string]any, 0, len(matchedNames))
 			for _, k := range matchedNames {
-				list = append(list, map[string]any{"name": k, "component_template": s.componentTemplates[k]})
+				list = append(list, map[string]any{"name": k, "component_template": deepCloneDocMap(s.componentTemplates[k])})
 			}
 			s.mu.RUnlock()
 			if name != "" && !strings.ContainsAny(name, "*?,") && !strings.HasPrefix(name, "-") && name != "_all" && len(list) == 0 {

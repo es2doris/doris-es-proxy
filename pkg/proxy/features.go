@@ -1032,6 +1032,12 @@ func (s *Server) maybeRunShadowSearch(rawIndex string, rawReqBody []byte, dorisR
 func (s *Server) executeShadowComparison(targetURL, rawIndex string, bodyBytes []byte, dorisTotal int64, dorisIDs []string, dorisTookMs int64) {
 	endpoint := targetURL + "/_search"
 	if rawIndex != "" {
+		for _, seg := range strings.Split(rawIndex, ",") {
+			trimmed := strings.TrimSpace(seg)
+			if trimmed == "." || trimmed == ".." || strings.ContainsAny(trimmed, "/\\") {
+				return
+			}
+		}
 		endpoint = targetURL + "/" + url.PathEscape(rawIndex) + "/_search"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -4152,8 +4158,9 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 	var customExplainNode map[string]any
 	matched := s.docMatchesAliasFilterWithSchema(r.Context(), indexName, idxSchema, docID, effSrc, effQuery)
 	cq := tr.CompileQuery(effQuery, true, nil)
+	descCQ := tr.CompileQuery(resolvedReq.Query, true, nil)
 	scoreVal := 0.0
-	desc := "no match on required clause (" + cq.WhereSQL + ")"
+	desc := "no match on required clause (" + descCQ.WhereSQL + ")"
 
 	origQuery := resolvedReq.Query
 	var activeScriptScoreQuery *esast.Query
@@ -4260,7 +4267,7 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 			effScriptScoreMin = origQuery.ScriptScore.MinScore
 		}
 		if !matched {
-			desc = "no match on required clause (" + cq.WhereSQL + ")"
+			desc = "no match on required clause (" + descCQ.WhereSQL + ")"
 			customExplainNode = nil
 		} else if resolvedReq.PostFilter != nil && !s.docMatchesAliasFilterWithSchema(r.Context(), indexName, idxSchema, docID, effSrc, resolvedReq.PostFilter) {
 			matched = false
@@ -4279,10 +4286,8 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 			customExplainNode = nil
 		} else if f, tStr, okT := extractSingleTermOrMatchForExplainR61Search(origQuery); okT {
 			desc = formatTermWeightExplainDescriptionR61Search(f, tStr, 0)
-		} else if f, tStr, okT := extractSingleTermOrMatchForExplainR61Search(effQuery); okT {
-			desc = formatTermWeightExplainDescriptionR61Search(f, tStr, 0)
 		} else {
-			desc = "weight(" + cq.WhereSQL + ") [DorisInvertedIndex], result of: " + cq.ScoreSQL
+			desc = "weight(" + descCQ.WhereSQL + ") [DorisInvertedIndex], result of: " + descCQ.ScoreSQL
 		}
 	}
 	explainDetails := []any{}

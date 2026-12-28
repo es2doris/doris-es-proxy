@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -1115,6 +1116,12 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 				toAdd = []any{v}
 			}
 			const maxIngestAppendItemsR87 = 10_000
+			canonicalNumKeyR96 := func(f float64) string {
+				if f == 0 {
+					return "n:0"
+				}
+				return "n:" + strconv.FormatFloat(f, 'g', -1, 64)
+			}
 			scalarKeyR89 := func(v any) (string, bool) {
 				switch tv := v.(type) {
 				case string:
@@ -1126,11 +1133,54 @@ func executeSingleIngestProcessorBudgetedR81(s *Server, doc map[string]any, pMap
 					return "b:0", true
 				case int:
 					return "n:" + strconv.FormatInt(int64(tv), 10), true
+				case int8:
+					return "n:" + strconv.FormatInt(int64(tv), 10), true
+				case int16:
+					return "n:" + strconv.FormatInt(int64(tv), 10), true
+				case int32:
+					return "n:" + strconv.FormatInt(int64(tv), 10), true
 				case int64:
 					return "n:" + strconv.FormatInt(tv, 10), true
+				case uint:
+					return "n:" + strconv.FormatUint(uint64(tv), 10), true
+				case uint8:
+					return "n:" + strconv.FormatUint(uint64(tv), 10), true
+				case uint16:
+					return "n:" + strconv.FormatUint(uint64(tv), 10), true
+				case uint32:
+					return "n:" + strconv.FormatUint(uint64(tv), 10), true
+				case uint64:
+					return "n:" + strconv.FormatUint(tv, 10), true
+				case float32:
+					fv := float64(tv)
+					if math.IsNaN(fv) || math.IsInf(fv, 0) {
+						return "n:" + strconv.FormatFloat(fv, 'g', -1, 64), true
+					}
+					if fv == math.Trunc(fv) && fv >= -9007199254740992 && fv <= 9007199254740992 {
+						return "n:" + strconv.FormatInt(int64(fv), 10), true
+					}
+					return canonicalNumKeyR96(fv), true
 				case float64:
-					return "f:" + strconv.FormatFloat(tv, 'g', -1, 64), true
+					if math.IsNaN(tv) || math.IsInf(tv, 0) {
+						return "n:" + strconv.FormatFloat(tv, 'g', -1, 64), true
+					}
+					if tv == math.Trunc(tv) && tv >= -9007199254740992 && tv <= 9007199254740992 {
+						return "n:" + strconv.FormatInt(int64(tv), 10), true
+					}
+					return canonicalNumKeyR96(tv), true
 				case json.Number:
+					if iv, err := tv.Int64(); err == nil {
+						return "n:" + strconv.FormatInt(iv, 10), true
+					}
+					if uv, err := strconv.ParseUint(tv.String(), 10, 64); err == nil {
+						return "n:" + strconv.FormatUint(uv, 10), true
+					}
+					if fv, err := tv.Float64(); err == nil {
+						if !math.IsNaN(fv) && !math.IsInf(fv, 0) && fv == math.Trunc(fv) && fv >= -9007199254740992 && fv <= 9007199254740992 {
+							return "n:" + strconv.FormatInt(int64(fv), 10), true
+						}
+						return canonicalNumKeyR96(fv), true
+					}
 					return "n:" + tv.String(), true
 				case nil:
 					return "z:", true

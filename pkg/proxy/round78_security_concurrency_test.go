@@ -277,7 +277,7 @@ func TestRound78_Sec_TasksIsolationMSearchRefreshAndCoalescerTimer(t *testing.T)
 
 	// 1. Register a task owned by u_beta; u_alpha must not see/get/cancel it.
 	taskEntry := s.getTaskRegistry().register("indices:data/write/reindex", "secret beta reindex", 0, nil, func() {})
-	taskEntry.ownerUsername = "u_beta"
+	taskEntry.ownerUsername = "user:u_beta"
 	defer taskEntry.markDone(map[string]any{"completed": true}, nil)
 
 	if st, listResp, _ := doWireTestReq(t, h, http.MethodGet, "/_tasks?group_by=none", ``, alphaHdr); st != http.StatusOK {

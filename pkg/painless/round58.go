@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // ============================================================================
@@ -2286,6 +2287,55 @@ func utf16LenPainless(s string) int {
 		}
 	}
 	return n
+}
+
+func byteOffsetToUTF16IndexR96(s string, byteOff int) int {
+	if byteOff <= 0 {
+		return 0
+	}
+	if byteOff > len(s) {
+		byteOff = len(s)
+	}
+	return utf16LenPainless(s[:byteOff])
+}
+
+func utf16IndexToByteOffsetR96(s string, u16Idx int) (int, bool) {
+	if u16Idx < 0 {
+		return 0, false
+	}
+	pos := 0
+	u := 0
+	for pos < len(s) {
+		if u == u16Idx {
+			return pos, true
+		}
+		r, w := utf8.DecodeRuneInString(s[pos:])
+		if w <= 0 {
+			break
+		}
+		step := 1
+		if r > 0xFFFF {
+			step = 2
+		}
+		if u+step > u16Idx {
+			// u16Idx lands inside a surrogate pair; snap monotonically to rune start.
+			return pos, true
+		}
+		u += step
+		pos += w
+	}
+	if u == u16Idx {
+		return pos, true
+	}
+	return len(s), false
+}
+
+func sliceUTF16UnitsR96(s string, start, end int) (string, bool) {
+	u16 := utf16.Encode([]rune(s))
+	if start < 0 || end < start || end > len(u16) {
+		return "", false
+	}
+	return string(utf16.Decode(u16[start:end])), true
 }
 
 func utf16IndexPainless(haystack, needle []uint16, fromIdx int) int {

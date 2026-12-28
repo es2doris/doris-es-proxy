@@ -558,7 +558,7 @@ func (s *Server) serveMVTRound63(w http.ResponseWriter, r *http.Request) {
 			httpReq: r,
 			isES8:   s.isES8Mode(r),
 		})
-		resp, errSt, errType, errReason := s.executeSearchRequest(mvtCtx, strings.Join(targets, ","), &sReq)
+		resp, errSt, errType, errReason := s.executeSearchRequest(mvtCtx, rawIndex, &sReq)
 		if errSt == http.StatusUnauthorized || errSt == http.StatusForbidden {
 			writeESError(w, errSt, errType, errReason)
 			return

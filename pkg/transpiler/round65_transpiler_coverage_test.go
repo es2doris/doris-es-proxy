@@ -488,7 +488,7 @@ func TestRound65_GeoPointLatLonCountedTermsAndSortEpoch(t *testing.T) {
 		]
 	}`)
 	geoSortPlan, err := tr.BuildSearchPlan(geoSortReq)
-	if err != nil || !strings.Contains(geoSortPlan.HitsSQL, "array_median") || !strings.Contains(geoSortPlan.HitsSQL, "CAST(NULL AS DOUBLE)") {
+	if err != nil || strings.Contains(geoSortPlan.HitsSQL, "array_median(") || !strings.Contains(geoSortPlan.HitsSQL, "ARRAY_SORT(ARRAY_FILTER(_m -> _m IS NOT NULL,") || !strings.Contains(geoSortPlan.HitsSQL, "ELEMENT_AT(") || !strings.Contains(geoSortPlan.HitsSQL, "CAST(NULL AS DOUBLE)") {
 		t.Fatalf("geo sort plan failed: err=%v sql=%s", err, geoSortPlan.HitsSQL)
 	}
 }
@@ -749,13 +749,13 @@ func TestRound65_L3_L5a_L6_L7_And_C_Regressions(t *testing.T) {
 	if !isQuantizedVectorIndexR65(sch.Fields["vec_q8"]) || !isQuantizedVectorIndexR65(sch.Fields["vec_q4"]) || isQuantizedVectorIndexR65(sch.Fields["vec_cos"]) || isQuantizedVectorIndexR65(sch.Fields["vec_bit"]) {
 		t.Fatalf("unexpected isQuantizedVectorIndexR65 results")
 	}
-	if !PassesESVectorSimilarityWithBinding([]float64{1, 0, 0}, []float64{0, 0, 0}, sch.Fields["vec_q8"], 0.99) {
+	if !PassesESVectorSimilarity([]float64{1, 0, 0}, []float64{0, 0, 0}, sch.Fields["vec_q8"].VectorMetric, sch.Fields["vec_q8"].VectorElementType, quantizedL2SimThresholdR65(0.99, sch.Fields["vec_q8"])) {
 		t.Fatalf("expected quantized L2 similarity tolerance (0.99*1.02 >= 1.0) to pass")
 	}
-	if PassesESVectorSimilarityWithBinding([]float64{1, 0, 0}, []float64{0, 0, 0}, schema.FieldBinding{VectorMetric: "l2_norm", VectorIndexOptions: map[string]any{"type": "hnsw"}}, 0.99) {
+	if PassesESVectorSimilarity([]float64{1, 0, 0}, []float64{0, 0, 0}, "l2_norm", "float", quantizedL2SimThresholdR65(0.99, schema.FieldBinding{VectorMetric: "l2_norm", VectorIndexOptions: map[string]any{"type": "hnsw"}})) {
 		t.Fatalf("expected unquantized hnsw L2 similarity 0.99 < 1.0 to fail")
 	}
-	if PassesESVectorSimilarityWithBinding([]float64{1, 0, 0}, []float64{0, 0, 0}, sch.Fields["vec_cos"], 0.99) {
+	if PassesESVectorSimilarity([]float64{1, 0, 0}, []float64{0, 0, 0}, sch.Fields["vec_cos"].VectorMetric, sch.Fields["vec_cos"].VectorElementType, 0.99) {
 		t.Fatalf("expected cosine similarity 0.0 < 0.99 to fail")
 	}
 	if got := buildVectorSourceFallbackColExprR63("vec_cos", sch.Fields["vec_cos"]); !strings.Contains(got, "array_size(`") {

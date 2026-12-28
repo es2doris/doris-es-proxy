@@ -2641,6 +2641,11 @@ type HighlightFieldSpec struct {
 // HighlightField is an alias for HighlightFieldSpec.
 type HighlightField = HighlightFieldSpec
 
+const (
+	MaxHighlightTagsCount  = 64
+	MaxHighlightTagByteLen = 256
+)
+
 func validateHighlightCommonFields(
 	rawMap map[string]json.RawMessage,
 	allowFields bool,
@@ -2717,6 +2722,19 @@ func validateHighlightCommonFields(
 	}
 	if (len(preTags) > 0 || len(postTags) > 0) && len(preTags) != len(postTags) {
 		return fmt.Errorf("parsing_exception: [highlight] requires both [pre_tags] and [post_tags] to have the same number of elements")
+	}
+	if len(preTags) > MaxHighlightTagsCount || len(postTags) > MaxHighlightTagsCount {
+		return fmt.Errorf("parsing_exception: [highlight] [pre_tags]/[post_tags] cannot have more than %d elements", MaxHighlightTagsCount)
+	}
+	for _, tag := range preTags {
+		if len(tag) > MaxHighlightTagByteLen {
+			return fmt.Errorf("parsing_exception: [highlight] [pre_tags] element exceeds max length of %d bytes", MaxHighlightTagByteLen)
+		}
+	}
+	for _, tag := range postTags {
+		if len(tag) > MaxHighlightTagByteLen {
+			return fmt.Errorf("parsing_exception: [highlight] [post_tags] element exceeds max length of %d bytes", MaxHighlightTagByteLen)
+		}
 	}
 	return nil
 }

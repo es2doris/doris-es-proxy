@@ -383,7 +383,11 @@ func TestRound62_F15_TSDBExactUpstreamHashesAndNativeTSIDColumn(t *testing.T) {
 	if err != nil || tsidT == "" || len(docIDT) != 27 {
 		t.Fatalf("typed TSDB identity failed: tsid=%q id=%q err=%v", tsidT, docIDT, err)
 	}
-	keyMap, err := ExtractTSDBDimensionKeyMap(typedIdx, typedDoc)
+	dimsT, err := extractTSDBTypedDimensionsFromDoc(typedIdx, typedDoc)
+	keyMap := make(map[string]any, len(dimsT))
+	for _, d := range dimsT {
+		keyMap[d.name] = d.typedVal
+	}
 	if err != nil || keyMap["port"] != int64(8080) || keyMap["ok"] != true || keyMap["addr"] != "10.0.0.1" {
 		t.Fatalf("unexpected typed keyMap: %+v (err=%v)", keyMap, err)
 	}

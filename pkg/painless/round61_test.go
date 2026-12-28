@@ -458,7 +458,7 @@ func TestRound61Painless_CoverageAnalyzersGeoIPTimeAndVectors(t *testing.T) {
 	if b, err := nilBox.MarshalJSON(); err != nil || string(b) != "null" || nilBox.String() != "null" {
 		t.Fatalf("unexpected nil GeoBoundingBoxVal format")
 	}
-	if _, ok, _ := evalGeoBoundingBoxMethodRound61(nilBox, "top"); ok {
+	if _, ok := evalGeoBoundingBoxMethodRound61(nilBox, "top"); ok {
 		t.Fatalf("expected nil GeoBoundingBoxVal method not handled")
 	}
 	box := &GeoBoundingBoxVal{
@@ -469,13 +469,13 @@ func TestRound61Painless_CoverageAnalyzersGeoIPTimeAndVectors(t *testing.T) {
 		t.Fatalf("unexpected GeoBoundingBoxVal json/string: %s / %s", string(b), box.String())
 	}
 	for _, m := range []string{"topLeft", "bottomRight", "top", "bottom", "left", "right", "toString"} {
-		if _, ok, err := evalGeoBoundingBoxMethodRound61(box, m); !ok || err != nil {
-			t.Fatalf("evalGeoBoundingBoxMethodRound61(%q) failed: ok=%v err=%v", m, ok, err)
+		if _, ok := evalGeoBoundingBoxMethodRound61(box, m); !ok {
+			t.Fatalf("evalGeoBoundingBoxMethodRound61(%q) failed: ok=%v", m, ok)
 		}
 	}
 	emptyBox := &GeoBoundingBoxVal{}
 	for _, m := range []string{"top", "bottom", "left", "right"} {
-		if v, ok, _ := evalGeoBoundingBoxMethodRound61(emptyBox, m); !ok || v != 0.0 {
+		if v, ok := evalGeoBoundingBoxMethodRound61(emptyBox, m); !ok || v != 0.0 {
 			t.Fatalf("emptyBox %s expected 0.0, got %v", m, v)
 		}
 	}

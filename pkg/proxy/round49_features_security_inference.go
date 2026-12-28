@@ -5840,7 +5840,7 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			}
 			if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
 				s.mu.Unlock()
-				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/async_search/delete] is unauthorized for user [%s]", caller))
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
 				return
 			}
 			delete(s.asyncSearches, asyncID)
@@ -5883,7 +5883,7 @@ func (s *Server) handleAsyncSearch(w http.ResponseWriter, r *http.Request, segs 
 			return
 		}
 		if owner != "" && !callerIsAdmin && caller != owner {
-			writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/async_search] is unauthorized for user [%s]", caller))
+			writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("async_search [%s] not found", asyncID))
 			return
 		}
 		delete(entryCopy, "__owner_username")

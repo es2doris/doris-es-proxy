@@ -18,6 +18,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -92,6 +93,7 @@ func FuzzRound95_MLConfigValidatorsSparseVectorAndKSTest(f *testing.F) {
 		_, _, _ = validateAndNormalizeMLDetector(det)
 
 		srv := NewServer("es_db", NewMemoryBackend(false), transpiler.TranspilerOptions{ES8Compat: true})
+		defer func() { _ = srv.Close(context.Background()) }()
 		req := httptest.NewRequest(http.MethodPut, "/_ml/anomaly_detectors/j1", nil)
 		rec := httptest.NewRecorder()
 		_, _, _, _ = validateAndNormalizeMLJobConfig(srv, rec, req, "j1", map[string]any{

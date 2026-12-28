@@ -1170,7 +1170,7 @@ func (s *Server) handleRefreshFlushForceMergeR62Search(w http.ResponseWriter, r 
 			s.clearUnmergedOverwrittenSourcesForTargetsR83(fmTargets)
 			ownerUsername := ""
 			if sp := securityPrincipalFromRequestR67(r); sp != nil {
-				ownerUsername = sp.username
+				ownerUsername = principalIdentityKeyR96(sp)
 			}
 			reg := s.getTaskRegistry()
 			entry := reg.registerWithOwner("indices:admin/forcemerge", "force-merge", -1, extractTaskHeadersFromRequest(r), func() {}, ownerUsername)

@@ -1849,7 +1849,7 @@ func (t *Transpiler) compileGeoDistanceSortExpr(s esast.SortSpec) (string, bool)
 		case "avg":
 			return fmt.Sprintf("array_avg(%s)", distMapExpr), true
 		case "median":
-			return fmt.Sprintf("array_median(%s)", distMapExpr), true
+			return sqlArrayMedianExprR96(distMapExpr), true
 		default:
 			return fmt.Sprintf("array_min(%s)", distMapExpr), true
 		}
@@ -2160,4 +2160,27 @@ func (t *Transpiler) compileOrderByWithAfter(sorts []esast.SortSpec, after []any
 		parts = append(parts, "`_id` ASC")
 	}
 	return strings.Join(parts, ", ")
+}
+
+// sqlArrayMedianExprR96 computes the median of a numeric array expression using pure Doris 4.1.x
+// array functions (ARRAY_FILTER, ARRAY_SORT, ARRAY_SIZE, ELEMENT_AT) composed sequentially
+// (no nested lambdas), returning CAST(NULL AS DOUBLE) when the array is NULL or has no non-NULL elements.
+func sqlArrayMedianExprR96(arrExpr string) string {
+	sorted := fmt.Sprintf("ARRAY_SORT(ARRAY_FILTER(_m -> _m IS NOT NULL, %s))", arrExpr)
+	sz := fmt.Sprintf("COALESCE(ARRAY_SIZE(%s), 0)", sorted)
+	return fmt.Sprintf(
+		"CASE WHEN %s = 0 THEN CAST(NULL AS DOUBLE) "+
+			"WHEN %s %% 2 = 1 THEN CAST(ELEMENT_AT(%s, CAST(FLOOR((%s + 1) / 2) AS INT)) AS DOUBLE) "+
+			"ELSE (CAST(ELEMENT_AT(%s, CAST(FLOOR(%s / 2) AS INT)) AS DOUBLE) + CAST(ELEMENT_AT(%s, CAST(FLOOR(%s / 2) + 1 AS INT)) AS DOUBLE)) / 2.0 END",
+		sz, sz, sorted, sz, sorted, sz, sorted, sz,
+	)
+}
+
+func sqlArrayMedianStringExprR96(arrExpr string) string {
+	sorted := fmt.Sprintf("ARRAY_SORT(ARRAY_FILTER(_m -> _m IS NOT NULL, %s))", arrExpr)
+	sz := fmt.Sprintf("COALESCE(ARRAY_SIZE(%s), 0)", sorted)
+	return fmt.Sprintf(
+		"CASE WHEN %s = 0 THEN CAST(NULL AS STRING) ELSE ELEMENT_AT(%s, CAST(FLOOR((%s + 1) / 2) AS INT)) END",
+		sz, sorted, sz,
+	)
 }

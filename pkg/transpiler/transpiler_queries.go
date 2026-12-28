@@ -1305,8 +1305,15 @@ func queryContainsNestedScoring(q *esast.Query) bool {
 	if q.ConstantScore != nil && queryContainsNestedScoring(&q.ConstantScore.Filter) {
 		return true
 	}
-	if q.FunctionScore != nil && queryContainsNestedScoring(q.FunctionScore.Query) {
-		return true
+	if q.FunctionScore != nil {
+		if queryContainsNestedScoring(q.FunctionScore.Query) {
+			return true
+		}
+		for i := range q.FunctionScore.Functions {
+			if queryContainsNestedScoring(q.FunctionScore.Functions[i].Filter) {
+				return true
+			}
+		}
 	}
 	if q.ScriptScore != nil && queryContainsNestedScoring(q.ScriptScore.Query) {
 		return true
@@ -2839,7 +2846,16 @@ func (t *Transpiler) compileMultiMatch(mm *esast.MultiMatchQuery, scoring bool, 
 
 	// Term-centric cross_fields (and combined_fields) token splitting
 	if mmType == "cross_fields" || mmType == "combined_fields" {
-		tokens := strings.Fields(qStr)
+		var tokens []string
+		lowerAn := strings.ToLower(strings.TrimSpace(effAnalyzer))
+		if lowerAn == "whitespace" || lowerAn == "keyword" {
+			tokens = strings.Fields(qStr)
+		} else {
+			tokens = TokenizeByAnalyzer(qStr, effAnalyzer)
+			if len(tokens) == 0 {
+				tokens = strings.Fields(qStr)
+			}
+		}
 		if len(tokens) == 1 && mm.MinimumShouldMatch != nil && parseMinShouldMatch(mm.MinimumShouldMatch, 1, true) > 1 {
 			return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
 		}

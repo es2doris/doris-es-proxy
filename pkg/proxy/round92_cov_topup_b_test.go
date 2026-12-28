@@ -1088,10 +1088,10 @@ func TestRound92CovB_DirectPush_PureHelpers(t *testing.T) {
 	if !exprRefsAnyAliasTokenR85("`a` = 1", []string{"", "a"}) {
 		t.Fatal("expected alias 'a' match")
 	}
-	if _, _, _, _, _, ok := parseLeadingDedupJoin("`base_matched` JOIN (SELECT 1"); ok {
+	if _, _, _, _, _, _, ok := parseLeadingDedupJoinWithExtraR95("`base_matched` JOIN (SELECT 1"); ok {
 		t.Fatal("expected false for unclosed dedup join subquery")
 	}
-	if _, _, _, _, _, ok := parseLeadingDedupJoin("`base_matched` JOIN (SELECT 1) `_dedup_0` ON `base_matched`.`_id` = `_dedup_0`.`_dedup_id_0`"); ok {
+	if _, _, _, _, _, _, ok := parseLeadingDedupJoinWithExtraR95("`base_matched` JOIN (SELECT 1) `_dedup_0` ON `base_matched`.`_id` = `_dedup_0`.`_dedup_id_0`"); ok {
 		t.Fatal("expected false for non-matching dedup select inner")
 	}
 	row := map[string]any{"_id": "1", "a": "x", "empty": ""}

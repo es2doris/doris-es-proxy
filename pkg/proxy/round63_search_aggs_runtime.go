@@ -1568,8 +1568,93 @@ func (s *Server) recordTSDBTombstoneVersionR63(indexName, docID string, ver int6
 	}
 }
 
+type tsdbTombstoneBatchOpR96 struct {
+	indexName string
+	docID     string
+	ver       int64
+	deleted   bool
+}
+
+func (s *Server) applyTSDBTombstoneBatchR96(ops []tsdbTombstoneBatchOpR96) {
+	if s == nil || len(ops) == 0 {
+		return
+	}
+	nowUnix := time.Now().UnixNano()
+	cutoff := nowUnix - tsdbTombstoneTTLR63.Nanoseconds()
+	tsdbTombstoneMuR63.Lock()
+	defer tsdbTombstoneMuR63.Unlock()
+	srvMap := tsdbTombstonesBySrvR63[s]
+	touchedInsert := false
+	for _, op := range ops {
+		if op.indexName == "" || op.docID == "" {
+			continue
+		}
+		if op.deleted && op.ver > 0 {
+			if srvMap == nil {
+				srvMap = make(map[string]map[string]tsdbTombstoneEntryR63)
+				tsdbTombstonesBySrvR63[s] = srvMap
+			}
+			if srvMap[op.indexName] == nil {
+				srvMap[op.indexName] = make(map[string]tsdbTombstoneEntryR63)
+			}
+			srvMap[op.indexName][op.docID] = tsdbTombstoneEntryR63{
+				version:   op.ver,
+				updatedAt: nowUnix,
+			}
+			touchedInsert = true
+		} else if !op.deleted && srvMap != nil && srvMap[op.indexName] != nil {
+			delete(srvMap[op.indexName], op.docID)
+			if len(srvMap[op.indexName]) == 0 {
+				delete(srvMap, op.indexName)
+			}
+		}
+	}
+	if !touchedInsert || srvMap == nil {
+		return
+	}
+	totalEntries := 0
+	for idxK, docsMap := range srvMap {
+		for dk, ent := range docsMap {
+			if ent.updatedAt < cutoff {
+				delete(docsMap, dk)
+			}
+		}
+		if len(docsMap) == 0 {
+			delete(srvMap, idxK)
+		} else {
+			totalEntries += len(docsMap)
+		}
+	}
+	if totalEntries > maxTSDBTombstonesPerServerR63 {
+		type keyRef struct {
+			idx       string
+			docID     string
+			updatedAt int64
+		}
+		allRefs := make([]keyRef, 0, totalEntries)
+		for idxK, docsMap := range srvMap {
+			for dk, ent := range docsMap {
+				allRefs = append(allRefs, keyRef{idx: idxK, docID: dk, updatedAt: ent.updatedAt})
+			}
+		}
+		sort.Slice(allRefs, func(i, j int) bool {
+			return allRefs[i].updatedAt < allRefs[j].updatedAt
+		})
+		toEvict := totalEntries - maxTSDBTombstonesPerServerR63
+		for i := 0; i < toEvict && i < len(allRefs); i++ {
+			ref := allRefs[i]
+			if docsMap := srvMap[ref.idx]; docsMap != nil {
+				delete(docsMap, ref.docID)
+				if len(docsMap) == 0 {
+					delete(srvMap, ref.idx)
+				}
+			}
+		}
+	}
+}
+
 func (s *Server) clearTSDBTombstoneVersionR63(indexName, docID string) {
-	if s == nil || indexName == "" || docID == "" {
+	if s == nil || indexName == "" || docID == "" || !s.isTimeSeriesIndexR63(indexName) {
 		return
 	}
 	tsdbTombstoneMuR63.Lock()

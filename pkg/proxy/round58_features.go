@@ -3560,12 +3560,24 @@ type transformMaterializedDoc struct {
 }
 
 func (s *Server) collectSourceDocsForJob(ctx context.Context, srcIndices []string, rawQuery any, runtimeMappings map[string]esast.FieldProperty) ([]map[string]any, error) {
-	evalDocs, _, err := s.collectSourceDocsWithRuntimeForJob(ctx, srcIndices, rawQuery, runtimeMappings)
+	evalDocs, _, err := s.collectSourceDocsWithRuntimeAndTargetForJobR96(ctx, "", srcIndices, rawQuery, runtimeMappings)
+	return evalDocs, err
+}
+
+func (s *Server) collectSourceDocsWithRawTargetForJobR96(ctx context.Context, rawTarget string, srcIndices []string, rawQuery any, runtimeMappings map[string]esast.FieldProperty) ([]map[string]any, error) {
+	evalDocs, _, err := s.collectSourceDocsWithRuntimeAndTargetForJobR96(ctx, rawTarget, srcIndices, rawQuery, runtimeMappings)
 	return evalDocs, err
 }
 
 func (s *Server) collectSourceDocsWithRuntimeForJob(ctx context.Context, srcIndices []string, rawQuery any, runtimeMappings map[string]esast.FieldProperty) ([]map[string]any, []map[string]any, error) {
-	pattern := strings.Join(srcIndices, ",")
+	return s.collectSourceDocsWithRuntimeAndTargetForJobR96(ctx, "", srcIndices, rawQuery, runtimeMappings)
+}
+
+func (s *Server) collectSourceDocsWithRuntimeAndTargetForJobR96(ctx context.Context, rawTarget string, srcIndices []string, rawQuery any, runtimeMappings map[string]esast.FieldProperty) ([]map[string]any, []map[string]any, error) {
+	pattern := strings.TrimSpace(rawTarget)
+	if pattern == "" {
+		pattern = strings.Join(srcIndices, ",")
+	}
 	if pattern == "" {
 		return nil, nil, nil
 	}

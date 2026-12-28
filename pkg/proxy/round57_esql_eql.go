@@ -436,7 +436,8 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(nums)%2 == 1 {
 			return nums[mid], true
 		}
-		return 0.5 * (nums[mid-1] + nums[mid]), true
+		lo, hi := nums[mid-1], nums[mid]
+		return lo + (hi-lo)/2.0, true
 
 	case "MV_MEDIAN_ABSOLUTE_DEVIATION":
 		if len(args) == 0 || args[0] == nil {
@@ -457,7 +458,8 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(nums)%2 == 1 {
 			med = nums[mid]
 		} else {
-			med = 0.5 * (nums[mid-1] + nums[mid])
+			lo, hi := nums[mid-1], nums[mid]
+			med = lo + (hi-lo)/2.0
 		}
 		devs := make([]float64, len(nums))
 		for i, x := range nums {
@@ -467,7 +469,8 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if len(devs)%2 == 1 {
 			return devs[mid], true
 		}
-		return 0.5 * (devs[mid-1] + devs[mid]), true
+		lo, hi := devs[mid-1], devs[mid]
+		return lo + (hi-lo)/2.0, true
 
 	// --- Multivalue (MV_*) functions ---
 	case "MV_COUNT":
@@ -552,7 +555,11 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		if cnt == 0 {
 			return nil, true
 		}
-		return sumF / float64(cnt), true
+		avg := sumF / float64(cnt)
+		if math.IsNaN(avg) || math.IsInf(avg, 0) {
+			return nil, true
+		}
+		return avg, true
 
 	case "MV_CONCAT":
 		if len(args) < 2 || args[0] == nil || args[1] == nil {
@@ -1533,6 +1540,8 @@ func (s *Server) executeESQLExtraStageWithBody(
 			srcIndices = append(srcIndices, iv...)
 		}
 
+		var enrichAuthTargets []string
+		var enrichAllTargets []string
 		if len(srcIndices) > 0 && r != nil {
 			enrichJoined := strings.Join(srcIndices, ",")
 			enrichTargets := s.resolveTargetIndices(enrichJoined)
@@ -1543,7 +1552,11 @@ func (s *Server) executeESQLExtraStageWithBody(
 					}
 				}
 			}
-			if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, enrichJoined, enrichTargets, []string{"read"}); rbacSt != 0 {
+			enrichAllTargets = enrichTargets
+			var rbacSt int
+			var rbacET, rbacER string
+			enrichAuthTargets, rbacSt, rbacET, rbacER = s.filterAuthorizedTargetsStatusR68(r, enrichJoined, enrichTargets, []string{"read"})
+			if rbacSt != 0 {
 				writeESError(w, rbacSt, rbacET, rbacER)
 				return nil, nil, nil, true, false
 			}
@@ -1616,10 +1629,28 @@ func (s *Server) executeESQLExtraStageWithBody(
 				resolvedEnrichSrcs = append(resolvedEnrichSrcs, s.resolveIndexName(si))
 			}
 		}
+		authTargetSet := make(map[string]struct{}, len(enrichAuthTargets))
+		for _, at := range enrichAuthTargets {
+			authTargetSet[at] = struct{}{}
+		}
+		authorizedAllEnrich := r == nil || len(enrichAllTargets) == 0 || len(enrichAuthTargets) == len(enrichAllTargets)
 		hasEnrichDLS := r != nil && len(resolvedEnrichSrcs) > 0 && len(s.applyDynamicDLSFiltersR67(r, resolvedEnrichSrcs, nil)) > 0
 		if cachedDocs, okCD := polCopy["_docs"].([]any); okCD && !hasEnrichDLS {
 			for _, dAny := range cachedDocs {
 				if dm, okM := dAny.(map[string]any); okM {
+					if r != nil {
+						if docIdx, okIdx := dm["_index"].(string); okIdx && docIdx != "" {
+							if _, okAuth := authTargetSet[docIdx]; !okAuth {
+								continue
+							}
+							redacted := s.redactDocumentByFLSR68(r, docIdx, deepCloneDocMap(dm))
+							addEnrichDoc(redacted)
+							continue
+						}
+						if !authorizedAllEnrich {
+							continue
+						}
+					}
 					redacted := dm
 					if r != nil && len(resolvedEnrichSrcs) > 0 {
 						redacted = deepCloneDocMap(dm)
@@ -1658,7 +1689,13 @@ func (s *Server) executeESQLExtraStageWithBody(
 							for _, hAny := range hList {
 								if hObj, okO := hAny.(map[string]any); okO {
 									if srcMap, okS := hObj["_source"].(map[string]any); okS {
-										addEnrichDoc(srcMap)
+										if docIdx, okI := hObj["_index"].(string); okI && docIdx != "" {
+											srcClone := deepCloneDocMap(srcMap)
+											srcClone["_index"] = docIdx
+											addEnrichDoc(srcClone)
+										} else {
+											addEnrichDoc(srcMap)
+										}
 									}
 								}
 							}
@@ -2705,9 +2742,9 @@ func evalEQLExpr(ex eqlExpr, doc map[string]any) (any, error) {
 			return false, nil
 		}
 		if e.op == "regex" || e.op == "regex~" || e.op == "~" {
-			patStr := fmt.Sprintf("%v", rv)
+			patStr := `\A(?:` + fmt.Sprintf("%v", rv) + `)\z`
 			if e.op == "regex~" {
-				patStr = "(?i)" + patStr
+				patStr = `(?i)\A(?:` + fmt.Sprintf("%v", rv) + `)\z`
 			}
 			re, rErr := painless.CompileBoundedRawRegex(patStr)
 			if rErr != nil {
@@ -2805,7 +2842,7 @@ func evalEQLExpr(ex eqlExpr, doc map[string]any) (any, error) {
 			if len(vals) < 2 || vals[0] == nil || vals[1] == nil {
 				return false, nil
 			}
-			re, rErr := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", vals[1]))
+			re, rErr := painless.CompileBoundedRawRegex(`\A(?:` + fmt.Sprintf("%v", vals[1]) + `)\z`)
 			if rErr != nil {
 				return nil, fmt.Errorf("invalid regex [%v]: %v", vals[1], rErr)
 			}
@@ -3180,7 +3217,11 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 			}
 			s.mu.RUnlock()
 			if exists && owner != "" && !callerIsAdmin && caller != owner {
-				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/eql/status] is unauthorized for user [%s]", caller))
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("eql search [%s] not found", id))
 				return
 			}
 			if !exists {
@@ -3232,10 +3273,10 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 			s.mu.Unlock()
 			if denied {
 				if r.Method == http.MethodHead {
-					w.WriteHeader(http.StatusForbidden)
+					w.WriteHeader(http.StatusNotFound)
 					return
 				}
-				writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/eql/get] is unauthorized for user [%s]", caller))
+				writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("eql search [%s] not found", id))
 				return
 			}
 			if !exists {
@@ -3257,7 +3298,7 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 			if exists && entry != nil {
 				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
 					s.mu.Unlock()
-					writeESError(w, http.StatusForbidden, "security_exception", fmt.Sprintf("action [indices:data/read/eql/delete] is unauthorized for user [%s]", caller))
+					writeESError(w, http.StatusNotFound, "resource_not_found_exception", fmt.Sprintf("eql search [%s] not found", id))
 					return
 				}
 			}

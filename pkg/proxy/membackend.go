@@ -2962,11 +2962,6 @@ func combineJoinLateralTails(prefixLateral, afterJoinTail string) string {
 	return " " + left + " " + right
 }
 
-func parseLeadingDedupJoin(fromClause string) (innerBucketExpr, bkeyAlias, innerFrom, innerWhere, tailFrom string, ok bool) {
-	innerBucketExpr, bkeyAlias, _, innerFrom, innerWhere, tailFrom, ok = parseLeadingDedupJoinWithExtraR95(fromClause)
-	return innerBucketExpr, bkeyAlias, innerFrom, innerWhere, tailFrom, ok
-}
-
 func parseLeadingDedupJoinWithExtraR95(fromClause string) (innerBucketExpr, bkeyAlias string, extraCols []string, innerFrom, innerWhere, tailFrom string, ok bool) {
 	trimmed, prefixLateral, openIdx, found := findLeadingBaseMatchedInnerJoin(fromClause)
 	if !found {
@@ -3055,8 +3050,224 @@ func parseLeadingDedupJoinWithExtraR95(fromClause string) (innerBucketExpr, bkey
 	return innerBucketExpr, bkeyAlias, extraCols, innerFrom, innerWhere, tailFrom, true
 }
 
+func unwrapLeadingRnScopeDerivedTableR96(fromClause string) (innerFrom, tailFrom string, ok bool) {
+	trimmed := strings.TrimSpace(fromClause)
+	if !strings.HasPrefix(trimmed, "(") {
+		return "", "", false
+	}
+	depth := 0
+	inSingle, inDouble, inBacktick := false, false, false
+	closeIdx := -1
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(trimmed) {
+				i++
+			} else if c == '\'' {
+				if i+1 < len(trimmed) && trimmed[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(trimmed) {
+				i++
+			} else if c == '"' {
+				if i+1 < len(trimmed) && trimmed[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				closeIdx = i
+			}
+		}
+		if closeIdx >= 0 {
+			break
+		}
+	}
+	if closeIdx <= 1 {
+		return "", "", false
+	}
+	sub := strings.TrimSpace(trimmed[1:closeIdx])
+	after := strings.TrimSpace(trimmed[closeIdx+1:])
+	if !strings.HasPrefix(sub, "SELECT `base_matched`.*, ") {
+		return "", "", false
+	}
+	if !strings.HasPrefix(after, "`_rn_scope_") {
+		return "", "", false
+	}
+	endAlias := strings.IndexByte(after[1:], '`')
+	if endAlias < 0 {
+		return "", "", false
+	}
+	tailFrom = strings.TrimSpace(after[1+endAlias+1:])
+	// Find top-level " FROM " inside sub.
+	depth = 0
+	inSingle, inDouble, inBacktick = false, false, false
+	fromIdx := -1
+	for i := 0; i <= len(sub)-6; i++ {
+		c := sub[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(sub) {
+				i++
+			} else if c == '\'' {
+				if i+1 < len(sub) && sub[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(sub) {
+				i++
+			} else if c == '"' {
+				if i+1 < len(sub) && sub[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && sub[i:i+6] == " FROM " {
+				fromIdx = i
+			}
+		}
+		if fromIdx >= 0 {
+			break
+		}
+	}
+	if fromIdx < 0 {
+		return "", "", false
+	}
+	innerFrom = strings.TrimSpace(sub[fromIdx+6:])
+	return innerFrom, tailFrom, true
+}
+
+func splitTopLevelInnerJoinR96(fromClause string) (lhs, rhs string, ok bool) {
+	depth := 0
+	inSingle, inDouble, inBacktick := false, false, false
+	const tok = " INNER JOIN "
+	for i := 0; i <= len(fromClause)-len(tok); i++ {
+		c := fromClause[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(fromClause) {
+				i++
+			} else if c == '\'' {
+				if i+1 < len(fromClause) && fromClause[i+1] == '\'' {
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(fromClause) {
+				i++
+			} else if c == '"' {
+				if i+1 < len(fromClause) && fromClause[i+1] == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && fromClause[i:i+len(tok)] == tok {
+				return strings.TrimSpace(fromClause[:i]), strings.TrimSpace(fromClause[i+len(tok):]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
 func expandFromClauseRows(baseRows []map[string]any, fromClause, whereClause string) []map[string]any {
 	currRows := baseRows
+	for {
+		scopeInner, scopeTail, okScope := unwrapLeadingRnScopeDerivedTableR96(fromClause)
+		if !okScope {
+			break
+		}
+		lhsFrom, rhsJoin, okSplit := splitTopLevelInnerJoinR96(scopeInner)
+		if !okSplit {
+			currRows = expandFromClauseRows(currRows, scopeInner, "")
+			fromClause = scopeTail
+			continue
+		}
+		currRows = expandFromClauseRows(currRows, lhsFrom, "")
+		fromClause = "`base_matched` INNER JOIN " + rhsJoin
+		if scopeTail != "" {
+			fromClause += " " + scopeTail
+		}
+		break
+	}
 	if innerBucketExpr, bkeyAlias, extraCols, innerFrom, innerWhere, tailFrom, ok := parseLeadingDedupJoinWithExtraR95(fromClause); ok {
 		innerRows := expandFromClauseRows(baseRows, innerFrom, innerWhere)
 		baseByID := make(map[string]map[string]any, len(baseRows))
@@ -4794,9 +5005,42 @@ func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, me
 		"array_map(_x -> CAST(_x AS LARGEINT), ",
 		"array_map(_x -> TRY_CAST(_x AS LARGEINT), ",
 	} {
-		if strings.HasPrefix(colExpr, pfx) && strings.HasSuffix(colExpr, ")") {
+		if strings.HasPrefix(colExpr, pfx) && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("array_map")) {
 			inner := strings.TrimSpace(colExpr[len(pfx) : len(colExpr)-1])
-			return resolveColumnValueMemoR85(row, inner, depth+1, memo)
+			raw := resolveColumnValueMemoR85(row, inner, depth+1, memo)
+			if raw == nil {
+				return nil
+			}
+			isDouble := strings.Contains(pfx, "AS DOUBLE")
+			elems := asSliceOrSingle(raw)
+			if typed, okA := raw.([]any); okA {
+				elems = typed
+			}
+			out := make([]any, 0, len(elems))
+			for _, el := range elems {
+				if el == nil {
+					out = append(out, nil)
+					continue
+				}
+				if !isDouble {
+					if bi, ok := memParseExactBigInt(fmt.Sprintf("%v", el)); ok {
+						out = append(out, memNormalizeExactIntValue(bi))
+						continue
+					}
+					if fv, ok := toFloat(el); ok {
+						out = append(out, int64(math.Trunc(fv)))
+					} else {
+						out = append(out, nil)
+					}
+					continue
+				}
+				if fv, ok := toFloat(el); ok {
+					out = append(out, fv)
+				} else {
+					out = append(out, nil)
+				}
+			}
+			return out
 		}
 	}
 	if strings.HasPrefix(colExpr, "array_map(_el -> json_extract_string(_el, ") && strings.HasSuffix(colExpr, ")") {
@@ -4943,6 +5187,100 @@ func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, me
 					return out
 				}
 			}
+		}
+	}
+	if strings.HasPrefix(strings.ToUpper(colExpr), "ARRAY_FILTER(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("ARRAY_FILTER")) {
+		args := splitTopLevelArgs(colExpr[len("ARRAY_FILTER(") : len(colExpr)-1])
+		if len(args) == 2 {
+			lambda := strings.TrimSpace(args[0])
+			if arrowIdx := findTopLevelLambdaArrowR64(lambda); arrowIdx > 0 {
+				paramName := strings.TrimSpace(lambda[:arrowIdx])
+				bodyExpr := strings.TrimSpace(lambda[arrowIdx+2:])
+				av := resolveColumnValueMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo)
+				if av == nil {
+					return nil
+				}
+				elems := asSliceOrSingle(av)
+				if typed, okA := av.([]any); okA {
+					elems = typed
+				}
+				out := make([]any, 0, len(elems))
+				for _, el := range elems {
+					cp := make(map[string]any, len(row)+1)
+					for k, v := range row {
+						cp[k] = v
+					}
+					cp[paramName] = el
+					if evalWhereExpr(cp, bodyExpr) {
+						out = append(out, el)
+					}
+				}
+				return out
+			}
+		}
+	}
+	if strings.HasPrefix(strings.ToUpper(colExpr), "ARRAY_SORT(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("ARRAY_SORT")) {
+		inner := strings.TrimSpace(colExpr[len("ARRAY_SORT(") : len(colExpr)-1])
+		av := resolveColumnValueMemoR85(row, inner, depth+1, memo)
+		if av == nil {
+			return nil
+		}
+		var elems []any
+		switch typed := av.(type) {
+		case []any:
+			elems = append([]any(nil), typed...)
+		case []string:
+			elems = make([]any, len(typed))
+			for i, s := range typed {
+				elems[i] = s
+			}
+		case []float64:
+			elems = make([]any, len(typed))
+			for i, f := range typed {
+				elems[i] = f
+			}
+		default:
+			elems = append([]any(nil), asSliceOrSingle(av)...)
+		}
+		sort.SliceStable(elems, func(i, j int) bool {
+			if elems[i] == nil {
+				return elems[j] != nil
+			}
+			if elems[j] == nil {
+				return false
+			}
+			fi, oki := toFloat64(elems[i])
+			fj, okj := toFloat64(elems[j])
+			if oki && okj {
+				return fi < fj
+			}
+			return fmt.Sprintf("%v", elems[i]) < fmt.Sprintf("%v", elems[j])
+		})
+		return elems
+	}
+	if strings.HasPrefix(strings.ToUpper(colExpr), "ELEMENT_AT(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("ELEMENT_AT")) {
+		args := splitTopLevelArgs(colExpr[len("ELEMENT_AT(") : len(colExpr)-1])
+		if len(args) == 2 {
+			av := resolveColumnValueMemoR85(row, strings.TrimSpace(args[0]), depth+1, memo)
+			if av == nil {
+				return nil
+			}
+			idxF, okIdx := toFloat64(resolveColumnValueMemoR85(row, strings.TrimSpace(args[1]), depth+1, memo))
+			if !okIdx {
+				return nil
+			}
+			idx := int(idxF)
+			elems := asSliceOrSingle(av)
+			if typed, okA := av.([]any); okA {
+				elems = typed
+			}
+			if idx > 0 && idx <= len(elems) {
+				return elems[idx-1]
+			}
+			if idx < 0 && len(elems)+idx >= 0 {
+				return elems[len(elems)+idx]
+			}
+			return nil
 		}
 	}
 	if strings.HasPrefix(colExpr, "array_median(") && strings.HasSuffix(colExpr, ")") {

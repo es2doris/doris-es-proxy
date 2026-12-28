@@ -880,7 +880,7 @@ func TestRound82TopupA_SecurityConnectorsAppsTextProfAndAsync(t *testing.T) {
 		"r82ta_as1": {
 			"id":                        "r82ta_as1",
 			"expiration_time_in_millis": int64(9999999999999),
-			"__owner_username":          "r82ta_owner",
+			"__owner_username":          "user:r82ta_owner",
 		},
 	}
 	srv.mu.Unlock()

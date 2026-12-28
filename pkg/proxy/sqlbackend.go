@@ -637,20 +637,26 @@ func inlineBaseMatchedCTEIfLambdaR94(q string) string {
 		return q
 	}
 	inlined, count := replaceFromBaseMatchedOutsideLiteralsR95(body, innerSelect)
-	if count < 1 {
+	if count < 1 || len(inlined) > 4<<20 {
 		return q
 	}
 	return inlined
 }
 
 func replaceFromBaseMatchedOutsideLiteralsR95(body, innerSelect string) (string, int) {
-	const fromTok = "FROM `base_matched`"
+	const (
+		fromTok            = "FROM `base_matched`"
+		maxExpandedCTEByte = 4 << 20 // 4 MiB
+	)
 	inlinedFrom := "FROM (" + innerSelect + ") `base_matched`"
 	var out strings.Builder
 	out.Grow(len(body) + len(innerSelect))
 	count := 0
 	inSingle, inDouble, inBacktick := false, false, false
 	for i := 0; i < len(body); i++ {
+		if out.Len() > maxExpandedCTEByte {
+			return body, 0
+		}
 		c := body[i]
 		if inBacktick {
 			out.WriteByte(c)
@@ -1702,6 +1708,59 @@ func sanitizeSQLCommentToken(s string) string {
 	return b.String()
 }
 
+func hasLeadingSetVarOptimizerHintR96(sqlStr string) bool {
+	i := 0
+	n := len(sqlStr)
+	for i < n && (sqlStr[i] == ' ' || sqlStr[i] == '\t' || sqlStr[i] == '\n' || sqlStr[i] == '\r') {
+		i++
+	}
+	upper := asciiUpperSQLR89(sqlStr)
+	for _, kw := range []string{"SELECT", "INSERT", "DELETE"} {
+		if strings.HasPrefix(upper[i:], kw) {
+			after := i + len(kw)
+			if after < n && (sqlStr[after] == ' ' || sqlStr[after] == '\t' || sqlStr[after] == '\n' || sqlStr[after] == '\r' || sqlStr[after] == '/') {
+				i = after
+				break
+			}
+		}
+	}
+	for i < n {
+		for i < n && (sqlStr[i] == ' ' || sqlStr[i] == '\t' || sqlStr[i] == '\n' || sqlStr[i] == '\r') {
+			i++
+		}
+		if i+2 < n && sqlStr[i] == '/' && sqlStr[i+1] == '*' && sqlStr[i+2] == '+' {
+			end := strings.Index(sqlStr[i+3:], "*/")
+			if end < 0 {
+				return false
+			}
+			hintBody := asciiUpperSQLR89(sqlStr[i+3 : i+3+end])
+			if strings.Contains(hintBody, "SET_VAR(") {
+				return true
+			}
+			i = i + 3 + end + 2
+			continue
+		}
+		if i+1 < n && sqlStr[i] == '/' && sqlStr[i+1] == '*' {
+			end := strings.Index(sqlStr[i+2:], "*/")
+			if end < 0 {
+				return false
+			}
+			i = i + 2 + end + 2
+			continue
+		}
+		if i+1 < n && sqlStr[i] == '-' && sqlStr[i+1] == '-' {
+			end := strings.IndexByte(sqlStr[i+2:], '\n')
+			if end < 0 {
+				return false
+			}
+			i = i + 2 + end + 1
+			continue
+		}
+		break
+	}
+	return false
+}
+
 func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 	if ctx == nil {
 		return sqlStr
@@ -1716,7 +1775,7 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 	} else if remSecs > 3600 {
 		remSecs = 3600
 	}
-	if strings.Contains(sqlStr, "SET_VAR(") {
+	if hasLeadingSetVarOptimizerHintR96(sqlStr) {
 		return sqlStr
 	}
 	hint := fmt.Sprintf("/*+ SET_VAR(query_timeout=%d) */ ", remSecs)
@@ -1735,11 +1794,27 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 		// including when the outer query begins with a parenthesized UNION branch.
 		depth := 0
 		inSingle := false
+		inDouble := false
 		inBacktick := false
+		inLineComment := false
+		inBlockComment := false
 		inMainQuery := false
 		sawCTEParen := false
 		for i := 0; i < len(sqlStr); i++ {
 			ch := sqlStr[i]
+			if inLineComment {
+				if ch == '\n' {
+					inLineComment = false
+				}
+				continue
+			}
+			if inBlockComment {
+				if ch == '*' && i+1 < len(sqlStr) && sqlStr[i+1] == '/' {
+					inBlockComment = false
+					i++
+				}
+				continue
+			}
 			if inSingle {
 				if ch == '\\' && i+1 < len(sqlStr) {
 					i++
@@ -1754,6 +1829,20 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 				}
 				continue
 			}
+			if inDouble {
+				if ch == '\\' && i+1 < len(sqlStr) {
+					i++
+					continue
+				}
+				if ch == '"' {
+					if i+1 < len(sqlStr) && sqlStr[i+1] == '"' {
+						i++
+						continue
+					}
+					inDouble = false
+				}
+				continue
+			}
 			if inBacktick {
 				if ch == '`' {
 					if i+1 < len(sqlStr) && sqlStr[i+1] == '`' {
@@ -1764,8 +1853,22 @@ func injectDorisQueryTimeoutHintR80(ctx context.Context, sqlStr string) string {
 				}
 				continue
 			}
+			if ch == '-' && i+1 < len(sqlStr) && sqlStr[i+1] == '-' {
+				inLineComment = true
+				i++
+				continue
+			}
+			if ch == '/' && i+1 < len(sqlStr) && sqlStr[i+1] == '*' {
+				inBlockComment = true
+				i++
+				continue
+			}
 			if ch == '\'' {
 				inSingle = true
+				continue
+			}
+			if ch == '"' {
+				inDouble = true
 				continue
 			}
 			if ch == '`' {

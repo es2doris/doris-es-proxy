@@ -1507,28 +1507,6 @@ func extractTSDBTypedDimensionsFromDoc(idx *IndexSchema, doc map[string]any) ([]
 	return out, nil
 }
 
-// ExtractTSDBDimensionKeyMap extracts the canonical dimension map (e.g. `{"city": "Amsterdam", "name": "NEMO"}`)
-// for a document in `index.mode: time_series`, used for `__tsid_key` and `time_series` aggregation bucket keys.
-func ExtractTSDBDimensionKeyMap(idx *IndexSchema, doc map[string]any) (map[string]any, error) {
-	dims, err := extractTSDBTypedDimensionsFromDoc(idx, doc)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]any, len(dims))
-	for _, d := range dims {
-		if existing, had := out[d.name]; had {
-			if sl, isS := existing.([]any); isS {
-				out[d.name] = append(sl, d.typedVal)
-			} else {
-				out[d.name] = []any{existing, d.typedVal}
-			}
-		} else {
-			out[d.name] = d.typedVal
-		}
-	}
-	return out, nil
-}
-
 func tsidBindingForTSDB() FieldBinding {
 	return FieldBinding{
 		ESFieldPath: "_tsid",
@@ -2126,11 +2104,6 @@ func (e *StructuredParseError) Error() string {
 		return fmt.Sprintf("%s: %s: %s", e.ErrType, e.Reason, e.CausedByReason)
 	}
 	return fmt.Sprintf("%s: %s", e.ErrType, e.Reason)
-}
-
-// CausedBy returns ES `caused_by` error metadata (`type`, `reason`) for bulk/index error envelopes.
-func (e *StructuredParseError) CausedBy() (errType, reason string) {
-	return e.CausedByType, e.CausedByReason
 }
 
 func newDateNanosStructuredError(fieldPath, causedReason string) error {

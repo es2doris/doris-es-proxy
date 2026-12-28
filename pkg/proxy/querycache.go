@@ -436,6 +436,9 @@ func (s *Server) appendAuthPrincipalToCacheKeyLockedR65(h hash.Hash, httpReq *ht
 	ctxPrincipal := securityPrincipalFromRequestR67(httpReq)
 	if authHdr == "" && runAs == "" && ctxPrincipal == nil {
 		_, _ = h.Write([]byte("auth:anon;"))
+		if reqTarget := requestedRawTargetFromHTTPRequestR71(httpReq); reqTarget != "" {
+			_, _ = fmt.Fprintf(h, "rt=%s|", reqTarget)
+		}
 		return
 	}
 	if ctxPrincipal != nil {
@@ -504,6 +507,9 @@ func (s *Server) appendAuthPrincipalToCacheKeyLockedR65(h hash.Hash, httpReq *ht
 	if saAuthorized := isSearchAppAuthorizedCtxR68(httpReq); saAuthorized {
 		_, _ = fmt.Fprintf(h, "sa=%t|sapp=%s|", saAuthorized, searchAppNameFromAuthorizedRequestR76(httpReq))
 	}
+	if reqTarget := requestedRawTargetFromHTTPRequestR71(httpReq); reqTarget != "" {
+		_, _ = fmt.Fprintf(h, "rt=%s|", reqTarget)
+	}
 	_, _ = h.Write([]byte{';'})
 }
 
@@ -519,19 +525,20 @@ func (s *Server) computeAuthPrincipalDigestHexR80(httpReq *http.Request) string 
 		authHdr := strings.TrimSpace(httpReq.Header.Get("Authorization"))
 		runAs := strings.TrimSpace(httpReq.Header.Get("es-security-runas-user"))
 		ctxPrincipal := securityPrincipalFromRequestR67(httpReq)
+		reqTarget := requestedRawTargetFromHTTPRequestR71(httpReq)
 		if ctxPrincipal == nil {
-			memoKey = "hdr:" + authHdr + "\x00" + runAs + "\x00" + searchAppNameFromAuthorizedRequestR76(httpReq)
+			memoKey = "hdr:" + authHdr + "\x00" + runAs + "\x00" + searchAppNameFromAuthorizedRequestR76(httpReq) + "\x00" + reqTarget
 			if isSearchAppAuthorizedCtxR68(httpReq) {
 				memoKey += "|sa"
 			}
 		} else if ctxPrincipal.hasRoleDescriptors || len(ctxPrincipal.roleDescriptors) > 0 {
 			canMemo = false
 		} else {
-			memoKey = fmt.Sprintf("ctx:%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s\x00%s\x00%t\x00%s",
+			memoKey = fmt.Sprintf("ctx:%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s\x00%s\x00%t\x00%s\x00%s",
 				authHdr, runAs, ctxPrincipal.username, ctxPrincipal.authType,
 				ctxPrincipal.isStaticAdmin, ctxPrincipal.isServiceToken,
 				strings.Join(ctxPrincipal.roles, "\x1f"), ctxPrincipal.apiKeyID,
-				isSearchAppAuthorizedCtxR68(httpReq), searchAppNameFromAuthorizedRequestR76(httpReq))
+				isSearchAppAuthorizedCtxR68(httpReq), searchAppNameFromAuthorizedRequestR76(httpReq), reqTarget)
 		}
 	}
 	if canMemo {

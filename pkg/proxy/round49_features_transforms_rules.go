@@ -4422,6 +4422,19 @@ func (s *Server) requestPrincipalAndConfiguredR67(r *http.Request) (*securityPri
 	return dp, configured, 0, ""
 }
 
+func principalIdentityKeyR96(p *securityPrincipalR67) string {
+	if p == nil {
+		return ""
+	}
+	if p.apiKeyID != "" {
+		return "api_key:" + p.apiKeyID
+	}
+	if p.isServiceToken {
+		return "svc:" + p.username
+	}
+	return "user:" + p.username
+}
+
 func (s *Server) requestPrincipalIdentityR67(r *http.Request) (string, bool) {
 	p, _, _, _ := s.requestPrincipalAndConfiguredR67(r)
 	if p == nil {
@@ -4430,7 +4443,7 @@ func (s *Server) requestPrincipalIdentityR67(r *http.Request) (string, bool) {
 	s.mu.RLock()
 	isSuper := s.principalIsSuperuserLockedR67(p)
 	s.mu.RUnlock()
-	return p.username, isSuper
+	return principalIdentityKeyR96(p), isSuper
 }
 
 func (s *Server) principalHasClusterPrivLockedR67(p *securityPrincipalR67, needed ...string) bool {

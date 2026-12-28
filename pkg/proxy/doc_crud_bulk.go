@@ -4439,6 +4439,15 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	var items []map[string]any
 	hasErrors := false
 	pendingSeqPersist := make(map[string]int64)
+	bulkSeqCursorByIndex := make(map[string]int64)
+	bulkSeqRemainingByIndex := make(map[string]int64)
+	bulkOpCountByIndex := make(map[string]int64, len(ops))
+	for _, preOp := range ops {
+		if preOp.Index != "" {
+			bulkOpCountByIndex[preOp.Index]++
+		}
+	}
+	var pendingUnrefreshedOps []unrefreshedDocBatchEntryR96
 	bulkRBACCache := make(map[[3]string]bool)
 	bulkDLSCache := make(map[[3]string]*esast.Query)
 
@@ -5487,7 +5496,24 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			recordIndexDocTypeStatsRound61(s, targetIndex, effBulkDocType, deleted)
 		}
 
-		opSeqNo, nextSeqPersist := s.allocIndexSeqNoInMemory(targetIndex)
+		var opSeqNo, nextSeqPersist int64
+		if rem := bulkSeqRemainingByIndex[targetIndex]; rem > 0 {
+			opSeqNo = bulkSeqCursorByIndex[targetIndex]
+			bulkSeqCursorByIndex[targetIndex] = opSeqNo + 1
+			bulkSeqRemainingByIndex[targetIndex] = rem - 1
+			nextSeqPersist = opSeqNo + 1
+		} else {
+			reserve := bulkOpCountByIndex[targetIndex]
+			if reserve <= 0 {
+				reserve = 1
+			}
+			// Also cover alias-resolved ops where op.Index != targetIndex.
+			startSeq, totalNext := s.allocIndexSeqNoBatchR96(targetIndex, reserve)
+			opSeqNo = startSeq
+			bulkSeqCursorByIndex[targetIndex] = startSeq + 1
+			bulkSeqRemainingByIndex[targetIndex] = reserve - 1
+			nextSeqPersist = totalNext
+		}
 		pendingSeqPersist[targetIndex] = nextSeqPersist
 		initHit, wasInitialLive := initialExistingByIndex[targetIndex][op.ID]
 		rtForShard := effRouting
@@ -5495,7 +5521,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			rtForShard = initHit.Routing
 		}
 		docShard := s.shardForDocRoutingRound60(targetIndex, op.ID, rtForShard)
-		s.recordPreMutationUnrefreshedState(targetIndex, docShard, op.ID, wasInitialLive, &initHit, syncRefresh)
+		pendingUnrefreshedOps = append(pendingUnrefreshedOps, unrefreshedDocBatchEntryR96{
+			indexName:     targetIndex,
+			shard:         docShard,
+			docID:         op.ID,
+			existedBefore: wasInitialLive,
+			prevHit:       initHit,
+			refreshedNow:  syncRefresh,
+		})
 		if syncRefresh {
 			refreshedIndicesInBatch[targetIndex] = true
 		}
@@ -5651,6 +5684,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if len(pendingUnrefreshedOps) > 0 {
+		s.recordPreMutationUnrefreshedBatchR96(pendingUnrefreshedOps)
+	}
 	bulkTouchedIdxSet := make(map[string]struct{}, len(schemaByTable)+len(pendingSeqPersist))
 	tableByIndex := make(map[string]string, len(schemaByTable))
 	for _, sc := range schemaByTable {
@@ -5865,15 +5901,28 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		s.applyBulkMetaBatchR71(filteredPendingRouting, batchEntries)
+		tsdbOps := make([]tsdbTombstoneBatchOpR96, 0)
+		isTSDBByIdx := make(map[string]bool, len(schemaByTable))
+		for _, sc := range schemaByTable {
+			if sc != nil && sc.IndexName != "" && sc.IndexMode == "time_series" {
+				isTSDBByIdx[sc.IndexName] = true
+			}
+		}
 		for _, mo := range filteredMetaOps {
-			if mo.deleted {
-				s.recordTSDBTombstoneVersionR63(mo.indexName, mo.docID, mo.ver)
-			} else {
-				s.clearTSDBTombstoneVersionR63(mo.indexName, mo.docID)
+			if isTSDBByIdx[mo.indexName] {
+				tsdbOps = append(tsdbOps, tsdbTombstoneBatchOpR96{
+					indexName: mo.indexName,
+					docID:     mo.docID,
+					ver:       mo.ver,
+					deleted:   mo.deleted,
+				})
 			}
 			if mo.overwrittenSrc != nil {
 				s.recordUnmergedOverwrittenSourceR66(mo.indexName, mo.overwrittenSrc)
 			}
+		}
+		if len(tsdbOps) > 0 {
+			s.applyTSDBTombstoneBatchR96(tsdbOps)
 		}
 	}
 	for idxName, nextSeq := range pendingSeqPersist {

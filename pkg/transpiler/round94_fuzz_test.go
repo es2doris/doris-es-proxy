@@ -57,8 +57,5 @@ func FuzzRound94_ArrayConstructorsRangeExplodeAndWhitespacePhrase(f *testing.F) 
 				t.Fatalf("invalid IPv6 CIDR bounds for %q: [%q, %q]", cidr, startHex, endHex)
 			}
 		}
-		if where, ok := BuildIPv6PrefixMaskWhereSQL("`f__ip`", cidr); ok && !strings.Contains(where, "IS NOT NULL") {
-			t.Fatalf("BuildIPv6PrefixMaskWhereSQL(%q) missing IS NOT NULL: %q", cidr, where)
-		}
 	})
 }

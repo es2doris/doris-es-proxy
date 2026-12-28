@@ -387,7 +387,7 @@ func TestRound73_Security_CryptoIDsQuotasAndKeepAliveLimits(t *testing.T) {
 		pid := fmt.Sprintf("quota_pit_%d", i)
 		s.pits[pid] = &pitContextEntry{
 			ID:             pid,
-			OwnerPrincipal: "alice",
+			OwnerPrincipal: "user:alice",
 			ExpiresAt:      time.Now().Add(time.Minute),
 		}
 	}

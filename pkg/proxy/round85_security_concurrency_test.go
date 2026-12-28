@@ -161,8 +161,8 @@ func TestRound85_Security_TasksCommaRBACHealthReportAndStoreCaps(t *testing.T) {
 
 	reg := srv.getTaskRegistry()
 	reg.mu.Lock()
-	reg.tasks["node:1"] = &taskEntry{id: 1, action: "a", description: "alice task", ownerUsername: "alice", completed: true, response: map[string]any{"ok": true}}
-	reg.tasks["node:2"] = &taskEntry{id: 2, action: "b", description: "bob task", ownerUsername: "bob", completed: true, response: map[string]any{"secret": "bob-only"}}
+	reg.tasks["node:1"] = &taskEntry{id: 1, action: "a", description: "alice task", ownerUsername: "user:alice", completed: true, response: map[string]any{"ok": true}}
+	reg.tasks["node:2"] = &taskEntry{id: 2, action: "b", description: "bob task", ownerUsername: "user:bob", completed: true, response: map[string]any{"secret": "bob-only"}}
 	reg.mu.Unlock()
 
 	aliceReq := httptest.NewRequest(http.MethodPost, "/.tasks/_search", nil)

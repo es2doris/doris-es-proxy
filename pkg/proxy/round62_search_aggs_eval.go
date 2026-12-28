@@ -2784,7 +2784,20 @@ func stepAutoDateCandMillisR62Search(epochMs int64, cand autoDateIntervalR62Sear
 	if loc != time.UTC && cand.fixedMs >= 86400000 && cand.fixedMs%86400000 == 0 {
 		t := time.UnixMilli(epochMs).In(loc)
 		days := int(cand.fixedMs / 86400000)
-		return time.Date(t.Year(), t.Month(), t.Day()+days, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc).UnixMilli()
+		nxt := time.Date(t.Year(), t.Month(), t.Day()+days, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc).UnixMilli()
+		if nxt > epochMs {
+			return nxt
+		}
+		return epochMs + cand.fixedMs
+	}
+	if loc != time.UTC && cand.fixedMs >= 3600000 && cand.fixedMs%3600000 == 0 {
+		t := time.UnixMilli(epochMs).In(loc)
+		hours := int(cand.fixedMs / 3600000)
+		nxt := time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+hours, t.Minute(), t.Second(), t.Nanosecond(), loc).UnixMilli()
+		if nxt > epochMs {
+			return nxt
+		}
+		return epochMs + cand.fixedMs
 	}
 	return epochMs + cand.fixedMs
 }
@@ -2796,6 +2809,18 @@ func countAutoDateCandBucketsR62Search(minTS, maxTS int64, cand autoDateInterval
 		return 1
 	}
 	if cand.fixedMs > 0 {
+		if loc != nil && loc != time.UTC && cand.fixedMs >= 3600000 && cand.fixedMs%3600000 == 0 && (lastB-firstB)/cand.fixedMs <= 5000 {
+			cnt := int64(1)
+			for cur := firstB; cur < lastB; {
+				nxt := stepAutoDateCandMillisR62Search(cur, cand, loc)
+				if nxt <= cur {
+					break
+				}
+				cnt++
+				cur = nxt
+			}
+			return cnt
+		}
 		return (lastB-firstB)/cand.fixedMs + 1
 	}
 	t1 := time.UnixMilli(firstB).In(loc)

@@ -51,7 +51,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.51.0"
+var version = "v0.52.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -91,15 +91,16 @@ func envDurationOrDefault(key string, fallback time.Duration) time.Duration {
 }
 
 func redactDSN(dsn string) string {
-	atIdx := strings.LastIndexByte(dsn, '@')
+	clean := strings.NewReplacer("\r", "", "\n", "").Replace(dsn)
+	atIdx := strings.LastIndexByte(clean, '@')
 	if atIdx <= 0 {
-		return dsn
+		return clean
 	}
-	colonIdx := strings.IndexByte(dsn[:atIdx], ':')
+	colonIdx := strings.IndexByte(clean[:atIdx], ':')
 	if colonIdx < 0 || colonIdx+1 == atIdx {
-		return dsn
+		return clean
 	}
-	return dsn[:colonIdx+1] + "***" + dsn[atIdx:]
+	return clean[:colonIdx+1] + "***" + clean[atIdx:]
 }
 
 func redactURLCredentials(rawURL string) string {
@@ -424,6 +425,8 @@ func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		case "version", "--version", "-v":
 			_, _ = fmt.Fprintf(stdout, "doris-es-proxy %s\n", version)
 			return nil
+		case "serve":
+			return runServerErr(ctx, args[1:], stderr, listenFn)
 		case "transpile":
 			return runTranspileSubcommandErr(args[1:], stdin, stdout, stderr)
 		case "ddl":
@@ -687,6 +690,9 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional argument(s): %q (known subcommands: serve, version, transpile, ddl, doctor, probe, migrate-schema, sleep)", strings.Join(fs.Args(), " "))
 	}
 	explicitFlags := make(map[string]bool)
 	fs.Visit(func(fl *flag.Flag) {
@@ -1039,6 +1045,10 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	normFormat := strings.ToLower(strings.TrimSpace(*format))
+	if normFormat != "" && normFormat != "sql" && normFormat != "json" {
+		return fmt.Errorf("invalid --format %q: must be sql or json", *format)
+	}
 	ddlOpts, transpileANNMode, allowANNPushdown, err := ddlFlags.buildDDLOptions(false)
 	if err != nil {
 		return err
@@ -1103,10 +1113,10 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 	normHitsSQL := proxy.NormalizeDorisSQL(plan.HitsSQL)
 	normAggsSQL := proxy.NormalizeDorisSQL(plan.AggsSQL)
 
-	if strings.EqualFold(*format, "json") {
+	if normFormat == "json" {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(map[string]any{
+		return enc.Encode(map[string]any{
 			"index":               *indexName,
 			"doris_database":      idxSchema.DorisDB,
 			"doris_table":         idxSchema.DorisTable,
@@ -1116,7 +1126,6 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 			"aggs_sql":            plan.AggsSQL,
 			"aggs_sql_normalized": normAggsSQL,
 		})
-		return nil
 	}
 
 	if normHitsSQL != "" {
@@ -1187,6 +1196,10 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 	dorisDB := fs.String("doris-db", envOrDefault("DORIS_DB", "es_compat"), "Target Apache Doris database name")
 	dorisBEScheme := fs.String("doris-be-scheme", envOrDefault("DORIS_BE_SCHEME", ""), "Optional Apache Doris BE HTTP scheme override (http or https; env: DORIS_BE_SCHEME)")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	normBEScheme, err := normalizeBESchemeCLI(*dorisBEScheme)
+	if err != nil {
 		return err
 	}
 	if stdout == nil {
@@ -1266,7 +1279,7 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 						failures = append(failures, fmt.Sprintf("no alive Doris backends (0/%d alive)", len(nodes)))
 					} else {
 						_, _ = fmt.Fprintf(stdout, "OK (%d/%d alive)\n", aliveBEs, len(nodes))
-						if beHTTPMsg := checkDoctorBEHTTP(ctx, *dorisHTTP, *dorisBEScheme, nodes); beHTTPMsg != "" {
+						if beHTTPMsg := checkDoctorBEHTTP(ctx, *dorisHTTP, normBEScheme, nodes); beHTTPMsg != "" {
 							_, _ = fmt.Fprintf(stdout, "     BE HTTP check: %s\n", beHTTPMsg)
 						}
 					}

@@ -404,8 +404,6 @@ func TestRound80TopF_SurgicalUncoveredTranspilerBlocks(t *testing.T) {
 		},
 	}, nil)
 
-	_, _ = BuildIPv6PrefixMaskWhereSQL("col", "not-a-cidr")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("col", "2001:db8::1/128")
 	_, _, _ = trJoin.resolveBM25FieldParamsR63("_id", schema.FieldBinding{})
 
 	if h, err := newHDRDoubleHistogram(0, []float64{1e30}); err == nil && h != nil {

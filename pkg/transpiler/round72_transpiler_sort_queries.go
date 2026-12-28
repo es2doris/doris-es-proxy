@@ -402,7 +402,7 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 		case "sum":
 			return "array_sum"
 		case "median":
-			return "array_median"
+			return "__median__"
 		case "max":
 			return "array_max"
 		case "min":
@@ -415,6 +415,15 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 		}
 	}
 	fn := resolveArraySortFn()
+	applyArraySortFn := func(arrExpr string) string {
+		if fn == "__median__" {
+			if effType == "ip" || b.ESType == "ip" || effType == "version" || b.ESType == "version" {
+				return sqlArrayMedianStringExprR96(arrExpr)
+			}
+			return sqlArrayMedianExprR96(arrExpr)
+		}
+		return fmt.Sprintf("%s(%s)", fn, arrExpr)
+	}
 	sortElemTransform := func(valExpr string) (expr, nullExpr string, isNumeric bool) {
 		if effType == "ip" || b.ESType == "ip" {
 			return sqlCanonicalIPHexExpr(valExpr), "", false
@@ -442,7 +451,7 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 			if effDT == schema.DorisDouble {
 				return fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", valExpr), "TRY_CAST(NULL AS DOUBLE)", true
 			}
-		case "array_avg", "array_sum", "array_median":
+		case "array_avg", "array_sum", "__median__":
 			if effDT == schema.DorisBigInt || effDT == schema.DorisInt {
 				return fmt.Sprintf("TRY_CAST(%s AS BIGINT)", valExpr), "TRY_CAST(NULL AS BIGINT)", true
 			}
@@ -453,9 +462,9 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 	formatArraySortExpr := func(arrRef string) string {
 		elemExpr, _, _ := sortElemTransform("_x")
 		if elemExpr == "_x" {
-			return fmt.Sprintf("%s(%s)", fn, arrRef)
+			return applyArraySortFn(arrRef)
 		}
-		return fmt.Sprintf("%s(array_map(_x -> %s, %s))", fn, elemExpr, arrRef)
+		return applyArraySortFn(fmt.Sprintf("array_map(_x -> %s, %s)", elemExpr, arrRef))
 	}
 	// Emit one flat array_map (fusing ancestor filter, leaf filter, and element cast/transform)
 	// so Doris 4.1.3 BE never evaluates a nested lambda inside formatArraySortExpr.
@@ -467,7 +476,7 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 		rawVal := fmt.Sprintf("json_extract_string(_el, %s)", quoteStr(relPath))
 		elemExpr, nullExpr, isNumeric := sortElemTransform(rawVal)
 		if leafCond == "" && len(ancChecks) == 0 {
-			return fmt.Sprintf("%s(array_map(_el -> %s, %s))", fn, elemExpr, safeArr)
+			return applyArraySortFn(fmt.Sprintf("array_map(_el -> %s, %s)", elemExpr, safeArr))
 		}
 		params := []string{"_el"}
 		args := []string{safeArr}
@@ -487,11 +496,11 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 		}
 		condExpr := strings.Join(elemConds, " AND ")
 		if isNumeric {
-			return fmt.Sprintf("%s(array_map(%s -> IF((%s), %s, %s), %s))",
-				fn, paramSig, condExpr, elemExpr, nullExpr, strings.Join(args, ", "))
+			return applyArraySortFn(fmt.Sprintf("array_map(%s -> IF((%s), %s, %s), %s)",
+				paramSig, condExpr, elemExpr, nullExpr, strings.Join(args, ", ")))
 		}
-		return fmt.Sprintf("%s(ARRAY_REMOVE(array_map(%s -> IF((%s), %s, '__DORIS_NESTED_SKIP__'), %s), '__DORIS_NESTED_SKIP__'))",
-			fn, paramSig, condExpr, elemExpr, strings.Join(args, ", "))
+		return applyArraySortFn(fmt.Sprintf("ARRAY_REMOVE(array_map(%s -> IF((%s), %s, '__DORIS_NESTED_SKIP__'), %s), '__DORIS_NESTED_SKIP__')",
+			paramSig, condExpr, elemExpr, strings.Join(args, ", ")))
 	}
 	switch b.Kind {
 	case schema.StoragePromotedArray:

@@ -507,15 +507,22 @@ type persistedIndexSeqState struct {
 }
 
 func (s *Server) allocIndexSeqNoInMemory(indexName string) (seq int64, nextToPersist int64) {
+	return s.allocIndexSeqNoBatchR96(indexName, 1)
+}
+
+func (s *Server) allocIndexSeqNoBatchR96(indexName string, count int64) (startSeq int64, nextToPersist int64) {
+	if count <= 0 {
+		count = 1
+	}
 	s.mu.Lock()
 	if s.indexNextSeqNo == nil {
 		s.indexNextSeqNo = make(map[string]int64)
 	}
-	seq = s.indexNextSeqNo[indexName]
-	s.indexNextSeqNo[indexName] = seq + 1
-	nextToPersist = seq + 1
+	startSeq = s.indexNextSeqNo[indexName]
+	nextToPersist = startSeq + count
+	s.indexNextSeqNo[indexName] = nextToPersist
 	s.mu.Unlock()
-	return seq, nextToPersist
+	return startSeq, nextToPersist
 }
 
 const defaultSeqStateFlushIntervalR69 = 2 * time.Second
@@ -947,6 +954,87 @@ func (s *Server) isIndexRefreshDisabled(indexName string) bool {
 type unrefreshedDocState struct {
 	existedBefore bool
 	prevHit       HitRow
+}
+
+type unrefreshedDocBatchEntryR96 struct {
+	indexName     string
+	shard         int
+	docID         string
+	existedBefore bool
+	prevHit       HitRow
+	refreshedNow  bool
+}
+
+func (s *Server) recordPreMutationUnrefreshedBatchR96(entries []unrefreshedDocBatchEntryR96) {
+	if s == nil || len(entries) == 0 {
+		return
+	}
+	refreshedShards := make(map[string]map[int]struct{})
+	var buffered []unrefreshedDocBatchEntryR96
+	for i := range entries {
+		e := entries[i]
+		if e.indexName == "" || e.docID == "" {
+			continue
+		}
+		if e.refreshedNow {
+			if refreshedShards[e.indexName] == nil {
+				refreshedShards[e.indexName] = make(map[int]struct{})
+			}
+			refreshedShards[e.indexName][e.shard] = struct{}{}
+			continue
+		}
+		buffered = append(buffered, e)
+	}
+	for idxName, shards := range refreshedShards {
+		for sh := range shards {
+			s.refreshIndexShardRound60(idxName, sh)
+		}
+	}
+	if len(buffered) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unrefreshedDocs == nil {
+		s.unrefreshedDocs = make(map[string]map[int]map[string]unrefreshedDocState)
+	}
+	for i := range buffered {
+		e := buffered[i]
+		if s.indexCustomSettings == nil || !isRefreshDisabledSettingMapR96(s.indexCustomSettings[e.indexName]) {
+			continue
+		}
+		if countTotalUnrefreshedDocsLockedR62Admin(s.unrefreshedDocs) >= maxUnrefreshedDocsTotalR62Admin {
+			s.unrefreshedDocs = make(map[string]map[int]map[string]unrefreshedDocState)
+		}
+		if s.unrefreshedDocs[e.indexName] == nil {
+			s.unrefreshedDocs[e.indexName] = make(map[int]map[string]unrefreshedDocState)
+		}
+		if s.unrefreshedDocs[e.indexName][e.shard] == nil {
+			s.unrefreshedDocs[e.indexName][e.shard] = make(map[string]unrefreshedDocState)
+		}
+		if _, alreadyBuffered := s.unrefreshedDocs[e.indexName][e.shard][e.docID]; alreadyBuffered {
+			continue
+		}
+		var st unrefreshedDocState
+		st.existedBefore = e.existedBefore
+		if e.existedBefore {
+			st.prevHit = e.prevHit
+			st.prevHit.Index = e.indexName
+		}
+		s.unrefreshedDocs[e.indexName][e.shard][e.docID] = st
+	}
+}
+
+func isRefreshDisabledSettingMapR96(cs map[string]any) bool {
+	if cs == nil {
+		return false
+	}
+	v, ok := cs["index.refresh_interval"]
+	if !ok || v == nil {
+		return false
+	}
+	sv := strings.TrimSpace(fmt.Sprintf("%v", v))
+	return sv == "-1" || sv == "-1s" || sv == "-1ms"
 }
 
 func (s *Server) recordPreMutationUnrefreshedState(indexName string, shard int, docID string, existedBefore bool, prevHit *HitRow, refreshedNow bool) {
@@ -3900,7 +3988,6 @@ func (s *Server) handleClusterStatsRound60(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	_, _, _, _ = readRuntimeMemStatsLockFreeR71()
 	esVer := s.effectiveClusterESVersionNumber(r)
 
 	nodeCnt := 1

@@ -19,6 +19,7 @@ package analysis
 
 import (
 	"testing"
+	"unicode/utf8"
 )
 
 func FuzzRound91_WordDelimiterGraphBitmaskAndLuceneCaseSensitiveWildcard(f *testing.F) {
@@ -28,12 +29,18 @@ func FuzzRound91_WordDelimiterGraphBitmaskAndLuceneCaseSensitiveWildcard(f *test
 	f.Add("αβγ-ΔΕΖ", "βγ", false, false)
 	f.Add("Ｈｅｌｌｏ　Ｗｏｒｌｄ\u0301\u093c", "hello", true, false)
 	f.Add("café\u0301\u064e\u3099", "cafe", false, true)
+	f.Add("İıßﬀﬁﬂﬃﬄ\u0301", "ss", true, true)
+	f.Add("Σίσυφοςİ-ŉǅ", "σ", false, true)
 
-	f.Fuzz(func(_ *testing.T, input, pattern string, flagA, flagB bool) {
+	f.Fuzz(func(t *testing.T, input, pattern string, flagA, flagB bool) {
 		if len(input) > 256 || len(pattern) > 128 {
 			return
 		}
-		_, _ = foldASCII(input)
+		validIn := utf8.ValidString(input)
+		folded, _ := foldASCII(input)
+		if validIn && !utf8.ValidString(folded) {
+			t.Fatalf("foldASCII produced invalid UTF-8 for valid input %q: %q", input, folded)
+		}
 		if wd, err := buildTokenFilter("wdg", "word_delimiter_graph", map[string]any{
 			"generate_word_parts":   flagA,
 			"generate_number_parts": flagB,
@@ -44,13 +51,35 @@ func FuzzRound91_WordDelimiterGraphBitmaskAndLuceneCaseSensitiveWildcard(f *test
 			"split_on_numerics":     flagB,
 			"preserve_original":     !flagA,
 		}, false, filterBuildContext{}); err == nil && wd != nil {
-			_, _ = wd.apply([]Token{{Term: input}}, newTokenStreamBudget(1024))
+			toks, _ := wd.apply([]Token{{Term: input}}, newTokenStreamBudget(1024))
+			if len(toks) > 1024 {
+				t.Fatalf("word_delimiter_graph exceeded token budget: %d", len(toks))
+			}
+			for _, tok := range toks {
+				if validIn && !utf8.ValidString(tok.Term) {
+					t.Fatalf("word_delimiter_graph produced invalid UTF-8 token %q from %q", tok.Term, input)
+				}
+				if len(tok.Term) > 4096 {
+					t.Fatalf("word_delimiter_graph produced unbounded token length %d from %q", len(tok.Term), input)
+				}
+			}
 		}
 		if km, err := buildTokenFilter("km", "keyword_marker", map[string]any{
 			"keywords_pattern": pattern,
 			"ignore_case":      flagA,
 		}, false, filterBuildContext{}); err == nil && km != nil {
-			_, _ = km.apply([]Token{{Term: input}}, newTokenStreamBudget(1024))
+			toks, _ := km.apply([]Token{{Term: input}}, newTokenStreamBudget(1024))
+			if len(toks) > 1024 {
+				t.Fatalf("keyword_marker exceeded token budget: %d", len(toks))
+			}
+			for _, tok := range toks {
+				if validIn && !utf8.ValidString(tok.Term) {
+					t.Fatalf("keyword_marker produced invalid UTF-8 token %q from %q", tok.Term, input)
+				}
+				if len(tok.Term) > 4096 {
+					t.Fatalf("keyword_marker produced unbounded token length %d from %q", len(tok.Term), input)
+				}
+			}
 		}
 	})
 }

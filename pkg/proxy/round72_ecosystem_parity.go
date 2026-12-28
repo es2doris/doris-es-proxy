@@ -1672,6 +1672,9 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 		for _, bc := range perGroupMeta.byCols {
 			idx, ok := colIdx[bc]
 			if !ok {
+				idx, ok = colIdx[unquoteESQLIdent(bc)]
+			}
+			if !ok {
 				allFound = false
 				break
 			}
@@ -1704,7 +1707,21 @@ func (s *Server) handleOpenSearchPPLPluginR72(w http.ResponseWriter, r *http.Req
 			vals = sliced
 		}
 	}
-	if perGroupMeta.hasPostHead {
+	if len(perGroupMeta.postHeads) > 0 {
+		for _, hop := range perGroupMeta.postHeads {
+			off := int(hop.offset)
+			if off >= len(vals) {
+				vals = []any{}
+				break
+			}
+			if off > 0 {
+				vals = vals[off:]
+			}
+			if int64(len(vals)) > hop.limit {
+				vals = vals[:hop.limit]
+			}
+		}
+	} else if perGroupMeta.hasPostHead {
 		off := int(perGroupMeta.postHeadOffset)
 		if off >= len(vals) {
 			vals = []any{}
@@ -2481,12 +2498,18 @@ func translatePPLFillNullStageR75(rest string) (string, error) {
 	return "", fmt.Errorf("unsupported PPL fillnull syntax [%s]", trimmed)
 }
 
+type pplHeadOp struct {
+	limit  int64
+	offset int64
+}
+
 type pplPerGroupLimitR94 struct {
 	limit          int
 	byCols         []string
 	hasPostHead    bool
 	postHeadLimit  int64
 	postHeadOffset int64
+	postHeads      []pplHeadOp
 }
 
 func translateOpenSearchPPLToESQLWithMetaR94(ppl string) (string, pplPerGroupLimitR94, error) {
@@ -2494,9 +2517,9 @@ func translateOpenSearchPPLToESQLWithMetaR94(ppl string) (string, pplPerGroupLim
 	if err != nil {
 		return "", pplPerGroupLimitR94{}, err
 	}
-	// Detect grouped `top/rare [N] <fields> by <group_fields>` and any trailing `head` stage.
+	// Detect grouped `top/rare [N] <fields> by <group_fields>` and any trailing `head` stage(s).
 	// translatePPLTopRareStageR74 omits global LIMIT when len(byCols) > 0; move any subsequent
-	// HEAD limit/offset into meta so per-group slicing runs strictly before post-group HEAD.
+	// HEAD limit/offset ops into meta so per-group slicing runs strictly before ordered post-group HEADs.
 	stages := splitESQLTopLevel(strings.TrimSpace(ppl), '|')
 	var meta pplPerGroupLimitR94
 	topGroupIdx := -1
@@ -2537,15 +2560,17 @@ func translateOpenSearchPPLToESQLWithMetaR94(ppl string) (string, pplPerGroupLim
 			meta.hasPostHead = true
 			meta.postHeadLimit = lim
 			meta.postHeadOffset = off
+			meta.postHeads = append(meta.postHeads, pplHeadOp{limit: lim, offset: off})
 			postHeadIdx = i
 		}
 	}
-	if meta.hasPostHead && postHeadIdx > topGroupIdx {
+	if len(meta.postHeads) > 0 && postHeadIdx > topGroupIdx {
 		outStages := splitESQLTopLevel(esqlQuery, '|')
-		for i := len(outStages) - 1; i >= 0; i-- {
+		removed := 0
+		for i := len(outStages) - 1; i >= 0 && removed < len(meta.postHeads); i-- {
 			if strings.HasPrefix(asciiUpperSQLR89(strings.TrimSpace(outStages[i])), "LIMIT ") {
 				outStages = append(outStages[:i], outStages[i+1:]...)
-				break
+				removed++
 			}
 		}
 		esqlQuery = strings.Join(outStages, " | ")
@@ -2583,6 +2608,9 @@ func parsePPLTopRareFieldsR94(rest string) (targetFields, byCols []string, limit
 	addParts(fieldPart, &targetFields)
 	if strings.TrimSpace(byPart) != "" {
 		addParts(byPart, &byCols)
+		for i, bc := range byCols {
+			byCols[i] = unquoteESQLIdent(bc)
+		}
 	}
 	if len(targetFields) == 0 && len(byCols) == 0 {
 		return nil, nil, 0, fmt.Errorf("PPL top/rare command requires at least one field")

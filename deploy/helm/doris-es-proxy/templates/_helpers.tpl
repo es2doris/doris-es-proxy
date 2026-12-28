@@ -53,3 +53,36 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- default "default" .Values.serviceAccount.name -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+Validate a single http:// or https:// URL and emit its numeric TCP port.
+Usage: include "doris-es-proxy.validateHTTPURLPort" (dict "label" "shadow.esURL" "url" $raw)
+*/ -}}
+{{- define "doris-es-proxy.validateHTTPURLPort" -}}
+{{- $label := .label -}}
+{{- $raw := trim (.url | default "") -}}
+{{- $parsed := urlParse $raw -}}
+{{- $scheme := lower ($parsed.scheme | default "") -}}
+{{- if or (and (ne $scheme "http") (ne $scheme "https")) (empty $parsed.host) (hasPrefix ":" $parsed.host) (hasPrefix "[]:" $parsed.host) (eq $parsed.host "[]") -}}
+{{- fail (printf "%s %q must include http:// or https:// scheme and non-empty host" $label $raw) -}}
+{{- end -}}
+{{- if and (not (hasPrefix "[" $parsed.host)) (gt (len (splitList ":" $parsed.host)) 2) -}}
+{{- fail (printf "%s %q contains unbracketed IPv6 literal" $label $raw) -}}
+{{- end -}}
+{{- if hasSuffix ":" $parsed.host -}}
+{{- fail (printf "%s %q has empty port after ':'" $label $raw) -}}
+{{- end -}}
+{{- $portStr := "" -}}
+{{- if and (contains ":" $parsed.host) (not (hasSuffix "]" $parsed.host)) -}}
+{{- $portStr = last (splitList ":" $parsed.host) -}}
+{{- else if eq $scheme "https" -}}
+{{- $portStr = "443" -}}
+{{- else -}}
+{{- $portStr = "80" -}}
+{{- end -}}
+{{- $portNum := int $portStr -}}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" $portStr)) (lt $portNum 1) (gt $portNum 65535) -}}
+{{- fail (printf "%s %q has invalid port %q (expected 1..65535)" $label $raw $portStr) -}}
+{{- end -}}
+{{- printf "%d" $portNum -}}
+{{- end -}}

@@ -547,7 +547,6 @@ func TestRound81Cov_BatchSweepTranspiler(t *testing.T) {
 	_ = TokenizeByAnalyzerWithPositions("hello world", "standard")
 	_, _ = FormatIPPrefixBucketKey("not_ip", 16, false, false)
 	_ = CanonicalIPPrefixSortHex("not_ip")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("`col`", "not_cidr")
 	_, _, _ = parseCIDRBounds("not_cidr")
 	_ = parseUnsignedLongArbitraryRatR63_Helper()
 	_, _, _, _, _ = NormalizeUnsignedLongRangeBoundsExactR63(nil, nil, 0, nil)
@@ -772,7 +771,6 @@ func TestRound81Cov_Wave3TranspilerSweep(t *testing.T) {
 	_, _ = clampFloat64ToInt64RangeBoundR65(-1e30, true)
 	_, _, _ = parseIPv6CIDRHexBounds("10.0.0.0/24")
 	_, _, _ = parseIPv6CIDRHexBounds("not_a_cidr")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("col", "not_a_cidr")
 	_ = formatSemverBoundKey("1.x")
 	_ = queryContainsScript(&esast.Query{
 		FunctionScore: &esast.FunctionScoreQuery{
@@ -1217,8 +1215,6 @@ func TestRound81Cov_Wave6DirectEngineTargets(t *testing.T) {
 	// 8. round61 & round63 helpers: ComputeESVectorScore negative clamps, evalGeoPointPredForFieldWithRelationR63, BuildIPv6PrefixMaskWhereSQL, ParseFloat clamp, EncodeGeotileKey antimeridian
 	_, _ = ComputeESVectorScore([]float64{-128, -128}, []float64{127, 127}, "dot_product", "byte")
 	_, _ = ComputeESVectorScore([]float64{1, 0}, []float64{-1, 0}, "cosine", "float")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("col", "bad_cidr")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("col", "::1/64")
 	_ = tr6.evalGeoPointPredForFieldWithRelationR63("geo_arr", "INTERSECTS", nil, func(latExpr, lonExpr string) string { return latExpr + " > 0" })
 	tr6.Opts.RuntimeMappings["rt_geo"] = esast.FieldProperty{Type: "geo_point"}
 	_ = tr6.evalGeoPointPredForFieldWithRelationR63("rt_geo", "WITHIN", nil, func(latExpr, lonExpr string) string { return latExpr + " > 0" })
@@ -1348,8 +1344,6 @@ func TestRound81Cov_Wave7AllTranspilerClusters(t *testing.T) {
 	_ = tr.resolveDateHistogramBoundFloatPtr(schema.FieldBinding{ESFieldPath: "dt", ESType: "date", Format: "epoch_millis"}, "", "2024-01-01T00:00:00Z")
 
 	// 5. round63_transpiler.go clusters
-	_, _ = BuildIPv6PrefixMaskWhereSQL("c", "1.2.3.4/24")
-	_, _ = BuildIPv6PrefixMaskWhereSQL("c", "::1/64")
 	_ = tr.buildBM25ClauseWithStatsR66("_id", "_id", "c", "", false, 1.2, 0.75, 0.0, "TRUE")
 	_ = buildBM25ClauseFromColAndPatternR63("c", "", false, 1.2, 0.75, 1.0, "TRUE")
 	_, _, _, _, _ = NormalizeUnsignedLongRangeBoundsExactR63("0.5", nil, "0.5", nil)

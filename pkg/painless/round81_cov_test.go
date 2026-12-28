@@ -803,8 +803,8 @@ func TestRound81Cov_BatchSweepPainless(t *testing.T) {
 	_, _ = inspectStartAnchorPainless("")
 	_, _ = inspectEndAnchorPainless("")
 	_ = translateEscapesPainless(`\101\7`)
-	_, _ = evalUUIDZeroArgMethodPainless(".toString()", "not-uuid")
-	_, _ = evalUUIDZeroArgMethodPainless(".toString()", "550e8400-e29b-41d4-a716-446655440000")
+	_ = evalUUIDZeroArgMethodPainless(".toString()", "not-uuid")
+	_ = evalUUIDZeroArgMethodPainless(".toString()", "550e8400-e29b-41d4-a716-446655440000")
 	_, _ = allocMultiDimArrayPainless([]int{2}, false, "int", &evalBudget{steps: MaxPainlessSteps})
 	_, _ = allocMultiDimArrayPainless([]int{2, 2}, false, "int", &evalBudget{steps: MaxPainlessSteps - 1})
 

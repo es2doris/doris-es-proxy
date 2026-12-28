@@ -247,16 +247,6 @@ func TestRound60F21CompileValidateSystemTimeAndCtxGuards(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "Operation [ctx.unknown_top_key] is not supported") {
 			t.Fatalf("expected unknown ctx key rejection in update, got %v", err)
 		}
-
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"_id": "2", "op": "index"}); err == nil || !strings.Contains(err.Error(), "Cannot modify _id") {
-			t.Fatalf("expected ValidateUpdateCtxMutations _id error, got %v", err)
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"_id": "1", "op": "bogus"}); err == nil || !strings.Contains(err.Error(), "Operation [bogus] is not supported") {
-			t.Fatalf("expected ValidateUpdateCtxMutations op error, got %v", err)
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"_id": "1", "unexpected_root": 123}); err == nil {
-			t.Fatalf("expected ValidateUpdateCtxMutations unknown key error")
-		}
 	})
 }
 

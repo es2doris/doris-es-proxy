@@ -50,7 +50,7 @@ func applyJavaRegexSimpleReplacement(re *regexp.Regexp, src, repl string) string
 	}
 	res, err := applyIngestGsubReplacement(re, src, repl)
 	if err != nil {
-		return re.ReplaceAllString(src, repl)
+		return src
 	}
 	return res
 }

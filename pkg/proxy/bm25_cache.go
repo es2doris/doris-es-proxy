@@ -591,7 +591,7 @@ func extractOuterWherePredicateR67(sqlStr string) string {
 	if sqlStr == "" {
 		return ""
 	}
-	upper := strings.ToUpper(sqlStr)
+	upper := asciiUpperSQLR89(sqlStr)
 	inSingle := false
 	inBacktick := false
 	depth := 0
@@ -679,7 +679,7 @@ func isRedundantBM25WhereSegmentR73(seg string) bool {
 		}
 		s = inner
 	}
-	up := strings.ToUpper(strings.Join(strings.Fields(s), " "))
+	up := asciiUpperSQLR89(strings.Join(strings.Fields(s), " "))
 	switch up {
 	case "", "TRUE", "1=1", "1 = 1", "`__DORIS_DELETE_SIGN__` = 0", "`__DORIS_DELETE_SIGN__`=0":
 		return true
@@ -691,7 +691,7 @@ func stripRedundantBM25WhereTermsR73(pred string) string {
 	if isRedundantBM25WhereSegmentR73(pred) {
 		return ""
 	}
-	upper := strings.ToUpper(pred)
+	upper := asciiUpperSQLR89(pred)
 	var kept []string
 	inSingle := false
 	inBacktick := false

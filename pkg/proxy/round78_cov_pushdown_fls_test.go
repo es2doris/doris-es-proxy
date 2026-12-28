@@ -997,8 +997,8 @@ func TestRound78Cov_TasksRegistryEvictionAndACL(t *testing.T) {
 		t.Fatal("plain role should not have monitor privilege")
 	}
 
-	ownedTask := &taskEntry{ownerUsername: "u_plain"}
-	otherTask := &taskEntry{ownerUsername: "someone_else"}
+	ownedTask := &taskEntry{ownerUsername: "user:u_plain"}
+	otherTask := &taskEntry{ownerUsername: "user:someone_else"}
 	if !nilSrv.callerCanAccessTaskR78(reqNoAuth, ownedTask) || !s.callerCanAccessTaskR78(nil, ownedTask) || !s.callerCanAccessTaskR78(reqNoAuth, nil) {
 		t.Fatal("nil guard in callerCanAccessTaskR78 should return true")
 	}

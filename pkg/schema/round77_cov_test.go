@@ -2146,7 +2146,6 @@ func TestRound77Cov_Wave12LowPctSchemaHelpersAndErrors(t *testing.T) {
 	if spe2.Error() != "parse_ex: bad" {
 		t.Fatalf("unexpected Error without CausedBy: %q", spe2.Error())
 	}
-	_, _ = spe.CausedBy()
 	if EscapeDorisDatabaseIdent("") != "es_compat" || EscapeDorisDatabaseIdent("my\x00db") != "mydb" {
 		t.Fatal("unexpected EscapeDorisDatabaseIdent")
 	}
@@ -2226,10 +2225,10 @@ func TestRound77Cov_Wave13Tiny2StmtSchemaHelpers(t *testing.T) {
 	if err := ValidateTSDBRuntimeShadowing(sTS, map[string]esast.FieldProperty{"met": {Type: "long"}}); err == nil {
 		t.Fatal("expected TSDB metric shadowing err")
 	}
-	if km, err := ExtractTSDBDimensionKeyMap(sTS, map[string]any{"dim": []any{"b", "a", "c"}}); err != nil || km["dim"] == nil {
-		t.Fatalf("unexpected ExtractTSDBDimensionKeyMap: %+v err=%v", km, err)
+	if dims, err := extractTSDBTypedDimensionsFromDoc(sTS, map[string]any{"dim": []any{"b", "a", "c"}}); err != nil || len(dims) != 3 {
+		t.Fatalf("unexpected extractTSDBTypedDimensionsFromDoc: %+v err=%v", dims, err)
 	}
-	if _, err := ExtractTSDBDimensionKeyMap(sTS, map[string]any{"dim": map[string]any{"bad": 1}}); err == nil {
+	if _, err := extractTSDBTypedDimensionsFromDoc(sTS, map[string]any{"dim": map[string]any{"bad": 1}}); err == nil {
 		t.Fatal("expected error for map dim")
 	}
 

@@ -240,11 +240,6 @@ func TestRound93CovTopup_Round62And63(t *testing.T) {
 		t.Fatalf("expected non-nil float ptr for date string bound")
 	}
 
-	// round63_transpiler.go: L160-162, L167-169 (BuildIPv6PrefixMaskWhereSQL invalid CIDR)
-	if _, ok := BuildIPv6PrefixMaskWhereSQL("`ip`", "not-a-cidr"); ok {
-		t.Fatalf("expected false for invalid CIDR")
-	}
-
 	// round63_transpiler.go: L353-354 (resolveBM25FieldParamsR63 on _id / _source)
 	isText, _, _ := tr.resolveBM25FieldParamsR63("_id", schema.FieldBinding{DorisType: schema.DorisVarchar})
 	if isText {
