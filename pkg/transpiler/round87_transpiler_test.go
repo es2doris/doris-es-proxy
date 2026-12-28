@@ -92,11 +92,6 @@ func TestRound87_IPPrefixAndAutoPartitionUTC(t *testing.T) {
 		t.Fatalf("expected TRY_CAST(CONV(...)) in ip_prefix keySQL, got %s", keySQL)
 	}
 
-	maskSQL, ok := BuildIPv6PrefixMaskWhereSQL("`f__ip`", "2001:db8::/32")
-	if !ok || !strings.Contains(maskSQL, "TRY_CAST(CONV(") {
-		t.Fatalf("expected TRY_CAST(CONV(...)) in BuildIPv6PrefixMaskWhereSQL, got %s (ok=%v)", maskSQL, ok)
-	}
-
 	sc := schema.CompileIndexSchema("es_compat", "r87_ap", &esast.MappingSpec{
 		Properties: map[string]esast.FieldProperty{"ts": {Type: "date"}},
 	})

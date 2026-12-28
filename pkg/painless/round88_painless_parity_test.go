@@ -139,8 +139,8 @@ func TestRound88Parity_DurationParseAndDateTimeFormatter(t *testing.T) {
 	if got := translateJavaDateTimePatternToGo("ZZZZ"); got != "GMT-07:00" {
 		t.Fatalf("ZZZZ pattern = %q, want GMT-07:00", got)
 	}
-	if got := translateJavaDateTimePatternToGo("n"); got != ".999999999" {
-		t.Fatalf("n pattern = %q, want .999999999", got)
+	if got := translateJavaDateTimePatternToGo("n"); got != painlessFracSecTokenR94(9) {
+		t.Fatalf("n pattern = %q, want %q", got, painlessFracSecTokenR94(9))
 	}
 }
 

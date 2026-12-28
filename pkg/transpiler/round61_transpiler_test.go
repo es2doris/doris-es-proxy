@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/es2doris/doris-es-proxy/pkg/analysis"
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
 )
@@ -439,7 +440,7 @@ func TestRound61_F17_F19_RangeOutOfBoundsDateUUUUIntervalsAndMLT(t *testing.T) {
 	}`), &rule); err != nil {
 		t.Fatalf("unmarshal intervals rule: %v", err)
 	}
-	spans, matched, err := EvaluateIntervalsRuleWithFieldLookup(
+	spans, matched, err := EvaluateIntervalsRuleWithAnalysis(
 		"title",
 		&rule,
 		func(field string) ([]string, string) {
@@ -449,11 +450,13 @@ func TestRound61_F17_F19_RangeOutOfBoundsDateUUUUIntervalsAndMLT(t *testing.T) {
 			return []string{"the big bad x"}, "standard"
 		},
 		nil,
+		analysis.Options{},
+		nil,
 	)
 	if err != nil || matched || len(spans) != 0 {
 		t.Fatalf("expected non-matching subtitle to fail, got matched=%v spans=%v err=%v", matched, spans, err)
 	}
-	spans, matched, err = EvaluateIntervalsRuleWithFieldLookup(
+	spans, matched, err = EvaluateIntervalsRuleWithAnalysis(
 		"title",
 		&rule,
 		func(field string) ([]string, string) {
@@ -462,6 +465,8 @@ func TestRound61_F17_F19_RangeOutOfBoundsDateUUUUIntervalsAndMLT(t *testing.T) {
 			}
 			return []string{"the big bad other"}, "standard" // "big bad" at positions 1..2!
 		},
+		nil,
+		analysis.Options{},
 		nil,
 	)
 	if err != nil || !matched || len(spans) != 1 || spans[0].Start != 1 || spans[0].End != 3 {

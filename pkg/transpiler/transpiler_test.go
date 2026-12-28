@@ -1592,8 +1592,8 @@ func TestRound31BugFixesAndUntestedSubsystems(t *testing.T) {
 	if !strings.Contains(planCov1.HitsSQL, "IPV4_STRING_TO_NUM_OR_NULL") {
 		t.Fatalf("expected IPv4 CIDR conversion in HitsSQL, got:\n%s", planCov1.HitsSQL)
 	}
-	if !strings.Contains(planCov1.HitsSQL, "array_avg") || !strings.Contains(planCov1.HitsSQL, "array_median") || !strings.Contains(planCov1.HitsSQL, "array_sum") {
-		t.Fatalf("expected array sort functions in HitsSQL, got:\n%s", planCov1.HitsSQL)
+	if !strings.Contains(planCov1.HitsSQL, "array_avg") || strings.Contains(planCov1.HitsSQL, "array_median(") || !strings.Contains(planCov1.HitsSQL, "ARRAY_SORT(ARRAY_FILTER(_m -> _m IS NOT NULL,") || !strings.Contains(planCov1.HitsSQL, "ELEMENT_AT(") || !strings.Contains(planCov1.HitsSQL, "array_sum") {
+		t.Fatalf("expected array sort functions (with pure Doris median) in HitsSQL, got:\n%s", planCov1.HitsSQL)
 	}
 
 	// Coverage expansion: Top-level and nested/bucket sub-aggregations
@@ -2095,9 +2095,9 @@ func TestRound33TranspilerDateFormatsNestedNullsMultiTermsMsmAndLucene(t *testin
 	if !strings.Contains(plan.HitsSQL, "3.5000") || strings.Contains(plan.HitsSQL, "%e%x%a%c%t%") {
 		t.Fatalf("expected *^3.5 boost and exact~0 exact match in HitsSQL, got:\n%s", plan.HitsSQL)
 	}
-	// F10: nested sort mode median with filter uses flat array_median(array_map(_el -> IF(...)))
-	if !strings.Contains(plan.HitsSQL, "array_median(") || !strings.Contains(plan.HitsSQL, "TRY_CAST(NULL AS BIGINT)") {
-		t.Fatalf("expected flat array_median with filtered NULL guard for nested sort in HitsSQL, got:\n%s", plan.HitsSQL)
+	// F10: nested sort mode median with filter uses flat array_map(_el -> IF(...)) inside pure Doris median (no array_median())
+	if strings.Contains(plan.HitsSQL, "array_median(") || !strings.Contains(plan.HitsSQL, "ARRAY_SORT(ARRAY_FILTER(_m -> _m IS NOT NULL,") || !strings.Contains(plan.HitsSQL, "ELEMENT_AT(") || !strings.Contains(plan.HitsSQL, "TRY_CAST(NULL AS BIGINT)") {
+		t.Fatalf("expected pure Doris median with filtered NULL guard for nested sort in HitsSQL, got:\n%s", plan.HitsSQL)
 	}
 }
 

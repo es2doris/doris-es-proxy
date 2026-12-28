@@ -99,6 +99,12 @@ func FuzzRound94_Wildcard403NonLeakFLSAggZeroingAndCCRRBAC(f *testing.F) {
 				t.Fatalf("un-neutralized script/missing for disallowed field %q grant %q", fieldName, grantPattern)
 			}
 		}
+		if fieldName != "" && !isFLSVirtualMetadataFieldR96(fieldName) && strings.HasPrefix(fieldName, "_") {
+			flsDeny := flsRuleR68{hasGrant: true, grants: []string{"public_*"}, excepts: []string{fieldName}}
+			if flsRuleAllowsFieldR74(fieldName, flsDeny) {
+				t.Fatalf("non-virtual underscore field %q bypassed FLS deny rule", fieldName)
+			}
+		}
 		_ = target
 		_ = sanitizeFuzzTargetPathR81(path)
 	})

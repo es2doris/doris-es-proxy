@@ -52,7 +52,7 @@ fuzz:
 		done; \
 	done
 
-COVERAGE_MIN ?= 98.3
+COVERAGE_MIN ?= 98.4
 
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \

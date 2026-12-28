@@ -1315,16 +1315,16 @@ func TestRound75CovTopup_AsyncSearchAndAggsAndML(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("expected 200 HEAD async search, got %d", st)
 	}
-	// Unauthorized DELETE by u_async2
+	// Unauthorized DELETE by u_async2 (uniform 404 to prevent ID enumeration)
 	st, _ = doWireRawReqR74(t, h, http.MethodDelete, "/_async_search/"+asyncID, "", u2Hdr)
-	if st != http.StatusForbidden {
-		t.Fatalf("expected 403 DELETE by non-owner, got %d", st)
+	if st != http.StatusNotFound {
+		t.Fatalf("expected 404 DELETE by non-owner, got %d", st)
 	}
 	// Quota exceeded for non-admin u_async1
 	s.mu.Lock()
 	for i := 0; i < maxActiveSessionsPerPrincipalR73; i++ {
 		s.asyncSearches[fmt.Sprintf("quota_%d", i)] = map[string]any{
-			"__owner_username":          "u_async1",
+			"__owner_username":          "user:u_async1",
 			"expiration_time_in_millis": time.Now().Add(time.Hour).UnixMilli(),
 		}
 	}

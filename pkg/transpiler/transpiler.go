@@ -1466,7 +1466,24 @@ func isRuntimeShadowedR90(rawField, strippedField string, runtimeMappings map[st
 	return false
 }
 
+func hasUnsupportedNativeScoreQuerySyntaxR96(q string) bool {
+	if containsUnitSepR95(q) || strings.ContainsAny(q, "~:*?/[]{-!") {
+		return true
+	}
+	for _, tok := range strings.FieldsFunc(q, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '(' || r == ')' || r == '+' || r == '|'
+	}) {
+		if tok == "NOT" {
+			return true
+		}
+	}
+	return false
+}
+
 func isDorisNativeScoreFieldWithRTR89(idxSchema *schema.IndexSchema, runtimeMappings map[string]esast.FieldProperty, rawField, explicitAnalyzer string, queryVal any) bool {
+	if queryVal != nil && containsUnitSepR95(fmt.Sprintf("%v", queryVal)) {
+		return false
+	}
 	trimmedRaw := strings.TrimSpace(rawField)
 	field := strings.TrimSpace(strings.SplitN(rawField, "^", 2)[0])
 	if isRuntimeShadowedR90(trimmedRaw, field, runtimeMappings, idxSchema) {
@@ -1586,7 +1603,7 @@ func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *
 		if hasNonZeroFuzzinessR88(q.QueryString.Fuzziness) ||
 			strings.TrimSpace(q.QueryString.QuoteAnalyzer) != "" ||
 			q.QueryString.PhraseSlop > 0 ||
-			strings.ContainsAny(q.QueryString.Query, "~:*?/[]{") ||
+			hasUnsupportedNativeScoreQuerySyntaxR96(q.QueryString.Query) ||
 			hasInternalUnderscoreToken(TokenizeByAnalyzer(q.QueryString.Query, q.QueryString.Analyzer)) {
 			return false
 		}
@@ -1607,7 +1624,7 @@ func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *
 		if hasNonZeroFuzzinessR88(q.SimpleQueryString.Fuzziness) ||
 			strings.TrimSpace(q.SimpleQueryString.QuoteAnalyzer) != "" ||
 			q.SimpleQueryString.PhraseSlop > 0 ||
-			strings.ContainsAny(q.SimpleQueryString.Query, "~:*?/[]{") ||
+			hasUnsupportedNativeScoreQuerySyntaxR96(q.SimpleQueryString.Query) ||
 			hasInternalUnderscoreToken(TokenizeByAnalyzer(q.SimpleQueryString.Query, q.SimpleQueryString.Analyzer)) {
 			return false
 		}

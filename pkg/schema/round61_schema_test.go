@@ -321,16 +321,16 @@ func TestRound61_F12_F13_F14_DocValuesSyntheticSourceAndTSDB(t *testing.T) {
 		"location":   "POINT(4.912350 52.374081)",
 		"req":        10,
 	}
-	tsid1, id1, rk1, err := ComputeTSDBIdentity(tsIdx, doc, nil)
+	tsid1, id1, rk1, _, err := ComputeTSDBIdentityWithRoutingHash(tsIdx, doc, nil)
 	if err != nil || tsid1 == "" || id1 == "" || rk1 != "city=Amsterdam,name=NEMO" {
-		t.Fatalf("ComputeTSDBIdentity failed: tsid=%q id=%q rk=%q err=%v", tsid1, id1, rk1, err)
+		t.Fatalf("ComputeTSDBIdentityWithRoutingHash failed: tsid=%q id=%q rk=%q err=%v", tsid1, id1, rk1, err)
 	}
 	if err := ValidateTSDBDocID(id1, "locations"); err != nil {
 		t.Fatalf("expected generated TSDB _id %q to pass ValidateTSDBDocID: %v", id1, err)
 	}
 	// Half-open [start_time, end_time) check: end_time itself is rejected
 	docAtEnd := map[string]any{"@timestamp": "2024-01-01T00:00:00Z", "city": "Amsterdam", "name": "NEMO"}
-	if _, _, _, err := ComputeTSDBIdentity(tsIdx, docAtEnd, nil); err == nil {
+	if _, _, _, _, err := ComputeTSDBIdentityWithRoutingHash(tsIdx, docAtEnd, nil); err == nil {
 		t.Fatalf("expected @timestamp == end_time to fail")
 	}
 	// Position geo_point: single-element array allowed, 2-element array rejected, synthetic _source emits {lat, lon}
@@ -504,7 +504,7 @@ func TestRound61_CoverageSyntheticRangesTSDBScalarsAndPathHelpers(t *testing.T) 
 	advTSIdx := CompileIndexSchema("es_db", "ts_adv", &advTSSpec)
 	advTSIdx.IndexMode = "time_series"
 	advTSIdx.RoutingPath = []string{"host", "env"}
-	dims, err := ExtractTSDBDimensionKeyMap(advTSIdx, map[string]any{
+	dims, err := extractTSDBTypedDimensionsFromDoc(advTSIdx, map[string]any{
 		"labels": map[string]any{"region": "us-east", "zone": "1a"},
 		"host":   "web-01",
 	})

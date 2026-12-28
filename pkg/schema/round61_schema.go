@@ -1893,13 +1893,6 @@ func ValidateTSDBDocID(id, indexName string) error {
 	return nil
 }
 
-// ComputeTSDBIdentity validates `@timestamp` bounds, extracts TSDB dimensions & routing fields,
-// and computes deterministic `(_tsid, _id, routingKey)` for a TSDB document.
-func ComputeTSDBIdentity(idx *IndexSchema, doc map[string]any, settings map[string]any) (tsid string, docID string, routingKey string, err error) {
-	tsid, docID, routingKey, _, err = ComputeTSDBIdentityWithRoutingHash(idx, doc, settings)
-	return tsid, docID, routingKey, err
-}
-
 func schemaHasAnyTSDBDimension(idx *IndexSchema) bool {
 	if idx == nil {
 		return false

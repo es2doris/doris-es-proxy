@@ -602,15 +602,6 @@ func quantizedL2SimThresholdR65(sim float64, b schema.FieldBinding) float64 {
 	return sim
 }
 
-// PassesESVectorSimilarityWithBinding checks kNN `similarity` accounting for quantized index distance rounding.
-func PassesESVectorSimilarityWithBinding(docVec, queryVec []float64, b schema.FieldBinding, minSimilarity float64) bool {
-	m := strings.ToLower(strings.TrimSpace(b.VectorMetric))
-	if (m == "l2_norm" || m == "l2") && strings.ToLower(strings.TrimSpace(b.VectorElementType)) != "bit" {
-		minSimilarity = quantizedL2SimThresholdR65(minSimilarity, b)
-	}
-	return PassesESVectorSimilarity(docVec, queryVec, b.VectorMetric, b.VectorElementType, minSimilarity)
-}
-
 // PassesESVectorSimilarity checks whether `(docVec, queryVec)` satisfies an ES kNN `similarity` threshold
 // in raw metric space (`d <= similarity` for `l2_norm`, `cos >= similarity` for `cosine`, `ip >= similarity` for inner product).
 func PassesESVectorSimilarity(docVec, queryVec []float64, metric, elemType string, minSimilarity float64) bool {
@@ -1804,18 +1795,6 @@ func dedupIntervalsSpansKeepNonMinimal(spans []IntervalsSpan) []IntervalsSpan {
 		out = append(out, sp)
 	}
 	return out
-}
-
-// EvaluateIntervalsRuleWithFieldLookup evaluates an Elasticsearch `intervals` rule with full support
-// for `use_field` cross-field token stream resolution, multi-valued field position offsets,
-// non-destructive `any_of` span propagation into parent `all_of`, and `filter` relations.
-func EvaluateIntervalsRuleWithFieldLookup(
-	defaultField string,
-	rule *esast.IntervalsRule,
-	lookup IntervalsFieldLookupFunc,
-	scriptEval func(script *esast.ScriptSpec, span IntervalsSpan) (bool, error),
-) ([]IntervalsSpan, bool, error) {
-	return EvaluateIntervalsRuleWithAnalysis(defaultField, rule, lookup, nil, analysis.Options{}, scriptEval)
 }
 
 // EvaluateIntervalsRuleWithAnalysis evaluates an `intervals` rule with full index `AnalysisConfig`

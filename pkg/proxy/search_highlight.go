@@ -62,47 +62,17 @@ func buildHighlightMapWithSchema(raw json.RawMessage, req *esast.SearchRequest, 
 	return buildHighlightMapWithSchemaAndServerWave3R63(nil, idxName, raw, req, hitSchema)
 }
 
-func prepareHighlightDocInPlaceR95(doc map[string]any, idxSchema *schema.IndexSchema) {
-	if doc == nil || idxSchema == nil {
-		return
-	}
-	if idxSchema.SyntheticSource {
-		if rawBytes, err := json.Marshal(doc); err == nil {
-			reconBytes := reconstructHitSyntheticSourceR61Search(rawBytes, idxSchema)
-			var reconMap map[string]any
-			dec := json.NewDecoder(bytes.NewReader(reconBytes))
-			dec.UseNumber()
-			if dec.Decode(&reconMap) == nil && reconMap != nil {
-				for k := range doc {
-					if !strings.HasPrefix(k, "__") {
-						delete(doc, k)
-					}
-				}
-				for k, v := range reconMap {
-					doc[k] = v
-				}
-			}
-		}
-	}
-	for fn, b := range idxSchema.Fields {
-		if b.IgnoreAbove > 0 {
-			segs := effectiveSourceSegsR61Search(fn, b)
-			filterIgnoreAboveInPlace(doc, segs, b.IgnoreAbove)
-		}
-	}
+type highlightPlanCacheR96 struct {
+	fieldNames          []string
+	regexByKey          map[string]*regexp.Regexp
+	weightMatchDisabled map[string]bool
+	allowedFieldsByKey  map[string]map[string]bool
 }
 
-func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string, raw json.RawMessage, req *esast.SearchRequest, hitSchema *schema.IndexSchema) map[string][]string {
+func newHighlightPlanCacheR96(req *esast.SearchRequest) *highlightPlanCacheR96 {
 	if req == nil || req.Highlight == nil || len(req.Highlight.Fields) == 0 {
 		return nil
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil
-	}
-	prepareHighlightDocInPlaceR95(doc, hitSchema)
-	out := make(map[string][]string)
-	var allLeafPaths map[string][]string
 	fieldNames := make([]string, 0, len(req.Highlight.Fields))
 	for field := range req.Highlight.Fields {
 		fieldNames = append(fieldNames, field)
@@ -115,6 +85,118 @@ func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string,
 		}
 		return fieldNames[i] < fieldNames[j]
 	})
+	return &highlightPlanCacheR96{
+		fieldNames:          fieldNames,
+		regexByKey:          make(map[string]*regexp.Regexp, len(fieldNames)),
+		weightMatchDisabled: make(map[string]bool, 4),
+		allowedFieldsByKey:  make(map[string]map[string]bool, len(fieldNames)),
+	}
+}
+
+func (c *highlightPlanCacheR96) isWeightMatchesDisabled(srv *Server, indexName string) bool {
+	if srv == nil || indexName == "" {
+		return false
+	}
+	if c != nil {
+		if v, ok := c.weightMatchDisabled[indexName]; ok {
+			return v
+		}
+	}
+	v := srv.isHighlightWeightMatchesDisabledR65(indexName)
+	if c != nil {
+		c.weightMatchDisabled[indexName] = v
+	}
+	return v
+}
+
+func (c *highlightPlanCacheR96) compileRegex(q *esast.Query, targetFields []string, requireFieldMatch bool, hitSchema *schema.IndexSchema) *regexp.Regexp {
+	if c == nil {
+		return compileHighlightRegexForFields(q, targetFields, requireFieldMatch, hitSchema)
+	}
+	idxName := ""
+	if hitSchema != nil {
+		idxName = hitSchema.IndexName
+	}
+	key := idxName + "\x00" + strings.Join(targetFields, "\x1f")
+	if requireFieldMatch {
+		key += "\x001"
+	} else {
+		key += "\x000"
+	}
+	if re, ok := c.regexByKey[key]; ok {
+		return re
+	}
+	re := compileHighlightRegexForFields(q, targetFields, requireFieldMatch, hitSchema)
+	c.regexByKey[key] = re
+	return re
+}
+
+func prepareHighlightDocInPlaceR95(doc map[string]any, idxSchema *schema.IndexSchema) {
+	if doc == nil || idxSchema == nil {
+		return
+	}
+	if idxSchema.SyntheticSource {
+		var shreddedRow map[string]any
+		if rawBytes, err := json.Marshal(doc); err == nil && len(rawBytes) > 0 {
+			if rowBytes, sErr := schema.ShredDocument(idxSchema, "_synth", 1, false, rawBytes); sErr == nil && len(rowBytes) > 0 {
+				decRow := json.NewDecoder(bytes.NewReader(rowBytes))
+				decRow.UseNumber()
+				_ = decRow.Decode(&shreddedRow)
+			}
+		}
+		if recon := schema.ReconstructSyntheticSource(idxSchema, doc, shreddedRow); recon != nil {
+			injectMissingConstantKeywordsInSyntheticMapR61Search(recon, doc, idxSchema)
+			canonicalizeSyntheticIPsInMapR61Search(recon, idxSchema)
+			for k := range doc {
+				if !strings.HasPrefix(k, "__") {
+					delete(doc, k)
+				}
+			}
+			for k, v := range recon {
+				doc[k] = v
+			}
+		}
+	}
+	for fn, b := range idxSchema.Fields {
+		if b.IgnoreAbove > 0 {
+			segs := effectiveSourceSegsR61Search(fn, b)
+			filterIgnoreAboveInPlace(doc, segs, b.IgnoreAbove)
+		}
+	}
+}
+
+func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string, raw json.RawMessage, req *esast.SearchRequest, hitSchema *schema.IndexSchema) map[string][]string {
+	return buildHighlightMapWithCacheR96(srv, indexName, raw, req, hitSchema, nil)
+}
+
+func buildHighlightMapWithCacheR96(srv *Server, indexName string, raw json.RawMessage, req *esast.SearchRequest, hitSchema *schema.IndexSchema, cache *highlightPlanCacheR96) map[string][]string {
+	if req == nil || req.Highlight == nil || len(req.Highlight.Fields) == 0 {
+		return nil
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	prepareHighlightDocInPlaceR95(doc, hitSchema)
+	out := make(map[string][]string)
+	var allLeafPaths map[string][]string
+	var fieldNames []string
+	if cache != nil && len(cache.fieldNames) > 0 {
+		fieldNames = cache.fieldNames
+	} else {
+		fieldNames = make([]string, 0, len(req.Highlight.Fields))
+		for field := range req.Highlight.Fields {
+			fieldNames = append(fieldNames, field)
+		}
+		sort.Slice(fieldNames, func(i, j int) bool {
+			wi := strings.ContainsAny(fieldNames[i], "*?")
+			wj := strings.ContainsAny(fieldNames[j], "*?")
+			if wi != wj {
+				return !wi
+			}
+			return fieldNames[i] < fieldNames[j]
+		})
+	}
 	for _, field := range fieldNames {
 		fSpec := req.Highlight.FieldSpec(field)
 		effTagSchema := req.Highlight.TagSchema
@@ -234,7 +316,7 @@ func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string,
 			sort.Strings(leafKeys)
 			queryHasNested := queryContainsNested(effQuery)
 			effectiveHLMode := effHLType
-			if effHLType == "unified" && (len(req.KNN) > 0 || queryHasNested || (srv != nil && srv.isHighlightWeightMatchesDisabledR65(indexName))) {
+			if effHLType == "unified" && (len(req.KNN) > 0 || queryHasNested || cache.isWeightMatchesDisabled(srv, indexName)) {
 				effectiveHLMode = "plain"
 			}
 			for _, leafPath := range leafKeys {
@@ -260,7 +342,7 @@ func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string,
 						et := strings.ToLower(strings.TrimSpace(hitSchema.ResolveField(leafPath).ESType))
 						isKw = et == "keyword" || et == "constant_keyword" || et == "wildcard"
 					}
-					re := compileHighlightRegexForFields(effQuery, targetFields, requireFieldMatch, hitSchema)
+					re := cache.compileRegex(effQuery, targetFields, requireFieldMatch, hitSchema)
 					frags := buildHighlightedSnippetsModeAwareWithFieldTypeR63(vals, re, preTag, postTag, htmlEscape, effFragSize, effNumFrags, effNoMatchSize, leafMaxOff, effectiveHLMode, isKw)
 					if len(frags) > 0 {
 						out[leafPath] = frags
@@ -286,7 +368,7 @@ func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string,
 			continue
 		}
 		effectiveHLMode := effHLType
-		if effHLType == "unified" && (len(req.KNN) > 0 || queryContainsNested(effQuery) || (srv != nil && srv.isHighlightWeightMatchesDisabledR65(indexName))) {
+		if effHLType == "unified" && (len(req.KNN) > 0 || queryContainsNested(effQuery) || cache.isWeightMatchesDisabled(srv, indexName)) {
 			effectiveHLMode = "plain"
 		}
 		if effectiveHLMode == "annotated" {
@@ -314,7 +396,7 @@ func buildHighlightMapWithSchemaAndServerWave3R63(srv *Server, indexName string,
 				continue
 			}
 		}
-		re := compileHighlightRegexForFields(effQuery, targetFields, requireFieldMatch, hitSchema)
+		re := cache.compileRegex(effQuery, targetFields, requireFieldMatch, hitSchema)
 		frags := buildHighlightedSnippetsModeAwareWithFieldTypeR63(vals, re, preTag, postTag, htmlEscape, effFragSize, effNumFrags, effNoMatchSize, fieldMaxOffset, effectiveHLMode, isKw)
 		if len(frags) > 0 {
 			out[field] = frags
@@ -371,7 +453,7 @@ func collectHighlightFieldStrings(doc map[string]any, field string, hitSchema *s
 					}
 				}
 				for _, t := range targetsToCheck {
-					for _, srcPath := range collectCopyToSourcePaths(hitSchema.RawMapping.Properties, "", t) {
+					for _, srcPath := range hitSchema.CopyToSourcePaths(t) {
 						vals = append(vals, collectStringValuesAtPath(doc, strings.Split(srcPath, "."))...)
 						if !visited[srcPath] {
 							visited[srcPath] = true
@@ -506,7 +588,7 @@ func buildAllowedHighlightQueryFields(targetFields []string, hitSchema *schema.I
 				for hop := 0; hop < 4 && len(frontierSrc) > 0; hop++ {
 					var nextFrontier []string
 					for _, t := range frontierSrc {
-						for _, src := range collectCopyToSourcePaths(hitSchema.RawMapping.Properties, "", t) {
+						for _, src := range hitSchema.CopyToSourcePaths(t) {
 							addField(src)
 							if !visitedSrc[src] {
 								visitedSrc[src] = true
@@ -1145,6 +1227,11 @@ func buildHighlightedFieldSnippetsWithMaxOffset(
 	return out
 }
 
+const (
+	maxHighlightMatchesPerFieldR96 = 4096
+	maxHighlightOutputBytesR96     = 4 << 20 // 4 MiB
+)
+
 func highlightWithCombinedRegexAndEncoder(text string, re *regexp.Regexp, preTag, postTag string, htmlEscape bool) (string, bool) {
 	if !htmlEscape {
 		return highlightWithCombinedRegex(text, re, preTag, postTag)
@@ -1152,23 +1239,48 @@ func highlightWithCombinedRegexAndEncoder(text string, re *regexp.Regexp, preTag
 	if re == nil {
 		return text, false
 	}
-	locs := re.FindAllStringIndex(text, -1)
+	locs := re.FindAllStringIndex(text, maxHighlightMatchesPerFieldR96+1)
 	if len(locs) == 0 {
 		return text, false
+	}
+	if len(locs) > maxHighlightMatchesPerFieldR96 {
+		locs = locs[:maxHighlightMatchesPerFieldR96]
 	}
 	var sb strings.Builder
 	prev := 0
 	for _, loc := range locs {
 		if loc[0] > prev {
-			sb.WriteString(html.EscapeString(text[prev:loc[0]]))
+			chunk := html.EscapeString(text[prev:loc[0]])
+			if sb.Len()+len(chunk) > maxHighlightOutputBytesR96 {
+				sb.WriteString(chunk[:maxHighlightOutputBytesR96-sb.Len()])
+				return sb.String(), true
+			}
+			sb.WriteString(chunk)
+		}
+		matchEsc := html.EscapeString(text[loc[0]:loc[1]])
+		addLen := len(preTag) + len(matchEsc) + len(postTag)
+		if sb.Len()+addLen > maxHighlightOutputBytesR96 {
+			rem := text[loc[0]:]
+			remEsc := html.EscapeString(rem)
+			if sb.Len()+len(remEsc) > maxHighlightOutputBytesR96 {
+				sb.WriteString(remEsc[:maxHighlightOutputBytesR96-sb.Len()])
+			} else {
+				sb.WriteString(remEsc)
+			}
+			return sb.String(), true
 		}
 		sb.WriteString(preTag)
-		sb.WriteString(html.EscapeString(text[loc[0]:loc[1]]))
+		sb.WriteString(matchEsc)
 		sb.WriteString(postTag)
 		prev = loc[1]
 	}
 	if prev < len(text) {
-		sb.WriteString(html.EscapeString(text[prev:]))
+		tail := html.EscapeString(text[prev:])
+		if sb.Len()+len(tail) > maxHighlightOutputBytesR96 {
+			sb.WriteString(tail[:maxHighlightOutputBytesR96-sb.Len()])
+		} else {
+			sb.WriteString(tail)
+		}
 	}
 	return sb.String(), true
 }
@@ -1238,13 +1350,51 @@ func collectStringValuesAtPath(node any, path []string) []string {
 }
 
 func highlightWithCombinedRegex(text string, re *regexp.Regexp, preTag, postTag string) (string, bool) {
-	if re == nil || !re.MatchString(text) {
+	if re == nil {
 		return text, false
 	}
-	result := re.ReplaceAllStringFunc(text, func(m string) string {
-		return preTag + m + postTag
-	})
-	return result, true
+	locs := re.FindAllStringIndex(text, maxHighlightMatchesPerFieldR96+1)
+	if len(locs) == 0 {
+		return text, false
+	}
+	if len(locs) > maxHighlightMatchesPerFieldR96 {
+		locs = locs[:maxHighlightMatchesPerFieldR96]
+	}
+	var sb strings.Builder
+	prev := 0
+	for _, loc := range locs {
+		if loc[0] > prev {
+			chunk := text[prev:loc[0]]
+			if sb.Len()+len(chunk) > maxHighlightOutputBytesR96 {
+				sb.WriteString(chunk[:maxHighlightOutputBytesR96-sb.Len()])
+				return sb.String(), true
+			}
+			sb.WriteString(chunk)
+		}
+		matchStr := text[loc[0]:loc[1]]
+		if sb.Len()+len(preTag)+len(matchStr)+len(postTag) > maxHighlightOutputBytesR96 {
+			rem := text[loc[0]:]
+			if sb.Len()+len(rem) > maxHighlightOutputBytesR96 {
+				sb.WriteString(rem[:maxHighlightOutputBytesR96-sb.Len()])
+			} else {
+				sb.WriteString(rem)
+			}
+			return sb.String(), true
+		}
+		sb.WriteString(preTag)
+		sb.WriteString(matchStr)
+		sb.WriteString(postTag)
+		prev = loc[1]
+	}
+	if prev < len(text) {
+		tail := text[prev:]
+		if sb.Len()+len(tail) > maxHighlightOutputBytesR96 {
+			sb.WriteString(tail[:maxHighlightOutputBytesR96-sb.Len()])
+		} else {
+			sb.WriteString(tail)
+		}
+	}
+	return sb.String(), true
 }
 
 func extractQueryTerms(q *esast.Query) []string {

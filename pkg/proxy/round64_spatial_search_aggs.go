@@ -1051,11 +1051,12 @@ func parseRawShapesR64(raw any, quantize bool) ([]parsedGeomR64, bool) {
 		tl := quantizeCoordIfR64(v.GetMaxLat(), v.GetMinLon(), quantize)
 		br := quantizeCoordIfR64(v.GetMinLat(), v.GetMaxLon(), quantize)
 		return []parsedGeomR64{{
-			kind:     geomEnvelopeR64,
-			topLat:   tl[0],
-			leftLon:  tl[1],
-			botLat:   br[0],
-			rightLon: br[1],
+			kind:            geomEnvelopeR64,
+			topLat:          tl[0],
+			leftLon:         tl[1],
+			botLat:          br[0],
+			rightLon:        br[1],
+			crossesDateline: quantize && tl[1] > br[1],
 		}}, true
 	case string:
 		str := strings.TrimSpace(v)
@@ -1168,11 +1169,12 @@ func parseRawShapesR64(raw any, quantize bool) ([]parsedGeomR64, bool) {
 					tl := quantizeCoordIfR64(topLat, leftLon, quantize)
 					br := quantizeCoordIfR64(botLat, rightLon, quantize)
 					return []parsedGeomR64{{
-						kind:     geomEnvelopeR64,
-						topLat:   tl[0],
-						leftLon:  tl[1],
-						botLat:   br[0],
-						rightLon: br[1],
+						kind:            geomEnvelopeR64,
+						topLat:          tl[0],
+						leftLon:         tl[1],
+						botLat:          br[0],
+						rightLon:        br[1],
+						crossesDateline: quantize && tl[1] > br[1],
 					}}, true
 				}
 			case "GEOMETRYCOLLECTION":
@@ -1283,11 +1285,12 @@ func parseRawShapesR64(raw any, quantize bool) ([]parsedGeomR64, bool) {
 					p2, ok2 := parseJSONCoordPairR64(coords[1], quantize)
 					if ok1 && ok2 {
 						return []parsedGeomR64{{
-							kind:     geomEnvelopeR64,
-							topLat:   math.Max(p1[0], p2[0]),
-							botLat:   math.Min(p1[0], p2[0]),
-							leftLon:  p1[1],
-							rightLon: p2[1],
+							kind:            geomEnvelopeR64,
+							topLat:          math.Max(p1[0], p2[0]),
+							botLat:          math.Min(p1[0], p2[0]),
+							leftLon:         p1[1],
+							rightLon:        p2[1],
+							crossesDateline: quantize && p1[1] > p2[1],
 						}}, true
 					}
 				}
@@ -1782,7 +1785,58 @@ func ringInteriorPointR95(ring [][2]float64) (float64, float64, bool) {
 }
 
 func geomBoxContainsGeomGeoR94(g parsedGeomR64, topLat, leftLon, botLat, rightLon float64, isGeo bool) bool {
-	// True if g is completely inside box
+	// True if g is completely inside box (including antimeridian-wrapping envelopes/lines/polygons when isGeo).
+	if isGeo && leftLon > rightLon {
+		// Split box into [leftLon, 180] U [-180, rightLon].
+		if g.kind == geomEnvelopeR64 {
+			if g.botLat < botLat || g.topLat > topLat {
+				return false
+			}
+			if g.leftLon > g.rightLon {
+				return g.leftLon >= leftLon && g.rightLon <= rightLon
+			}
+			return g.leftLon >= leftLon || g.rightLon <= rightLon
+		}
+		vs := g.vertices()
+		if len(vs) == 0 {
+			return false
+		}
+		for _, v := range vs {
+			if !geoPointInBox(v[0], v[1], topLat, leftLon, botLat, rightLon) {
+				return false
+			}
+		}
+		// Ensure edges do not bridge across the excluded gap (rightLon, leftLon).
+		checkEdge := func(a, b [2]float64) bool {
+			if g.crossesDateline && math.Abs(a[1]-b[1]) > 180.0 {
+				// Wraps over ±180, stays inside [leftLon,180] U [-180,rightLon].
+				return true
+			}
+			// Non-wrapping segment: both endpoints must lie on the same side of the gap.
+			aEast := a[1] >= leftLon
+			bEast := b[1] >= leftLon
+			return aEast == bEast
+		}
+		switch g.kind {
+		case geomLineR64:
+			for i := 0; i < len(g.line)-1; i++ {
+				if !checkEdge(g.line[i], g.line[i+1]) {
+					return false
+				}
+			}
+		case geomPolygonR64:
+			for i := 0; i < len(g.outer); i++ {
+				if !checkEdge(g.outer[i], g.outer[(i+1)%len(g.outer)]) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if isGeo && g.kind == geomEnvelopeR64 && g.leftLon > g.rightLon {
+		// An antimeridian-wrapping envelope can only fit inside a full-globe [-180, 180] box.
+		return leftLon <= -180.0 && rightLon >= 180.0 && g.botLat >= botLat && g.topLat <= topLat
+	}
 	for _, v := range g.vertices() {
 		if isGeo {
 			if !geoPointInBox(v[0], v[1], topLat, leftLon, botLat, rightLon) {
@@ -3281,10 +3335,10 @@ func evalDocGeoPolygonQueryR64(idxSchema *schema.IndexSchema, doc map[string]any
 	if len(ring) < 3 {
 		return false
 	}
-	cd := checkSeqDatelineR64(ring, false)
+	cd := checkSeqDatelineR64(ring, isGeo)
 	poly := parsedGeomR64{kind: geomPolygonR64, outer: ring, crossesDateline: cd}
 	for _, sh := range shapes {
-		if geomIntersectsQueryShapeR64(sh, poly) {
+		if geomIntersectsQueryShapeGeoR94(sh, poly, isGeo) {
 			return true
 		}
 	}
@@ -3434,7 +3488,13 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 			if inner.kind == geomPolygonR64 || inner.kind == geomEnvelopeR64 {
 				ptStrictlyInInner := func(lat, lon float64) bool {
 					if inner.kind == geomEnvelopeR64 {
-						return lat > inner.botLat && lat < inner.topLat && lon > inner.leftLon && lon < inner.rightLon
+						if lat <= inner.botLat || lat >= inner.topLat {
+							return false
+						}
+						if inner.leftLon > inner.rightLon {
+							return lon > inner.leftLon || lon < inner.rightLon
+						}
+						return lon > inner.leftLon && lon < inner.rightLon
 					}
 					if !pointStrictlyInRingR64(lat, lon, inner.outer) {
 						return false

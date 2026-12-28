@@ -310,15 +310,27 @@ func flsRuleAllowsIntervalsRuleR84(ir *esast.IntervalsRule, fls flsRuleR68) bool
 	return true
 }
 
+func isFLSVirtualMetadataFieldR96(field string) bool {
+	switch field {
+	case "_id", "_index", "_type", "_version", "_seq_no", "_primary_term", "_routing", "_score", "_doc", "_tier", "_tsid":
+		return true
+	}
+	return false
+}
+
 func flsRuleAllowsFieldR74(field string, rule flsRuleR68) bool {
 	if field == "" {
 		return true
 	}
-	switch field {
-	case "_source", "_all", "_all_text", "_ignored", "_field_names":
+	switch {
+	case field == "_source" || strings.HasPrefix(field, "_source."),
+		field == "_all" || strings.HasPrefix(field, "_all."),
+		field == "_all_text" || strings.HasPrefix(field, "_all_text."),
+		field == "_ignored" || strings.HasPrefix(field, "_ignored."),
+		field == "_field_names" || strings.HasPrefix(field, "_field_names."):
 		field = "*"
 	}
-	if strings.HasPrefix(field, "_") && !strings.ContainsAny(field, "*?") {
+	if isFLSVirtualMetadataFieldR96(field) {
 		return true
 	}
 	if rule.hasGrant && len(rule.grants) == 0 {

@@ -2419,7 +2419,7 @@ func TestRound77Cov_TopupB_ExtraReach(t *testing.T) {
 	}
 	for i := 0; i < 65; i++ {
 		srv.eqlSearches[fmt.Sprintf("eql_quota_%d", i)] = map[string]any{
-			"__owner_username": "r77_fls_u",
+			"__owner_username": "user:r77_fls_u",
 			"__expiration_ms":  time.Now().UTC().UnixMilli() + 60000,
 		}
 	}

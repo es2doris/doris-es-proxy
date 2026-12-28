@@ -649,9 +649,8 @@ func TestRound65_OfflineCoverage_Hotspots_W4(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected *StructuredParseError, got %T", err)
 		}
-		et, er := spe.CausedBy()
-		if et != "illegal_argument_exception" || er == "" || spe.Error() == "" {
-			t.Fatalf("unexpected CausedBy/Error on %v: et=%q er=%q err=%q", tc.raw, et, er, spe.Error())
+		if spe.CausedByType != "illegal_argument_exception" || spe.CausedByReason == "" || spe.Error() == "" {
+			t.Fatalf("unexpected CausedBy/Error on %v: et=%q er=%q err=%q", tc.raw, spe.CausedByType, spe.CausedByReason, spe.Error())
 		}
 	}
 	if err := diagnoseDateNanosOutOfRangeError("15 février 2024", dnCustomFR); err != nil {

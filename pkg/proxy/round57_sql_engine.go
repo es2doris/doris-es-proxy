@@ -1281,7 +1281,7 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		}
 		var matched bool
 		if e.isRegex {
-			re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pv))
+			re, err := painless.CompileBoundedRawRegex(`\A(?:` + fmt.Sprintf("%v", pv) + `)\z`)
 			matched = err == nil && re.MatchString(fmt.Sprintf("%v", lv))
 		} else {
 			matched = matchSQLLikeWithCaseR75(fmt.Sprintf("%v", lv), fmt.Sprintf("%v", pv), e.caseInsensitive)
@@ -1501,6 +1501,9 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 			if allInt {
 				return sumI
 			}
+			if math.IsNaN(sumF) || math.IsInf(sumF, 0) {
+				return nil
+			}
 			return sumF
 		case "AVG", "STDDEV_POP", "VAR_POP":
 			if len(e.args) == 0 {
@@ -1534,6 +1537,9 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 				return nil
 			}
 			mean := sumF / float64(cnt)
+			if math.IsNaN(mean) || math.IsInf(mean, 0) {
+				return nil
+			}
 			if fn == "AVG" {
 				return mean
 			}
@@ -1543,10 +1549,17 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 				sqDiff += d * d
 			}
 			variance := sqDiff / float64(cnt)
+			if math.IsNaN(variance) || math.IsInf(variance, 0) {
+				return nil
+			}
 			if fn == "VAR_POP" {
 				return variance
 			}
-			return math.Sqrt(variance)
+			std := math.Sqrt(variance)
+			if math.IsNaN(std) || math.IsInf(std, 0) {
+				return nil
+			}
+			return std
 		case "PERCENTILE":
 			if len(e.args) < 2 {
 				return nil

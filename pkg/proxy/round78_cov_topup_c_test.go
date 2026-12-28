@@ -911,7 +911,7 @@ func TestRound78TopupC_FeaturesTransformsRulesSecurity(t *testing.T) {
 	srvSec.mu.Lock()
 	srvSec.securityUsers["alice"] = map[string]any{"roles": []any{}}
 	srvSec.esqlAsyncQueries["aq1"] = map[string]any{
-		"__owner_username": "alice",
+		"__owner_username": "user:alice",
 		"expires_at_ms":    time.Now().Add(time.Hour).UnixMilli(),
 	}
 	srvSec.mu.Unlock()

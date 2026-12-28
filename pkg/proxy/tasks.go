@@ -606,7 +606,7 @@ func (s *Server) callerCanAccessTaskR78(r *http.Request, entry *taskEntry) bool 
 	if s.callerHasClusterPrivilegeR78(r, []string{"monitor", "manage", "all"}) {
 		return true
 	}
-	return entry.ownerUsername != "" && entry.ownerUsername == p.username
+	return entry.ownerUsername != "" && entry.ownerUsername == principalIdentityKeyR96(p)
 }
 
 func clampTaskTimeoutR78(dur time.Duration) time.Duration {
@@ -1329,7 +1329,7 @@ func (s *Server) launchAsyncTaskRound60(w http.ResponseWriter, r *http.Request, 
 	ownerUsername := ""
 	if sp := securityPrincipalFromRequestR67(r); sp != nil {
 		bgCtx = context.WithValue(bgCtx, securityPrincipalCtxKeyR67{}, sp)
-		ownerUsername = sp.username
+		ownerUsername = principalIdentityKeyR96(sp)
 	}
 	headers := extractTaskHeadersFromRequest(r)
 	entry := s.getTaskRegistry().registerWithOwner(action, description, rps, headers, cancel, ownerUsername)

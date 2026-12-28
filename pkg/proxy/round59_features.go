@@ -623,18 +623,23 @@ func (s *Server) checkCloseDataStreamTargetRound59(w http.ResponseWriter, rawInd
 	if strings.TrimSpace(rawIndex) == "" {
 		return true
 	}
+	var dsName string
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	for _, part := range strings.Split(rawIndex, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" || strings.HasPrefix(part, "-") || strings.ContainsAny(part, "*?") || part == "_all" {
 			continue
 		}
 		if _, isDS := s.dataStreams[part]; isDS {
-			writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
-				fmt.Sprintf("Data stream [%s] cannot be closed", part))
-			return false
+			dsName = part
+			break
 		}
+	}
+	s.mu.RUnlock()
+	if dsName != "" {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception",
+			fmt.Sprintf("Data stream [%s] cannot be closed", dsName))
+		return false
 	}
 	return true
 }

@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,40 +145,6 @@ func TranslateBase64URLOrderR63(tsid string) string {
 		}
 	}
 	return sb.String()
-}
-
-// BuildIPv6PrefixMaskWhereSQL compiles an IPv6 CIDR prefix filter (`fe80::/10`, `ffff::/16`, etc.)
-// into four unsigned 32-bit `CAST(CONV(SUBSTRING(hex32, pos, 8), 16, 10) AS BIGINT) & mask32 = exp32`
-// clauses so Doris 4.1.3 Nereids never encounters `VARCHAR & BIGINT` or signed 64-bit overflow (`C-07`).
-func BuildIPv6PrefixMaskWhereSQL(colExpr, cidr string) (string, bool) {
-	_, ipNet, err := net.ParseCIDR(strings.TrimSpace(cidr))
-	if err != nil || ipNet == nil {
-		return "", false
-	}
-	ip16 := ipNet.IP.To16()
-	ones, bits := ipNet.Mask.Size()
-	if bits == 32 {
-		// IPv4 CIDR mapped into last 32 bits of canonical 16-byte representation (`00000000000000000000FFFF...`).
-		ones += 96
-	}
-	hex32 := sqlCanonicalIPHexExpr(colExpr)
-	conds := []string{fmt.Sprintf("%s IS NOT NULL", hex32)}
-	for i := 0; i < 4; i++ {
-		rem := ones - i*32
-		if rem <= 0 {
-			break
-		}
-		expChunk := uint32(ip16[i*4])<<24 | uint32(ip16[i*4+1])<<16 | uint32(ip16[i*4+2])<<8 | uint32(ip16[i*4+3])
-		subExpr := fmt.Sprintf("SUBSTRING(%s, %d, 8)", hex32, i*8+1)
-		if rem >= 32 {
-			conds = append(conds, fmt.Sprintf("(TRY_CAST(CONV(%s, 16, 10) AS BIGINT) & %d) = %d", subExpr, int64(0xffffffff), int64(expChunk)))
-		} else {
-			mask32 := uint32(0xffffffff) << (32 - rem)
-			expected32 := expChunk & mask32
-			conds = append(conds, fmt.Sprintf("(TRY_CAST(CONV(%s, 16, 10) AS BIGINT) & %d) = %d", subExpr, int64(mask32), int64(expected32)))
-		}
-	}
-	return "(" + strings.Join(conds, " AND ") + ")", true
 }
 
 // coerceJSONNumberExactIntOrUintR63 preserves `int64`, `uint64 > math.MaxInt64`, or `float64`

@@ -436,7 +436,7 @@ func TestRound84Cov_MembackendHelpers(t *testing.T) {
 	if s := combineJoinLateralTails("L", "R"); !strings.Contains(s, "L") {
 		t.Fatalf("unexpected combineJoinLateralTails %q", s)
 	}
-	if _, _, _, _, _, ok := parseLeadingDedupJoin("(unclosed"); ok {
+	if _, _, _, _, _, _, ok := parseLeadingDedupJoinWithExtraR95("(unclosed"); ok {
 		t.Fatalf("expected false on unclosed dedup join")
 	}
 	_ = parseLateralViewExplodes("LATERAL VIEW EXPLODE(x")
@@ -1602,7 +1602,7 @@ func TestRound84Cov_Batch3_MemAggsR62R63(t *testing.T) {
 	_ = findComparisonLHSStartR62Mem("(a = 1) = 1", 8)
 	_, _, _, _ = matchJPJoinTailR62Mem("jp ON (a = 1")
 	_, _, _ = expandRound62LeadingJoinR62Mem(nil, nil, "(SELECT 1 FROM t")
-	_, _, _, _, _, _ = parseLeadingDedupJoin("(SELECT 1 FROM t")
+	_, _, _, _, _, _, _ = parseLeadingDedupJoinWithExtraR95("(SELECT 1 FROM t")
 	_ = sortMemCompositeBucketsCopy([]AggRow{{BucketKey: "10"}, {BucketKey: "2"}, {BucketKey: "a"}})
 	_ = evalDoris4SearchDSLR80Mem(map[string]any{"m": "x"}, ":x ) AND OR", "m", "OR")
 	_ = evalColumnFuncR62MemCopy(map[string]any{}, "ABS(1+2)")

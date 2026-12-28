@@ -956,6 +956,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 					}
 					if !stillUsed {
 						delete(s.tableKeyModels, prevIdx.DorisTable)
+						s.lastBackfillCutoffByTbl.Delete(prevIdx.DorisDB + "\x00" + prevIdx.DorisTable)
 					}
 				}
 				delete(s.indexDefaultPipelines, pd.entityKey)

@@ -383,13 +383,7 @@ func TestLuceneRound6162AndAggsUncoveredR79Cov2(t *testing.T) {
 		t.Fatalf("newHDRDoubleHistogram wide range failed: %v", err)
 	}
 
-	// 6. round63_transpiler.go:L160-169 & L550-567: IPv4-in-IPv6 CIDR & BM25 zero/blank guards
-	if _, ok := BuildIPv6PrefixMaskWhereSQL("ip", "bad"); ok {
-		t.Fatalf("expected false for invalid CIDR")
-	}
-	if sql4, ok := BuildIPv6PrefixMaskWhereSQL("ip", "10.0.0.0/8"); !ok || sql4 == "" {
-		t.Fatalf("expected IPv4 CIDR mapped in BuildIPv6PrefixMaskWhereSQL")
-	}
+	// 6. round63_transpiler.go:L550-567: BM25 zero/blank guards
 	_ = buildBM25ClauseFromColAndPatternR63("col", "   ", false, 1.2, 0.75, 1.0, "TRUE")
 	_ = buildBM25ClauseFromColAndPatternR63("col", "foo", false, 1.2, 0.75, 0, "TRUE")
 

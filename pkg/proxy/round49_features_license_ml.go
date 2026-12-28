@@ -4616,7 +4616,7 @@ func (s *Server) handleGraphExplore(w http.ResponseWriter, r *http.Request, segs
 				}
 			}
 			graphCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{httpReq: r, isES8: s.isES8Mode(r)})
-			docs, _ := s.collectSourceDocsForJob(graphCtx, targets, body["query"], nil)
+			docs, _ := s.collectSourceDocsWithRawTargetForJobR96(graphCtx, rawGraphTarget, targets, body["query"], nil)
 			if len(docs) > sampleSize {
 				docs = docs[:sampleSize]
 			}

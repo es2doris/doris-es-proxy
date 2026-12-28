@@ -2514,6 +2514,7 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 			}
 			if !stillUsed {
 				delete(s.tableKeyModels, deletedIdx.DorisTable)
+				s.lastBackfillCutoffByTbl.Delete(deletedIdx.DorisDB + "\x00" + deletedIdx.DorisTable)
 			}
 		}
 		delete(s.docRouting, indexName)

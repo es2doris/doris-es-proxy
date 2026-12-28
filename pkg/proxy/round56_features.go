@@ -4460,7 +4460,7 @@ func (p *esqlParser) parseComparison() any {
 			if left == nil || pat == nil {
 				return nil
 			}
-			re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pat))
+			re, err := painless.CompileBoundedRawRegex(`\A(?:` + fmt.Sprintf("%v", pat) + `)\z`)
 			if err != nil {
 				return false
 			}
@@ -4546,7 +4546,7 @@ func (p *esqlParser) parseComparison() any {
 		if left == nil || pat == nil {
 			return nil
 		}
-		re, err := painless.CompileBoundedRawRegex(fmt.Sprintf("%v", pat))
+		re, err := painless.CompileBoundedRawRegex(`\A(?:` + fmt.Sprintf("%v", pat) + `)\z`)
 		if err != nil {
 			return false
 		}
@@ -4957,6 +4957,13 @@ func evalESQLFunc(name string, args []any) any {
 		if len(args) == 0 || args[0] == nil {
 			return nil
 		}
+		isInt32 := strings.EqualFold(name, "TO_INTEGER") || strings.EqualFold(name, "TO_INT")
+		clampInt := func(iv int64) any {
+			if isInt32 && (iv < math.MinInt32 || iv > math.MaxInt32) {
+				return nil
+			}
+			return iv
+		}
 		switch v := args[0].(type) {
 		case bool:
 			if v {
@@ -4964,22 +4971,22 @@ func evalESQLFunc(name string, args []any) any {
 			}
 			return int64(0)
 		case int64:
-			return v
+			return clampInt(v)
 		case int:
-			return int64(v)
+			return clampInt(int64(v))
 		case float64:
 			if iv, ok := floatToFiniteInt64R92(v); ok {
-				return iv
+				return clampInt(iv)
 			}
 			return nil
 		default:
 			s := strings.TrimSpace(fmt.Sprintf("%v", v))
 			if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
-				return iv
+				return clampInt(iv)
 			}
 			if fv, err := strconv.ParseFloat(s, 64); err == nil {
 				if iv, ok := floatToFiniteInt64R92(fv); ok {
-					return iv
+					return clampInt(iv)
 				}
 			}
 			return nil

@@ -74,6 +74,19 @@ spec:
           {{- if and (eq $feHost "") (or (eq $httpEndpointTrimmed "") (eq $dsnTrimmed "")) }}
           {{- fail "doris.feHost must be non-empty when doris.httpEndpoint or doris.dsn is unset" }}
           {{- end }}
+          {{- if $httpEndpointTrimmed }}
+          {{- $validEPCount := 0 }}
+          {{- range splitList "," $httpEndpointTrimmed }}
+          {{- $epItem := trim . }}
+          {{- if $epItem }}
+          {{- $validEPCount = add $validEPCount 1 }}
+          {{- $_ := include "doris-es-proxy.validateHTTPURLPort" (dict "label" "doris.httpEndpoint entry" "url" $epItem) }}
+          {{- end }}
+          {{- end }}
+          {{- if eq $validEPCount 0 }}
+          {{- fail (printf "doris.httpEndpoint %q must contain at least one valid endpoint" .Values.doris.httpEndpoint) }}
+          {{- end }}
+          {{- end }}
           {{- if and (contains ":" $feHost) (not (hasPrefix "[" $feHost)) }}
           {{- $feHost = printf "[%s]" $feHost }}
           {{- end }}
@@ -181,6 +194,7 @@ spec:
             {{- end }}
             {{- $shadowESURL := trim (.Values.shadow.esURL | default "") }}
             {{- if $shadowESURL }}
+            {{- $_ := include "doris-es-proxy.validateHTTPURLPort" (dict "label" "shadow.esURL" "url" $shadowESURL) }}
             - {{ printf "--shadow-es-url=%s" $shadowESURL | quote }}
             {{- end }}
             {{- if .Values.tls.enabled }}
@@ -193,7 +207,7 @@ spec:
           env:
             - name: DORIS_DSN
               {{- $dsnParams := trimPrefix "&" (trimPrefix "?" (trim (.Values.doris.dsnParams | default ""))) }}
-              {{- $feHostDSN := .Values.doris.feHost }}
+              {{- $feHostDSN := trim (.Values.doris.feHost | default "") }}
               {{- if and (contains ":" $feHostDSN) (not (hasPrefix "[" $feHostDSN)) }}
               {{- $feHostDSN = printf "[%s]" $feHostDSN }}
               {{- end }}

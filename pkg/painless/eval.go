@@ -7010,7 +7010,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".translateEscapes()":
 				return translateEscapesPainless(FormatValueSafe(recVal)), nil
 			case ".getMostSignificantBits()", ".getLeastSignificantBits()", ".version()", ".variant()":
-				return evalUUIDZeroArgMethodPainless(mSuffix, recVal)
+				return evalUUIDZeroArgMethodPainless(mSuffix, recVal), nil
 			case ".firstKey()", ".lastKey()", ".firstEntry()", ".lastEntry()", ".pollFirstEntry()", ".pollLastEntry()", ".descendingKeySet()", ".navigableKeySet()", ".descendingMap()",
 				".first()", ".last()", ".getFirst()", ".getLast()", ".peekFirst()", ".peekLast()", ".peek()", ".element()", ".pollFirst()", ".pollLast()", ".poll()", ".removeFirst()", ".removeLast()", ".pop()", ".descendingSet()":
 				return evalCollectionZeroArgMethodPainless(mSuffix, recExpr, recVal, sourceMap, params)
@@ -7840,7 +7840,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if len(pm.lastMatch) < 2 || pm.lastMatch[0] < 0 {
 						return nil, &painlessExceptionError{exType: "IllegalStateException", message: "No match found"}
 					}
-					return int64(utf8.RuneCountInString(pm.input[:pm.lastMatch[0]])), nil
+					return int64(byteOffsetToUTF16IndexR96(pm.input, pm.lastMatch[0])), nil
 				}
 				return int64(-1), nil
 			case ".end()":
@@ -7848,7 +7848,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if len(pm.lastMatch) < 2 || pm.lastMatch[0] < 0 || pm.lastMatch[1] < 0 {
 						return nil, &painlessExceptionError{exType: "IllegalStateException", message: "No match found"}
 					}
-					return int64(utf8.RuneCountInString(pm.input[:pm.lastMatch[1]])), nil
+					return int64(byteOffsetToUTF16IndexR96(pm.input, pm.lastMatch[1])), nil
 				}
 				return int64(-1), nil
 			case ".regionStart()":
@@ -7856,15 +7856,15 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					if !pm.hasRegion {
 						return int64(0), nil
 					}
-					return int64(utf8.RuneCountInString(pm.input[:pm.regionStart])), nil
+					return int64(byteOffsetToUTF16IndexR96(pm.input, pm.regionStart)), nil
 				}
 				return int64(0), nil
 			case ".regionEnd()":
 				if pm, ok := recVal.(*painlessMatcher); ok && pm != nil {
 					if !pm.hasRegion {
-						return int64(utf8.RuneCountInString(pm.input)), nil
+						return int64(utf16LenPainless(pm.input)), nil
 					}
-					return int64(utf8.RuneCountInString(pm.input[:pm.regionEnd])), nil
+					return int64(byteOffsetToUTF16IndexR96(pm.input, pm.regionEnd)), nil
 				}
 				return int64(0), nil
 			case ".reset()":
@@ -9299,13 +9299,17 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						return false, nil
 					}
 					toff, ooff, rlen := int(tf), int(of), int(lf)
-					sRunes := []rune(s)
-					oRunes := []rune(FormatValueSafe(otherVal))
-					if toff < 0 || ooff < 0 || rlen < 0 || toff+rlen > len(sRunes) || ooff+rlen > len(oRunes) {
+					otherStr := FormatValueSafe(otherVal)
+					sLen := utf16LenPainless(s)
+					oLen := utf16LenPainless(otherStr)
+					if toff < 0 || ooff < 0 || rlen < 0 || toff > sLen-rlen || ooff > oLen-rlen {
 						return false, nil
 					}
-					sub1 := string(sRunes[toff : toff+rlen])
-					sub2 := string(oRunes[ooff : ooff+rlen])
+					sub1, ok1 := sliceUTF16UnitsR96(s, toff, toff+rlen)
+					sub2, ok2 := sliceUTF16UnitsR96(otherStr, ooff, ooff+rlen)
+					if !ok1 || !ok2 {
+						return false, nil
+					}
 					if ignoreCase {
 						return strings.EqualFold(sub1, sub2), nil
 					}
@@ -9316,32 +9320,41 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				args := splitTopLevelCommaPainless(argExpr)
 				if sb, isSB := recVal.(*painlessStringBuilder); isSB && sb != nil {
 					if len(args) == 3 {
-						sVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-						eVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
-						replVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[2]), params, depth+1)
+						sVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
+						eVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
+						replVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[2]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
 						sf, sOk := toFloat64(sVal)
 						ef, eOk := toFloat64(eVal)
 						if sOk && eOk {
-							runes := []rune(sb.buf)
+							u16 := utf16.Encode([]rune(sb.buf))
 							start, end := int(sf), int(ef)
 							if start < 0 {
 								start = 0
 							}
-							if start > len(runes) {
-								start = len(runes)
+							if start > len(u16) {
+								start = len(u16)
 							}
 							if end < start {
 								end = start
 							}
-							if end > len(runes) {
-								end = len(runes)
+							if end > len(u16) {
+								end = len(u16)
 							}
 							replStr := "null"
 							if replVal != nil {
 								replStr = FormatValueSafe(replVal)
 							}
-							prefix := string(runes[:start])
-							suffix := string(runes[end:])
+							prefix := string(utf16.Decode(u16[:start]))
+							suffix := string(utf16.Decode(u16[end:]))
 							outLen := int64(len(prefix)) + int64(len(replStr)) + int64(len(suffix))
 							if outLen > int64(MaxPainlessStringBytes) {
 								return nil, &painlessExceptionError{
@@ -9742,13 +9755,16 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						sf, sOk := toFloat64(sVal)
 						ef, eOk := toFloat64(eVal)
 						if sOk && eOk {
-							runes := []rune(pm.input)
+							u16Len := utf16LenPainless(pm.input)
 							st, en := int(sf), int(ef)
-							if st < 0 || en < 0 || st > len(runes) || en > len(runes) || st > en {
+							if st < 0 || en < 0 || st > u16Len || en > u16Len || st > en {
 								return nil, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: "Illegal region bounds"}
 							}
-							sByte := len(string(runes[:st]))
-							eByte := len(string(runes[:en]))
+							sByte, _ := utf16IndexToByteOffsetR96(pm.input, st)
+							eByte, _ := utf16IndexToByteOffsetR96(pm.input, en)
+							if eByte < sByte {
+								eByte = sByte
+							}
 							pm.hasRegion = true
 							pm.regionStart = sByte
 							pm.regionEnd = eByte
@@ -10203,20 +10219,20 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, err
 						}
 						if of, ok := toFloat64(offVal); ok {
-							runes := []rune(sb.buf)
+							u16 := utf16.Encode([]rune(sb.buf))
 							idx := int(of)
 							if idx < 0 {
 								idx = 0
 							}
-							if idx > len(runes) {
-								idx = len(runes)
+							if idx > len(u16) {
+								idx = len(u16)
 							}
 							insStr := "null"
 							if insVal != nil {
 								insStr = FormatValueSafe(insVal)
 							}
-							prefix := string(runes[:idx])
-							suffix := string(runes[idx:])
+							prefix := string(utf16.Decode(u16[:idx]))
+							suffix := string(utf16.Decode(u16[idx:]))
 							outLen := int64(len(prefix)) + int64(len(insStr)) + int64(len(suffix))
 							if outLen > int64(MaxPainlessStringBytes) {
 								return nil, &painlessExceptionError{
@@ -10237,26 +10253,32 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				if sb, isSB := recVal.(*painlessStringBuilder); isSB && sb != nil {
 					args := splitTopLevelCommaPainless(argExpr)
 					if len(args) >= 2 {
-						sVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
-						eVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						sVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[0]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
+						eVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+						if err != nil {
+							return nil, err
+						}
 						sf, sOk := toFloat64(sVal)
 						ef, eOk := toFloat64(eVal)
 						if sOk && eOk {
-							runes := []rune(sb.buf)
+							u16 := utf16.Encode([]rune(sb.buf))
 							start, end := int(sf), int(ef)
 							if start < 0 {
 								start = 0
 							}
-							if start > len(runes) {
-								start = len(runes)
+							if start > len(u16) {
+								start = len(u16)
 							}
 							if end < start {
 								end = start
 							}
-							if end > len(runes) {
-								end = len(runes)
+							if end > len(u16) {
+								end = len(u16)
 							}
-							sb.buf = string(runes[:start]) + string(runes[end:])
+							sb.buf = string(utf16.Decode(u16[:start])) + string(utf16.Decode(u16[end:]))
 						}
 					}
 					return sb, nil
@@ -10264,12 +10286,15 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return recVal, nil
 			case ".deleteCharAt(":
 				if sb, isSB := recVal.(*painlessStringBuilder); isSB && sb != nil {
-					idxVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(argExpr), params, depth+1)
+					idxVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(argExpr), params, depth+1)
+					if err != nil {
+						return nil, err
+					}
 					if f, ok := toFloat64(idxVal); ok {
-						runes := []rune(sb.buf)
+						u16 := utf16.Encode([]rune(sb.buf))
 						idx := int(f)
-						if idx >= 0 && idx < len(runes) {
-							sb.buf = string(runes[:idx]) + string(runes[idx+1:])
+						if idx >= 0 && idx < len(u16) {
+							sb.buf = string(utf16.Decode(u16[:idx])) + string(utf16.Decode(u16[idx+1:]))
 						}
 					}
 					return sb, nil
@@ -10277,17 +10302,20 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return recVal, nil
 			case ".setLength(":
 				if sb, isSB := recVal.(*painlessStringBuilder); isSB && sb != nil {
-					lenVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(argExpr), params, depth+1)
+					lenVal, err := evalRHSExprDepth(sourceMap, strings.TrimSpace(argExpr), params, depth+1)
+					if err != nil {
+						return nil, err
+					}
 					if f, ok := toFloat64(lenVal); ok {
 						newLen := int(f)
 						if newLen < 0 {
 							newLen = 0
 						}
-						runes := []rune(sb.buf)
-						if newLen <= len(runes) {
-							sb.buf = string(runes[:newLen])
+						u16 := utf16.Encode([]rune(sb.buf))
+						if newLen <= len(u16) {
+							sb.buf = string(utf16.Decode(u16[:newLen]))
 						} else {
-							pad := int64(newLen - len(runes))
+							pad := int64(newLen - len(u16))
 							outBytes := int64(len(sb.buf)) + pad
 							if outBytes > int64(MaxPainlessStringBytes) {
 								return nil, &painlessExceptionError{
@@ -10587,7 +10615,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							pos = pm.lastMatch[2*idx+1]
 						}
 						if pos >= 0 {
-							return int64(utf8.RuneCountInString(pm.input[:pos])), nil
+							return int64(byteOffsetToUTF16IndexR96(pm.input, pos)), nil
 						}
 					}
 				}
@@ -10608,11 +10636,20 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 						if !okOff {
 							return false, nil
 						}
-						runes := []rune(s)
-						if toff < 0 || int(toff) > len(runes) {
+						u16 := utf16.Encode([]rune(s))
+						if toff < 0 || toff > int64(len(u16)) {
 							return false, nil
 						}
-						return strings.HasPrefix(string(runes[int(toff):]), FormatValueSafe(pVal)), nil
+						pU16 := utf16.Encode([]rune(FormatValueSafe(pVal)))
+						if int64(len(u16))-toff < int64(len(pU16)) {
+							return false, nil
+						}
+						for i, cu := range pU16 {
+							if u16[int(toff)+i] != cu {
+								return false, nil
+							}
+						}
+						return true, nil
 					}
 					if argVal != nil {
 						return strings.HasPrefix(s, FormatValueSafe(argVal)), nil
@@ -16025,10 +16062,10 @@ func translateEscapesPainless(s string) string {
 	return sb.String()
 }
 
-func evalUUIDZeroArgMethodPainless(mSuffix string, recVal any) (any, error) {
+func evalUUIDZeroArgMethodPainless(mSuffix string, recVal any) any {
 	s, ok := parseAndFormatUUIDPainless(strings.TrimSpace(FormatValueSafe(recVal)))
 	if !ok {
-		return int64(0), nil
+		return int64(0)
 	}
 	parts := strings.Split(s, "-")
 	p0, _ := strconv.ParseUint(parts[0], 16, 64)
@@ -16040,21 +16077,21 @@ func evalUUIDZeroArgMethodPainless(mSuffix string, recVal any) (any, error) {
 	lsb := (p3 << 48) | p4
 	switch mSuffix {
 	case ".getMostSignificantBits()":
-		return int64(msb), nil // #nosec G115 -- intentional 64-bit signed UUID MSB
+		return int64(msb) // #nosec G115 -- intentional 64-bit signed UUID MSB
 	case ".getLeastSignificantBits()":
-		return int64(lsb), nil // #nosec G115 -- intentional 64-bit signed UUID LSB
+		return int64(lsb) // #nosec G115 -- intentional 64-bit signed UUID LSB
 	case ".version()":
-		return int64((msb >> 12) & 0x0f), nil // #nosec G115 -- 4-bit version
+		return int64((msb >> 12) & 0x0f) // #nosec G115 -- 4-bit version
 	case ".variant()":
 		if (lsb >> 63) == 0 {
-			return int64(0), nil
+			return int64(0)
 		}
 		if ((lsb >> 62) & 0x3) == 2 {
-			return int64(2), nil
+			return int64(2)
 		}
-		return int64((lsb >> 61) & 0x7), nil // #nosec G115 -- 3-bit variant
+		return int64((lsb >> 61) & 0x7) // #nosec G115 -- 3-bit variant
 	}
-	return int64(0), nil
+	return int64(0)
 }
 
 func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourceMap, params map[string]any, depth int) (any, error) {

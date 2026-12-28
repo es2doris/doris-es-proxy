@@ -762,6 +762,9 @@ func GeneratePromoteVariantFieldDDL(s *IndexSchema, esFieldPath string, esType s
 	} else if esType == "" {
 		esType = "keyword"
 	}
+	if mapESTypeToDoris(esType) == DorisVariant {
+		return nil
+	}
 	binding := FieldBinding{
 		ESFieldPath: checkPath,
 		ColumnName:  colName,
@@ -811,8 +814,11 @@ func GeneratePromoteVariantFieldDDL(s *IndexSchema, esFieldPath string, esType s
 }
 
 func escapeDDLComment(s string) string {
+	s = strings.ReplaceAll(s, "\x00", "")
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `'`, `''`)
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
 	return s
 }
 

@@ -441,8 +441,8 @@ func TestRound69RBACRoutesServiceAccountsSQLAsyncAndSecurityHardening(t *testing
 		t.Fatalf("async_search create failed: %d", stAS)
 	}
 	asID := pAS["id"].(string)
-	if stGetBob, _, _, _ := doR68HTTP(t, h, http.MethodGet, "/_async_search/"+asID, "", bobHdr); stGetBob != http.StatusForbidden {
-		t.Fatalf("expected cross-user GET _async_search forbidden, got %d", stGetBob)
+	if stGetBob, _, _, _ := doR68HTTP(t, h, http.MethodGet, "/_async_search/"+asID, "", bobHdr); stGetBob != http.StatusNotFound {
+		t.Fatalf("expected cross-user GET _async_search 404, got %d", stGetBob)
 	}
 
 	stESQL, _, pESQL, _ := doR68HTTP(t, h, http.MethodPost, "/_query/async", `{"query":"FROM logs_a | LIMIT 1"}`, aliceHdr)

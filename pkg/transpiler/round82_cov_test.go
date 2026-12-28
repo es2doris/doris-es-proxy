@@ -213,9 +213,6 @@ func TestRound82Cov_Round60to72AndLuceneHelpers(t *testing.T) {
 	}
 
 	// round63_transpiler.go.
-	if _, ok := BuildIPv6PrefixMaskWhereSQL("c", "bad-cidr"); ok {
-		t.Fatalf("expected false for invalid CIDR")
-	}
 	if got := buildBM25ClauseFromColAndPatternR63("c", "", false, 1.2, 0.75, 1.0, "TRUE"); got == "" {
 		t.Fatalf("expected non-empty BM25 clause")
 	}

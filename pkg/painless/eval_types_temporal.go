@@ -397,20 +397,17 @@ func translateJavaDateTimePatternToGo(pattern string) string {
 					sb.WriteString("05")
 				}
 			case 'S':
+				nFrac := min(len(tok), 9)
 				if sb.Len() > 0 && sb.String()[sb.Len()-1] == '.' {
-					sb.WriteString(strings.Repeat("0", len(tok)))
+					sb.WriteString(strings.Repeat("0", nFrac))
 				} else {
-					nFrac := len(tok)
-					if nFrac > 9 {
-						nFrac = 9
-					}
 					sb.WriteString(painlessFracSecTokenR94(nFrac))
 				}
 			case 'n', 'N':
 				if sb.Len() > 0 && sb.String()[sb.Len()-1] == '.' {
 					sb.WriteString("999999999")
 				} else {
-					sb.WriteString(".999999999")
+					sb.WriteString(painlessFracSecTokenR94(9))
 				}
 			case 'a':
 				sb.WriteString("PM")

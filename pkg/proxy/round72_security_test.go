@@ -88,8 +88,9 @@ func TestRound72Security_P0_1_DorisExplainRBACDLSAndTermsLookup(t *testing.T) {
 	if strings.Contains(raw, "leak1") || strings.Contains(raw, "leak2") {
 		t.Fatalf("expected terms lookup against unauthorized index NOT to leak values into SQL: %s", raw)
 	}
-	if !strings.Contains(strings.ToLower(fmt.Sprintf("%v", body["hits_sql"])), "alpha") {
-		t.Fatalf("expected dynamic DLS filter applied in _doris_explain hits_sql, got: %v", body["hits_sql"])
+	// Round 96 Security P1-3: dynamic DLS predicate must not be disclosed in plaintext _doris/explain SQL to non-monitor read users.
+	if strings.Contains(strings.ToLower(fmt.Sprintf("%v", body["hits_sql"])), "alpha") {
+		t.Fatalf("expected dynamic DLS filter redacted from _doris_explain hits_sql, got: %v", body["hits_sql"])
 	}
 
 	// Search with _doris_explain=true on wildcard must also enforce RBAC & DLS in _doris_explain block.

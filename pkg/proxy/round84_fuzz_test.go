@@ -37,7 +37,7 @@ func FuzzRound84_SecurityRBACDLSFLSRuntimeShadowing(f *testing.F) {
 			return
 		}
 		fls := flsRuleR68{hasGrant: true, grants: []string{grantPat}, excepts: []string{exceptPat}}
-		if exceptPat != "" && !strings.HasPrefix(exceptPat, "_") && grantPat == "*" && flsRuleAllowsFieldR74(exceptPat, fls) {
+		if exceptPat != "" && !isFLSVirtualMetadataFieldR96(exceptPat) && grantPat == "*" && flsRuleAllowsFieldR74(exceptPat, fls) {
 			t.Fatalf("FLS deny-wins violated for exceptPat=%q", exceptPat)
 		}
 		if flsRuleIsActiveR78(fls) && flsRuleAllowsIntervalsRuleR84(&esast.IntervalsRule{

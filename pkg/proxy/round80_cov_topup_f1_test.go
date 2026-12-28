@@ -522,7 +522,7 @@ func TestRound80TopF1_EQLAndESQLExtraStages(t *testing.T) {
 	}
 	for i := 0; i < maxActiveSessionsPerPrincipalR73; i++ {
 		s.eqlSearches[fmt.Sprintf("f1_eq_%d", i)] = map[string]any{
-			"__owner_username": "eql_u1",
+			"__owner_username": "user:eql_u1",
 			"__expiration_ms":  int64(9999999999999),
 		}
 	}
@@ -718,7 +718,7 @@ func TestRound80TopF1_SearchExecRRFAndMultiIndex(t *testing.T) {
 		tok := fmt.Sprintf("f1_scr_%d", i)
 		sess := &scrollSessionStateR61CRUD{
 			Index:          "f1_rrf1",
-			OwnerPrincipal: "scr_lim_u",
+			OwnerPrincipal: "user:scr_lim_u",
 			ExpiresAtMs:    9999999999999,
 		}
 		stScr.scrollSessions[tok] = sess

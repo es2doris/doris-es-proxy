@@ -111,16 +111,6 @@ func TestRound63_F10_QuoteDorisJSONPathAndTSIDOrder(t *testing.T) {
 		t.Fatalf("unexpected date runtime exprs: %s / %s", msExpr, nsExpr)
 	}
 
-	for _, cidr := range []string{"fe80::1/10", "ffff:1234::/32", "2001:db8::1/128", "10.1.2.0/24"} {
-		whereSQL, ok := BuildIPv6PrefixMaskWhereSQL("`f__ip`", cidr)
-		if !ok || !strings.Contains(whereSQL, "CAST(CONV(SUBSTRING(") {
-			t.Fatalf("expected valid IPv6/IPv4 CIDR SQL for %s, got ok=%v sql=%s", cidr, ok, whereSQL)
-		}
-	}
-	if _, ok := BuildIPv6PrefixMaskWhereSQL("`f__ip`", "not-a-cidr"); ok {
-		t.Fatalf("expected invalid CIDR to return ok=false")
-	}
-
 	if v := coerceJSONNumberExactIntOrUintR63(json.Number("42")); v != int64(42) {
 		t.Fatalf("expected int64(42), got %T %v", v, v)
 	}
@@ -569,7 +559,7 @@ func TestRound63_F13_VectorSearchNestedQuantizedAndSparse(t *testing.T) {
 
 func TestRound63_F17_F20_IntervalsAnalysisRangeAndBroadCoverage(t *testing.T) {
 	t.Parallel()
-	// 1. Disjunction rewrite in `EvaluateIntervalsRuleWithFieldLookup` + `ScoreIntervalsSpans`.
+	// 1. Disjunction rewrite in `EvaluateIntervalsRuleWithAnalysis` + `ScoreIntervalsSpans`.
 	var rule esast.IntervalsRule
 	if err := json.Unmarshal([]byte(`{
 		"all_of": {
@@ -582,12 +572,12 @@ func TestRound63_F17_F20_IntervalsAnalysisRangeAndBroadCoverage(t *testing.T) {
 	}`), &rule); err != nil {
 		t.Fatal(err)
 	}
-	spans, matched, err := EvaluateIntervalsRuleWithFieldLookup("body", &rule, func(f string) ([]string, string) {
+	spans, matched, err := EvaluateIntervalsRuleWithAnalysis("body", &rule, func(f string) ([]string, string) {
 		if f == "alt" {
 			return []string{"x y", "z w"}, "standard"
 		}
 		return []string{"a b c"}, "standard"
-	}, nil)
+	}, nil, analysis.Options{}, nil)
 	if err != nil || !matched || len(spans) < 2 {
 		t.Fatalf("expected 2 distinct rewritten disjunction spans on 'a b c', got matched=%v spans=%+v err=%v", matched, spans, err)
 	}
@@ -617,9 +607,9 @@ func TestRound63_F17_F20_IntervalsAnalysisRangeAndBroadCoverage(t *testing.T) {
 	}`), &complexRule); err != nil {
 		t.Fatal(err)
 	}
-	_, matchedComplex, err := EvaluateIntervalsRuleWithFieldLookup("body", &complexRule, func(f string) ([]string, string) {
+	_, matchedComplex, err := EvaluateIntervalsRuleWithAnalysis("body", &complexRule, func(f string) ([]string, string) {
 		return []string{"start quick brown fox end"}, "standard"
-	}, func(_ *esast.ScriptSpec, sp IntervalsSpan) (bool, error) {
+	}, nil, analysis.Options{}, func(_ *esast.ScriptSpec, sp IntervalsSpan) (bool, error) {
 		return sp.End >= sp.Start, nil
 	})
 	if err != nil || !matchedComplex {
@@ -1249,9 +1239,9 @@ func TestRound63_DeepCompositeNestedPrefilterSpanAndGeoSortCoverage(t *testing.T
 			}
 		}
 	}`), &anyRule)
-	if _, ok, err := EvaluateIntervalsRuleWithFieldLookup("title", &anyRule, func(_ string) ([]string, string) {
+	if _, ok, err := EvaluateIntervalsRuleWithAnalysis("title", &anyRule, func(_ string) ([]string, string) {
 		return []string{"the big bad wolf"}, "standard"
-	}, nil); err != nil || !ok {
+	}, nil, analysis.Options{}, nil); err != nil || !ok {
 		t.Fatalf("expected any_of rule with containing/contained_by/not_contained_by to match: ok=%v err=%v", ok, err)
 	}
 }

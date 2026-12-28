@@ -298,14 +298,6 @@ func TestRound84Cov_TranspilerRound62And63And61(t *testing.T) {
 		t.Fatalf("expected nil for nil bound, got %v", ptr)
 	}
 
-	// round63: BuildIPv6PrefixMaskWhereSQL invalid CIDR & IPv4-mapped (L160-169)
-	if _, ok := BuildIPv6PrefixMaskWhereSQL("`f__ip`", "invalid"); ok {
-		t.Fatal("expected false for invalid CIDR")
-	}
-	if sql, ok := BuildIPv6PrefixMaskWhereSQL("`f__ip`", "192.168.0.0/16"); !ok || !strings.Contains(sql, "SUBSTRING") {
-		t.Fatalf("expected IPv4-mapped mask SQL, got ok=%v sql=%s", ok, sql)
-	}
-
 	// round61: ComputeESMedianAbsoluteDeviationWithVersion empty & NaN (L266-284)
 	if mad := ComputeESMedianAbsoluteDeviationWithVersion([]float64{math.NaN(), math.Inf(1)}, 100, true); mad != nil {
 		t.Fatalf("expected nil MAD for all-non-finite input, got %v", *mad)

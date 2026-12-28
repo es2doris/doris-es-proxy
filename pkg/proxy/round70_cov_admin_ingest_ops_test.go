@@ -408,7 +408,7 @@ func TestRound70Cov_AdminOps_EQLAndESQLStages(t *testing.T) {
 	// Status & async get/head/delete with owner authorization
 	s.mu.Lock()
 	if s.eqlSearches[eqlID] != nil {
-		s.eqlSearches[eqlID]["__owner_username"] = "alice"
+		s.eqlSearches[eqlID]["__owner_username"] = "user:alice"
 	}
 	s.mu.Unlock()
 	s.authMu.Lock()
@@ -434,8 +434,8 @@ func TestRound70Cov_AdminOps_EQLAndESQLStages(t *testing.T) {
 		t.Fatalf("expected 405 on POST _eql/search/status, got %d", st)
 	}
 	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodGet, "/_eql/search/status/"+eqlID, ``, bobHdr)
-	if st != http.StatusForbidden {
-		t.Fatalf("expected 403 for bob on alice's eql status, got %d", st)
+	if st != http.StatusNotFound {
+		t.Fatalf("expected 404 for bob on alice's eql status, got %d", st)
 	}
 	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodHead, "/_eql/search/status/no_such_id", ``, aliceHdr)
 	if st != http.StatusNotFound {
@@ -454,18 +454,18 @@ func TestRound70Cov_AdminOps_EQLAndESQLStages(t *testing.T) {
 		t.Fatalf("expected 200 GET status for owner, got %d", st)
 	}
 
-	// Get/Head/Delete async EQL search endpoints
+	// Get/Head/Delete async EQL search endpoints (uniform 404 for non-owners)
 	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodHead, "/_eql/search/"+eqlID, ``, bobHdr)
-	if st != http.StatusForbidden {
-		t.Fatalf("expected 403 HEAD _eql/search/{id} for bob, got %d", st)
+	if st != http.StatusNotFound {
+		t.Fatalf("expected 404 HEAD _eql/search/{id} for bob, got %d", st)
 	}
 	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodGet, "/_eql/search/"+eqlID, ``, bobHdr)
-	if st != http.StatusForbidden {
-		t.Fatalf("expected 403 GET _eql/search/{id} for bob, got %d", st)
+	if st != http.StatusNotFound {
+		t.Fatalf("expected 404 GET _eql/search/{id} for bob, got %d", st)
 	}
 	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodDelete, "/_eql/search/delete/"+eqlID, ``, bobHdr)
-	if st != http.StatusForbidden {
-		t.Fatalf("expected 403 DELETE _eql/search/delete/{id} for bob, got %d", st)
+	if st != http.StatusNotFound {
+		t.Fatalf("expected 404 DELETE _eql/search/delete/{id} for bob, got %d", st)
 	}
 	st, _, _, _ = doAdminOpsHTTPR70(t, h, http.MethodPut, "/_eql/search/"+eqlID, ``, aliceHdr)
 	if st != http.StatusMethodNotAllowed {

@@ -745,27 +745,27 @@ func (b *GeoBoundingBoxVal) GetMaxLon() float64 {
 	return b.BottomRight.Lon
 }
 
-func evalGeoBoundingBoxMethodRound61(b *GeoBoundingBoxVal, method string) (any, bool, error) {
+func evalGeoBoundingBoxMethodRound61(b *GeoBoundingBoxVal, method string) (any, bool) {
 	if b == nil {
-		return nil, false, nil
+		return nil, false
 	}
 	switch method {
 	case "topLeft", "getTopLeft":
-		return b.TopLeft, true, nil
+		return b.TopLeft, true
 	case "bottomRight", "getBottomRight":
-		return b.BottomRight, true, nil
+		return b.BottomRight, true
 	case "top", "getTop", "maxLat", "getMaxLat":
-		return b.GetMaxLat(), true, nil
+		return b.GetMaxLat(), true
 	case "bottom", "getBottom", "minLat", "getMinLat":
-		return b.GetMinLat(), true, nil
+		return b.GetMinLat(), true
 	case "left", "getLeft", "minLon", "getMinLon":
-		return b.GetMinLon(), true, nil
+		return b.GetMinLon(), true
 	case "right", "getRight", "maxLon", "getMaxLon":
-		return b.GetMaxLon(), true, nil
+		return b.GetMaxLon(), true
 	case "toString":
-		return b.String(), true, nil
+		return b.String(), true
 	}
-	return nil, false, nil
+	return nil, false
 }
 
 const webMercatorHalfCircumferenceRound61 = 20037508.34

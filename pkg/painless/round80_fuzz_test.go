@@ -68,7 +68,7 @@ func FuzzRound80PainlessBigDecimalTemporalHexUUID(f *testing.F) {
 			if fmtUUID, ok := parseAndFormatUUIDPainless(hexOrUUID); ok && len(fmtUUID) != 36 {
 				t.Fatalf("parseAndFormatUUIDPainless(%q) returned invalid length %d: %q", hexOrUUID, len(fmtUUID), fmtUUID)
 			}
-			_, _ = evalUUIDZeroArgMethodPainless("version", hexOrUUID)
+			_ = evalUUIDZeroArgMethodPainless("version", hexOrUUID)
 		default:
 			_, _ = evalArraysCompareOrMismatchPainless([]string{"[1,2,3]", "[1,2,4]"}, mode%2 == 0, doc, params, 0)
 			if got, err := normalizeJSONNumbersBoundedR87(map[string]any{"a": json.Number(numStr), "b": []any{dateStr, hexOrUUID}}, newWalkBudgetR83(), nil, "fuzz"); err == nil {

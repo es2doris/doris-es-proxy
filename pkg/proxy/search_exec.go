@@ -782,7 +782,15 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 				}
 			}
 		}
-		aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+		baseAliasFilters := make(map[string]*esast.Query, len(aliasFilters))
+		for k, v := range aliasFilters {
+			if v != nil {
+				baseAliasFilters[k] = v
+			}
+		}
+		dlsOnlyFilters := s.applyDynamicDLSFiltersR67(r, targets, nil)
+		aliasFilters = baseAliasFilters
+		_ = dlsOnlyFilters
 	}
 	if req != nil {
 		s.resolveStoredScriptsInSearchRequest(req)
@@ -833,6 +841,20 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 				if !flsRuleAllowsFieldR74(esPath, rule) {
 					delete(ddlSchema.Fields, esPath)
 				}
+			}
+			for nr := range ddlSchema.NestedRoots {
+				if !flsRuleAllowsFieldR74(nr, rule) {
+					delete(ddlSchema.NestedRoots, nr)
+				}
+			}
+			if len(ddlSchema.NestedRootSpecs) > 0 {
+				filtered := ddlSchema.NestedRootSpecs[:0]
+				for _, spec := range ddlSchema.NestedRootSpecs {
+					if flsRuleAllowsFieldR74(spec.Path, rule) {
+						filtered = append(filtered, spec)
+					}
+				}
+				ddlSchema.NestedRootSpecs = filtered
 			}
 		}
 		entry := map[string]any{
@@ -1832,7 +1854,7 @@ func (s *Server) executeSearchRequest(
 
 	cacheTargets := targets
 	aliasHasNow := false
-	if len(aliasFilters) > 0 {
+	if len(aliasFilters) > 0 || (rawIndexPattern != "" && rawIndexPattern != strings.Join(targets, ",")) {
 		cacheTargets = make([]string, 0, len(targets)+1)
 		cacheTargets = append(cacheTargets, "__alias_raw:"+rawIndexPattern)
 		for _, t := range targets {
@@ -5804,6 +5826,7 @@ func buildESResponseWithSchemasAndBudgetR67(indexName string, idxSchema *schema.
 	trackScores := req != nil && req.TrackScores != nil && *req.TrackScores
 	omitScoresForCustomSort := len(effSorts) > 0 && !sortSpecsUseScore(effSorts) && !trackScores
 
+	hlCacheR96 := newHighlightPlanCacheR96(req)
 	for _, h := range hits {
 		if h.TotalHits > totalHits {
 			totalHits = h.TotalHits
@@ -5885,7 +5908,7 @@ func buildESResponseWithSchemasAndBudgetR67(indexName string, idxSchema *schema.
 			if h.SearchScope != nil {
 				hlSrv = h.SearchScope.srv
 			}
-			if hl := buildHighlightMapWithSchemaAndServerWave3R63(hlSrv, hitIdx, hlSrc, req, hitSchema); len(hl) > 0 {
+			if hl := buildHighlightMapWithCacheR96(hlSrv, hitIdx, hlSrc, req, hitSchema, hlCacheR96); len(hl) > 0 {
 				hitMap["highlight"] = hl
 			}
 		}

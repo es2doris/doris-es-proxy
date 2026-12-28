@@ -1942,69 +1942,6 @@ func tokensContainLoopEscapeRound60(bodyToks []compileTokRound60) bool {
 	return false
 }
 
-var allowedUpdateCtxTopLevelKeysRound60 = map[string]bool{
-	"_source":    true,
-	"op":         true,
-	"_now":       true,
-	"_id":        true,
-	"_index":     true,
-	"_version":   true,
-	"_routing":   true,
-	"_type":      true,
-	"_Timestamp": true,
-	"_ingest":    true,
-}
-
-func isValidUpdateCtxOpRound60(op string, allowCreate bool) bool {
-	switch op {
-	case "", "index", "noop", "none", "delete":
-		return true
-	case "create":
-		return allowCreate
-	default:
-		return false
-	}
-}
-
-// ValidateUpdateCtxMutations enforces Elasticsearch `_update` script rules on
-// `ctx`: `_id` cannot be modified, unknown top-level `ctx` keys are rejected,
-// and `ctx.op` must be a valid update operation (`index`, `noop`, `none`, `delete`).
-func ValidateUpdateCtxMutations(origID string, ctxMap map[string]any) error {
-	if ctxMap == nil {
-		return nil
-	}
-	if idVal, hasID := ctxMap["_id"]; hasID {
-		curID := ""
-		if idVal != nil {
-			curID = FormatValueSafe(idVal)
-		}
-		if curID != origID {
-			return fmt.Errorf("illegal_argument_exception: Cannot modify _id in update script")
-		}
-	}
-	for k := range ctxMap {
-		if strings.HasPrefix(k, "__") || strings.HasPrefix(k, "_ctx_") {
-			continue
-		}
-		if !allowedUpdateCtxTopLevelKeysRound60[k] {
-			return fmt.Errorf("illegal_argument_exception: Operation [%s] is not supported", k)
-		}
-	}
-	if opVal, hasOp := ctxMap["op"]; hasOp && opVal != nil {
-		opStr := FormatValueSafe(opVal)
-		allowCreate, _ := ctxMap["__allow_create_op"].(bool)
-		if !isValidUpdateCtxOpRound60(opStr, allowCreate) {
-			return fmt.Errorf("illegal_argument_exception: Operation [%s] is not supported, only [index, delete, noop, none] are allowed", opStr)
-		}
-	}
-	if srcMap, ok := ctxMap["_source"].(map[string]any); ok {
-		if err := ValidateAcyclicValue(srcMap); err != nil {
-			return err
-		}
-	}
-	return ValidateAcyclicValue(ctxMap)
-}
-
 // ============================================================================
 // F22: Column-Stride `doc[...]` Wrappers (`ZonedDateTimeVal`, `DayOfWeekEnum`,
 //      `GeoPointVal`, `BytesRefVal`, `ByteBufferVal`), ES 8 `field()` / `$()`,
@@ -6882,7 +6819,8 @@ func evalRound60ZeroArgMethod(mSuffix string, recVal any, sourceMap, params map[
 		}
 
 	case *GeoBoundingBoxVal:
-		return evalGeoBoundingBoxMethodRound61(tv, mBare)
+		v, ok := evalGeoBoundingBoxMethodRound61(tv, mBare)
+		return v, ok, nil
 
 	case *GeoShapeDocValues:
 		return evalGeoShapeMethodRound61(tv, mBare)
@@ -7188,7 +7126,8 @@ func evalRound60ReceiverMethod(recVal any, mBare, argStr string, sourceMap, para
 
 	case *GeoBoundingBoxVal:
 		if len(rawArgExprs) == 0 {
-			return evalGeoBoundingBoxMethodRound61(tv, mBare)
+			v, ok := evalGeoBoundingBoxMethodRound61(tv, mBare)
+			return v, ok, nil
 		}
 
 	case *GeoShapeDocValues:

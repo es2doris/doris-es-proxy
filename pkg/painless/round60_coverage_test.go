@@ -438,45 +438,6 @@ func TestRound60CoverageCompileValidateAndUpdateCtx(t *testing.T) {
 			t.Fatalf("expected compile error for invalid script %q, got nil", src)
 		}
 	}
-
-	t.Run("ValidateUpdateCtxMutations", func(t *testing.T) {
-		t.Parallel()
-		if err := ValidateUpdateCtxMutations("1", nil); err != nil {
-			t.Fatalf("expected nil on nil map, got %v", err)
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{
-			"_id":         "1",
-			"op":          "noop",
-			"_source":     map[string]any{"a": 1},
-			"__internal":  true,
-			"_ctx_helper": true,
-		}); err != nil {
-			t.Fatalf("unexpected valid ctx error: %v", err)
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"_id": "2"}); err == nil {
-			t.Fatal("expected error when _id modified")
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"_id": nil}); err == nil {
-			t.Fatal("expected error when _id cleared to nil")
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"bogus_key": 1}); err == nil {
-			t.Fatal("expected error on unsupported top-level ctx key")
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"op": "create"}); err == nil {
-			t.Fatal("expected error on op=create without __allow_create_op")
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"op": "create", "__allow_create_op": true}); err != nil {
-			t.Fatalf("expected op=create allowed with flag, got %v", err)
-		}
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"op": "invalid_op"}); err == nil {
-			t.Fatal("expected error on invalid ctx.op")
-		}
-		cycSrc := map[string]any{}
-		cycSrc["self"] = cycSrc
-		if err := ValidateUpdateCtxMutations("1", map[string]any{"_source": cycSrc}); !errors.Is(err, ErrSelfReferencingIterable) {
-			t.Fatalf("expected cycle error on _source, got %v", err)
-		}
-	})
 }
 
 func TestRound60CoverageWrappersDocValuesAndFieldsAPI(t *testing.T) {

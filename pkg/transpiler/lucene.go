@@ -379,6 +379,10 @@ func containsUnitSepR95(s string) bool {
 }
 
 func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (string, bool) {
+	return t.rewriteDoris4SearchQueryDepthNeg(raw, depth, false)
+}
+
+func (t *Transpiler) rewriteDoris4SearchQueryDepthNeg(raw string, depth int, inNegated bool) (string, bool) {
 	if depth > esast.MaxQueryStringDepth {
 		return "", false
 	}
@@ -425,12 +429,23 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 		}
 	}
 	if !strings.Contains(raw, ":") {
-		for _, tok := range tokens {
-			rest := strings.TrimLeft(tok, "+-")
+		for i, tok := range tokens {
+			prefix := ""
+			rest := tok
+			if strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-") {
+				prefix = rest[:1]
+				rest = rest[1:]
+			}
+			prevIsNOT := i > 0 && tokens[i-1] == "NOT"
+			tokNeg := inNegated || prefix == "-" || prevIsNOT
 			if hasMatchingOuterParens(rest) {
-				if _, ok := t.rewriteDoris4SearchQueryDepth(rest[1:len(rest)-1], depth+1); !ok {
+				if _, ok := t.rewriteDoris4SearchQueryDepthNeg(rest[1:len(rest)-1], depth+1, tokNeg); !ok {
 					return "", false
 				}
+				continue
+			}
+			if tokNeg && rest != "AND" && rest != "OR" && rest != "NOT" {
+				return "", false
 			}
 		}
 		return raw, true
@@ -443,8 +458,10 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 			prefix = rest[:1]
 			rest = rest[1:]
 		}
+		prevIsNOT := i > 0 && tokens[i-1] == "NOT"
+		tokNeg := inNegated || prefix == "-" || prevIsNOT
 		if hasMatchingOuterParens(rest) {
-			innerRewritten, ok := t.rewriteDoris4SearchQueryDepth(rest[1:len(rest)-1], depth+1)
+			innerRewritten, ok := t.rewriteDoris4SearchQueryDepthNeg(rest[1:len(rest)-1], depth+1, tokNeg)
 			if !ok {
 				return "", false
 			}
@@ -460,10 +477,12 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 			if !t.isDoris4SearchableField(field) {
 				return "", false
 			}
+			if tokNeg {
+				return "", false
+			}
 			if t.Schema != nil {
 				fb := t.Schema.ResolveEffectiveField(field, false)
-				prevIsNOT := (i > 0 && tokens[i-1] == "NOT") || (i == 0 && tokens[0] == "NOT")
-				if isExactKeywordField(field, fb) && (prefix != "" || prevIsNOT || strings.Contains(val, `"`) || (fb.EffectiveLowercase(true) && strings.ToLower(val) != val)) {
+				if isExactKeywordField(field, fb) && (prefix != "" || strings.Contains(val, `"`) || (fb.EffectiveLowercase(true) && strings.ToLower(val) != val)) {
 					return "", false
 				}
 				if fb.IgnoreAbove > 0 && utf8.RuneCountInString(strings.Trim(val, `"`)) > fb.IgnoreAbove {
@@ -473,6 +492,9 @@ func (t *Transpiler) rewriteDoris4SearchQueryDepth(raw string, depth int) (strin
 			col := strings.Trim(t.sqlColumnRef(field, strings.HasSuffix(field, ".keyword"), nil), "`")
 			out = append(out, prefix+col+":"+val)
 		} else {
+			if tokNeg && rest != "AND" && rest != "OR" && rest != "NOT" {
+				return "", false
+			}
 			out = append(out, tok)
 		}
 	}
