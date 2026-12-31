@@ -125,6 +125,7 @@ type securityPrincipalR67 struct {
 	fullName           string
 	email              string
 	metadata           map[string]any
+	apiKeyMetadata     map[string]any
 	authType           string
 	realm              string
 	apiKeyID           string
@@ -622,8 +623,17 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 			hasRoleDescs = true
 		}
 		kName, _ := kObj["name"].(string)
-		meta, _ := kObj["metadata"].(map[string]any)
-		clonedMeta := cloneStringAnyMapR67(meta)
+		rawKeyMeta, _ := kObj["metadata"].(map[string]any)
+		clonedKeyMeta := cloneStringAnyMapR67(rawKeyMeta)
+		var ownerFN, ownerEM string
+		ownerMeta := map[string]any{}
+		if ownerObj := s.securityUsers[owner]; ownerObj != nil {
+			ownerFN, _ = ownerObj["full_name"].(string)
+			ownerEM, _ = ownerObj["email"].(string)
+			if om, okOM := ownerObj["metadata"].(map[string]any); okOM && len(om) > 0 {
+				ownerMeta = cloneStringAnyMapR67(om)
+			}
+		}
 		secretSnap := cloneSecretFieldsMapR68(kObj, "__secret_pbkdf2", "__secret_sha256", "api_key", "secret")
 		s.mu.RUnlock()
 
@@ -634,7 +644,10 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 		return &securityPrincipalR67{
 			username:           owner,
 			roles:              ownerRoles,
-			metadata:           clonedMeta,
+			fullName:           ownerFN,
+			email:              ownerEM,
+			metadata:           ownerMeta,
+			apiKeyMetadata:     clonedKeyMeta,
 			authType:           "api_key",
 			realm:              "_es_api_key",
 			apiKeyID:           keyID,
@@ -677,10 +690,15 @@ func (s *Server) resolveDynamicPrincipalUnlockedR68(r *http.Request, basicUser, 
 					s.mu.RUnlock()
 					return nil, false, http.StatusUnauthorized, "unable to authenticate Bearer token for REST request [" + r.URL.Path + "]"
 				}
-				uFN, _ := sess["full_name"].(string)
-				uEM, _ := sess["email"].(string)
-				uMeta, _ := sess["metadata"].(map[string]any)
-				clonedUMeta := cloneStringAnyMapR67(uMeta)
+				var uFN, uEM string
+				clonedUMeta := map[string]any{}
+				if uObj := s.securityUsers[uName]; uObj != nil {
+					uFN, _ = uObj["full_name"].(string)
+					uEM, _ = uObj["email"].(string)
+					if um, okUM := uObj["metadata"].(map[string]any); okUM && len(um) > 0 {
+						clonedUMeta = cloneStringAnyMapR67(um)
+					}
+				}
 				s.mu.RUnlock()
 				return &securityPrincipalR67{
 					username: uName,

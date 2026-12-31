@@ -254,6 +254,22 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		includeNamedQueriesScore = parsedINQS
 	}
+	rawIndexPre := strings.TrimSpace(r.PathValue("index"))
+	if req.PIT == nil && rawIndexPre != "" {
+		preTargets := s.resolveTargetIndices(rawIndexPre)
+		if len(preTargets) == 0 && !hasExclusionOrWildcard(rawIndexPre) && rawIndexPre != "_all" {
+			parts := strings.Split(rawIndexPre, ",")
+			for _, pt := range parts {
+				if pt = strings.TrimSpace(pt); pt != "" {
+					preTargets = append(preTargets, pt)
+				}
+			}
+		}
+		if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, rawIndexPre, preTargets, []string{"read", "manage", "all"}); rbacSt != 0 {
+			writeESError(w, rbacSt, rbacET, rbacER)
+			return
+		}
+	}
 	if tsSt, tsErrType, tsErrReason := s.validateTSDBAndLTRConstraintsR71(r, r.PathValue("index"), &req); tsSt != 0 {
 		writeESError(w, tsSt, tsErrType, tsErrReason)
 		return
@@ -1485,6 +1501,82 @@ func (s *Server) handleMSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type indexSearchLimitsSnapshotR97 struct {
+	maxDocvalueFieldsSearch    int
+	hasMaxDocvalueFieldsSearch bool
+	maxScriptFields            int
+	hasMaxScriptFields         bool
+	maxRegexLength             int
+	hasMaxRegexLength          bool
+	maxSlicesPerScroll         int
+	hasMaxSlicesPerScroll      bool
+	highlightMaxAnalyzedOffset int
+	hasHighlightMaxOffset      bool
+	maxResultWindow            int
+	hasMaxResultWindow         bool
+}
+
+func (l indexSearchLimitsSnapshotR97) isEmpty() bool {
+	return !l.hasMaxDocvalueFieldsSearch && !l.hasMaxScriptFields &&
+		!l.hasMaxRegexLength && !l.hasMaxSlicesPerScroll &&
+		!l.hasHighlightMaxOffset && !l.hasMaxResultWindow
+}
+
+func (l indexSearchLimitsSnapshotR97) toSettingsMap() map[string]any {
+	m := make(map[string]any, 6)
+	if l.hasMaxDocvalueFieldsSearch {
+		m["index.max_docvalue_fields_search"] = l.maxDocvalueFieldsSearch
+	}
+	if l.hasMaxScriptFields {
+		m["index.max_script_fields"] = l.maxScriptFields
+	}
+	if l.hasMaxRegexLength {
+		m["index.max_regex_length"] = l.maxRegexLength
+	}
+	if l.hasMaxSlicesPerScroll {
+		m["index.max_slices_per_scroll"] = l.maxSlicesPerScroll
+	}
+	if l.hasHighlightMaxOffset {
+		m["index.highlight.max_analyzed_offset"] = l.highlightMaxAnalyzedOffset
+	}
+	if l.hasMaxResultWindow {
+		m["index.max_result_window"] = l.maxResultWindow
+	}
+	return m
+}
+
+func extractIndexSearchLimitsSnapshotR97(cs map[string]any) indexSearchLimitsSnapshotR97 {
+	var snap indexSearchLimitsSnapshotR97
+	if len(cs) == 0 {
+		return snap
+	}
+	if n, ok := extractIntSettingR62Search(cs, "index.max_docvalue_fields_search", "max_docvalue_fields_search"); ok && n >= 0 {
+		snap.maxDocvalueFieldsSearch = n
+		snap.hasMaxDocvalueFieldsSearch = true
+	}
+	if n, ok := extractIntSettingR62Search(cs, "index.max_script_fields", "max_script_fields"); ok && n >= 0 {
+		snap.maxScriptFields = n
+		snap.hasMaxScriptFields = true
+	}
+	if n, ok := extractIntSettingR62Search(cs, "index.max_regex_length", "max_regex_length"); ok && n >= 0 {
+		snap.maxRegexLength = n
+		snap.hasMaxRegexLength = true
+	}
+	if n, ok := extractIntSettingR62Search(cs, "index.max_slices_per_scroll", "max_slices_per_scroll"); ok && n > 0 {
+		snap.maxSlicesPerScroll = n
+		snap.hasMaxSlicesPerScroll = true
+	}
+	if n, ok := parseMaxAnalyzedOffsetFromSettingsMapR61Search(cs); ok {
+		snap.highlightMaxAnalyzedOffset = n
+		snap.hasHighlightMaxOffset = true
+	}
+	if n, ok := extractIntSettingR62Search(cs, "index.max_result_window", "max_result_window"); ok && n >= 0 {
+		snap.maxResultWindow = n
+		snap.hasMaxResultWindow = true
+	}
+	return snap
+}
+
 func (s *Server) executeSearchRequest(
 	ctx context.Context,
 	rawIndexPattern string,
@@ -1619,8 +1711,8 @@ func (s *Server) executeSearchRequest(
 	customSettingsByIdx := make(map[string]map[string]any, len(targets))
 	s.mu.RLock()
 	for _, tName := range targets {
-		if cs := s.indexCustomSettings[tName]; len(cs) > 0 {
-			customSettingsByIdx[tName] = deepCloneDocMap(cs)
+		if snap := extractIndexSearchLimitsSnapshotR97(s.indexCustomSettings[tName]); !snap.isEmpty() {
+			customSettingsByIdx[tName] = snap.toSettingsMap()
 		}
 	}
 	s.mu.RUnlock()
@@ -1816,21 +1908,6 @@ func (s *Server) executeSearchRequest(
 			}
 			req = s.resolveTermsLookupsInSearchRequest(ctx, req)
 		}
-		if hasSpecialLookupInSearchRequest(req) {
-			if hasJoiningQueryInSearchRequestR62Search(req) {
-				var pSc *schema.IndexSchema
-				if len(rawSchemasForVal) > 0 {
-					pSc = rawSchemasForVal[0]
-				}
-				if s.effectiveTranspileOptsForIndexR62Search(httpReq, defaultScriptIdx, pSc, req.RuntimeMappings).DisallowExpensiveQueries {
-					return nil, http.StatusBadRequest, "search_phase_execution_exception",
-						"all_shards_failed|illegal_argument_exception|[joining] queries cannot be executed when 'search.allow_expensive_queries' is set to false."
-				}
-			}
-			if err := s.preResolveSpecialQueriesInSearchRequest(ctx, targets, req); err != nil {
-				return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
-			}
-		}
 	}
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(ctx, aliasFilters)
 	dlsHTTPReq := httpReq
@@ -1846,6 +1923,25 @@ func (s *Server) executeSearchRequest(
 	aliasFilters = s.applySearchRoutingToAliasFilters(rawIndexPattern, targets, reqRouting, aliasFilters)
 	if req != nil && req.PIT != nil {
 		aliasFilters = s.applyPITContextFilters(req.PIT.ID, targets, aliasFilters)
+	}
+	if req != nil && hasSpecialLookupInSearchRequest(req) {
+		defaultScriptIdx := "_index"
+		if len(targets) > 0 && targets[0] != "" {
+			defaultScriptIdx = targets[0]
+		}
+		if hasJoiningQueryInSearchRequestR62Search(req) {
+			var pSc *schema.IndexSchema
+			if len(rawSchemasForVal) > 0 {
+				pSc = rawSchemasForVal[0]
+			}
+			if s.effectiveTranspileOptsForIndexR62Search(httpReq, defaultScriptIdx, pSc, req.RuntimeMappings).DisallowExpensiveQueries {
+				return nil, http.StatusBadRequest, "search_phase_execution_exception",
+					"all_shards_failed|illegal_argument_exception|[joining] queries cannot be executed when 'search.allow_expensive_queries' is set to false."
+			}
+		}
+		if err := s.preResolveSpecialQueriesInSearchRequestWithFiltersR97(ctx, targets, aliasFilters, rawIndexPattern, req); err != nil {
+			return nil, http.StatusBadRequest, "search_phase_execution_exception", err.Error()
+		}
 	}
 
 	bypassCache := (execMeta != nil && (execMeta.forceSyntheticSource || execMeta.includeNamedQueriesScore)) ||
@@ -4496,14 +4592,22 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 		for field, lookup := range q.Terms.Lookups {
 			var resolvedVals []any
 			lookupIdx, aliasFilter, readErr := s.resolveReadDocIndexWithFilter(lookup.Index)
-			if readErr == nil && s.hasAuthConfiguredR68() && lookupHTTPReq == nil {
+			var itemReq *http.Request
+			if lookupHTTPReq != nil {
+				rawItemTarget := strings.TrimSpace(lookup.Index)
+				if rawItemTarget == "" {
+					rawItemTarget = lookupIdx
+				}
+				itemReq = lookupHTTPReq.WithContext(withRequestedTargetCtxR71(lookupHTTPReq.Context(), rawItemTarget))
+			}
+			if readErr == nil && s.hasAuthConfiguredR68() && itemReq == nil {
 				readErr = fmt.Errorf("security_exception: unauthorized terms lookup on index [%s]", lookupIdx)
 			}
-			if readErr == nil && lookupHTTPReq != nil && !s.checkItemRBACR68(lookupHTTPReq, lookupIdx, []string{"read"}) {
+			if readErr == nil && itemReq != nil && !s.checkItemRBACR68(itemReq, lookupIdx, []string{"read"}) {
 				readErr = fmt.Errorf("security_exception: unauthorized terms lookup on index [%s]", lookupIdx)
 			}
-			if readErr == nil && lookupHTTPReq != nil {
-				dlsFilters := s.applyDynamicDLSFiltersR67(lookupHTTPReq, []string{lookupIdx}, map[string]*esast.Query{lookupIdx: aliasFilter})
+			if readErr == nil && itemReq != nil {
+				dlsFilters := s.applyDynamicDLSFiltersR67(itemReq, []string{lookupIdx}, map[string]*esast.Query{lookupIdx: aliasFilter})
 				if len(dlsFilters) > 0 {
 					aliasFilter = dlsFilters[lookupIdx]
 				}
@@ -4538,8 +4642,8 @@ func (s *Server) resolveTermsLookupsInQuery(ctx context.Context, q *esast.Query)
 					}
 					if entry.found && entry.hit != nil && len(entry.hit.Source) > 0 && s.docMatchesAliasFilter(ctx, lookupIdx, lookup.ID, entry.hit.Source, aliasFilter) && (lookup.Routing == "" || s.docMatchesRequestRouting(lookupIdx, lookup.ID, lookup.Routing)) {
 						srcBytes := entry.hit.Source
-						if lookupHTTPReq != nil {
-							srcBytes = s.applyFLSToRawDocBytesR68(lookupHTTPReq, lookupIdx, srcBytes)
+						if itemReq != nil {
+							srcBytes = s.applyFLSToRawDocBytesR68(itemReq, lookupIdx, srcBytes)
 						}
 						dec := json.NewDecoder(bytes.NewReader(srcBytes))
 						dec.UseNumber()

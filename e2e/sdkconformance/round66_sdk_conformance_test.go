@@ -956,7 +956,7 @@ func doInternalPerformJSONR67(
 	if err != nil {
 		t.Fatalf("%s %s Perform failed: %v", method, rawPath, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
 		t.Fatalf("%s %s read body failed: %v", method, rawPath, readErr)

@@ -19,7 +19,6 @@ package proxy
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -44,6 +43,8 @@ var (
 	reNereidsScoreCallR65       = regexp.MustCompile(`(?i)\bscore\s*\(\s*\)`)
 	reNereidsOrderByR65         = regexp.MustCompile(`(?i)\bORDER\s+BY\b`)
 	reNereidsCastCoalesceR65    = regexp.MustCompile(`(?i)\bCAST\s*\(\s*COALESCE\s*\(`)
+	reLVExplodeJoinR97          = regexp.MustCompile(`(?is)\bLATERAL\s+VIEW\s+EXPLODE(?:_OUTER)?\s*\(([^)]*)\)\s*` + "`?[A-Za-z0-9_]+`?" + `\s+AS\s+` + "`?([A-Za-z0-9_]+)`?")
+	reNereidsCountOverR97       = regexp.MustCompile(`(?i)\bCOUNT\s*\(\s*\*\s*\)\s+OVER\s*\(`)
 )
 
 // checkStrictNereidsSQLTypesR63Mem rejects SQL expressions that Apache Doris 4.1.3 Nereids
@@ -159,6 +160,31 @@ func checkStrictNereidsSQLTypesR63Mem(sqlStr string) error {
 	// Doris 4.1.3 BE removed/does not expose `array_median(...)`; transpiler must emit ARRAY_SORT/ARRAY_FILTER/ELEMENT_AT.
 	if strings.Contains(asciiUpperSQLR89(sqlStr), "ARRAY_MEDIAN(") {
 		return fmt.Errorf("errCode = 2, detailMessage = Can not found function 'array_median' in Doris 4.1.3")
+	}
+	// Doris 4.1.3 does not expose `FROM_BASE64_BINARY(...)` (only `FROM_BASE64(...)`).
+	if strings.Contains(upper, "FROM_BASE64_BINARY(") {
+		for search := 0; ; {
+			pos := strings.Index(upper[search:], "FROM_BASE64_BINARY(")
+			if pos < 0 {
+				break
+			}
+			abs := search + pos
+			search = abs + len("FROM_BASE64_BINARY(")
+			if abs > 0 && isIdentByteR63Mem(upper[abs-1]) {
+				continue
+			}
+			if !isOffsetInsideQuotesOrBackticksR63Mem(sqlStr, abs) {
+				return fmt.Errorf("errCode = 2, detailMessage = Can not found function 'from_base64_binary' in Doris 4.1.3; use FROM_BASE64")
+			}
+		}
+	}
+	// Doris 4.1.3 Nereids rejects `score()` paired with `COUNT(*) OVER()` in the same SELECT block.
+	if reNereidsScoreCallR65.MatchString(sqlStr) && reNereidsCountOverR97.MatchString(sqlStr) {
+		for _, selSeg := range strings.Split(upper, "SELECT ") {
+			if reNereidsScoreCallR65.MatchString(selSeg) && reNereidsCountOverR97.MatchString(selSeg) {
+				return fmt.Errorf("errCode = 2, detailMessage = Unexpected exception: score() cannot be combined with COUNT(*) OVER() in the same SELECT block in Doris 4.1.3 Nereids")
+			}
+		}
 	}
 	return nil
 }
@@ -289,7 +315,6 @@ func hasUnboundNelLateralViewBeforeInnerJoinR96(sqlStr string) bool {
 	s := stripped.String()
 	su := asciiUpperSQLR89(s)
 	// Walk every LATERAL VIEW EXPLODE(...) occurring before an INNER JOIN at the same level.
-	reLV := regexp.MustCompile(`(?is)\bLATERAL\s+VIEW\s+EXPLODE(?:_OUTER)?\s*\(([^)]*)\)\s*` + "`?[A-Za-z0-9_]+`?" + `\s+AS\s+` + "`?([A-Za-z0-9_]+)`?")
 	// Check segments delimited by INNER JOIN
 	searchPos := 0
 	for {
@@ -301,7 +326,7 @@ func hasUnboundNelLateralViewBeforeInnerJoinR96(sqlStr string) bool {
 		lhs := s[searchPos:ijAbs]
 		// Track aliases produced by prior LATERAL VIEWs on this LHS segment.
 		producedNel := false
-		for _, m := range reLV.FindAllStringSubmatch(lhs, -1) {
+		for _, m := range reLVExplodeJoinR97.FindAllStringSubmatch(lhs, -1) {
 			arg := m[1]
 			alias := strings.ToLower(m[2])
 			if strings.Contains(strings.ToLower(arg), "`_nel`") && !producedNel {
@@ -1797,21 +1822,7 @@ func evalColumnFuncR63MemMemoR85(row map[string]any, colExpr string, depth int, 
 		return nil, true
 	}
 
-	// 5. `FROM_BASE64_BINARY(b64Str)`
-	if strings.HasPrefix(upper, "FROM_BASE64_BINARY(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("FROM_BASE64_BINARY")) {
-		inner := strings.TrimSpace(colExpr[len("FROM_BASE64_BINARY(") : len(colExpr)-1])
-		sv := resolveColumnValue(row, inner)
-		if sv == nil {
-			return nil, true
-		}
-		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(fmt.Sprintf("%v", sv)))
-		if err != nil {
-			return nil, true
-		}
-		return b, true
-	}
-
-	// 6. `REGEXP_EXTRACT(str, pat, idx)`
+	// 5. `REGEXP_EXTRACT(str, pat, idx)`
 	if strings.HasPrefix(upper, "REGEXP_EXTRACT(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("REGEXP_EXTRACT")) {
 		args := splitTopLevelArgs(colExpr[len("REGEXP_EXTRACT(") : len(colExpr)-1])
 		if len(args) == 3 {

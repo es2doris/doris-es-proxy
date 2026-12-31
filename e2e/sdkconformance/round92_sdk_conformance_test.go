@@ -109,11 +109,12 @@ func runRound92SDKConformanceSubtests(
 		for _, item := range buckets {
 			b := item.(map[string]any)
 			esObj := b["es"].(map[string]any)
-			if b["key"] == "single" {
+			switch b["key"] {
+			case "single":
 				if esObj["variance_sampling"] != nil || esObj["std_deviation_sampling"] != nil {
 					t.Fatalf("expected null sampling metrics for count==1 bucket, got %+v", esObj)
 				}
-			} else if b["key"] == "pair" {
+			case "pair":
 				if esObj["variance_sampling"] == nil || esObj["std_deviation_sampling"] == nil {
 					t.Fatalf("expected non-null sampling metrics for count==2 bucket, got %+v", esObj)
 				}

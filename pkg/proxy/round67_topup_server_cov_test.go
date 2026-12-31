@@ -328,14 +328,14 @@ func TestRound67TopUpSrv_MemBackendR63EvalColumnFuncsAndTryCast(t *testing.T) {
 				t.Fatalf("expected nil for 2-arg TRANSLATE, got %v", v)
 			}
 		}},
-		{"FROM_BASE64_BINARY(`b64`)", true, func(t *testing.T, v any) {
-			if b, ok := v.([]byte); !ok || string(b) != "hello-bin" {
-				t.Fatalf("got %v", v)
+		{"FROM_BASE64_BINARY(`b64`)", false, func(t *testing.T, v any) {
+			if v != nil {
+				t.Fatalf("expected FROM_BASE64_BINARY unhandled, got %v", v)
 			}
 		}},
-		{"FROM_BASE64_BINARY(`bad_b64`)", true, func(t *testing.T, v any) {
+		{"FROM_BASE64_BINARY(`bad_b64`)", false, func(t *testing.T, v any) {
 			if v != nil {
-				t.Fatalf("expected nil on invalid b64, got %v", v)
+				t.Fatalf("expected FROM_BASE64_BINARY unhandled, got %v", v)
 			}
 		}},
 		{"REGEXP_EXTRACT(`s`, '([0-9]+)', 1)", true, func(t *testing.T, v any) {

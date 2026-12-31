@@ -488,7 +488,31 @@ func (s *Server) parseStrictIndexAnalysisConfigR62Admin(idx string) (*analysis.I
 	}
 	var cloned map[string]any
 	if cs := s.indexCustomSettings[resolved]; len(cs) > 0 {
-		cloned = deepCloneDocMap(cs)
+		hasAnalysis := false
+		for k, v := range cs {
+			if k == "analysis" || strings.HasPrefix(k, "analysis.") || strings.HasPrefix(k, "index.analysis.") ||
+				k == "analyze" || strings.HasPrefix(k, "analyze.") || strings.HasPrefix(k, "index.analyze.") {
+				hasAnalysis = true
+				break
+			}
+			if k == "index" {
+				if idxSub, okSub := v.(map[string]any); okSub {
+					for sk := range idxSub {
+						if sk == "analysis" || strings.HasPrefix(sk, "analysis.") ||
+							sk == "analyze" || strings.HasPrefix(sk, "analyze.") {
+							hasAnalysis = true
+							break
+						}
+					}
+					if hasAnalysis {
+						break
+					}
+				}
+			}
+		}
+		if hasAnalysis {
+			cloned = deepCloneDocMap(cs)
+		}
 	}
 	s.mu.RUnlock()
 	if len(cloned) == 0 {

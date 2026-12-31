@@ -210,8 +210,8 @@ func TestTranspilerQueriesAndHelpersUncoveredR79Cov2(t *testing.T) {
 	if v := tr.coerceRangeAggBoundWithNow("dn", &esast.RangeAggSpec{}, "1700000000000", time.Now().UTC()); v == nil {
 		t.Fatalf("expected integer string date_nanos bound coercion")
 	}
-	if szExpr, ok := tr.parseSafeThresholdExpr("doc['items.tag'].size()", nil, 0, nctxLambda, 0); !ok || !strings.Contains(szExpr, "array_size") {
-		t.Fatalf("expected array_size for multivalued nested subfield .size(), got ok=%v expr=%q", ok, szExpr)
+	if szExpr, ok := tr.parseSafeThresholdExpr("doc['items.tag'].size()", nil, 0, nctxLambda, 0); !ok || !strings.Contains(strings.ToLower(szExpr), "array_size") || !strings.Contains(szExpr, "JSON_TYPE") {
+		t.Fatalf("expected scalar-safe JSON_TYPE + ARRAY_SIZE for multivalued nested subfield .size(), got ok=%v expr=%q", ok, szExpr)
 	}
 }
 

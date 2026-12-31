@@ -1285,19 +1285,11 @@ func compareCompositeSourceValWithSchema(a, b any, entry esast.AggSpec, idxSchem
 				}
 				a = strA
 			}
-			if ipA, okIA := parseIPv4SortUint32(strA); okIA {
-				if ipB, okIB := parseIPv4SortUint32(strB); okIB {
-					var cmp int
-					if ipA < ipB {
-						cmp = -1
-					} else if ipA > ipB {
-						cmp = 1
-					}
-					if desc {
-						return -cmp
-					}
-					return cmp
+			if cmp, okIP := compareCanonicalIPValuesRound58(strA, strB); okIP {
+				if desc {
+					return -cmp
 				}
+				return cmp
 			}
 			if entry.Terms != nil && strings.TrimSpace(entry.Terms.ValueType) != "" {
 				vt := strings.ToLower(strings.TrimSpace(entry.Terms.ValueType))
@@ -5415,8 +5407,45 @@ const (
 	maxUnmergedTotalBytesR67    = 64 * 1024 * 1024
 )
 
-func (s *Server) recordUnmergedOverwrittenSourceR66(indexName string, rawSrc []byte) {
-	if s == nil || indexName == "" || len(bytes.TrimSpace(rawSrc)) == 0 {
+type unmergedOverwrittenItemR97 struct {
+	indexName string
+	rawSrc    []byte
+}
+
+func (s *Server) clearUnmergedOverwrittenSourcesLockedR97(indexName string) {
+	if s == nil || indexName == "" {
+		return
+	}
+	if b := s.unmergedDeletedBytes[indexName]; b > 0 {
+		s.unmergedTotalBytes -= b
+		if s.unmergedTotalBytes < 0 {
+			s.unmergedTotalBytes = 0
+		}
+	}
+	delete(s.unmergedDeletedSources, indexName)
+	delete(s.unmergedDeletedBytes, indexName)
+	if len(s.unmergedDeletedOrder) > 0 {
+		dst := s.unmergedDeletedOrder[:0]
+		for _, name := range s.unmergedDeletedOrder {
+			if name != indexName {
+				dst = append(dst, name)
+			}
+		}
+		for i := len(dst); i < len(s.unmergedDeletedOrder); i++ {
+			s.unmergedDeletedOrder[i] = ""
+		}
+		if cap(dst) > 2*len(dst) && len(dst) > 0 {
+			compacted := make([]string, len(dst))
+			copy(compacted, dst)
+			s.unmergedDeletedOrder = compacted
+		} else {
+			s.unmergedDeletedOrder = dst
+		}
+	}
+}
+
+func (s *Server) recordUnmergedOverwrittenSourceLockedR97(indexName string, rawSrc []byte) {
+	if indexName == "" || len(bytes.TrimSpace(rawSrc)) == 0 {
 		return
 	}
 	cpLen := int64(len(rawSrc))
@@ -5424,37 +5453,50 @@ func (s *Server) recordUnmergedOverwrittenSourceR66(indexName string, rawSrc []b
 		return
 	}
 	cp := append([]byte(nil), rawSrc...)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.unmergedDeletedSources == nil {
 		s.unmergedDeletedSources = make(map[string][][]byte)
 	}
 	if s.unmergedDeletedBytes == nil {
 		s.unmergedDeletedBytes = make(map[string]int64)
 	}
-	// Enforce per-index doc count and byte caps with FIFO eviction.
+	// Enforce per-index doc count and byte caps with FIFO eviction (zero evicted slots).
 	idxList := s.unmergedDeletedSources[indexName]
+	idxEvicted := 0
 	for len(idxList) > 0 && (len(idxList) >= maxUnmergedDocsPerIndexR67 || s.unmergedDeletedBytes[indexName]+cpLen > maxUnmergedBytesPerIndexR67) {
 		evictedLen := int64(len(idxList[0]))
+		idxList[0] = nil
 		idxList = idxList[1:]
+		idxEvicted++
 		s.unmergedDeletedBytes[indexName] -= evictedLen
 		s.unmergedTotalBytes -= evictedLen
 	}
+	if idxEvicted > 0 && cap(idxList) > 2*len(idxList) {
+		compacted := make([][]byte, len(idxList))
+		copy(compacted, idxList)
+		idxList = compacted
+	}
 	s.unmergedDeletedSources[indexName] = idxList
 
-	// Enforce global total cap across all indices with FIFO eviction.
+	// Enforce global total cap across all indices with FIFO eviction (zero evicted slots).
 	for s.unmergedTotalBytes+cpLen > maxUnmergedTotalBytesR67 && len(s.unmergedDeletedOrder) > 0 {
 		oldestIdx := s.unmergedDeletedOrder[0]
+		s.unmergedDeletedOrder[0] = ""
 		s.unmergedDeletedOrder = s.unmergedDeletedOrder[1:]
 		oList := s.unmergedDeletedSources[oldestIdx]
 		if len(oList) == 0 {
 			continue
 		}
 		evictedLen := int64(len(oList[0]))
+		oList[0] = nil
 		oList = oList[1:]
 		if len(oList) == 0 {
 			delete(s.unmergedDeletedSources, oldestIdx)
 		} else {
+			if cap(oList) > 2*len(oList) {
+				compacted := make([][]byte, len(oList))
+				copy(compacted, oList)
+				oList = compacted
+			}
 			s.unmergedDeletedSources[oldestIdx] = oList
 		}
 		s.unmergedDeletedBytes[oldestIdx] -= evictedLen
@@ -5468,6 +5510,57 @@ func (s *Server) recordUnmergedOverwrittenSourceR66(indexName string, rawSrc []b
 	s.unmergedDeletedBytes[indexName] += cpLen
 	s.unmergedTotalBytes += cpLen
 	s.unmergedDeletedOrder = append(s.unmergedDeletedOrder, indexName)
+
+	// Keep order slice bounded and compacted so stale entries never leak unboundedly.
+	totalLive := 0
+	for _, l := range s.unmergedDeletedSources {
+		totalLive += len(l)
+	}
+	if len(s.unmergedDeletedOrder) > totalLive*2+1024 {
+		remaining := make(map[string]int, len(s.unmergedDeletedSources))
+		for k, l := range s.unmergedDeletedSources {
+			remaining[k] = len(l)
+		}
+		compacted := make([]string, 0, totalLive)
+		for i := len(s.unmergedDeletedOrder) - 1; i >= 0; i-- {
+			k := s.unmergedDeletedOrder[i]
+			if remaining[k] > 0 {
+				remaining[k]--
+				compacted = append(compacted, k)
+			}
+		}
+		for i, j := 0, len(compacted)-1; i < j; i, j = i+1, j-1 {
+			compacted[i], compacted[j] = compacted[j], compacted[i]
+		}
+		s.unmergedDeletedOrder = compacted
+	} else if cap(s.unmergedDeletedOrder) > 2*len(s.unmergedDeletedOrder) && len(s.unmergedDeletedOrder) > 1024 {
+		compacted := make([]string, len(s.unmergedDeletedOrder))
+		copy(compacted, s.unmergedDeletedOrder)
+		s.unmergedDeletedOrder = compacted
+	}
+}
+
+func (s *Server) recordUnmergedOverwrittenSourcesBatchR97(items []unmergedOverwrittenItemR97) {
+	if s == nil || len(items) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, it := range items {
+		s.recordUnmergedOverwrittenSourceLockedR97(it.indexName, it.rawSrc)
+	}
+}
+
+func (s *Server) recordUnmergedOverwrittenSourceR66(indexName string, rawSrc []byte) {
+	if s == nil || indexName == "" || len(bytes.TrimSpace(rawSrc)) == 0 {
+		return
+	}
+	if int64(len(rawSrc)) > maxUnmergedBytesPerIndexR67 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recordUnmergedOverwrittenSourceLockedR97(indexName, rawSrc)
 }
 
 func (s *Server) getUnmergedOverwrittenSourcesR66(indexName string) [][]byte {

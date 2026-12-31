@@ -43,7 +43,7 @@ func doRawR64(t *testing.T, ctx context.Context, tr esapi.Transport, label strin
 	if resp == nil {
 		t.Fatalf("%s returned nil response", label)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
 		t.Fatalf("%s read body failed: %v", label, readErr)
@@ -90,7 +90,7 @@ func runRound64SDKConformanceSubtests(
 		idxDoc := "sdk_r64_doc_idx"
 		t.Cleanup(func() {
 			if r, e := (esapi.IndicesDeleteRequest{Index: []string{idxDoc}}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 		})
@@ -154,7 +154,7 @@ func runRound64SDKConformanceSubtests(
 		t.Cleanup(func() {
 			for _, name := range []string{idxSrc, idxDst} {
 				if r, e := (esapi.IndicesDeleteRequest{Index: []string{name}}).Do(ctx, esClient); r != nil {
-					r.Body.Close()
+					_ = r.Body.Close()
 					_ = e
 				}
 			}
@@ -211,12 +211,12 @@ func runRound64SDKConformanceSubtests(
 				Index: []string{idxBlk},
 				Body:  strings.NewReader(`{"index.blocks.write":null}`),
 			}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 			for _, name := range []string{idxOps, idxBlk} {
 				if r, e := (esapi.IndicesDeleteRequest{Index: []string{name}}).Do(ctx, esClient); r != nil {
-					r.Body.Close()
+					_ = r.Body.Close()
 					_ = e
 				}
 			}
@@ -275,19 +275,19 @@ func runRound64SDKConformanceSubtests(
 		t.Cleanup(func() {
 			for _, name := range []string{migStream, dsName} {
 				if r, e := (esapi.IndicesDeleteDataStreamRequest{Name: []string{name}}).Do(ctx, esClient); r != nil {
-					r.Body.Close()
+					_ = r.Body.Close()
 					_ = e
 				}
 			}
 			for _, name := range []string{migIdx1, migIdx2} {
 				if r, e := (esapi.IndicesDeleteRequest{Index: []string{name}}).Do(ctx, esClient); r != nil {
-					r.Body.Close()
+					_ = r.Body.Close()
 					_ = e
 				}
 			}
 			for _, tpl := range []string{tplMig, tplDS} {
 				if r, e := (esapi.IndicesDeleteIndexTemplateRequest{Name: tpl}).Do(ctx, esClient); r != nil {
-					r.Body.Close()
+					_ = r.Body.Close()
 					_ = e
 				}
 			}
@@ -391,15 +391,15 @@ func runRound64SDKConformanceSubtests(
 		ilmIdx := "sdk_r64_ilm_idx"
 		t.Cleanup(func() {
 			if r, e := (esapi.IndicesDeleteRequest{Index: []string{ilmIdx}}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 			if r, e := (esapi.ILMDeleteLifecycleRequest{Policy: ilmPol}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 			if r, e := (esapi.SnapshotDeleteRepositoryRequest{Repository: []string{catRepo}}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 		})
@@ -436,11 +436,11 @@ func runRound64SDKConformanceSubtests(
 		slmPol := "r64_slm_pol"
 		t.Cleanup(func() {
 			if r, e := (esapi.SlmDeleteLifecycleRequest{PolicyID: slmPol}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 			if r, e := (esapi.SnapshotDeleteRepositoryRequest{Repository: []string{slmRepo}}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 		})
@@ -472,17 +472,17 @@ func runRound64SDKConformanceSubtests(
 		var asyncID string
 		t.Cleanup(func() {
 			if r, e := (esapi.EnrichDeletePolicyRequest{Name: polName}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 			if asyncID != "" {
 				if r, e := (esapi.AsyncSearchDeleteRequest{DocumentID: asyncID}).Do(ctx, esClient); r != nil {
-					r.Body.Close()
+					_ = r.Body.Close()
 					_ = e
 				}
 			}
 			if r, e := (esapi.IndicesDeleteRequest{Index: []string{idxEql}}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 		})
@@ -558,11 +558,11 @@ func runRound64SDKConformanceSubtests(
 		qrRule := "r2"
 		t.Cleanup(func() {
 			if r, e := (esapi.SynonymsDeleteSynonymRequest{DocumentID: synSet}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 			if r, e := (esapi.QueryRulesDeleteRulesetRequest{RulesetID: qrSet}).Do(ctx, esClient); r != nil {
-				r.Body.Close()
+				_ = r.Body.Close()
 				_ = e
 			}
 		})

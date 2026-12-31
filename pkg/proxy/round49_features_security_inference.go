@@ -206,6 +206,50 @@ func redactSensitiveAnyR67(v any) any {
 	}
 }
 
+func redactConnectorCopyR97(conn map[string]any) map[string]any {
+	if conn == nil {
+		return nil
+	}
+	cp := deepCloneDocMap(conn)
+	if cfg, ok := cp["configuration"]; ok && cfg != nil {
+		cp["configuration"] = redactSensitiveConfigTreeR97(cfg)
+	}
+	return cp
+}
+
+func redactSensitiveConfigTreeR97(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		redacted := redactSensitiveAnyR67(tv)
+		if rm, ok := redacted.(map[string]any); ok {
+			if sens, okS := tv["sensitive"].(bool); okS && sens {
+				if val, hasVal := rm["value"]; hasVal && val != nil && fmt.Sprintf("%v", val) != "" {
+					rm["value"] = "****"
+				}
+			}
+			for k, val := range tv {
+				if isSensitiveSettingKeyR67(k) {
+					continue
+				}
+				switch val.(type) {
+				case map[string]any, []any:
+					rm[k] = redactSensitiveConfigTreeR97(val)
+				}
+			}
+			return rm
+		}
+		return redacted
+	case []any:
+		out := make([]any, len(tv))
+		for i, item := range tv {
+			out[i] = redactSensitiveConfigTreeR97(item)
+		}
+		return out
+	default:
+		return deepCloneIngestValue(v)
+	}
+}
+
 func redactInferenceEndpointCopyR67(ep map[string]any) map[string]any {
 	if ep == nil {
 		return nil
@@ -3645,7 +3689,7 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 				if len(stSet) > 0 && !stSet[fmt.Sprintf("%v", job["status"])] {
 					continue
 				}
-				matched = append(matched, deepCloneDocMap(job))
+				matched = append(matched, redactConnectorCopyR97(job))
 			}
 			s.mu.RUnlock()
 			sort.Slice(matched, func(i, j int) bool {
@@ -3896,7 +3940,7 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 					continue
 				}
 			}
-			matched = append(matched, deepCloneDocMap(conn))
+			matched = append(matched, redactConnectorCopyR97(conn))
 		}
 		s.mu.RUnlock()
 		sort.Slice(matched, func(i, j int) bool {
@@ -4070,7 +4114,7 @@ func (s *Server) handleConnectorAPI(w http.ResponseWriter, r *http.Request, segs
 			var conn map[string]any
 			conn, exists = s.connectors[connID]
 			if exists && conn != nil {
-				connCopy = deepCloneDocMap(conn)
+				connCopy = redactConnectorCopyR97(conn)
 			}
 		}
 		s.mu.RUnlock()

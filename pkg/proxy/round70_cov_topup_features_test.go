@@ -1059,7 +1059,7 @@ func TestRound70CovTopup_Features_RuntimeHelpersAndEdgePaths(t *testing.T) {
 	// evalColumnFuncR63Mem edge cases
 	rowR63 := map[string]any{"s": nil, "n": nil, "arr": []any{nil, "x"}}
 	for _, expr := range []string{
-		"FROM_BASE64_BINARY(s)",
+		"FROM_BASE64(s)",
 		"REGEXP_EXTRACT(s, 'a', 0)",
 		"JSON_TYPE(s)",
 		"JSON_LENGTH(s)",

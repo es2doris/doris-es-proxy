@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -1619,12 +1618,8 @@ func parseExactNumberForMultiTermsR65(v any) (isNum bool, isU64 bool, u64 uint64
 
 func compareMultiTermsTupleElemR65(a, b any, fieldType string) int {
 	if fieldType == "ip" {
-		sa := strings.TrimSpace(fmt.Sprintf("%v", a))
-		sb := strings.TrimSpace(fmt.Sprintf("%v", b))
-		if ipa, errA := netip.ParseAddr(sa); errA == nil {
-			if ipb, errB := netip.ParseAddr(sb); errB == nil {
-				return ipa.Compare(ipb)
-			}
+		if cmp, ok := compareCanonicalIPValuesRound58(a, b); ok {
+			return cmp
 		}
 	}
 	numA, uA, uvA, iA, ivA, fvA := parseExactNumberForMultiTermsR65(a)

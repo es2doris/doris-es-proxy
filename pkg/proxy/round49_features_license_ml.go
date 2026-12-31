@@ -1102,6 +1102,16 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 	}
 
 	if len(segs) >= 3 && segs[1] == "async" {
+		nowMS := time.Now().UTC().UnixMilli()
+		isExpiredEntry := func(entry map[string]any) bool {
+			if entry == nil {
+				return true
+			}
+			if expMS, okE := toInt64(entry["__expiration_ms"]); okE && expMS > 0 && nowMS >= expMS {
+				return true
+			}
+			return false
+		}
 		if segs[2] == "status" && len(segs) >= 4 {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
@@ -1109,15 +1119,23 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 			}
 			id := strings.TrimSpace(segs[3])
 			caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
-			s.mu.RLock()
+			s.mu.Lock()
 			entry, exists := s.sqlAsyncSearches[id]
+			expMS := nowMS + 86400000
 			authorized := exists && entry != nil
+			if authorized && isExpiredEntry(entry) {
+				delete(s.sqlAsyncSearches, id)
+				authorized = false
+			}
 			if authorized {
+				if v, okE := toInt64(entry["__expiration_ms"]); okE && v > 0 {
+					expMS = v
+				}
 				if owner, _ := entry["__owner_principal"].(string); owner != "" && !callerIsAdmin && caller != owner {
 					authorized = false
 				}
 			}
-			s.mu.RUnlock()
+			s.mu.Unlock()
 			if !authorized {
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)
@@ -1134,8 +1152,8 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 				"id":                        id,
 				"is_running":                false,
 				"is_partial":                false,
-				"start_time_in_millis":      time.Now().UTC().UnixMilli(),
-				"expiration_time_in_millis": time.Now().Add(24 * time.Hour).UnixMilli(),
+				"start_time_in_millis":      nowMS,
+				"expiration_time_in_millis": expMS,
 				"completion_status":         200,
 			})
 			return
@@ -1147,16 +1165,19 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 		caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			s.mu.RLock()
+			s.mu.Lock()
 			resp, exists := s.sqlAsyncSearches[id]
 			var respCopy map[string]any
 			if exists && resp != nil {
-				if owner, _ := resp["__owner_principal"].(string); owner == "" || callerIsAdmin || caller == owner {
+				if isExpiredEntry(resp) {
+					delete(s.sqlAsyncSearches, id)
+				} else if owner, _ := resp["__owner_principal"].(string); owner == "" || callerIsAdmin || caller == owner {
 					respCopy = deepCloneDocMap(resp)
 					delete(respCopy, "__owner_principal")
+					delete(respCopy, "__expiration_ms")
 				}
 			}
-			s.mu.RUnlock()
+			s.mu.Unlock()
 			if respCopy == nil {
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)
@@ -1174,6 +1195,10 @@ func (s *Server) handleSQLAPI(w http.ResponseWriter, r *http.Request, segs []str
 			s.mu.Lock()
 			entry, exists := s.sqlAsyncSearches[id]
 			allowedDelete := exists && entry != nil
+			if allowedDelete && isExpiredEntry(entry) {
+				delete(s.sqlAsyncSearches, id)
+				allowedDelete = false
+			}
 			if allowedDelete {
 				if owner, _ := entry["__owner_principal"].(string); owner != "" && !callerIsAdmin && caller != owner {
 					allowedDelete = false

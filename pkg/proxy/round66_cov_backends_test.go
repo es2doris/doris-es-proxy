@@ -536,7 +536,6 @@ func TestRound66CovBackends_MemBackendEvalAndSQLHelpers(t *testing.T) {
 		{"JSON_LENGTH(`json_str`)", true},
 		{"MICROSECOND(`ts`)", true},
 		{"TRANSLATE(`text_val`, 'abc-', 'XYZ')", true},
-		{"FROM_BASE64_BINARY(`b64`)", true},
 		{"REGEXP_EXTRACT(`text_val`, '([0-9]+)', 1)", true},
 		{"REGEXP_REPLACE(`text_val`, '[0-9]+', 'NUM')", true},
 		{"ARRAY_JOIN(`arr_str`, ',')", true},

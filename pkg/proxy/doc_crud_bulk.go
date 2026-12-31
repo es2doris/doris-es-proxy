@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/es2doris/doris-es-proxy/pkg/analysis"
 	"github.com/es2doris/doris-es-proxy/pkg/esast"
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
 	"github.com/es2doris/doris-es-proxy/pkg/schema"
@@ -1338,8 +1339,16 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 		if hitPtr != nil {
 			hit = *hitPtr
 		}
+		itemReq := r
+		if r != nil {
+			rawItemTarget := strings.TrimSpace(rawIdx)
+			if rawItemTarget == "" {
+				rawItemTarget = idxName
+			}
+			itemReq = r.WithContext(withRequestedTargetCtxR71(r.Context(), rawItemTarget))
+		}
 		if found {
-			if dlsMap := s.applyDynamicDLSFiltersR67(r, []string{idxName}, nil); dlsMap[idxName] != nil && !s.docMatchesAliasFilter(r.Context(), idxName, spec.ID, hit.EffectiveSource(), dlsMap[idxName]) {
+			if dlsMap := s.applyDynamicDLSFiltersR67(itemReq, []string{idxName}, nil); dlsMap[idxName] != nil && !s.docMatchesAliasFilter(r.Context(), idxName, spec.ID, hit.EffectiveSource(), dlsMap[idxName]) {
 				found = false
 			}
 		}
@@ -1479,7 +1488,7 @@ func (s *Server) handleMGet(w http.ResponseWriter, r *http.Request) {
 		}
 		hasExplicitStored := r.URL.Query().Has("stored_fields") || hasTopBodyStored || docExpStored[docIdx]
 		populateGetStoredFieldsAndSourceR61CRUD(s, idxName, hit, idxSchema, effSF, hasExplicitSrc, hasExplicitStored, effStored, docItem)
-		s.applyDynamicFLSOnHitMapR68(r, []string{idxName}, docItem)
+		s.applyDynamicFLSOnHitMapR68(itemReq, []string{idxName}, docItem)
 		docsOut = append(docsOut, docItem)
 	}
 	writeJSONWithRequest(w, r, http.StatusOK, map[string]any{"docs": docsOut})
@@ -5722,6 +5731,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 		preparedRows := make([]preparedBulkTableRow, 0, len(rowOrderByTable[dorisTable]))
 		failedShredIDs := make(map[string]bool)
+		var (
+			wave3NeedsTokens bool
+			wave3TokCfg      *analysis.IndexAnalysisConfig
+			wave3TokOpts     analysis.Options
+		)
+		if tblSchema != nil {
+			wave3NeedsTokens, wave3TokCfg, wave3TokOpts = s.resolveWave3TokenConfigR92(tblSchema.IndexName, tblSchema)
+		}
 		for _, id := range rowOrderByTable[dorisTable] {
 			row := rowMap[id]
 			var (
@@ -5733,7 +5750,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			} else {
 				shredded, sErr = shredDocumentWithActiveSchemaAndRoutingR71(tblSchema, row.id, row.ver, row.deleted, row.source, row.routing)
 				if sErr == nil && !row.deleted && tblSchema != nil {
-					shredded = s.postProcessShreddedRowWave3R63(tblSchema.IndexName, tblSchema, row.source, row.routing, shredded)
+					shredded = s.postProcessShreddedRowWave3WithCfgR97(tblSchema, row.source, row.routing, shredded, wave3NeedsTokens, wave3TokCfg, wave3TokOpts)
 				}
 			}
 			if sErr != nil {
@@ -5908,6 +5925,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				isTSDBByIdx[sc.IndexName] = true
 			}
 		}
+		var overwrittenBatch []unmergedOverwrittenItemR97
 		for _, mo := range filteredMetaOps {
 			if isTSDBByIdx[mo.indexName] {
 				tsdbOps = append(tsdbOps, tsdbTombstoneBatchOpR96{
@@ -5918,8 +5936,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 			if mo.overwrittenSrc != nil {
-				s.recordUnmergedOverwrittenSourceR66(mo.indexName, mo.overwrittenSrc)
+				overwrittenBatch = append(overwrittenBatch, unmergedOverwrittenItemR97{
+					indexName: mo.indexName,
+					rawSrc:    mo.overwrittenSrc,
+				})
 			}
+		}
+		if len(overwrittenBatch) > 0 {
+			s.recordUnmergedOverwrittenSourcesBatchR97(overwrittenBatch)
 		}
 		if len(tsdbOps) > 0 {
 			s.applyTSDBTombstoneBatchR96(tsdbOps)

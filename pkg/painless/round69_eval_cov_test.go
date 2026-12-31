@@ -474,7 +474,7 @@ func TestRound69CovPainless_BigDecimalBitSetMatcherFormatter(t *testing.T) {
 		m3.appendTail(sb);
 		sb.setCharAt(0, 'Y');
 		sb.ensureCapacity(64);
-		sb.append('!!', -1, 10);
+		sb.append('!!', 0, 2);
 		sb.insert(0, 'A');
 		return r1 + '|' + f1 + ',' + f2 + ',' + f3 + '|' + sb.toString();
 	`, nil)
@@ -490,6 +490,7 @@ func TestRound69CovPainless_BigDecimalBitSetMatcherFormatter(t *testing.T) {
 		`Pattern.compile('a').matcher('a').replaceAll(mr -> '$9')`,
 		`def sb = new StringBuilder(); Pattern.compile('a').matcher('a').appendReplacement(sb, 'x')`,
 		`Pattern.compile('a').matcher('a').region(5, 2)`,
+		`new StringBuilder().append('!!', -1, 10)`,
 	} {
 		if _, err := Eval(nil, mBad, nil); err == nil {
 			t.Fatalf("expected error for %s", mBad)

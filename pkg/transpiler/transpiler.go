@@ -1657,8 +1657,84 @@ func querySupportsNativeDorisScoreForSchemaWithRTR89(q *esast.Query, idxSchema *
 				return false
 			}
 		}
+		for i := range q.Bool.Filter {
+			if queryContainsAnyFulltextR97(&q.Bool.Filter[i]) {
+				return false
+			}
+		}
+		for i := range q.Bool.MustNot {
+			if queryContainsAnyFulltextR97(&q.Bool.MustNot[i]) {
+				return false
+			}
+		}
 	}
 	return true
+}
+
+func queryContainsAnyFulltextR97(q *esast.Query) bool {
+	if q == nil {
+		return false
+	}
+	if len(q.Match) > 0 || len(q.MatchPhrase) > 0 || len(q.MatchPhrasePrefix) > 0 ||
+		len(q.MatchBoolPrefix) > 0 || q.MultiMatch != nil || q.QueryString != nil ||
+		q.SimpleQueryString != nil || q.CombinedFields != nil || len(q.Common) > 0 ||
+		q.MoreLikeThis != nil || q.Intervals != nil || q.SpanTerm != nil ||
+		q.SpanNear != nil || q.SpanOr != nil || q.SpanNot != nil ||
+		q.SpanFirst != nil || q.SpanMulti != nil || q.SpanContaining != nil ||
+		q.SpanWithin != nil || q.FieldMaskingSpan != nil {
+		return true
+	}
+	if q.Bool != nil {
+		for i := range q.Bool.Must {
+			if queryContainsAnyFulltextR97(&q.Bool.Must[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.Should {
+			if queryContainsAnyFulltextR97(&q.Bool.Should[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.Filter {
+			if queryContainsAnyFulltextR97(&q.Bool.Filter[i]) {
+				return true
+			}
+		}
+		for i := range q.Bool.MustNot {
+			if queryContainsAnyFulltextR97(&q.Bool.MustNot[i]) {
+				return true
+			}
+		}
+	}
+	if q.FunctionScore != nil && q.FunctionScore.Query != nil {
+		return queryContainsAnyFulltextR97(q.FunctionScore.Query)
+	}
+	if q.ScriptScore != nil && q.ScriptScore.Query != nil {
+		return queryContainsAnyFulltextR97(q.ScriptScore.Query)
+	}
+	if q.Pinned != nil && q.Pinned.Organic != nil {
+		return queryContainsAnyFulltextR97(q.Pinned.Organic)
+	}
+	if q.ConstantScore != nil {
+		return queryContainsAnyFulltextR97(&q.ConstantScore.Filter)
+	}
+	if q.DisMax != nil {
+		for i := range q.DisMax.Queries {
+			if queryContainsAnyFulltextR97(&q.DisMax.Queries[i]) {
+				return true
+			}
+		}
+	}
+	if q.Boosting != nil {
+		return queryContainsAnyFulltextR97(&q.Boosting.Positive) || queryContainsAnyFulltextR97(&q.Boosting.Negative)
+	}
+	if q.Nested != nil {
+		return queryContainsAnyFulltextR97(&q.Nested.Query)
+	}
+	if q.Wrapper != nil && q.Wrapper.Decoded != nil {
+		return queryContainsAnyFulltextR97(q.Wrapper.Decoded)
+	}
+	return false
 }
 
 func QueryCanUseNativeDorisScoreR86(req *esast.SearchRequest) bool {
@@ -1668,10 +1744,10 @@ func QueryCanUseNativeDorisScoreR86(req *esast.SearchRequest) bool {
 	if len(req.KNN) > 0 || len(req.Rescore) > 0 || req.MinScore != nil || req.Collapse != nil || req.PIT != nil || len(req.SearchAfter) > 0 {
 		return false
 	}
-	if req.PostFilter != nil && queryContainsFulltextMatchR86(req.PostFilter) {
+	if req.PostFilter != nil && queryContainsAnyFulltextR97(req.PostFilter) {
 		return false
 	}
-	if req.AliasFilter != nil && queryContainsFulltextMatchR86(req.AliasFilter) {
+	if req.AliasFilter != nil && queryContainsAnyFulltextR97(req.AliasFilter) {
 		return false
 	}
 	if !isScorePrimarySortR81(req.Sort) && len(req.Sort) > 0 {
@@ -1852,12 +1928,12 @@ func queryHasCustomScoringWrapperR83(q *esast.Query) bool {
 			}
 		}
 		for i := range q.Bool.Filter {
-			if queryContainsFulltextMatchR86(&q.Bool.Filter[i]) {
+			if queryContainsAnyFulltextR97(&q.Bool.Filter[i]) {
 				return true
 			}
 		}
 		for i := range q.Bool.MustNot {
-			if queryContainsFulltextMatchR86(&q.Bool.MustNot[i]) {
+			if queryContainsAnyFulltextR97(&q.Bool.MustNot[i]) {
 				return true
 			}
 		}
@@ -1886,16 +1962,6 @@ func queryContainsFulltextMatchR86(q *esast.Query) bool {
 		}
 		for i := range q.Bool.Should {
 			if queryContainsFulltextMatchR86(&q.Bool.Should[i]) {
-				return true
-			}
-		}
-		for i := range q.Bool.Filter {
-			if queryContainsFulltextMatchR86(&q.Bool.Filter[i]) {
-				return true
-			}
-		}
-		for i := range q.Bool.MustNot {
-			if queryContainsFulltextMatchR86(&q.Bool.MustNot[i]) {
 				return true
 			}
 		}

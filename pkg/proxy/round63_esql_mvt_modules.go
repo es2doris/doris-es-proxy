@@ -1963,9 +1963,8 @@ func parseDownsampleTimestampNanosRound63(raw any, customFmt string) (int64, boo
 }
 
 type downsampleDocSampleRound63 struct {
-	id     string
-	tsNano int64
-	doc    map[string]any
+	id  string
+	doc map[string]any
 }
 
 // serveDownsampleIndexRound63 executes TSDB-compliant `/_downsample` index creation & rollup.
@@ -1995,8 +1994,16 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 	}
 
 	_ = s.syncCatalogFromBackend(r.Context())
-	srcIndex := s.resolveIndexName(strings.TrimSpace(rawSrcIndex))
-	if !s.checkItemRBACR68(r, srcIndex, []string{"manage"}) {
+	srcIndex, srcAliasFilter, srcResolveErr := s.resolveReadDocIndexWithFilter(strings.TrimSpace(rawSrcIndex))
+	if srcResolveErr != nil {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", srcResolveErr.Error())
+		return
+	}
+	if srcIndex == "" {
+		srcIndex = strings.TrimSpace(rawSrcIndex)
+	}
+	srcReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawSrcIndex))
+	if !s.checkItemRBACR68(srcReq, srcIndex, []string{"manage"}) {
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("action [indices:admin/xpack/downsample] is unauthorized for source index [%s]", srcIndex))
 		return
@@ -2015,7 +2022,7 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 		writeESError(w, http.StatusNotFound, "index_not_found_exception", "no such index ["+rawSrcIndex+"]")
 		return
 	}
-	if s.callerHasDLSOrFLSOnIndexR69(r, srcIndex) {
+	if s.callerHasDLSOrFLSOnIndexR69(srcReq, srcIndex) {
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("Rollup forbidden for index [%s] with document level or field level security settings.", srcIndex))
 		return
@@ -2150,16 +2157,66 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 	batchSize := 1000
 	var searchAfter []any
 
+	const maxDownsampleGroupsR97 = 100000
+	type gaugeAccumR97 struct {
+		minV, maxV, sumV float64
+		cnt              int64
+	}
+	type counterLatestR97 struct {
+		tsNano int64
+		id     string
+		val    any
+		hasVal bool
+	}
 	type bucketGroup struct {
-		bucketMS int64
-		docs     []downsampleDocSampleRound63
+		bucketMS      int64
+		firstID       string
+		totalDocCount int64
+		latestTS      int64
+		latestID      string
+		hasDoc        bool
+		labels        map[string]any
+		gauges        map[string]*gaugeAccumR97
+		counters      map[string]counterLatestR97
 	}
 	var groupOrder []string
 	groups := make(map[string]*bucketGroup)
+	var mergeLabelsOlder func(dst, src map[string]any)
+	mergeLabelsOlder = func(dst, src map[string]any) {
+		for k, v := range src {
+			if existing, exists := dst[k]; !exists {
+				dst[k] = deepCloneIngestValue(v)
+			} else if em, okE := existing.(map[string]any); okE {
+				if sm, okS := v.(map[string]any); okS {
+					mergeLabelsOlder(em, sm)
+				}
+			}
+		}
+	}
+	var mergeLabelsNewer func(dst, src map[string]any)
+	mergeLabelsNewer = func(dst, src map[string]any) {
+		for k, v := range src {
+			if sm, okS := v.(map[string]any); okS {
+				if _, hasVals := sm["values"]; hasVals && sm["counts"] != nil {
+					dst[k] = deepCloneDocMap(sm)
+					continue
+				}
+				if em, okE := dst[k].(map[string]any); okE {
+					mergeLabelsNewer(em, sm)
+					continue
+				}
+				dst[k] = deepCloneDocMap(sm)
+				continue
+			}
+			dst[k] = deepCloneIngestValue(v)
+		}
+	}
+	tooManyGroups := false
 
 	for {
 		plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
 			Size:           &batchSize,
+			Query:          srcAliasFilter,
 			TrackTotalHits: false,
 			Sort:           esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}},
 			SearchAfter:    searchAfter,
@@ -2217,16 +2274,103 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 			gk := fmt.Sprintf("%d|%s", bucketMS, strings.Join(dimParts, "|"))
 			grp := groups[gk]
 			if grp == nil {
-				grp = &bucketGroup{bucketMS: bucketMS}
+				if len(groups) >= maxDownsampleGroupsR97 {
+					tooManyGroups = true
+					break
+				}
+				grp = &bucketGroup{
+					bucketMS: bucketMS,
+					firstID:  h.ID,
+					labels:   make(map[string]any),
+					gauges:   make(map[string]*gaugeAccumR97, len(dsInfo.metricTypes)),
+					counters: make(map[string]counterLatestR97, len(dsInfo.metricTypes)),
+				}
 				groups[gk] = grp
 				groupOrder = append(groupOrder, gk)
 			}
-			grp.docs = append(grp.docs, downsampleDocSampleRound63{id: h.ID, tsNano: tsNano, doc: docMap})
+			if prevDC, okDC := toInt64(docMap["_doc_count"]); okDC && prevDC > 0 {
+				grp.totalDocCount += prevDC
+			} else {
+				grp.totalDocCount++
+			}
+			isNewer := !grp.hasDoc || tsNano > grp.latestTS || (tsNano == grp.latestTS && h.ID >= grp.latestID)
+			docLabels := make(map[string]any)
+			overlayDownsampleLabelsAndDimsRound63(docLabels, docMap, "", dsInfo)
+			if isNewer {
+				mergeLabelsNewer(grp.labels, docLabels)
+				grp.latestTS = tsNano
+				grp.latestID = h.ID
+				grp.hasDoc = true
+			} else {
+				mergeLabelsOlder(grp.labels, docLabels)
+			}
+			if tsNano < grp.latestTS || (tsNano == grp.latestTS && h.ID < grp.firstID) {
+				grp.firstID = h.ID
+			}
+			for mPath, mKind := range dsInfo.metricTypes {
+				mv, okM := getIngestPath(docMap, mPath)
+				if !okM || mv == nil {
+					continue
+				}
+				switch mKind {
+				case "gauge":
+					ga := grp.gauges[mPath]
+					if ga == nil {
+						ga = &gaugeAccumR97{}
+						grp.gauges[mPath] = ga
+					}
+					if aggMap, okMap := mv.(map[string]any); okMap {
+						mn, ok1 := toFloat64Round61(aggMap["min"])
+						mx, ok2 := toFloat64Round61(aggMap["max"])
+						sm, ok3 := toFloat64Round61(aggMap["sum"])
+						vc, ok4 := toInt64(aggMap["value_count"])
+						if ok1 && ok2 && ok3 && ok4 && vc > 0 {
+							if ga.cnt == 0 || mn < ga.minV {
+								ga.minV = mn
+							}
+							if ga.cnt == 0 || mx > ga.maxV {
+								ga.maxV = mx
+							}
+							ga.sumV += sm
+							ga.cnt += vc
+						}
+						continue
+					}
+					for _, fv := range extractFloatSliceForDownsampleRound63(mv) {
+						if ga.cnt == 0 || fv < ga.minV {
+							ga.minV = fv
+						}
+						if ga.cnt == 0 || fv > ga.maxV {
+							ga.maxV = fv
+						}
+						ga.sumV += fv
+						ga.cnt++
+					}
+				case "counter":
+					prev := grp.counters[mPath]
+					if !prev.hasVal || tsNano > prev.tsNano || (tsNano == prev.tsNano && h.ID >= prev.id) {
+						grp.counters[mPath] = counterLatestR97{
+							tsNano: tsNano,
+							id:     h.ID,
+							val:    normalizeDownsampleCounterValRound64(mv),
+							hasVal: true,
+						}
+					}
+				}
+			}
+		}
+		if tooManyGroups {
+			break
 		}
 		searchAfter = []any{hits[len(hits)-1].ID}
 		if len(hits) < batchSize {
 			break
 		}
+	}
+	if tooManyGroups {
+		writeESError(w, http.StatusTooManyRequests, "too_many_buckets_exception",
+			fmt.Sprintf("Downsample exceeded maximum unique bucket group limit [%d]", maxDownsampleGroupsR97))
+		return
 	}
 
 	sort.Slice(groupOrder, func(i, j int) bool {
@@ -2240,82 +2384,26 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 	var outBuf bytes.Buffer
 	for gi, gk := range groupOrder {
 		grp := groups[gk]
-		if len(grp.docs) == 0 {
+		if !grp.hasDoc {
 			continue
 		}
-		// Sort ascending by timestamp so the latest sample wins for label fields.
-		sort.SliceStable(grp.docs, func(i, j int) bool {
-			if grp.docs[i].tsNano != grp.docs[j].tsNano {
-				return grp.docs[i].tsNano < grp.docs[j].tsNano
-			}
-			return grp.docs[i].id < grp.docs[j].id
-		})
-		mergedDoc := make(map[string]any)
-		// Overlay non-metric fields in chronological order (latest non-nil label wins)
-		for _, entry := range grp.docs {
-			overlayDownsampleLabelsAndDimsRound63(mergedDoc, entry.doc, "", dsInfo)
+		mergedDoc := grp.labels
+		if mergedDoc == nil {
+			mergedDoc = make(map[string]any)
 		}
-		// Compute metric rollups
-		for mPath, mKind := range dsInfo.metricTypes {
-			switch mKind {
-			case "gauge":
-				var minV, maxV, sumV float64
-				var cnt int64
-				for _, entry := range grp.docs {
-					mv, okM := getIngestPath(entry.doc, mPath)
-					if !okM || mv == nil {
-						continue
-					}
-					if aggMap, okMap := mv.(map[string]any); okMap {
-						mn, ok1 := toFloat64Round61(aggMap["min"])
-						mx, ok2 := toFloat64Round61(aggMap["max"])
-						sm, ok3 := toFloat64Round61(aggMap["sum"])
-						vc, ok4 := toInt64(aggMap["value_count"])
-						if ok1 && ok2 && ok3 && ok4 && vc > 0 {
-							if cnt == 0 || mn < minV {
-								minV = mn
-							}
-							if cnt == 0 || mx > maxV {
-								maxV = mx
-							}
-							sumV += sm
-							cnt += vc
-						}
-						continue
-					}
-					for _, fv := range extractFloatSliceForDownsampleRound63(mv) {
-						if cnt == 0 || fv < minV {
-							minV = fv
-						}
-						if cnt == 0 || fv > maxV {
-							maxV = fv
-						}
-						sumV += fv
-						cnt++
-					}
-				}
-				if cnt > 0 {
-					setIngestPath(mergedDoc, mPath, map[string]any{
-						"min":         minV,
-						"max":         maxV,
-						"sum":         sumV,
-						"value_count": cnt,
-					})
-				} else if aggMerged, okAgg := mergeExistingAggregateMetricDoubleRound63(grp.docs, mPath); okAgg {
-					setIngestPath(mergedDoc, mPath, aggMerged)
-				}
-			case "counter":
-				var lastVal any
-				hasLast := false
-				for _, entry := range grp.docs {
-					if mv, okM := getIngestPath(entry.doc, mPath); okM && mv != nil {
-						lastVal = normalizeDownsampleCounterValRound64(mv)
-						hasLast = true
-					}
-				}
-				if hasLast {
-					setIngestPath(mergedDoc, mPath, lastVal)
-				}
+		for mPath, ga := range grp.gauges {
+			if ga != nil && ga.cnt > 0 {
+				setIngestPath(mergedDoc, mPath, map[string]any{
+					"min":         ga.minV,
+					"max":         ga.maxV,
+					"sum":         ga.sumV,
+					"value_count": ga.cnt,
+				})
+			}
+		}
+		for mPath, cv := range grp.counters {
+			if cv.hasVal {
+				setIngestPath(mergedDoc, mPath, cv.val)
 			}
 		}
 		bucketTime := time.UnixMilli(grp.bucketMS).UTC()
@@ -2327,21 +2415,13 @@ func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Requ
 			bucketISO = bucketTime.Format("2006-01-02")
 		}
 		mergedDoc["@timestamp"] = bucketISO
-		totalDocCount := 0
-		for _, entry := range grp.docs {
-			if prevDC, okDC := toInt64(entry.doc["_doc_count"]); okDC && prevDC > 0 {
-				totalDocCount += int(prevDC)
-			} else {
-				totalDocCount++
-			}
-		}
-		mergedDoc["_doc_count"] = totalDocCount
+		mergedDoc["_doc_count"] = int(grp.totalDocCount)
 
 		docBytes, mErr := json.Marshal(mergedDoc)
 		if mErr != nil {
 			continue
 		}
-		outID := grp.docs[0].id
+		outID := grp.firstID
 		if outID == "" {
 			outID = fmt.Sprintf("ds_%d", gi+1)
 		}

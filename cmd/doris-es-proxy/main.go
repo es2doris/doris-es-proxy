@@ -51,7 +51,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.52.0"
+var version = "v0.53.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -432,11 +432,11 @@ func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		case "ddl":
 			return runDDLSubcommandErr(args[1:], stdin, stdout, stderr)
 		case "doctor":
-			return runDoctorSubcommandErr(args[1:], stdout, stderr)
+			return runDoctorSubcommandCtxErr(ctx, args[1:], stdout, stderr)
 		case "probe":
 			return runProbeSubcommandErr(ctx, args[1:], stdout, stderr)
 		case "migrate-schema":
-			return runMigrateSchemaSubcommandErr(args[1:], stdout, stderr)
+			return runMigrateSchemaSubcommandCtxErr(ctx, args[1:], stdout, stderr)
 		case "sleep":
 			return runSleepSubcommandErr(ctx, args[1:])
 		}
@@ -454,6 +454,9 @@ func runProbeSubcommandErr(ctx context.Context, args []string, stdout, stderr io
 	}
 	if *timeout <= 0 {
 		return fmt.Errorf("--timeout must be > 0, got %s", *timeout)
+	}
+	if fs.NArg() > 1 {
+		return fmt.Errorf("unexpected positional argument(s): %q", strings.Join(fs.Args()[1:], " "))
 	}
 	targetURL := ""
 	if fs.NArg() > 0 && strings.TrimSpace(fs.Arg(0)) != "" {
@@ -478,7 +481,12 @@ func runProbeSubcommandErr(ctx context.Context, args []string, stdout, stderr io
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("invalid probe URL %q", redactURLCredentials(targetURL))
 	}
-	client := &http.Client{Timeout: *timeout}
+	client := &http.Client{
+		Timeout: *timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	if *insecure && strings.EqualFold(u.Scheme, "https") {
 		client.Transport = &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- explicit --insecure CLI flag for self-signed health probe
@@ -507,6 +515,9 @@ func runProbeSubcommandErr(ctx context.Context, args []string, stdout, stderr io
 }
 
 func runSleepSubcommandErr(ctx context.Context, args []string) error {
+	if len(args) > 1 {
+		return fmt.Errorf("unexpected positional argument(s): %q", strings.Join(args[1:], " "))
+	}
 	dur := 5 * time.Second
 	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
 		raw := strings.TrimSpace(args[0])
@@ -685,7 +696,7 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		logSQL                     = fs.Bool("log-sql", envBoolOrDefault("LOG_SQL", false), "Log transpiled Apache Doris DDL, Stream Load, HitsSQL, and AggsSQL (env: LOG_SQL)")
 	)
 	fs.Usage = func() {
-		_, _ = fmt.Fprintf(fs.Output(), "Usage: doris-es-proxy [subcommand] [flags]\n\nSubcommands:\n  transpile       Offline ES Query DSL -> Apache Doris SQL transpiler\n  ddl             Offline ES _mapping -> Apache Doris CREATE TABLE DDL compiler\n  doctor          Live Apache Doris cluster & inverted-index readiness checker\n  migrate-schema  Live Elasticsearch cluster -> Apache Doris DDL & template exporter\n  probe           HTTP health probe (/healthz or /readyz) for container checks\n  sleep           Sleep for a given duration (container preStop helper)\n  version         Print proxy version\n\nServer Flags:\n")
+		_, _ = fmt.Fprintf(fs.Output(), "Usage: doris-es-proxy [subcommand] [flags]\n\nSubcommands:\n  serve           Run the Elasticsearch-compatible HTTP proxy server (default)\n  transpile       Offline ES Query DSL -> Apache Doris SQL transpiler\n  ddl             Offline ES _mapping -> Apache Doris CREATE TABLE DDL compiler\n  doctor          Live Apache Doris cluster & inverted-index readiness checker\n  migrate-schema  Live Elasticsearch cluster -> Apache Doris DDL & template exporter\n  probe           HTTP health probe (/healthz or /readyz) for container checks\n  sleep           Sleep for a given duration (container preStop helper)\n  version         Print proxy version\n\nServer Flags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -719,6 +730,18 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 	if *bm25MaxRows <= 0 {
 		return fmt.Errorf("--bm25-max-rows must be > 0, got %d", *bm25MaxRows)
+	}
+	if *bulkCoalesceMs < 0 {
+		return fmt.Errorf("--bulk-coalesce-ms must be >= 0, got %d", *bulkCoalesceMs)
+	}
+	if *bulkCoalesceBytes < 0 {
+		return fmt.Errorf("--bulk-coalesce-bytes must be >= 0, got %d", *bulkCoalesceBytes)
+	}
+	if *bulkCoalesceMs > 0 && *bulkCoalesceBytes <= 0 {
+		return fmt.Errorf("--bulk-coalesce-bytes must be > 0 when --bulk-coalesce-ms > 0, got %d", *bulkCoalesceBytes)
+	}
+	if *queryCacheTTL < 0 {
+		return fmt.Errorf("--query-cache-ttl must be >= 0, got %s", *queryCacheTTL)
 	}
 	ddlOpts, transpileANNMode, allowANNPushdown, err := ddlFlags.buildDDLOptions(false)
 	if err != nil {
@@ -763,7 +786,8 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	}
 
 	storeRowCol := *dorisStoreRowColumn
-	_, storeRowEnvSet := os.LookupEnv("DORIS_STORE_ROW_COLUMN")
+	storeRowEnvVal, storeRowEnvOK := os.LookupEnv("DORIS_STORE_ROW_COLUMN")
+	storeRowEnvSet := storeRowEnvOK && strings.TrimSpace(storeRowEnvVal) != ""
 	storeRowColPtr := (*bool)(nil)
 	if explicitFlags["doris-store-row-column"] || storeRowEnvSet {
 		storeRowColPtr = &storeRowCol
@@ -875,7 +899,8 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 	})
 	srv.SetLogger(logger)
 	srv.SetDorisDDLOptions(ddlOpts)
-	_, seqEnvSet := os.LookupEnv("SEQ_FLUSH_INTERVAL")
+	seqEnvVal, seqEnvOK := os.LookupEnv("SEQ_FLUSH_INTERVAL")
+	seqEnvSet := seqEnvOK && strings.TrimSpace(seqEnvVal) != ""
 	if !*inMemoryMode || explicitFlags["seq-flush-interval"] || seqEnvSet {
 		srv.SetSeqStateFlushInterval(*seqFlushInterval)
 	}
@@ -1001,12 +1026,16 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		logger.Info("shutting down doris-es-proxy gracefully...")
 		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), *shutdownTimeout)
 		defer cancel()
-		_ = httpServer.Shutdown(shutCtx)
+		if err := httpServer.Shutdown(shutCtx); err != nil {
+			logger.Warn("HTTP server shutdown returned error", slog.String("error", err.Error()))
+		}
 		stopProbe()
 		closeTimeout := max(5*time.Second, *shutdownTimeout/2)
 		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer closeCancel()
-		_ = srv.Close(closeCtx)
+		if err := srv.Close(closeCtx); err != nil {
+			logger.Warn("proxy server close returned error", slog.String("error", err.Error()))
+		}
 	}()
 
 	if listenFn == nil {
@@ -1044,6 +1073,9 @@ func runTranspileSubcommandErr(args []string, stdin io.Reader, stdout, stderr io
 	ddlFlags := registerCommonDDLFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional argument(s): %q", strings.Join(fs.Args(), " "))
 	}
 	normFormat := strings.ToLower(strings.TrimSpace(*format))
 	if normFormat != "" && normFormat != "sql" && normFormat != "json" {
@@ -1152,6 +1184,9 @@ func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Write
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional argument(s): %q", strings.Join(fs.Args(), " "))
+	}
 	ddlOpts, _, _, err := ddlFlags.buildDDLOptions(false)
 	if err != nil {
 		return err
@@ -1181,10 +1216,21 @@ func runDDLSubcommandErr(args []string, stdin io.Reader, stdout, stderr io.Write
 }
 
 func runDoctorSubcommandErr(args []string, stdout, stderr io.Writer) error {
-	return runDoctorSubcommandWithDriver("mysql", args, stdout, stderr)
+	return runDoctorSubcommandCtxErr(context.Background(), args, stdout, stderr)
+}
+
+func runDoctorSubcommandCtxErr(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	return runDoctorSubcommandWithDriverCtx(ctx, "mysql", args, stdout, stderr)
 }
 
 func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stderr io.Writer) error {
+	return runDoctorSubcommandWithDriverCtx(context.Background(), sqlDriver, args, stdout, stderr)
+}
+
+func runDoctorSubcommandWithDriverCtx(parentCtx context.Context, sqlDriver string, args []string, stdout, stderr io.Writer) error {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	if stderr != nil {
 		fs.SetOutput(stderr)
@@ -1197,6 +1243,9 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 	dorisBEScheme := fs.String("doris-be-scheme", envOrDefault("DORIS_BE_SCHEME", ""), "Optional Apache Doris BE HTTP scheme override (http or https; env: DORIS_BE_SCHEME)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional argument(s): %q", strings.Join(fs.Args(), " "))
 	}
 	normBEScheme, err := normalizeBESchemeCLI(*dorisBEScheme)
 	if err != nil {
@@ -1219,7 +1268,7 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 		failures = append(failures, fmt.Sprintf("FE MySQL open failed: %v", err))
 	} else {
 		defer func() { _ = db.Close() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 		defer cancel()
 
 		if pingErr := db.PingContext(ctx); pingErr != nil {
@@ -1350,7 +1399,7 @@ func runDoctorSubcommandWithDriver(sqlDriver string, args []string, stdout, stde
 	}
 
 	// Only reached when sql.Open itself failed: still report FE HTTP check.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 	defer cancel()
 	_, _ = fmt.Fprintf(stdout, "  2. Checking Doris FE HTTP (%s)... ", redactURLCredentials(*dorisHTTP))
 	httpStatus, httpErr := checkDoctorFEHTTP(ctx, *dorisHTTP, *dorisUser, *dorisPassword)
@@ -1501,6 +1550,13 @@ func checkDoctorBEHTTP(ctx context.Context, feEndpoints, beSchemeOverride string
 }
 
 func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) error {
+	return runMigrateSchemaSubcommandCtxErr(context.Background(), args, stdout, stderr)
+}
+
+func runMigrateSchemaSubcommandCtxErr(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	fs := flag.NewFlagSet("migrate-schema", flag.ContinueOnError)
 	if stderr != nil {
 		fs.SetOutput(stderr)
@@ -1517,12 +1573,21 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional argument(s): %q", strings.Join(fs.Args(), " "))
+	}
 	ddlOpts, _, _, err := ddlFlags.buildDDLOptions(false)
 	if err != nil {
 		return err
 	}
 
-	endpoint := strings.TrimRight(*esURL, "/") + "/" + url.PathEscape(*indexPattern) + "/_mapping"
+	trimmedESURL := strings.TrimSpace(*esURL)
+	parsedESURL, err := url.Parse(trimmedESURL)
+	if err != nil || (parsedESURL.Scheme != "http" && parsedESURL.Scheme != "https") || parsedESURL.Host == "" {
+		return fmt.Errorf("invalid --es-url %q: must be an http or https URL with a non-empty host", redactURLCredentials(*esURL))
+	}
+
+	endpoint := strings.TrimRight(trimmedESURL, "/") + "/" + url.PathEscape(*indexPattern) + "/_mapping"
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if *esInsecure {
 		// #nosec G402 -- explicit operator flag --es-insecure-skip-verify for self-signed ES clusters
@@ -1535,7 +1600,7 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 			return http.ErrUseLastResponse
 		},
 	}
-	httpReq, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("invalid endpoint %s: %w", redactURLCredentials(endpoint), err)
 	}
@@ -1559,7 +1624,11 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 		return fmt.Errorf("failed to read mapping response from %s: %w", redactURLCredentials(endpoint), err)
 	}
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("mapping endpoint %s returned HTTP %d: %s", redactURLCredentials(endpoint), resp.StatusCode, strings.TrimSpace(string(raw)))
+		snippet := strings.TrimSpace(string(raw))
+		if len(snippet) > 512 {
+			snippet = snippet[:512] + "...(truncated)"
+		}
+		return fmt.Errorf("mapping endpoint %s returned HTTP %d: %s", redactURLCredentials(endpoint), resp.StatusCode, snippet)
 	}
 
 	var byIndex map[string]struct {
@@ -1578,6 +1647,14 @@ func runMigrateSchemaSubcommandErr(args []string, stdout, stderr io.Writer) erro
 	sort.Strings(idxNames)
 
 	if *outDir != "" {
+		seenFiles := make(map[string]string, len(idxNames))
+		for _, idxName := range idxNames {
+			fileName := schema.SanitizeDorisIdentifier(idxName) + ".sql"
+			if prev, exists := seenFiles[fileName]; exists {
+				return fmt.Errorf("duplicate sanitized output filename %q for indices %q and %q", fileName, prev, idxName)
+			}
+			seenFiles[fileName] = idxName
+		}
 		cleanDir := filepath.Clean(*outDir)
 		if err := os.MkdirAll(cleanDir, 0o750); err != nil {
 			return fmt.Errorf("failed to create --out-dir %s: %w", cleanDir, err)

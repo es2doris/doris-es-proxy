@@ -2848,7 +2848,15 @@ func (s *Server) computeSingleTermVectorResponseWithRequestRound61(
 			fmt.Sprintf("action [indices:data/read/termvectors] is unauthorized for index [%s]", indexName)
 	}
 	if indexName != "" {
-		dlsFilters := s.applyDynamicDLSFiltersR67(r, []string{indexName}, map[string]*esast.Query{indexName: aliasFilter})
+		itemReq := r
+		if r != nil {
+			rawItemTarget := strings.TrimSpace(rawIndex)
+			if rawItemTarget == "" {
+				rawItemTarget = indexName
+			}
+			itemReq = r.WithContext(withRequestedTargetCtxR71(r.Context(), rawItemTarget))
+		}
+		dlsFilters := s.applyDynamicDLSFiltersR67(itemReq, []string{indexName}, map[string]*esast.Query{indexName: aliasFilter})
 		if len(dlsFilters) > 0 {
 			aliasFilter = dlsFilters[indexName]
 		}
@@ -2914,7 +2922,15 @@ func (s *Server) computeSingleTermVectorResponseWithRequestRound61(
 		}
 	}
 	if found && docMap != nil && indexName != "" {
-		docMap = s.redactDocumentByFLSR68(r, indexName, docMap)
+		itemReq := r
+		if r != nil {
+			rawItemTarget := strings.TrimSpace(rawIndex)
+			if rawItemTarget == "" {
+				rawItemTarget = indexName
+			}
+			itemReq = r.WithContext(withRequestedTargetCtxR71(r.Context(), rawItemTarget))
+		}
+		docMap = s.redactDocumentByFLSR68(itemReq, indexName, docMap)
 	}
 
 	var requestedFields []string
@@ -3344,9 +3360,17 @@ func (s *Server) handleMTermVectors(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		itemReq := r
+		if r != nil {
+			rawItemTarget := strings.TrimSpace(idx)
+			if rawItemTarget == "" {
+				rawItemTarget = resolveConcreteTermVectorIndexRound63(s, idx)
+			}
+			itemReq = r.WithContext(withRequestedTargetCtxR71(r.Context(), rawItemTarget))
+		}
 		resp, status, errType, errReason := s.computeSingleTermVectorResponseWithRequestRound61(
-			r.Context(),
-			r,
+			itemReq.Context(),
+			itemReq,
 			idx,
 			id,
 			spec,
@@ -5275,6 +5299,34 @@ func hasSpecialLookupInQuery(q *esast.Query) bool {
 	return false
 }
 
+type specialQueryAliasFiltersCtxKeyR97 struct{}
+
+type specialQueryAliasFiltersStateR97 struct {
+	aliasFilters    map[string]*esast.Query
+	rawIndexPattern string
+}
+
+func withSpecialQueryAliasFiltersCtxR97(ctx context.Context, aliasFilters map[string]*esast.Query, rawIndexPattern string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, specialQueryAliasFiltersCtxKeyR97{}, &specialQueryAliasFiltersStateR97{
+		aliasFilters:    aliasFilters,
+		rawIndexPattern: rawIndexPattern,
+	})
+}
+
+func specialQueryAliasFiltersFromCtxR97(ctx context.Context) (map[string]*esast.Query, string) {
+	if ctx == nil {
+		return nil, ""
+	}
+	st, _ := ctx.Value(specialQueryAliasFiltersCtxKeyR97{}).(*specialQueryAliasFiltersStateR97)
+	if st == nil {
+		return nil, ""
+	}
+	return st.aliasFilters, st.rawIndexPattern
+}
+
 func (s *Server) preResolveSpecialQueriesInSearchRequest(ctx context.Context, targets []string, req *esast.SearchRequest) error {
 	if s == nil || req == nil || !hasSpecialLookupInSearchRequest(req) {
 		return nil
@@ -5294,6 +5346,16 @@ func (s *Server) preResolveSpecialQueriesInSearchRequest(ctx context.Context, ta
 		req.PostFilter = resolved
 	}
 	return nil
+}
+
+func (s *Server) preResolveSpecialQueriesInSearchRequestWithFiltersR97(
+	ctx context.Context,
+	targets []string,
+	aliasFilters map[string]*esast.Query,
+	rawIndexPattern string,
+	req *esast.SearchRequest,
+) error {
+	return s.preResolveSpecialQueriesInSearchRequest(withSpecialQueryAliasFiltersCtxR97(ctx, aliasFilters, rawIndexPattern), targets, req)
 }
 
 func (s *Server) validateJoinFieldForTargets(ctx context.Context, targets []string, relType string, isParentRel bool) (joinField string, hasJoin bool, hasRel bool, hasMappedFields bool) {
@@ -5561,8 +5623,14 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 					resolvedIdx = idx
 				}
 				if readErr == nil && (percHTTPReq == nil || s.checkItemRBACR68(percHTTPReq, resolvedIdx, []string{"read"})) {
+					itemReq := percHTTPReq
 					if percHTTPReq != nil {
-						dlsFilters := s.applyDynamicDLSFiltersR67(percHTTPReq, []string{resolvedIdx}, map[string]*esast.Query{resolvedIdx: af})
+						rawItemTarget := strings.TrimSpace(idx)
+						if rawItemTarget == "" {
+							rawItemTarget = resolvedIdx
+						}
+						itemReq = percHTTPReq.WithContext(withRequestedTargetCtxR71(percHTTPReq.Context(), rawItemTarget))
+						dlsFilters := s.applyDynamicDLSFiltersR67(itemReq, []string{resolvedIdx}, map[string]*esast.Query{resolvedIdx: af})
 						if len(dlsFilters) > 0 {
 							af = dlsFilters[resolvedIdx]
 						}
@@ -5575,8 +5643,8 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 								dec := json.NewDecoder(bytes.NewReader(existing.Source))
 								dec.UseNumber()
 								if dec.Decode(&docMap) == nil && docMap != nil {
-									if percHTTPReq != nil {
-										docMap = s.redactDocumentByFLSR68(percHTTPReq, resolvedIdx, docMap)
+									if itemReq != nil {
+										docMap = s.redactDocumentByFLSR68(itemReq, resolvedIdx, docMap)
 									}
 									perc.Document = docMap
 								}
@@ -5663,6 +5731,7 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 		parentChildHits := make(map[string][]HitRow)
 		var firstTargetSchema *schema.IndexSchema
 
+		parentAliasFilters, parentRawIdx := specialQueryAliasFiltersFromCtxR97(ctx)
 		for _, t := range targets {
 			sch := s.getOrCompileReadOnlySchema(ctx, t)
 			if sch == nil || s.backend == nil {
@@ -5673,9 +5742,18 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 			}
 			_ = s.coalescer.FlushTable(ctx, sch.DorisTable)
 			trackScoresTrue := true
-			resp, _, errType, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), t, &esast.SearchRequest{
+			subCtx := withSubSearchMetaR73(ctx)
+			if parentRawIdx != "" {
+				if sm := searchExecMetaFromCtxR61Search(subCtx); sm != nil && sm.httpReq != nil {
+					cpSM := *sm
+					cpSM.httpReq = sm.httpReq.WithContext(withRequestedTargetCtxR71(sm.httpReq.Context(), parentRawIdx))
+					subCtx = withSearchExecMetaR61Search(subCtx, &cpSM)
+				}
+			}
+			resp, _, errType, _ := s.executeSearchRequest(subCtx, t, &esast.SearchRequest{
 				Size:             &sz,
 				Query:            innerQ,
+				AliasFilter:      parentAliasFilters[t],
 				TrackScores:      &trackScoresTrue,
 				Version:          hc.InnerHits != nil && hc.InnerHits.Version,
 				SeqNoPrimaryTerm: hc.InnerHits != nil && hc.InnerHits.SeqNoPrimaryTerm,
@@ -5821,6 +5899,7 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 		parentHitRows := make(map[string]HitRow)
 		var firstTargetSchema *schema.IndexSchema
 
+		parentAliasFilters, parentRawIdx := specialQueryAliasFiltersFromCtxR97(ctx)
 		for _, t := range targets {
 			sch := s.getOrCompileReadOnlySchema(ctx, t)
 			if sch == nil || s.backend == nil {
@@ -5831,9 +5910,18 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 			}
 			_ = s.coalescer.FlushTable(ctx, sch.DorisTable)
 			trackScoresTrue := true
-			resp, _, errType, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), t, &esast.SearchRequest{
+			subCtx := withSubSearchMetaR73(ctx)
+			if parentRawIdx != "" {
+				if sm := searchExecMetaFromCtxR61Search(subCtx); sm != nil && sm.httpReq != nil {
+					cpSM := *sm
+					cpSM.httpReq = sm.httpReq.WithContext(withRequestedTargetCtxR71(sm.httpReq.Context(), parentRawIdx))
+					subCtx = withSearchExecMetaR61Search(subCtx, &cpSM)
+				}
+			}
+			resp, _, errType, _ := s.executeSearchRequest(subCtx, t, &esast.SearchRequest{
 				Size:             &sz,
 				Query:            innerQ,
+				AliasFilter:      parentAliasFilters[t],
 				TrackScores:      &trackScoresTrue,
 				Version:          hp.InnerHits != nil && hp.InnerHits.Version,
 				SeqNoPrimaryTerm: hp.InnerHits != nil && hp.InnerHits.SeqNoPrimaryTerm,
@@ -5892,8 +5980,17 @@ func (s *Server) preResolveSpecialQueriesInQuery(ctx context.Context, targets []
 				if sch == nil || s.backend == nil {
 					continue
 				}
-				resp, _, errType, _ := s.executeSearchRequest(withSubSearchMetaR73(ctx), t, &esast.SearchRequest{
-					Size: &sz,
+				subCtx := withSubSearchMetaR73(ctx)
+				if parentRawIdx != "" {
+					if sm := searchExecMetaFromCtxR61Search(subCtx); sm != nil && sm.httpReq != nil {
+						cpSM := *sm
+						cpSM.httpReq = sm.httpReq.WithContext(withRequestedTargetCtxR71(sm.httpReq.Context(), parentRawIdx))
+						subCtx = withSearchExecMetaR61Search(subCtx, &cpSM)
+					}
+				}
+				resp, _, errType, _ := s.executeSearchRequest(subCtx, t, &esast.SearchRequest{
+					Size:        &sz,
+					AliasFilter: parentAliasFilters[t],
 				})
 				if errType != "" {
 					continue

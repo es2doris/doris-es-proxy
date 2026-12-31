@@ -585,6 +585,7 @@ func NewServer(dorisDB string, backend DorisBackend, opts transpiler.TranspilerO
 		asyncTaskSem:                  make(chan struct{}, 16),
 		internalClusterState:          newInternalClusterStateR67(),
 	}
+	s.queryCache.SetSecurityEpochFunc(s.SecurityEpoch)
 	s.catalogSyncer = newCatalogSyncer(s)
 	if db, ok := backend.(*DorisSQLBackend); ok && db != nil {
 		db.SetSQLMetricsRecorder(func(_ string, dur time.Duration, err error) {
@@ -5322,6 +5323,7 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.syncCatalogFromBackend(r.Context())
+	legacyHasMapSnap, legacyTypesSnap := s.snapshotLegacyTemplateMetaR97()
 	s.mu.RLock()
 	oldSchema := s.indices[indexName]
 	hasAliasCollision := s.dataStreams[indexName] != nil || len(s.aliases[indexName]) > 0
@@ -5334,7 +5336,7 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	dsTplName, _, matchesDSTpl := s.findWinningDataStreamTemplateLockedR62Search(indexName)
 	tplMappings, tplDefPipe, hasTplDefPipe, tplFinPipe, hasTplFinPipe, tplAliases, tplCustomSettings, _ := s.matchingTemplateFullConfigLocked(indexName)
-	tplLegacyType, tplHasMap := s.matchingLegacyTemplateTypeLockedR61CRUD(indexName)
+	tplLegacyType, tplHasMap := s.matchingLegacyTemplateTypeWithSnapLockedR97(indexName, legacyHasMapSnap, legacyTypesSnap)
 	s.mu.RUnlock()
 	if oldSchema != nil {
 		writeDuplicateIndexExistsErrorR61CRUD(w, r, indexName)
@@ -7090,18 +7092,24 @@ func reduceSortFieldValues(vals []any, mode, order string) any {
 		}
 	}
 	strs := make([]string, len(vals))
+	allIP := true
 	allIPv4 := true
 	for i, v := range vals {
 		strs[i] = fmt.Sprintf("%v", v)
+		if _, okIP := compareCanonicalIPValuesRound58(strs[i], strs[i]); !okIP {
+			allIP = false
+		}
 		if _, ok := parseIPv4SortUint32(strs[i]); !ok {
 			allIPv4 = false
 		}
 	}
-	if allIPv4 {
+	if allIP {
 		sort.Slice(strs, func(i, j int) bool {
-			ipI, _ := parseIPv4SortUint32(strs[i])
-			ipJ, _ := parseIPv4SortUint32(strs[j])
-			return ipI < ipJ
+			cmp, ok := compareCanonicalIPValuesRound58(strs[i], strs[j])
+			if ok {
+				return cmp < 0
+			}
+			return strs[i] < strs[j]
 		})
 		switch effMode {
 		case "max":
@@ -7109,19 +7117,25 @@ func reduceSortFieldValues(vals []any, mode, order string) any {
 		case "median":
 			return strs[len(strs)/2]
 		case "avg":
-			var sum float64
-			for _, s := range strs {
-				ip, _ := parseIPv4SortUint32(s)
-				sum += float64(ip)
+			if allIPv4 {
+				var sum float64
+				for _, s := range strs {
+					ip, _ := parseIPv4SortUint32(s)
+					sum += float64(ip)
+				}
+				return sum / float64(len(strs))
 			}
-			return sum / float64(len(strs))
+			return strs[len(strs)/2]
 		case "sum":
-			var sum int64
-			for _, s := range strs {
-				ip, _ := parseIPv4SortUint32(s)
-				sum += int64(ip)
+			if allIPv4 {
+				var sum int64
+				for _, s := range strs {
+					ip, _ := parseIPv4SortUint32(s)
+					sum += int64(ip)
+				}
+				return sum
 			}
-			return sum
+			return strs[len(strs)-1]
 		default:
 			return strs[0]
 		}

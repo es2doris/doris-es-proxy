@@ -3519,9 +3519,10 @@ func (s *Server) handleFieldCapsRound61(w http.ResponseWriter, r *http.Request) 
 				Query:          &qCopy,
 				AliasFilter:    aliasFilters[idxName],
 			}
-			fcCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
-				httpReq: r,
-				isES8:   s.isES8Mode(r),
+			fcReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawIndex))
+			fcCtx := withSearchExecMetaR61Search(fcReq.Context(), &searchExecMetaR61Search{
+				httpReq: fcReq,
+				isES8:   s.isES8Mode(fcReq),
 			})
 			resp, _, errType, _ := s.executeSearchRequest(fcCtx, idxName, &cntReq)
 			if errType != "" {
@@ -3534,7 +3535,7 @@ func (s *Server) handleFieldCapsRound61(w http.ResponseWriter, r *http.Request) 
 		targets = filteredTargets
 	}
 
-	aliasFilters = s.applyDynamicDLSFiltersR67(r, targets, aliasFilters)
+	aliasFilters = s.applyDynamicDLSFiltersR67(r.WithContext(withRequestedTargetCtxR71(r.Context(), rawIndex)), targets, aliasFilters)
 	fcFLSRules := s.effectiveFLSRulesForTargetsR73(r, targets, rawIndex)
 	nonEmptyFieldsByIdx := make(map[string]map[string]bool)
 	indexHasDocs := make(map[string]bool)

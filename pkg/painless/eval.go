@@ -10169,26 +10169,26 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							addStr = FormatValueSafe(v0)
 						}
 						if len(args) >= 3 {
-							sVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
-							eVal, _ := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[2]), params, depth+1)
+							sVal, err1 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[1]), params, depth+1)
+							if err1 != nil {
+								return nil, err1
+							}
+							eVal, err2 := evalRHSExprDepth(sourceMap, strings.TrimSpace(args[2]), params, depth+1)
+							if err2 != nil {
+								return nil, err2
+							}
 							sf, sOk := toFloat64(sVal)
 							ef, eOk := toFloat64(eVal)
 							if sOk && eOk {
-								r := []rune(addStr)
 								st, en := int(sf), int(ef)
-								if st < 0 {
-									st = 0
+								u16 := utf16.Encode([]rune(addStr))
+								if st < 0 || st > en || en > len(u16) {
+									return nil, &painlessExceptionError{
+										exType:  "IndexOutOfBoundsException",
+										message: fmt.Sprintf("start %d, end %d, length %d", st, en, len(u16)),
+									}
 								}
-								if st > len(r) {
-									st = len(r)
-								}
-								if en < st {
-									en = st
-								}
-								if en > len(r) {
-									en = len(r)
-								}
-								addStr = string(r[st:en])
+								addStr = string(utf16.Decode(u16[st:en]))
 							}
 						}
 						outLen := int64(len(sb.buf)) + int64(len(addStr))
@@ -10355,9 +10355,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 			case ".find(":
 				if pm, ok := recVal.(*painlessMatcher); ok && pm != nil && argVal != nil {
 					if f, fOk := toFloat64(argVal); fOk {
-						runeStart := int(f)
-						runes := []rune(pm.input)
-						if runeStart < 0 || runeStart > len(runes) {
+						u16Start := int(f)
+						u16Len := utf16LenPainless(pm.input)
+						if u16Start < 0 || u16Start > u16Len {
 							return false, &painlessExceptionError{exType: "IndexOutOfBoundsException", message: "Illegal start index"}
 						}
 						pm.hasRegion = false
@@ -10368,7 +10368,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							pm.lastMatch = nil
 							return false, nil
 						}
-						bytePos := len(string(runes[:runeStart]))
+						bytePos, _ := utf16IndexToByteOffsetR96(pm.input, u16Start)
 						pm.curPos = bytePos
 						shifted := findSubmatchIndexFromPosPainless(pm.re, pm.input, pm.curPos)
 						if shifted == nil {
@@ -16220,14 +16220,14 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			}
 			fromIdx, _ := toInt64Painless(fVal)
 			toIdx, _ := toInt64Painless(tVal)
-			runes := []rune(s)
-			if fromIdx < 0 || toIdx < fromIdx || toIdx > int64(len(runes)) {
+			u16 := utf16.Encode([]rune(s))
+			if fromIdx < 0 || toIdx < fromIdx || toIdx > int64(len(u16)) {
 				return nil, &painlessExceptionError{
 					exType:  "IndexOutOfBoundsException",
-					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(runes)),
+					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(u16)),
 				}
 			}
-			s = string(runes[int(fromIdx):int(toIdx)])
+			s = string(utf16.Decode(u16[int(fromIdx):int(toIdx)]))
 		}
 		if s == "" {
 			return []any{}, nil
@@ -16364,14 +16364,14 @@ func evalHexFormatMethodPainless(mName string, recVal any, argExpr string, sourc
 			}
 			fromIdx, _ := toInt64Painless(fVal)
 			toIdx, _ := toInt64Painless(tVal)
-			runes := []rune(s)
-			if fromIdx < 0 || toIdx < fromIdx || toIdx > int64(len(runes)) {
+			u16 := utf16.Encode([]rune(s))
+			if fromIdx < 0 || toIdx < fromIdx || toIdx > int64(len(u16)) {
 				return int64(0), &painlessExceptionError{
 					exType:  "IndexOutOfBoundsException",
-					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(runes)),
+					message: fmt.Sprintf("Range [%d, %d) out of bounds for length %d", fromIdx, toIdx, len(u16)),
 				}
 			}
-			s = string(runes[int(fromIdx):int(toIdx)])
+			s = string(utf16.Decode(u16[int(fromIdx):int(toIdx)]))
 		}
 		maxLen := 8
 		if mName == ".fromHexDigitsToLong(" {

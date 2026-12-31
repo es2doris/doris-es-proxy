@@ -52,7 +52,7 @@ fuzz:
 		done; \
 	done
 
-COVERAGE_MIN ?= 98.4
+COVERAGE_MIN ?= 98.5
 
 coverage:
 	COVDIR=$$(mktemp -d); trap 'rm -rf "$$COVDIR"' EXIT; \
@@ -66,8 +66,7 @@ coverage:
 	awk -v pct="$$PCT" -v min="$(COVERAGE_MIN)" 'BEGIN { if (pct + 0 < min + 0) { printf "Coverage %.1f%% is below %.1f%% threshold\n", pct, min; exit 1 } }'
 
 helm-lint:
-	helm lint --strict deploy/helm/doris-es-proxy
-	helm template test deploy/helm/doris-es-proxy >/dev/null
+	bash scripts/check-helm.sh
 
 test-e2e:
 	DORIS_E2E_DSN="$(DORIS_E2E_DSN)" DORIS_E2E_HTTP="$(DORIS_E2E_HTTP)" GOMEMLIMIT=4GiB GOGC=50 go test -p 1 -race -count=1 -timeout 20m -gcflags='github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l' -v ./e2e -run '^TestLiveApacheDoris_'
@@ -99,10 +98,10 @@ lint:
 	actionlint
 	bash scripts/check-asf-headers.sh
 	bash scripts/check-version-parity.sh
-	helm lint --strict deploy/helm/doris-es-proxy
-	helm template test deploy/helm/doris-es-proxy >/dev/null
+	bash scripts/check-helm.sh
 	shellcheck scripts/*.sh examples/quickstart.sh
 	GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --concurrency=2 --timeout=10m ./...
+	cd e2e/sdkconformance && GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --config=../../.golangci.yml --concurrency=2 --timeout=10m ./...
 	go -C e2e/sdkconformance vet ./...
 
 check: lint test

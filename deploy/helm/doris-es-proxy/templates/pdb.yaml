@@ -18,6 +18,11 @@ under the License.
 */ -}}
 
 {{- if .Values.podDisruptionBudget.enabled }}
+{{- $effectiveMinReplicas := ternary (int .Values.autoscaling.minReplicas) (int .Values.replicaCount) .Values.autoscaling.enabled }}
+{{- $maxU := .Values.podDisruptionBudget.maxUnavailable }}
+{{- $minA := .Values.podDisruptionBudget.minAvailable }}
+{{- $hasMaxU := and (not (kindIs "invalid" $maxU)) (ne (toString $maxU) "") }}
+{{- $hasMinA := and (not (kindIs "invalid" $minA)) (ne (toString $minA) "") }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -25,10 +30,16 @@ metadata:
   labels:
     {{- include "doris-es-proxy.labels" . | nindent 4 }}
 spec:
-{{- if and (not (kindIs "invalid" .Values.podDisruptionBudget.maxUnavailable)) (ne (toString .Values.podDisruptionBudget.maxUnavailable) "") }}
-  maxUnavailable: {{ if kindIs "string" .Values.podDisruptionBudget.maxUnavailable }}{{ .Values.podDisruptionBudget.maxUnavailable | quote }}{{ else }}{{ .Values.podDisruptionBudget.maxUnavailable }}{{ end }}
-{{- else if and (not (kindIs "invalid" .Values.podDisruptionBudget.minAvailable)) (ne (toString .Values.podDisruptionBudget.minAvailable) "") }}
-  minAvailable: {{ if kindIs "string" .Values.podDisruptionBudget.minAvailable }}{{ .Values.podDisruptionBudget.minAvailable | quote }}{{ else }}{{ .Values.podDisruptionBudget.minAvailable }}{{ end }}
+{{- if $hasMaxU }}
+  {{- if or (and (kindIs "string" $maxU) (eq (trim $maxU) "0%")) (and (not (kindIs "string" $maxU)) (eq (int64 $maxU) (int64 0))) }}
+    {{- fail "podDisruptionBudget.maxUnavailable must not be 0 or \"0%\" (blocks all voluntary evictions); set maxUnavailable >= 1 or disable podDisruptionBudget.enabled=false" }}
+  {{- end }}
+  maxUnavailable: {{ if kindIs "string" $maxU }}{{ $maxU | quote }}{{ else }}{{ $maxU }}{{ end }}
+{{- else if $hasMinA }}
+  {{- if or (and (kindIs "string" $minA) (eq (trim $minA) "100%")) (and (not (kindIs "string" $minA)) (ge (int64 $minA) (int64 $effectiveMinReplicas))) }}
+    {{- fail (printf "podDisruptionBudget.minAvailable (%v) prevents voluntary evictions with effective min replicas %d; lower minAvailable, switch to podDisruptionBudget.maxUnavailable=1, increase replicas/autoscaling.minReplicas, or set podDisruptionBudget.enabled=false" $minA $effectiveMinReplicas) }}
+  {{- end }}
+  minAvailable: {{ if kindIs "string" $minA }}{{ $minA | quote }}{{ else }}{{ $minA }}{{ end }}
 {{- else }}
 {{- fail "podDisruptionBudget.enabled requires either minAvailable or maxUnavailable" }}
 {{- end }}

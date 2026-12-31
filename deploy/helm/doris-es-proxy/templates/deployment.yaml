@@ -211,7 +211,7 @@ spec:
               {{- if and (contains ":" $feHostDSN) (not (hasPrefix "[" $feHostDSN)) }}
               {{- $feHostDSN = printf "[%s]" $feHostDSN }}
               {{- end }}
-              value: {{ if .Values.doris.dsn }}{{ .Values.doris.dsn | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" $feHostDSN (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" $dsnParams) "" (ne $dsnParams "")) | quote }}{{ end }}
+              value: {{ if $dsnTrimmed }}{{ $dsnTrimmed | quote }}{{ else }}{{ printf "tcp(%s:%d)/?interpolateParams=true&timeout=5s&readTimeout=%s&writeTimeout=%s%s" $feHostDSN (int .Values.doris.mysqlPort) (.Values.doris.readTimeout | default "120s") (.Values.doris.writeTimeout | default "60s") (ternary (printf "&%s" $dsnParams) "" (ne $dsnParams "")) | quote }}{{ end }}
             {{- if and .Values.doris.existingSecret .Values.doris.password }}
             {{- fail "doris.existingSecret cannot be combined with inline doris.password" }}
             {{- end }}

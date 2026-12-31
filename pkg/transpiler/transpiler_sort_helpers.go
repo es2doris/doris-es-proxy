@@ -1367,7 +1367,8 @@ func (t *Transpiler) parseSafeThresholdExpr(s string, params map[string]any, num
 			if b.Kind == schema.StoragePromotedArray || (b.Kind == schema.StorageNestedSubfield && (nctx == nil || nctx.nestedPath != b.NestedPath || b.IsMultiValued)) {
 				if nctx != nil && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath && b.IsMultiValued {
 					col := t.sqlColumnRef(field, true, nctx)
-					return fmt.Sprintf("COALESCE(array_size(TRY_CAST(%s AS ARRAY<STRING>)), 0)", col), true
+					relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+					return sqlNestedMaybeArraySizeExprR97(nctx.elemVar, relPath, col), true
 				}
 				colName := b.EffectiveArrayColumn(true)
 				if colName != "" {

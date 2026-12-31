@@ -582,8 +582,7 @@ func applyIndexAliasFilter(req *esast.SearchRequest, aliasFilter *esast.Query) *
 		return req
 	}
 	cp := *req
-	af := *aliasFilter
-	cp.AliasFilter = &af
+	cp.AliasFilter = combineQueryWithAliasFilter(req.AliasFilter, aliasFilter)
 	if len(req.KNN) > 0 {
 		cpKNN := make([]esast.KNNQuery, len(req.KNN))
 		for i, k := range req.KNN {

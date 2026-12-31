@@ -1282,7 +1282,10 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 		var matched bool
 		if e.isRegex {
 			re, err := painless.CompileBoundedRawRegex(`\A(?:` + fmt.Sprintf("%v", pv) + `)\z`)
-			matched = err == nil && re.MatchString(fmt.Sprintf("%v", lv))
+			if err != nil {
+				return false
+			}
+			matched = re.MatchString(fmt.Sprintf("%v", lv))
 		} else {
 			matched = matchSQLLikeWithCaseR75(fmt.Sprintf("%v", lv), fmt.Sprintf("%v", pv), e.caseInsensitive)
 		}
@@ -2028,12 +2031,30 @@ func evalSQLCastValueR75(v any, targetType string) any {
 	}
 	switch strings.ToUpper(strings.TrimSpace(targetType)) {
 	case "INT", "INTEGER", "BIGINT", "LONG", "SMALLINT", "TINYINT", "SHORT", "BYTE":
-		if iv, ok := esqlAsInt64Exact(v); ok {
+		tt := strings.ToUpper(strings.TrimSpace(targetType))
+		clampIntRange := func(iv int64) any {
+			switch tt {
+			case "INT", "INTEGER":
+				if iv < math.MinInt32 || iv > math.MaxInt32 {
+					return nil
+				}
+			case "SMALLINT", "SHORT":
+				if iv < math.MinInt16 || iv > math.MaxInt16 {
+					return nil
+				}
+			case "TINYINT", "BYTE":
+				if iv < math.MinInt8 || iv > math.MaxInt8 {
+					return nil
+				}
+			}
 			return iv
+		}
+		if iv, ok := esqlAsInt64Exact(v); ok {
+			return clampIntRange(iv)
 		}
 		if fv, ok := toESQLNumber(v); ok {
 			if iv, okI := floatToFiniteInt64R92(fv); okI {
-				return iv
+				return clampIntRange(iv)
 			}
 			return nil
 		}
@@ -2044,11 +2065,11 @@ func evalSQLCastValueR75(v any, targetType string) any {
 			return int64(0)
 		}
 		if iv, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprintf("%v", v)), 10, 64); err == nil {
-			return iv
+			return clampIntRange(iv)
 		}
 		if fv, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprintf("%v", v)), 64); err == nil {
 			if iv, okI := floatToFiniteInt64R92(fv); okI {
-				return iv
+				return clampIntRange(iv)
 			}
 		}
 		return nil

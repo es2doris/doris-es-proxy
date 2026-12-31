@@ -473,7 +473,15 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 					http.StatusBadRequest, "index_closed_exception", "closed ["+resolvedLookupIdx+"]"))
 				continue
 			}
-			dlsFilters := s.applyDynamicDLSFiltersR67(r, []string{resolvedLookupIdx}, map[string]*esast.Query{resolvedLookupIdx: aliasFilter})
+			itemReq := r
+			if r != nil {
+				rawItemTarget := strings.TrimSpace(percIdx)
+				if rawItemTarget == "" {
+					rawItemTarget = resolvedLookupIdx
+				}
+				itemReq = r.WithContext(withRequestedTargetCtxR71(r.Context(), rawItemTarget))
+			}
+			dlsFilters := s.applyDynamicDLSFiltersR67(itemReq, []string{resolvedLookupIdx}, map[string]*esast.Query{resolvedLookupIdx: aliasFilter})
 			if f := dlsFilters[resolvedLookupIdx]; f != nil {
 				aliasFilter = f
 			}
@@ -500,7 +508,7 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 					http.StatusBadRequest, "illegal_argument_exception", "Nothing to percolate"))
 				continue
 			}
-			singleDoc = s.redactDocumentByFLSR68(r, resolvedLookupIdx, singleDoc)
+			singleDoc = s.redactDocumentByFLSR68(itemReq, resolvedLookupIdx, singleDoc)
 		}
 
 		percSpec := map[string]any{
@@ -580,7 +588,17 @@ func (s *Server) handleMPercolate(w http.ResponseWriter, r *http.Request) {
 		}
 
 		rec := newBufferedResponseWriter()
-		if _, _, okT := s.resolveValidatedReadTargets(rec, subReq, targetIndex); okT {
+		rbacTargetReq := subReq
+		if p := securityPrincipalFromRequestR67(r); p != nil {
+			rbacTargetReq = subReq.WithContext(reqWithSecurityPrincipalR72(subReq.Context(), p))
+		}
+		preTargets := s.resolveTargetIndices(targetIndex)
+		if len(preTargets) == 0 && strings.TrimSpace(targetIndex) != "" && !hasExclusionOrWildcard(targetIndex) {
+			preTargets = []string{strings.TrimSpace(targetIndex)}
+		}
+		if _, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(rbacTargetReq, targetIndex, preTargets, []string{"read"}); rbacSt != 0 {
+			writeESError(rec, rbacSt, rbacET, rbacER)
+		} else if _, _, okT := s.resolveValidatedReadTargets(rec, subReq, targetIndex); okT {
 			s.handleSearch(rec, subReq)
 		}
 

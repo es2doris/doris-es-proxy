@@ -25,6 +25,13 @@ repos:
 
   - repo: local
     hooks:
+      - id: golangci-lint-sdkconformance
+        name: golangci-lint (e2e/sdkconformance)
+        entry: bash -c 'cd e2e/sdkconformance && GOFLAGS="-gcflags=github.com/es2doris/doris-es-proxy/pkg/proxy=-l" golangci-lint run --config=../../.golangci.yml --concurrency=2 --timeout=10m ./...'
+        language: system
+        files: '^e2e/sdkconformance/.*\.go$'
+        pass_filenames: false
+
       - id: go-vet
         name: go vet
         entry: bash -c 'go vet -p 1 -gcflags="github.com/es2doris/doris-es-proxy/pkg/proxy=-N -l" ./... && go -C e2e/sdkconformance vet ./...'
@@ -68,9 +75,9 @@ repos:
 
       - id: helm-lint
         name: Helm chart lint
-        entry: bash -c 'helm lint --strict deploy/helm/doris-es-proxy && helm template test deploy/helm/doris-es-proxy >/dev/null'
+        entry: bash scripts/check-helm.sh
         language: system
-        files: '^deploy/helm/'
+        files: '^(deploy/helm/|scripts/check-helm\.sh$)'
         pass_filenames: false
 
       - id: actionlint

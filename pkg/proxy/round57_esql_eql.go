@@ -3199,23 +3199,38 @@ func buildEQLPushdownQueryWithCatFieldR82(s *Server, ctx context.Context, target
 func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Request, segs []string) {
 	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	if segs[0] == "_eql" && len(segs) >= 3 && segs[1] == "search" {
+		nowMS := time.Now().UTC().UnixMilli()
+		isExpiredEQL := func(entry map[string]any) bool {
+			if entry == nil {
+				return true
+			}
+			if v, okE := toInt64(entry["__expiration_ms"]); okE && v > 0 && nowMS >= v {
+				return true
+			}
+			return false
+		}
 		if segs[2] == "status" && len(segs) >= 4 {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				writeESError(w, http.StatusMethodNotAllowed, "illegal_argument_exception", "unsupported method ["+r.Method+"]")
 				return
 			}
 			id := strings.TrimSpace(segs[3])
-			s.mu.RLock()
+			s.mu.Lock()
 			entry, exists := s.eqlSearches[id]
 			var owner string
-			expMS := time.Now().UTC().UnixMilli() + 86400000
+			expMS := nowMS + 86400000
+			if exists && isExpiredEQL(entry) {
+				delete(s.eqlSearches, id)
+				exists = false
+				entry = nil
+			}
 			if exists && entry != nil {
 				owner, _ = entry["__owner_username"].(string)
 				if v, okE := toInt64(entry["__expiration_ms"]); okE && v > 0 {
 					expMS = v
 				}
 			}
-			s.mu.RUnlock()
+			s.mu.Unlock()
 			if exists && owner != "" && !callerIsAdmin && caller != owner {
 				if r.Method == http.MethodHead {
 					w.WriteHeader(http.StatusNotFound)
@@ -3255,6 +3270,11 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 			entry, exists := s.eqlSearches[id]
 			var respCopy map[string]any
 			var denied bool
+			if exists && isExpiredEQL(entry) {
+				delete(s.eqlSearches, id)
+				exists = false
+				entry = nil
+			}
 			if exists {
 				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
 					denied = true
@@ -3295,6 +3315,11 @@ func (s *Server) handleEQLSearchAPIRound57(w http.ResponseWriter, r *http.Reques
 		case http.MethodDelete:
 			s.mu.Lock()
 			entry, exists := s.eqlSearches[id]
+			if exists && isExpiredEQL(entry) {
+				delete(s.eqlSearches, id)
+				exists = false
+				entry = nil
+			}
 			if exists && entry != nil {
 				if owner, _ := entry["__owner_username"].(string); owner != "" && !callerIsAdmin && caller != owner {
 					s.mu.Unlock()
