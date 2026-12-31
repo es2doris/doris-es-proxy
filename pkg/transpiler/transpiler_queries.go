@@ -5551,47 +5551,30 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 		if nctx != nil && nctx.nestedPath == b.NestedPath {
 			relPath := t.nestedRelativeJSONPath(field, true, b.NestedPath)
 			extracted := fmt.Sprintf("json_extract_string(%s, %s)", nctx.elemVar, quoteStr(relPath))
-			rawLit := quoteStr(fmt.Sprintf("%v", val))
-			if effDT == schema.DorisDouble && !caseInsensitive && !effLower {
-				col := t.sqlTypedColumnRef(field, val, true, nctx)
-				escVal := escapeLikeLiteral(fmt.Sprintf("%v", val))
-				p1 := quoteStr("[" + escVal + "]")
-				p2 := quoteStr("[" + escVal + ",%")
-				p3 := quoteStr("%," + escVal + ",%")
-				p4 := quoteStr("%," + escVal + "]")
-				return fmt.Sprintf("(%s = %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
-					col, lit, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
+			valStr := fmt.Sprintf("%v", val)
+			rawLit := quoteStr(valStr)
+			if !caseInsensitive && !effLower {
+				switch effDT {
+				case schema.DorisDouble:
+					arrExpr := sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted)
+					return fmt.Sprintf("array_contains(TRY_CAST(%s AS ARRAY<DOUBLE>), %s)", arrExpr, lit)
+				case schema.DorisBigInt, schema.DorisInt:
+					arrExpr := sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted)
+					return fmt.Sprintf("array_contains(TRY_CAST(%s AS ARRAY<BIGINT>), %s)", arrExpr, lit)
+				case schema.DorisLargeInt:
+					arrExpr := sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted)
+					return fmt.Sprintf("array_contains(TRY_CAST(%s AS ARRAY<LARGEINT>), %s)", arrExpr, lit)
+				}
 			}
 			_, isStr := val.(string)
 			if isStr || b.DorisType == schema.DorisString {
-				valStr := fmt.Sprintf("%v", val)
-				strVal := `"` + valStr + `"`
-				likePat := quoteStr("%" + escapeLikeLiteral(strVal) + "%")
-				if _, numErr := strconv.ParseFloat(strings.TrimSpace(valStr), 64); numErr == nil {
-					escVal := escapeLikeLiteral(valStr)
-					p1 := quoteStr("[" + escVal + "]")
-					p2 := quoteStr("[" + escVal + ",%")
-					p3 := quoteStr("%," + escVal + ",%")
-					p4 := quoteStr("%," + escVal + "]")
-					if caseInsensitive || effLower {
-						return fmt.Sprintf("(lower(%s) = lower(%s) OR lower(%s) LIKE lower(%s) OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
-							extracted, rawLit, extracted, likePat, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
-					}
-					return fmt.Sprintf("(%s = %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
-						extracted, rawLit, extracted, likePat, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
-				}
 				if caseInsensitive || effLower {
-					return fmt.Sprintf("(lower(%s) = lower(%s) OR lower(%s) LIKE lower(%s))", extracted, rawLit, extracted, likePat)
+					arrExpr := sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, fmt.Sprintf("lower(%s)", extracted))
+					return fmt.Sprintf("array_contains(%s, %s)", arrExpr, quoteStr(strings.ToLower(valStr)))
 				}
-				return fmt.Sprintf("(%s = %s OR %s LIKE %s)", extracted, rawLit, extracted, likePat)
+				return fmt.Sprintf("array_contains(%s, %s)", sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted), rawLit)
 			}
-			escVal := escapeLikeLiteral(fmt.Sprintf("%v", val))
-			p1 := quoteStr("[" + escVal + "]")
-			p2 := quoteStr("[" + escVal + ",%")
-			p3 := quoteStr("%," + escVal + ",%")
-			p4 := quoteStr("%," + escVal + "]")
-			return fmt.Sprintf("(%s = %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
-				extracted, rawLit, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
+			return fmt.Sprintf("array_contains(%s, %s)", sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted), rawLit)
 		}
 		if b.PrefilterArrayCol != "" {
 			arrCol := b.EffectiveArrayColumn(true)
@@ -5804,7 +5787,7 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 		case schema.StorageNestedSubfield:
 			if nctx != nil && nctx.nestedPath == b.NestedPath {
 				rawCol := t.sqlColumnRef(field, true, nctx)
-				if b.IsMultiValued && !nctx.inLambda {
+				if !nctx.inLambda {
 					relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
 					return fmt.Sprintf("array_exists(_x -> %s IN (%s), %s)", sqlStripSemverBuildExpr("_x"), inList, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol))
 				}
@@ -5863,14 +5846,8 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 		vals = canonIPs
 	}
 	effLower := b.EffectiveLowercase(true) || caseInsensitive
+	isNestedBound := nctx != nil && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath
 	isArrayCol := !t.isBoundToNestedCtx(field, b, nctx) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield)
-	if nctx != nil && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath && b.IsMultiValued {
-		var disjuncts []string
-		for _, v := range vals {
-			disjuncts = append(disjuncts, t.compileTermPredicate(field, v, caseInsensitive, nctx))
-		}
-		return "(" + strings.Join(disjuncts, " OR ") + ")"
-	}
 	now := time.Now().UTC()
 	effDT := effectiveDorisScalarType(b)
 	quoted := make([]string, 0, len(vals))
@@ -6014,6 +5991,41 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 			return fmt.Sprintf("(%s AND %s)", pred, t.autoPartitionDatePresenceSQL(field, b))
 		}
 		return pred
+	}
+	if isNestedBound {
+		relPath := t.nestedRelativeJSONPath(field, true, b.NestedPath)
+		extracted := fmt.Sprintf("json_extract_string(%s, %s)", nctx.elemVar, quoteStr(relPath))
+		var arrExpr string
+		quotedNested := quoted
+		if !effLower && (effDT == schema.DorisDouble || effDT == schema.DorisBigInt || effDT == schema.DorisInt || effDT == schema.DorisLargeInt) {
+			arrType := "BIGINT"
+			switch effDT {
+			case schema.DorisDouble:
+				arrType = "DOUBLE"
+			case schema.DorisLargeInt:
+				arrType = "LARGEINT"
+			}
+			arrExpr = fmt.Sprintf("TRY_CAST(%s AS ARRAY<%s>)", sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted), arrType)
+		} else if effDT == schema.DorisBoolean {
+			arrExpr = sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted)
+			quotedNested = make([]string, 0, len(normalizedVals))
+			for _, nv := range normalizedVals {
+				quotedNested = append(quotedNested, quoteStr(fmt.Sprintf("%v", nv)))
+			}
+		} else if effLower && (effDT == schema.DorisVarchar || effDT == schema.DorisString) {
+			arrExpr = sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, fmt.Sprintf("lower(%s)", extracted))
+			quotedNested = make([]string, 0, len(normalizedVals))
+			for _, nv := range normalizedVals {
+				quotedNested = append(quotedNested, quoteStr(strings.ToLower(fmt.Sprintf("%v", nv))))
+			}
+		} else {
+			arrExpr = sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, extracted)
+			quotedNested = make([]string, 0, len(normalizedVals))
+			for _, nv := range normalizedVals {
+				quotedNested = append(quotedNested, quoteStr(fmt.Sprintf("%v", nv)))
+			}
+		}
+		return formatChunkedArraysOverlapR75(arrExpr, quotedNested)
 	}
 	if isArrayCol {
 		colName := b.EffectiveArrayColumn(true)
@@ -6975,6 +6987,72 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 		}
 	}
 
+	if nctx != nil && nctx.inLambda && nctx.elemVar != "" && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath {
+		arrElemType := ""
+		switch b.ESType {
+		case "float", "half_float", "scaled_float", "double":
+			arrElemType = "DOUBLE"
+		case "unsigned_long":
+			arrElemType = "LARGEINT"
+		case "byte", "short", "integer", "long", "date", "date_nanos":
+			arrElemType = "BIGINT"
+		case "":
+			switch b.DorisType {
+			case schema.DorisDouble:
+				arrElemType = "DOUBLE"
+			case schema.DorisLargeInt:
+				arrElemType = "LARGEINT"
+			case schema.DorisBigInt, schema.DorisInt:
+				arrElemType = "BIGINT"
+			default:
+				switch sv := sampleBound.(type) {
+				case uint64:
+					arrElemType = "LARGEINT"
+				case int, int64:
+					arrElemType = "BIGINT"
+				case float64:
+					if sv == math.Trunc(sv) {
+						arrElemType = "BIGINT"
+					} else {
+						arrElemType = "DOUBLE"
+					}
+				case json.Number:
+					if _, err := sv.Int64(); err == nil {
+						arrElemType = "BIGINT"
+					} else if _, errU := strconv.ParseUint(sv.String(), 10, 64); errU == nil {
+						arrElemType = "LARGEINT"
+					} else {
+						arrElemType = "DOUBLE"
+					}
+				}
+			}
+		}
+		hasLower := gt != nil || gte != nil
+		hasUpper := lt != nil || lte != nil
+		if arrElemType != "" && ((hasLower != hasUpper) || (hasLower && hasUpper && b.IsMultiValued)) {
+			col := t.sqlColumnRef(field, true, nctx)
+			relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+			arrExpr := fmt.Sprintf("TRY_CAST(%s AS ARRAY<%s>)", sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col), arrElemType)
+			var boundParts []string
+			if gt != nil {
+				boundParts = append(boundParts, fmt.Sprintf("ARRAY_MAX(%s) > %s", arrExpr, quoteValue(gt)))
+			}
+			if gte != nil {
+				boundParts = append(boundParts, fmt.Sprintf("ARRAY_MAX(%s) >= %s", arrExpr, quoteValue(gte)))
+			}
+			if lt != nil {
+				boundParts = append(boundParts, fmt.Sprintf("ARRAY_MIN(%s) < %s", arrExpr, quoteValue(lt)))
+			}
+			if lte != nil {
+				boundParts = append(boundParts, fmt.Sprintf("ARRAY_MIN(%s) <= %s", arrExpr, quoteValue(lte)))
+			}
+			if hasLower && hasUpper && b.IsMultiValued {
+				t.hasRuntimeOnlyNested = true
+			}
+			return strings.Join(boundParts, " AND ")
+		}
+	}
+
 	isNestedMultiVal := nctx != nil && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath && b.IsMultiValued
 	if (!isInLambdaCtxR67(nctx) && ((!t.isBoundToNestedCtx(field, b, nctx) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield)) || isNestedMultiVal)) ||
 		(isInLambdaCtxR67(nctx) && !t.isBoundToNestedCtx(field, b, nctx) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield)) {
@@ -7232,6 +7310,11 @@ func (t *Transpiler) compileExistsPredicate(field string, nctx *nestedCtx) strin
 	}
 	if b.ESType == "flattened" || b.ESType == "histogram" || schema.IsRangeFieldType(b.ESType) {
 		basePred = fmt.Sprintf("(%s IS NOT NULL AND %s != '{}' AND %s != 'null')", col, col, col)
+	} else if nctx != nil && nctx.elemVar != "" && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath {
+		relPath := t.nestedRelativeJSONPath(field, preferKw, b.NestedPath)
+		escRelPath := EscapeDorisSQLString(relPath)
+		basePred = fmt.Sprintf("(%s IS NOT NULL AND %s != '[]' AND %s != 'null' AND (LOWER(JSON_TYPE(TRY_CAST(%s AS JSON), '%s')) != 'array' OR ARRAY_MAX(TRY_CAST(%s AS ARRAY<STRING>)) IS NOT NULL))",
+			col, col, col, nctx.elemVar, escRelPath, col)
 	} else if nctx == nil && b.Kind == schema.StorageDynamicVariant && !b.NotIndexed && b.ESType != "object" && b.ESType != "nested" && (t.Schema == nil || !t.Schema.SourceDisabled()) && field != "_all_text" && field != "*" {
 		basePred = t.sourceJSONExistsSQLR70(field, b)
 	}

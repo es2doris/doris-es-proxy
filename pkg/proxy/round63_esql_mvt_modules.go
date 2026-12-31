@@ -1962,11 +1962,6 @@ func parseDownsampleTimestampNanosRound63(raw any, customFmt string) (int64, boo
 	return 0, false
 }
 
-type downsampleDocSampleRound63 struct {
-	id  string
-	doc map[string]any
-}
-
 // serveDownsampleIndexRound63 executes TSDB-compliant `/_downsample` index creation & rollup.
 func (s *Server) serveDownsampleIndexRound63(w http.ResponseWriter, r *http.Request, rawSrcIndex, rawTargetIndex string) {
 	if r.Method != http.MethodPost && r.Method != http.MethodPut {
@@ -2586,47 +2581,6 @@ func extractFloatSliceForDownsampleRound63(v any) []float64 {
 		return out
 	}
 	return nil
-}
-
-func mergeExistingAggregateMetricDoubleRound63(docs []downsampleDocSampleRound63, path string) (map[string]any, bool) {
-	var minV, maxV, sumV float64
-	var totalCnt int64
-	hasAny := false
-	for _, entry := range docs {
-		mv, ok := getIngestPath(entry.doc, path)
-		if !ok {
-			continue
-		}
-		m, okM := mv.(map[string]any)
-		if !okM {
-			continue
-		}
-		mn, ok1 := toFloat64Round61(m["min"])
-		mx, ok2 := toFloat64Round61(m["max"])
-		sm, ok3 := toFloat64Round61(m["sum"])
-		vc, ok4 := toInt64(m["value_count"])
-		if !ok1 || !ok2 || !ok3 || !ok4 || vc <= 0 {
-			continue
-		}
-		if !hasAny || mn < minV {
-			minV = mn
-		}
-		if !hasAny || mx > maxV {
-			maxV = mx
-		}
-		sumV += sm
-		totalCnt += vc
-		hasAny = true
-	}
-	if !hasAny {
-		return nil, false
-	}
-	return map[string]any{
-		"min":         minV,
-		"max":         maxV,
-		"sum":         sumV,
-		"value_count": totalCnt,
-	}, true
 }
 
 // --- ES|QL Schema Type & Stage Helpers ---

@@ -475,6 +475,42 @@ func (t *Transpiler) sqlSortColumnRefWithType(field string, sampleVal any, desc 
 		safeArr := fmt.Sprintf("IFNULL(`%s`, CAST([] AS ARRAY<STRING>))", corrCol)
 		rawVal := fmt.Sprintf("json_extract_string(_el, %s)", quoteStr(relPath))
 		elemExpr, nullExpr, isNumeric := sortElemTransform(rawVal)
+		if b.IsMultiValued {
+			arrType := "STRING"
+			if isNumeric {
+				switch {
+				case strings.Contains(nullExpr, "LARGEINT"):
+					arrType = "LARGEINT"
+				case strings.Contains(nullExpr, "BIGINT"):
+					arrType = "BIGINT"
+				default:
+					arrType = "DOUBLE"
+				}
+			}
+			elemArrExpr := fmt.Sprintf("TRY_CAST(%s AS ARRAY<%s>)", sqlNestedMaybeArrayExprR97("_el", relPath, rawVal), arrType)
+			if leafCond == "" && len(ancChecks) == 0 {
+				return applyArraySortFn(fmt.Sprintf("ARRAY_FLATTEN(array_map(_el -> %s, %s))", elemArrExpr, safeArr))
+			}
+			params := []string{"_el"}
+			args := []string{safeArr}
+			var elemConds []string
+			for idx, ac := range ancChecks {
+				p := fmt.Sprintf("_anc_set_%d", idx)
+				params = append(params, p)
+				args = append(args, fmt.Sprintf("ARRAY_REPEAT(%s, ARRAY_SIZE(%s))", ac.setExpr, safeArr))
+				elemConds = append(elemConds, fmt.Sprintf("(%s IS NOT NULL AND INSTR(%s, CONCAT('|', %s, '|')) > 0)", ac.idLookupExpr, p, ac.idLookupExpr))
+			}
+			if leafCond != "" {
+				elemConds = append(elemConds, fmt.Sprintf("(%s)", leafCond))
+			}
+			paramSig := "_el"
+			if len(params) > 1 {
+				paramSig = "(" + strings.Join(params, ", ") + ")"
+			}
+			condExpr := strings.Join(elemConds, " AND ")
+			return applyArraySortFn(fmt.Sprintf("ARRAY_FLATTEN(array_map(%s -> IF((%s), %s, CAST([] AS ARRAY<%s>)), %s))",
+				paramSig, condExpr, elemArrExpr, arrType, strings.Join(args, ", ")))
+		}
 		if leafCond == "" && len(ancChecks) == 0 {
 			return applyArraySortFn(fmt.Sprintf("array_map(_el -> %s, %s)", elemExpr, safeArr))
 		}
@@ -3595,6 +3631,16 @@ func (t *Transpiler) compileRankFeature(rf *esast.RankFeatureQuery, inScoring bo
 		}
 		return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
 	}
+	if rf.Log != nil {
+		if rawSF, hasSF := rf.Log["scaling_factor"]; hasSF {
+			if s, ok := toFloat64ForGeo(rawSF); !ok || s < 1.0 || math.IsNaN(s) || math.IsInf(s, 0) {
+				if t.searchErr == nil {
+					t.searchErr = fmt.Errorf("illegal_argument_exception: [rank_feature.log.scaling_factor] must be >= 1, got [%v]", rawSF)
+				}
+				return CompiledQuery{WhereSQL: "FALSE", SafeWhereSQL: "FALSE", ScoreSQL: "0.0"}
+			}
+		}
+	}
 	col := t.sqlTypedColumnRef(field, 0.5, false, nctx)
 	whereSQL := fmt.Sprintf("(%s IS NOT NULL AND %s > 0)", col, col)
 	effDoubleExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", col)
@@ -3622,7 +3668,7 @@ func (t *Transpiler) compileRankFeature(rf *esast.RankFeatureQuery, inScoring bo
 					posFormula = fmt.Sprintf("(%g * (%s / (%s + %g)))", boost, numExpr, numExpr, pivot)
 				case rf.Log != nil:
 					sf := 1.0
-					if s, ok := toFloat64ForGeo(rf.Log["scaling_factor"]); ok && s > 0 {
+					if s, ok := toFloat64ForGeo(rf.Log["scaling_factor"]); ok && s >= 1.0 {
 						sf = s
 					}
 					posFormula = fmt.Sprintf("(%g * LN(%g + %s))", boost, sf, numExpr)

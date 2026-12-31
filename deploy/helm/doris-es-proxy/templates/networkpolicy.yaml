@@ -53,10 +53,19 @@ spec:
           port: 53
     - ports:
         {{- $seenPorts := dict }}
-        {{- $mysqlPort := int .Values.doris.mysqlPort }}
+        {{- $dsnTrimmed := trim (.Values.doris.dsn | default "") }}
+        {{- $mysqlPortStr := "" }}
+        {{- if $dsnTrimmed }}
+        {{- $mysqlPortStr = include "doris-es-proxy.extractMySQLDSNPort" $dsnTrimmed }}
+        {{- else }}
+        {{- $mysqlPortStr = printf "%d" (int .Values.doris.mysqlPort) }}
+        {{- end }}
+        {{- if $mysqlPortStr }}
+        {{- $mysqlPort := int $mysqlPortStr }}
         {{- $_ := set $seenPorts (printf "%d" $mysqlPort) true }}
         - protocol: TCP
           port: {{ $mysqlPort }}
+        {{- end }}
         {{- $httpEndpoint := trim (.Values.doris.httpEndpoint | default "") }}
         {{- if not $httpEndpoint }}
         {{- $httpPort := int .Values.doris.httpPort }}

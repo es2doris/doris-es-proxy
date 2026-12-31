@@ -271,3 +271,51 @@ fi
 
 TRIM_DSN_OUT="$(helm template test-trim-dsn "${CHART_DIR}" --set-string 'doris.dsn=   ')"
 printf '%s\n' "${TRIM_DSN_OUT}" | grep -q -- 'tcp(doris-fe:9030)'
+
+# Round 98 assertions: DSN port parsing/validation, bulkCoalesceBytes guard, trimmed TLS paths, and PDB ceiling math.
+DSN_CUSTOM_PORT_OUT="$(helm template test-dsn-custom-port "${CHART_DIR}" --set networkPolicy.enabled=true --set-string 'doris.dsn=root:pw@tcp(fe.internal:19030)/es_compat')"
+printf '%s\n' "${DSN_CUSTOM_PORT_OUT}" | grep -q -- 'port: 19030$'
+
+DSN_IPV6_OUT="$(helm template test-dsn-ipv6 "${CHART_DIR}" --set networkPolicy.enabled=true --set-string 'doris.dsn=root:@tcp([2001:db8::1]:19030)/es_compat')"
+printf '%s\n' "${DSN_IPV6_OUT}" | grep -q -- 'port: 19030$'
+
+DSN_IMPLICIT_3306_OUT="$(helm template test-dsn-implicit-3306 "${CHART_DIR}" --set networkPolicy.enabled=true --set-string 'doris.dsn=root:@tcp(fe.internal)/es_compat')"
+printf '%s\n' "${DSN_IMPLICIT_3306_OUT}" | grep -q -- 'port: 3306$'
+
+DSN_UNIX_OUT="$(helm template test-dsn-unix "${CHART_DIR}" --set networkPolicy.enabled=true --set-string 'doris.dsn=root:@unix(/var/run/mysqld/mysqld.sock)/es_compat')"
+if printf '%s\n' "${DSN_UNIX_OUT}" | grep -q -- 'port: 9030$'; then
+  echo "ERROR: expected unix(...) doris.dsn to omit MySQL TCP port 9030 from NetworkPolicy"
+  exit 1
+fi
+
+for bad_dsn in 'root:@tcp(fe.internal:99999)/db' 'root:@tcp(fe.internal:0100)/db' 'root:@tcp(2001:db8::1)/db' 'root:@tcp(fe.internal:)/db' 'root:@tcp(:9030)/db'; do
+  if helm template test-bad-dsn "${CHART_DIR}" --set networkPolicy.enabled=false --set-string "doris.dsn=${bad_dsn}" >/dev/null 2>&1; then
+    echo "ERROR: expected helm template to reject invalid doris.dsn=${bad_dsn} even when networkPolicy.enabled=false"
+    exit 1
+  fi
+done
+
+if helm template test-pdb-50pct-one "${CHART_DIR}" --set autoscaling.enabled=false --set replicaCount=1 --set podDisruptionBudget.minAvailable=50% >/dev/null 2>&1; then
+  echo "ERROR: expected helm template to reject podDisruptionBudget.minAvailable=\"50%\" on 1 replica"
+  exit 1
+fi
+
+if helm template test-pdb-60pct-two "${CHART_DIR}" --set autoscaling.enabled=false --set replicaCount=2 --set podDisruptionBudget.minAvailable=60% >/dev/null 2>&1; then
+  echo "ERROR: expected helm template to reject podDisruptionBudget.minAvailable=\"60%\" on 2 replicas"
+  exit 1
+fi
+
+if helm template test-bulk-coalesce-zero-bytes "${CHART_DIR}" --set doris.bulkCoalesceMs=50 --set doris.bulkCoalesceBytes=0 >/dev/null 2>&1; then
+  echo "ERROR: expected helm template to reject doris.bulkCoalesceMs=50 with doris.bulkCoalesceBytes=0"
+  exit 1
+fi
+
+if helm template test-tls-ws-cert "${CHART_DIR}" --set tls.enabled=true --set-string 'tls.certFile=   ' --set-string 'tls.keyFile=/etc/tls/key.pem' >/dev/null 2>&1; then
+  echo "ERROR: expected helm template to reject whitespace-only tls.certFile"
+  exit 1
+fi
+
+if helm template test-tls-ws-key "${CHART_DIR}" --set tls.enabled=true --set-string 'tls.certFile=/etc/tls/cert.pem' --set-string 'tls.keyFile=   ' >/dev/null 2>&1; then
+  echo "ERROR: expected helm template to reject whitespace-only tls.keyFile"
+  exit 1
+fi

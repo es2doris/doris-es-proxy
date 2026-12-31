@@ -978,7 +978,7 @@ func (t *Transpiler) parseMetricScriptExpr(s string, params map[string]any, defa
 		if tail == ".size()" || tail == ".length" {
 			if nctx != nil && nctx.elemVar != "" && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath && b.IsMultiValued {
 				relPath := t.nestedRelativeJSONPath(effField, true, b.NestedPath)
-				return fmt.Sprintf("COALESCE(array_size(TRY_CAST(json_extract_string(%s, %s) AS ARRAY<STRING>)), 0)", nctx.elemVar, quoteStr(relPath)), true
+				return sqlNestedMaybeArraySizeExprR97(nctx.elemVar, relPath, fmt.Sprintf("json_extract_string(%s, %s)", nctx.elemVar, quoteStr(relPath))), true
 			}
 			if b.Kind == schema.StoragePromotedArray || (b.Kind == schema.StorageNestedSubfield && (nctx == nil || nctx.elemVar == "" || nctx.nestedPath != b.NestedPath)) {
 				colName := b.EffectiveArrayColumn(true)

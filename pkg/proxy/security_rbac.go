@@ -3956,6 +3956,44 @@ func redactHitMapWithFLSRulesR68(hm map[string]any, targets []string, rulesByIdx
 			}
 		}
 	}
+	if igRaw, hasIG := hm["_ignored"]; hasIG {
+		var kept []string
+		switch ig := igRaw.(type) {
+		case []string:
+			for _, f := range ig {
+				if fieldOrBaseAllowedByFLSR68(f, rule.grants, rule.excepts) {
+					kept = append(kept, f)
+				}
+			}
+		case []any:
+			for _, item := range ig {
+				if f, ok := item.(string); ok && fieldOrBaseAllowedByFLSR68(f, rule.grants, rule.excepts) {
+					kept = append(kept, f)
+				}
+			}
+		case string:
+			if fieldOrBaseAllowedByFLSR68(ig, rule.grants, rule.excepts) {
+				kept = append(kept, ig)
+			}
+		}
+		if len(kept) == 0 {
+			delete(hm, "_ignored")
+		} else {
+			hm["_ignored"] = kept
+		}
+	}
+	if igvRaw, hasIGV := hm["ignored_field_values"]; hasIGV {
+		if igvMap, okM := igvRaw.(map[string]any); okM {
+			for fk := range igvMap {
+				if !fieldOrBaseAllowedByFLSR68(fk, rule.grants, rule.excepts) {
+					delete(igvMap, fk)
+				}
+			}
+			if len(igvMap) == 0 {
+				delete(hm, "ignored_field_values")
+			}
+		}
+	}
 }
 
 func redactHitsEnvelopeWithFLSRulesR68(container map[string]any, targets []string, rulesByIdx map[string]flsRuleR68, sortFields []string) {
@@ -5079,6 +5117,31 @@ func (s *Server) applyDynamicFLSOnResponseWithSortAndAggsR69(r *http.Request, ta
 		redactAggsTreeWithFLSRulesR68(aggsOut, targets, rulesByIdx)
 		if len(aggSpecs) > 0 {
 			redactAggsWithSpecsR69(aggsOut, aggSpecs, targets, rulesByIdx)
+		}
+	}
+	if suggestOut, okSug := resp["suggest"].(map[string]any); okSug {
+		for _, sRaw := range suggestOut {
+			sList, okL := sRaw.([]any)
+			if !okL {
+				continue
+			}
+			for _, sEntry := range sList {
+				sMap, okM := sEntry.(map[string]any)
+				if !okM {
+					continue
+				}
+				opts, okO := sMap["options"].([]any)
+				if !okO {
+					continue
+				}
+				for _, optRaw := range opts {
+					optMap, okOM := optRaw.(map[string]any)
+					if !okOM {
+						continue
+					}
+					redactHitMapWithFLSRulesR68(optMap, targets, rulesByIdx, nil)
+				}
+			}
 		}
 	}
 }

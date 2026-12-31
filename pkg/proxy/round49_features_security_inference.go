@@ -1679,7 +1679,27 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request, segs 
 			if isGrant {
 				ownerUsername = grantPrincipal.username
 				ownerRoles = grantPrincipal.roles
-				ownerIsStatic = grantPrincipal.isStaticAdmin
+				grantIsStatic := grantPrincipal.isStaticAdmin
+				ownerIsStatic = grantIsStatic
+				if hasAnySecurity && callerP == nil && !grantIsStatic {
+					grantEffMaps, grantEffSuper := s.collectEffectiveRoleMapsLockedR67(grantPrincipal)
+					hasGrantPriv := grantEffSuper
+					if !hasGrantPriv {
+						neededGrantPrivs := []string{"grant_api_key", "manage_api_key", "manage_own_api_key", "manage_security", "manage", "all"}
+						for _, rm := range grantEffMaps {
+							if roleHasClusterPrivilegeR67(rm, neededGrantPrivs) {
+								hasGrantPriv = true
+								break
+							}
+						}
+					}
+					if !hasGrantPriv {
+						s.mu.Unlock()
+						writeESError(w, http.StatusForbidden, "security_exception",
+							fmt.Sprintf("action [cluster:admin/xpack/security/api_key/grant] is unauthorized for user [%s]", grantPrincipal.username))
+						return
+					}
+				}
 				if grantRunAs != "" && grantRunAs != grantPrincipal.username {
 					if hasAnySecurity && !s.principalRunAsAllowedLockedR67(grantPrincipal, grantRunAs) {
 						s.mu.Unlock()

@@ -36,7 +36,19 @@ spec:
   {{- end }}
   maxUnavailable: {{ if kindIs "string" $maxU }}{{ $maxU | quote }}{{ else }}{{ $maxU }}{{ end }}
 {{- else if $hasMinA }}
-  {{- if or (and (kindIs "string" $minA) (eq (trim $minA) "100%")) (and (not (kindIs "string" $minA)) (ge (int64 $minA) (int64 $effectiveMinReplicas))) }}
+  {{- $minABlocksAll := false }}
+  {{- if kindIs "string" $minA }}
+    {{- $minATrim := trim $minA }}
+    {{- if hasSuffix "%" $minATrim }}
+      {{- $pct := int (trimSuffix "%" $minATrim) }}
+      {{- if or (eq $minATrim "100%") (and (gt $pct 0) (ge (int64 (div (add (mul $effectiveMinReplicas $pct) 99) 100)) (int64 $effectiveMinReplicas))) }}
+        {{- $minABlocksAll = true }}
+      {{- end }}
+    {{- end }}
+  {{- else if ge (int64 $minA) (int64 $effectiveMinReplicas) }}
+    {{- $minABlocksAll = true }}
+  {{- end }}
+  {{- if $minABlocksAll }}
     {{- fail (printf "podDisruptionBudget.minAvailable (%v) prevents voluntary evictions with effective min replicas %d; lower minAvailable, switch to podDisruptionBudget.maxUnavailable=1, increase replicas/autoscaling.minReplicas, or set podDisruptionBudget.enabled=false" $minA $effectiveMinReplicas) }}
   {{- end }}
   minAvailable: {{ if kindIs "string" $minA }}{{ $minA | quote }}{{ else }}{{ $minA }}{{ end }}

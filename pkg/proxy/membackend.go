@@ -954,7 +954,7 @@ var (
 	reAggScalarTermsMissing     = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, COALESCE\\(CAST\\((.+?) AS STRING\\), ('(?:''|[^'])*')\\) AS `_bucket_key`, CAST\\(" + docCountAggExprPatR62Mem + " AS DOUBLE\\) AS `_doc_count` FROM `base_matched`(?: WHERE (.+?))? GROUP BY `_bucket_key`(?: HAVING (.+?))? ORDER BY (.+?) LIMIT (\\d+)")
 	reAggNestedTerms            = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, (?:json_extract_string\\(`_nel`, '\\$\\.((?:''|[^'])+)'\\)|CAST\\((.+?) AS STRING\\)) AS `_bucket_key`, CAST\\(COUNT\\(\\*\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\(`([^`]+)`\\) `_nt` AS `_nel` WHERE (?:\\((.+)\\) AND )?(?:json_extract_string\\(`_nel`, '\\$\\.(?:''|[^'])+'\\)|CAST\\(.+? AS STRING\\)) IS NOT NULL GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
 	reAggNestedTermsMissing     = regexp.MustCompile(`SELECT '([^']+)' AS ` + "`_agg_name`, COALESCE\\((?:json_extract_string\\(`_nel`, '\\$\\.((?:''|[^'])+)'\\)|CAST\\((.+?) AS STRING\\)), ('(?:''|[^'])*')\\) AS `_bucket_key`, CAST\\(COUNT\\(\\*\\) AS DOUBLE\\) AS `_doc_count` FROM `base_matched` LATERAL VIEW EXPLODE\\((?:CASE WHEN )?`([^`]+)`(?: IS NULL.+?)?\\) `_nt` AS `_nel`(?: WHERE (.+?))? GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT (\\d+)")
-	reAggNestedMetric           = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '(_metric|_avg_weight|_nested_doc_count|_stats_[a-z_]+)' AS `_bucket_key`, CAST\\((?:COALESCE\\((AVG|SUM|MIN|MAX|COUNT|STDDEV_POP)\\((.+?)\\), 0\\)|(COUNT)\\((DISTINCT )?(.+?)\\)) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_(?:nt|t|ht)` AS `_(?:nel|elem|helem)`)(?: WHERE (.+))?$")
+	reAggNestedMetric           = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '(_metric|_avg_weight|_nested_doc_count|_stats_[a-z_]+)' AS `_bucket_key`, CAST\\((?:COALESCE\\((AVG|SUM|MIN|MAX|COUNT|STDDEV_POP)\\((.+?)\\), 0\\)|(COUNT)\\((DISTINCT )?(.+?)\\)) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_(?:nt|t|ht|mv_\\d+)` AS `_(?:nel|elem|helem|mvel_\\d+)`)(?: WHERE (.+))?$")
 	reAggWeightedAvg            = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '(_metric|_stats_avg)' AS `_bucket_key`, CAST\\(COALESCE\\(SUM\\(\\((.+?)\\) \\* \\((.+?)\\)\\) / NULLIF\\(SUM\\((.+?)\\), 0\\), 0\\) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_ht` AS `_helem`)(?: WHERE (.+))?$")
 	reAggPercentileWeighted     = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '([^']+)' AS `_bucket_key`, CAST\\(COALESCE\\(PERCENTILE_APPROX_WEIGHTED\\((.+?)\\), 0\\) AS DOUBLE\\) AS `_doc_count` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_ht` AS `_helem`)(?: WHERE (.+))?$")
 	reAggExactHistPercentile    = regexp.MustCompile(`^SELECT '([^']+)' AS ` + "`_agg_name`, '([^']+)' AS `_bucket_key`, CAST\\(COALESCE\\(MIN\\(CASE WHEN `_cum_w` \\+ 0\\.000000001 >= ([0-9.]+) \\* `_tot_w` .+ FROM \\(SELECT (.+?) AS `_hv`, SUM\\((.+?)\\) AS `_hw` FROM (`base_matched` LATERAL VIEW EXPLODE\\(.+?\\) `_ht` AS `_helem`)(?: WHERE (.+?))? GROUP BY `_hv`\\) `_hbins`\\) `_hwcum`$")
@@ -2269,13 +2269,20 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		counts := make(map[string]int64)
 		seenDocBucket := make(map[string]bool)
 		isDistinctDoc := strings.Contains(branch, "COUNT(DISTINCT `_id`)")
-		useDocCnt := !isDistinctDoc && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
+		distinctExpr := extractDistinctCountExprR98(branch)
+		useDocCnt := distinctExpr == "" && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
 		for _, row := range expanded {
 			w := rowDocCountWeightR62Mem(row, useDocCnt)
 			for _, bKey := range evalBucketKeyExprs(row, bucketKeyExpr) {
 				if bKey != "" {
-					if isDistinctDoc {
-						dk := fmt.Sprintf("%v\x00%s", row["_id"], bKey)
+					if distinctExpr != "" {
+						var dv any
+						if isDistinctDoc && distinctExpr == "`_id`" {
+							dv = row["_id"]
+						} else {
+							dv = resolveColumnValue(row, distinctExpr)
+						}
+						dk := fmt.Sprintf("%v\x00%s", dv, bKey)
 						if seenDocBucket[dk] {
 							continue
 						}
@@ -2299,13 +2306,20 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		counts := make(map[string]int64)
 		seenDocBucket := make(map[string]bool)
 		isDistinctDoc := strings.Contains(branch, "COUNT(DISTINCT `_id`)")
-		useDocCnt := !isDistinctDoc && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
+		distinctExpr := extractDistinctCountExprR98(branch)
+		useDocCnt := distinctExpr == "" && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
 		for _, row := range expanded {
 			w := rowDocCountWeightR62Mem(row, useDocCnt)
 			for _, bKey := range evalBucketKeyExprs(row, bucketKeyExpr) {
 				if bKey != "" {
-					if isDistinctDoc {
-						dk := fmt.Sprintf("%v\x00%s", row["_id"], bKey)
+					if distinctExpr != "" {
+						var dv any
+						if isDistinctDoc && distinctExpr == "`_id`" {
+							dv = row["_id"]
+						} else {
+							dv = resolveColumnValue(row, distinctExpr)
+						}
+						dk := fmt.Sprintf("%v\x00%s", dv, bKey)
 						if seenDocBucket[dk] {
 							continue
 						}
@@ -2339,13 +2353,20 @@ func evalAggBranch(baseRows []map[string]any, branch string) []AggRow {
 		counts := make(map[string]int64)
 		seenDocBucket := make(map[string]bool)
 		isDistinctDoc := strings.Contains(branch, "COUNT(DISTINCT `_id`)")
-		useDocCnt := !isDistinctDoc && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
+		distinctExpr := extractDistinctCountExprR98(branch)
+		useDocCnt := distinctExpr == "" && (strings.Contains(branch, "$._doc_count") || strings.Contains(branch, `$."_doc_count"`))
 		for _, row := range expanded {
 			w := rowDocCountWeightR62Mem(row, useDocCnt)
 			for _, bKey := range evalBucketKeyExprs(row, bucketKeyExpr) {
 				if bKey != "" {
-					if isDistinctDoc {
-						dk := fmt.Sprintf("%v\x00%s", row["_id"], bKey)
+					if distinctExpr != "" {
+						var dv any
+						if isDistinctDoc && distinctExpr == "`_id`" {
+							dv = row["_id"]
+						} else {
+							dv = resolveColumnValue(row, distinctExpr)
+						}
+						dk := fmt.Sprintf("%v\x00%s", dv, bKey)
 						if seenDocBucket[dk] {
 							continue
 						}
@@ -3348,12 +3369,14 @@ func expandFromClauseRows(baseRows []map[string]any, fromClause, whereClause str
 			continue
 		}
 		docRows := []map[string]any{baseRow}
-		for _, exp := range explodes {
+		for expIdx, exp := range explodes {
 			isCaseNull := false
 			explodeCol := ""
 			if cm := reCaseWhenExplodeCol.FindStringSubmatch(exp.innerExpr); cm != nil {
 				isCaseNull = true
 				explodeCol = cm[1]
+			} else if strings.Contains(exp.innerExpr, "CAST([NULL] AS ARRAY<") || strings.Contains(exp.innerExpr, "ARRAY(NULL)") {
+				isCaseNull = true
 			} else if strings.HasPrefix(exp.innerExpr, "`") && strings.HasSuffix(exp.innerExpr, "`") && strings.Count(exp.innerExpr, "`") == 2 {
 				explodeCol = strings.Trim(exp.innerExpr, "`")
 			}
@@ -3361,12 +3384,18 @@ func expandFromClauseRows(baseRows []map[string]any, fromClause, whereClause str
 			var nextRows []map[string]any
 			for _, row := range docRows {
 				var elems []string
+				var rawVal any
 				if explodeCol != "" {
 					elems = toStringSlice(row[explodeCol])
 				} else {
-					elems = toStringSlice(resolveColumnValueMemoR85(row, exp.innerExpr, 0, baseMemo))
+					evalMemo := baseMemo
+					if expIdx > 0 {
+						evalMemo = baseMemo.newChildMemoR85(aliasNames[:expIdx])
+					}
+					rawVal = resolveColumnValueMemoR85(row, exp.innerExpr, 0, evalMemo)
+					elems = toStringSlice(rawVal)
 				}
-				if len(elems) == 0 && isCaseNull {
+				if len(elems) == 0 && (isCaseNull || sliceContainsNilR98(rawVal)) {
 					cp := make(map[string]any, len(row)+1)
 					for k, v := range row {
 						cp[k] = v
@@ -3943,7 +3972,7 @@ func evalWhereExprMemoR85(row map[string]any, expr string, depth int, memo *memE
 		}
 	}
 
-	if strings.HasPrefix(expr, "array_contains(") && strings.HasSuffix(expr, ")") {
+	if strings.HasPrefix(strings.ToLower(expr), "array_contains(") && strings.HasSuffix(expr, ")") {
 		inner := expr[len("array_contains(") : len(expr)-1]
 		if args := splitTopLevelArgs(inner); len(args) == 2 {
 			colExpr := strings.TrimSpace(args[0])
@@ -5219,6 +5248,60 @@ func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, me
 			}
 		}
 	}
+	if strings.HasPrefix(strings.ToUpper(colExpr), "ARRAY_FLATTEN(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("ARRAY_FLATTEN")) {
+		inner := strings.TrimSpace(colExpr[len("ARRAY_FLATTEN(") : len(colExpr)-1])
+		av := resolveColumnValueMemoR85(row, inner, depth+1, memo)
+		if av == nil {
+			return nil
+		}
+		var out []any
+		var flatten func(v any)
+		flatten = func(v any) {
+			if v == nil {
+				return
+			}
+			switch tv := v.(type) {
+			case []any:
+				for _, el := range tv {
+					flatten(el)
+				}
+			case []string:
+				for _, el := range tv {
+					out = append(out, el)
+				}
+			case []float64:
+				for _, el := range tv {
+					out = append(out, el)
+				}
+			case []int64:
+				for _, el := range tv {
+					out = append(out, el)
+				}
+			case string:
+				trimmed := strings.TrimSpace(tv)
+				if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+					var parsed []any
+					if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+						for _, el := range parsed {
+							flatten(el)
+						}
+						return
+					}
+				}
+				out = append(out, tv)
+			default:
+				out = append(out, tv)
+			}
+		}
+		if sArr, ok := av.([]any); ok {
+			for _, el := range sArr {
+				flatten(el)
+			}
+		} else {
+			flatten(av)
+		}
+		return out
+	}
 	if strings.HasPrefix(strings.ToUpper(colExpr), "ARRAY_SORT(") && strings.HasSuffix(colExpr, ")") && hasMatchingOuterParens(colExpr, len("ARRAY_SORT")) {
 		inner := strings.TrimSpace(colExpr[len("ARRAY_SORT(") : len(colExpr)-1])
 		av := resolveColumnValueMemoR85(row, inner, depth+1, memo)
@@ -5369,6 +5452,15 @@ func resolveColumnValueMemoR85(row map[string]any, colExpr string, depth int, me
 			return sum
 		}
 		isMax := fn == "array_max"
+		if iSlice, okI := rawResolved.([]int64); okI && len(iSlice) > 0 {
+			bestI := iSlice[0]
+			for _, v := range iSlice[1:] {
+				if (!isMax && v < bestI) || (isMax && v > bestI) {
+					bestI = v
+				}
+			}
+			return bestI
+		}
 		if fSlice, okF := rawResolved.([]float64); okF && len(fSlice) > 0 {
 			bestF := fSlice[0]
 			for _, v := range fSlice[1:] {
@@ -7108,6 +7200,24 @@ func toStringSlice(v any) []string {
 		return nil
 	case []string:
 		return s
+	case []int64:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			out = append(out, strconv.FormatInt(item, 10))
+		}
+		return out
+	case []int:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			out = append(out, strconv.Itoa(item))
+		}
+		return out
+	case []uint64:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			out = append(out, strconv.FormatUint(item, 10))
+		}
+		return out
 	case []float64:
 		out := make([]string, 0, len(s))
 		for _, item := range s {
@@ -8761,6 +8871,58 @@ func findComparisonLHSStartR62Mem(sqlExpr string, opIdx int) int {
 	return 0
 }
 
+func sliceContainsNilR98(v any) bool {
+	s, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range s {
+		if item == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func extractDistinctCountExprR98(expr string) string {
+	const pfx = "COUNT(DISTINCT "
+	idx := strings.Index(expr, pfx)
+	if idx < 0 {
+		return ""
+	}
+	open := idx + len("COUNT")
+	depth := 0
+	inSingle, inBacktick := false, false
+	for i := open; i < len(expr); i++ {
+		c := expr[i]
+		if c == '\'' && !inBacktick {
+			if inSingle && i+1 < len(expr) && expr[i+1] == '\'' {
+				i++
+				continue
+			}
+			inSingle = !inSingle
+			continue
+		}
+		if c == '`' && !inSingle {
+			inBacktick = !inBacktick
+			continue
+		}
+		if inSingle || inBacktick {
+			continue
+		}
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(expr[idx+len(pfx) : i])
+			}
+		}
+	}
+	return ""
+}
+
 func formatIDInListR62Mem(lhsExpr string, ids []string) string {
 	if len(ids) == 0 {
 		return "FALSE"
@@ -8800,7 +8962,8 @@ func evalRound62AggBranchR62Mem(
 		expanded := expandFromClauseRows(baseRows, fromClause, whereClause)
 
 		isDistinctID := strings.Contains(cntExpr, "COUNT(DISTINCT `_id`)")
-		useDocCnt := !isDistinctID && (strings.Contains(cntExpr, "$._doc_count") || strings.Contains(cntExpr, `$."_doc_count"`))
+		distinctExpr := extractDistinctCountExprR98(cntExpr)
+		useDocCnt := distinctExpr == "" && (strings.Contains(cntExpr, "$._doc_count") || strings.Contains(cntExpr, `$."_doc_count"`))
 
 		type ordBucket struct {
 			key     string
@@ -8817,8 +8980,14 @@ func evalRound62AggBranchR62Mem(
 				if bKey == "" {
 					continue
 				}
-				if isDistinctID {
-					dk := fmt.Sprintf("%v\x00%s", row["_id"], bKey)
+				if distinctExpr != "" {
+					var dv any
+					if isDistinctID && distinctExpr == "`_id`" {
+						dv = row["_id"]
+					} else {
+						dv = resolveColumnValue(row, distinctExpr)
+					}
+					dk := fmt.Sprintf("%v\x00%s", dv, bKey)
 					if seenDocKey[dk] {
 						continue
 					}

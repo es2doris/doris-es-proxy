@@ -78,6 +78,10 @@ type ExecutionPlan struct {
 	// TotalCountSQL computes the exact total matching row count when native Doris `score()` pushdown
 	// omits `COUNT(*) OVER()` from `HitsSQL` (`track_total_hits` enabled and no `AggsSQL` is generated).
 	TotalCountSQL string
+	// NeedsRuntimeEval is true when the generated SQL contains a sound superset pre-filter
+	// (e.g., two-sided multi-valued nested range inside a Doris 4.1.x lambda) requiring Go-side
+	// runtime evaluation to eliminate false-positive candidates.
+	NeedsRuntimeEval bool
 }
 
 // BM25FieldTermStats provides corpus-wide field statistics (`TotalDocs`, `AvgDL`, and per-term `TermDocFreq`)
@@ -162,6 +166,7 @@ type Transpiler struct {
 	inQueryString              bool
 	inGeoGridQuery             bool
 	autoGenSynPhraseQuery      *bool
+	hasRuntimeOnlyNested       bool
 }
 
 func NewTranspiler(s *schema.IndexSchema, opts TranspilerOptions) *Transpiler {
@@ -773,6 +778,7 @@ func (t *Transpiler) isBoundToNestedCtx(field string, b schema.FieldBinding, nct
 func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, error) {
 	t.unindexedFields = make(map[string]bool)
 	t.searchErr = nil
+	t.hasRuntimeOnlyNested = false
 	if req != nil && req.Retriever != nil {
 		esast.LowerRetrieverToSearchRequest(req)
 	}
@@ -1171,6 +1177,7 @@ func (t *Transpiler) BuildSearchPlan(req *esast.SearchRequest) (*ExecutionPlan, 
 	if t.searchErr != nil {
 		return nil, t.searchErr
 	}
+	plan.NeedsRuntimeEval = t.hasRuntimeOnlyNested
 	if len(plan.HitsSQL)+len(plan.AggsSQL)+len(plan.CollapseMaxScoreSQL) > maxTotalCompiledBytes {
 		return nil, esTranspilerError(fmt.Sprintf("too_many_clauses: generated SQL plan size exceeds maximum (%d bytes)", maxTotalCompiledBytes))
 	}

@@ -341,7 +341,7 @@ func (b *DorisSQLBackend) CheckClusterHealth(ctx context.Context) (int, bool, er
 		}
 	}
 	feHTTPOK := true
-	if b.streamLoad != nil && strings.TrimSpace(b.streamLoad.cfg.FEHTTPEndpoint) != "" {
+	if b.streamLoad != nil && strings.TrimSpace(b.streamLoad.FEHTTPEndpoint()) != "" {
 		feHTTPOK = b.streamLoad.ProbeFEHealth(ctx)
 	} else if err := b.Ping(ctx); err != nil {
 		feHTTPOK = false
@@ -3732,7 +3732,7 @@ func (b *DorisSQLBackend) ShowBackendsTelemetry(ctx context.Context) ([]DorisBac
 		feScheme := "http"
 		if beScheme := b.streamLoad.ConfiguredBEScheme(); beScheme == "http" || beScheme == "https" {
 			feScheme = beScheme
-		} else if feURL, feErr := b.streamLoad.parseConfiguredFEURL(); feErr == nil && feURL.Scheme != "" {
+		} else if feURL, feErr := b.streamLoad.PrimaryFEURL(); feErr == nil && feURL.Scheme != "" {
 			feScheme = strings.ToLower(feURL.Scheme)
 		}
 		sawHTTPPort := false

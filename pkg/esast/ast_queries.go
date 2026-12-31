@@ -3298,8 +3298,12 @@ func (rf *RankFeatureQuery) UnmarshalJSON(data []byte) error {
 		if !hasSF || len(logMap) != 1 {
 			return fmt.Errorf("parsing_exception: [rank_feature.log] requires only [scaling_factor]")
 		}
-		if _, err := parseStrictPositiveNumber(rawSF, "[rank_feature.log.scaling_factor]"); err != nil {
+		sf, err := parseStrictPositiveNumber(rawSF, "[rank_feature.log.scaling_factor]")
+		if err != nil {
 			return err
+		}
+		if sf < 1.0 {
+			return fmt.Errorf("illegal_argument_exception: [rank_feature.log.scaling_factor] must be >= 1, got [%v]", sf)
 		}
 	}
 	if rawSig, ok := rawMap["sigmoid"]; ok {

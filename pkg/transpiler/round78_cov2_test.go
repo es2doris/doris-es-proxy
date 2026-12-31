@@ -373,7 +373,7 @@ func TestRound78TopupD_SortHelpersAggsAndTranspilerCore(t *testing.T) {
 	if expr, ok := tr.parseMetricScriptExpr("((_value))", nil, "lng", "`lng`", nil, 0); !ok || expr == "" {
 		t.Fatalf("expected unwrapped ((_value)) expr, got %q %v", expr, ok)
 	}
-	if expr, ok := tr.parseMetricScriptExpr("doc['nested_items.n_arr'].size()", nil, "", "", &nestedCtx{nestedPath: "nested_items", elemVar: "_el", inLambda: true}, 0); !ok || !strings.Contains(expr, "array_size") {
+	if expr, ok := tr.parseMetricScriptExpr("doc['nested_items.n_arr'].size()", nil, "", "", &nestedCtx{nestedPath: "nested_items", elemVar: "_el", inLambda: true}, 0); !ok || !strings.Contains(expr, "ARRAY_SIZE") || !strings.Contains(expr, "JSON_TYPE") {
 		t.Fatalf("expected nested lambda size expr, got %q %v", expr, ok)
 	}
 	// geo_distance sort with nested filter

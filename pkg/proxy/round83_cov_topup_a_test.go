@@ -414,8 +414,9 @@ func TestRound83TopupA_ServerCrudIndices(t *testing.T) {
 	st.legacyTemplateTypes["r83ta_lt_a"] = ""
 	st.legacyTemplateTypes["r83ta_lt_b"] = ""
 	st.mu.Unlock()
+	hasMapSnap, typesSnap := srv.snapshotLegacyTemplateMetaR97()
 	srv.mu.RLock()
-	_, _ = srv.matchingLegacyTemplateTypeLockedR61CRUD("r83ta_lt_1")
+	_, _ = srv.matchingLegacyTemplateTypeWithSnapLockedR97("r83ta_lt_1", hasMapSnap, typesSnap)
 	srv.mu.RUnlock()
 
 	// handlePutMappingR61CRUD: TSDB runtime shadowing (L2143-2148), alias error (L2152-2156), synthetic source error (L2157-2162)

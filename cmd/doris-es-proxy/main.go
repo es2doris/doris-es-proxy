@@ -51,7 +51,7 @@ import (
 	"github.com/es2doris/doris-es-proxy/pkg/transpiler"
 )
 
-var version = "v0.53.0"
+var version = "v0.54.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -224,8 +224,12 @@ func normalizeBESchemeCLI(scheme string) (string, error) {
 }
 
 type cliDDLFlags struct {
+	fs                    *flag.FlagSet
 	replicationNum        *int
+	replicationAllocation *string
 	cloud                 *bool
+	bucketsAuto           *bool
+	storeRowColumn        *bool
 	vectorANN             *string
 	vectorANNIVFNList     *int
 	tableKeyModel         *string
@@ -235,8 +239,12 @@ type cliDDLFlags struct {
 
 func registerCommonDDLFlags(fs *flag.FlagSet) *cliDDLFlags {
 	return &cliDDLFlags{
+		fs:                    fs,
 		replicationNum:        fs.Int("doris-replication-num", envIntOrDefault("DORIS_REPLICATION_NUM", 1), "Default Apache Doris table replication_num property (env: DORIS_REPLICATION_NUM)"),
+		replicationAllocation: fs.String("doris-replication-allocation", envOrDefault("DORIS_REPLICATION_ALLOCATION", ""), "Optional Apache Doris table replication_allocation property (env: DORIS_REPLICATION_ALLOCATION)"),
 		cloud:                 fs.Bool("doris-cloud", envBoolOrDefault("DORIS_CLOUD", false), "Omit replication properties for Apache Doris Cloud / storage-compute separation (env: DORIS_CLOUD)"),
+		bucketsAuto:           fs.Bool("doris-buckets-auto", envBoolOrDefault("DORIS_BUCKETS_AUTO", false), "Emit DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO when explicit shards/buckets are unset (env: DORIS_BUCKETS_AUTO)"),
+		storeRowColumn:        fs.Bool("doris-store-row-column", envBoolOrDefault("DORIS_STORE_ROW_COLUMN", true), "Set Apache Doris store_row_column table property for point lookups (env: DORIS_STORE_ROW_COLUMN)"),
 		vectorANN:             fs.String("doris-vector-ann", envOrDefault("DORIS_VECTOR_ANN", "off"), "Vector ANN index/pushdown mode: off|auto|hnsw|ivf (env: DORIS_VECTOR_ANN)"),
 		vectorANNIVFNList:     fs.Int("doris-vector-ann-ivf-nlist", envIntOrDefault("DORIS_VECTOR_ANN_IVF_NLIST", 128), "Default Apache Doris IVF ANN index nlist count (must be > 0, env: DORIS_VECTOR_ANN_IVF_NLIST)"),
 		tableKeyModel:         fs.String("doris-table-key-model", envOrDefault("DORIS_TABLE_KEY_MODEL", ""), "Apache Doris table key model: unique|duplicate (env: DORIS_TABLE_KEY_MODEL)"),
@@ -264,9 +272,27 @@ func (f *cliDDLFlags) buildDDLOptions(allowUniqueKeyANN bool) (schema.DorisDDLOp
 	if err != nil {
 		return schema.DorisDDLOptions{}, "", false, err
 	}
+	var storeRowColPtr *bool
+	storeRowExplicit := false
+	if f.fs != nil {
+		f.fs.Visit(func(fl *flag.Flag) {
+			if fl.Name == "doris-store-row-column" {
+				storeRowExplicit = true
+			}
+		})
+	}
+	storeRowEnvVal, storeRowEnvOK := os.LookupEnv("DORIS_STORE_ROW_COLUMN")
+	storeRowEnvSet := storeRowEnvOK && strings.TrimSpace(storeRowEnvVal) != ""
+	if storeRowExplicit || storeRowEnvSet {
+		storeRowCol := *f.storeRowColumn
+		storeRowColPtr = &storeRowCol
+	}
 	opts := schema.DorisDDLOptions{
 		ReplicationNum:        *f.replicationNum,
+		ReplicationAllocation: strings.TrimSpace(*f.replicationAllocation),
 		CloudMode:             *f.cloud,
+		BucketsAuto:           *f.bucketsAuto,
+		StoreRowColumn:        storeRowColPtr,
 		VectorANNMode:         ddlANNMode,
 		VectorANNNList:        *f.vectorANNIVFNList,
 		TableKeyModel:         normKeyModel,
@@ -675,9 +701,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		esDistribution             = fs.String("es-distribution", envOrDefault("ES_DISTRIBUTION", "elasticsearch"), "Root wire distribution identity: elasticsearch|opensearch (env: ES_DISTRIBUTION)")
 		bm25Mode                   = fs.String("bm25-mode", envOrDefault("BM25_MODE", "auto"), "BM25 corpus stats mode: auto|doris-score|exact-corpus-scan|approx (env: BM25_MODE)")
 		bm25MaxRows                = fs.Int("bm25-max-rows", envIntOrDefault("BM25_MAX_ROWS", 50000), "Row-count threshold above which --bm25-mode=auto skips full-table BM25 scans (env: BM25_MAX_ROWS)")
-		dorisReplicationAlloc      = fs.String("doris-replication-allocation", envOrDefault("DORIS_REPLICATION_ALLOCATION", ""), "Optional Apache Doris table replication_allocation property (env: DORIS_REPLICATION_ALLOCATION)")
-		dorisBucketsAuto           = fs.Bool("doris-buckets-auto", envBoolOrDefault("DORIS_BUCKETS_AUTO", false), "Emit DISTRIBUTED BY HASH(`_id`) BUCKETS AUTO when explicit shards/buckets are unset (env: DORIS_BUCKETS_AUTO)")
-		dorisStoreRowColumn        = fs.Bool("doris-store-row-column", envBoolOrDefault("DORIS_STORE_ROW_COLUMN", true), "Set Apache Doris store_row_column table property for point lookups (env: DORIS_STORE_ROW_COLUMN)")
 		dorisBEScheme              = fs.String("doris-be-scheme", envOrDefault("DORIS_BE_SCHEME", ""), "Optional Apache Doris BE HTTP scheme override: http|https (defaults to FE scheme, env: DORIS_BE_SCHEME)")
 		dorisStreamLoadTimeout     = fs.Duration("doris-stream-load-timeout", envDurationOrDefault("DORIS_STREAM_LOAD_TIMEOUT", 60*time.Second), "Apache Doris HTTP Stream Load request timeout (must be > 0, env: DORIS_STREAM_LOAD_TIMEOUT)")
 		seqFlushInterval           = fs.Duration("seq-flush-interval", envDurationOrDefault("SEQ_FLUSH_INTERVAL", 2*time.Second), "Debounce interval for flushing index sequence state to _es_catalog (0s flushes synchronously, env: SEQ_FLUSH_INTERVAL)")
@@ -785,17 +808,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		return err
 	}
 
-	storeRowCol := *dorisStoreRowColumn
-	storeRowEnvVal, storeRowEnvOK := os.LookupEnv("DORIS_STORE_ROW_COLUMN")
-	storeRowEnvSet := storeRowEnvOK && strings.TrimSpace(storeRowEnvVal) != ""
-	storeRowColPtr := (*bool)(nil)
-	if explicitFlags["doris-store-row-column"] || storeRowEnvSet {
-		storeRowColPtr = &storeRowCol
-	}
-	ddlOpts.ReplicationAllocation = strings.TrimSpace(*dorisReplicationAlloc)
-	ddlOpts.BucketsAuto = *dorisBucketsAuto
-	ddlOpts.StoreRowColumn = storeRowColPtr
-
 	var (
 		backend              proxy.DorisBackend
 		sqlDB                *sql.DB
@@ -872,9 +884,6 @@ func runServerErr(ctx context.Context, args []string, flagOut io.Writer, listenF
 		}
 
 		ddlOpts, transpileANNMode, allowANNPushdown, _ = ddlFlags.buildDDLOptions(allowUniqueKeyANN)
-		ddlOpts.ReplicationAllocation = strings.TrimSpace(*dorisReplicationAlloc)
-		ddlOpts.BucketsAuto = *dorisBucketsAuto
-		ddlOpts.StoreRowColumn = storeRowColPtr
 		sqlBackend.SetDDLOptions(ddlOpts)
 		sqlBackend.SetLogSQL(*logSQL)
 		backend = sqlBackend
@@ -1647,7 +1656,8 @@ func runMigrateSchemaSubcommandCtxErr(ctx context.Context, args []string, stdout
 	sort.Strings(idxNames)
 
 	if *outDir != "" {
-		seenFiles := make(map[string]string, len(idxNames))
+		seenFiles := make(map[string]string, len(idxNames)+1)
+		seenFiles["00_create_database.sql"] = "<reserved database DDL>"
 		for _, idxName := range idxNames {
 			fileName := schema.SanitizeDorisIdentifier(idxName) + ".sql"
 			if prev, exists := seenFiles[fileName]; exists {

@@ -197,7 +197,7 @@ func TestRound75_EvalRHSExprDepth_MatcherTemporalBitSetMapAndArgs(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Matcher suite failed: %v", err)
 	}
-	if fmtString(got) != "a:true:a_:false:false:false:true:abc:true:xayy" {
+	if fmtString(got) != "a:true:a_:false:false:false:true:abc:true:xxayy" {
 		t.Fatalf("unexpected Matcher suite result: %v", got)
 	}
 

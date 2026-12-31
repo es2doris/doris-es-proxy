@@ -3853,6 +3853,31 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	fsRedirectSeq := make([]int64, len(ops))
 	idsToFetchByIndex := make(map[string][]string)
 	batchSampleDocsByIndex := make(map[string][]json.RawMessage)
+	type bulkWriteMetaR98 struct {
+		targetIndex string
+		aliasFilter *esast.Query
+		writeErr    error
+		isClosed    bool
+		isBlocked   bool
+		blockReason string
+	}
+	bulkRBACCache := make(map[[3]string]bool)
+	bulkWriteMetaCache := make(map[string]bulkWriteMetaR98)
+	resolveBulkWriteMeta := func(rawIdx string) bulkWriteMetaR98 {
+		if m, ok := bulkWriteMetaCache[rawIdx]; ok {
+			return m
+		}
+		tIdx, af, wErr := s.resolveWriteIndexWithFilter(rawIdx)
+		m := bulkWriteMetaR98{targetIndex: tIdx, aliasFilter: af, writeErr: wErr}
+		if wErr == nil {
+			m.isClosed = s.isIndexClosed(tIdx)
+			if !m.isClosed {
+				m.isBlocked, m.blockReason = s.isIndexWriteBlocked(tIdx)
+			}
+		}
+		bulkWriteMetaCache[rawIdx] = m
+		return m
+	}
 	_ = s.syncCatalogIfStale(r.Context())
 	for idx := range ops {
 		op := &ops[idx]
@@ -3882,10 +3907,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if origOpIndex != "" {
-			resolvedWriteIdx, _, _ := s.resolveWriteIndexWithFilter(origOpIndex)
-			allowedOrig := s.checkItemRBACR68(r, origOpIndex, bulkItemPrivsR68(op.Action))
-			if !allowedOrig && resolvedWriteIdx != "" && resolvedWriteIdx != origOpIndex {
-				allowedOrig = s.checkItemRBACR68(r, resolvedWriteIdx, bulkItemPrivsR68(op.Action))
+			wMeta := resolveBulkWriteMeta(origOpIndex)
+			resolvedWriteIdx := wMeta.targetIndex
+			rbacKey1 := [3]string{origOpIndex, resolvedWriteIdx, op.Action}
+			allowedOrig, okC1 := bulkRBACCache[rbacKey1]
+			if !okC1 {
+				privs := bulkItemPrivsR68(op.Action)
+				allowedOrig = s.checkItemRBACR68(r, origOpIndex, privs) || (resolvedWriteIdx != "" && resolvedWriteIdx != origOpIndex && s.checkItemRBACR68(r, resolvedWriteIdx, privs))
+				bulkRBACCache[rbacKey1] = allowedOrig
 			}
 			if !allowedOrig {
 				reason := fmt.Sprintf("action [indices:data/write/bulk] is unauthorized for index [%s]", origOpIndex)
@@ -3947,13 +3976,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opErrReason[idx] = er
 				continue
 			}
+			delete(bulkWriteMetaCache, origOpIndex)
 		}
 		if (op.Action == "index" || op.Action == "create") && len(op.Source) > 0 {
 			if !reqAlias {
-				if preIdx, _, preErr := s.resolveWriteIndexWithFilter(origOpIndex); preErr == nil {
-					if s.isIndexClosed(preIdx) || func() bool { b, _ := s.isIndexWriteBlocked(preIdx); return b }() {
-						continue
-					}
+				if pm := resolveBulkWriteMeta(origOpIndex); pm.writeErr == nil && (pm.isClosed || pm.isBlocked) {
+					continue
 				}
 			}
 			initOpRouting := op.Routing
@@ -4064,7 +4092,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				opErrReason[idx] = er
 				continue
 			}
-			idxName, _, writeErr := s.resolveWriteIndexWithFilter(op.Index)
+			delete(bulkWriteMetaCache, op.Index)
+			wMetaAfter := resolveBulkWriteMeta(op.Index)
+			idxName, writeErr := wMetaAfter.targetIndex, wMetaAfter.writeErr
 			if writeErr != nil {
 				opErrStatus[idx] = http.StatusBadRequest
 				opErrType[idx] = "illegal_argument_exception"
@@ -4072,11 +4102,18 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if op.Index != origOpIndex {
-				neededReroutePrivs := []string{"write", "index", "manage"}
-				if op.Action == "create" {
-					neededReroutePrivs = []string{"create", "create_doc", "index", "write", "manage"}
+				delete(bulkWriteMetaCache, op.Index)
+				rerouteRBACKey := [3]string{op.Index, idxName, "reroute:" + op.Action}
+				rerouteOK, okRR := bulkRBACCache[rerouteRBACKey]
+				if !okRR {
+					neededReroutePrivs := []string{"write", "index", "manage"}
+					if op.Action == "create" {
+						neededReroutePrivs = []string{"create", "create_doc", "index", "write", "manage"}
+					}
+					rerouteOK = s.checkItemRBACR68(r, idxName, neededReroutePrivs)
+					bulkRBACCache[rerouteRBACKey] = rerouteOK
 				}
-				if !s.checkItemRBACR68(r, idxName, neededReroutePrivs) {
+				if !rerouteOK {
 					opErrStatus[idx] = http.StatusForbidden
 					opErrType[idx] = "security_exception"
 					opErrReason[idx] = fmt.Sprintf("action [indices:data/write/bulk[s]] is unauthorized for index [%s]", idxName)
@@ -4457,7 +4494,6 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var pendingUnrefreshedOps []unrefreshedDocBatchEntryR96
-	bulkRBACCache := make(map[[3]string]bool)
 	bulkDLSCache := make(map[[3]string]*esast.Query)
 
 	for opIdx, op := range ops {
@@ -4570,16 +4606,17 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				"Validation Failed: 1: create operations only support internal versioning. use index instead;")
 			continue
 		}
-		targetIndex, opAliasFilter, writeErr := s.resolveWriteIndexWithFilter(op.Index)
+		wMetaLoop2 := resolveBulkWriteMeta(op.Index)
+		targetIndex, opAliasFilter, writeErr := wMetaLoop2.targetIndex, wMetaLoop2.aliasFilter, wMetaLoop2.writeErr
 		if writeErr != nil {
 			targetIndex = op.Index
 		} else {
-			if s.isIndexClosed(targetIndex) {
+			if wMetaLoop2.isClosed {
 				appendBulkErrItem(targetIndex, op.ID, http.StatusBadRequest, "index_closed_exception", fmt.Sprintf("closed [%s]", targetIndex))
 				continue
 			}
-			if blocked, reason := s.isIndexWriteBlocked(targetIndex); blocked {
-				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "cluster_block_exception", reason)
+			if wMetaLoop2.isBlocked {
+				appendBulkErrItem(targetIndex, op.ID, http.StatusForbidden, "cluster_block_exception", wMetaLoop2.blockReason)
 				continue
 			}
 		}

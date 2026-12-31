@@ -821,7 +821,13 @@ func (s *Server) getIndexCreationDateMsLocked(indexName string, fallbackMs int64
 func (s *Server) computeLiveIndexDocCountAndStoreBytesRound59(ctx context.Context, indexName string, needBytes bool) (int64, int64) {
 	var docCount int64
 	zero := 0
-	if resp, _, errType, _ := s.executeSearchRequest(ctx, indexName, &esast.SearchRequest{Size: &zero, TrackTotalHits: true}); errType == "" {
+	countCtx := ctx
+	if searchExecMetaFromCtxR61Search(countCtx) == nil && httpRequestFromContextR69(countCtx) == nil {
+		countCtx = withSearchExecMetaR61Search(countCtx, &searchExecMetaR61Search{
+			skipTargetRBAC: true,
+		})
+	}
+	if resp, _, errType, _ := s.executeSearchRequest(countCtx, indexName, &esast.SearchRequest{Size: &zero, TrackTotalHits: true}); errType == "" {
 		docCount, _ = extractTotalAndHitIDs(resp)
 	}
 	if !needBytes {
@@ -1699,13 +1705,9 @@ func (s *Server) dropAndResetClosedTargetIndexForRestoreRound59(ctx context.Cont
 	}
 	aliasesToPersist := make(map[string][]string)
 	s.mu.Lock()
+	deletedSchema := s.indices[targetIdx]
 	delete(s.indices, targetIdx)
-	delete(s.closedIndices, targetIdx)
-	delete(s.docVersions, targetIdx)
-	delete(s.docRouting, targetIdx)
-	delete(s.indexCustomSettings, targetIdx)
-	delete(s.indexDefaultPipelines, targetIdx)
-	delete(s.indexFinalPipelines, targetIdx)
+	s.purgeDeletedIndexStateLockedR98(targetIdx, deletedSchema)
 	for aliasName, targets := range s.aliases {
 		filtered := targets[:0]
 		changed := false
@@ -1732,6 +1734,7 @@ func (s *Server) dropAndResetClosedTargetIndexForRestoreRound59(ctx context.Cont
 		}
 	}
 	s.mu.Unlock()
+	s.clearDeletedIndexSeqStateR98(targetIdx)
 	for aliasName, targets := range aliasesToPersist {
 		s.persistAlias(ctx, aliasName, targets)
 	}

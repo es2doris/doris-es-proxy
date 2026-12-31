@@ -1156,31 +1156,37 @@ func computeJaccard(a, b []string) float64 {
 
 func (s *Server) handleDorisShadowStats(w http.ResponseWriter, _ *http.Request) {
 	s.shadowVerifier.mu.RLock()
-	defer s.shadowVerifier.mu.RUnlock()
+	totalQueries := s.shadowVerifier.totalQueries
+	hitParityMatches := s.shadowVerifier.hitParityMatches
+	jaccardSum := s.shadowVerifier.jaccardSum
+	dorisTookSumMs := s.shadowVerifier.dorisTookSumMs
+	esTookSumMs := s.shadowVerifier.esTookSumMs
+	targetURL := s.shadowVerifier.targetURL
+	diffs := make([]ShadowDiffEntry, len(s.shadowVerifier.recentDiffs))
+	copy(diffs, s.shadowVerifier.recentDiffs)
+	s.shadowVerifier.mu.RUnlock()
 
 	parityRate := 1.0
 	avgJaccard := 1.0
 	avgDorisMs := 0.0
 	avgESMs := 0.0
 	speedup := 1.0
-	if s.shadowVerifier.totalQueries > 0 {
-		q := float64(s.shadowVerifier.totalQueries)
-		parityRate = float64(s.shadowVerifier.hitParityMatches) / q
-		avgJaccard = s.shadowVerifier.jaccardSum / q
-		avgDorisMs = float64(s.shadowVerifier.dorisTookSumMs) / q
-		avgESMs = float64(s.shadowVerifier.esTookSumMs) / q
+	if totalQueries > 0 {
+		q := float64(totalQueries)
+		parityRate = float64(hitParityMatches) / q
+		avgJaccard = jaccardSum / q
+		avgDorisMs = float64(dorisTookSumMs) / q
+		avgESMs = float64(esTookSumMs) / q
 		if avgDorisMs > 0 {
 			speedup = avgESMs / avgDorisMs
 		}
 	}
-	diffs := make([]ShadowDiffEntry, len(s.shadowVerifier.recentDiffs))
-	copy(diffs, s.shadowVerifier.recentDiffs)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":                     s.shadowVerifier.targetURL != "",
-		"shadow_es_url":               redactShadowURLR62Admin(s.shadowVerifier.targetURL),
-		"total_shadow_queries":        s.shadowVerifier.totalQueries,
-		"hit_count_parity_matches":    s.shadowVerifier.hitParityMatches,
+		"enabled":                     targetURL != "",
+		"shadow_es_url":               redactShadowURLR62Admin(targetURL),
+		"total_shadow_queries":        totalQueries,
+		"hit_count_parity_matches":    hitParityMatches,
 		"hit_count_parity_rate":       parityRate,
 		"avg_topk_jaccard_similarity": avgJaccard,
 		"avg_doris_took_ms":           avgDorisMs,
@@ -3110,8 +3116,23 @@ func (s *Server) handleValidateQuery(w http.ResponseWriter, r *http.Request) {
 		targets = []string{"_all"}
 	}
 	s.resolveStoredScriptsInSearchRequest(&req)
-	valCtx := withHTTPRequestCtxR69(r.Context(), r)
-	_ = s.preResolveSpecialQueriesInSearchRequest(valCtx, targets, &req)
+	valCtx := withSearchExecMetaR61Search(withHTTPRequestCtxR69(r.Context(), r), &searchExecMetaR61Search{
+		httpReq: r,
+		isES8:   s.isES8Mode(r),
+	})
+	canReadAllForSpecial := !s.hasAuthConfiguredR68()
+	if !canReadAllForSpecial {
+		canReadAllForSpecial = true
+		for _, t := range targets {
+			if !s.checkItemRBACR68(r, t, []string{"read", "manage", "all"}) {
+				canReadAllForSpecial = false
+				break
+			}
+		}
+	}
+	if canReadAllForSpecial {
+		_ = s.preResolveSpecialQueriesInSearchRequestWithFiltersR97(valCtx, targets, aliasFilters, rawIndex, &req)
+	}
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(valCtx, aliasFilters)
 	if resolved := s.resolveTermsLookupsInSearchRequest(valCtx, &req); resolved != nil {
 		req = *resolved
@@ -4098,9 +4119,12 @@ func (s *Server) handleExplainDoc(w http.ResponseWriter, r *http.Request) {
 		writeESError(w, http.StatusBadRequest, "routing_missing_exception", fmt.Sprintf("routing is required for [%s]/[%s]/[%s]", indexName, "_doc", docID))
 		return
 	}
-	reqCtx := withHTTPRequestCtxR69(r.Context(), r)
+	reqCtx := withSearchExecMetaR61Search(withHTTPRequestCtxR69(r.Context(), r), &searchExecMetaR61Search{
+		httpReq: r,
+		isES8:   s.isES8Mode(r),
+	})
 	s.resolveStoredScriptsInSearchRequest(&req)
-	_ = s.preResolveSpecialQueriesInSearchRequest(reqCtx, []string{indexName}, &req)
+	_ = s.preResolveSpecialQueriesInSearchRequestWithFiltersR97(reqCtx, []string{indexName}, map[string]*esast.Query{indexName: aliasFilter}, r.PathValue("index"), &req)
 	s.resolveTermsLookupsInQuery(reqCtx, aliasFilter)
 	resolvedReq := s.resolveTermsLookupsInSearchRequest(reqCtx, &req)
 	if flsRules := s.resolveFLSRulesForRequestR70(r, []string{indexName}); len(flsRules) > 0 && resolvedReq != nil {
@@ -4997,6 +5021,25 @@ func executeGeoIPProcessor(doc map[string]any, specMap map[string]any) (bool, er
 	return false, nil
 }
 
+func (s *Server) hasFilteredAliasInTargetsR98(patterns []string) bool {
+	if s == nil {
+		return false
+	}
+	for _, pat := range patterns {
+		pat = strings.TrimSpace(pat)
+		if pat == "" {
+			continue
+		}
+		_, afs := s.resolveTargetIndicesWithFilters(pat)
+		for _, af := range afs {
+			if af != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func getEnrichExecSearchesCounterR64(s *Server) *atomic.Int64 {
 	if s == nil {
 		return &atomic.Int64{}
@@ -5050,25 +5093,30 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		getEnrichExecSearchesCounterR64(s).Add(1)
 		pIdx, _, _, _, pQuery := extractEnrichPolicyMeta(polCopy)
-		execCtx := withSearchExecMetaR61Search(r.Context(), &searchExecMetaR61Search{
-			httpReq: r,
-			isES8:   s.isES8Mode(r),
-		})
+		skipSnapshotPersist := s.hasFilteredAliasInTargetsR98(pIdx)
 		snapshotDocs := make([]map[string]any, 0)
 		for _, idxPat := range pIdx {
+			reqForIdx := r.WithContext(withRequestedTargetCtxR71(r.Context(), idxPat))
+			execCtx := withSearchExecMetaR61Search(reqForIdx.Context(), &searchExecMetaR61Search{
+				httpReq: reqForIdx,
+				isES8:   s.isES8Mode(r),
+			})
 			resolvedTargets := s.resolveTargetIndices(idxPat)
 			if s.hasAuthConfiguredR68() {
-				if !s.checkItemRBACR68(r, idxPat, []string{"read", "manage", "all"}) {
+				if !s.checkItemRBACR68(reqForIdx, idxPat, []string{"read", "manage", "all"}) {
 					writeESError(w, http.StatusForbidden, "security_exception",
 						fmt.Sprintf("action [indices:data/read/search] is unauthorized for enrich policy [%s] on indices [%s]", name, idxPat))
 					return
 				}
-				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(r, idxPat, resolvedTargets, []string{"read", "manage", "all"})
+				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(reqForIdx, idxPat, resolvedTargets, []string{"read", "manage", "all"})
 				if rbacSt != 0 {
 					writeESError(w, rbacSt, rbacET, rbacER)
 					return
 				}
 				resolvedTargets = authTargets
+			}
+			if !skipSnapshotPersist && len(resolvedTargets) > 0 && len(s.applyDynamicDLSFiltersR67(reqForIdx, resolvedTargets, nil)) > 0 {
+				skipSnapshotPersist = true
 			}
 			for _, targetIdx := range resolvedTargets {
 				scanLimit := 10000
@@ -5115,8 +5163,13 @@ func (s *Server) handleEnrichAPI(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		if curPol := s.enrichPolicies[name]; curPol != nil {
 			updatedPol := deepCloneDocMap(curPol)
-			updatedPol["__snapshot_docs"] = snapshotDocs
-			updatedPol["__executed"] = true
+			if skipSnapshotPersist {
+				delete(updatedPol, "__snapshot_docs")
+				updatedPol["__executed"] = false
+			} else {
+				updatedPol["__snapshot_docs"] = snapshotDocs
+				updatedPol["__executed"] = true
+			}
 			s.enrichPolicies[name] = updatedPol
 			persistedPol = deepCloneDocMap(updatedPol)
 		}
@@ -5767,16 +5820,21 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 	if len(matches) == 0 && len(snapshotDocs) > 0 {
 		useSnapshotDocs := true
 		snapshotFLSIdx := ""
-		if s != nil && len(policyIndices) > 0 && enrichReq != nil {
+		if s != nil && s.hasFilteredAliasInTargetsR98(policyIndices) {
+			useSnapshotDocs = false
+			policyExecuted = false
+		}
+		if useSnapshotDocs && s != nil && len(policyIndices) > 0 && enrichReq != nil {
 			for _, pIdxPat := range policyIndices {
 				if pIdxPat == "" {
 					continue
 				}
-				if !s.checkItemRBACR68(enrichReq, pIdxPat, []string{"read", "manage", "all"}) {
+				pReq := enrichReq.WithContext(withRequestedTargetCtxR71(enrichReq.Context(), pIdxPat))
+				if !s.checkItemRBACR68(pReq, pIdxPat, []string{"read", "manage", "all"}) {
 					return false, fmt.Errorf("security_exception: unauthorized enrich access to indices [%s]", pIdxPat)
 				}
 				pTargets := s.resolveTargetIndices(pIdxPat)
-				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(enrichReq, pIdxPat, pTargets, []string{"read", "manage", "all"})
+				authTargets, rbacSt, rbacET, rbacER := s.filterAuthorizedTargetsStatusR68(pReq, pIdxPat, pTargets, []string{"read", "manage", "all"})
 				if rbacSt != 0 {
 					return false, fmt.Errorf("%s: %s", rbacET, rbacER)
 				}
@@ -5789,8 +5847,8 @@ func executeEnrichProcessor(s *Server, doc map[string]any, specMap map[string]an
 					if snapshotFLSIdx == "" {
 						snapshotFLSIdx = authTargets[0]
 					}
-					if len(s.applyDynamicDLSFiltersR67(enrichReq, authTargets, nil)) > 0 ||
-						len(s.effectiveFLSRulesForTargetsR73(enrichReq, authTargets, pIdxPat)) > 0 {
+					if len(s.applyDynamicDLSFiltersR67(pReq, authTargets, nil)) > 0 ||
+						len(s.effectiveFLSRulesForTargetsR73(pReq, authTargets, pIdxPat)) > 0 {
 						useSnapshotDocs = false
 						policyExecuted = false
 						break
@@ -6099,8 +6157,13 @@ func (s *Server) handleResizeOrCloneIndex(w http.ResponseWriter, r *http.Request
 			fmt.Sprintf("Data stream [%s] cannot be resized or cloned directly", rawSrcIndex))
 		return
 	}
-	srcIndex := s.resolveIndexName(rawSrcIndex)
-	if !s.checkItemRBACR68(r, srcIndex, []string{"manage"}) {
+	srcIndex, srcAliasFilter, srcResolveErr := s.resolveReadDocIndexWithFilter(rawSrcIndex)
+	if srcResolveErr != nil {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", srcResolveErr.Error())
+		return
+	}
+	srcAuthReq := r.WithContext(withRequestedTargetCtxR71(r.Context(), rawSrcIndex))
+	if !s.checkItemRBACR68(srcAuthReq, rawSrcIndex, []string{"manage"}) && !s.checkItemRBACR68(srcAuthReq, srcIndex, []string{"manage"}) {
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("action [indices:admin/resize] is unauthorized for source index [%s]", srcIndex))
 		return
@@ -6117,7 +6180,7 @@ func (s *Server) handleResizeOrCloneIndex(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	if s.callerHasDLSOrFLSOnIndexR69(r, srcIndex) {
+	if s.callerHasDLSOrFLSOnIndexR69(srcAuthReq, srcIndex) {
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("cannot resize or clone index [%s] when document-level or field-level security is active", srcIndex))
 		return
@@ -6272,12 +6335,13 @@ func (s *Server) handleResizeOrCloneIndex(w http.ResponseWriter, r *http.Request
 	batchSize := 1000
 	var searchAfter []any
 	for {
-		plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
+		copyReq := applyIndexAliasFilter(&esast.SearchRequest{
 			Size:           &batchSize,
 			TrackTotalHits: false,
 			Sort:           esast.SortSlice{{Entry: esast.SortFieldSpec{Field: "_id", Order: "asc"}}},
 			SearchAfter:    searchAfter,
-		})
+		}, srcAliasFilter)
+		plan, err := tr.BuildSearchPlan(copyReq)
 		if err != nil {
 			break
 		}
@@ -6290,6 +6354,9 @@ func (s *Server) handleResizeOrCloneIndex(w http.ResponseWriter, r *http.Request
 		hits = dedupBackfillHitsByIDR80(hits)
 		var buf bytes.Buffer
 		for _, h := range hits {
+			if srcAliasFilter != nil && !s.docMatchesAliasFilterWithSchema(r.Context(), srcIndex, srcSchema, h.ID, h.EffectiveSource(), srcAliasFilter) {
+				continue
+			}
 			shredded, err := schema.ShredDocument(compiled, h.ID, h.Version, false, h.Source)
 			if err != nil {
 				continue

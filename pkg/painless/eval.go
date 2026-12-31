@@ -7173,7 +7173,9 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 				return stringToCharArrayBoundedR78(FormatValueSafe(recVal), params)
 			case ".lines()":
 				return splitLinesBoundedPainlessR78(FormatValueSafe(recVal), params)
-			case ".chars()", ".codePoints()":
+			case ".chars()":
+				return stringUTF16UnitsToInt64SliceBoundedR94(FormatValueSafe(recVal), params)
+			case ".codePoints()":
 				return stringRunesToInt64SliceBoundedR78(FormatValueSafe(recVal), params)
 			case ".getBytes()":
 				return encodeStringBytesToPainlessByteSliceR77(FormatValueSafe(recVal), "", params)
@@ -9685,9 +9687,6 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 								}
 							}
 							startPos := pm.appendPos
-							if pm.hasRegion && startPos < pm.regionStart {
-								startPos = pm.regionStart
-							}
 							gap := ""
 							if startPos <= pm.lastMatch[0] {
 								gap = pm.input[startPos:pm.lastMatch[0]]
@@ -9717,9 +9716,6 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 					}
 					if sb, isSB := sbVal.(*painlessStringBuilder); isSB && sb != nil {
 						startPos := pm.appendPos
-						if pm.hasRegion && startPos < pm.regionStart {
-							startPos = pm.regionStart
-						}
 						tail := ""
 						if startPos >= 0 && startPos <= len(pm.input) {
 							tail = pm.input[startPos:]
@@ -10904,7 +10900,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, err
 						}
 						if subVal != nil {
-							needle, okNeedle := resolveStringSearchNeedlePainless(subVal)
+							needleU16, okNeedle := resolveStringSearchNeedleUTF16Painless(subVal)
 							if !okNeedle {
 								return int64(-1), nil
 							}
@@ -10912,14 +10908,14 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							if ff, ok := toFloat64(fromVal); ok {
 								fromIdx = int(ff)
 							}
-							return int64(utf16IndexPainless(u16, utf16.Encode([]rune(needle)), fromIdx)), nil
+							return int64(utf16IndexPainless(u16, needleU16, fromIdx)), nil
 						}
 					} else if argVal != nil {
-						needle, okNeedle := resolveStringSearchNeedlePainless(argVal)
+						needleU16, okNeedle := resolveStringSearchNeedleUTF16Painless(argVal)
 						if !okNeedle {
 							return int64(-1), nil
 						}
-						return int64(utf16IndexPainless(u16, utf16.Encode([]rune(needle)), 0)), nil
+						return int64(utf16IndexPainless(u16, needleU16, 0)), nil
 					}
 				case []any:
 					for idx, item := range tv {
@@ -10947,7 +10943,7 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 							return nil, err
 						}
 						if subVal != nil {
-							needle, okNeedle := resolveStringSearchNeedlePainless(subVal)
+							needleU16, okNeedle := resolveStringSearchNeedleUTF16Painless(subVal)
 							if !okNeedle {
 								return int64(-1), nil
 							}
@@ -10971,14 +10967,14 @@ func evalRHSExprDepth(sourceMap map[string]any, rhs string, params map[string]an
 									fromIdx = int(ff)
 								}
 							}
-							return int64(utf16LastIndexPainless(u16, utf16.Encode([]rune(needle)), fromIdx)), nil
+							return int64(utf16LastIndexPainless(u16, needleU16, fromIdx)), nil
 						}
 					} else if argVal != nil {
-						needle, okNeedle := resolveStringSearchNeedlePainless(argVal)
+						needleU16, okNeedle := resolveStringSearchNeedleUTF16Painless(argVal)
 						if !okNeedle {
 							return int64(-1), nil
 						}
-						return int64(utf16LastIndexPainless(u16, utf16.Encode([]rune(needle)), len(u16))), nil
+						return int64(utf16LastIndexPainless(u16, needleU16, len(u16))), nil
 					}
 				case []any:
 					for idx := len(tv) - 1; idx >= 0; idx-- {
@@ -15347,14 +15343,15 @@ func chargeBoundedSliceAllocationR78(budget *evalBudget, n int, kind string) err
 }
 
 func stringToCharArrayBoundedR78(s string, params map[string]any) ([]any, error) {
-	n := utf8.RuneCountInString(s)
+	u16 := utf16.Encode([]rune(s))
+	n := len(u16)
 	budget := getOrInitEvalBudget(params)
 	if err := chargeBoundedSliceAllocationR78(budget, n, "char[]"); err != nil {
 		return nil, err
 	}
 	out := make([]any, 0, n)
-	for _, r := range s {
-		out = append(out, string(r))
+	for _, u := range u16 {
+		out = append(out, formatJavaCharUnitRound59(u))
 	}
 	return markTypedArraySliceRound59(budget, out, "char[]"), nil
 }
@@ -15438,6 +15435,43 @@ func resolveStringSearchNeedlePainless(subVal any) (string, bool) {
 		}
 	}
 	return FormatValueSafe(subVal), true
+}
+
+func resolveStringSearchNeedleUTF16Painless(subVal any) ([]uint16, bool) {
+	if subVal == nil {
+		return nil, false
+	}
+	encodeCP := func(cp int64) ([]uint16, bool) {
+		if cp < 0 || cp > 0x10FFFF {
+			return nil, false
+		}
+		if cp >= 0xD800 && cp <= 0xDFFF {
+			return []uint16{uint16(cp)}, true // #nosec G115 -- bounds checked in 0xD800..0xDFFF
+		}
+		if cp > 0xFFFF {
+			return utf16.Encode([]rune{rune(cp)}), true // #nosec G115 -- bounds checked in 0x10000..0x10FFFF
+		}
+		return []uint16{uint16(cp)}, true // #nosec G115 -- bounds checked in 0..0xFFFF
+	}
+	switch tv := subVal.(type) {
+	case int:
+		return encodeCP(int64(tv))
+	case int64:
+		return encodeCP(tv)
+	case float64:
+		if tv == float64(int64(tv)) {
+			return encodeCP(int64(tv))
+		}
+	case json.Number:
+		if iv, err := tv.Int64(); err == nil {
+			return encodeCP(iv)
+		}
+	}
+	s := FormatValueSafe(subVal)
+	if u, ok := parseSurrogateCharStringRound59(s); ok {
+		return []uint16{u}, true
+	}
+	return utf16.Encode([]rune(s)), true
 }
 
 func encodeStringBytesToPainlessByteSliceR77(s, charset string, params map[string]any) ([]any, error) {

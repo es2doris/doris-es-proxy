@@ -182,6 +182,16 @@ func (s *Server) populateSparseVectorPruningPartitionsR71(
 	rawSchemas map[string]*schema.IndexSchema,
 	req *esast.SearchRequest,
 ) {
+	s.populateSparseVectorPruningPartitionsWithFiltersR98(ctx, targets, nil, rawSchemas, req)
+}
+
+func (s *Server) populateSparseVectorPruningPartitionsWithFiltersR98(
+	ctx context.Context,
+	targets []string,
+	aliasFilters map[string]*esast.Query,
+	rawSchemas map[string]*schema.IndexSchema,
+	req *esast.SearchRequest,
+) {
 	if s == nil || req == nil || len(targets) == 0 {
 		return
 	}
@@ -214,7 +224,11 @@ func (s *Server) populateSparseVectorPruningPartitionsR71(
 	if httpReq == nil {
 		httpReq = httpRequestFromContextR69(ctx)
 	}
-	dlsFilters := s.applyDynamicDLSFiltersR67(httpReq, targets, nil)
+	dlsFilters := s.applyDynamicDLSFiltersR67(httpReq, targets, aliasFilters)
+	var flsRules map[string]flsRuleR68
+	if httpReq != nil {
+		flsRules = s.resolveFLSRulesForRequestR70(httpReq, targets)
+	}
 	const maxGlobalPruningScanDocs = 10000
 	var allDocs []map[string]any
 	for _, idxName := range targets {
@@ -256,6 +270,9 @@ func (s *Server) populateSparseVectorPruningPartitionsR71(
 				_ = dec.Decode(&doc)
 			}
 			if doc != nil {
+				if len(flsRules) > 0 {
+					doc = redactDocMapForFLSR70(doc, idxName, targets, flsRules)
+				}
 				allDocs = append(allDocs, doc)
 			}
 		}

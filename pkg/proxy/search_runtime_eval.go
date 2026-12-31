@@ -419,7 +419,16 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	newSchema.CopyIndexMappingSettingsFrom(oldSchema)
 	s.applyDorisDDLOptionsToSchema(newSchema)
 	alterStmts := schema.GenerateAlterTableDDLWithOptions(oldSchema, newSchema, s.DorisDDLOptions())
-	if len(alterStmts) == 0 {
+	hasMetadataPromotion := false
+	if len(alterStmts) == 0 && oldSchema != nil && newSchema != nil {
+		for k, nb := range newSchema.Fields {
+			if ob, ok := oldSchema.Fields[k]; !ok || (!ob.IsMultiValued && nb.IsMultiValued) || ob.Kind != nb.Kind {
+				hasMetadataPromotion = true
+				break
+			}
+		}
+	}
+	if len(alterStmts) == 0 && !hasMetadataPromotion {
 		unlockDDL()
 		return oldSchema
 	}
@@ -444,8 +453,10 @@ func (s *Server) applyArrayPromotionDelta(ctx context.Context, indexName string,
 	s.persistIndex(ctx, indexName, newSchema)
 	// Release the per-index DDL lock BEFORE slow backfill so concurrent writes/DDL are not blocked.
 	unlockDDL()
-	if err := s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema); err != nil {
-		s.logWarn("array promotion backfill failed", "index", indexName, "error", err.Error())
+	if len(alterStmts) > 0 {
+		if err := s.backfillIndexSchemaPreserveVersionR63(ctx, indexName, newSchema); err != nil {
+			s.logWarn("array promotion backfill failed", "index", indexName, "error", err.Error())
+		}
 	}
 	s.invalidateBM25ForIndexR67(indexName)
 	s.queryCache.InvalidateIndices(indexName)
@@ -470,7 +481,23 @@ func detectArrayPromotionsFromDocsR71(idx *schema.IndexSchema, decodedDocs []map
 			continue
 		}
 		for _, fb := range idx.Fields {
-			if fb.Kind != schema.StoragePromotedScalar || len(fb.SourceJSONPath) == 0 {
+			if (fb.Kind != schema.StoragePromotedScalar && fb.Kind != schema.StorageNestedSubfield) || len(fb.SourceJSONPath) == 0 {
+				continue
+			}
+			if fb.Kind == schema.StorageNestedSubfield {
+				if fb.IsMultiValued {
+					continue
+				}
+				dotPath := strings.Join(fb.SourceJSONPath, ".")
+				if fb.ESFieldPath != dotPath {
+					continue
+				}
+				if _, already := promotedPaths[dotPath]; already {
+					continue
+				}
+				if hasNestedSubfieldJSONArrayAtPathR98(doc, fb.SourceJSONPath) {
+					promotedPaths[dotPath] = fb
+				}
 				continue
 			}
 			// Never array-promote pure text-like fields, rank_feature, aggregate_metric_double, or the AUTO PARTITION key column;
@@ -594,6 +621,34 @@ func hasJSONNonNilAtPath(node any, path []string) bool {
 	case []any:
 		for _, elem := range curr {
 			if hasJSONNonNilAtPath(elem, path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasNestedSubfieldJSONArrayAtPathR98(node any, path []string) bool {
+	if node == nil {
+		return false
+	}
+	if len(path) == 0 {
+		_, isArr := node.([]any)
+		return isArr
+	}
+	switch curr := node.(type) {
+	case map[string]any:
+		if next, ok := curr[path[0]]; ok && hasNestedSubfieldJSONArrayAtPathR98(next, path[1:]) {
+			return true
+		}
+		if len(path) > 1 {
+			if flat, ok := curr[strings.Join(path, ".")]; ok && hasNestedSubfieldJSONArrayAtPathR98(flat, nil) {
+				return true
+			}
+		}
+	case []any:
+		for _, elem := range curr {
+			if hasNestedSubfieldJSONArrayAtPathR98(elem, path) {
 				return true
 			}
 		}

@@ -1435,6 +1435,9 @@ func evaluateCompletionSuggestSpecWithAliasesR61Search(
 						if idxSchema.SyntheticSource {
 							synBytes := reconstructHitSyntheticSourceR61Search(srcBytes, idxSchema)
 							_ = json.Unmarshal(synBytes, &srcOut)
+							if len(compFLSRules) > 0 && srcOut != nil {
+								srcOut = redactDocMapForFLSR70(srcOut, indexName, targets, compFLSRules)
+							}
 						} else {
 							srcOut = deepCloneDocMap(doc)
 						}

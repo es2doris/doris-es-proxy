@@ -417,8 +417,8 @@ func TestRound66_Task2_BM25CorpusStatsAndVariantExists(t *testing.T) {
 		t.Fatalf("expected flattened exists to keep != '{}', got %s", wFlat)
 	}
 	_ = json.Unmarshal([]byte(`{"nested":{"path":"items","query":{"exists":{"field":"items.sku"}}}}`), &nestedQ)
-	if wNest := tr.CompileQuery(&nestedQ, false, nil).WhereSQL; strings.Contains(wNest, "JSON_TYPE(") {
-		t.Fatalf("did not expect JSON_TYPE for nested promoted column exists, got %s", wNest)
+	if wNest := tr.CompileQuery(&nestedQ, false, nil).WhereSQL; !strings.Contains(wNest, "ARRAY_MAX(TRY_CAST(") || !strings.Contains(wNest, "!= '[]'") || !strings.Contains(wNest, "!= 'null'") {
+		t.Fatalf("expected Round 98 Doris 4.1.x empty/all-null array check for nested exists, got %s", wNest)
 	}
 }
 
