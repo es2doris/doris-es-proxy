@@ -749,6 +749,10 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 	if s.hasAuthConfiguredR68() && mltHTTPReq == nil {
 		return &esast.Query{MatchNone: map[string]any{}}, nil
 	}
+	parentAliasFilters, parentRawIdx := specialQueryAliasFiltersFromCtxR97(ctx)
+	if mltHTTPReq != nil && parentRawIdx != "" {
+		mltHTTPReq = mltHTTPReq.WithContext(withRequestedTargetCtxR71(mltHTTPReq.Context(), parentRawIdx))
+	}
 
 	for _, tIdx := range targets {
 		if mltHTTPReq != nil && !s.checkItemRBACR68(mltHTTPReq, tIdx, []string{"read"}) {
@@ -760,9 +764,11 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 		}
 		var dlsFilter *esast.Query
 		if mltHTTPReq != nil {
-			if dlsMap := s.applyDynamicDLSFiltersR67(mltHTTPReq, []string{tIdx}, nil); len(dlsMap) > 0 {
+			if dlsMap := s.applyDynamicDLSFiltersR67(mltHTTPReq, []string{tIdx}, parentAliasFilters); len(dlsMap) > 0 {
 				dlsFilter = dlsMap[tIdx]
 			}
+		} else if parentAliasFilters != nil {
+			dlsFilter = parentAliasFilters[tIdx]
 		}
 		_ = s.coalescer.FlushTable(ctx, sch.DorisTable)
 		opts := s.transpileOpts
@@ -1114,9 +1120,15 @@ func (s *Server) preResolveMultiTargetPercolateRound63(
 	if s.hasAuthConfiguredR68() && percHTTPReq == nil {
 		return nil, false, nil
 	}
+	parentAliasFilters, parentRawIdx := specialQueryAliasFiltersFromCtxR97(ctx)
+	if percHTTPReq != nil && parentRawIdx != "" {
+		percHTTPReq = percHTTPReq.WithContext(withRequestedTargetCtxR71(percHTTPReq.Context(), parentRawIdx))
+	}
 	var percDLS map[string]*esast.Query
 	if percHTTPReq != nil {
-		percDLS = s.applyDynamicDLSFiltersR67(percHTTPReq, percTargets, nil)
+		percDLS = s.applyDynamicDLSFiltersR67(percHTTPReq, percTargets, parentAliasFilters)
+	} else if parentAliasFilters != nil {
+		percDLS = parentAliasFilters
 	}
 	for _, pt := range percTargets {
 		if percHTTPReq != nil && !s.checkItemRBACR68(percHTTPReq, pt, []string{"read"}) {

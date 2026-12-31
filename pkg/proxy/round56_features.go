@@ -4858,7 +4858,7 @@ func evalESQLArith(op string, a, b any) any {
 	}
 	ai, aIsInt := esqlAsInt64Exact(a)
 	bi, bIsInt := esqlAsInt64Exact(b)
-	if aIsInt && bIsInt && op != "/" {
+	if aIsInt && bIsInt {
 		switch op {
 		case "+":
 			if res, ok := checkedAddInt64R94(ai, bi); ok {
@@ -4875,6 +4875,11 @@ func evalESQLArith(op string, a, b any) any {
 				return res
 			}
 			return nil
+		case "/":
+			if bi == 0 || (ai == math.MinInt64 && bi == -1) {
+				return nil
+			}
+			return ai / bi
 		case "%":
 			if bi == 0 {
 				return nil

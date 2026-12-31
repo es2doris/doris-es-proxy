@@ -156,7 +156,7 @@ func TestTranspileOpenMetadataSearchAndFacetAggregations(t *testing.T) {
 		"`f__name` MATCH_ALL 'orders'",
 		"`f__displayName` MATCH_ALL 'orders'",
 		"array_contains(`n__columns__name`, 'user_id') AND array_contains(`n__columns__dataType`, 'INT')",
-		`array_exists(_el -> ((json_extract_string(_el, '$."name"') = 'user_id' OR json_extract_string(_el, '$."name"') LIKE '%"user\\_id"%')) AND ((json_extract_string(_el, '$."dataType"') = 'INT' OR json_extract_string(_el, '$."dataType"') LIKE '%"INT"%')), ` + "`n__columns`" + `)`,
+		`array_exists(_el -> (array_contains(CASE WHEN json_extract_string(_el, '$."name"') IS NULL THEN CAST([] AS ARRAY<STRING>) WHEN LOWER(JSON_TYPE(TRY_CAST(_el AS JSON), '$."name"')) = 'array' THEN IFNULL(TRY_CAST(json_extract_string(_el, '$."name"') AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>)) ELSE ARRAY(json_extract_string(_el, '$."name"')) END, 'user_id')) AND (array_contains(CASE WHEN json_extract_string(_el, '$."dataType"') IS NULL THEN CAST([] AS ARRAY<STRING>) WHEN LOWER(JSON_TYPE(TRY_CAST(_el AS JSON), '$."dataType"')) = 'array' THEN IFNULL(TRY_CAST(json_extract_string(_el, '$."dataType"') AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>)) ELSE ARRAY(json_extract_string(_el, '$."dataType"')) END, 'INT')), ` + "`n__columns`" + `)`,
 		"array_contains(`f__tags__tagFQN`, 'PII.Sensitive')",
 		"`f__serviceType` IN ('BigQuery', 'Snowflake')",
 		"LOG10(GREATEST(1e-300, 1.0 + (0.0500 * COALESCE(`f__usageSummary__weeklyStats__count`, 0.0000))))",
@@ -566,8 +566,8 @@ func TestCriticalBug2_FulltextInSelect_MinimumShouldMatch_LuceneRangeAndExists_D
 	for _, want := range []string{
 		"LATERAL VIEW EXPLODE(`f__tags`) `_sub_t` AS `_sub_elem`",
 		"SELECT '__meta_total' AS `_agg_name`, '_count' AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` FROM `base_matched` WHERE `f__group` = 'admin'",
-		`TRY_CAST(json_extract_string(_el, '$."likes"') AS DOUBLE) >= 10`,
-		`lower(json_extract_string(_el, '$."author"')) = lower('alice')`,
+		`ARRAY_MAX(TRY_CAST(CASE WHEN json_extract_string(_el, '$."likes"') IS NULL THEN CAST([] AS ARRAY<STRING>) WHEN LOWER(JSON_TYPE(TRY_CAST(_el AS JSON), '$."likes"')) = 'array' THEN IFNULL(TRY_CAST(json_extract_string(_el, '$."likes"') AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>)) ELSE ARRAY(json_extract_string(_el, '$."likes"')) END AS ARRAY<BIGINT>)) >= 10`,
+		`array_contains(CASE WHEN lower(json_extract_string(_el, '$."author"')) IS NULL THEN CAST([] AS ARRAY<STRING>) WHEN LOWER(JSON_TYPE(TRY_CAST(_el AS JSON), '$."author"')) = 'array' THEN IFNULL(TRY_CAST(lower(json_extract_string(_el, '$."author"')) AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>)) ELSE ARRAY(lower(json_extract_string(_el, '$."author"'))) END, 'alice')`,
 		`json_extract_string(_el, '$."dyn_flag"') = 'yes'`,
 	} {
 		if !strings.Contains(deepPlan.AggsSQL, want) {
@@ -884,7 +884,7 @@ func TestTranspiler_Round3DeepEvalFixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(plan3.HitsSQL, `TRY_CAST(json_extract_string(_el, '$."ts"') AS DOUBLE) >= 1790812800000`) {
+	if !strings.Contains(plan3.HitsSQL, `ARRAY_MAX(TRY_CAST(CASE WHEN json_extract_string(_el, '$."ts"') IS NULL THEN CAST([] AS ARRAY<STRING>) WHEN LOWER(JSON_TYPE(TRY_CAST(_el AS JSON), '$."ts"')) = 'array' THEN IFNULL(TRY_CAST(json_extract_string(_el, '$."ts"') AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>)) ELSE ARRAY(json_extract_string(_el, '$."ts"')) END AS ARRAY<BIGINT>)) >= 1790812800000`) {
 		t.Fatalf(`expected nested date range to normalize ISO string to epoch millis in json_extract_string, got:`+"\n%s", plan3.HitsSQL)
 	}
 	if !strings.Contains(plan3.AggsSQL, "COALESCE(CAST(`f__env` AS STRING), 'N/A')") {

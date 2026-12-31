@@ -313,6 +313,10 @@ type IndexSchema struct {
 	HasUnadoptedConstantKeyword bool
 	HasCopyTo                   bool
 	HasMappedPropertyScripts    bool
+	CanProduceIgnoredFields     bool
+	HasShredderOnlyIgnoredRules bool
+	IgnoredCheckFields          []FieldBinding
+	IgnoreAboveFields           []FieldBinding
 	copyToSourcesCache          *copyToSourcesCache
 	hasPrecomputedFlags         bool
 }
@@ -372,6 +376,18 @@ func hasMappedPropertyScripts(props map[string]esast.FieldProperty) bool {
 			return true
 		}
 		if len(p.Properties) > 0 && hasMappedPropertyScripts(p.Properties) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDynamicFalseInProps(props map[string]esast.FieldProperty) bool {
+	for _, p := range props {
+		if p.Dynamic != nil && normalizeDynamicMode(p.Dynamic) == "false" {
+			return true
+		}
+		if len(p.Properties) > 0 && hasDynamicFalseInProps(p.Properties) {
 			return true
 		}
 	}
@@ -1172,9 +1188,14 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 	s.extraCopyToKeys = make([]string, 0)
 	s.copyToCustomSubfields = make(map[string][]FieldBinding)
 	s.enabledFalsePaths = make([][]string, 0)
+	s.IgnoredCheckFields = make([]FieldBinding, 0)
+	s.IgnoreAboveFields = make([]FieldBinding, 0)
 
 	hasUnadoptedCK := false
 	hasCopyTo := false
+	defaultIgnoreMalformed := s.DefaultIgnoreMalformed != nil && *s.DefaultIgnoreMalformed
+	hasShredderOnlyIgnored := defaultIgnoreMalformed ||
+		(s.RawMapping != nil && (normalizeDynamicMode(s.RawMapping.Dynamic) == "false" || hasDynamicFalseInProps(s.RawMapping.Properties)))
 	for _, k := range fieldKeys {
 		b := s.Fields[k]
 		if b.ESType == "constant_keyword" && !b.HasConstantValue {
@@ -1183,14 +1204,39 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 		if len(b.CopyTo) > 0 {
 			hasCopyTo = true
 		}
-		if b.EnabledFalse && len(b.SourceJSONPath) > 0 {
-			s.enabledFalsePaths = append(s.enabledFalsePaths, b.SourceJSONPath)
+		if b.EnabledFalse {
+			hasShredderOnlyIgnored = true
+			if len(b.SourceJSONPath) > 0 {
+				s.enabledFalsePaths = append(s.enabledFalsePaths, b.SourceJSONPath)
+			}
 		}
 		if b.AliasTarget != "" {
 			if !b.IsPassthroughAlias && b.ESFieldPath != "" {
 				s.AliasFieldKeys = append(s.AliasFieldKeys, k)
 			}
 			continue
+		}
+		effIM := s.EffectiveIgnoreMalformed(b)
+		if b.IgnoreAbove > 0 {
+			sb := b
+			if sb.ESFieldPath == "" {
+				sb.ESFieldPath = k
+			}
+			s.IgnoreAboveFields = append(s.IgnoreAboveFields, sb)
+		}
+		if b.IgnoreAbove > 0 || effIM {
+			sb := b
+			if sb.ESFieldPath == "" {
+				sb.ESFieldPath = k
+			}
+			s.IgnoredCheckFields = append(s.IgnoredCheckFields, sb)
+		}
+		if effIM {
+			hasShredderOnlyIgnored = true
+		}
+		switch strings.ToLower(b.ESType) {
+		case "flattened", "histogram", "aggregate_metric_double", "dense_vector", "knn_vector", "sparse_vector":
+			hasShredderOnlyIgnored = true
 		}
 		if b.ColumnName != "" && len(b.SourceJSONPath) > 0 {
 			parent := strings.Join(b.SourceJSONPath, ".")
@@ -1222,6 +1268,8 @@ func (s *IndexSchema) recomputePrecomputedSlices() {
 	s.HasUnadoptedConstantKeyword = hasUnadoptedCK
 	s.HasCopyTo = hasCopyTo
 	s.HasMappedPropertyScripts = s.RawMapping != nil && hasMappedPropertyScripts(s.RawMapping.Properties)
+	s.HasShredderOnlyIgnoredRules = hasShredderOnlyIgnored
+	s.CanProduceIgnoredFields = len(s.IgnoredCheckFields) > 0 || hasShredderOnlyIgnored || defaultIgnoreMalformed
 	s.copyToSourcesCache = &copyToSourcesCache{}
 	s.hasPrecomputedFlags = true
 	s.RefreshMappingHash()

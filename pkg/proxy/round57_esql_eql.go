@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net"
 	"net/http"
 	"sort"
@@ -696,8 +697,13 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 		switch part {
 		case "year", "years":
 			return int64(t.Year()), true
+		case "quarter", "quarters", "quarter_of_year":
+			return int64((int(t.Month())-1)/3 + 1), true
 		case "month", "months", "month_of_year":
 			return int64(t.Month()), true
+		case "week", "weeks", "week_of_weekyear":
+			_, wk := t.ISOWeek()
+			return int64(wk), true
 		case "day", "days", "day_of_month", "date":
 			return int64(t.Day()), true
 		case "day_of_year":
@@ -716,6 +722,10 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			return int64(t.Second()), true
 		case "milli", "millis", "millisecond", "milliseconds":
 			return int64(t.Nanosecond() / 1_000_000), true
+		case "micro", "micros", "microsecond", "microseconds":
+			return int64(t.Nanosecond() / 1_000), true
+		case "nano", "nanos", "nanosecond", "nanoseconds":
+			return int64(t.Nanosecond()), true
 		}
 		return nil, true
 
@@ -939,22 +949,43 @@ func evalESQLFuncRound57(name string, args []any) (any, bool) {
 			return m
 		}
 		switch {
-		case rawUnit == "M" || unit == "month" || unit == "months":
+		case rawUnit == "M" || unit == "month" || unit == "months" || unit == "mm":
 			return elapsedMonths(), true
-		case unit == "year" || unit == "years" || unit == "y":
+		case unit == "quarter" || unit == "quarters" || unit == "q" || unit == "qq":
+			return elapsedMonths() / 3, true
+		case unit == "year" || unit == "years" || unit == "y" || unit == "yy" || unit == "yyyy":
 			return elapsedMonths() / 12, true
 		case unit == "week" || unit == "weeks" || unit == "w":
 			return ds / (7 * 86400), true
-		case unit == "day" || unit == "days" || unit == "d":
+		case unit == "day" || unit == "days" || unit == "d" || unit == "dd":
 			return ds / 86400, true
-		case unit == "hour" || unit == "hours" || unit == "h":
+		case unit == "hour" || unit == "hours" || unit == "h" || unit == "hh":
 			return ds / 3600, true
-		case unit == "minute" || unit == "minutes" || unit == "m":
+		case unit == "minute" || unit == "minutes" || unit == "mi" || rawUnit == "m":
 			return ds / 60, true
-		case unit == "second" || unit == "seconds" || unit == "s":
+		case unit == "second" || unit == "seconds" || unit == "s" || unit == "ss":
 			return ds, true
 		case unit == "millisecond" || unit == "milliseconds" || unit == "ms":
-			return ds*1000 + dn/1_000_000, true
+			b := new(big.Int).Mul(big.NewInt(ds), big.NewInt(1000))
+			b.Add(b, big.NewInt(dn/1_000_000))
+			if !b.IsInt64() {
+				return nil, true
+			}
+			return b.Int64(), true
+		case unit == "microsecond" || unit == "microseconds" || unit == "mcs":
+			b := new(big.Int).Mul(big.NewInt(ds), big.NewInt(1_000_000))
+			b.Add(b, big.NewInt(dn/1_000))
+			if !b.IsInt64() {
+				return nil, true
+			}
+			return b.Int64(), true
+		case unit == "nanosecond" || unit == "nanoseconds" || unit == "ns":
+			b := new(big.Int).Mul(big.NewInt(ds), big.NewInt(1_000_000_000))
+			b.Add(b, big.NewInt(dn))
+			if !b.IsInt64() {
+				return nil, true
+			}
+			return b.Int64(), true
 		}
 		return nil, true
 
@@ -1634,8 +1665,9 @@ func (s *Server) executeESQLExtraStageWithBody(
 			authTargetSet[at] = struct{}{}
 		}
 		authorizedAllEnrich := r == nil || len(enrichAllTargets) == 0 || len(enrichAuthTargets) == len(enrichAllTargets)
-		hasEnrichDLS := r != nil && len(resolvedEnrichSrcs) > 0 && len(s.applyDynamicDLSFiltersR67(r, resolvedEnrichSrcs, nil)) > 0
-		if cachedDocs, okCD := polCopy["_docs"].([]any); okCD && !hasEnrichDLS {
+		hasEnrichFilteredAlias := s.hasFilteredAliasInTargetsR98(srcIndices)
+		hasEnrichDLS := r != nil && len(resolvedEnrichSrcs) > 0 && len(s.applyDynamicDLSFiltersR67(r.WithContext(withRequestedTargetCtxR71(r.Context(), strings.Join(srcIndices, ","))), resolvedEnrichSrcs, nil)) > 0
+		if cachedDocs, okCD := polCopy["_docs"].([]any); okCD && !hasEnrichDLS && !hasEnrichFilteredAlias {
 			for _, dAny := range cachedDocs {
 				if dm, okM := dAny.(map[string]any); okM {
 					if r != nil {
@@ -1676,6 +1708,7 @@ func (s *Server) executeESQLExtraStageWithBody(
 				r2, _ = http.NewRequestWithContext(context.Background(), http.MethodPost, "/_search", bytes.NewReader(dslBytes))
 			}
 			if r2 != nil {
+				r2 = r2.WithContext(withRequestedTargetCtxR71(r2.Context(), strings.Join(srcIndices, ",")))
 				r2.SetPathValue("index", strings.Join(srcIndices, ","))
 				rec := &asyncCaptureResponseWriter{}
 				s.handleSearch(rec, r2)

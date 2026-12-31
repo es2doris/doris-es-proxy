@@ -990,7 +990,7 @@ func TestRound67Cov_RHSExprMethodsRegexTemporalAndStreams(t *testing.T) {
 		t.Fatalf("RHS methods script failed: %v", err)
 	}
 	rhsSlice := rhsVal.([]any)
-	if rhsSlice[0] != "FOO123 BAR yy" || rhsSlice[8] != "A1 B2" || rhsSlice[9] != "Z1 b2" || rhsSlice[14] != "hi+?" || rhsSlice[15] != "a" {
+	if rhsSlice[0] != "xx FOO123 BAR yy" || rhsSlice[8] != "A1 B2" || rhsSlice[9] != "Z1 b2" || rhsSlice[14] != "hi+?" || rhsSlice[15] != "a" {
 		t.Fatalf("unexpected RHS regex/base64 results: %#v", rhsSlice[:16])
 	}
 	if rhsSlice[22] != int64(100) || rhsSlice[23] != int64(20) || rhsSlice[24] != int64(30) || rhsSlice[25] != int64(4) || rhsSlice[26] != int64(5) || rhsSlice[30] != true {
@@ -2381,7 +2381,7 @@ func TestRound67Cov_HighYieldEvalCoreAndStatements(t *testing.T) {
 	`
 	if res, err := Eval(nil, miscRHSSrc, map[string]any{}); err != nil {
 		t.Fatalf("miscRHSSrc failed: %v", err)
-	} else if s := res.([]any); s[0] != int64(20) || s[1] != int64(42) || s[6] != int64(7) || s[12] != "[1]y[2]zz" || s[18] != true {
+	} else if s := res.([]any); s[0] != int64(20) || s[1] != int64(42) || s[6] != int64(7) || s[12] != "xx[1]y[2]zz" || s[18] != true {
 		t.Fatalf("unexpected miscRHSSrc result: %#v", s)
 	}
 	if _, err := Eval(nil, `return Optional.empty().orElseThrow();`, map[string]any{}); err == nil {

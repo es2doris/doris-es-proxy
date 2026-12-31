@@ -4443,26 +4443,13 @@ func (s *Server) dropSingleIndexIfExistsR65(ctx context.Context, indexName strin
 	}
 	modifiedAliases := make(map[string][]string)
 	delete(s.indices, indexName)
-	if idxSchema != nil && idxSchema.DorisTable != "" {
-		delete(s.tableKeyModels, idxSchema.DorisTable)
-	}
-	delete(s.docRouting, indexName)
-	delete(s.docVersions, indexName)
-	delete(s.indexDefaultPipelines, indexName)
-	delete(s.indexFinalPipelines, indexName)
-	delete(s.closedIndices, indexName)
-	delete(s.indexCustomSettings, indexName)
-	delete(s.indexNextSeqNo, indexName)
-	delete(s.docSeqNos, indexName)
-	delete(s.docDeleted, indexName)
-	delete(s.docExtTombstones, indexName)
-	delete(s.unrefreshedDocs, indexName)
-	delete(s.indexStats, indexName)
+	s.purgeDeletedIndexStateLockedR98(indexName, idxSchema)
 	for alias := range s.aliases {
 		s.removeAliasTargetLocked(alias, indexName)
 		modifiedAliases[alias] = append([]string(nil), s.aliases[alias]...)
 	}
 	s.mu.Unlock()
+	s.clearDeletedIndexSeqStateR98(indexName)
 	s.deleteCatalogEntity(ctx, "index", indexName)
 	s.deleteCatalogEntity(ctx, "index_seq_state", indexName)
 	for alias, targets := range modifiedAliases {

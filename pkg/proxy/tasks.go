@@ -1264,7 +1264,8 @@ func (s *Server) validateReindexRemoteWhitelistRound60(remoteObj map[string]any)
 		return http.StatusBadRequest, "action_request_validation_exception", "Validation Failed: 1: remote host is missing;"
 	}
 	u, err := url.Parse(rawHost)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid remote host [%s]", rawHost)
 	}
 	hostPort := u.Host

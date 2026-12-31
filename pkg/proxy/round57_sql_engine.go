@@ -1370,7 +1370,7 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 			}
 			li, lInt := esqlAsInt64Exact(lv)
 			ri, rInt := esqlAsInt64Exact(rv)
-			if lInt && rInt && e.op != "/" {
+			if lInt && rInt {
 				switch e.op {
 				case "+":
 					if res, ok := checkedAddInt64R94(li, ri); ok {
@@ -1387,6 +1387,11 @@ func evalSQLExprOnRowDepthR74(ex sqlExpr, row map[string]any, grpRows []map[stri
 						return res
 					}
 					return nil
+				case "/":
+					if ri == 0 || (li == math.MinInt64 && ri == -1) {
+						return nil
+					}
+					return li / ri
 				case "%":
 					if ri == 0 {
 						return nil

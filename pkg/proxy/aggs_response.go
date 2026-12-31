@@ -1435,11 +1435,88 @@ func rateUnitToMs(unit string) int64 {
 	}
 }
 
+func calendarRateUnitRatioR98(bucketUnit, rateUnit string) (float64, bool) {
+	norm := func(u string) string {
+		t := strings.TrimSpace(u)
+		if t == "M" || t == "1M" {
+			return "month"
+		}
+		switch strings.ToLower(t) {
+		case "s", "sec", "second", "seconds", "1s":
+			return "second"
+		case "m", "min", "minute", "minutes", "1m":
+			return "minute"
+		case "h", "hr", "hour", "hours", "1h":
+			return "hour"
+		case "d", "day", "days", "1d":
+			return "day"
+		case "w", "wk", "week", "weeks", "1w":
+			return "week"
+		case "month", "months":
+			return "month"
+		case "q", "quarter", "quarters", "1q":
+			return "quarter"
+		case "y", "yr", "year", "years", "1y":
+			return "year"
+		default:
+			return ""
+		}
+	}
+	bu, ru := norm(bucketUnit), norm(rateUnit)
+	if bu == "" || ru == "" {
+		return 0, false
+	}
+	if bu == ru {
+		return 1.0, true
+	}
+	switch bu + "->" + ru {
+	case "month->year":
+		return 12.0, true
+	case "year->month":
+		return 1.0 / 12.0, true
+	case "quarter->year":
+		return 4.0, true
+	case "year->quarter":
+		return 0.25, true
+	case "month->quarter":
+		return 3.0, true
+	case "quarter->month":
+		return 1.0 / 3.0, true
+	case "second->minute":
+		return 60.0, true
+	case "minute->second":
+		return 1.0 / 60.0, true
+	case "minute->hour":
+		return 60.0, true
+	case "hour->minute":
+		return 1.0 / 60.0, true
+	case "second->hour":
+		return 3600.0, true
+	case "hour->second":
+		return 1.0 / 3600.0, true
+	case "hour->day":
+		return 24.0, true
+	case "day->hour":
+		return 1.0 / 24.0, true
+	case "day->week":
+		return 7.0, true
+	case "week->day":
+		return 1.0 / 7.0, true
+	default:
+		return 0, false
+	}
+}
+
 func rateScaleFactor(rateSpec *esast.RateAggSpec, histSpec *esast.AggSpec) float64 {
 	if rateSpec == nil || histSpec == nil {
 		return 1.0
 	}
 	if histSpec.DateHistogram != nil {
+		if calUnit := histSpec.DateHistogram.EffectiveCalendarUnit(); calUnit != "" {
+			if ratio, ok := calendarRateUnitRatioR98(calUnit, rateSpec.Unit); ok {
+				return ratio
+			}
+		}
 		bucketMs := histSpec.DateHistogram.EffectiveIntervalMs()
 		if bucketMs <= 0 {
 			bucketMs = 86400000

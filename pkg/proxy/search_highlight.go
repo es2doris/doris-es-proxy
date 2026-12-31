@@ -64,9 +64,16 @@ func buildHighlightMapWithSchema(raw json.RawMessage, req *esast.SearchRequest, 
 
 type highlightPlanCacheR96 struct {
 	fieldNames          []string
-	regexByKey          map[string]*regexp.Regexp
+	regexByKey          map[highlightRegexCacheKeyR98]*regexp.Regexp
 	weightMatchDisabled map[string]bool
 	allowedFieldsByKey  map[string]map[string]bool
+}
+
+type highlightRegexCacheKeyR98 struct {
+	q                 *esast.Query
+	indexName         string
+	targetFieldsKey   string
+	requireFieldMatch bool
 }
 
 func newHighlightPlanCacheR96(req *esast.SearchRequest) *highlightPlanCacheR96 {
@@ -87,7 +94,7 @@ func newHighlightPlanCacheR96(req *esast.SearchRequest) *highlightPlanCacheR96 {
 	})
 	return &highlightPlanCacheR96{
 		fieldNames:          fieldNames,
-		regexByKey:          make(map[string]*regexp.Regexp, len(fieldNames)),
+		regexByKey:          make(map[highlightRegexCacheKeyR98]*regexp.Regexp, len(fieldNames)),
 		weightMatchDisabled: make(map[string]bool, 4),
 		allowedFieldsByKey:  make(map[string]map[string]bool, len(fieldNames)),
 	}
@@ -117,11 +124,11 @@ func (c *highlightPlanCacheR96) compileRegex(q *esast.Query, targetFields []stri
 	if hitSchema != nil {
 		idxName = hitSchema.IndexName
 	}
-	key := idxName + "\x00" + strings.Join(targetFields, "\x1f")
-	if requireFieldMatch {
-		key += "\x001"
-	} else {
-		key += "\x000"
+	key := highlightRegexCacheKeyR98{
+		q:                 q,
+		indexName:         idxName,
+		targetFieldsKey:   strings.Join(targetFields, "\x1f"),
+		requireFieldMatch: requireFieldMatch,
 	}
 	if re, ok := c.regexByKey[key]; ok {
 		return re
@@ -157,9 +164,9 @@ func prepareHighlightDocInPlaceR95(doc map[string]any, idxSchema *schema.IndexSc
 			}
 		}
 	}
-	for fn, b := range idxSchema.Fields {
+	for _, b := range idxSchema.IgnoreAboveFields {
 		if b.IgnoreAbove > 0 {
-			segs := effectiveSourceSegsR61Search(fn, b)
+			segs := effectiveSourceSegsR61Search(b.ESFieldPath, b)
 			filterIgnoreAboveInPlace(doc, segs, b.IgnoreAbove)
 		}
 	}

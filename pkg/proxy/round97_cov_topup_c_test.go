@@ -355,13 +355,6 @@ func TestRound97CovTopupC_Round63ESQLMVTAndDownsample(t *testing.T) {
 	_ = formatESQLCellWithSchemaRound63(map[string]any{"bad": true}, "n", sum)
 	_ = formatESQLCellWithSchemaRound63([]any{"not-an-int"}, "n", sum)
 
-	// mergeExistingAggregateMetricDoubleRound63: doc missing metric path (L2598-2599).
-	if _, ok := mergeExistingAggregateMetricDoubleRound63([]downsampleDocSampleRound63{
-		{doc: map[string]any{"other": 1}},
-	}, "metric.val"); ok {
-		t.Fatalf("expected false when metric path missing")
-	}
-
 	// MVT: invalid target, auth denied, and multi-row grid aggregation sort.
 	r97cCreateIndex(t, srv, "mvt_r97c", map[string]any{
 		"properties": map[string]any{

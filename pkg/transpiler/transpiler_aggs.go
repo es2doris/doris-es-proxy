@@ -2689,9 +2689,9 @@ func (t *Transpiler) appendAggBranches(
 				wCond = fmt.Sprintf("(%s) AND (%s)", extraWhere, wCond)
 			}
 			*branches = append(*branches, fmt.Sprintf(
-				"SELECT %s AS `_agg_name`, '_metric' AS `_bucket_key`, CAST(COALESCE(SUM((%s) * (%s)) / NULLIF(SUM(%s), 0), 0) AS DOUBLE) AS `_doc_count` "+
-					"FROM `base_matched` WHERE %s HAVING COUNT(%s) > 0",
-				quoteStr(fullAggName), vCol, wCol, wCol, wCond, vCol,
+				"SELECT %s AS `_agg_name`, '_metric' AS `_bucket_key`, CAST(SUM((%s) * (%s)) / NULLIF(SUM(%s), 0) AS DOUBLE) AS `_doc_count` "+
+					"FROM `base_matched` WHERE %s HAVING COUNT(%s) > 0 AND SUM(%s) != 0",
+				quoteStr(fullAggName), vCol, wCol, wCol, wCond, vCol, wCol,
 			))
 
 		case spec.MedianAbsoluteDeviation != nil:
@@ -5390,9 +5390,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 			subWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL AND %s IS NOT NULL", whereClause, vCol, wCol)
 			*branches = append(*branches, fmt.Sprintf(
-				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(SUM((%s) * (%s)) / NULLIF(SUM(%s), 0), 0) AS DOUBLE) AS `_doc_count` "+
-					"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-				quoteStr(subFull), parentBucketExpr, vCol, wCol, wCol, waFrom, subWhere, vCol,
+				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(SUM((%s) * (%s)) / NULLIF(SUM(%s), 0) AS DOUBLE) AS `_doc_count` "+
+					"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0 AND SUM(%s) != 0",
+				quoteStr(subFull), parentBucketExpr, vCol, wCol, wCol, waFrom, subWhere, vCol, wCol,
 			))
 
 		case subSpec.RareTerms != nil:

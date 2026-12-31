@@ -1625,24 +1625,6 @@ func TestRound65CovAdminESQL_SQLHelpersIngestDynamicTemplatesAndUpgrade(t *testi
 		t.Fatalf("expected dynamic_templates types applied, got %v", props)
 	}
 
-	// 4. mergeExistingAggregateMetricDoubleRound63
-	if _, ok := mergeExistingAggregateMetricDoubleRound63(nil, "m"); ok {
-		t.Fatalf("expected false on empty docs")
-	}
-	if _, ok := mergeExistingAggregateMetricDoubleRound63([]downsampleDocSampleRound63{
-		{id: "1", doc: map[string]any{"m": "not_map"}},
-		{id: "2", doc: map[string]any{"m": map[string]any{"min": 1.0, "max": 2.0, "sum": 3.0, "value_count": 0}}},
-	}, "m"); ok {
-		t.Fatalf("expected false when all entries invalid or count=0")
-	}
-	mergedAgg, okAgg := mergeExistingAggregateMetricDoubleRound63([]downsampleDocSampleRound63{
-		{id: "1", doc: map[string]any{"m": map[string]any{"min": 2.0, "max": 8.0, "sum": 10.0, "value_count": 2}}},
-		{id: "2", doc: map[string]any{"m": map[string]any{"min": 1.0, "max": 10.0, "sum": 15.0, "value_count": 3}}},
-	}, "m")
-	if !okAgg || mergedAgg["min"] != 1.0 || mergedAgg["max"] != 10.0 || mergedAgg["sum"] != 25.0 || mergedAgg["value_count"] != int64(5) {
-		t.Fatalf("unexpected merged aggregate_metric_double: %v (%v)", mergedAgg, okAgg)
-	}
-
 	// 5. POST/GET /_upgrade with compatible-with=7 on 8.15.5 vs ES 7.10.2
 	compat7Hdr := map[string]string{
 		"Accept":       "application/vnd.elasticsearch+json; compatible-with=7",

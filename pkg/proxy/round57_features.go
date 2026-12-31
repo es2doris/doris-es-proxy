@@ -138,8 +138,17 @@ func (s *Server) exportSnapshotIndexData(ctx context.Context, indices []string) 
 	opts := s.transpileOpts
 	s.mu.RUnlock()
 
+	const (
+		maxSnapshotCaptureDocsR98  = 100000
+		maxSnapshotCaptureBytesR98 = 64 * 1024 * 1024
+	)
 	opts.MaxResultWindow = 1_000_000
+	var totalCapturedDocs int
+	var totalCapturedBytes int64
 	for _, m := range metas {
+		if totalCapturedDocs >= maxSnapshotCaptureDocsR98 || totalCapturedBytes >= maxSnapshotCaptureBytesR98 {
+			break
+		}
 		if s.coalescer != nil {
 			_ = s.coalescer.FlushTable(ctx, m.sch.DorisTable)
 		}
@@ -150,7 +159,7 @@ func (s *Server) exportSnapshotIndexData(ctx context.Context, indices []string) 
 		batchSize := 1000
 		var searchAfter []any
 		var docList []any
-		for {
+		for totalCapturedDocs < maxSnapshotCaptureDocsR98 && totalCapturedBytes < maxSnapshotCaptureBytesR98 {
 			plan, err := tr.BuildSearchPlan(&esast.SearchRequest{
 				Size:           &batchSize,
 				TrackTotalHits: false,
@@ -165,10 +174,15 @@ func (s *Server) exportSnapshotIndexData(ctx context.Context, indices []string) 
 				break
 			}
 			for _, h := range hits {
+				if totalCapturedDocs >= maxSnapshotCaptureDocsR98 || totalCapturedBytes >= maxSnapshotCaptureBytesR98 {
+					break
+				}
 				srcBytes := h.EffectiveSource()
 				if len(srcBytes) == 0 {
 					srcBytes = h.Source
 				}
+				totalCapturedBytes += int64(len(srcBytes))
+				totalCapturedDocs++
 				rec := map[string]any{
 					"id":      h.ID,
 					"version": h.Version,

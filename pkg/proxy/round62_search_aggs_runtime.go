@@ -1839,22 +1839,12 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 		}
 		if _, ok := action["remove_index"]; ok {
 			for _, indexName := range actionResults[actIdx].indices {
-				if idx, exists := s.indices[indexName]; exists {
-					tablesToDrop = append(tablesToDrop, idx)
+				deletedIdx, exists := s.indices[indexName]
+				if exists {
+					tablesToDrop = append(tablesToDrop, deletedIdx)
 				}
 				delete(s.indices, indexName)
-				delete(s.docRouting, indexName)
-				delete(s.docVersions, indexName)
-				delete(s.indexDefaultPipelines, indexName)
-				delete(s.indexFinalPipelines, indexName)
-				delete(s.closedIndices, indexName)
-				delete(s.indexCustomSettings, indexName)
-				delete(s.indexNextSeqNo, indexName)
-				delete(s.docSeqNos, indexName)
-				delete(s.docDeleted, indexName)
-				delete(s.docExtTombstones, indexName)
-				delete(s.unrefreshedDocs, indexName)
-				delete(s.indexStats, indexName)
+				s.purgeDeletedIndexStateLockedR98(indexName, deletedIdx)
 				removedIndices = append(removedIndices, indexName)
 				for alias := range s.aliases {
 					s.removeAliasTargetLocked(alias, indexName)
@@ -1866,6 +1856,7 @@ func (s *Server) handleUpdateAliasesR62Search(w http.ResponseWriter, r *http.Req
 	s.mu.Unlock()
 
 	for _, indexName := range removedIndices {
+		s.clearDeletedIndexSeqStateR98(indexName)
 		s.deleteCatalogEntity(r.Context(), "index", indexName)
 		s.deleteCatalogEntity(r.Context(), "index_seq_state", indexName)
 	}

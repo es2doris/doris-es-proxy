@@ -1200,6 +1200,10 @@ func extractHitIgnoredFieldsR61Search(h HitRow, idxSchema *schema.IndexSchema) [
 	if len(bytes.TrimSpace(src)) == 0 {
 		return nil
 	}
+	hasRawIgnoredKey := bytes.Contains(src, []byte(`"_ignored"`))
+	if idxSchema != nil && !idxSchema.CanProduceIgnoredFields && !hasRawIgnoredKey {
+		return nil
+	}
 	seen := make(map[string]bool)
 	addField := func(name string) {
 		name = strings.TrimSpace(name)
@@ -1209,48 +1213,51 @@ func extractHitIgnoredFieldsR61Search(h HitRow, idxSchema *schema.IndexSchema) [
 	}
 
 	var doc map[string]any
-	dec := json.NewDecoder(bytes.NewReader(src))
-	dec.UseNumber()
-	if dec.Decode(&doc) == nil && doc != nil {
-		switch ig := doc["_ignored"].(type) {
-		case []string:
-			for _, f := range ig {
-				addField(f)
-			}
-		case []any:
-			for _, f := range ig {
-				if s, ok := f.(string); ok {
-					addField(s)
+	needDocDecode := hasRawIgnoredKey || (idxSchema != nil && len(idxSchema.IgnoredCheckFields) > 0)
+	if needDocDecode {
+		dec := json.NewDecoder(bytes.NewReader(src))
+		dec.UseNumber()
+		if dec.Decode(&doc) == nil && doc != nil {
+			switch ig := doc["_ignored"].(type) {
+			case []string:
+				for _, f := range ig {
+					addField(f)
 				}
+			case []any:
+				for _, f := range ig {
+					if s, ok := f.(string); ok {
+						addField(s)
+					}
+				}
+			case string:
+				addField(ig)
 			}
-		case string:
-			addField(ig)
 		}
 	}
 
 	if idxSchema != nil {
-		if rowBytes, err := schema.ShredDocument(idxSchema, h.ID, h.Version, false, src); err == nil && len(rowBytes) > 0 {
-			var row map[string]any
-			if json.Unmarshal(rowBytes, &row) == nil && row != nil {
-				switch ig := row["_ignored"].(type) {
-				case []string:
-					for _, f := range ig {
-						addField(f)
-					}
-				case []any:
-					for _, f := range ig {
-						if s, ok := f.(string); ok {
-							addField(s)
+		if idxSchema.HasShredderOnlyIgnoredRules {
+			if rowBytes, err := schema.ShredDocument(idxSchema, h.ID, h.Version, false, src); err == nil && len(rowBytes) > 0 {
+				var row map[string]any
+				if json.Unmarshal(rowBytes, &row) == nil && row != nil {
+					switch ig := row["_ignored"].(type) {
+					case []string:
+						for _, f := range ig {
+							addField(f)
+						}
+					case []any:
+						for _, f := range ig {
+							if s, ok := f.(string); ok {
+								addField(s)
+							}
 						}
 					}
 				}
 			}
 		}
-		if doc != nil {
-			for fieldName, fb := range idxSchema.Fields {
-				if fb.AliasTarget != "" || strings.HasSuffix(fieldName, ".ngram") {
-					continue
-				}
+		if doc != nil && len(idxSchema.IgnoredCheckFields) > 0 {
+			for _, fb := range idxSchema.IgnoredCheckFields {
+				fieldName := fb.ESFieldPath
 				segs := strings.Split(strings.TrimSuffix(fieldName, ".keyword"), ".")
 				if len(fb.SourceJSONPath) > 0 {
 					segs = fb.SourceJSONPath

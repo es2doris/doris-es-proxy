@@ -438,11 +438,12 @@ func TestRound88CovA_SearchExec(t *testing.T) {
 		"took": 2,
 		"hits": map[string]any{"total": map[string]any{"value": 1, "relation": "eq"}, "hits": []any{}},
 	}, []string{"dyn_unindexed"})
-	if resp, st, _, _ := srv.executeSearchRequest(context.Background(), "r88ca_s1", cReq); st != http.StatusOK || resp == nil {
+	ctxSkipRBAC := withSearchExecMetaR61Search(context.Background(), &searchExecMetaR61Search{skipTargetRBAC: true})
+	if resp, st, _, _ := srv.executeSearchRequest(ctxSkipRBAC, "r88ca_s1", cReq); st != http.StatusOK || resp == nil {
 		t.Fatalf("expected cache hit 200, got %d", st)
 	}
 	// QueryCache hit with allowRawCacheJSON & unindexedVariantFields (1875-1904) and handleSearch path.
-	rawMeta := &searchExecMetaR61Search{allowRawCacheJSON: true, isES8: true}
+	rawMeta := &searchExecMetaR61Search{allowRawCacheJSON: true, isES8: true, skipTargetRBAC: true}
 	ctxRaw := withSearchExecMetaR61Search(context.Background(), rawMeta)
 	if _, st, _, _ := srv.executeSearchRequest(ctxRaw, "r88ca_s1", cReq); st != http.StatusOK || len(rawMeta.cachedRawJSON) == 0 {
 		t.Fatalf("expected raw cache hit 200, got %d (rawLen=%d)", st, len(rawMeta.cachedRawJSON))

@@ -4712,7 +4712,8 @@ func (s *Server) executeRollupStartRound58(ctx context.Context, jobID string) er
 			filteredSrc = append(filteredSrc, t)
 		}
 	}
-	docs, err := s.collectSourceDocsForJob(ctx, filteredSrc, nil, nil)
+	rawRollupSrcPattern := idxPattern + ",-" + rollupIdx
+	docs, err := s.collectSourceDocsWithRawTargetForJobR96(ctx, rawRollupSrcPattern, filteredSrc, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -5047,7 +5048,7 @@ func (s *Server) tryEvaluateRollupSearchAggs(ctx context.Context, rawIndex strin
 		}, true
 	}
 	// Check if rollupIndices actually contain _rollup bucket docs.
-	docs, err := s.collectSourceDocsForJob(ctx, rollupIndices, nil, nil)
+	docs, err := s.collectSourceDocsWithRawTargetForJobR96(ctx, rawIndex, rollupIndices, nil, nil)
 	if err != nil || len(docs) == 0 {
 		return nil, false
 	}

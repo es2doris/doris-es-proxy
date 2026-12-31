@@ -732,7 +732,11 @@ func (s *Server) handleDorisExplain(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	explainObj := s.buildDorisExplainObject(withHTTPRequestCtxR69(r.Context(), r), r.PathValue("index"), &req)
+	explainCtx := withSearchExecMetaR61Search(withHTTPRequestCtxR69(r.Context(), r), &searchExecMetaR61Search{
+		httpReq: r,
+		isES8:   s.isES8Mode(r),
+	})
+	explainObj := s.buildDorisExplainObject(explainCtx, r.PathValue("index"), &req)
 	if errObj, hasErr := explainObj["error"].(map[string]any); hasErr {
 		st := http.StatusForbidden
 		if rawSt, ok := explainObj["status"].(int); ok && rawSt >= 400 {
@@ -814,7 +818,7 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 			req = s.resolveTermsLookupsInSearchRequest(ctx, req)
 		}
 		if hasSpecialLookupInSearchRequest(req) {
-			_ = s.preResolveSpecialQueriesInSearchRequest(ctx, targets, req)
+			_ = s.preResolveSpecialQueriesInSearchRequestWithFiltersR97(ctx, targets, aliasFilters, rawIndexPattern, req)
 		}
 	}
 	aliasFilters = s.resolveTermsLookupsInAliasFilters(ctx, aliasFilters)
@@ -873,17 +877,24 @@ func (s *Server) buildDorisExplainObject(ctx context.Context, rawIndexPattern st
 				ddlSchema.NestedRootSpecs = filtered
 			}
 		}
+		var hitsSQL, aggsSQL string
+		var unindexedVariantFields []string
+		if plan != nil {
+			hitsSQL = plan.HitsSQL
+			aggsSQL = plan.AggsSQL
+			unindexedVariantFields = plan.UnindexedVariantFields
+		}
 		entry := map[string]any{
 			"index":                    indexName,
 			"doris_database":           idxSchema.DorisDB,
 			"doris_table":              idxSchema.DorisTable,
 			"create_table_ddl":         schema.GenerateCreateTableDDLWithOptions(ddlSchema, s.DorisDDLOptions()),
-			"hits_sql":                 plan.HitsSQL,
-			"hits_sql_normalized":      NormalizeDorisSQL(plan.HitsSQL),
-			"aggs_sql":                 plan.AggsSQL,
-			"aggs_sql_normalized":      NormalizeDorisSQL(plan.AggsSQL),
+			"hits_sql":                 hitsSQL,
+			"hits_sql_normalized":      NormalizeDorisSQL(hitsSQL),
+			"aggs_sql":                 aggsSQL,
+			"aggs_sql_normalized":      NormalizeDorisSQL(aggsSQL),
 			"field_bindings":           fieldBindings,
-			"unindexed_variant_fields": plan.UnindexedVariantFields,
+			"unindexed_variant_fields": unindexedVariantFields,
 		}
 		if err != nil {
 			entry["error"] = err.Error()
@@ -1599,6 +1610,10 @@ func (s *Server) executeSearchRequest(
 			ctx = withSearchExecMetaR61Search(ctx, execMetaEarly)
 		}
 	}
+	if s.hasAuthConfiguredR68() && (execMetaEarly == nil || (execMetaEarly.httpReq == nil && !execMetaEarly.skipTargetRBAC)) {
+		return nil, http.StatusForbidden, "security_exception",
+			fmt.Sprintf("action [indices:data/read/search] is unauthorized for [%s]", rawIndexPattern)
+	}
 	if strings.TrimSpace(rawIndexPattern) == ".tasks" {
 		var tasksHTTPReq *http.Request
 		if execMetaEarly != nil {
@@ -2152,7 +2167,7 @@ func (s *Server) executeSearchRequest(
 	if msErrMsg := validateMatrixStatsCrossIndexFieldsR66(s, targets, rawSchemasByIdxR65, req, req.EffectiveAggs()); msErrMsg != "" {
 		return nil, http.StatusBadRequest, "search_phase_execution_exception", msErrMsg
 	}
-	s.populateSparseVectorPruningPartitionsR71(ctx, targets, rawSchemasByIdxR65, req)
+	s.populateSparseVectorPruningPartitionsWithFiltersR98(ctx, targets, aliasFilters, rawSchemasByIdxR65, req)
 
 	type targetSearchResR68 struct {
 		indexName           string
@@ -2476,6 +2491,38 @@ func (s *Server) executeSearchRequest(
 			eType, eReason := splitESExceptionErrorR61Search(err, "illegal_argument_exception")
 			return errRes(http.StatusBadRequest, "search_phase_execution_exception", "all_shards_failed|"+eType+"|"+eReason, nil)
 		}
+		if plan.NeedsRuntimeEval && (!needsRuntimeScriptEval || trOpts.SkipSourceColumn) {
+			zeroRT := 0
+			fetchAllRT := 10000
+			if from+size > fetchAllRT {
+				fetchAllRT = from + size
+			}
+			rtSubReq := *subReqPtr
+			rtSubReq.From = &zeroRT
+			rtSubReq.Size = &fetchAllRT
+			rtSubReq.Collapse = nil
+			rtSubReq.SearchAfter = nil
+			rtSubReq.PostFilter = nil
+			rtTrOpts := trOpts
+			rtTrOpts.SkipSourceColumn = false
+			if rtSubReq.Size != nil && *rtSubReq.Size > maxWin {
+				if sqlSchema != nil && sqlSchema.MaxResultWindow > 0 {
+					scCopy := *sqlSchema
+					scCopy.MaxResultWindow = 0
+					sqlSchema = &scCopy
+				}
+				if *rtSubReq.Size > rtTrOpts.MaxResultWindow {
+					rtTrOpts.MaxResultWindow = *rtSubReq.Size
+				}
+			}
+			rtTr := transpiler.NewTranspiler(sqlSchema, rtTrOpts)
+			if rtPlan, rtErr := rtTr.BuildSearchPlan(&rtSubReq); rtErr == nil {
+				plan = rtPlan
+				tr = rtTr
+				subReqPtr = &rtSubReq
+				out.pushedOffset = false
+			}
+		}
 		unindexedFieldsForPlan := plan.UnindexedVariantFields
 		if hasRuntimeMappings && req != nil {
 			origReq := *req
@@ -2540,7 +2587,7 @@ func (s *Server) executeSearchRequest(
 			}
 		}
 		needsParallelCount := len(req.SearchAfter) > 0 || strings.Contains(plan.HitsSQL, "CAST(-1 AS BIGINT) AS `_total_hits`")
-		if needsParallelCount && plan.HitsSQL != "" && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings && !needsRuntimeScriptEval {
+		if needsParallelCount && plan.HitsSQL != "" && plan.AggsSQL == "" && req.ShouldTrackTotalHits() && !hasRuntimeMappings && !needsRuntimeScriptEval && !plan.NeedsRuntimeEval {
 			if plan.TotalCountSQL != "" {
 				saCountSQL = plan.TotalCountSQL
 			} else {
@@ -2583,7 +2630,7 @@ func (s *Server) executeSearchRequest(
 				}()
 			}
 			hasQueryLevelFilterPre := req.Slice != nil || idxNeedsSpatial || queryHasRuntimeScript(req.Query) || queryHasRuntimeScript(aliasFilters[indexName]) || req.MinScore != nil || queryHasMinScore(req.Query) || queryHasMinScore(aliasFilters[indexName])
-			skipInitialAggs := needsRuntimeScriptEval && !hasRuntimeMappings && len(req.EffectiveAggs()) > 0 && hasQueryLevelFilterPre
+			skipInitialAggs := (needsRuntimeScriptEval && !hasRuntimeMappings && len(req.EffectiveAggs()) > 0 && hasQueryLevelFilterPre) || (plan.NeedsRuntimeEval && len(req.EffectiveAggs()) > 0)
 			if plan.AggsSQL != "" && !skipInitialAggs {
 				wg.Add(1)
 				go func() {
@@ -2737,6 +2784,53 @@ func (s *Server) executeSearchRequest(
 			st.searchQueryTotal.Add(1)
 			if size > 0 {
 				st.searchFetchTotal.Add(1)
+			}
+		}
+		if plan.NeedsRuntimeEval {
+			kept := make([]HitRow, 0, len(hits))
+			for _, h := range hits {
+				var docMap map[string]any
+				if len(h.EffectiveSource()) > 0 {
+					dec := json.NewDecoder(bytes.NewReader(h.EffectiveSource()))
+					dec.UseNumber()
+					_ = dec.Decode(&docMap)
+				}
+				if docMap == nil {
+					docMap = make(map[string]any)
+				}
+				if evalNestedMultiValuedRangeOnDocR98(idxSchema, docMap, subReqPtr.Query, false) {
+					kept = append(kept, h)
+				}
+			}
+			hits = kept
+			idxTotal = int64(len(hits))
+			if !needsRuntimeScriptEval && plan.AggsSQL != "" && len(req.EffectiveAggs()) > 0 {
+				matchedIDs := make([]string, 0, len(kept))
+				for _, mh := range kept {
+					matchedIDs = append(matchedIDs, mh.ID)
+				}
+				if len(matchedIDs) == 0 {
+					matchedIDs = []string{"__NO_MATCHING_DOCS_AFTER_NESTED_RANGE__"}
+				}
+				aggSubReq := *subReqPtr
+				aggSubReq.MinScore = nil
+				aggSubReq.Query = combineQueryWithAliasFilter(&esast.Query{Ids: &esast.IdsQuery{Values: matchedIDs}}, aliasFilters[indexName])
+				if aggPlan, aErr := tr.BuildSearchPlan(&aggSubReq); aErr == nil && aggPlan.AggsSQL != "" {
+					if reAggRows, rErr := s.backend.QueryAggs(targetCtx, aggPlan.AggsSQL); rErr == nil {
+						aggRows = reAggRows
+					}
+				}
+			}
+			if !needsRuntimeScriptEval && len(targets) == 1 && req.Collapse == nil && len(req.SearchAfter) == 0 && req.PostFilter == nil && req.TerminateAfter == nil {
+				if size == 0 || from >= len(hits) {
+					hits = nil
+				} else {
+					end := from + size
+					if end > len(hits) {
+						end = len(hits)
+					}
+					hits = hits[from:end]
+				}
 			}
 		}
 		if needsRuntimeScriptEval {
@@ -3827,6 +3921,8 @@ func (s *Server) executeSearchRequest(
 			allAggRows = recomputeMultiIndexMatrixStatsRowsWave3R63(s, effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema, allAggRows)
 			allAggRows = recomputeMultiIndexSpatialAggsR64(effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema, allAggRows)
 			allAggRows = recomputeMultiIndexMultiTermsR65(effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema, allAggRows)
+			allAggRows = recomputeMultiIndexWeightedAvgAndTTestR98(effAggsForEval, flsRedactedFetchedHits, schemasByIndex, primarySchema, allAggRows)
+			allAggRows = s.recomputeMultiIndexCardinalityR98(ctx, targets, aliasFilters, effReqForMulti, flsRedactedFetchedHits, totalHitsSum, schemasByIndex, primarySchema, allAggRows)
 		}
 		if hasIdxTermsZero {
 			allAggRows = injectZeroIndexTermsAggRowsR64("", effAggsForEval, targets, perIdxHasDocs, allAggRows)
@@ -7642,6 +7738,244 @@ func queryNeedsSourceR80(q *esast.Query) bool {
 	return false
 }
 
+func aggSpecHasWeightedAvgOrTTestR98(spec esast.AggSpec) bool {
+	if spec.WeightedAvg != nil || spec.TTest != nil {
+		return true
+	}
+	for _, sub := range spec.SubAggs() {
+		if aggSpecHasWeightedAvgOrTTestR98(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func dropAggRowsForTreeR98(rows []AggRow, aggName string) []AggRow {
+	prefix := aggName + "."
+	out := make([]AggRow, 0, len(rows))
+	for _, r := range rows {
+		if r.AggName == aggName || strings.HasPrefix(r.AggName, prefix) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func recomputeMultiIndexWeightedAvgAndTTestR98(
+	aggs map[string]esast.AggSpec,
+	fetchedHits []HitRow,
+	schemasByIndex map[string]*schema.IndexSchema,
+	primarySchema *schema.IndexSchema,
+	aggRows []AggRow,
+) []AggRow {
+	if len(aggs) == 0 || len(schemasByIndex) <= 1 || len(fetchedHits) == 0 {
+		return aggRows
+	}
+	selected := make(map[string]esast.AggSpec)
+	for name, spec := range aggs {
+		if aggSpecHasWeightedAvgOrTTestR98(spec) {
+			selected[name] = spec
+			aggRows = dropAggRowsForTreeR98(aggRows, name)
+		}
+	}
+	if len(selected) == 0 {
+		return aggRows
+	}
+	matchedDocs := hitsToRuntimeMatchedDocsWithSchemasR64(fetchedHits, schemasByIndex, primarySchema)
+	for name, spec := range selected {
+		if spec.WeightedAvg != nil || spec.TTest != nil {
+			emitRuntimeMetricAggRows(name, "", spec, matchedDocs, &aggRows)
+			delete(selected, name)
+		}
+	}
+	if len(selected) > 0 {
+		aggRows = applyRuntimeScriptAggsForMap("", "", selected, matchedDocs, matchedDocs, aggRows, primarySchema)
+	}
+	return aggRows
+}
+
+func aggSpecHasCardinalityR98(spec esast.AggSpec) bool {
+	if spec.Cardinality != nil {
+		return true
+	}
+	for _, sub := range spec.SubAggs() {
+		if aggSpecHasCardinalityR98(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) recomputeMultiIndexCardinalityR98(
+	ctx context.Context,
+	targets []string,
+	aliasFilters map[string]*esast.Query,
+	req *esast.SearchRequest,
+	fetchedHits []HitRow,
+	totalHits int64,
+	schemasByIndex map[string]*schema.IndexSchema,
+	primarySchema *schema.IndexSchema,
+	aggRows []AggRow,
+) []AggRow {
+	if len(targets) <= 1 || req == nil {
+		return aggRows
+	}
+	aggs := req.EffectiveAggs()
+	if len(aggs) == 0 {
+		return aggRows
+	}
+	hasAnyCard := false
+	for _, sp := range aggs {
+		if aggSpecHasCardinalityR98(sp) {
+			hasAnyCard = true
+			break
+		}
+	}
+	if !hasAnyCard {
+		return aggRows
+	}
+	sizeVal := 10
+	if req.Size != nil {
+		sizeVal = *req.Size
+	}
+	allFetched := sizeVal > 0 && totalHits >= 0 && int64(len(fetchedHits)) >= totalHits
+	if allFetched {
+		cardAggs := make(map[string]esast.AggSpec)
+		for name, sp := range aggs {
+			if aggSpecHasCardinalityR98(sp) {
+				cardAggs[name] = sp
+				aggRows = dropAggRowsForTreeR98(aggRows, name)
+			}
+		}
+		if len(cardAggs) > 0 {
+			matchedDocs := hitsToRuntimeMatchedDocsWithSchemasR64(fetchedHits, schemasByIndex, primarySchema)
+			for name, sp := range cardAggs {
+				if sp.Cardinality != nil {
+					emitRuntimeMetricAggRows(name, "", sp, matchedDocs, &aggRows)
+					delete(cardAggs, name)
+				}
+			}
+			if len(cardAggs) > 0 {
+				aggRows = applyRuntimeScriptAggsForMap("", "", cardAggs, matchedDocs, matchedDocs, aggRows, primarySchema)
+			}
+		}
+		return aggRows
+	}
+	// Truncated or size=0: for top-level scalar field cardinality aggs without scripts,
+	// run a cross-index UNION ALL COUNT(DISTINCT ...) query via s.backend.
+	if s.backend == nil {
+		return aggRows
+	}
+	for name, sp := range aggs {
+		if sp.Cardinality == nil || sp.Cardinality.Script != nil || strings.TrimSpace(sp.Cardinality.Field) == "" {
+			continue
+		}
+		field := strings.TrimSpace(sp.Cardinality.Field)
+		var branches []string
+		canRunSQL := true
+		for _, tName := range targets {
+			sc := schemasByIndex[tName]
+			if sc == nil {
+				sc = s.getOrCompileReadOnlySchema(ctx, tName)
+			}
+			if sc == nil || sc.DorisTable == "" {
+				canRunSQL = false
+				break
+			}
+			fb := sc.ResolveField(field)
+			if fb.ColumnName == "" || fb.FromRuntime {
+				canRunSQL = false
+				break
+			}
+			trOpts := s.transpileOpts
+			tr := transpiler.NewTranspiler(sc, trOpts)
+			subReq := applyIndexAliasFilter(&esast.SearchRequest{Query: req.Query}, aliasFilters[tName])
+			whereSQL := "1 = 1"
+			if subReq.Query != nil {
+				if cq := tr.CompileQuery(subReq.Query, true, nil); cq.WhereSQL != "" {
+					whereSQL = cq.WhereSQL
+				}
+			}
+			dbName := sc.DorisDB
+			if dbName == "" {
+				dbName = s.dorisDB
+			}
+			colExpr := "`" + schema.EscapeDorisBacktickIdent(fb.ColumnName) + "`"
+			if sp.Cardinality.Missing != nil {
+				if missLit, ok := formatSQLScalarLiteralR98(sp.Cardinality.Missing); ok {
+					colExpr = "COALESCE(" + colExpr + ", " + missLit + ")"
+				}
+			}
+			branches = append(branches, fmt.Sprintf("SELECT CAST(%s AS STRING) AS `__card_v` FROM `%s`.`%s` WHERE %s",
+				colExpr,
+				schema.EscapeDorisBacktickIdent(dbName),
+				schema.EscapeDorisBacktickIdent(sc.DorisTable),
+				whereSQL,
+			))
+		}
+		if !canRunSQL || len(branches) == 0 {
+			continue
+		}
+		unionSQL := fmt.Sprintf("SELECT '%s' AS `_agg_name`, '_metric' AS `_bucket_key`, COUNT(DISTINCT `__card_v`) AS `_doc_count`, CAST(COUNT(DISTINCT `__card_v`) AS DOUBLE) AS `_agg_val` FROM (%s) AS `__card_u`",
+			strings.ReplaceAll(name, "'", "''"),
+			strings.Join(branches, " UNION ALL "),
+		)
+		if rows, err := s.backend.QueryAggs(ctx, unionSQL); err == nil && len(rows) > 0 {
+			aggRows = dropAggRowsForTreeR98(aggRows, name)
+			aggRows = append(aggRows, AggRow{
+				AggName:   name,
+				BucketKey: "_metric",
+				DocCount:  rows[0].effectiveCount(),
+				Value:     float64(rows[0].effectiveCount()),
+			})
+		}
+	}
+	return aggRows
+}
+
+func formatSQLScalarLiteralR98(v any) (string, bool) {
+	switch tv := v.(type) {
+	case string:
+		return "'" + strings.ReplaceAll(tv, "'", "''") + "'", true
+	case int:
+		return strconv.Itoa(tv), true
+	case int64:
+		return strconv.FormatInt(tv, 10), true
+	case float64:
+		if math.IsNaN(tv) || math.IsInf(tv, 0) {
+			return "", false
+		}
+		return strconv.FormatFloat(tv, 'g', -1, 64), true
+	case bool:
+		if tv {
+			return "'true'", true
+		}
+		return "'false'", true
+	default:
+		return "", false
+	}
+}
+
+func parseRateBucketKeyMillisR98(key string) (int64, bool) {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return 0, false
+	}
+	if ms, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		return ms, true
+	}
+	if f, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		return int64(f), true
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, trimmed); err == nil {
+			return t.UnixMilli(), true
+		}
+	}
+	return 0, false
+}
+
 func preScaleRateAggRows(aggs map[string]esast.AggSpec, prefix string, histSpec *esast.AggSpec, bucketsByAgg map[string][]AggRow, idxSchema *schema.IndexSchema) {
 	if len(aggs) == 0 || len(bucketsByAgg) == 0 {
 		return
@@ -7655,6 +7989,13 @@ func preScaleRateAggRows(aggs map[string]esast.AggSpec, prefix string, histSpec 
 		if spec.DateHistogram != nil || spec.Histogram != nil {
 			specCopy := spec
 			curHist = &specCopy
+		} else if spec.AutoDateHistogram != nil {
+			// Synthesize a DateHistogram holder for rate scaling propagation.
+			synth := esast.AggSpec{DateHistogram: &esast.DateHistogramAggSpec{
+				Field:    spec.AutoDateHistogram.Field,
+				TimeZone: spec.AutoDateHistogram.TimeZone,
+			}}
+			curHist = &synth
 		} else if spec.Composite != nil {
 			for _, srcMap := range spec.Composite.Sources {
 				for _, srcSpec := range srcMap {
@@ -7673,6 +8014,40 @@ func preScaleRateAggRows(aggs map[string]esast.AggSpec, prefix string, histSpec 
 			if isTSDBCounterRateSpecR66(idxSchema, spec) {
 				continue
 			}
+			if curHist.DateHistogram != nil && curHist.DateHistogram.EffectiveCalendarUnit() != "" {
+				calUnit := curHist.DateHistogram.EffectiveCalendarUnit()
+				if ratio, ok := calendarRateUnitRatioR98(calUnit, spec.Rate.Unit); ok {
+					if ratio != 1.0 && ratio > 0 {
+						if rows, okR := bucketsByAgg[fullKey]; okR {
+							for i := range rows {
+								rows[i].Value = rows[i].effectiveValue() * ratio
+							}
+							bucketsByAgg[fullKey] = rows
+						}
+					}
+					continue
+				}
+				unitMs := rateUnitToMs(spec.Rate.Unit)
+				if unitMs > 0 {
+					if rows, okR := bucketsByAgg[fullKey]; okR {
+						for i := range rows {
+							if k, okK := parseRateBucketKeyMillisR98(rows[i].BucketKey); okK {
+								durMs := stepDateHistogramBucketMillisRound59(k, curHist.DateHistogram) - k
+								if durMs > 0 {
+									rows[i].Value = rows[i].effectiveValue() * (float64(unitMs) / float64(durMs))
+								}
+							} else {
+								scale := rateScaleFactor(spec.Rate, curHist)
+								if scale != 1.0 && scale > 0 {
+									rows[i].Value = rows[i].effectiveValue() * scale
+								}
+							}
+						}
+						bucketsByAgg[fullKey] = rows
+					}
+				}
+				continue
+			}
 			scale := rateScaleFactor(spec.Rate, curHist)
 			if scale != 1.0 && scale > 0 {
 				if rows, ok := bucketsByAgg[fullKey]; ok {
@@ -7687,5 +8062,166 @@ func preScaleRateAggRows(aggs map[string]esast.AggSpec, prefix string, histSpec 
 		if subAggs := spec.SubAggs(); len(subAggs) > 0 {
 			preScaleRateAggRows(subAggs, fullKey, curHist, bucketsByAgg, idxSchema)
 		}
+	}
+}
+
+func evalNestedMultiValuedRangeOnDocR98(idxSchema *schema.IndexSchema, doc map[string]any, q *esast.Query, inNested bool) bool {
+	if q == nil {
+		return true
+	}
+	if q.Bool != nil {
+		for i := range q.Bool.Must {
+			if !evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, &q.Bool.Must[i], inNested) {
+				return false
+			}
+		}
+		for i := range q.Bool.Filter {
+			if !evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, &q.Bool.Filter[i], inNested) {
+				return false
+			}
+		}
+		for i := range q.Bool.MustNot {
+			if evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, &q.Bool.MustNot[i], inNested) {
+				return false
+			}
+		}
+		if len(q.Bool.Should) > 0 {
+			noMustOrFilter := len(q.Bool.Must) == 0 && len(q.Bool.Filter) == 0
+			reqMatches := resolveMinimumShouldMatch(q.Bool.MinimumShouldMatch, len(q.Bool.Should), noMustOrFilter)
+			matched := 0
+			for i := range q.Bool.Should {
+				if evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, &q.Bool.Should[i], inNested) {
+					matched++
+				}
+			}
+			if matched < reqMatches {
+				return false
+			}
+		}
+		return true
+	}
+	if q.ConstantScore != nil {
+		return evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, &q.ConstantScore.Filter, inNested)
+	}
+	if q.DisMax != nil {
+		for i := range q.DisMax.Queries {
+			if evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, &q.DisMax.Queries[i], inNested) {
+				return true
+			}
+		}
+		return len(q.DisMax.Queries) == 0
+	}
+	if q.Boosting != nil {
+		return evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, &q.Boosting.Positive, inNested)
+	}
+	if q.FunctionScore != nil && q.FunctionScore.Query != nil {
+		return evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, q.FunctionScore.Query, inNested)
+	}
+	if q.ScriptScore != nil && q.ScriptScore.Query != nil {
+		return evalNestedMultiValuedRangeOnDocR98(idxSchema, doc, q.ScriptScore.Query, inNested)
+	}
+	if q.Nested != nil && q.Nested.Path != "" {
+		pathSegs := strings.Split(q.Nested.Path, ".")
+		cands := extractNestedElementsAtPath(doc, pathSegs)
+		nestedSchema := deriveNestedEvalSchema(idxSchema, q.Nested.Path)
+		for _, cand := range cands {
+			elemDoc := buildSingleNestedElementDoc(pathSegs, cand.obj)
+			if evalNestedMultiValuedRangeOnDocR98(nestedSchema, elemDoc, &q.Nested.Query, true) {
+				return true
+			}
+		}
+		return false
+	}
+	if inNested && len(q.Range) > 0 {
+		for field, rc := range q.Range {
+			gt, gte, lt, lte := rc.GT, rc.GTE, rc.LT, rc.LTE
+			if rc.From != nil && gt == nil && gte == nil {
+				if rc.IncludeLower != nil && !*rc.IncludeLower {
+					gt = rc.From
+				} else {
+					gte = rc.From
+				}
+			}
+			if rc.To != nil && lt == nil && lte == nil {
+				if rc.IncludeUpper != nil && !*rc.IncludeUpper {
+					lt = rc.To
+				} else {
+					lte = rc.To
+				}
+			}
+			hasLower := gt != nil || gte != nil
+			hasUpper := lt != nil || lte != nil
+			if !hasLower || !hasUpper {
+				if !evalBranchMatchesDoc(idxSchema, doc, q) {
+					return false
+				}
+				continue
+			}
+			gtF, hasGT := toFloat(gt)
+			gteF, hasGTE := toFloat(gte)
+			ltF, hasLT := toFloat(lt)
+			lteF, hasLTE := toFloat(lte)
+			if (gt != nil && !hasGT) || (gte != nil && !hasGTE) || (lt != nil && !hasLT) || (lte != nil && !hasLTE) {
+				if !evalBranchMatchesDoc(idxSchema, doc, q) {
+					return false
+				}
+				continue
+			}
+			vals := extractFieldValuesByPathR98(doc, strings.Split(field, "."))
+			elemMatched := false
+			for _, v := range vals {
+				fv, ok := toFloat(v)
+				if !ok {
+					continue
+				}
+				if hasGT && !(fv > gtF) {
+					continue
+				}
+				if hasGTE && !(fv >= gteF) {
+					continue
+				}
+				if hasLT && !(fv < ltF) {
+					continue
+				}
+				if hasLTE && !(fv <= lteF) {
+					continue
+				}
+				elemMatched = true
+				break
+			}
+			if !elemMatched {
+				return false
+			}
+		}
+		return true
+	}
+	return evalBranchMatchesDoc(idxSchema, doc, q)
+}
+
+func extractFieldValuesByPathR98(node any, segs []string) []any {
+	if node == nil || len(segs) == 0 {
+		if node == nil {
+			return nil
+		}
+		if s, ok := node.([]any); ok {
+			return s
+		}
+		return []any{node}
+	}
+	switch cur := node.(type) {
+	case []any:
+		var out []any
+		for _, elem := range cur {
+			out = append(out, extractFieldValuesByPathR98(elem, segs)...)
+		}
+		return out
+	case map[string]any:
+		next, ok := cur[segs[0]]
+		if !ok {
+			return nil
+		}
+		return extractFieldValuesByPathR98(next, segs[1:])
+	default:
+		return nil
 	}
 }

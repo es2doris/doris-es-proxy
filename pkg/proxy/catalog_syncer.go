@@ -946,29 +946,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 				}
 				cs.DeleteIndexDDLLock(pd.entityKey)
 				delete(s.indices, pd.entityKey)
-				if prevIdx != nil && prevIdx.DorisTable != "" && s.tableKeyModels != nil {
-					stillUsed := false
-					for _, other := range s.indices {
-						if other != nil && other.DorisTable == prevIdx.DorisTable {
-							stillUsed = true
-							break
-						}
-					}
-					if !stillUsed {
-						delete(s.tableKeyModels, prevIdx.DorisTable)
-						s.lastBackfillCutoffByTbl.Delete(prevIdx.DorisDB + "\x00" + prevIdx.DorisTable)
-					}
-				}
-				delete(s.indexDefaultPipelines, pd.entityKey)
-				delete(s.indexFinalPipelines, pd.entityKey)
-				delete(s.indexCustomSettings, pd.entityKey)
-				delete(s.closedIndices, pd.entityKey)
-				delete(s.indexNextSeqNo, pd.entityKey)
-				delete(s.docSeqNos, pd.entityKey)
-				delete(s.docDeleted, pd.entityKey)
-				delete(s.docExtTombstones, pd.entityKey)
-				delete(s.unrefreshedDocs, pd.entityKey)
-				delete(s.indexStats, pd.entityKey)
+				s.purgeDeletedIndexStateLockedR98(pd.entityKey, prevIdx)
 				continue
 			}
 			d := pd.idxDelta
@@ -1420,6 +1398,7 @@ func (cs *CatalogSyncer) syncOnce(ctx context.Context, cb CatalogBackend) error 
 		}
 	}
 	for _, idxName := range deletedIndices {
+		s.clearDeletedIndexSeqStateR98(idxName)
 		s.purgeShardRequestCacheIndicesR63([]string{idxName})
 		s.invalidateBM25ForIndexFullR68(idxName)
 		s.mu.RLock()

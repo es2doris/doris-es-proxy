@@ -3410,7 +3410,13 @@ func (s *Server) executeRemoteReindexRound61(
 		}
 	}
 	remoteIndexPath := url.PathEscape(strings.Join(srcIndices, ","))
-	baseHost := strings.TrimRight(strings.TrimSpace(fmt.Sprintf("%v", remMap["host"])), "/")
+	rawBaseHost := strings.TrimSpace(fmt.Sprintf("%v", remMap["host"]))
+	parsedBaseURL, parseErr := url.Parse(rawBaseHost)
+	if parseErr != nil || parsedBaseURL.Host == "" || (parsedBaseURL.Scheme != "http" && parsedBaseURL.Scheme != "https") {
+		writeESError(w, http.StatusBadRequest, "illegal_argument_exception", fmt.Sprintf("invalid remote host [%s]", rawBaseHost))
+		return
+	}
+	baseHost := parsedBaseURL.Scheme + "://" + parsedBaseURL.Host
 	username, _ := remMap["username"].(string)
 	password, _ := remMap["password"].(string)
 	customHdrs, _ := remMap["headers"].(map[string]any)

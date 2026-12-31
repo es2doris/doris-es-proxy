@@ -43,7 +43,6 @@ var (
 	reNereidsScoreCallR65       = regexp.MustCompile(`(?i)\bscore\s*\(\s*\)`)
 	reNereidsOrderByR65         = regexp.MustCompile(`(?i)\bORDER\s+BY\b`)
 	reNereidsCastCoalesceR65    = regexp.MustCompile(`(?i)\bCAST\s*\(\s*COALESCE\s*\(`)
-	reLVExplodeJoinR97          = regexp.MustCompile(`(?is)\bLATERAL\s+VIEW\s+EXPLODE(?:_OUTER)?\s*\(([^)]*)\)\s*` + "`?[A-Za-z0-9_]+`?" + `\s+AS\s+` + "`?([A-Za-z0-9_]+)`?")
 	reNereidsCountOverR97       = regexp.MustCompile(`(?i)\bCOUNT\s*\(\s*\*\s*\)\s+OVER\s*\(`)
 )
 
@@ -324,19 +323,130 @@ func hasUnboundNelLateralViewBeforeInnerJoinR96(sqlStr string) bool {
 		}
 		ijAbs := searchPos + ijIdx
 		lhs := s[searchPos:ijAbs]
-		// Track aliases produced by prior LATERAL VIEWs on this LHS segment.
-		producedNel := false
-		for _, m := range reLVExplodeJoinR97.FindAllStringSubmatch(lhs, -1) {
-			arg := m[1]
-			alias := strings.ToLower(m[2])
-			if strings.Contains(strings.ToLower(arg), "`_nel`") && !producedNel {
-				return true
+		// Track aliases produced by prior LATERAL VIEWs on this LHS segment using a balanced-paren scanner.
+		producedNel := make(map[string]bool)
+		lhsUpper := asciiUpperSQLR89(lhs)
+		pos := 0
+		for pos < len(lhs) {
+			lvRel := strings.Index(lhsUpper[pos:], "LATERAL VIEW")
+			if lvRel < 0 {
+				break
 			}
-			if alias == "_nel" {
-				producedNel = true
+			cur := pos + lvRel + len("LATERAL VIEW")
+			for cur < len(lhs) && (lhs[cur] == ' ' || lhs[cur] == '\t' || lhs[cur] == '\n' || lhs[cur] == '\r') {
+				cur++
 			}
+			var fnLen int
+			if strings.HasPrefix(lhsUpper[cur:], "EXPLODE_OUTER") {
+				fnLen = len("EXPLODE_OUTER")
+			} else if strings.HasPrefix(lhsUpper[cur:], "EXPLODE") {
+				fnLen = len("EXPLODE")
+			} else {
+				pos = cur
+				continue
+			}
+			cur += fnLen
+			for cur < len(lhs) && (lhs[cur] == ' ' || lhs[cur] == '\t' || lhs[cur] == '\n' || lhs[cur] == '\r') {
+				cur++
+			}
+			if cur >= len(lhs) || lhs[cur] != '(' {
+				pos = cur
+				continue
+			}
+			closeIdx := memFindMatchingParen(lhs, cur)
+			if closeIdx < 0 {
+				break
+			}
+			arg := lhs[cur+1 : closeIdx]
+			after := closeIdx + 1
+			// Skip whitespace and table alias
+			for after < len(lhs) && (lhs[after] == ' ' || lhs[after] == '\t' || lhs[after] == '\n' || lhs[after] == '\r') {
+				after++
+			}
+			if after < len(lhs) && lhs[after] == '`' {
+				endTick := strings.IndexByte(lhs[after+1:], '`')
+				if endTick >= 0 {
+					after = after + 1 + endTick + 1
+				}
+			} else {
+				for after < len(lhs) && (lhs[after] == '_' || (lhs[after] >= 'a' && lhs[after] <= 'z') || (lhs[after] >= 'A' && lhs[after] <= 'Z') || (lhs[after] >= '0' && lhs[after] <= '9')) {
+					after++
+				}
+			}
+			for after < len(lhs) && (lhs[after] == ' ' || lhs[after] == '\t' || lhs[after] == '\n' || lhs[after] == '\r') {
+				after++
+			}
+			alias := ""
+			if strings.HasPrefix(lhsUpper[after:], "AS") && after+2 < len(lhs) && (lhs[after+2] == ' ' || lhs[after+2] == '\t' || lhs[after+2] == '\n' || lhs[after+2] == '\r' || lhs[after+2] == '`') {
+				after += 2
+				for after < len(lhs) && (lhs[after] == ' ' || lhs[after] == '\t' || lhs[after] == '\n' || lhs[after] == '\r') {
+					after++
+				}
+				if after < len(lhs) && lhs[after] == '`' {
+					if endTick := strings.IndexByte(lhs[after+1:], '`'); endTick >= 0 {
+						alias = strings.ToLower(lhs[after+1 : after+1+endTick])
+						after = after + 1 + endTick + 1
+					}
+				} else {
+					aStart := after
+					for after < len(lhs) && (lhs[after] == '_' || (lhs[after] >= 'a' && lhs[after] <= 'z') || (lhs[after] >= 'A' && lhs[after] <= 'Z') || (lhs[after] >= '0' && lhs[after] <= '9')) {
+						after++
+					}
+					alias = strings.ToLower(lhs[aStart:after])
+				}
+			}
+			argLower := strings.ToLower(arg)
+			for idxArg := 0; idxArg < len(argLower); {
+				nPos := strings.Index(argLower[idxArg:], "_nel")
+				if nPos < 0 {
+					break
+				}
+				nAbs := idxArg + nPos
+				prevOK := nAbs == 0 || (!isSQLIdentCharR98(argLower[nAbs-1]))
+				nEnd := nAbs + len("_nel")
+				if nEnd < len(argLower) && argLower[nEnd] == '_' {
+					j := nEnd + 1
+					for j < len(argLower) && argLower[j] >= '0' && argLower[j] <= '9' {
+						j++
+					}
+					if j > nEnd+1 {
+						nEnd = j
+					}
+				}
+				nextOK := nEnd >= len(argLower) || !isSQLIdentCharR98(argLower[nEnd])
+				if prevOK && nextOK {
+					refAlias := argLower[nAbs:nEnd]
+					if !producedNel[refAlias] {
+						return true
+					}
+				}
+				idxArg = nEnd
+			}
+			if isNelAliasR98(alias) {
+				producedNel[alias] = true
+			}
+			pos = after
 		}
 		searchPos = ijAbs + len("INNER JOIN")
+	}
+	return false
+}
+
+func isSQLIdentCharR98(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func isNelAliasR98(alias string) bool {
+	if alias == "_nel" {
+		return true
+	}
+	if strings.HasPrefix(alias, "_nel_") && len(alias) > len("_nel_") {
+		for i := len("_nel_"); i < len(alias); i++ {
+			if alias[i] < '0' || alias[i] > '9' {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -2321,6 +2431,112 @@ func evalTryCastBodyR63MemMemoR85(row map[string]any, innerAll string, depth int
 			return nil
 		}
 		return coerceCastArrayOfStringR62Mem(v)
+	case "ARRAY<BIGINT>", "ARRAY<INT>", "ARRAY<INTEGER>", "ARRAY<LARGEINT>":
+		parseIntElem := func(el any) (int64, bool) {
+			switch ev := el.(type) {
+			case int:
+				return int64(ev), true
+			case int64:
+				return ev, true
+			case uint64:
+				if ev <= math.MaxInt64 {
+					return int64(ev), true
+				}
+				return 0, false
+			case float64:
+				if math.IsNaN(ev) || math.IsInf(ev, 0) {
+					return 0, false
+				}
+				return int64(ev), true
+			case json.Number:
+				if iv, err := ev.Int64(); err == nil {
+					return iv, true
+				}
+				if fv, err := ev.Float64(); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+					return int64(fv), true
+				}
+				return 0, false
+			case string:
+				tr := strings.TrimSpace(ev)
+				if iv, err := strconv.ParseInt(tr, 10, 64); err == nil {
+					return iv, true
+				}
+				if fv, err := strconv.ParseFloat(tr, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) && fv == math.Trunc(fv) {
+					return int64(fv), true
+				}
+				return 0, false
+			default:
+				return 0, false
+			}
+		}
+		switch tv := v.(type) {
+		case []int64:
+			if len(tv) == 0 {
+				return nil
+			}
+			return tv
+		case []string:
+			out := make([]int64, 0, len(tv))
+			for _, el := range tv {
+				if iv, ok := parseIntElem(el); ok {
+					out = append(out, iv)
+				} else {
+					return nil
+				}
+			}
+			if len(out) == 0 {
+				return nil
+			}
+			return out
+		case []any:
+			out := make([]int64, 0, len(tv))
+			for _, el := range tv {
+				if iv, ok := parseIntElem(el); ok {
+					out = append(out, iv)
+				} else {
+					return nil
+				}
+			}
+			if len(out) == 0 {
+				return nil
+			}
+			return out
+		case []float64:
+			out := make([]int64, 0, len(tv))
+			for _, el := range tv {
+				if iv, ok := parseIntElem(el); ok {
+					out = append(out, iv)
+				} else {
+					return nil
+				}
+			}
+			if len(out) == 0 {
+				return nil
+			}
+			return out
+		case string:
+			trimmed := strings.TrimSpace(tv)
+			if !strings.HasPrefix(trimmed, "[") || !strings.HasSuffix(trimmed, "]") || !json.Valid([]byte(trimmed)) {
+				return nil
+			}
+			var arr []any
+			dec := json.NewDecoder(strings.NewReader(trimmed))
+			dec.UseNumber()
+			if err := dec.Decode(&arr); err != nil || len(arr) == 0 {
+				return nil
+			}
+			out := make([]int64, 0, len(arr))
+			for _, el := range arr {
+				if iv, ok := parseIntElem(el); ok {
+					out = append(out, iv)
+				} else {
+					return nil
+				}
+			}
+			return out
+		default:
+			return nil
+		}
 	case "ARRAY<FLOAT>", "ARRAY<DOUBLE>":
 		switch tv := v.(type) {
 		case []float64:
@@ -2328,6 +2544,19 @@ func evalTryCastBodyR63MemMemoR85(row map[string]any, innerAll string, depth int
 				return nil
 			}
 			return tv
+		case []string:
+			out := make([]float64, 0, len(tv))
+			for _, el := range tv {
+				fv, err := strconv.ParseFloat(strings.TrimSpace(el), 64)
+				if err != nil || math.IsNaN(fv) || math.IsInf(fv, 0) {
+					return nil
+				}
+				out = append(out, fv)
+			}
+			if len(out) == 0 {
+				return nil
+			}
+			return out
 		case []any:
 			out := make([]float64, 0, len(tv))
 			for _, el := range tv {

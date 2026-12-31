@@ -1135,10 +1135,53 @@ func (s *Server) matchingLegacyTemplateTypeWithSnapLockedR97(indexName string, h
 	return typeName, hasMappings
 }
 
-func (s *Server) matchingLegacyTemplateTypeLockedR61CRUD(indexName string) (typeName string, hasMappings bool) {
-	// Kept for callers that already hold s.mu; avoid acquiring st.mu while holding s.mu when possible.
-	hasMapSnap, typesSnap := s.snapshotLegacyTemplateMetaR97()
-	return s.matchingLegacyTemplateTypeWithSnapLockedR97(indexName, hasMapSnap, typesSnap)
+func (s *Server) purgeDeletedIndexStateLockedR98(indexName string, deletedIdx *schema.IndexSchema) {
+	if s == nil || indexName == "" {
+		return
+	}
+	if deletedIdx != nil && deletedIdx.DorisTable != "" && s.tableKeyModels != nil {
+		stillUsed := false
+		for _, other := range s.indices {
+			if other != nil && other.DorisTable == deletedIdx.DorisTable {
+				stillUsed = true
+				break
+			}
+		}
+		if !stillUsed {
+			delete(s.tableKeyModels, deletedIdx.DorisTable)
+			s.lastBackfillCutoffByTbl.Delete(deletedIdx.DorisDB + "\x00" + deletedIdx.DorisTable)
+		}
+	}
+	delete(s.docRouting, indexName)
+	delete(s.docRoutingOrder, indexName)
+	delete(s.docVersions, indexName)
+	delete(s.docVersionOrder, indexName)
+	delete(s.indexDefaultPipelines, indexName)
+	delete(s.indexFinalPipelines, indexName)
+	delete(s.closedIndices, indexName)
+	delete(s.indexCustomSettings, indexName)
+	delete(s.indexNextSeqNo, indexName)
+	delete(s.docSeqNos, indexName)
+	delete(s.docDeleted, indexName)
+	delete(s.docExtTombstones, indexName)
+	delete(s.unrefreshedDocs, indexName)
+	delete(s.indexStats, indexName)
+	delete(s.implicitTimestampSortEligible, indexName)
+	s.clearUnmergedOverwrittenSourcesLockedR97(indexName)
+}
+
+func (s *Server) clearDeletedIndexSeqStateR98(indexName string) {
+	if s == nil || indexName == "" {
+		return
+	}
+	s.seqStateMu.Lock()
+	if s.dirtyIndexSeqs != nil {
+		delete(s.dirtyIndexSeqs, indexName)
+	}
+	if s.lastFlushedSeqs != nil {
+		delete(s.lastFlushedSeqs, indexName)
+	}
+	s.seqStateMu.Unlock()
 }
 
 func validateTSDBSyntheticTextFieldsR61CRUD(m *esast.MappingSpec) error {
@@ -2527,33 +2570,7 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 		}
 		deletedIdx := s.indices[indexName]
 		delete(s.indices, indexName)
-		if deletedIdx != nil && deletedIdx.DorisTable != "" && s.tableKeyModels != nil {
-			stillUsed := false
-			for _, other := range s.indices {
-				if other != nil && other.DorisTable == deletedIdx.DorisTable {
-					stillUsed = true
-					break
-				}
-			}
-			if !stillUsed {
-				delete(s.tableKeyModels, deletedIdx.DorisTable)
-				s.lastBackfillCutoffByTbl.Delete(deletedIdx.DorisDB + "\x00" + deletedIdx.DorisTable)
-			}
-		}
-		delete(s.docRouting, indexName)
-		delete(s.docVersions, indexName)
-		delete(s.indexDefaultPipelines, indexName)
-		delete(s.indexFinalPipelines, indexName)
-		delete(s.closedIndices, indexName)
-		delete(s.indexCustomSettings, indexName)
-		delete(s.indexNextSeqNo, indexName)
-		delete(s.docSeqNos, indexName)
-		delete(s.docDeleted, indexName)
-		delete(s.docExtTombstones, indexName)
-		delete(s.unrefreshedDocs, indexName)
-		delete(s.indexStats, indexName)
-		delete(s.implicitTimestampSortEligible, indexName)
-		s.clearUnmergedOverwrittenSourcesLockedR97(indexName)
+		s.purgeDeletedIndexStateLockedR98(indexName, deletedIdx)
 		for alias := range s.aliases {
 			s.removeAliasTargetLocked(alias, indexName)
 			modifiedAliases[alias] = append([]string(nil), s.aliases[alias]...)
@@ -2561,6 +2578,7 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 	}
 	s.mu.Unlock()
 	for _, indexName := range targets {
+		s.clearDeletedIndexSeqStateR98(indexName)
 		s.DeleteIndexDDLLock(indexName)
 		s.invalidateBM25ForIndexFullR68(indexName)
 		s.clearTSDBIndexTombstonesR63(indexName)

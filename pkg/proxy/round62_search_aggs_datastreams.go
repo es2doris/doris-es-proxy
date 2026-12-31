@@ -1078,22 +1078,12 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		for _, idxName := range backingIndices {
-			if idx, ok := s.indices[idxName]; ok {
-				tablesToDrop = append(tablesToDrop, idx)
+			deletedIdx, ok := s.indices[idxName]
+			if ok {
+				tablesToDrop = append(tablesToDrop, deletedIdx)
 			}
 			delete(s.indices, idxName)
-			delete(s.docRouting, idxName)
-			delete(s.docVersions, idxName)
-			delete(s.indexDefaultPipelines, idxName)
-			delete(s.indexFinalPipelines, idxName)
-			delete(s.closedIndices, idxName)
-			delete(s.indexCustomSettings, idxName)
-			delete(s.indexNextSeqNo, idxName)
-			delete(s.docSeqNos, idxName)
-			delete(s.docDeleted, idxName)
-			delete(s.docExtTombstones, idxName)
-			delete(s.unrefreshedDocs, idxName)
-			delete(s.indexStats, idxName)
+			s.purgeDeletedIndexStateLockedR98(idxName, deletedIdx)
 			for alias := range s.aliases {
 				s.removeAliasTargetLocked(alias, idxName)
 				modifiedAliases[alias] = append([]string(nil), s.aliases[alias]...)
@@ -1105,6 +1095,7 @@ func (s *Server) handleDataStreamR62Search(w http.ResponseWriter, r *http.Reques
 			s.deleteDataStreamCatalog(r.Context(), k)
 		}
 		for _, idxName := range backingIndices {
+			s.clearDeletedIndexSeqStateR98(idxName)
 			s.deleteCatalogEntity(r.Context(), "index", idxName)
 		}
 		for alias, aliasTargets := range modifiedAliases {

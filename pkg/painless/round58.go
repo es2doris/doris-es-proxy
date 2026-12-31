@@ -2480,7 +2480,7 @@ func evalStringCharAtOrCodePointRound58(s string, argVal any, asCodePoint bool) 
 		}
 		return int64(c1), nil
 	}
-	return string(utf16.Decode([]uint16{c1})), nil
+	return formatJavaCharUnitRound59(c1), nil
 }
 
 func evalStringRepeatBudgetedR88(s string, argVal any, budget *evalBudget) (any, error) {

@@ -1018,7 +1018,7 @@ func TestRound79Cov_OpsSec_FeaturesAdminAndSearchRuntime(t *testing.T) {
 		t.Fatal("seed r79_rt_src failed")
 	}
 	evalDocs, srcOnlyDocs, rtErr := s.collectSourceDocsWithRuntimeForJob(
-		context.Background(),
+		withSearchExecMetaR61Search(context.Background(), &searchExecMetaR61Search{skipTargetRBAC: true}),
 		[]string{"r79_rt_src"},
 		map[string]any{"match_all": map[string]any{}},
 		map[string]esast.FieldProperty{
@@ -2805,7 +2805,8 @@ func TestRound79Cov_OpsSec_Clear500(t *testing.T) {
 			t.Fatalf("seed r79_ml_eval failed: %d %s", st, raw)
 		}
 	}
-	if _, st, _, _ := evaluateMLDataFrameWithReq(s, nil, map[string]any{
+	mlAdminReq := syntheticRequestWithPrincipalR72(context.Background(), http.MethodPost, "/_ml/data_frame/_evaluate", &securityPrincipalR67{username: "elastic", roles: []string{"superuser"}})
+	if _, st, _, _ := evaluateMLDataFrameWithReq(s, mlAdminReq, map[string]any{
 		"index": "r79_ml_eval",
 		"evaluation": map[string]any{
 			"binary_soft_classification": map[string]any{

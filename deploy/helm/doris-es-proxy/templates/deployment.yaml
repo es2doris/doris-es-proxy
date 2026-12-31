@@ -74,6 +74,9 @@ spec:
           {{- if and (eq $feHost "") (or (eq $httpEndpointTrimmed "") (eq $dsnTrimmed "")) }}
           {{- fail "doris.feHost must be non-empty when doris.httpEndpoint or doris.dsn is unset" }}
           {{- end }}
+          {{- if $dsnTrimmed }}
+          {{- $_ := include "doris-es-proxy.extractMySQLDSNPort" $dsnTrimmed }}
+          {{- end }}
           {{- if $httpEndpointTrimmed }}
           {{- $validEPCount := 0 }}
           {{- range splitList "," $httpEndpointTrimmed }}
@@ -183,6 +186,9 @@ spec:
             - "--auto-promote=true"
             {{- end }}
             {{- if gt (int .Values.doris.bulkCoalesceMs) 0 }}
+            {{- if le (int .Values.doris.bulkCoalesceBytes) 0 }}
+            {{- fail "doris.bulkCoalesceBytes must be > 0 when doris.bulkCoalesceMs > 0" }}
+            {{- end }}
             - "--bulk-coalesce-ms={{ int .Values.doris.bulkCoalesceMs }}"
             - "--bulk-coalesce-bytes={{ int .Values.doris.bulkCoalesceBytes }}"
             {{- end }}
@@ -198,11 +204,13 @@ spec:
             - {{ printf "--shadow-es-url=%s" $shadowESURL | quote }}
             {{- end }}
             {{- if .Values.tls.enabled }}
-            {{- if or (not .Values.tls.certFile) (not .Values.tls.keyFile) }}
+            {{- $tlsCertFile := trim (.Values.tls.certFile | default "") }}
+            {{- $tlsKeyFile := trim (.Values.tls.keyFile | default "") }}
+            {{- if or (not $tlsCertFile) (not $tlsKeyFile) }}
             {{- fail "tls.certFile and tls.keyFile must both be non-empty when tls.enabled=true" }}
             {{- end }}
-            - {{ printf "--tls-cert=%s" .Values.tls.certFile | quote }}
-            - {{ printf "--tls-key=%s" .Values.tls.keyFile | quote }}
+            - {{ printf "--tls-cert=%s" $tlsCertFile | quote }}
+            - {{ printf "--tls-key=%s" $tlsKeyFile | quote }}
             {{- end }}
           env:
             - name: DORIS_DSN

@@ -938,6 +938,18 @@ func (s *IndexSchema) CloneIndexSchema() *IndexSchema {
 	if s.extraCopyToKeys != nil {
 		cp.extraCopyToKeys = append([]string{}, s.extraCopyToKeys...)
 	}
+	if s.IgnoredCheckFields != nil {
+		cp.IgnoredCheckFields = make([]FieldBinding, len(s.IgnoredCheckFields))
+		for i, fb := range s.IgnoredCheckFields {
+			cp.IgnoredCheckFields[i] = cloneFieldBindingValue(fb)
+		}
+	}
+	if s.IgnoreAboveFields != nil {
+		cp.IgnoreAboveFields = make([]FieldBinding, len(s.IgnoreAboveFields))
+		for i, fb := range s.IgnoreAboveFields {
+			cp.IgnoreAboveFields[i] = cloneFieldBindingValue(fb)
+		}
+	}
 	if s.enabledFalsePaths != nil {
 		cp.enabledFalsePaths = make([][]string, len(s.enabledFalsePaths))
 		for i, p := range s.enabledFalsePaths {

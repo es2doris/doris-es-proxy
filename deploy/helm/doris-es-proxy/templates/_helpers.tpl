@@ -86,3 +86,53 @@ Usage: include "doris-es-proxy.validateHTTPURLPort" (dict "label" "shadow.esURL"
 {{- end -}}
 {{- printf "%d" $portNum -}}
 {{- end -}}
+
+{{- /*
+Validate a MySQL DSN string (if tcp(...) or unix(...) is present) and emit its numeric TCP port.
+Returns "" for unix(...) sockets and "3306" when tcp(host) omits a port or no tcp/unix clause is present.
+Usage: include "doris-es-proxy.extractMySQLDSNPort" $dsnTrimmed
+*/ -}}
+{{- define "doris-es-proxy.extractMySQLDSNPort" -}}
+{{- $raw := trim (. | default "") -}}
+{{- if contains "tcp(" $raw -}}
+{{- $afterTCP := trimPrefix "tcp(" (regexFind "tcp\\([^)]*\\)?" $raw) -}}
+{{- if not (hasSuffix ")" $afterTCP) -}}
+{{- fail (printf "doris.dsn %q has unclosed tcp(...) address" $raw) -}}
+{{- end -}}
+{{- $addr := trim (trimSuffix ")" $afterTCP) -}}
+{{- if or (empty $addr) (hasPrefix ":" $addr) (hasPrefix "[]:" $addr) (eq $addr "[]") -}}
+{{- fail (printf "doris.dsn %q has invalid empty host in tcp(...)" $raw) -}}
+{{- end -}}
+{{- if hasSuffix ":" $addr -}}
+{{- fail (printf "doris.dsn %q has empty port after ':' in tcp(...)" $raw) -}}
+{{- end -}}
+{{- if and (not (hasPrefix "[" $addr)) (gt (len (splitList ":" $addr)) 2) -}}
+{{- fail (printf "doris.dsn %q contains unbracketed IPv6 literal in tcp(...)" $raw) -}}
+{{- end -}}
+{{- $portStr := "3306" -}}
+{{- if hasPrefix "[" $addr -}}
+{{- $bracketParts := splitList "]" $addr -}}
+{{- if ne (len $bracketParts) 2 -}}
+{{- fail (printf "doris.dsn %q has malformed IPv6 literal in tcp(...)" $raw) -}}
+{{- end -}}
+{{- $afterBracket := index $bracketParts 1 -}}
+{{- if ne $afterBracket "" -}}
+{{- if not (hasPrefix ":" $afterBracket) -}}
+{{- fail (printf "doris.dsn %q has invalid IPv6 host:port in tcp(...)" $raw) -}}
+{{- end -}}
+{{- $portStr = trimPrefix ":" $afterBracket -}}
+{{- end -}}
+{{- else if contains ":" $addr -}}
+{{- $portStr = last (splitList ":" $addr) -}}
+{{- end -}}
+{{- $portNum := int $portStr -}}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" $portStr)) (lt $portNum 1) (gt $portNum 65535) -}}
+{{- fail (printf "doris.dsn %q has invalid TCP port %q (expected 1..65535)" $raw $portStr) -}}
+{{- end -}}
+{{- printf "%d" $portNum -}}
+{{- else if contains "unix(" $raw -}}
+{{- "" -}}
+{{- else -}}
+{{- "3306" -}}
+{{- end -}}
+{{- end -}}

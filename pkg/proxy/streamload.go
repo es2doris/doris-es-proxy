@@ -790,7 +790,27 @@ func (c *StreamLoadClient) isTrustedTargetHostAnyFE(feURLs []*url.URL, targetHos
 	return false
 }
 
+// FEHTTPEndpoint returns the configured Doris FE HTTP endpoint string.
+func (c *StreamLoadClient) FEHTTPEndpoint() string {
+	if c == nil {
+		return ""
+	}
+	return c.cfg.FEHTTPEndpoint
+}
+
+// PrimaryFEURL parses and returns the first configured Doris FE HTTP URL.
+func (c *StreamLoadClient) PrimaryFEURL() (*url.URL, error) {
+	if c == nil {
+		return nil, fmt.Errorf("nil stream load client")
+	}
+	return c.parseConfiguredFEURL()
+}
+
 func (c *StreamLoadClient) validateStreamLoadTargetHostAndScheme(targetURL *url.URL) (*url.URL, error) {
+	return c.validateStreamLoadTargetHostAndSchemeWithModeR98(targetURL, false)
+}
+
+func (c *StreamLoadClient) validateStreamLoadTargetHostAndSchemeWithModeR98(targetURL *url.URL, isGetLoadState bool) (*url.URL, error) {
 	if targetURL == nil {
 		return nil, fmt.Errorf("nil stream load target URL")
 	}
@@ -802,12 +822,18 @@ func (c *StreamLoadClient) validateStreamLoadTargetHostAndScheme(targetURL *url.
 	if targetScheme != "http" && targetScheme != "https" {
 		return nil, fmt.Errorf("stream load rejected unsupported scheme %q", targetURL.Scheme)
 	}
-	beScheme := c.ConfiguredBEScheme()
-	if beScheme == "" && streamLoadAnyHTTPS(feURLs) && targetScheme != "https" {
-		return nil, fmt.Errorf("stream load rejected scheme downgrade from https to %s", targetScheme)
-	}
-	if beScheme != "" && targetScheme != beScheme {
-		return nil, fmt.Errorf("stream load rejected scheme %s outside configured --doris-be-scheme %s", targetScheme, beScheme)
+	if isGetLoadState {
+		if streamLoadAnyHTTPS(feURLs) && targetScheme != "https" {
+			return nil, fmt.Errorf("get_load_state rejected scheme downgrade from https to %s", targetScheme)
+		}
+	} else {
+		beScheme := c.ConfiguredBEScheme()
+		if beScheme == "" && streamLoadAnyHTTPS(feURLs) && targetScheme != "https" {
+			return nil, fmt.Errorf("stream load rejected scheme downgrade from https to %s", targetScheme)
+		}
+		if beScheme != "" && targetScheme != beScheme {
+			return nil, fmt.Errorf("stream load rejected scheme %s outside configured --doris-be-scheme %s", targetScheme, beScheme)
+		}
 	}
 	if targetURL.User != nil {
 		return nil, fmt.Errorf("stream load rejected embedded userinfo in target URL")
@@ -892,14 +918,14 @@ func (c *StreamLoadClient) checkStreamLoadRedirect(req *http.Request, via []*htt
 	if len(via) > 0 && req.URL != nil && req.URL.User != nil && c.matchesConfiguredRedirectUserinfo(req.URL.User) {
 		req.URL.User = nil
 	}
-	_, err := c.validateStreamLoadTargetHostAndScheme(req.URL)
+	isSameGetLoadState := len(via) > 0 && via[0].URL != nil &&
+		isValidGetLoadStatePathR71(via[0].URL.Path) &&
+		req.URL.Path == via[0].URL.Path
+	_, err := c.validateStreamLoadTargetHostAndSchemeWithModeR98(req.URL, isSameGetLoadState)
 	if err != nil {
 		req.Header.Del("Authorization")
 		return err
 	}
-	isSameGetLoadState := len(via) > 0 && via[0].URL != nil &&
-		isValidGetLoadStatePathR71(via[0].URL.Path) &&
-		req.URL.Path == via[0].URL.Path
 	if !isSameGetLoadState && (!isValidStreamLoadPath(req.URL.Path) || (len(via) > 0 && via[0].URL != nil && req.URL.Path != via[0].URL.Path)) {
 		req.Header.Del("Authorization")
 		return fmt.Errorf("stream load rejected non-stream-load redirect path %q", req.URL.Path)
