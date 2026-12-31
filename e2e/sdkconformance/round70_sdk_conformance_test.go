@@ -98,15 +98,15 @@ func runRound70SDKConformanceSubtests(
 			defer cancel()
 			_, _ = typedClient.Ccr.Unfollow(r70CcrIdx).Do(cleanCtx)
 			_, _ = typedClient.Ccr.DeleteAutoFollowPattern(r70CcrPat).Do(cleanCtx)
-			_, _ = typedClient.Rollup.StopJob(r70RuID).Do(cleanCtx)
-			_, _ = typedClient.Rollup.DeleteJob(r70RuID).Do(cleanCtx)
+			_, _ = typedClient.Rollup.StopJob(r70RuID).Do(cleanCtx)   //nolint:staticcheck // intentionally testing deprecated ES 8.x API
+			_, _ = typedClient.Rollup.DeleteJob(r70RuID).Do(cleanCtx) //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			_, _ = typedClient.Transform.DeleteTransform(r70TfID).Force(true).Do(cleanCtx)
 			_, _ = typedClient.Inference.Delete(r70InfID).Do(cleanCtx)
 			_, _ = typedClient.Indices.DeleteDataStream(r70DsName).Do(cleanCtx)
 			_, _ = typedClient.Indices.DeleteDataStream(r70MigStream).Do(cleanCtx)
 			_, _ = typedClient.Indices.DeleteIndexTemplate(r70MigTpl).Do(cleanCtx)
 			_, _ = typedClient.Indices.DeleteIndexTemplate(r70DsTpl).Do(cleanCtx)
-			_, _ = typedClient.Indices.DeleteTemplate(r70LegTpl).Do(cleanCtx)
+			_, _ = typedClient.Indices.DeleteTemplate(r70LegTpl).Do(cleanCtx) //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			_, _ = typedClient.Indices.PutSettings().Indices(r70BlkIdx).
 				Raw(strings.NewReader(`{"index.blocks.write":null}`)).Do(cleanCtx)
 			_, _ = typedClient.Snapshot.Delete(r70Repo, r70SnapClone).Do(cleanCtx)
@@ -337,13 +337,13 @@ func runRound70SDKConformanceSubtests(
 			t.Fatalf("Indices.AddBlock failed: %v", err)
 		}
 		mark("Indices.AddBlock")
-		if _, err := typedClient.Indices.Unfreeze(r70BlkIdx).Do(ctx); err != nil {
+		if _, err := typedClient.Indices.Unfreeze(r70BlkIdx).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Indices.Unfreeze failed: %v", err)
 		}
 		mark("Indices.Unfreeze")
 
-		if _, err := typedClient.Indices.PutTemplate(r70LegTpl).
-			Raw(strings.NewReader(`{"index_patterns":["r70-leg-*"],"settings":{"number_of_shards":1}}`)).Do(ctx); err != nil {
+		if _, err := typedClient.Indices.PutTemplate(r70LegTpl). //nolint:staticcheck // intentionally testing deprecated ES 8.x API
+										Raw(strings.NewReader(`{"index_patterns":["r70-leg-*"],"settings":{"number_of_shards":1}}`)).Do(ctx); err != nil {
 			t.Fatalf("Indices.PutTemplate failed: %v", err)
 		}
 		mark("Indices.PutTemplate")
@@ -351,11 +351,11 @@ func runRound70SDKConformanceSubtests(
 			t.Fatalf("Indices.ExistsTemplate failed: ok=%v err=%v", okTpl, err)
 		}
 		mark("Indices.ExistsTemplate")
-		if _, err := typedClient.Indices.GetTemplate().Name(r70LegTpl).Do(ctx); err != nil {
+		if _, err := typedClient.Indices.GetTemplate().Name(r70LegTpl).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Indices.GetTemplate failed: %v", err)
 		}
 		mark("Indices.GetTemplate")
-		if _, err := typedClient.Indices.DeleteTemplate(r70LegTpl).Do(ctx); err != nil {
+		if _, err := typedClient.Indices.DeleteTemplate(r70LegTpl).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Indices.DeleteTemplate failed: %v", err)
 		}
 		mark("Indices.DeleteTemplate")
@@ -557,35 +557,35 @@ func runRound70SDKConformanceSubtests(
 			},
 			"metrics": [{"field": "amount", "metrics": ["sum", "min", "max", "avg", "value_count"]}]
 		}`, r70RuSrc, r70RuDst)
-		if _, err := typedClient.Rollup.PutJob(r70RuID).Raw(strings.NewReader(ruBody)).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.PutJob(r70RuID).Raw(strings.NewReader(ruBody)).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.PutJob failed: %v", err)
 		}
 		mark("Rollup.PutJob")
-		if _, err := typedClient.Rollup.GetJobs().Id(r70RuID).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.GetJobs().Id(r70RuID).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.GetJobs failed: %v", err)
 		}
 		mark("Rollup.GetJobs")
-		if _, err := typedClient.Rollup.StartJob(r70RuID).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.StartJob(r70RuID).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.StartJob failed: %v", err)
 		}
 		mark("Rollup.StartJob")
-		if _, err := typedClient.Rollup.GetRollupCaps().Id(r70RuSrc).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.GetRollupCaps().Id(r70RuSrc).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.GetRollupCaps failed: %v", err)
 		}
 		mark("Rollup.GetRollupCaps")
-		if _, err := typedClient.Rollup.GetRollupIndexCaps(r70RuDst).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.GetRollupIndexCaps(r70RuDst).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.GetRollupIndexCaps failed: %v", err)
 		}
 		mark("Rollup.GetRollupIndexCaps")
-		if _, err := typedClient.Rollup.RollupSearch(r70RuDst).Raw(strings.NewReader(`{"size":0,"aggs":{"by_cat":{"terms":{"field":"category"}}}}`)).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.RollupSearch(r70RuDst).Raw(strings.NewReader(`{"size":0,"aggs":{"by_cat":{"terms":{"field":"category"}}}}`)).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.RollupSearch failed: %v", err)
 		}
 		mark("Rollup.RollupSearch")
-		if _, err := typedClient.Rollup.StopJob(r70RuID).WaitForCompletion(true).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.StopJob(r70RuID).WaitForCompletion(true).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.StopJob failed: %v", err)
 		}
 		mark("Rollup.StopJob")
-		if _, err := typedClient.Rollup.DeleteJob(r70RuID).Do(ctx); err != nil {
+		if _, err := typedClient.Rollup.DeleteJob(r70RuID).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Rollup.DeleteJob failed: %v", err)
 		}
 		mark("Rollup.DeleteJob")
@@ -981,7 +981,7 @@ func runRound70SDKConformanceSubtests(
 			t.Fatalf("Ml.OpenJob failed: %v", err)
 		}
 		mark("Ml.OpenJob")
-		if _, err := typedClient.Ml.PostData(jobID).Raw(strings.NewReader(`{"@timestamp":1700000000000,"value":42}`)).Do(ctx); err != nil {
+		if _, err := typedClient.Ml.PostData(jobID).Raw(strings.NewReader(`{"@timestamp":1700000000000,"value":42}`)).Do(ctx); err != nil { //nolint:staticcheck // intentionally testing deprecated ES 8.x API
 			t.Fatalf("Ml.PostData failed: %v", err)
 		}
 		mark("Ml.PostData")

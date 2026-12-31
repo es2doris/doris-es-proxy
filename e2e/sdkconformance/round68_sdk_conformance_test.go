@@ -789,8 +789,8 @@ func runRound68SDKConformanceSubtests(
 			Document(map[string]any{"label": "near", "vec": []float32{1.0, 0.0, 0.0}}).Do(ctx); err != nil {
 			t.Fatalf("Index(%s) failed: %v", r68KnnIdx, err)
 		}
-		if _, err := typedClient.KnnSearch(r68KnnIdx).
-			Raw(strings.NewReader(`{"knn":{"field":"vec","query_vector":[1.0,0.0,0.0],"k":1,"num_candidates":2}}`)).Do(ctx); err != nil {
+		if _, err := typedClient.KnnSearch(r68KnnIdx). //nolint:staticcheck // intentionally testing deprecated ES 8.x API
+								Raw(strings.NewReader(`{"knn":{"field":"vec","query_vector":[1.0,0.0,0.0],"k":1,"num_candidates":2}}`)).Do(ctx); err != nil {
 			t.Fatalf("KnnSearch failed: %v", err)
 		}
 		mark("KnnSearch")

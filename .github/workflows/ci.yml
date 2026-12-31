@@ -47,7 +47,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
 
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o doris-es-proxy ./cmd/doris-es-proxy
@@ -76,7 +76,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
 
       - name: Merged coverage gate (>= 98.5%)
         run: |
@@ -116,7 +116,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
           cache-dependency-path: |
             go.sum
             e2e/sdkconformance/go.sum
@@ -181,7 +181,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
           cache-dependency-path: |
             go.sum
             e2e/sdkconformance/go.sum
@@ -212,7 +212,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
 
       - name: Verify repository version consistency
         run: bash scripts/check-version-parity.sh
@@ -275,7 +275,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
           cache-dependency-path: |
             go.sum
             e2e/sdkconformance/go.sum

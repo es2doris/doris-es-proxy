@@ -156,7 +156,7 @@ func TestTranspileOpenMetadataSearchAndFacetAggregations(t *testing.T) {
 		"`f__name` MATCH_ALL 'orders'",
 		"`f__displayName` MATCH_ALL 'orders'",
 		"array_contains(`n__columns__name`, 'user_id') AND array_contains(`n__columns__dataType`, 'INT')",
-		`array_exists(_el -> (json_extract_string(_el, '$."name"') = 'user_id') AND (json_extract_string(_el, '$."dataType"') = 'INT'), ` + "`n__columns`" + `)`,
+		`array_exists(_el -> ((json_extract_string(_el, '$."name"') = 'user_id' OR json_extract_string(_el, '$."name"') LIKE '%"user\\_id"%')) AND ((json_extract_string(_el, '$."dataType"') = 'INT' OR json_extract_string(_el, '$."dataType"') LIKE '%"INT"%')), ` + "`n__columns`" + `)`,
 		"array_contains(`f__tags__tagFQN`, 'PII.Sensitive')",
 		"`f__serviceType` IN ('BigQuery', 'Snowflake')",
 		"LOG10(GREATEST(1e-300, 1.0 + (0.0500 * COALESCE(`f__usageSummary__weeklyStats__count`, 0.0000))))",

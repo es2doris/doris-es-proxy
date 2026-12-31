@@ -42,6 +42,12 @@ func TestLiveApacheDoris_Round97_NestedMultiValuedAndDepth2Scalar(t *testing.T) 
 	if st, raw := doReq(http.MethodPost, "/"+idx+"/_search", `{"query":{"nested":{"path":"items","query":{"bool":{"filter":[{"term":{"items.tags":"b"}},{"term":{"items.meta.tier":"gold"}}]}}}}}`); st != http.StatusOK || !strings.Contains(raw, `"_id":"1"`) {
 		t.Fatalf("nested multi-valued query failed: %d %s", st, raw)
 	}
+	if st, raw := doReq(http.MethodPost, "/"+idx+"/_search", `{"query":{"nested":{"path":"items","query":{"bool":{"filter":[{"prefix":{"items.meta.tier":"go"}},{"range":{"items.meta.score":{"gte":8,"lte":12}}}]}}}}}`); st != http.StatusOK || !strings.Contains(raw, `"_id":"1"`) {
+		t.Fatalf("nested depth-2 scalar prefix+range query failed: %d %s", st, raw)
+	}
+	if st, raw := doReq(http.MethodPost, "/"+idx+"/_search", `{"size":0,"aggs":{"items":{"nested":{"path":"items"},"aggs":{"tiers":{"terms":{"field":"items.meta.tier"},"aggs":{"avg_score":{"avg":{"field":"items.meta.score"}}}}}}}}`); st != http.StatusOK || !strings.Contains(raw, `"key":"gold"`) || !strings.Contains(raw, `"value":10`) || !strings.Contains(raw, `"key":"silver"`) || !strings.Contains(raw, `"value":5`) {
+		t.Fatalf("nested depth-2 scalar terms+avg agg failed: %d %s", st, raw)
+	}
 }
 
 func TestLiveApacheDoris_Round97_FunctionScoreAvgAndRankFeatureGuarded(t *testing.T) {

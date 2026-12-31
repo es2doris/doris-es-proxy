@@ -5550,48 +5550,48 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 	case schema.StorageNestedSubfield:
 		if nctx != nil && nctx.nestedPath == b.NestedPath {
 			relPath := t.nestedRelativeJSONPath(field, true, b.NestedPath)
-			if b.IsMultiValued {
-				extracted := fmt.Sprintf("json_extract_string(%s, %s)", nctx.elemVar, quoteStr(relPath))
-				rawLit := quoteStr(fmt.Sprintf("%v", val))
-				_, isStr := val.(string)
-				if isStr || b.DorisType == schema.DorisString {
-					valStr := fmt.Sprintf("%v", val)
-					strVal := `"` + valStr + `"`
-					likePat := quoteStr("%" + escapeLikeLiteral(strVal) + "%")
-					if _, numErr := strconv.ParseFloat(strings.TrimSpace(valStr), 64); numErr == nil {
-						escVal := escapeLikeLiteral(valStr)
-						p1 := quoteStr("[" + escVal + "]")
-						p2 := quoteStr("[" + escVal + ",%")
-						p3 := quoteStr("%," + escVal + ",%")
-						p4 := quoteStr("%," + escVal + "]")
-						if caseInsensitive || effLower {
-							return fmt.Sprintf("(lower(%s) = lower(%s) OR lower(%s) LIKE lower(%s) OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
-								extracted, rawLit, extracted, likePat, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
-						}
-						return fmt.Sprintf("(%s = %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
-							extracted, rawLit, extracted, likePat, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
-					}
-					if caseInsensitive || effLower {
-						return fmt.Sprintf("(lower(%s) = lower(%s) OR lower(%s) LIKE lower(%s))", extracted, rawLit, extracted, likePat)
-					}
-					return fmt.Sprintf("(%s = %s OR %s LIKE %s)", extracted, rawLit, extracted, likePat)
-				}
+			extracted := fmt.Sprintf("json_extract_string(%s, %s)", nctx.elemVar, quoteStr(relPath))
+			rawLit := quoteStr(fmt.Sprintf("%v", val))
+			if effDT == schema.DorisDouble && !caseInsensitive && !effLower {
+				col := t.sqlTypedColumnRef(field, val, true, nctx)
 				escVal := escapeLikeLiteral(fmt.Sprintf("%v", val))
 				p1 := quoteStr("[" + escVal + "]")
 				p2 := quoteStr("[" + escVal + ",%")
 				p3 := quoteStr("%," + escVal + ",%")
 				p4 := quoteStr("%," + escVal + "]")
 				return fmt.Sprintf("(%s = %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
-					extracted, rawLit, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
+					col, lit, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
 			}
-			if effDT == schema.DorisDouble && !caseInsensitive && !effLower {
-				col := t.sqlTypedColumnRef(field, val, true, nctx)
-				return fmt.Sprintf("%s = %s", col, lit)
+			_, isStr := val.(string)
+			if isStr || b.DorisType == schema.DorisString {
+				valStr := fmt.Sprintf("%v", val)
+				strVal := `"` + valStr + `"`
+				likePat := quoteStr("%" + escapeLikeLiteral(strVal) + "%")
+				if _, numErr := strconv.ParseFloat(strings.TrimSpace(valStr), 64); numErr == nil {
+					escVal := escapeLikeLiteral(valStr)
+					p1 := quoteStr("[" + escVal + "]")
+					p2 := quoteStr("[" + escVal + ",%")
+					p3 := quoteStr("%," + escVal + ",%")
+					p4 := quoteStr("%," + escVal + "]")
+					if caseInsensitive || effLower {
+						return fmt.Sprintf("(lower(%s) = lower(%s) OR lower(%s) LIKE lower(%s) OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
+							extracted, rawLit, extracted, likePat, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
+					}
+					return fmt.Sprintf("(%s = %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
+						extracted, rawLit, extracted, likePat, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
+				}
+				if caseInsensitive || effLower {
+					return fmt.Sprintf("(lower(%s) = lower(%s) OR lower(%s) LIKE lower(%s))", extracted, rawLit, extracted, likePat)
+				}
+				return fmt.Sprintf("(%s = %s OR %s LIKE %s)", extracted, rawLit, extracted, likePat)
 			}
-			if caseInsensitive || effLower {
-				return fmt.Sprintf("lower(json_extract_string(%s, %s)) = lower(%s)", nctx.elemVar, quoteStr(relPath), quoteStr(fmt.Sprintf("%v", val)))
-			}
-			return fmt.Sprintf("json_extract_string(%s, %s) = %s", nctx.elemVar, quoteStr(relPath), quoteStr(fmt.Sprintf("%v", val)))
+			escVal := escapeLikeLiteral(fmt.Sprintf("%v", val))
+			p1 := quoteStr("[" + escVal + "]")
+			p2 := quoteStr("[" + escVal + ",%")
+			p3 := quoteStr("%," + escVal + ",%")
+			p4 := quoteStr("%," + escVal + "]")
+			return fmt.Sprintf("(%s = %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s OR %s LIKE %s)",
+				extracted, rawLit, extracted, p1, extracted, p2, extracted, p3, extracted, p4)
 		}
 		if b.PrefilterArrayCol != "" {
 			arrCol := b.EffectiveArrayColumn(true)
