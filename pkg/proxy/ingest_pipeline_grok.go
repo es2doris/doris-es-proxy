@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/es2doris/doris-es-proxy/pkg/painless"
@@ -1190,6 +1191,61 @@ func normalizeGrokFieldName(fieldName string) string {
 	return strings.Trim(s, ".")
 }
 
+const maxGrokCompileCacheEntriesR97 = 256
+
+type compiledGrokResultR97 struct {
+	re            *regexp.Regexp
+	groupKeyMap   map[string]string
+	groupTypes    map[string]string
+	groupPatNames map[string]string
+}
+
+var (
+	grokCompileCacheMuR97    sync.Mutex
+	grokCompileCacheMapR97   = make(map[string]compiledGrokResultR97)
+	grokCompileCacheOrderR97 []string
+)
+
+func canonicalGrokCustomDefsKeyR97(customDefs map[string]any) string {
+	if len(customDefs) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(customDefs))
+	for k, v := range customDefs {
+		if sv, ok := v.(string); ok && sv != "" {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		sv, _ := customDefs[k].(string)
+		b.WriteString(strconv.Itoa(len(k)))
+		b.WriteByte(':')
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(strconv.Itoa(len(sv)))
+		b.WriteByte(':')
+		b.WriteString(sv)
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+func cloneStringMapR97(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return map[string]string{}
+	}
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
 func compileGrokRegex(pat string, customDefs map[string]any) (*regexp.Regexp, map[string]string, map[string]string, error) {
 	re, groupKeyMap, groupTypes, _, err := compileGrokRegexWithMetaR65(pat, customDefs)
 	return re, groupKeyMap, groupTypes, err
@@ -1198,6 +1254,15 @@ func compileGrokRegex(pat string, customDefs map[string]any) (*regexp.Regexp, ma
 func compileGrokRegexWithMetaR65(pat string, customDefs map[string]any) (*regexp.Regexp, map[string]string, map[string]string, map[string]string, error) {
 	if len(pat) > maxRegexPatternLen {
 		return nil, nil, nil, nil, fmt.Errorf("illegal_argument_exception: grok pattern length [%d] exceeds maximum [%d]", len(pat), maxRegexPatternLen)
+	}
+	cacheKey := pat + "\x00" + canonicalGrokCustomDefsKeyR97(customDefs)
+	if len(cacheKey) <= maxExpandedGrokRegexLen {
+		grokCompileCacheMuR97.Lock()
+		if cached, ok := grokCompileCacheMapR97[cacheKey]; ok {
+			grokCompileCacheMuR97.Unlock()
+			return cached.re, cloneStringMapR97(cached.groupKeyMap), cloneStringMapR97(cached.groupTypes), cloneStringMapR97(cached.groupPatNames), nil
+		}
+		grokCompileCacheMuR97.Unlock()
 	}
 	groupKeyMap := make(map[string]string)
 	groupTypes := make(map[string]string)
@@ -1297,6 +1362,30 @@ func compileGrokRegexWithMetaR65(pat string, customDefs map[string]any) (*regexp
 	}
 	if err != nil {
 		return nil, nil, nil, nil, err
+	}
+	if len(cacheKey) <= maxExpandedGrokRegexLen && len(expanded) <= maxExpandedGrokRegexLen {
+		grokCompileCacheMuR97.Lock()
+		if _, exists := grokCompileCacheMapR97[cacheKey]; !exists {
+			if len(grokCompileCacheOrderR97) >= maxGrokCompileCacheEntriesR97 {
+				evict := grokCompileCacheOrderR97[0]
+				grokCompileCacheOrderR97[0] = ""
+				grokCompileCacheOrderR97 = grokCompileCacheOrderR97[1:]
+				delete(grokCompileCacheMapR97, evict)
+				if cap(grokCompileCacheOrderR97) > 2*len(grokCompileCacheOrderR97) && len(grokCompileCacheOrderR97) > 0 {
+					comp := make([]string, len(grokCompileCacheOrderR97))
+					copy(comp, grokCompileCacheOrderR97)
+					grokCompileCacheOrderR97 = comp
+				}
+			}
+			grokCompileCacheMapR97[cacheKey] = compiledGrokResultR97{
+				re:            re,
+				groupKeyMap:   cloneStringMapR97(groupKeyMap),
+				groupTypes:    cloneStringMapR97(groupTypes),
+				groupPatNames: cloneStringMapR97(groupPatNames),
+			}
+			grokCompileCacheOrderR97 = append(grokCompileCacheOrderR97, cacheKey)
+		}
+		grokCompileCacheMuR97.Unlock()
 	}
 	return re, groupKeyMap, groupTypes, groupPatNames, nil
 }

@@ -506,7 +506,8 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 				}
 				col := t.sqlColumnRef(field, true, nctx)
 				if nctx != nil && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath && b.IsMultiValued && !nctx.inLambda {
-					arrPred := fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND _x REGEXP %s, TRY_CAST(%s AS ARRAY<STRING>))", quoteStr(pat), col)
+					relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+					arrPred := fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND _x REGEXP %s, %s)", quoteStr(pat), sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 					return arrPred, arrPred, false
 				}
 				qPat := quoteStr(pat)
@@ -554,7 +555,8 @@ func (t *Transpiler) compileQueryInner(q *esast.Query, scoring bool, nctx *neste
 				}
 			}
 			if nctx != nil && b.Kind == schema.StorageNestedSubfield && nctx.nestedPath == b.NestedPath && b.IsMultiValued && !nctx.inLambda {
-				arrPred := fmt.Sprintf("array_exists(_x -> %s, TRY_CAST(%s AS ARRAY<STRING>))", compiledRE.ArrayElemSQL("_x"), col)
+				relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+				arrPred := fmt.Sprintf("array_exists(_x -> %s, %s)", compiledRE.ArrayElemSQL("_x"), sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 				return arrPred, arrPred, false
 			}
 			isTokenizedText := b.DorisType == schema.DorisString && (schema.IsTextLikeESType(b.ESType) || field == "_all_text")
@@ -3981,6 +3983,8 @@ func (t *Transpiler) compileScriptScore(ss *esast.ScriptScoreQuery, scoring bool
 	}
 	if !scoring {
 		scoreSQL = "1.0"
+	} else if safeWhereSQL != "" && safeWhereSQL != "TRUE" && !containsSQLSubqueryR80(safeWhereSQL) {
+		scoreSQL = fmt.Sprintf("(CASE WHEN %s THEN %s ELSE 0.0 END)", safeWhereSQL, scoreSQL)
 	}
 	return CompiledQuery{
 		WhereSQL:          whereSQL,
@@ -4583,6 +4587,9 @@ func (t *Transpiler) compileFunctionScore(fs *esast.FunctionScoreQuery, nctx *ne
 			base.WhereSQL = fmt.Sprintf("(%s) AND %s", base.WhereSQL, minCond)
 			base.SafeWhereSQL = fmt.Sprintf("(%s) AND %s", base.EffectiveSafeWhere(), minCond)
 		}
+		if safeW := base.EffectiveSafeWhere(); safeW != "" && safeW != "TRUE" && !containsSQLSubqueryR80(safeW) {
+			base.ScoreSQL = fmt.Sprintf("(CASE WHEN %s THEN %s ELSE 0.0 END)", safeW, base.ScoreSQL)
+		}
 		return base
 	}
 	scoreMode := strings.ToLower(fs.ScoreMode)
@@ -4592,12 +4599,18 @@ func (t *Transpiler) compileFunctionScore(fs *esast.FunctionScoreQuery, nctx *ne
 	var filterCondExprs []string
 	var activeFilterConds []string
 	var domainSentinelConds []string
+	var avgWeights []float64
 	hasUnfilteredFunc := false
 	for _, fn := range funcs {
 		weight := 1.0
 		if fn.Weight != nil {
 			weight = *fn.Weight
 		}
+		avgWeight := 1.0
+		if fn.Weight != nil {
+			avgWeight = *fn.Weight
+		}
+		avgWeights = append(avgWeights, avgWeight)
 		if weight < 0 && t.searchErr == nil {
 			t.searchErr = fmt.Errorf("illegal_argument_exception: weight in function_score must be non-negative, got [%v]", weight)
 		}
@@ -4742,20 +4755,27 @@ func (t *Transpiler) compileFunctionScore(fs *esast.FunctionScoreQuery, nctx *ne
 	case "sum":
 		combinedFuncs = strings.Join(funcExprs, " + ")
 	case "avg":
-		if len(funcExprs) == 1 {
-			combinedFuncs = funcExprs[0]
-		} else if len(activeFilterConds) > 0 {
-			var countTerms []string
-			for _, fc := range filterCondExprs {
-				if fc == "" {
-					countTerms = append(countTerms, "1.0")
-				} else {
-					countTerms = append(countTerms, fmt.Sprintf("(CASE WHEN %s THEN 1.0 ELSE 0.0 END)", fc))
-				}
+		var weightTerms []string
+		totalStaticWeight := 0.0
+		for i, fc := range filterCondExprs {
+			wStr := strconv.FormatFloat(avgWeights[i], 'f', -1, 64)
+			if fc == "" {
+				weightTerms = append(weightTerms, wStr)
+				totalStaticWeight += avgWeights[i]
+			} else {
+				weightTerms = append(weightTerms, fmt.Sprintf("(CASE WHEN %s THEN %s ELSE 0.0 END)", fc, wStr))
 			}
-			combinedFuncs = fmt.Sprintf("((%s) / GREATEST(1.0, %s))", strings.Join(funcExprs, " + "), strings.Join(countTerms, " + "))
+		}
+		if len(activeFilterConds) > 0 {
+			weightSumExpr := strings.Join(weightTerms, " + ")
+			numSumExpr := strings.Join(funcExprs, " + ")
+			combinedFuncs = fmt.Sprintf("(CASE WHEN (%s) > 0 THEN (%s) / (%s) ELSE 0.0 END)", weightSumExpr, numSumExpr, weightSumExpr)
+		} else if len(funcExprs) == 1 && avgWeights[0] == 1.0 {
+			combinedFuncs = funcExprs[0]
+		} else if totalStaticWeight > 0 {
+			combinedFuncs = fmt.Sprintf("((%s) / %s)", strings.Join(funcExprs, " + "), strconv.FormatFloat(totalStaticWeight, 'f', -1, 64))
 		} else {
-			combinedFuncs = fmt.Sprintf("((%s) / %d.0)", strings.Join(funcExprs, " + "), len(funcExprs))
+			combinedFuncs = "0.0"
 		}
 	case "max":
 		if len(funcExprs) == 1 && !hasUnfilteredFunc {
@@ -4846,6 +4866,9 @@ func (t *Transpiler) compileFunctionScore(fs *esast.FunctionScoreQuery, nctx *ne
 		} else {
 			safeWhereSQL = fmt.Sprintf("(%s AND %s)", safeWhereSQL, minScoreCond)
 		}
+	}
+	if safeWhereSQL != "" && safeWhereSQL != "TRUE" && !containsSQLSubqueryR80(safeWhereSQL) {
+		finalScore = fmt.Sprintf("(CASE WHEN %s THEN %s ELSE 0.0 END)", safeWhereSQL, finalScore)
 	}
 	return CompiledQuery{
 		WhereSQL:          whereSQL,
@@ -5294,8 +5317,9 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 				sLit, eLit := quoteStr(startHex), quoteStr(endHex)
 				if b.Kind == schema.StorageNestedSubfield && nctx != nil && nctx.nestedPath == b.NestedPath && b.IsMultiValued && !nctx.inLambda {
 					rawCol := t.sqlColumnRef(field, true, nctx)
+					relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
 					hexElem := sqlCanonicalIPHexExpr("_x")
-					return fmt.Sprintf("array_exists(_x -> %s >= %s AND %s <= %s, TRY_CAST(%s AS ARRAY<STRING>))", hexElem, sLit, hexElem, eLit, rawCol)
+					return fmt.Sprintf("array_exists(_x -> %s >= %s AND %s <= %s, %s)", hexElem, sLit, hexElem, eLit, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol))
 				}
 				if b.Kind == schema.StoragePromotedArray || (b.Kind == schema.StorageNestedSubfield && (nctx == nil || nctx.nestedPath != b.NestedPath)) {
 					colName := b.EffectiveArrayColumn(true)
@@ -5340,7 +5364,8 @@ func (t *Transpiler) compileTermPredicate(field string, val any, caseInsensitive
 			if nctx != nil && nctx.nestedPath == b.NestedPath {
 				rawCol := t.sqlColumnRef(field, true, nctx)
 				if b.IsMultiValued && !nctx.inLambda {
-					return fmt.Sprintf("array_exists(_x -> %s = %s, TRY_CAST(%s AS ARRAY<STRING>))", sqlStripSemverBuildExpr("_x"), qVer, rawCol)
+					relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+					return fmt.Sprintf("array_exists(_x -> %s = %s, %s)", sqlStripSemverBuildExpr("_x"), qVer, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol))
 				}
 				return fmt.Sprintf("%s = %s", sqlStripSemverBuildExpr(rawCol), qVer)
 			}
@@ -5780,7 +5805,8 @@ func (t *Transpiler) compileTermsPredicateWithCI(field string, vals []any, caseI
 			if nctx != nil && nctx.nestedPath == b.NestedPath {
 				rawCol := t.sqlColumnRef(field, true, nctx)
 				if b.IsMultiValued && !nctx.inLambda {
-					return fmt.Sprintf("array_exists(_x -> %s IN (%s), TRY_CAST(%s AS ARRAY<STRING>))", sqlStripSemverBuildExpr("_x"), inList, rawCol)
+					relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+					return fmt.Sprintf("array_exists(_x -> %s IN (%s), %s)", sqlStripSemverBuildExpr("_x"), inList, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol))
 				}
 				return fmt.Sprintf("%s IN (%s)", sqlStripSemverBuildExpr(rawCol), inList)
 			}
@@ -6128,9 +6154,11 @@ func (t *Transpiler) compilePrefixSingleField(field, val string, caseInsensitive
 			return fmt.Sprintf("(%s LIKE %s OR %s LIKE %s)", col, likePat, col, jsonLeafPat)
 		}
 		if caseInsensitive || effLower {
-			return fmt.Sprintf("array_exists(_x -> lower(_x) LIKE lower(%s), TRY_CAST(%s AS ARRAY<STRING>))", likePat, col)
+			relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+			return fmt.Sprintf("array_exists(_x -> lower(_x) LIKE lower(%s), %s)", likePat, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 		}
-		return fmt.Sprintf("array_exists(_x -> _x LIKE %s, TRY_CAST(%s AS ARRAY<STRING>))", likePat, col)
+		relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+		return fmt.Sprintf("array_exists(_x -> _x LIKE %s, %s)", likePat, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 	}
 	if caseInsensitive || (nctx != nil && effLower) {
 		return fmt.Sprintf("lower(%s) LIKE lower(%s)", col, likePat)
@@ -6203,7 +6231,8 @@ func (t *Transpiler) compileWildcardSingleField(field, val string, caseInsensiti
 				}
 				col := t.sqlColumnRef(rawField, false, nctx)
 				if nctx != nil && rawB.Kind == schema.StorageNestedSubfield && nctx.nestedPath == rawB.NestedPath && rawB.IsMultiValued && !nctx.inLambda {
-					return fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND _x REGEXP %s, TRY_CAST(%s AS ARRAY<STRING>))", qPat, col)
+					relPath := t.nestedRelativeJSONPath(rawField, false, nctx.nestedPath)
+					return fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND _x REGEXP %s, %s)", qPat, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 				}
 				return fmt.Sprintf("(%s IS NOT NULL AND %s REGEXP %s)", col, col, qPat)
 			}
@@ -6270,9 +6299,11 @@ func (t *Transpiler) compileWildcardSingleField(field, val string, caseInsensiti
 			return fmt.Sprintf("(%s LIKE %s OR %s LIKE %s)", col, likePat, col, jsonLeafPat)
 		}
 		if caseInsensitive || effLower {
-			return fmt.Sprintf("array_exists(_x -> lower(_x) LIKE lower(%s), TRY_CAST(%s AS ARRAY<STRING>))", likePat, col)
+			relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+			return fmt.Sprintf("array_exists(_x -> lower(_x) LIKE lower(%s), %s)", likePat, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 		}
-		return fmt.Sprintf("array_exists(_x -> _x LIKE %s, TRY_CAST(%s AS ARRAY<STRING>))", likePat, col)
+		relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+		return fmt.Sprintf("array_exists(_x -> _x LIKE %s, %s)", likePat, sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 	}
 	if caseInsensitive || (nctx != nil && effLower) {
 		return fmt.Sprintf("lower(%s) LIKE lower(%s)", col, likePat)
@@ -6558,7 +6589,8 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 			}
 			if isNestedMultiVal {
 				rawCol := t.sqlColumnRef(field, true, nctx)
-				return fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND %s, TRY_CAST(%s AS ARRAY<STRING>))", strings.Join(elemParts, " AND "), rawCol)
+				relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+				return fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND %s, %s)", strings.Join(elemParts, " AND "), sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol))
 			}
 			return fmt.Sprintf("array_exists(_x -> _x IS NOT NULL AND %s, `%s`)", strings.Join(elemParts, " AND "), colName)
 		}
@@ -6626,7 +6658,8 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 			}
 			if isNestedMultiVal {
 				rawCol := t.sqlColumnRef(field, true, nctx)
-				return fmt.Sprintf("array_exists(_x -> %s, TRY_CAST(%s AS ARRAY<STRING>))", strings.Join(elemParts, " AND "), rawCol)
+				relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+				return fmt.Sprintf("array_exists(_x -> %s, %s)", strings.Join(elemParts, " AND "), sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol))
 			}
 			return fmt.Sprintf("array_exists(_x -> %s, `%s`)", strings.Join(elemParts, " AND "), colName)
 		}
@@ -7008,7 +7041,8 @@ func (t *Transpiler) compileRangeSingleField(field string, rc esast.RangeCond, n
 		}
 		if isNestedMultiVal {
 			col := t.sqlColumnRef(field, true, nctx)
-			return fmt.Sprintf("array_exists(_x -> %s, TRY_CAST(%s AS ARRAY<STRING>))", strings.Join(elemParts, " AND "), col)
+			relPath := t.nestedRelativeJSONPath(field, true, nctx.nestedPath)
+			return fmt.Sprintf("array_exists(_x -> %s, %s)", strings.Join(elemParts, " AND "), sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, col))
 		}
 		if b.Kind == schema.StoragePromotedArray && (b.DorisType == schema.DorisLargeInt || b.DorisType == schema.DorisLargeIntArray) {
 			return fmt.Sprintf("array_exists(_x -> %s, TRY_CAST(`%s` AS ARRAY<LARGEINT>))", strings.Join(elemParts, " AND "), b.EffectiveArrayColumn(true))

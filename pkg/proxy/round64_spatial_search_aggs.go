@@ -1562,6 +1562,45 @@ func pointInRingBoundaryOptsR94(lat, lon float64, ring [][2]float64, lonLatOrder
 	return inside
 }
 
+func unwrapLonForDatelineR97(lon float64, wrap bool) float64 {
+	if wrap && lon < 0 {
+		return lon + 360.0
+	}
+	return lon
+}
+
+func unwrapRingForDatelineR97(ring [][2]float64, wrap bool) [][2]float64 {
+	if !wrap || len(ring) == 0 {
+		return ring
+	}
+	out := make([][2]float64, len(ring))
+	for i, pt := range ring {
+		out[i] = [2]float64{pt[0], unwrapLonForDatelineR97(pt[1], true)}
+	}
+	return out
+}
+
+func unwrapHolesForDatelineR97(holes [][][2]float64, wrap bool) [][][2]float64 {
+	if !wrap || len(holes) == 0 {
+		return holes
+	}
+	out := make([][][2]float64, len(holes))
+	for i, h := range holes {
+		out[i] = unwrapRingForDatelineR97(h, true)
+	}
+	return out
+}
+
+func pointInPolygonGeoR97(lat, lon float64, outer [][2]float64, holes [][][2]float64, isGeo, crossesDateline bool) bool {
+	wrap := isGeo && crossesDateline
+	if wrap {
+		lon = unwrapLonForDatelineR97(lon, true)
+		outer = unwrapRingForDatelineR97(outer, true)
+		holes = unwrapHolesForDatelineR97(holes, true)
+	}
+	return pointInPolygonR64(lat, lon, outer, holes)
+}
+
 func pointInPolygonR64(lat, lon float64, outer [][2]float64, holes [][][2]float64) bool {
 	if !pointInRingR64(lat, lon, outer) {
 		return false
@@ -1837,6 +1876,9 @@ func geomBoxContainsGeomGeoR94(g parsedGeomR64, topLat, leftLon, botLat, rightLo
 		// An antimeridian-wrapping envelope can only fit inside a full-globe [-180, 180] box.
 		return leftLon <= -180.0 && rightLon >= 180.0 && g.botLat >= botLat && g.topLat <= topLat
 	}
+	if isGeo && g.crossesDateline && !(leftLon <= -180.0 && rightLon >= 180.0) {
+		return false
+	}
 	for _, v := range g.vertices() {
 		if isGeo {
 			if !geoPointInBox(v[0], v[1], topLat, leftLon, botLat, rightLon) {
@@ -2024,23 +2066,27 @@ func geomIntersectsQueryShapeGeoR94(docGeom, queryGeom parsedGeomR64, isGeo bool
 		}
 		return false
 	case geomPolygonR64:
+		wrap := isGeo && (queryGeom.crossesDateline || docGeom.crossesDateline)
+		qOuter := unwrapRingForDatelineR97(queryGeom.outer, wrap)
+		qHoles := unwrapHolesForDatelineR97(queryGeom.holes, wrap)
 		switch docGeom.kind {
 		case geomPointR64:
-			return pointInPolygonR64(docGeom.pt[0], docGeom.pt[1], queryGeom.outer, queryGeom.holes)
+			return pointInPolygonGeoR97(docGeom.pt[0], docGeom.pt[1], queryGeom.outer, queryGeom.holes, isGeo, wrap)
 		case geomLineR64:
 			for _, pt := range docGeom.line {
-				if pointInPolygonR64(pt[0], pt[1], queryGeom.outer, queryGeom.holes) {
+				if pointInPolygonGeoR97(pt[0], pt[1], queryGeom.outer, queryGeom.holes, isGeo, wrap) {
 					return true
 				}
 			}
-			queryRings := append([][][2]float64{queryGeom.outer}, queryGeom.holes...)
+			queryRings := append([][][2]float64{qOuter}, qHoles...)
 			for i := 0; i < len(docGeom.line)-1; i++ {
 				da, db := docGeom.line[i], docGeom.line[i+1]
+				daLon, dbLon := unwrapLonForDatelineR97(da[1], wrap), unwrapLonForDatelineR97(db[1], wrap)
 				for _, ring := range queryRings {
 					qn := len(ring)
 					for j := 0; j < qn; j++ {
 						qa, qb := ring[j], ring[(j+1)%qn]
-						if segmentsIntersect2DR64(da[1], da[0], db[1], db[0], qa[1], qa[0], qb[1], qb[0]) {
+						if segmentsIntersect2DR64(daLon, da[0], dbLon, db[0], qa[1], qa[0], qb[1], qb[0]) {
 							return true
 						}
 					}
@@ -2048,32 +2094,34 @@ func geomIntersectsQueryShapeGeoR94(docGeom, queryGeom parsedGeomR64, isGeo bool
 			}
 			return false
 		case geomPolygonR64:
-			for _, pt := range docGeom.outer {
-				if pointInPolygonR64(pt[0], pt[1], queryGeom.outer, queryGeom.holes) {
+			dOuter := unwrapRingForDatelineR97(docGeom.outer, wrap)
+			dHoles := unwrapHolesForDatelineR97(docGeom.holes, wrap)
+			for _, pt := range dOuter {
+				if pointInPolygonR64(pt[0], pt[1], qOuter, qHoles) {
 					return true
 				}
 			}
-			for _, h := range docGeom.holes {
+			for _, h := range dHoles {
 				for _, pt := range h {
-					if pointInPolygonR64(pt[0], pt[1], queryGeom.outer, queryGeom.holes) {
+					if pointInPolygonR64(pt[0], pt[1], qOuter, qHoles) {
 						return true
 					}
 				}
 			}
-			for _, pt := range queryGeom.outer {
-				if pointInPolygonR64(pt[0], pt[1], docGeom.outer, docGeom.holes) {
+			for _, pt := range qOuter {
+				if pointInPolygonR64(pt[0], pt[1], dOuter, dHoles) {
 					return true
 				}
 			}
-			for _, h := range queryGeom.holes {
+			for _, h := range qHoles {
 				for _, pt := range h {
-					if pointInPolygonR64(pt[0], pt[1], docGeom.outer, docGeom.holes) {
+					if pointInPolygonR64(pt[0], pt[1], dOuter, dHoles) {
 						return true
 					}
 				}
 			}
-			docRings := append([][][2]float64{docGeom.outer}, docGeom.holes...)
-			queryRings := append([][][2]float64{queryGeom.outer}, queryGeom.holes...)
+			docRings := append([][][2]float64{dOuter}, dHoles...)
+			queryRings := append([][][2]float64{qOuter}, qHoles...)
 			for _, dRing := range docRings {
 				dn := len(dRing)
 				for i := 0; i < dn; i++ {
@@ -3438,16 +3486,21 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 			if len(vs) == 0 {
 				return false
 			}
+			wrapDL := isGeo && (container.crossesDateline || inner.crossesDateline)
+			cOuter := unwrapRingForDatelineR97(container.outer, wrapDL)
+			cHoles := unwrapHolesForDatelineR97(container.holes, wrapDL)
 			for _, v := range vs {
-				if !pointInPolygonR64(v[0], v[1], container.outer, container.holes) {
+				if !pointInPolygonGeoR97(v[0], v[1], container.outer, container.holes, isGeo, wrapDL) {
 					return false
 				}
 			}
 			ringEdgesCross := func(a, b [2]float64, ring [][2]float64) bool {
+				aLon := unwrapLonForDatelineR97(a[1], wrapDL)
+				bLon := unwrapLonForDatelineR97(b[1], wrapDL)
 				n := len(ring)
 				for i := 0; i < n; i++ {
 					p1, p2 := ring[i], ring[(i+1)%n]
-					if segmentsProperlyCross2DR92(a[1], a[0], b[1], b[0], p1[1], p1[0], p2[1], p2[0]) {
+					if segmentsProperlyCross2DR92(aLon, a[0], bLon, b[0], p1[1], p1[0], p2[1], p2[0]) {
 						return true
 					}
 				}
@@ -3470,18 +3523,18 @@ func evalDocGeoShapeQueryR64(idxSchema *schema.IndexSchema, doc map[string]any, 
 				}
 			}
 			for _, e := range innerEdges {
-				if ringEdgesCross(e[0], e[1], container.outer) {
+				if ringEdgesCross(e[0], e[1], cOuter) {
 					return false
 				}
-				for _, hole := range container.holes {
+				for _, hole := range cHoles {
 					if ringEdgesCross(e[0], e[1], hole) {
 						return false
 					}
 				}
 				// Verify edge midpoint stays inside container (rejects concave chords while permitting boundary touching).
 				midLat := 0.5 * (e[0][0] + e[1][0])
-				midLon := 0.5 * (e[0][1] + e[1][1])
-				if !pointInPolygonR64(midLat, midLon, container.outer, container.holes) {
+				midLon := 0.5 * (unwrapLonForDatelineR97(e[0][1], wrapDL) + unwrapLonForDatelineR97(e[1][1], wrapDL))
+				if !pointInPolygonR64(midLat, midLon, cOuter, cHoles) {
 					return false
 				}
 			}

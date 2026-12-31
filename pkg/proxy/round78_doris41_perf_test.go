@@ -303,8 +303,8 @@ func TestRound78_ESQLRegexPushdown_AlternationAndInternalAnchors(t *testing.T) {
 	altMap, _ := altQ.(map[string]any)
 	rxBody, _ := altMap["regexp"].(map[string]any)
 	fieldCfg, _ := rxBody["msg"].(map[string]any)
-	if got, _ := fieldCfg["value"].(string); got != ".*(foo|bar).*" {
-		t.Fatalf("expected wrapped alternation .*(foo|bar).*, got %q", got)
+	if got, _ := fieldCfg["value"].(string); got != "foo|bar" {
+		t.Fatalf("expected anchored alternation foo|bar, got %q", got)
 	}
 
 	if _, badCaret := buildRegexDSLPredicateR77("msg", "foo^bar", false, colTypes); badCaret {
@@ -328,8 +328,8 @@ func TestRound78_ESQLRegexPushdown_AlternationAndInternalAnchors(t *testing.T) {
 		t.Fatal("expected escaped \\$ in regex to succeed")
 	}
 	eMap := escQ.(map[string]any)["regexp"].(map[string]any)["msg"].(map[string]any)
-	if got, _ := eMap["value"].(string); got != `.*foo\$bar.*` {
-		t.Fatalf("expected .*foo\\$bar.*, got %q", got)
+	if got, _ := eMap["value"].(string); got != `foo\$bar` {
+		t.Fatalf("expected anchored foo\\$bar, got %q", got)
 	}
 }
 

@@ -2751,6 +2751,9 @@ func floorAutoDateCandMillisR62Search(epochMs int64, cand autoDateIntervalR62Sea
 		offMs := int64(offSec) * 1000
 		shifted := epochMs + offMs
 		b := int64(math.Floor(float64(shifted)/float64(cand.fixedMs))) * cand.fixedMs
+		if cand.fixedMs < 86400000 {
+			return b - offMs
+		}
 		wall := time.UnixMilli(b).UTC()
 		return time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), loc).UnixMilli()
 	}

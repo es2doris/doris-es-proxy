@@ -3612,19 +3612,20 @@ func (t *Transpiler) compileRankFeature(rf *esast.RankFeatureQuery, inScoring bo
 		if boost != 0 {
 			if positiveImpact {
 				numExpr := fmt.Sprintf("GREATEST(COALESCE(%s, 0.0), 0.0)", effDoubleExpr)
+				var posFormula string
 				switch {
 				case rf.Saturation != nil:
 					pivot := 1.0
 					if p, ok := toFloat64ForGeo(rf.Saturation["pivot"]); ok && p > 0 {
 						pivot = p
 					}
-					scoreSQL = fmt.Sprintf("(%g * (%s / (%s + %g)))", boost, numExpr, numExpr, pivot)
+					posFormula = fmt.Sprintf("(%g * (%s / (%s + %g)))", boost, numExpr, numExpr, pivot)
 				case rf.Log != nil:
 					sf := 1.0
 					if s, ok := toFloat64ForGeo(rf.Log["scaling_factor"]); ok && s > 0 {
 						sf = s
 					}
-					scoreSQL = fmt.Sprintf("(%g * LN(%g + %s))", boost, sf, numExpr)
+					posFormula = fmt.Sprintf("(%g * LN(%g + %s))", boost, sf, numExpr)
 				case rf.Sigmoid != nil:
 					pivot := 1.0
 					if p, ok := toFloat64ForGeo(rf.Sigmoid["pivot"]); ok && p > 0 {
@@ -3634,11 +3635,16 @@ func (t *Transpiler) compileRankFeature(rf *esast.RankFeatureQuery, inScoring bo
 					if e, ok := toFloat64ForGeo(rf.Sigmoid["exponent"]); ok && e > 0 {
 						exp = e
 					}
-					scoreSQL = fmt.Sprintf("(%g * (POW(%s, %g) / (POW(%s, %g) + POW(%g, %g))))", boost, numExpr, exp, numExpr, exp, pivot, exp)
+					posFormula = fmt.Sprintf("(%g * (POW(%s, %g) / (POW(%s, %g) + POW(%g, %g))))", boost, numExpr, exp, numExpr, exp, pivot, exp)
 				case rf.Linear != nil:
-					scoreSQL = fmt.Sprintf("(%g * %s)", boost, numExpr)
+					posFormula = fmt.Sprintf("(%g * %s)", boost, numExpr)
 				default:
-					scoreSQL = fmt.Sprintf("(%g * (%s / (%s + 1.0)))", boost, numExpr, numExpr)
+					posFormula = fmt.Sprintf("(%g * (%s / (%s + 1.0)))", boost, numExpr, numExpr)
+				}
+				if nullVal != nil && *nullVal > 0 {
+					scoreSQL = fmt.Sprintf("(CASE WHEN %s > 0 THEN %s ELSE 0.0 END)", effDoubleExpr, posFormula)
+				} else {
+					scoreSQL = fmt.Sprintf("(CASE WHEN %s IS NOT NULL AND %s > 0 THEN %s ELSE 0.0 END)", col, effDoubleExpr, posFormula)
 				}
 			} else {
 				valExpr := effDoubleExpr
@@ -4347,6 +4353,35 @@ func (t *Transpiler) compileMultiTermsTermExprsR65(mtTerms []esast.MultiTermTerm
 				termExprs = append(termExprs, fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", elemValExpr, quoteStr(formatMissingScalar(mt.Missing))))
 			} else {
 				outFrom = appendLateralViewToFromClause(outFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(`%s`) %s AS %s", arrCol, tblAlias, elemAlias))
+				nullTarget := elemAlias
+				if explicitCast {
+					nullTarget = elemValExpr
+				}
+				notNulls = append(notNulls, fmt.Sprintf("%s IS NOT NULL", nullTarget))
+				termExprs = append(termExprs, fmt.Sprintf("CAST(%s AS STRING)", elemValExpr))
+			}
+			continue
+		}
+
+		if nctx != nil && mt.Script == nil && b.Kind == schema.StorageNestedSubfield && b.NestedPath == nctx.nestedPath && b.IsMultiValued {
+			explodedAny = true
+			mvIdx := explodeDepth + i + 1
+			tblAlias := fmt.Sprintf("`_mv_%d`", mvIdx)
+			elemAlias := fmt.Sprintf("`_mvel_%d`", mvIdx)
+			for strings.Contains(outFrom, tblAlias) || strings.Contains(outFrom, elemAlias) {
+				mvIdx++
+				tblAlias = fmt.Sprintf("`_mv_%d`", mvIdx)
+				elemAlias = fmt.Sprintf("`_mvel_%d`", mvIdx)
+			}
+			rawCol := t.sqlColumnRef(mtField, true, nctx)
+			relPath := t.nestedRelativeJSONPath(mtField, true, nctx.nestedPath)
+			arrExpr := sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol)
+			elemValExpr, explicitCast := formatMultiTermValueExprR65(elemAlias, mt, mtField, b, false)
+			if mt.Missing != nil {
+				outFrom = appendLateralViewToFromClause(outFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", rawCol, arrExpr, arrExpr, tblAlias, elemAlias))
+				termExprs = append(termExprs, fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", elemValExpr, quoteStr(formatMissingScalar(mt.Missing))))
+			} else {
+				outFrom = appendLateralViewToFromClause(outFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", arrExpr, tblAlias, elemAlias))
 				nullTarget := elemAlias
 				if explicitCast {
 					nullTarget = elemValExpr

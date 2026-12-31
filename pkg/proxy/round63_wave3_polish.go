@@ -570,6 +570,24 @@ func (s *Server) postProcessShreddedRowWave3R63(
 	if len(rawSource) > 0 {
 		needsTokens, tokCfg, tokOpts = s.resolveWave3TokenConfigR92(indexName, idxSchema)
 	}
+	return s.postProcessShreddedRowWave3WithCfgR97(idxSchema, rawSource, effRouting, shredded, needsTokens, tokCfg, tokOpts)
+}
+
+func (s *Server) postProcessShreddedRowWave3WithCfgR97(
+	idxSchema *schema.IndexSchema,
+	rawSource []byte,
+	effRouting string,
+	shredded []byte,
+	needsTokens bool,
+	tokCfg *analysis.IndexAnalysisConfig,
+	tokOpts analysis.Options,
+) []byte {
+	if len(shredded) == 0 {
+		return shredded
+	}
+	if len(rawSource) == 0 {
+		needsTokens = false
+	}
 	if effRouting == "" && !needsTokens {
 		return shredded
 	}

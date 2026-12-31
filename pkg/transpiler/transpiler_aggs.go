@@ -480,6 +480,20 @@ func (t *Transpiler) appendAggBranches(
 					}
 					relJSONPath := nestedRelJSON(effField)
 					rawElemExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					isNestedMultiVal := false
+					var mvTbl, mvElem, mvArrExpr, mvRawCol string
+					if effField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effField, true, nestedElemCtx)
+						isNestedMultiVal = nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued
+						if isNestedMultiVal {
+							*subIdx++
+							mvTbl = fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem = fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvRawCol = rawElemExpr
+							mvArrExpr = sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effField, true, spec.Nested.Path), mvRawCol)
+							rawElemExpr = mvElem
+						}
+					}
 					if subTerms.Script != nil {
 						overrideExpr := ""
 						if effField != "" {
@@ -497,6 +511,10 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					*subIdx++
+					termsDocCountExpr := "COUNT(*)"
+					if isNestedMultiVal {
+						termsDocCountExpr = nestedObjDocCountExprR97("`_nel`")
+					}
 					var bucketExpr, fromExpr, whereExpr string
 					if subTerms.Missing != nil || subTerms.MissingBucket {
 						missingLit := "'__ES_MISSING_BUCKET__'"
@@ -505,6 +523,9 @@ func (t *Transpiler) appendAggBranches(
 						}
 						bucketExpr = fmt.Sprintf("COALESCE(%s, %s)", rawElemExpr, missingLit)
 						fromExpr = fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+						if isNestedMultiVal {
+							fromExpr = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", fromExpr, mvRawCol, mvArrExpr, mvArrExpr, mvTbl, mvElem)
+						}
 						whereExpr = "1=1"
 						wCond := ""
 						if wherePrefix != "" {
@@ -513,35 +534,44 @@ func (t *Transpiler) appendAggBranches(
 						}
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-								"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` "+
+								"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 								"FROM %s "+
 								"%s"+
 								"GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT %d"+
 								") `_agg_sub_%d`",
-							quoteStr(subFull), bucketExpr, fromExpr, wCond, size, *subIdx,
+							quoteStr(subFull), bucketExpr, termsDocCountExpr, fromExpr, wCond, size, *subIdx,
 						))
 					} else {
 						bucketExpr = rawElemExpr
 						fromExpr = fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
-						whereExpr = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, rawElemExpr)
+						if isNestedMultiVal {
+							fromExpr = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", fromExpr, mvArrExpr, mvTbl, mvElem)
+							whereExpr = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						} else {
+							whereExpr = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, rawElemExpr)
+						}
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-								"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` "+
+								"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 								"FROM %s "+
 								"WHERE %s "+
 								"GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT %d"+
 								") `_agg_sub_%d`",
-							quoteStr(subFull), bucketExpr, fromExpr, whereExpr, size, *subIdx,
+							quoteStr(subFull), bucketExpr, termsDocCountExpr, fromExpr, whereExpr, size, *subIdx,
 						))
 					}
 					if nestedChildSubs := subSpec.SubAggs(); len(nestedChildSubs) > 0 {
+						nextKeyExpr, nextFrom, nextWhere := bucketExpr, fromExpr, whereExpr
+						if isNestedMultiVal {
+							nextFrom, nextKeyExpr, nextWhere = wrapNestedScopeFromR97(*subIdx, fromExpr, whereExpr, bucketExpr, nestedElemCtx)
+						}
 						t.appendGroupedBucketSubAggsWithNested(
 							branches,
 							subIdx,
 							subFull,
-							bucketExpr,
-							fromExpr,
-							whereExpr,
+							nextKeyExpr,
+							nextFrom,
+							nextWhere,
 							nestedElemCtx,
 							nestedChildSubs,
 						)
@@ -566,8 +596,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(field)
-					numExpr := fmt.Sprintf("TRY_CAST(json_extract_string(`_nel`, %s) AS DOUBLE)", relJSONPath)
-					nWhere := fmt.Sprintf("%sjson_extract_string(`_nel`, %s) IS NOT NULL", wherePrefix, relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					numExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", rawJsonExpr)
+					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, rawJsonExpr)
+					if field != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(field, false, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(field, false, spec.Nested.Path), rawJsonExpr)
+							if miss != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							numExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if miss != nil {
 						if mf, ok := resolveHistogramMissingFloat(miss); ok {
 							if field != "" {
@@ -597,8 +645,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, '_metric' AS `_bucket_key`, CAST(COALESCE(%s(%s), 0) AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s%s",
-						quoteStr(subFull), fn, numExpr, corrCol, nWhere, havingClause,
+							"FROM %s WHERE %s%s",
+						quoteStr(subFull), fn, numExpr, nFrom, nWhere, havingClause,
 					))
 				case subSpec.EffectiveStats() != nil:
 					statsSpec := subSpec.EffectiveStats()
@@ -610,8 +658,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(effStatsField)
-					numExpr := fmt.Sprintf("TRY_CAST(json_extract_string(`_nel`, %s) AS DOUBLE)", relJSONPath)
-					nWhere := fmt.Sprintf("%sjson_extract_string(`_nel`, %s) IS NOT NULL", wherePrefix, relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					numExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", rawJsonExpr)
+					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, rawJsonExpr)
+					if effStatsField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effStatsField, false, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effStatsField, false, spec.Nested.Path), rawJsonExpr)
+							if statsSpec.Missing != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							numExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if statsSpec.Missing != nil {
 						if mf, ok := resolveHistogramMissingFloat(statsSpec.Missing); ok {
 							if effStatsField != "" {
@@ -648,8 +714,8 @@ func (t *Transpiler) appendAggBranches(
 					for _, statOp := range statOps {
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(%s(%s), 0) AS DOUBLE) AS `_doc_count` "+
-								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s",
-							quoteStr(subFull), quoteStr(statOp.key), statOp.fn, numExpr, corrCol, nWhere,
+								"FROM %s WHERE %s",
+							quoteStr(subFull), quoteStr(statOp.key), statOp.fn, numExpr, nFrom, nWhere,
 						))
 					}
 				case subSpec.Percentiles != nil:
@@ -661,8 +727,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(effPctField)
-					numExpr := fmt.Sprintf("TRY_CAST(json_extract_string(`_nel`, %s) AS DOUBLE)", relJSONPath)
-					nWhere := fmt.Sprintf("%sjson_extract_string(`_nel`, %s) IS NOT NULL", wherePrefix, relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					numExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", rawJsonExpr)
+					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, rawJsonExpr)
+					if effPctField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effPctField, false, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effPctField, false, spec.Nested.Path), rawJsonExpr)
+							if subSpec.Percentiles.Missing != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							numExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if subSpec.Percentiles.Missing != nil {
 						if mf, ok := resolveHistogramMissingFloat(subSpec.Percentiles.Missing); ok {
 							if effPctField != "" {
@@ -699,14 +783,12 @@ func (t *Transpiler) appendAggBranches(
 						}
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
-								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s HAVING COUNT(%s) > 0",
-							quoteStr(subFull), quoteStr(pctKey), numExpr, strconv.FormatFloat(q, 'f', -1, 64), corrCol, nWhere, numExpr,
+								"FROM %s WHERE %s HAVING COUNT(%s) > 0",
+							quoteStr(subFull), quoteStr(pctKey), numExpr, strconv.FormatFloat(q, 'f', -1, 64), nFrom, nWhere, numExpr,
 						))
 					}
 					*branches = append(*branches, sqlCollectRawValuesBranch(
-						subFull, numExpr,
-						fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol),
-						nWhere,
+						subFull, numExpr, nFrom, nWhere,
 					))
 				case subSpec.PercentileRanks != nil:
 					nestedElemCtx := &nestedCtx{nestedPath: spec.Nested.Path, elemVar: "`_nel`"}
@@ -717,8 +799,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(effPRField)
-					numExpr := fmt.Sprintf("TRY_CAST(json_extract_string(`_nel`, %s) AS DOUBLE)", relJSONPath)
-					nWhere := fmt.Sprintf("%sjson_extract_string(`_nel`, %s) IS NOT NULL", wherePrefix, relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					numExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", rawJsonExpr)
+					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, rawJsonExpr)
+					if effPRField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effPRField, false, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effPRField, false, spec.Nested.Path), rawJsonExpr)
+							if subSpec.PercentileRanks.Missing != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							numExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if subSpec.PercentileRanks.Missing != nil {
 						if mf, ok := resolveHistogramMissingFloat(subSpec.PercentileRanks.Missing); ok {
 							if effPRField != "" {
@@ -754,14 +854,12 @@ func (t *Transpiler) appendAggBranches(
 						valLit := strconv.FormatFloat(val, 'f', -1, 64)
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(AVG(CASE WHEN %s <= %s THEN 100.0 ELSE 0.0 END), 0) AS DOUBLE) AS `_doc_count` "+
-								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s",
-							quoteStr(subFull), quoteStr(valKey), numExpr, valLit, corrCol, nWhere,
+								"FROM %s WHERE %s",
+							quoteStr(subFull), quoteStr(valKey), numExpr, valLit, nFrom, nWhere,
 						))
 					}
 					*branches = append(*branches, sqlCollectRawValuesBranch(
-						subFull, numExpr,
-						fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol),
-						nWhere,
+						subFull, numExpr, nFrom, nWhere,
 					))
 				case subSpec.Boxplot != nil:
 					nestedElemCtx := &nestedCtx{nestedPath: spec.Nested.Path, elemVar: "`_nel`"}
@@ -772,8 +870,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(effBoxField)
-					numExpr := fmt.Sprintf("TRY_CAST(json_extract_string(`_nel`, %s) AS DOUBLE)", relJSONPath)
-					nWhere := fmt.Sprintf("%sjson_extract_string(`_nel`, %s) IS NOT NULL", wherePrefix, relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					numExpr := fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", rawJsonExpr)
+					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, rawJsonExpr)
+					if effBoxField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effBoxField, false, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effBoxField, false, spec.Nested.Path), rawJsonExpr)
+							if subSpec.Boxplot.Missing != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							numExpr = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if subSpec.Boxplot.Missing != nil {
 						if mf, ok := resolveHistogramMissingFloat(subSpec.Boxplot.Missing); ok {
 							if effBoxField != "" {
@@ -802,14 +918,12 @@ func (t *Transpiler) appendAggBranches(
 						pctKey := fmt.Sprintf("%.1f", pct)
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
-								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s HAVING COUNT(%s) > 0",
-							quoteStr(subFull), quoteStr(pctKey), numExpr, strconv.FormatFloat(q, 'f', -1, 64), corrCol, nWhere, numExpr,
+								"FROM %s WHERE %s HAVING COUNT(%s) > 0",
+							quoteStr(subFull), quoteStr(pctKey), numExpr, strconv.FormatFloat(q, 'f', -1, 64), nFrom, nWhere, numExpr,
 						))
 					}
 					*branches = append(*branches, sqlCollectRawValuesBranch(
-						subFull, numExpr,
-						fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol),
-						nWhere,
+						subFull, numExpr, nFrom, nWhere,
 					))
 				case subSpec.StringStats != nil:
 					nestedElemCtx := &nestedCtx{nestedPath: spec.Nested.Path, elemVar: "`_nel`"}
@@ -820,8 +934,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(effSSField)
-					valExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					valExpr := rawJsonExpr
 					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, valExpr)
+					if effSSField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effSSField, true, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effSSField, true, spec.Nested.Path), rawJsonExpr)
+							if subSpec.StringStats.Missing != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							valExpr = mvElem
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if subSpec.StringStats.Missing != nil {
 						if effSSField != "" {
 							valExpr = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", valExpr, quoteStr(formatMissingScalar(subSpec.StringStats.Missing)))
@@ -856,8 +988,8 @@ func (t *Transpiler) appendAggBranches(
 					} {
 						*branches = append(*branches, fmt.Sprintf(
 							"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(%s(%s), 0) AS DOUBLE) AS `_doc_count` "+
-								"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s",
-							quoteStr(subFull), quoteStr(op.key), op.fn, lenExpr, corrCol, nWhere,
+								"FROM %s WHERE %s",
+							quoteStr(subFull), quoteStr(op.key), op.fn, lenExpr, nFrom, nWhere,
 						))
 					}
 				case subSpec.Cardinality != nil:
@@ -869,8 +1001,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(effCardField)
-					valExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					valExpr := rawJsonExpr
 					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, valExpr)
+					if effCardField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effCardField, true, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effCardField, true, spec.Nested.Path), rawJsonExpr)
+							if subSpec.Cardinality.Missing != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							valExpr = mvElem
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if subSpec.Cardinality.Missing != nil {
 						if effCardField != "" {
 							valExpr = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", valExpr, quoteStr(formatMissingScalar(subSpec.Cardinality.Missing)))
@@ -896,8 +1046,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, '_metric' AS `_bucket_key`, CAST(COUNT(DISTINCT %s) AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s",
-						quoteStr(subFull), valExpr, corrCol, nWhere,
+							"FROM %s WHERE %s",
+						quoteStr(subFull), valExpr, nFrom, nWhere,
 					))
 				case subSpec.ValueCount != nil:
 					nestedElemCtx := &nestedCtx{nestedPath: spec.Nested.Path, elemVar: "`_nel`"}
@@ -908,8 +1058,26 @@ func (t *Transpiler) appendAggBranches(
 						}
 					}
 					relJSONPath := nestedRelJSON(effVCField)
-					valExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					rawJsonExpr := fmt.Sprintf("json_extract_string(`_nel`, %s)", relJSONPath)
+					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
+					valExpr := rawJsonExpr
 					nWhere := fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, valExpr)
+					if effVCField != "" && t.Schema != nil {
+						_, nb := t.resolveFieldInNestedCtx(effVCField, true, nestedElemCtx)
+						if nb.Kind == schema.StorageNestedSubfield && nb.NestedPath == spec.Nested.Path && nb.IsMultiValued {
+							*subIdx++
+							mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+							mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+							mvArr := sqlNestedMaybeArrayExprR97("`_nel`", t.nestedRelativeJSONPath(effVCField, true, spec.Nested.Path), rawJsonExpr)
+							if subSpec.ValueCount.Missing != nil {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", nFrom, rawJsonExpr, mvArr, mvArr, mvTbl, mvElem)
+							} else {
+								nFrom = fmt.Sprintf("%s LATERAL VIEW EXPLODE(%s) %s AS %s", nFrom, mvArr, mvTbl, mvElem)
+							}
+							valExpr = mvElem
+							nWhere = fmt.Sprintf("%s%s IS NOT NULL", wherePrefix, mvElem)
+						}
+					}
 					if subSpec.ValueCount.Missing != nil {
 						if effVCField != "" {
 							valExpr = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", valExpr, quoteStr(formatMissingScalar(subSpec.ValueCount.Missing)))
@@ -935,8 +1103,8 @@ func (t *Transpiler) appendAggBranches(
 					}
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, '_metric' AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
-							"FROM `base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel` WHERE %s",
-						quoteStr(subFull), valExpr, corrCol, nWhere,
+							"FROM %s WHERE %s",
+						quoteStr(subFull), valExpr, nFrom, nWhere,
 					))
 				default:
 					nFrom := fmt.Sprintf("`base_matched` LATERAL VIEW EXPLODE(`%s`) `_nt` AS `_nel`", corrCol)
@@ -3103,9 +3271,24 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 		}
 		arrCol := b.EffectiveArrayColumn(true)
 		if isExplodedNested(b, effField) {
+			subFrom := fromClause
 			col := t.sqlNumericColumnRef(effField, nctx)
 			rawCol := t.sqlColumnRef(effField, true, nctx)
 			subWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, rawCol)
+			if b.IsMultiValued {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+				mvRawCol := t.sqlColumnRef(effField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effField, false, nctx.nestedPath), mvRawCol)
+				if missing != nil {
+					subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", mvRawCol, mvArr, mvArr, mvTbl, mvElem))
+				} else {
+					subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+				}
+				col = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+				subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, mvElem)
+			}
 			if missing != nil {
 				if mf, ok := resolveHistogramMissingFloat(missing); ok {
 					col = fmt.Sprintf("COALESCE(%s, %s)", col, strconv.FormatFloat(mf, 'f', -1, 64))
@@ -3125,13 +3308,13 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			*branches = append(*branches, fmt.Sprintf(
 				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(%s(%s), 0) AS DOUBLE) AS `_doc_count` "+
 					"FROM %s WHERE %s GROUP BY `_bucket_key`%s",
-				quoteStr(subFull), parentBucketExpr, fn, aggCol, fromClause, subWhere, havingClause,
+				quoteStr(subFull), parentBucketExpr, fn, aggCol, subFrom, subWhere, havingClause,
 			))
 			if fn == "AVG" && !strings.HasSuffix(subFull, "._stats_avg") {
 				*branches = append(*branches, fmt.Sprintf(
 					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-					quoteStr(subFull+"._avg_weight"), parentBucketExpr, col, fromClause, subWhere, col,
+					quoteStr(subFull+"._avg_weight"), parentBucketExpr, col, subFrom, subWhere, col,
 				))
 			}
 			return
@@ -3259,12 +3442,21 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						quoteStr(subFull), parentBucketExpr, valExpr, subFrom, subWhere,
 					))
 				} else {
+					subFrom := fromClause
 					var col string
 					if rateField != "" {
 						col = t.sqlColumnRef(rateField, true, nctx)
 						if _, rb := t.resolveFieldInNestedCtx(rateField, true, nctx); (nctx == nil || nctx.elemVar == "") && t.isAutoPartitionDateField(rb) {
 							col = t.autoPartitionEpochMillisSQLExpr(rateField, rb)
 						}
+					}
+					if isExplodedNested(b, rateField) && b.IsMultiValued {
+						*subIdx++
+						mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+						mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+						mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(rateField, true, nctx.nestedPath), col)
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+						col = mvElem
 					}
 					if subSpec.Rate.Script != nil {
 						if scriptExpr, ok := t.compilePolymorphicScriptExpr(subSpec.Rate.Script, rateField, col, nctx); ok {
@@ -3277,7 +3469,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key`",
-						quoteStr(subFull), parentBucketExpr, col, fromClause, whereClause,
+						quoteStr(subFull), parentBucketExpr, col, subFrom, whereClause,
 					))
 				}
 			} else {
@@ -3329,6 +3521,20 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 			arrCol := b.EffectiveArrayColumn(true)
 			emittedSubPctRaw := false
+			var mvPctFrom, mvPctElem, mvPctRawCol string
+			isNestedMVPct := isExplodedNested(b, effPctField) && b.IsMultiValued
+			if isNestedMVPct {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvPctElem = fmt.Sprintf("`_mvel_%d`", *subIdx)
+				mvPctRawCol = t.sqlColumnRef(effPctField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effPctField, false, nctx.nestedPath), mvPctRawCol)
+				if subSpec.Percentiles.Missing != nil {
+					mvPctFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", mvPctRawCol, mvArr, mvArr, mvTbl, mvPctElem))
+				} else {
+					mvPctFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvPctElem))
+				}
+			}
 			for _, pct := range subSpec.Percentiles.EffectivePercents() {
 				q := pct / 100.0
 				if q < 0 {
@@ -3366,9 +3572,14 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, valExpr, subFrom, subWhere))
 					}
 				} else {
+					subFrom := fromClause
 					col := t.sqlNumericColumnRef(effPctField, nctx)
 					subWhere := whereClause
-					if isExplodedNested(b, effPctField) {
+					if isNestedMVPct {
+						subFrom = mvPctFrom
+						col = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvPctElem)
+						subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, mvPctElem)
+					} else if isExplodedNested(b, effPctField) {
 						subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, t.sqlColumnRef(effPctField, true, nctx))
 					}
 					if subSpec.Percentiles.Missing != nil && effPctField != "" {
@@ -3398,12 +3609,12 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, strconv.FormatFloat(q, 'f', -1, 64), fromClause, subWhere, col,
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, strconv.FormatFloat(q, 'f', -1, 64), subFrom, subWhere, col,
 					))
 					if !emittedSubPctRaw {
 						emittedSubPctRaw = true
 						rawWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL", subWhere, col)
-						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, fromClause, rawWhere))
+						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, subFrom, rawWhere))
 					}
 				}
 			}
@@ -3430,6 +3641,20 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 			arrCol := b.EffectiveArrayColumn(true)
 			emittedSubBpRaw := false
+			var mvBpFrom, mvBpElem, mvBpRawCol string
+			isNestedMVBp := isExplodedNested(b, effBpField) && b.IsMultiValued
+			if isNestedMVBp {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvBpElem = fmt.Sprintf("`_mvel_%d`", *subIdx)
+				mvBpRawCol = t.sqlColumnRef(effBpField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effBpField, false, nctx.nestedPath), mvBpRawCol)
+				if subSpec.Boxplot.Missing != nil {
+					mvBpFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", mvBpRawCol, mvArr, mvArr, mvTbl, mvBpElem))
+				} else {
+					mvBpFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvBpElem))
+				}
+			}
 			for _, pct := range []float64{0.0, 25.0, 50.0, 75.0, 100.0} {
 				q := pct / 100.0
 				pctKey := fmt.Sprintf("%.1f", pct)
@@ -3459,9 +3684,14 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, valExpr, subFrom, subWhere))
 					}
 				} else {
+					subFrom := fromClause
 					col := t.sqlNumericColumnRef(effBpField, nctx)
 					subWhere := whereClause
-					if isExplodedNested(b, effBpField) {
+					if isNestedMVBp {
+						subFrom = mvBpFrom
+						col = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvBpElem)
+						subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, mvBpElem)
+					} else if isExplodedNested(b, effBpField) {
 						subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, t.sqlColumnRef(effBpField, true, nctx))
 					}
 					if subSpec.Boxplot.Missing != nil && effBpField != "" {
@@ -3491,12 +3721,12 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, %s), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, strconv.FormatFloat(q, 'f', -1, 64), fromClause, subWhere, col,
+						quoteStr(subFull+"."+pctKey), parentBucketExpr, col, strconv.FormatFloat(q, 'f', -1, 64), subFrom, subWhere, col,
 					))
 					if !emittedSubBpRaw {
 						emittedSubBpRaw = true
 						rawWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL", subWhere, col)
-						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, fromClause, rawWhere))
+						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, subFrom, rawWhere))
 					}
 				}
 			}
@@ -3530,6 +3760,20 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 			arrCol := b.EffectiveArrayColumn(true)
 			emittedSubPRRaw := false
+			var mvPRFrom, mvPRElem, mvPRRawCol string
+			isNestedMVPR := isExplodedNested(b, effPrField) && b.IsMultiValued
+			if isNestedMVPR {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvPRElem = fmt.Sprintf("`_mvel_%d`", *subIdx)
+				mvPRRawCol = t.sqlColumnRef(effPrField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effPrField, false, nctx.nestedPath), mvPRRawCol)
+				if subSpec.PercentileRanks.Missing != nil {
+					mvPRFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", mvPRRawCol, mvArr, mvArr, mvTbl, mvPRElem))
+				} else {
+					mvPRFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvPRElem))
+				}
+			}
 			for _, v := range subSpec.PercentileRanks.Values {
 				valKey := strconv.FormatFloat(v, 'f', -1, 64)
 				if !strings.Contains(valKey, ".") {
@@ -3562,9 +3806,14 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, valExpr, subFrom, subWhere))
 					}
 				} else {
+					subFrom := fromClause
 					col := t.sqlNumericColumnRef(effPrField, nctx)
 					notNullRef := col
-					if isExplodedNested(b, effPrField) {
+					if isNestedMVPR {
+						subFrom = mvPRFrom
+						col = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvPRElem)
+						notNullRef = mvPRElem
+					} else if isExplodedNested(b, effPrField) {
 						notNullRef = t.sqlColumnRef(effPrField, true, nctx)
 					}
 					subWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, notNullRef)
@@ -3595,11 +3844,11 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					*branches = append(*branches, fmt.Sprintf(
 						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(AVG(CASE WHEN %s <= %s THEN 100.0 ELSE 0.0 END), 0) AS DOUBLE) AS `_doc_count` "+
 							"FROM %s WHERE %s GROUP BY `_bucket_key`",
-						quoteStr(subFull+"."+valKey), parentBucketExpr, col, valLit, fromClause, subWhere,
+						quoteStr(subFull+"."+valKey), parentBucketExpr, col, valLit, subFrom, subWhere,
 					))
 					if !emittedSubPRRaw {
 						emittedSubPRRaw = true
-						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, fromClause, subWhere))
+						*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, subFrom, subWhere))
 					}
 				}
 			}
@@ -3610,8 +3859,24 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					effMADField = docF
 				}
 			}
+			effMADField, madB := t.resolveFieldInNestedCtx(effMADField, false, nctx)
+			subFrom := fromClause
 			col := t.sqlNumericColumnRef(effMADField, nctx)
 			subWhere := fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
+			if isExplodedNested(madB, effMADField) && madB.IsMultiValued {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+				mvRawCol := t.sqlColumnRef(effMADField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effMADField, false, nctx.nestedPath), mvRawCol)
+				if subSpec.MedianAbsoluteDeviation.Missing != nil {
+					subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", mvRawCol, mvArr, mvArr, mvTbl, mvElem))
+				} else {
+					subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+				}
+				col = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+				subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, mvElem)
+			}
 			if subSpec.MedianAbsoluteDeviation.Missing != nil && effMADField != "" {
 				if mf, ok := resolveHistogramMissingFloat(subSpec.MedianAbsoluteDeviation.Missing); ok {
 					col = fmt.Sprintf("COALESCE(%s, %s)", col, strconv.FormatFloat(mf, 'f', -1, 64))
@@ -3629,9 +3894,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			*branches = append(*branches, fmt.Sprintf(
 				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(PERCENTILE_APPROX(%s, 0.5000), 0) AS DOUBLE) AS `_doc_count` "+
 					"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-				quoteStr(subFull), parentBucketExpr, col, fromClause, subWhere, col,
+				quoteStr(subFull), parentBucketExpr, col, subFrom, subWhere, col,
 			))
-			*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, fromClause, subWhere))
+			*branches = append(*branches, sqlCollectGroupedRawValuesBranch(subFull, parentBucketExpr, col, subFrom, subWhere))
 		case subSpec.StringStats != nil:
 			effSSField := subSpec.StringStats.Field
 			if effSSField == "" && subSpec.StringStats.Script != nil {
@@ -3658,8 +3923,22 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				}
 				lenExpr = fmt.Sprintf("CAST(CHAR_LENGTH(%s) AS DOUBLE)", valExpr)
 			} else {
+				subFrom = fromClause
 				col := t.sqlColumnRef(ssField, true, nctx)
 				subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
+				if isExplodedNested(b, ssField) && b.IsMultiValued {
+					*subIdx++
+					mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+					mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+					mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(ssField, true, nctx.nestedPath), col)
+					if subSpec.StringStats.Missing != nil {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", col, mvArr, mvArr, mvTbl, mvElem))
+					} else {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+					}
+					col = mvElem
+					subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, mvElem)
+				}
 				if subSpec.StringStats.Missing != nil && ssField != "" {
 					col = fmt.Sprintf("COALESCE(CAST(%s AS STRING), %s)", col, quoteStr(formatMissingScalar(subSpec.StringStats.Missing)))
 					subWhere = whereClause
@@ -3681,7 +3960,6 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					subWhere = whereClause
 				}
 				lenExpr = fmt.Sprintf("CAST(CHAR_LENGTH(CAST(%s AS STRING)) AS DOUBLE)", col)
-				subFrom = fromClause
 			}
 			for _, op := range []struct{ key, fn string }{
 				{"_stats_count", "COUNT"},
@@ -3813,12 +4091,25 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					quoteStr(subFull), parentBucketExpr, valExpr, subFrom, subWhere,
 				))
 			} else {
+				subFrom := fromClause
 				col := t.sqlColumnRef(effVCField, true, nctx)
 				if (nctx == nil || nctx.elemVar == "") && effVCField != "" && t.isAutoPartitionDateField(b) {
 					col = t.autoPartitionEpochMillisSQLExpr(effVCField, b)
 				}
 				subWhere := whereClause
-				if isExplodedNested(b, effVCField) {
+				if isExplodedNested(b, effVCField) && b.IsMultiValued {
+					*subIdx++
+					mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+					mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+					mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effVCField, true, nctx.nestedPath), col)
+					if subSpec.ValueCount.Missing != nil {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", col, mvArr, mvArr, mvTbl, mvElem))
+					} else {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+					}
+					col = mvElem
+					subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, mvElem)
+				} else if isExplodedNested(b, effVCField) {
 					subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
 				}
 				if subSpec.ValueCount.Missing != nil && effVCField != "" {
@@ -3844,7 +4135,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				*branches = append(*branches, fmt.Sprintf(
 					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(%s) AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s GROUP BY `_bucket_key`",
-					quoteStr(subFull), parentBucketExpr, col, fromClause, subWhere,
+					quoteStr(subFull), parentBucketExpr, col, subFrom, subWhere,
 				))
 			}
 		case subSpec.Cardinality != nil:
@@ -3876,12 +4167,25 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					quoteStr(subFull), parentBucketExpr, valExpr, subFrom, subWhere,
 				))
 			} else {
+				subFrom := fromClause
 				col := t.sqlColumnRef(effCardField, true, nctx)
 				if (nctx == nil || nctx.elemVar == "") && effCardField != "" && t.isAutoPartitionDateField(b) {
 					col = t.autoPartitionEpochMillisSQLExpr(effCardField, b)
 				}
 				subWhere := whereClause
-				if isExplodedNested(b, effCardField) {
+				if isExplodedNested(b, effCardField) && b.IsMultiValued {
+					*subIdx++
+					mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+					mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+					mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effCardField, true, nctx.nestedPath), col)
+					if subSpec.Cardinality.Missing != nil {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", col, mvArr, mvArr, mvTbl, mvElem))
+					} else {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+					}
+					col = mvElem
+					subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, mvElem)
+				} else if isExplodedNested(b, effCardField) {
 					subWhere = fmt.Sprintf("(%s) AND %s IS NOT NULL", whereClause, col)
 				}
 				if subSpec.Cardinality.Missing != nil && effCardField != "" {
@@ -3907,7 +4211,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				*branches = append(*branches, fmt.Sprintf(
 					"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(DISTINCT %s) AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s GROUP BY `_bucket_key`",
-					quoteStr(subFull), parentBucketExpr, col, fromClause, subWhere,
+					quoteStr(subFull), parentBucketExpr, col, subFrom, subWhere,
 				))
 			}
 		case subSpec.EffectiveTerms() != nil:
@@ -3978,7 +4282,23 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, nextWhere, nctx, nestedSubs)
 				}
 			} else {
+				subFrom := fromClause
 				col := t.sqlColumnRef(effSubField, true, nctx)
+				isNestedMVTerms := isExplodedNested(b, effSubField) && b.IsMultiValued
+				termsCountExpr := "COUNT(*)"
+				if isNestedMVTerms {
+					*subIdx++
+					mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+					mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+					mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effSubField, true, nctx.nestedPath), col)
+					if subTerms.Missing != nil || subTerms.MissingBucket {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", col, mvArr, mvArr, mvTbl, mvElem))
+					} else {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+					}
+					col = mvElem
+					termsCountExpr = nestedObjDocCountExprR97(nctx.elemVar)
+				}
 				if (nctx == nil || nctx.elemVar == "") && effSubField != "" && t.isAutoPartitionDateField(b) {
 					col = t.autoPartitionEpochExprForBinding(effSubField, b)
 				} else if (nctx == nil || nctx.elemVar == "") && b.Kind == schema.StoragePromotedScalar && b.ESType == "unsigned_long" && effSubField != "" {
@@ -4021,14 +4341,18 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				}
 				*branches = append(*branches, fmt.Sprintf(
 					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s "+
 						"GROUP BY `_bucket_key` ORDER BY `_doc_count` DESC, `_bucket_key` ASC LIMIT %d"+
 						") `_agg_sub_%d`",
-					quoteStr(subFull), childKeyExpr, fromClause, subWhere, subLimit, *subIdx,
+					quoteStr(subFull), childKeyExpr, termsCountExpr, subFrom, subWhere, subLimit, *subIdx,
 				))
 				if nestedSubs := subSpec.SubAggs(); len(nestedSubs) > 0 {
-					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, childKeyExpr, fromClause, subWhere, nctx, nestedSubs)
+					nextKeyExpr, nextFrom, nextWhere := childKeyExpr, subFrom, subWhere
+					if isNestedMVTerms {
+						nextFrom, nextKeyExpr, nextWhere = wrapNestedScopeFromR97(*subIdx, subFrom, subWhere, childKeyExpr, nctx)
+					}
+					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, nextWhere, nctx, nestedSubs)
 				}
 			}
 		case subSpec.DateHistogram != nil:
@@ -4043,7 +4367,30 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			subFrom := fromClause
 			var col, notNullExpr string
 			hasMissing := false
-			if isExplodedNested(b, effDHField) {
+			isNestedMVDH := isExplodedNested(b, effDHField) && b.IsMultiValued
+			if isNestedMVDH {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+				rawCol := t.sqlColumnRef(effDHField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effDHField, false, nctx.nestedPath), rawCol)
+				col = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+				if b.ESType == "date_nanos" {
+					col = fmt.Sprintf("(TRY_CAST(%s AS DOUBLE) / 1000000.0)", mvElem)
+				}
+				notNullExpr = mvElem
+				if subSpec.DateHistogram.Missing != nil {
+					if missMs, ok := t.resolveDateHistogramMissingMs(b.ESType, subSpec.DateHistogram.Missing); ok {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", rawCol, mvArr, mvArr, mvTbl, mvElem))
+						col = fmt.Sprintf("COALESCE(%s, %d)", col, missMs)
+						hasMissing = true
+					} else {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+					}
+				} else {
+					subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+				}
+			} else if isExplodedNested(b, effDHField) {
 				col = t.sqlNumericColumnRef(effDHField, nctx)
 				notNullExpr = t.sqlColumnRef(effDHField, true, nctx)
 			} else if b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield {
@@ -4112,7 +4459,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 			dhChildCountExpr := "COUNT(`_id`)"
 			isDHArray := !isExplodedNested(b, effDHField) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield)
-			if isDHArray && nctx == nil {
+			if isNestedMVDH {
+				dhChildCountExpr = nestedObjDocCountExprR97(nctx.elemVar)
+			} else if isDHArray && nctx == nil {
 				dhChildCountExpr = "COUNT(DISTINCT `_id`)"
 			}
 			*branches = append(*branches, fmt.Sprintf(
@@ -4124,7 +4473,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				nextKeyExpr := compKeyExpr
 				nextFrom := subFrom
 				nextWhere := subWhere
-				if isDHArray && nctx == nil {
+				if isNestedMVDH {
+					nextFrom, nextKeyExpr, nextWhere = wrapNestedScopeFromR97(*subIdx, subFrom, subWhere, compKeyExpr, nctx)
+				} else if isDHArray && nctx == nil {
 					*subIdx++
 					dedupIdx := *subIdx
 					nextFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, compKeyExpr, dedupIdx, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
@@ -4151,11 +4502,31 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			var col, notNullExpr string
 			hasMissing := false
 			isHistType := b.ESType == "histogram"
+			isNestedMVH := !isHistType && isExplodedNested(b, effHField) && b.IsMultiValued
 			if isHistType {
 				hArrExpr := t.histogramArrayExpr(effHField, b, nctx)
 				subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", hArrExpr, subTableAlias, subElemAlias))
 				col = fmt.Sprintf("TRY_CAST(SPLIT_PART(%s, ',', 1) AS DOUBLE)", subElemAlias)
 				notNullExpr = subElemAlias
+			} else if isNestedMVH {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+				rawCol := t.sqlColumnRef(effHField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(effHField, false, nctx.nestedPath), rawCol)
+				col = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+				notNullExpr = mvElem
+				if subSpec.Histogram.Missing != nil {
+					if missVal, ok := resolveHistogramMissingFloat(subSpec.Histogram.Missing); ok {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", rawCol, mvArr, mvArr, mvTbl, mvElem))
+						col = fmt.Sprintf("COALESCE(%s, %s)", col, strconv.FormatFloat(missVal, 'f', -1, 64))
+						hasMissing = true
+					} else {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+					}
+				} else {
+					subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+				}
 			} else if isExplodedNested(b, effHField) {
 				col = t.sqlNumericColumnRef(effHField, nctx)
 				notNullExpr = t.sqlColumnRef(effHField, true, nctx)
@@ -4231,6 +4602,8 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			isHArray := !isExplodedNested(b, effHField) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield)
 			if isHistType {
 				hChildCountExpr = fmt.Sprintf("COALESCE(SUM(TRY_CAST(SPLIT_PART(%s, ',', 2) AS DOUBLE)), 0)", subElemAlias)
+			} else if isNestedMVH {
+				hChildCountExpr = nestedObjDocCountExprR97(nctx.elemVar)
 			} else if isHArray && nctx == nil {
 				hChildCountExpr = "COUNT(DISTINCT `_id`)"
 			}
@@ -4243,7 +4616,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				nextKeyExpr := compKeyExpr
 				nextFrom := subFrom
 				nextWhere := subWhere
-				if isHArray && nctx == nil {
+				if isNestedMVH {
+					nextFrom, nextKeyExpr, nextWhere = wrapNestedScopeFromR97(*subIdx, subFrom, subWhere, compKeyExpr, nctx)
+				} else if isHArray && nctx == nil {
 					*subIdx++
 					dedupIdx := *subIdx
 					nextFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, compKeyExpr, dedupIdx, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
@@ -4323,7 +4698,8 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						var arrExpr string
 						if isNestedMultiVal {
 							rawCol := t.sqlColumnRef(effRField, true, nctx)
-							arrExpr = fmt.Sprintf("IFNULL(TRY_CAST(%s AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>))", rawCol)
+							relPath := t.nestedRelativeJSONPath(effRField, true, nctx.nestedPath)
+							arrExpr = sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol)
 						} else {
 							arrExpr = fmt.Sprintf("IFNULL(`%s`, CAST([] AS ARRAY<STRING>))", arrCol)
 						}
@@ -4380,14 +4756,16 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					var arrExpr string
 					if isNestedMultiVal {
 						rawCol := t.sqlColumnRef(effRField, true, nctx)
-						arrExpr = fmt.Sprintf("IFNULL(TRY_CAST(%s AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>))", rawCol)
+						relPath := t.nestedRelativeJSONPath(effRField, true, nctx.nestedPath)
+						maybeArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, relPath, rawCol)
+						arrExpr = maybeArr
 						if rngSpec.Missing != nil {
 							if mu, okU := t.resolveUnsignedLongRangeAggMissingExact(effRField, rngSpec); okU {
 								missArrLit := typedRangeMissingArraySQLR91(b, true, strconv.FormatUint(mu, 10), true)
-								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR array_size(TRY_CAST(%s AS ARRAY<STRING>)) = 0 THEN %s ELSE TRY_CAST(%s AS ARRAY<STRING>) END", rawCol, rawCol, missArrLit, rawCol)
+								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN %s ELSE %s END", rawCol, maybeArr, missArrLit, maybeArr)
 							} else if mf, ok := t.resolveRangeAggMissingFloat(effRField, rngSpec, now); ok {
 								missArrLit := typedRangeMissingArraySQLR91(b, true, strconv.FormatFloat(mf, 'f', -1, 64), false)
-								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR array_size(TRY_CAST(%s AS ARRAY<STRING>)) = 0 THEN %s ELSE TRY_CAST(%s AS ARRAY<STRING>) END", rawCol, rawCol, missArrLit, rawCol)
+								arrExpr = fmt.Sprintf("CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN %s ELSE %s END", rawCol, maybeArr, missArrLit, maybeArr)
 							}
 						}
 					} else {
@@ -4461,31 +4839,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						nextWhere = "1=1"
 					} else if isNestedMultiVal && nctx != nil && nctx.elemVar != "" {
 						*subIdx++
-						dedupIdx := *subIdx
-						var elemCols []string
-						var scopeElemCols []string
-						seen := make(map[string]bool)
-						for cur := nctx; cur != nil; cur = cur.parent {
-							ev := strings.TrimSpace(cur.elemVar)
-							if ev == "" {
-								continue
-							}
-							col := "`" + strings.Trim(ev, "`") + "`"
-							if !seen[col] {
-								seen[col] = true
-								elemCols = append(elemCols, col)
-								scopeElemCols = append(scopeElemCols, fmt.Sprintf("`_rn_dedup_%d`.%s", dedupIdx, col))
-							}
-						}
-						selectExtra := ""
-						scopeExtra := ""
-						if len(elemCols) > 0 {
-							selectExtra = ", " + strings.Join(elemCols, ", ")
-							scopeExtra = ", " + strings.Join(scopeElemCols, ", ")
-						}
-						nextFrom = fmt.Sprintf("(SELECT `base_matched`.*, `_rn_dedup_%d`.`_rn_bkey_%d`%s FROM `base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d`%s FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`) `_rn_scope_%d`", dedupIdx, dedupIdx, scopeExtra, dedupIdx, compKeyExpr, dedupIdx, selectExtra, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx, dedupIdx)
-						nextKeyExpr = fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
-						nextWhere = "1=1"
+						nextFrom, nextKeyExpr, nextWhere = wrapNestedScopeFromR97(*subIdx, subFrom, subWhere, compKeyExpr, nctx)
 					}
 					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, nextWhere, nctx, nestedSubs)
 				}
@@ -4671,8 +5025,27 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			var notNullConds []string
 			compFrom := fromClause
 			compExplodeIdx := explodeDepth
+			compNestedMVExploded := false
 			resolveSubCompSourceCol := func(field string, isNumeric bool, hasMissing bool) string {
 				field, b := t.resolveFieldInNestedCtx(field, true, nctx)
+				if isExplodedNested(b, field) && b.IsMultiValued {
+					compNestedMVExploded = true
+					compExplodeIdx++
+					*subIdx++
+					tblAlias := fmt.Sprintf("`_mv_%d`", *subIdx)
+					elemAlias := fmt.Sprintf("`_mvel_%d`", *subIdx)
+					rawCol := t.sqlColumnRef(field, true, nctx)
+					mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(field, true, nctx.nestedPath), rawCol)
+					if hasMissing {
+						compFrom = appendLateralViewToFromClause(compFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", rawCol, mvArr, mvArr, tblAlias, elemAlias))
+					} else {
+						compFrom = appendLateralViewToFromClause(compFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, tblAlias, elemAlias))
+					}
+					if isNumeric {
+						return fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", elemAlias)
+					}
+					return elemAlias
+				}
 				if !isExplodedNested(b, field) && (b.Kind == schema.StoragePromotedArray || b.Kind == schema.StorageNestedSubfield) {
 					arrCol := b.EffectiveArrayColumn(true)
 					compExplodeIdx++
@@ -4776,7 +5149,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 						}
 						_, dhB := t.resolveFieldInNestedCtx(effDHField, true, nctx)
 						col := resolveSubCompSourceCol(effDHField, true, hasMiss)
-						if dhB.ESType == "date_nanos" && !isExplodedNested(dhB, effDHField) && (dhB.Kind == schema.StoragePromotedArray || dhB.Kind == schema.StorageNestedSubfield) {
+						if dhB.ESType == "date_nanos" && ((isExplodedNested(dhB, effDHField) && dhB.IsMultiValued) || (!isExplodedNested(dhB, effDHField) && (dhB.Kind == schema.StoragePromotedArray || dhB.Kind == schema.StorageNestedSubfield))) {
 							col = fmt.Sprintf("(%s / 1000000.0)", col)
 						}
 						if srcSpec.DateHistogram.Script != nil {
@@ -4933,7 +5306,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					}
 				}
 				compCountExpr := "COUNT(*)"
-				if compExplodeIdx > explodeDepth && nctx == nil {
+				if compNestedMVExploded {
+					compCountExpr = nestedObjDocCountExprR97(nctx.elemVar)
+				} else if compExplodeIdx > explodeDepth && nctx == nil {
 					compCountExpr = "COUNT(DISTINCT `_id`)"
 				}
 				*subIdx++
@@ -4949,7 +5324,9 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					nextKeyExpr := compKeyExpr
 					nextFrom := compFrom
 					nextWhere := subWhere
-					if compExplodeIdx > explodeDepth && nctx == nil {
+					if compNestedMVExploded {
+						nextFrom, nextKeyExpr, nextWhere = wrapNestedScopeFromR97(*subIdx, compFrom, subWhere, compKeyExpr, nctx)
+					} else if compExplodeIdx > explodeDepth && nctx == nil {
 						dedupIdx := *subIdx
 						nextFrom = fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, compKeyExpr, dedupIdx, compFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
 						nextKeyExpr = fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
@@ -4960,8 +5337,22 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 
 		case subSpec.WeightedAvg != nil:
-			vField, _ := t.resolveFieldInNestedCtx(subSpec.WeightedAvg.Value.Field, false, nctx)
+			waFrom := fromClause
+			vField, vb := t.resolveFieldInNestedCtx(subSpec.WeightedAvg.Value.Field, false, nctx)
 			vCol := t.sqlNumericColumnRef(vField, nctx)
+			if isExplodedNested(vb, vField) && vb.IsMultiValued {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+				rawCol := t.sqlColumnRef(vField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(vField, false, nctx.nestedPath), rawCol)
+				if subSpec.WeightedAvg.Value.Missing != nil {
+					waFrom = appendLateralViewToFromClause(waFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", rawCol, mvArr, mvArr, mvTbl, mvElem))
+				} else {
+					waFrom = appendLateralViewToFromClause(waFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+				}
+				vCol = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+			}
 			if subSpec.WeightedAvg.Value.Missing != nil && vField != "" {
 				if mf, ok := resolveHistogramMissingFloat(subSpec.WeightedAvg.Value.Missing); ok {
 					vCol = fmt.Sprintf("COALESCE(%s, %s)", vCol, strconv.FormatFloat(mf, 'f', -1, 64))
@@ -4972,8 +5363,21 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					vCol = se
 				}
 			}
-			wField, _ := t.resolveFieldInNestedCtx(subSpec.WeightedAvg.Weight.Field, false, nctx)
+			wField, wb := t.resolveFieldInNestedCtx(subSpec.WeightedAvg.Weight.Field, false, nctx)
 			wCol := t.sqlNumericColumnRef(wField, nctx)
+			if isExplodedNested(wb, wField) && wb.IsMultiValued {
+				*subIdx++
+				mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+				mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+				rawCol := t.sqlColumnRef(wField, false, nctx)
+				mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(wField, false, nctx.nestedPath), rawCol)
+				if subSpec.WeightedAvg.Weight.Missing != nil {
+					waFrom = appendLateralViewToFromClause(waFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", rawCol, mvArr, mvArr, mvTbl, mvElem))
+				} else {
+					waFrom = appendLateralViewToFromClause(waFrom, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+				}
+				wCol = fmt.Sprintf("TRY_CAST(%s AS DOUBLE)", mvElem)
+			}
 			if subSpec.WeightedAvg.Weight.Missing != nil && wField != "" {
 				if mf, ok := resolveHistogramMissingFloat(subSpec.WeightedAvg.Weight.Missing); ok {
 					wCol = fmt.Sprintf("COALESCE(%s, %s)", wCol, strconv.FormatFloat(mf, 'f', -1, 64))
@@ -4988,7 +5392,7 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			*branches = append(*branches, fmt.Sprintf(
 				"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COALESCE(SUM((%s) * (%s)) / NULLIF(SUM(%s), 0), 0) AS DOUBLE) AS `_doc_count` "+
 					"FROM %s WHERE %s GROUP BY `_bucket_key` HAVING COUNT(%s) > 0",
-				quoteStr(subFull), parentBucketExpr, vCol, wCol, wCol, fromClause, subWhere, vCol,
+				quoteStr(subFull), parentBucketExpr, vCol, wCol, wCol, waFrom, subWhere, vCol,
 			))
 
 		case subSpec.RareTerms != nil:
@@ -5033,8 +5437,23 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, "1=1", nctx, nestedSubs)
 				}
 			} else {
+				subFrom := fromClause
 				rawCol := t.sqlColumnRef(rtField, true, nctx)
-				if rtField != "" && t.isAutoPartitionDateField(b) {
+				isNestedMVRare := isExplodedNested(b, rtField) && b.IsMultiValued
+				rtCountExpr := "COUNT(*)"
+				if isNestedMVRare {
+					*subIdx++
+					mvTbl := fmt.Sprintf("`_mv_%d`", *subIdx)
+					mvElem := fmt.Sprintf("`_mvel_%d`", *subIdx)
+					mvArr := sqlNestedMaybeArrayExprR97(nctx.elemVar, t.nestedRelativeJSONPath(rtField, true, nctx.nestedPath), rawCol)
+					if subSpec.RareTerms.Missing != nil {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(CASE WHEN %s IS NULL OR ARRAY_SIZE(%s) = 0 THEN CAST([NULL] AS ARRAY<STRING>) ELSE %s END) %s AS %s", rawCol, mvArr, mvArr, mvTbl, mvElem))
+					} else {
+						subFrom = appendLateralViewToFromClause(fromClause, fmt.Sprintf("LATERAL VIEW EXPLODE(%s) %s AS %s", mvArr, mvTbl, mvElem))
+					}
+					rawCol = mvElem
+					rtCountExpr = nestedObjDocCountExprR97(nctx.elemVar)
+				} else if rtField != "" && t.isAutoPartitionDateField(b) {
 					rawCol = t.autoPartitionEpochExprForBinding(rtField, b)
 				}
 				col := rawCol
@@ -5054,14 +5473,18 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 				childKeyExpr := fmt.Sprintf("CONCAT(%s, '\\x1f', %s)", parentBucketExpr, valExpr)
 				*branches = append(*branches, fmt.Sprintf(
 					"SELECT `_agg_name`, `_bucket_key`, `_doc_count` FROM ("+
-						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(COUNT(*) AS DOUBLE) AS `_doc_count` "+
+						"SELECT %s AS `_agg_name`, %s AS `_bucket_key`, CAST(%s AS DOUBLE) AS `_doc_count` "+
 						"FROM %s WHERE %s "+
-						"GROUP BY `_bucket_key` HAVING COUNT(*) <= %d ORDER BY `_doc_count` ASC, `_bucket_key` ASC LIMIT %d"+
+						"GROUP BY `_bucket_key` HAVING %s <= %d ORDER BY `_doc_count` ASC, `_bucket_key` ASC LIMIT %d"+
 						") `_agg_sub_%d`",
-					quoteStr(subFull), childKeyExpr, fromClause, subWhere, maxDocCount, t.maxAggBuckets(), *subIdx,
+					quoteStr(subFull), childKeyExpr, rtCountExpr, subFrom, subWhere, rtCountExpr, maxDocCount, t.maxAggBuckets(), *subIdx,
 				))
 				if nestedSubs := subSpec.SubAggs(); len(nestedSubs) > 0 {
-					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, childKeyExpr, fromClause, subWhere, nctx, nestedSubs)
+					nextKeyExpr, nextFrom, nextWhere := childKeyExpr, subFrom, subWhere
+					if isNestedMVRare {
+						nextFrom, nextKeyExpr, nextWhere = wrapNestedScopeFromR97(*subIdx, subFrom, subWhere, childKeyExpr, nctx)
+					}
+					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, nextWhere, nctx, nestedSubs)
 				}
 			}
 
@@ -5078,7 +5501,11 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			}
 			mtCountExpr := t.sqlDocCountSumExpr()
 			if explodedAny {
-				mtCountExpr = "COUNT(DISTINCT `_id`)"
+				if nctx != nil && nctx.elemVar != "" {
+					mtCountExpr = nestedObjDocCountExprR97(nctx.elemVar)
+				} else {
+					mtCountExpr = "COUNT(DISTINCT `_id`)"
+				}
 			}
 			havingClause := ""
 			if !t.Opts.MultiIndex && subSpec.MultiTerms.MinDocCount != nil && *subSpec.MultiTerms.MinDocCount > 1 {
@@ -5097,10 +5524,15 @@ func (t *Transpiler) appendGroupedBucketSubAggsWithNested(
 			))
 			if nestedSubs := subSpec.SubAggs(); len(nestedSubs) > 0 {
 				if explodedAny {
-					dedupIdx := *subIdx
-					nextFrom := fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, childKeyExpr, dedupIdx, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
-					nextKeyExpr := fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
-					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, "1=1", nctx, nestedSubs)
+					if nctx != nil && nctx.elemVar != "" {
+						nextFrom, nextKeyExpr, nextWhere := wrapNestedScopeFromR97(*subIdx, subFrom, subWhere, childKeyExpr, nctx)
+						t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, nextWhere, nctx, nestedSubs)
+					} else {
+						dedupIdx := *subIdx
+						nextFrom := fmt.Sprintf("`base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d` FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`", dedupIdx, childKeyExpr, dedupIdx, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx)
+						nextKeyExpr := fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
+						t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, nextKeyExpr, nextFrom, "1=1", nctx, nestedSubs)
+					}
 				} else {
 					t.appendGroupedBucketSubAggsWithNested(branches, subIdx, subFull, childKeyExpr, subFrom, subWhere, nctx, nestedSubs)
 				}
@@ -5534,6 +5966,66 @@ func isCompositeAfterUTCOrEmptyTZR91(tz string) bool {
 		return offMs == 0
 	}
 	return false
+}
+
+func sqlNestedMaybeArrayExprR97(elemVar, relJSONPath, rawCol string) string {
+	if strings.TrimSpace(elemVar) == "" {
+		return fmt.Sprintf("IFNULL(TRY_CAST(%s AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>))", rawCol)
+	}
+	escPath := EscapeDorisSQLString(relJSONPath)
+	return fmt.Sprintf(
+		"CASE WHEN %s IS NULL THEN CAST([] AS ARRAY<STRING>) WHEN LOWER(JSON_TYPE(TRY_CAST(%s AS JSON), '%s')) = 'array' THEN IFNULL(TRY_CAST(%s AS ARRAY<STRING>), CAST([] AS ARRAY<STRING>)) ELSE ARRAY(%s) END",
+		rawCol, elemVar, escPath, rawCol, rawCol,
+	)
+}
+
+func sqlNestedMaybeArraySizeExprR97(elemVar, relJSONPath, rawCol string) string {
+	if strings.TrimSpace(elemVar) == "" {
+		return fmt.Sprintf("COALESCE(ARRAY_SIZE(TRY_CAST(%s AS ARRAY<STRING>)), 0)", rawCol)
+	}
+	escPath := EscapeDorisSQLString(relJSONPath)
+	return fmt.Sprintf(
+		"CASE WHEN %s IS NULL THEN 0 WHEN LOWER(JSON_TYPE(TRY_CAST(%s AS JSON), '%s')) = 'array' THEN COALESCE(ARRAY_SIZE(TRY_CAST(%s AS ARRAY<STRING>)), 0) ELSE 1 END",
+		rawCol, elemVar, escPath, rawCol,
+	)
+}
+
+func nestedObjDocCountExprR97(elemVar string) string {
+	if strings.TrimSpace(elemVar) == "" {
+		return "COUNT(DISTINCT `_id`)"
+	}
+	return fmt.Sprintf("COUNT(DISTINCT CONCAT(LENGTH(`_id`), ':', `_id`, ':', COALESCE(json_extract_string(%s, '$._nested_id'), '')))", elemVar)
+}
+
+func wrapNestedScopeFromR97(dedupIdx int, subFrom, subWhere, compKeyExpr string, nctx *nestedCtx) (nextFrom, nextKeyExpr, nextWhere string) {
+	var elemCols []string
+	var scopeElemCols []string
+	seen := make(map[string]bool)
+	for cur := nctx; cur != nil; cur = cur.parent {
+		ev := strings.TrimSpace(cur.elemVar)
+		if ev == "" {
+			continue
+		}
+		col := "`" + strings.Trim(ev, "`") + "`"
+		if !seen[col] {
+			seen[col] = true
+			elemCols = append(elemCols, col)
+			scopeElemCols = append(scopeElemCols, fmt.Sprintf("`_rn_dedup_%d`.%s", dedupIdx, col))
+		}
+	}
+	selectExtra := ""
+	scopeExtra := ""
+	if len(elemCols) > 0 {
+		selectExtra = ", " + strings.Join(elemCols, ", ")
+		scopeExtra = ", " + strings.Join(scopeElemCols, ", ")
+	}
+	nextFrom = fmt.Sprintf(
+		"(SELECT `base_matched`.*, `_rn_dedup_%d`.`_rn_bkey_%d`%s FROM `base_matched` INNER JOIN (SELECT DISTINCT `_id` AS `_rn_id_%d`, %s AS `_rn_bkey_%d`%s FROM %s WHERE %s) `_rn_dedup_%d` ON `base_matched`.`_id` = `_rn_dedup_%d`.`_rn_id_%d`) `_rn_scope_%d`",
+		dedupIdx, dedupIdx, scopeExtra, dedupIdx, compKeyExpr, dedupIdx, selectExtra, subFrom, subWhere, dedupIdx, dedupIdx, dedupIdx, dedupIdx,
+	)
+	nextKeyExpr = fmt.Sprintf("`_rn_bkey_%d`", dedupIdx)
+	nextWhere = "1=1"
+	return nextFrom, nextKeyExpr, nextWhere
 }
 
 func typedEmptyArrayIfNullR91(b schema.FieldBinding, arrExpr string) string {

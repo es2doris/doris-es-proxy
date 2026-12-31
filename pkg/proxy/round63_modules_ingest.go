@@ -200,37 +200,51 @@ func buildSnapshotStatusEntryRound63(snapName, repoName string, rawSnap map[stri
 	}
 }
 
+// isValidPublishHostR97 rejects host strings containing control chars, whitespace,
+// or URL delimiters (`/`, `\`, `@`, `?`, `#`) to prevent header-injection spoofing.
+func isValidPublishHostR97(h string) bool {
+	if h == "" {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if c <= 0x20 || c == 0x7f || c == '/' || c == '\\' || c == '@' || c == '?' || c == '#' {
+			return false
+		}
+	}
+	return true
+}
+
 // resolveClusterHTTPPublishAddressRound63 derives `http.publish_address` dynamically from
-// `X-Forwarded-Host` / `r.Host` (handling explicit `host:port`, IPv6 literals, and portless
-// `:80`/`:443` reverse-proxy hosts), falling back to `"127.0.0.1:9200"`.
+// `r.Host` (ignoring untrusted `X-Forwarded-Host`, handling explicit `host:port`, IPv6 literals,
+// and portless `:80`/`:443` reverse-proxy hosts), falling back to `"127.0.0.1:9200"`.
 func resolveClusterHTTPPublishAddressRound63(r *http.Request) string {
 	if r == nil {
 		return "127.0.0.1:9200"
 	}
-	rawHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
-	if rawHost != "" {
-		if comma := strings.IndexByte(rawHost, ','); comma >= 0 {
-			rawHost = strings.TrimSpace(rawHost[:comma])
-		}
-	} else {
-		rawHost = strings.TrimSpace(r.Host)
-	}
-	if rawHost == "" {
+	rawHost := strings.TrimSpace(r.Host)
+	if !isValidPublishHostR97(rawHost) {
 		return "127.0.0.1:9200"
 	}
 	if h, p, err := net.SplitHostPort(rawHost); err == nil && h != "" && p != "" {
-		return net.JoinHostPort(h, p)
+		cleanH := strings.Trim(h, "[]")
+		if isValidPublishHostR97(cleanH) {
+			if pn, errP := strconv.Atoi(p); errP == nil && pn >= 1 && pn <= 65535 {
+				return net.JoinHostPort(cleanH, strconv.Itoa(pn))
+			}
+		}
+		return "127.0.0.1:9200"
 	}
 	cleanHost := strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(rawHost, "]"), "["))
-	if cleanHost == "" {
+	if !isValidPublishHostR97(cleanHost) {
 		return "127.0.0.1:9200"
 	}
 	if fwdPort := strings.TrimSpace(r.Header.Get("X-Forwarded-Port")); fwdPort != "" {
 		if comma := strings.IndexByte(fwdPort, ','); comma >= 0 {
 			fwdPort = strings.TrimSpace(fwdPort[:comma])
 		}
-		if fwdPort != "" {
-			return net.JoinHostPort(cleanHost, fwdPort)
+		if pn, errP := strconv.Atoi(fwdPort); errP == nil && pn >= 1 && pn <= 65535 {
+			return net.JoinHostPort(cleanHost, strconv.Itoa(pn))
 		}
 	}
 	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
@@ -563,8 +577,14 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 		if mltHTTPReq != nil && !s.checkItemRBACR68(mltHTTPReq, resolvedIdx, []string{"read"}) {
 			return nil, false
 		}
+		var itemReq *http.Request
 		if mltHTTPReq != nil {
-			dlsFilters := s.applyDynamicDLSFiltersR67(mltHTTPReq, []string{resolvedIdx}, map[string]*esast.Query{resolvedIdx: af})
+			rawItemTarget := strings.TrimSpace(idxName)
+			if rawItemTarget == "" {
+				rawItemTarget = resolvedIdx
+			}
+			itemReq = mltHTTPReq.WithContext(withRequestedTargetCtxR71(mltHTTPReq.Context(), rawItemTarget))
+			dlsFilters := s.applyDynamicDLSFiltersR67(itemReq, []string{resolvedIdx}, map[string]*esast.Query{resolvedIdx: af})
 			if len(dlsFilters) > 0 {
 				af = dlsFilters[resolvedIdx]
 			}
@@ -587,8 +607,8 @@ func (s *Server) preResolveMoreLikeThisQueryRound63(
 		}
 		var dm map[string]any
 		if json.Unmarshal(rawBytes, &dm) == nil && dm != nil {
-			if mltHTTPReq != nil {
-				dm = s.redactDocumentByFLSR68(mltHTTPReq, resolvedIdx, dm)
+			if itemReq != nil {
+				dm = s.redactDocumentByFLSR68(itemReq, resolvedIdx, dm)
 			}
 			return dm, true
 		}

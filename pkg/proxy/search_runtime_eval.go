@@ -1823,7 +1823,12 @@ func evalFieldValueFactorOnDoc(idxSchema *schema.IndexSchema, doc map[string]any
 	return v, ok
 }
 
-func combineFunctionScoreValues(vals []float64, scoreMode string) float64 {
+type weightedFuncScoreR97 struct {
+	score     float64
+	avgWeight float64
+}
+
+func combineFunctionScoreValuesWeightedR97(vals []weightedFuncScoreR97, scoreMode string) float64 {
 	if len(vals) == 0 {
 		return 1.0
 	}
@@ -1831,40 +1836,55 @@ func combineFunctionScoreValues(vals []float64, scoreMode string) float64 {
 	case "sum":
 		var s float64
 		for _, v := range vals {
-			s += v
+			s += v.score
 		}
 		return s
 	case "avg":
-		var s float64
+		var s, w float64
 		for _, v := range vals {
-			s += v
+			s += v.score
+			w += v.avgWeight
 		}
-		return s / float64(len(vals))
+		if w == 0 {
+			return 0
+		}
+		return s / w
 	case "first":
-		return vals[0]
+		return vals[0].score
 	case "max":
-		m := vals[0]
+		m := vals[0].score
 		for _, v := range vals[1:] {
-			if v > m {
-				m = v
+			if v.score > m {
+				m = v.score
 			}
 		}
 		return m
 	case "min":
-		m := vals[0]
+		m := vals[0].score
 		for _, v := range vals[1:] {
-			if v < m {
-				m = v
+			if v.score < m {
+				m = v.score
 			}
 		}
 		return m
 	default: // "multiply"
 		p := 1.0
 		for _, v := range vals {
-			p *= v
+			p *= v.score
 		}
 		return p
 	}
+}
+
+func combineFunctionScoreValues(vals []float64, scoreMode string) float64 {
+	if len(vals) == 0 {
+		return 1.0
+	}
+	wVals := make([]weightedFuncScoreR97, len(vals))
+	for i, v := range vals {
+		wVals[i] = weightedFuncScoreR97{score: v, avgWeight: 1.0}
+	}
+	return combineFunctionScoreValuesWeightedR97(wVals, scoreMode)
 }
 
 func applyFunctionScoreBoostMode(baseScore, funcScore float64, boostMode string) float64 {
@@ -2322,7 +2342,11 @@ func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[
 			}
 		}
 		evalDoc := PrepareDocForRuntimeScriptRound61(idxSchema, doc, resolveRuntimeScriptES8ModeR61Search(idxSchema, doc))
-		var fnScores []float64
+		var fnScores []weightedFuncScoreR97
+		topAvgW := 1.0
+		if q.FunctionScore.Weight != nil {
+			topAvgW = *q.FunctionScore.Weight
+		}
 		if q.FunctionScore.ScriptScore != nil && q.FunctionScore.ScriptScore.Script != nil {
 			src, params := extractScriptSourceAndParams(q.FunctionScore.ScriptScore.Script)
 			if src != "" {
@@ -2335,7 +2359,7 @@ func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[
 					if q.FunctionScore.Weight != nil {
 						fv *= *q.FunctionScore.Weight
 					}
-					fnScores = append(fnScores, fv)
+					fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 				}
 			}
 		}
@@ -2344,37 +2368,37 @@ func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[
 				if q.FunctionScore.Weight != nil {
 					fv *= *q.FunctionScore.Weight
 				}
-				fnScores = append(fnScores, fv)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 			}
 		} else if q.FunctionScore.RandomScore != nil {
 			fv := evalRandomScoreOnDoc(doc, q.FunctionScore.RandomScore)
 			if q.FunctionScore.Weight != nil {
 				fv *= *q.FunctionScore.Weight
 			}
-			fnScores = append(fnScores, fv)
+			fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 		} else if q.FunctionScore.Gauss != nil {
 			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "gauss", q.FunctionScore.Gauss); ok {
 				if q.FunctionScore.Weight != nil {
 					fv *= *q.FunctionScore.Weight
 				}
-				fnScores = append(fnScores, fv)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 			}
 		} else if q.FunctionScore.Exp != nil {
 			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "exp", q.FunctionScore.Exp); ok {
 				if q.FunctionScore.Weight != nil {
 					fv *= *q.FunctionScore.Weight
 				}
-				fnScores = append(fnScores, fv)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 			}
 		} else if q.FunctionScore.Linear != nil {
 			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "linear", q.FunctionScore.Linear); ok {
 				if q.FunctionScore.Weight != nil {
 					fv *= *q.FunctionScore.Weight
 				}
-				fnScores = append(fnScores, fv)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 			}
 		} else if q.FunctionScore.ScriptScore == nil && len(q.FunctionScore.Functions) == 0 && q.FunctionScore.Weight != nil {
-			fnScores = append(fnScores, *q.FunctionScore.Weight)
+			fnScores = append(fnScores, weightedFuncScoreR97{score: *q.FunctionScore.Weight, avgWeight: *q.FunctionScore.Weight})
 		}
 		for _, fn := range q.FunctionScore.Functions {
 			if fn.Filter != nil && !evalBranchMatchesDoc(idxSchema, doc, fn.Filter) {
@@ -2419,7 +2443,9 @@ func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[
 					hasVal = true
 				}
 			}
+			avgW := 1.0
 			if fn.Weight != nil {
+				avgW = *fn.Weight
 				if hasVal {
 					val *= *fn.Weight
 				} else {
@@ -2428,14 +2454,21 @@ func evalQueryScriptScoreOnDocWithSchema(idxSchema *schema.IndexSchema, doc map[
 				}
 			}
 			if hasVal {
-				fnScores = append(fnScores, val)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: val, avgWeight: avgW})
 				if strings.EqualFold(q.FunctionScore.ScoreMode, "first") {
 					break
 				}
 			}
 		}
+		if len(fnScores) == 0 && len(q.FunctionScore.Functions) > 0 {
+			res := baseScore
+			if q.FunctionScore.Boost != nil {
+				res *= *q.FunctionScore.Boost
+			}
+			return res
+		}
 		if len(fnScores) > 0 {
-			combined := combineFunctionScoreValues(fnScores, q.FunctionScore.ScoreMode)
+			combined := combineFunctionScoreValuesWeightedR97(fnScores, q.FunctionScore.ScoreMode)
 			if q.FunctionScore.MaxBoost != nil && combined > *q.FunctionScore.MaxBoost {
 				combined = *q.FunctionScore.MaxBoost
 			}

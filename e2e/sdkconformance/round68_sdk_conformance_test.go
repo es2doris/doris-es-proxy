@@ -54,7 +54,7 @@ func assertESErrorEnvelopeR68(
 	if resp == nil {
 		t.Fatalf("%s: nil HTTP response", label)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("%s: read body failed: %v", label, err)
@@ -133,7 +133,7 @@ func doRawHTTPRequestR68(
 	if err != nil {
 		t.Fatalf("%s %s request failed: %v", method, rawURL, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("%s %s read response failed: %v", method, rawURL, err)

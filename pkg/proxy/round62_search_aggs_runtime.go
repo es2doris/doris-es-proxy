@@ -166,26 +166,39 @@ func (s *Server) applyCopyOnWriteAutoDimsR62Search(
 		return current, nil
 	}
 
-	s.mu.Lock()
+	unlockDDL := s.LockIndexDDL(indexName)
+	defer unlockDDL()
+
+	s.mu.RLock()
 	latest := s.indices[indexName]
 	if latest == nil {
 		latest = current
 	}
+	s.mu.RUnlock()
+
 	locked2, dyn2, err2 := schema.InspectAutoDimsAndDynamicVectors(latest, rawDocs)
 	if err2 != nil {
-		s.mu.Unlock()
 		return nil, err2
 	}
 	if len(locked2) == 0 && len(dyn2) == 0 {
-		s.mu.Unlock()
 		return latest, nil
 	}
 	cloned, addedBindings := latest.CloneWithAutoDimsAndDynamicVectors(locked2, dyn2)
 	ddlStmts := schema.GenerateAddColumnsDDL(cloned, addedBindings)
 	for _, stmt := range ddlStmts {
 		if ddlErr := s.backend.ExecDDL(ctx, stmt); ddlErr != nil && !isBenignAddColumnErrorR62Search(ddlErr) {
-			s.mu.Unlock()
 			return nil, ddlErr
+		}
+	}
+
+	s.mu.Lock()
+	if curLatest := s.indices[indexName]; curLatest != nil && curLatest != latest {
+		// Re-merge newly committed dims onto whatever schema was published while DDL ran.
+		l3, d3, err3 := schema.InspectAutoDimsAndDynamicVectors(curLatest, rawDocs)
+		if err3 == nil && (len(l3) > 0 || len(d3) > 0) {
+			cloned, _ = curLatest.CloneWithAutoDimsAndDynamicVectors(l3, d3)
+		} else {
+			cloned = curLatest
 		}
 	}
 	s.indices[indexName] = cloned
@@ -244,6 +257,24 @@ type bulkItemPreMetaR62Search struct {
 // pairs (`aggregations/date_histogram.yml` setup line 82) so downstream `validateBulkDeprecatedParams`
 // and `preprocessBulkNDJSONRound60` succeed cleanly.
 func extractAndStripBulkExtendedMetaR62Search(rawBulk []byte) ([]byte, []bulkItemPreMetaR62Search) {
+	hasExtMarker := bytes.Contains(rawBulk, []byte("require_data_stream")) ||
+		bytes.Contains(rawBulk, []byte("dynamic_templates"))
+	if !hasExtMarker {
+		trimmed := bytes.TrimRight(rawBulk, " \t\r\n")
+		if len(trimmed) == 0 {
+			return rawBulk, nil
+		}
+		// Only run the full pass if there is a trailing dangling action line (odd number of non-empty lines).
+		nonEmpty := 0
+		for _, ln := range bytes.Split(trimmed, []byte{'\n'}) {
+			if len(bytes.TrimSpace(ln)) > 0 {
+				nonEmpty++
+			}
+		}
+		if nonEmpty%2 == 0 {
+			return rawBulk, nil
+		}
+	}
 	lines := bytes.Split(rawBulk, []byte{'\n'})
 	// Trim trailing whitespace-only lines
 	for len(lines) > 0 && len(bytes.TrimSpace(lines[len(lines)-1])) == 0 {
@@ -1129,7 +1160,7 @@ func (s *Server) clearUnmergedOverwrittenSourcesForTargetsR83(targets []string) 
 		return
 	}
 	for _, idxName := range targets {
-		delete(s.unmergedDeletedSources, idxName)
+		s.clearUnmergedOverwrittenSourcesLockedR97(idxName)
 	}
 }
 

@@ -107,7 +107,6 @@ tls:
 
 shadow:
   esURL: ""
-  port: 9200
 
 service:
   type: ClusterIP

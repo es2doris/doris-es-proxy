@@ -313,7 +313,7 @@ func TestRound65CovRuntime_MemBackendAggAndExprs(t *testing.T) {
 		"CAST('[1, 2]' AS ARRAY<FLOAT>)", "CAST(`b_arr` AS BOOLEAN)",
 		"CASE WHEN `num` > 20 THEN 'big' WHEN `num` > 5 THEN 'mid' ELSE 'small' END",
 		// round63_membackend & round62_membackend column funcs
-		"TRANSLATE(`kw`, 'al', 'AL')", "FROM_BASE64_BINARY(`b64`)",
+		"TRANSLATE(`kw`, 'al', 'AL')", "FROM_BASE64(`b64`)",
 		"REGEXP_EXTRACT(`kw`, '(al).*', 1)", "REGEXP_REPLACE(`kw`, 'a', 'A')",
 		"ARRAY_JOIN(`tags`, ',')", "OCTET_LENGTH(`kw`)", "TRUNCATE(12.345, 2)",
 		"`base_matched`.`kw`", "CAST(`base_matched`.`_doc`['ul'] AS LARGEINT)",

@@ -2472,6 +2472,7 @@ retryLoop:
 	runRound94SDKConformanceSubtests(t, ctx, esCfg, esClient, typedClient, wireTransport)
 	runRound95SDKConformanceSubtests(t, ctx, esCfg, esClient, typedClient, wireTransport)
 	runRound96SDKConformanceSubtests(t, ctx, esCfg, esClient, typedClient, wireTransport)
+	runRound97SDKConformanceSubtests(t, ctx, esCfg, esClient, typedClient, wireTransport)
 
 	ubqBody := `{"query":{"term":{"category":"storage"}},"script":{"source":"ctx._source.quantity = ctx._source.quantity + params.bump","lang":"painless","params":{"bump":6}}}`
 	ubqRes, err := esClient.UpdateByQuery(

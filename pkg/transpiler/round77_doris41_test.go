@@ -78,7 +78,7 @@ func TestRound77_Doris41_CollectListBoundBoxplotHAVINGAndANNOrder(t *testing.T) 
 		t.Fatalf("expected ip_prefix is_ipv6:false to compute IPv4 prefix from low 32 bits, got: %s", plan.AggsSQL)
 	}
 	if strings.Contains(plan.AggsSQL, "= '00000000000000000000FFFF'") {
-		t.Fatalf("ip_prefix is_ipv6:false must not exclude IPv6 addresses, got: %s", plan.AggsSQL)
+		t.Fatalf("ip_prefix is_ipv6:false must match ES 8.15.5 aggregations/ip_prefix.yml (bucket IPv6 low 32 bits too), got: %s", plan.AggsSQL)
 	}
 
 	// 2. ANN pushdown preserves ORDER BY `_ann_dist` before outer LIMIT

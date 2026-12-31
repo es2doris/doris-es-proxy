@@ -179,11 +179,17 @@ func TestRound86NativeDorisScoreEligibility(t *testing.T) {
 	if !queryContainsFulltextMatchR86(&esast.Query{Bool: &esast.BoolQuery{Should: []esast.Query{*matchQ}}}) {
 		t.Fatal("expected bool.should fulltext match")
 	}
-	if !queryContainsFulltextMatchR86(&esast.Query{Bool: &esast.BoolQuery{Filter: []esast.Query{*matchQ}}}) {
-		t.Fatal("expected bool.filter fulltext match")
+	if queryContainsFulltextMatchR86(&esast.Query{Bool: &esast.BoolQuery{Filter: []esast.Query{*matchQ}}}) {
+		t.Fatal("bool.filter fulltext match must not trigger scoring fulltext match (R97 Doris-P1-1)")
 	}
-	if !queryContainsFulltextMatchR86(&esast.Query{Bool: &esast.BoolQuery{MustNot: []esast.Query{*matchQ}}}) {
-		t.Fatal("expected bool.must_not fulltext match")
+	if queryContainsFulltextMatchR86(&esast.Query{Bool: &esast.BoolQuery{MustNot: []esast.Query{*matchQ}}}) {
+		t.Fatal("bool.must_not fulltext match must not trigger scoring fulltext match (R97 Doris-P1-1)")
+	}
+	if !queryContainsAnyFulltextR97(&esast.Query{Bool: &esast.BoolQuery{Filter: []esast.Query{*matchQ}}}) {
+		t.Fatal("expected queryContainsAnyFulltextR97 to detect bool.filter fulltext match")
+	}
+	if !queryContainsAnyFulltextR97(&esast.Query{Bool: &esast.BoolQuery{MustNot: []esast.Query{*matchQ}}}) {
+		t.Fatal("expected queryContainsAnyFulltextR97 to detect bool.must_not fulltext match")
 	}
 	if !queryContainsFulltextMatchR86(&esast.Query{ConstantScore: &esast.ConstantScoreQuery{Filter: *matchQ}}) {
 		t.Fatal("expected constant_score fulltext match")

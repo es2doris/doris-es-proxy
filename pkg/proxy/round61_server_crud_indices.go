@@ -55,6 +55,8 @@ type scrollSessionStateR61CRUD struct {
 	ExpiresAtMs     int64
 	Cleared         bool
 	EOFScrollID     string
+	inFlight        bool
+	inFlightCond    *sync.Cond
 }
 
 type serverStateR61CRUD struct {
@@ -1077,11 +1079,26 @@ func validateCreateIndexRootAndMappingsR61CRUD(bodyBytes []byte, includeTypeName
 	return bodyBytes, "", false, "", ""
 }
 
-func (s *Server) matchingLegacyTemplateTypeLockedR61CRUD(indexName string) (typeName string, hasMappings bool) {
+func (s *Server) snapshotLegacyTemplateMetaR97() (hasMap map[string]bool, types map[string]string) {
 	st := getOrCreateServerStateR61CRUD(s)
 	st.mu.RLock()
 	defer st.mu.RUnlock()
+	if len(st.legacyTemplateHasMappings) > 0 {
+		hasMap = make(map[string]bool, len(st.legacyTemplateHasMappings))
+		for k, v := range st.legacyTemplateHasMappings {
+			hasMap[k] = v
+		}
+	}
+	if len(st.legacyTemplateTypes) > 0 {
+		types = make(map[string]string, len(st.legacyTemplateTypes))
+		for k, v := range st.legacyTemplateTypes {
+			types[k] = v
+		}
+	}
+	return hasMap, types
+}
 
+func (s *Server) matchingLegacyTemplateTypeWithSnapLockedR97(indexName string, hasMapSnap map[string]bool, typesSnap map[string]string) (typeName string, hasMappings bool) {
 	type matchedLegacy struct {
 		name  string
 		order int
@@ -1106,9 +1123,9 @@ func (s *Server) matchingLegacyTemplateTypeLockedR61CRUD(indexName string) (type
 		return matches[i].name < matches[j].name
 	})
 	for _, m := range matches {
-		if st.legacyTemplateHasMappings[m.name] {
+		if hasMapSnap[m.name] {
 			hasMappings = true
-			if tn := st.legacyTemplateTypes[m.name]; tn != "" {
+			if tn := typesSnap[m.name]; tn != "" {
 				typeName = tn
 			} else {
 				typeName = "_doc"
@@ -1116,6 +1133,12 @@ func (s *Server) matchingLegacyTemplateTypeLockedR61CRUD(indexName string) (type
 		}
 	}
 	return typeName, hasMappings
+}
+
+func (s *Server) matchingLegacyTemplateTypeLockedR61CRUD(indexName string) (typeName string, hasMappings bool) {
+	// Kept for callers that already hold s.mu; avoid acquiring st.mu while holding s.mu when possible.
+	hasMapSnap, typesSnap := s.snapshotLegacyTemplateMetaR97()
+	return s.matchingLegacyTemplateTypeWithSnapLockedR97(indexName, hasMapSnap, typesSnap)
 }
 
 func validateTSDBSyntheticTextFieldsR61CRUD(m *esast.MappingSpec) error {
@@ -2530,7 +2553,7 @@ func (s *Server) handleDeleteIndexR61CRUD(w http.ResponseWriter, r *http.Request
 		delete(s.unrefreshedDocs, indexName)
 		delete(s.indexStats, indexName)
 		delete(s.implicitTimestampSortEligible, indexName)
-		delete(s.unmergedDeletedSources, indexName)
+		s.clearUnmergedOverwrittenSourcesLockedR97(indexName)
 		for alias := range s.aliases {
 			s.removeAliasTargetLocked(alias, indexName)
 			modifiedAliases[alias] = append([]string(nil), s.aliases[alias]...)
@@ -3185,9 +3208,10 @@ func (s *Server) validateTypedDocWriteR61CRUD(r *http.Request, indexName, explic
 		return "_doc", 0, "", ""
 	}
 
+	legacyHasMapSnap, legacyTypesSnap := s.snapshotLegacyTemplateMetaR97()
 	s.mu.RLock()
 	idx := s.indices[indexName]
-	tplType, tplHasMap := s.matchingLegacyTemplateTypeLockedR61CRUD(indexName)
+	tplType, tplHasMap := s.matchingLegacyTemplateTypeWithSnapLockedR97(indexName, legacyHasMapSnap, legacyTypesSnap)
 	s.mu.RUnlock()
 
 	if idx != nil {
@@ -3873,16 +3897,23 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 
 	caller, callerIsAdmin := s.requestPrincipalIdentityR67(r)
 	sess.mu.Lock()
-	sessLocked := true
-	unlockSess := func() {
-		if sessLocked {
-			sessLocked = false
-			sess.mu.Unlock()
-		}
+	if sess.inFlightCond == nil {
+		sess.inFlightCond = sync.NewCond(&sess.mu)
 	}
-	defer unlockSess()
+	for sess.inFlight {
+		sess.inFlightCond.Wait()
+	}
+	sess.inFlight = true
+	releaseInFlight := func() {
+		sess.mu.Lock()
+		sess.inFlight = false
+		sess.inFlightCond.Broadcast()
+		sess.mu.Unlock()
+	}
+	defer releaseInFlight()
 
 	if sess.OwnerPrincipal != "" && !callerIsAdmin && caller != sess.OwnerPrincipal {
+		sess.mu.Unlock()
 		writeESError(w, http.StatusForbidden, "security_exception",
 			fmt.Sprintf("action [indices:data/read/search/scroll] is unauthorized for user [%s]", caller))
 		return
@@ -3891,7 +3922,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	if sess.Cleared || (sess.ExpiresAtMs > 0 && time.Now().UnixMilli() > sess.ExpiresAtMs) {
 		sess.Cleared = true
 		toks := append([]string(nil), sess.Tokens...)
-		unlockSess()
+		sess.mu.Unlock()
 		st.mu.Lock()
 		for _, tk := range toks {
 			if st.scrollSessions[tk] == sess {
@@ -3903,15 +3934,31 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Snapshot fields before releasing sess.mu so validation, Doris SQL, and HTTP I/O never hold sess.mu.
+	rootToken := sess.Tokens[0]
+	sessIndex := sess.Index
+	sessReq := sess.Req
+	sessTotal := sess.Total
+	sessFetched := sess.FetchedCount
+	sessExhausted := sess.Exhausted
+	sessLastSort := append([]any(nil), sess.LastSort...)
+	sessEOFScrollID := sess.EOFScrollID
+	sessNonce := sess.SessionNonce
+	sessMaxSeqNo := make(map[string]int64, len(sess.MaxSeqNoByIndex))
+	for k, v := range sess.MaxSeqNoByIndex {
+		sessMaxSeqNo[k] = v
+	}
+	toksSnap := append([]string(nil), sess.Tokens...)
+	sess.mu.Unlock()
+
 	// Validate that the scroll context is still alive (neither cleared nor expired),
 	// refreshing only `sess.Tokens[0]` in `s.activeScrolls` so 1 session == 1 `num_freed`.
-	rootToken := sess.Tokens[0]
 	if !validatedStateless && !s.validateAndAdvanceScrollToken(rootToken, "", extendTTL) {
+		sess.mu.Lock()
 		sess.Cleared = true
-		toks := append([]string(nil), sess.Tokens...)
-		unlockSess()
+		sess.mu.Unlock()
 		st.mu.Lock()
-		for _, tk := range toks {
+		for _, tk := range toksSnap {
 			if st.scrollSessions[tk] == sess {
 				delete(st.scrollSessions, tk)
 			}
@@ -3921,18 +3968,20 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if extendTTL > 0 {
-		sess.ExpiresAtMs = time.Now().Add(extendTTL).UnixMilli()
+		newExp := time.Now().Add(extendTTL).UnixMilli()
+		sess.mu.Lock()
+		sess.ExpiresAtMs = newExp
+		sess.mu.Unlock()
 	}
 
 	writeEOFPage := func() {
-		eofScrollID := sess.EOFScrollID
+		eofScrollID := sessEOFScrollID
 		needAppendEOF := false
 		if eofScrollID == "" {
 			eofScrollID = attachScrollSessionNonceR62Admin(
-				encodeScrollCursorWithFetched(sess.Index, &sess.Req, nil, sess.Total, sess.FetchedCount, true),
-				sess.SessionNonce,
+				encodeScrollCursorWithFetched(sessIndex, &sessReq, nil, sessTotal, sessFetched, true),
+				sessNonce,
 			)
-			sess.EOFScrollID = eofScrollID
 			_ = s.validateAndAdvanceScrollToken(rootToken, eofScrollID, extendTTL)
 			if eofScrollID != "" {
 				needAppendEOF = true
@@ -3940,24 +3989,27 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		} else {
 			_ = s.validateAndAdvanceScrollToken(rootToken, "", extendTTL)
 		}
+		sess.mu.Lock()
+		sess.EOFScrollID = eofScrollID
 		sess.Exhausted = true
 		sess.LastSort = nil
+		sess.mu.Unlock()
+
 		eofRel := "eq"
-		if thresh, okT := trackTotalHitsThreshold(&sess.Req); okT && thresh > 0 && sess.Total >= thresh {
+		if thresh, okT := trackTotalHitsThreshold(&sessReq); okT && thresh > 0 && sessTotal >= thresh {
 			eofRel = "gte"
 		}
-		eofTotal := any(map[string]any{"value": sess.Total, "relation": eofRel})
-		if !sess.Req.ShouldTrackTotalHits() {
+		eofTotal := any(map[string]any{"value": sessTotal, "relation": eofRel})
+		if !sessReq.ShouldTrackTotalHits() {
 			eofTotal = nil
 		}
 		if isTruthyBoolQueryParam(r, "rest_total_hits_as_int") {
-			if !sess.Req.ShouldTrackTotalHits() {
+			if !sessReq.ShouldTrackTotalHits() {
 				eofTotal = int64(-1)
 			} else {
-				eofTotal = sess.Total
+				eofTotal = sessTotal
 			}
 		}
-		unlockSess()
 		if needAppendEOF {
 			st.mu.Lock()
 			appendBoundedScrollTokenLockedR62Admin(st, sess, eofScrollID)
@@ -3979,23 +4031,23 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		})
 	}
 
-	if sess.Exhausted || len(sess.LastSort) == 0 {
+	if sessExhausted || len(sessLastSort) == 0 {
 		writeEOFPage()
 		return
 	}
 
 	pageSize := 10
-	if sess.Req.Size != nil && *sess.Req.Size > 0 {
-		pageSize = *sess.Req.Size
+	if sessReq.Size != nil && *sessReq.Size > 0 {
+		pageSize = *sessReq.Size
 	}
 
 	// Fetch pages, skipping any post-scroll mutated docs (`seq_no > maxSeqNo`), until we gather up to `pageSize` snapshot-visible hits or exhaust the index!
 	var collectedHits []any
 	var maxScoreVal any
 	var finalResp map[string]any
-	curAfter := append([]any(nil), sess.LastSort...)
+	curAfter := append([]any(nil), sessLastSort...)
 	for len(collectedHits) < pageSize && len(curAfter) > 0 {
-		req := sess.Req
+		req := sessReq
 		zero := 0
 		need := pageSize - len(collectedHits)
 		req.From = &zero
@@ -4010,13 +4062,13 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 			isES8:   s.isES8Mode(r),
 		}
 		scrollCtx := withSearchExecMetaR61Search(r.Context(), scrollMeta)
-		resp, status, errType, errReason := s.executeSearchRequest(scrollCtx, sess.Index, &req)
+		resp, status, errType, errReason := s.executeSearchRequest(scrollCtx, sessIndex, &req)
 		if errType != "" {
 			writeESError(w, status, errType, errReason)
 			return
 		}
 		rawReturned := extractRespReturnedHitsCount(resp)
-		keptCnt, rawLastSort := s.filterScrollHitsBySnapshotSeqNoR61CRUD(resp, sess.MaxSeqNoByIndex)
+		keptCnt, rawLastSort := s.filterScrollHitsBySnapshotSeqNoR61CRUD(resp, sessMaxSeqNo)
 		if finalResp == nil {
 			finalResp = resp
 			if hm, okH := resp["hits"].(map[string]any); okH {
@@ -4057,9 +4109,9 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	total := sess.Total
-	if sess.Req.ShouldTrackTotalHits() {
-		remaining := total - sess.FetchedCount
+	total := sessTotal
+	if sessReq.ShouldTrackTotalHits() {
+		remaining := total - sessFetched
 		if remaining < 0 {
 			remaining = 0
 		}
@@ -4069,7 +4121,7 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 		}
 		if hitsMap, okH := finalResp["hits"].(map[string]any); okH {
 			rel := "eq"
-			if thresh, okT := trackTotalHitsThreshold(&sess.Req); okT && thresh > 0 && total >= thresh {
+			if thresh, okT := trackTotalHitsThreshold(&sessReq); okT && thresh > 0 && total >= thresh {
 				rel = "gte"
 			}
 			hitsMap["total"] = map[string]any{"value": total, "relation": rel}
@@ -4080,23 +4132,22 @@ func (s *Server) executeStatefulScrollR61CRUD(w http.ResponseWriter, r *http.Req
 	}
 
 	returnedNow := int64(len(collectedHits))
-	nextFetched := sess.FetchedCount + returnedNow
-	exhausted := len(curAfter) == 0 || returnedNow == 0 || (sess.Req.ShouldTrackTotalHits() && nextFetched >= total)
+	nextFetched := sessFetched + returnedNow
+	exhausted := len(curAfter) == 0 || returnedNow == 0 || (sessReq.ShouldTrackTotalHits() && nextFetched >= total)
 	nextScrollID := attachScrollSessionNonceR62Admin(
-		encodeScrollCursorWithFetched(sess.Index, &sess.Req, curAfter, total, nextFetched, exhausted),
-		sess.SessionNonce,
+		encodeScrollCursorWithFetched(sessIndex, &sessReq, curAfter, total, nextFetched, exhausted),
+		sessNonce,
 	)
 	_ = s.validateAndAdvanceScrollToken(rootToken, nextScrollID, extendTTL)
 
+	sess.mu.Lock()
 	sess.LastSort = curAfter
 	sess.FetchedCount = nextFetched
 	sess.Exhausted = exhausted
 	if exhausted && sess.EOFScrollID == "" {
 		sess.EOFScrollID = nextScrollID
 	}
-	sessIndex := sess.Index
-	sessReq := sess.Req
-	unlockSess()
+	sess.mu.Unlock()
 	if nextScrollID != "" {
 		st.mu.Lock()
 		appendBoundedScrollTokenLockedR62Admin(st, sess, nextScrollID)
@@ -4492,6 +4543,7 @@ func (s *Server) ensureWritableIndexSchemaWithDocsErrR61CRUD(
 	}
 	defer releaseDDL()
 
+	legacyHasMapSnap, legacyTypesSnap := s.snapshotLegacyTemplateMetaR97()
 	s.mu.RLock()
 	if targets, ok := s.aliases[indexName]; ok && len(targets) > 0 {
 		indexName = targets[0]
@@ -4507,7 +4559,7 @@ func (s *Server) ensureWritableIndexSchemaWithDocsErrR61CRUD(
 		existingEmptySchema = idx
 	}
 	tplMappings, tplDefPipe, hasTplDefPipe, tplFinPipe, hasTplFinPipe, tplAliases, tplCustomSettings, _ := s.matchingTemplateFullConfigLocked(indexName)
-	tplLegacyType, tplHasMap := s.matchingLegacyTemplateTypeLockedR61CRUD(indexName)
+	tplLegacyType, tplHasMap := s.matchingLegacyTemplateTypeWithSnapLockedR97(indexName, legacyHasMapSnap, legacyTypesSnap)
 	if existingEmptySchema != nil && existingEmptySchema.RawMapping != nil {
 		tplMappings = schema.MergeMappingSpecs(tplMappings, existingEmptySchema.RawMapping)
 	}
@@ -5030,6 +5082,134 @@ func validateUpdateBodyFieldsR61CRUD(rawBody []byte) (int, string, string) {
 	return 0, "", ""
 }
 
+// bytesHasDeprecatedBulkParamR97 performs a zero-copy byte scan so common NDJSON
+// bulk payloads containing only standard action keys skip per-line JSON decoding.
+func bytesHasDeprecatedBulkParamR97(rawBulk []byte, isES8 bool) bool {
+	if len(rawBulk) == 0 {
+		return false
+	}
+	if isES8 && bytes.Contains(rawBulk, []byte(`"_type"`)) {
+		return true
+	}
+	suspicious := [][]byte{
+		[]byte(`"_version"`),
+		[]byte(`"_routing"`),
+		[]byte(`"_parent"`),
+		[]byte(`"parent"`),
+		[]byte(`"retryOnConflict"`),
+		[]byte(`"retry_on_conflict"`),
+		[]byte(`"op_type"`),
+		[]byte(`"doc_as_upsert"`),
+		[]byte(`"detect_noop"`),
+		[]byte(`"scripted_upsert"`),
+		[]byte(`"fields"`),
+		[]byte(`"ttl"`),
+		[]byte(`"_ttl"`),
+		[]byte(`"timestamp"`),
+		[]byte(`"_timestamp"`),
+		[]byte(`"consistency"`),
+	}
+	for _, tok := range suspicious {
+		if bytes.Contains(rawBulk, tok) {
+			return true
+		}
+	}
+	// Check every action line only contains known allowed keys by scanning quote-delimited keys on even non-empty lines.
+	rawLines := bytes.Split(rawBulk, []byte{'\n'})
+	for i := 0; i < len(rawLines); i++ {
+		trimmed := bytes.TrimSpace(rawLines[i])
+		if len(trimmed) == 0 {
+			continue
+		}
+		if trimmed[0] != '{' {
+			return true
+		}
+		isDelete := bytes.HasPrefix(trimmed, []byte(`{"delete"`)) || bytes.HasPrefix(trimmed, []byte(`{ "delete"`))
+		// Check top-level inner metadata object keys fast.
+		colon := bytes.IndexByte(trimmed, ':')
+		if colon >= 0 && colon+1 < len(trimmed) {
+			rest := bytes.TrimSpace(trimmed[colon+1:])
+			if len(rest) > 0 && rest[0] == '{' {
+				for j := 1; j < len(rest); j++ {
+					if rest[j] == '"' {
+						kStart := j + 1
+						kEnd := bytes.IndexByte(rest[kStart:], '"')
+						if kEnd < 0 {
+							return true
+						}
+						key := rest[kStart : kStart+kEnd]
+						if !isAllowedStandardBulkMetaKeyR97(key) {
+							return true
+						}
+						// Skip past value to next key inside the inner object.
+						afterKey := bytes.TrimSpace(rest[kStart+kEnd+1:])
+						if len(afterKey) == 0 || afterKey[0] != ':' {
+							return true
+						}
+						valStart := (len(rest) - len(afterKey)) + 1
+						depth := 0
+						inStr := false
+						esc := false
+						pos := valStart
+						for pos < len(rest) {
+							ch := rest[pos]
+							if inStr {
+								if esc {
+									esc = false
+								} else if ch == '\\' {
+									esc = true
+								} else if ch == '"' {
+									inStr = false
+								}
+							} else {
+								switch ch {
+								case '"':
+									inStr = true
+								case '{', '[':
+									depth++
+								case '}', ']':
+									if depth == 0 {
+										pos = len(rest)
+										continue
+									}
+									depth--
+								case ',':
+									if depth == 0 {
+										j = pos
+										pos = len(rest)
+										continue
+									}
+								}
+							}
+							pos++
+						}
+						if pos == len(rest) && j < valStart {
+							break
+						}
+					}
+				}
+			}
+		}
+		if !isDelete {
+			i++
+			for i < len(rawLines) && len(bytes.TrimSpace(rawLines[i])) == 0 {
+				i++
+			}
+		}
+	}
+	return false
+}
+
+func isAllowedStandardBulkMetaKeyR97(k []byte) bool {
+	switch string(k) {
+	case "_index", "_id", "routing", "pipeline", "version", "version_type",
+		"if_seq_no", "if_primary_term", "require_alias", "require_data_stream", "dynamic_templates",
+		"_source", "_source_includes", "_source_excludes":
+		return true
+	}
+	return false
+}
+
 // validateBulkDeprecatedParamsR61CRUD validates ES 7/8 removed bulk action metadata parameters
 // (`_version`, `_routing`, `_parent`, `parent`, `retryOnConflict`, plus `_type`/`?type=` in ES 8)
 // while allowing valid `"op_type"` (on `"index"`) and `"_source"` / `"_source_includes"` / `"_source_excludes"`.
@@ -5047,6 +5227,9 @@ func (s *Server) validateBulkDeprecatedParamsR61CRUD(r *http.Request, rawBulk []
 			return http.StatusBadRequest, "illegal_argument_exception",
 				fmt.Sprintf("request [%s] contains unrecognized parameter: [type]", r.URL.Path)
 		}
+	}
+	if !bytesHasDeprecatedBulkParamR97(rawBulk, isES8) {
+		return 0, "", ""
 	}
 	rawLines := bytes.Split(rawBulk, []byte{'\n'})
 	lineNo := 0

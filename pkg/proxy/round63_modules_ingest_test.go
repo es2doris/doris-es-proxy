@@ -231,10 +231,10 @@ func TestRound63_WP1_CatAllocationSnapshotStatusClusterInfoReindex(t *testing.T)
 	}
 	reqFwd := httptest.NewRequest(http.MethodGet, "/_cluster/info", nil)
 	reqFwd.Host = "es.internal"
-	reqFwd.Header.Set("X-Forwarded-Host", "proxy1.example.com, proxy2.example.com")
+	reqFwd.Header.Set("X-Forwarded-Host", "evil.example.com, proxy2.example.com")
 	reqFwd.Header.Set("X-Forwarded-Port", "8443, 443")
-	if got := resolveClusterHTTPPublishAddressRound63(reqFwd); got != "proxy1.example.com:8443" {
-		t.Fatalf("X-Forwarded-Host/Port got %s", got)
+	if got := resolveClusterHTTPPublishAddressRound63(reqFwd); got != "es.internal:8443" {
+		t.Fatalf("expected X-Forwarded-Host to be ignored and valid r.Host+X-Forwarded-Port used, got %s", got)
 	}
 	reqTLS := httptest.NewRequest(http.MethodGet, "/_cluster/info", nil)
 	reqTLS.Host = "secure.example.com"

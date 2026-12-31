@@ -1314,7 +1314,96 @@ type bulkActionMetaInfoRound60 struct {
 // - Omitted `"_id"` on `create`/`update`/`delete` -> tracked for per-item 400 action_request_validation_exception
 // - `"op_type": "create" | "index"` inside `{"index": {...}}` -> rewritten to create/index action
 // - Numeric/boolean `_id` and `routing` / `_routing` -> converted to strings
+func bytesNeedBulkPreprocessR97(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	if bytes.Contains(raw, []byte("op_type")) ||
+		bytes.Contains(raw, []byte(`"_type"`)) ||
+		bytes.Contains(raw, []byte(`"_routing"`)) ||
+		bytes.Contains(raw, []byte(`"_id":""`)) ||
+		bytes.Contains(raw, []byte(`"_id": ""`)) ||
+		bytes.Contains(raw, []byte(`{}`)) ||
+		bytes.Contains(raw, []byte(`{ }`)) {
+		return true
+	}
+	// Fast check: verify every action line starts with `{"index":`, `{"create":`, `{"update":`, or `{"delete":`
+	// and has string `_id`/`routing` values when present.
+	lines := bytes.Split(raw, []byte{'\n'})
+	if len(lines) > 0 && len(bytes.TrimSpace(lines[len(lines)-1])) == 0 {
+		lines = lines[:len(lines)-1]
+	}
+	for i := 0; i < len(lines); i++ {
+		trimmed := bytes.TrimSpace(lines[i])
+		if len(trimmed) == 0 {
+			return true
+		}
+		if trimmed[0] != '{' {
+			return true
+		}
+		var isDelete, isIndex bool
+		switch {
+		case bytes.HasPrefix(trimmed, []byte(`{"index":{`)):
+			isIndex = true
+		case bytes.HasPrefix(trimmed, []byte(`{"delete":{`)):
+			isDelete = true
+		case bytes.HasPrefix(trimmed, []byte(`{"create":{`)), bytes.HasPrefix(trimmed, []byte(`{"update":{`)):
+		default:
+			return true
+		}
+		if bytes.Contains(trimmed, []byte(`"_id":`)) {
+			idx := bytes.Index(trimmed, []byte(`"_id":`)) + len(`"_id":`)
+			val := bytes.TrimSpace(trimmed[idx:])
+			if len(val) == 0 || val[0] != '"' || len(val) < 2 || val[1] == '"' {
+				return true
+			}
+		} else if !isIndex {
+			// Missing `_id` on create/update/delete needs metadata tracking.
+			return true
+		}
+		if bytes.Contains(trimmed, []byte(`"routing":`)) {
+			idx := bytes.Index(trimmed, []byte(`"routing":`)) + len(`"routing":`)
+			val := bytes.TrimSpace(trimmed[idx:])
+			if len(val) == 0 || val[0] != '"' {
+				return true
+			}
+		}
+		if bytes.IndexByte(trimmed, '\r') >= 0 {
+			return true
+		}
+		if !isDelete {
+			i++
+			if i >= len(lines) {
+				return true
+			}
+			body := bytes.TrimSpace(lines[i])
+			if len(body) == 0 || body[0] != '{' || bytes.IndexByte(lines[i], '\r') >= 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func preprocessBulkNDJSONRound60(raw []byte) ([]byte, []bulkActionMetaInfoRound60, int, string, string) {
+	if !bytesNeedBulkPreprocessR97(raw) {
+		lines := bytes.Split(bytes.TrimRight(raw, "\n"), []byte{'\n'})
+		opCount := 0
+		for i := 0; i < len(lines); i++ {
+			trimmed := bytes.TrimSpace(lines[i])
+			if len(trimmed) == 0 {
+				continue
+			}
+			opCount++
+			if !bytes.HasPrefix(trimmed, []byte(`{"delete":{`)) {
+				i++
+			}
+		}
+		if opCount == 0 {
+			return raw, nil, 0, "", ""
+		}
+		return raw, make([]bulkActionMetaInfoRound60, opCount), 0, "", ""
+	}
 	lines := bytes.Split(raw, []byte{'\n'})
 	// Trim single trailing empty line after final '\n'
 	if len(lines) > 0 && len(bytes.TrimSpace(lines[len(lines)-1])) == 0 {

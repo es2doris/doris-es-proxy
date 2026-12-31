@@ -79,8 +79,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "esURL": { "type": "string" },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        "esURL": { "type": "string" }
       }
     },
     "service": {

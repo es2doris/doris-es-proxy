@@ -908,7 +908,11 @@ func evalRuntimeSearchScoreWithErrorWithServerR77(
 			}
 		}
 		evalDoc := PrepareDocForRuntimeScriptRound61(idxSchema, doc, resolveRuntimeScriptES8ModeR61Search(idxSchema, doc))
-		var fnScores []float64
+		var fnScores []weightedFuncScoreR97
+		topAvgW := 1.0
+		if q.FunctionScore.Weight != nil {
+			topAvgW = *q.FunctionScore.Weight
+		}
 		if q.FunctionScore.ScriptScore != nil && q.FunctionScore.ScriptScore.Script != nil {
 			src, params := extractScriptSourceAndParams(q.FunctionScore.ScriptScore.Script)
 			if src != "" {
@@ -930,7 +934,7 @@ func evalRuntimeSearchScoreWithErrorWithServerR77(
 				if q.FunctionScore.Weight != nil {
 					fv *= *q.FunctionScore.Weight
 				}
-				fnScores = append(fnScores, fv)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 			}
 		}
 		if q.FunctionScore.FieldValueFactor != nil {
@@ -942,16 +946,37 @@ func evalRuntimeSearchScoreWithErrorWithServerR77(
 				if q.FunctionScore.Weight != nil {
 					fv *= *q.FunctionScore.Weight
 				}
-				fnScores = append(fnScores, fv)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
 			}
 		} else if q.FunctionScore.RandomScore != nil {
 			fv := evalRandomScoreOnDoc(doc, q.FunctionScore.RandomScore)
 			if q.FunctionScore.Weight != nil {
 				fv *= *q.FunctionScore.Weight
 			}
-			fnScores = append(fnScores, fv)
+			fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
+		} else if q.FunctionScore.Gauss != nil {
+			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "gauss", q.FunctionScore.Gauss); ok {
+				if q.FunctionScore.Weight != nil {
+					fv *= *q.FunctionScore.Weight
+				}
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
+			}
+		} else if q.FunctionScore.Exp != nil {
+			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "exp", q.FunctionScore.Exp); ok {
+				if q.FunctionScore.Weight != nil {
+					fv *= *q.FunctionScore.Weight
+				}
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
+			}
+		} else if q.FunctionScore.Linear != nil {
+			if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "linear", q.FunctionScore.Linear); ok {
+				if q.FunctionScore.Weight != nil {
+					fv *= *q.FunctionScore.Weight
+				}
+				fnScores = append(fnScores, weightedFuncScoreR97{score: fv, avgWeight: topAvgW})
+			}
 		} else if q.FunctionScore.ScriptScore == nil && len(q.FunctionScore.Functions) == 0 && q.FunctionScore.Weight != nil {
-			fnScores = append(fnScores, *q.FunctionScore.Weight)
+			fnScores = append(fnScores, weightedFuncScoreR97{score: *q.FunctionScore.Weight, avgWeight: *q.FunctionScore.Weight})
 		}
 		for _, fn := range q.FunctionScore.Functions {
 			if fn.Filter != nil && !evalBranchMatchesDocWithServerR77(srv, idxSchema, doc, fn.Filter) {
@@ -992,8 +1017,25 @@ func evalRuntimeSearchScoreWithErrorWithServerR77(
 			} else if fn.RandomScore != nil {
 				val = evalRandomScoreOnDoc(doc, fn.RandomScore)
 				hasVal = true
+			} else if fn.Gauss != nil {
+				if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "gauss", fn.Gauss); ok {
+					val = fv
+					hasVal = true
+				}
+			} else if fn.Exp != nil {
+				if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "exp", fn.Exp); ok {
+					val = fv
+					hasVal = true
+				}
+			} else if fn.Linear != nil {
+				if fv, ok := evalDecayFunctionOnDocR96(idxSchema, doc, "linear", fn.Linear); ok {
+					val = fv
+					hasVal = true
+				}
 			}
+			avgW := 1.0
 			if fn.Weight != nil {
+				avgW = *fn.Weight
 				if hasVal {
 					val *= *fn.Weight
 				} else {
@@ -1005,15 +1047,22 @@ func evalRuntimeSearchScoreWithErrorWithServerR77(
 				if _, err := validateNonNegativeFiniteSearchScoreRound59(true, val); err != nil {
 					return 0, err
 				}
-				fnScores = append(fnScores, val)
+				fnScores = append(fnScores, weightedFuncScoreR97{score: val, avgWeight: avgW})
 				if strings.EqualFold(q.FunctionScore.ScoreMode, "first") {
 					break
 				}
 			}
 		}
+		if len(fnScores) == 0 && len(q.FunctionScore.Functions) > 0 {
+			res := baseScore
+			if q.FunctionScore.Boost != nil {
+				res *= *q.FunctionScore.Boost
+			}
+			return validateNonNegativeFiniteSearchScoreRound59(true, res)
+		}
 		combined := 1.0
 		if len(fnScores) > 0 {
-			combined = combineFunctionScoreValues(fnScores, q.FunctionScore.ScoreMode)
+			combined = combineFunctionScoreValuesWeightedR97(fnScores, q.FunctionScore.ScoreMode)
 		}
 		if q.FunctionScore.MaxBoost != nil && combined > *q.FunctionScore.MaxBoost {
 			combined = *q.FunctionScore.MaxBoost
@@ -1159,13 +1208,15 @@ func floorDateHistogramBucketMillisRound59(ms int64, spec *esast.DateHistogramAg
 	if unit := spec.EffectiveCalendarUnit(); unit != "" {
 		shifted := time.UnixMilli(ms - offsetMs).In(loc)
 		y, m, d := shifted.Date()
-		hh, mm, ss := shifted.Clock()
+		_, mm, ss := shifted.Clock()
 		var start time.Time
 		switch unit {
 		case "minute":
-			start = adjustWallTimeInLocRound59(y, m, d, hh, mm, 0, loc)
+			sub := int64(ss)*1000 + int64(shifted.Nanosecond()/1e6)
+			return shifted.UnixMilli() - sub + offsetMs
 		case "hour":
-			start = adjustWallTimeInLocRound59(y, m, d, hh, 0, 0, loc)
+			sub := int64(mm)*60000 + int64(ss)*1000 + int64(shifted.Nanosecond()/1e6)
+			return shifted.UnixMilli() - sub + offsetMs
 		case "day":
 			start = adjustWallTimeInLocRound59(y, m, d, 0, 0, 0, loc)
 		case "week":

@@ -591,8 +591,8 @@ func TestRound65_F27_MemBackend_ColumnFuncsVectorAndAggsCoverage(t *testing.T) {
 	if v := resolveColumnValue(row, "TRANSLATE('aabbcc', 'ac', 'x')"); v != "xxbb" {
 		t.Fatalf("unexpected TRANSLATE result: %#v", v)
 	}
-	if v := resolveColumnValue(row, "FROM_BASE64_BINARY(`f__b64`)"); !reflect.DeepEqual(v, []byte("doris-es")) {
-		t.Fatalf("unexpected FROM_BASE64_BINARY result: %#v", v)
+	if err := checkStrictNereidsSQLTypesR63Mem("SELECT FROM_BASE64_BINARY(`f__b64`) FROM t"); err == nil {
+		t.Fatalf("expected FROM_BASE64_BINARY to be rejected by strict Nereids check")
 	}
 	if v := resolveColumnValue(row, "REGEXP_EXTRACT('abc-123', '([a-z]+)-([0-9]+)', 2)"); v != "123" {
 		t.Fatalf("unexpected REGEXP_EXTRACT result: %#v", v)

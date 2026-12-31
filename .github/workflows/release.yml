@@ -59,7 +59,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version: "1.27.x"
 
       - name: Build cross-platform release archives
         run: |
@@ -81,7 +81,7 @@ jobs:
               rm -rf "${out_dir}"
             done
           done
-          helm lint --strict deploy/helm/doris-es-proxy
+          bash scripts/check-helm.sh
           mkdir -p dist/charts
           helm package deploy/helm/doris-es-proxy -d dist/charts
           cp dist/charts/doris-es-proxy-*.tgz dist/
